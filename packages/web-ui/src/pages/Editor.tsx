@@ -6490,6 +6490,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialLimit={activeTab?.limitClause}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
+                            queryStyle={isDocumentDriver ? 'document' : 'sql'}
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}
