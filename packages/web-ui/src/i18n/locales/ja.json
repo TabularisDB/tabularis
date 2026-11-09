@@ -2605,6 +2605,7 @@
       "viewLabel": "結果の表示",
       "viewGrid": "グリッド",
       "viewChart": "チャート",
+      "viewDocuments": "ドキュメント",
       "chartType": "チャートの種類",
       "typeBar": "棒",
       "typeLine": "折れ線",
@@ -3966,5 +3967,13 @@
     "searchActions": "アクションを検索",
     "toggleSidebar": "サイドバーを切り替え",
     "toggleRightSidebar": "右サイドバーの切り替え"
+  },
+  "documentView": {
+    "label": "ドキュメント",
+    "expand": "{{name}} を展開",
+    "collapse": "{{name}} を折りたたむ",
+    "empty": "空",
+    "noDocuments": "ドキュメントがありません",
+    "showMore": "さらに表示(残り {{count}} 件)"
   }
 }

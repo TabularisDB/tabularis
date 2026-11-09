@@ -2597,6 +2597,7 @@
       "viewLabel": "Ergebnisansicht",
       "viewGrid": "Tabelle",
       "viewChart": "Diagramm",
+      "viewDocuments": "Dokumente",
       "chartType": "Diagrammtyp",
       "typeBar": "Balken",
       "typeLine": "Linie",
@@ -3851,5 +3852,13 @@
     "searchActions": "Aktionen suchen",
     "toggleSidebar": "Seitenleiste umschalten",
     "toggleRightSidebar": "Rechte Seitenleiste umschalten"
+  },
+  "documentView": {
+    "label": "Dokumente",
+    "expand": "{{name}} aufklappen",
+    "collapse": "{{name}} zuklappen",
+    "empty": "leer",
+    "noDocuments": "Keine Dokumente",
+    "showMore": "Mehr anzeigen ({{count}} übrig)"
   }
 }

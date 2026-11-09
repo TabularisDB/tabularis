@@ -2625,6 +2625,7 @@
       "viewLabel": "View ng resulta",
       "viewGrid": "Grid",
       "viewChart": "Chart",
+      "viewDocuments": "Mga dokumento",
       "chartType": "Uri ng chart",
       "typeBar": "Bar",
       "typeLine": "Line",
@@ -3964,5 +3965,13 @@
     "searchActions": "Maghanap ng mga aksyon",
     "toggleSidebar": "I-toggle ang sidebar",
     "toggleRightSidebar": "I-toggle ang kanang sidebar"
+  },
+  "documentView": {
+    "label": "Mga dokumento",
+    "expand": "Palawakin ang {{name}}",
+    "collapse": "Paliitin ang {{name}}",
+    "empty": "walang laman",
+    "noDocuments": "Walang dokumento",
+    "showMore": "Magpakita pa ({{count}} natitira)"
   }
 }

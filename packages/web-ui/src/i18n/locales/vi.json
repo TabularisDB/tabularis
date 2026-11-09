@@ -2636,6 +2636,7 @@
       "viewLabel": "Kiểu xem kết quả",
       "viewGrid": "Lưới",
       "viewChart": "Biểu đồ",
+      "viewDocuments": "Tài liệu",
       "chartType": "Loại biểu đồ",
       "typeBar": "Cột",
       "typeLine": "Đường",
@@ -4016,5 +4017,13 @@
     "searchActions": "Tìm thao tác",
     "toggleSidebar": "Bật/tắt thanh bên",
     "toggleRightSidebar": "Bật/tắt thanh bên phải"
+  },
+  "documentView": {
+    "label": "Tài liệu",
+    "expand": "Mở rộng {{name}}",
+    "collapse": "Thu gọn {{name}}",
+    "empty": "trống",
+    "noDocuments": "Không có tài liệu",
+    "showMore": "Hiện thêm (còn {{count}})"
   }
 }

@@ -2671,6 +2671,7 @@
       "viewLabel": "Result view",
       "viewGrid": "Grid",
       "viewChart": "Chart",
+      "viewDocuments": "Documents",
       "chartType": "Chart type",
       "typeBar": "Bar",
       "typeLine": "Line",
@@ -4083,5 +4084,13 @@
     "searchActions": "Search Actions",
     "toggleSidebar": "Toggle Sidebar",
     "toggleRightSidebar": "Toggle Right Sidebar"
+  },
+  "documentView": {
+    "label": "Documents",
+    "expand": "Expand {{name}}",
+    "collapse": "Collapse {{name}}",
+    "empty": "empty",
+    "noDocuments": "No documents",
+    "showMore": "Show more ({{count}} left)"
   }
 }

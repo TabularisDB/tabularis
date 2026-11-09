@@ -2558,6 +2558,7 @@
       "viewLabel": "결과 보기",
       "viewGrid": "그리드",
       "viewChart": "차트",
+      "viewDocuments": "문서",
       "chartType": "차트 유형",
       "typeBar": "막대",
       "typeLine": "선",
@@ -3894,5 +3895,13 @@
     "searchActions": "작업 검색",
     "toggleSidebar": "사이드바 토글",
     "toggleRightSidebar": "오른쪽 사이드바 전환"
+  },
+  "documentView": {
+    "label": "문서",
+    "expand": "{{name}} 펼치기",
+    "collapse": "{{name}} 접기",
+    "empty": "비어 있음",
+    "noDocuments": "문서 없음",
+    "showMore": "더 보기 ({{count}}개 남음)"
   }
 }

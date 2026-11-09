@@ -25,6 +25,26 @@ describe('useResultChartState', () => {
         expect(result.current.config).toBeNull();
     });
 
+    it('reads as the caller default until the user picks a view', () => {
+        const {result} = renderHook(() => useResultChartState('tab-1', 'documents'));
+        expect(result.current.view).toBe('documents');
+        act(() => result.current.setView('grid'));
+        expect(result.current.view).toBe('grid');
+    });
+
+    it('keeps the default view when only the chart config is stored', () => {
+        const {result} = renderHook(() => useResultChartState('tab-1', 'documents'));
+        act(() => result.current.setConfig(config));
+        expect(result.current.view).toBe('documents');
+        expect(result.current.config).toEqual(config);
+    });
+
+    it('a null key reads as the default and ignores writes', () => {
+        const {result} = renderHook(() => useResultChartState(null, 'documents'));
+        act(() => result.current.setView('chart'));
+        expect(result.current.view).toBe('documents');
+    });
+
     it('stores view and config per key', () => {
         const {result} = renderHook(() => ({
             a: useResultChartState('tab-a'),

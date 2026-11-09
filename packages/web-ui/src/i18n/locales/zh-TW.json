@@ -2641,6 +2641,7 @@
             "viewLabel": "結果檢視",
             "viewGrid": "表格",
             "viewChart": "圖表",
+            "viewDocuments": "文件",
             "chartType": "圖表類型",
             "typeBar": "柱狀",
             "typeLine": "折線",
@@ -4004,5 +4005,13 @@
         "searchActions": "搜尋操作",
         "toggleSidebar": "切換側邊欄",
         "toggleRightSidebar": "切換右側邊欄"
+    },
+    "documentView": {
+        "label": "文件",
+        "expand": "展開 {{name}}",
+        "collapse": "收合 {{name}}",
+        "empty": "空",
+        "noDocuments": "沒有文件",
+        "showMore": "顯示更多(剩餘 {{count}} 筆)"
     }
 }
