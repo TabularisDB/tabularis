@@ -187,6 +187,7 @@ import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchS
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
 import {LazyResultMap} from '@/components/ui/LazyResultMap';
 import {useRevealRow} from '@/hooks/useRevealRow';
+import type {ResultView} from '@/utils/resultChart';
 import {TransposeIcon} from '@/components/icons/TransposeIcon';
 import {HiddenColumnsIndicator} from '@/components/ui/HiddenColumnsIndicator';
 import {NewRowModal} from '@/components/modals/NewRowModal';
@@ -235,6 +236,8 @@ import {extractQueryParams, interpolateQueryParams} from '@/utils/queryParameter
 import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
+import {isDocumentParadigm} from '@/utils/documentView';
+import {DocumentView} from '@/components/ui/DocumentView';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {useColumnOrder} from '@/hooks/useColumnOrder';
 import {useDateTimeColumns} from '@/hooks/useDateTimeColumns';
@@ -900,11 +903,25 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Grid | Chart toggle for a query tab's single result (table tabs keep the grid).
     const resultChartEnabled =
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
-    const resultChart = useResultChartState(resultChartEnabled ? activeTab.id : null);
+    // Document databases also get a read-only Documents view, which is their default.
+    const documentViewEnabled =
+        isDocumentParadigm(allDrivers.find((driver) => driver.id === activeDriver)?.paradigms) &&
+        (activeTab?.result?.columns.length ?? 0) > 0;
+    const resultViewEnabled = resultChartEnabled || documentViewEnabled;
+    const resultViews: ResultView[] = [
+        'grid',
+        ...(documentViewEnabled ? (['documents'] as const) : []),
+        ...(resultChartEnabled ? (['chart', 'map'] as const) : []),
+    ];
+    const resultChart = useResultChartState(
+        resultViewEnabled ? (activeTab?.id ?? null) : null,
+        documentViewEnabled ? 'documents' : 'grid',
+    );
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
     const showResultMap = resultChartEnabled && resultChart.view === 'map';
-    // Chart and Map replace the grid, so the grid's own toolbars step aside for both.
-    const showNonGridResult = showResultChart || showResultMap;
+    const showDocumentView = documentViewEnabled && resultChart.view === 'documents';
+    // Chart, Map and Documents replace the grid, so the grid's own toolbars step aside.
+    const showNonGridResult = showResultChart || showResultMap || showDocumentView;
     const {request: revealRow, reveal: revealGridRow, clear: clearRevealRow} = useRevealRow();
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
@@ -8668,11 +8685,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             </button>
                                         )}
 
-                                        {resultChartEnabled && (
+                                        {resultViewEnabled && (
                                             <ResultViewToggle
                                                 className={
                                                     showNonGridResult ? 'ml-auto' : undefined
                                                 }
+                                                views={resultViews}
                                                 view={resultChart.view}
                                                 onChange={resultChart.setView}
                                             />
@@ -9070,6 +9088,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             tableName={activeTab.activeTable}
                                             connectionId={activeConnectionId}
                                         />
+                                    ) : showDocumentView && activeTab.result ? (
+                                        <div className="flex-1 min-h-0 overflow-hidden">
+                                            <DocumentView
+                                                columns={activeTab.result.columns}
+                                                rows={activeTab.result.rows}
+                                            />
+                                        </div>
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <OrderedDataGrid

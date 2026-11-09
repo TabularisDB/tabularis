@@ -3227,6 +3227,7 @@
       "viewLabel": "Вид результата",
       "viewGrid": "Таблица",
       "viewChart": "График",
+      "viewDocuments": "Документы",
       "chartType": "Тип графика",
       "typeBar": "Столбцы",
       "typeLine": "Линии",
@@ -4673,6 +4674,14 @@
     "searchActions": "Поиск действий",
     "toggleSidebar": "Показать/скрыть боковую панель",
     "toggleRightSidebar": "Переключить правую боковую панель"
+  },
+  "documentView": {
+    "label": "Документы",
+    "expand": "Развернуть {{name}}",
+    "collapse": "Свернуть {{name}}",
+    "empty": "пусто",
+    "noDocuments": "Нет документов",
+    "showMore": "Показать ещё (осталось {{count}})"
   },
   "testRows": {
     "contextMenuLabel": "Сгенерировать тестовые строки…",
