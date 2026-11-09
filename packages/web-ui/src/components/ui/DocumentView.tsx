@@ -117,7 +117,7 @@ function Field({name, value}: FieldProps) {
                     aria-label={label}
                     title={label}
                     onClick={() => setOpen((current) => !current)}
-                    className="flex w-3.5 shrink-0 items-center justify-center self-center rounded-sm text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                    className="flex w-3.5 shrink-0 select-none items-center justify-center self-center rounded-sm text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                 >
                     <ChevronRight
                         size={12}
@@ -177,7 +177,7 @@ export function DocumentView({columns, rows}: DocumentViewProps) {
         <div
             role="list"
             aria-label={t('documentView.label')}
-            className="h-full space-y-2 overflow-auto bg-base p-3 font-mono text-[13px]"
+            className="h-full select-text space-y-2 overflow-auto bg-base p-3 font-mono text-[13px]"
         >
             {shown.map((row, index) => (
                 <DocumentCard key={index} columns={columns} row={row} />
