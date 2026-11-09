@@ -183,6 +183,7 @@ import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {isDocumentParadigm} from '@/utils/documentView';
+import {flattenExtendedRows} from '@/utils/extendedJson';
 import {DocumentView} from '@/components/ui/DocumentView';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {notifyQueryFinished} from '@/utils/queryNotification';
@@ -682,9 +683,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const resultChartEnabled =
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
     // Document databases also get a read-only Documents view, which is their default.
-    const documentViewEnabled =
-        isDocumentParadigm(allDrivers.find((driver) => driver.id === activeDriver)?.paradigms) &&
-        (activeTab?.result?.columns.length ?? 0) > 0;
+    const isDocumentDriver = isDocumentParadigm(
+        allDrivers.find((driver) => driver.id === activeDriver)?.paradigms,
+    );
+    const documentViewEnabled = isDocumentDriver && (activeTab?.result?.columns.length ?? 0) > 0;
+    // The grid shows and edits plain text, so it gets BSON types (ids, dates) without their
+    // Extended JSON wrappers; the Documents view keeps them to show the types.
+    const activeResultRows = activeTab?.result?.rows;
+    const gridRows = useMemo(
+        () =>
+            isDocumentDriver && activeResultRows
+                ? flattenExtendedRows(activeResultRows)
+                : activeResultRows,
+        [isDocumentDriver, activeResultRows],
+    );
     const resultViewEnabled = resultChartEnabled || documentViewEnabled;
     const resultViews: ResultView[] = [
         'grid',
@@ -7208,7 +7220,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 ref={dataGridCommandTargetRef}
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}-${Object.keys(activeTab.pendingInsertions || {}).length}`}
                                                 columns={activeTab.result?.columns || []}
-                                                data={activeTab.result?.rows || []}
+                                                data={gridRows || []}
                                                 tableName={activeTab.activeTable}
                                                 pkColumns={rowIdentity?.columns ?? null}
                                                 isKeyless={rowIdentity?.isKeyless}

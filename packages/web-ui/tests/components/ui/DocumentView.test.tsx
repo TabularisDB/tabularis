@@ -68,6 +68,40 @@ describe('DocumentView', () => {
         expect(screen.getAllByText('assets')).toHaveLength(1);
     });
 
+    it('shows BSON types the way a Mongo shell writes them', () => {
+        render(
+            <DocumentView
+                columns={['_id', 'ref', 'at', 'price']}
+                rows={[
+                    [
+                        {$uuid: '00f5cca7-0987-4c5f-87d4-5671e95697c8'},
+                        {$oid: '65f0c0ffee0123456789abcd'},
+                        {$date: '2026-04-24T22:03:44.845Z'},
+                        {$numberDecimal: '19.99'},
+                    ],
+                ]}
+            />,
+        );
+        expect(
+            screen.getByText("UUID('00f5cca7-0987-4c5f-87d4-5671e95697c8')"),
+        ).toBeInTheDocument();
+        expect(screen.getByText("ObjectId('65f0c0ffee0123456789abcd')")).toBeInTheDocument();
+        expect(screen.getByText('2026-04-24T22:03:44.845Z')).toBeInTheDocument();
+        expect(screen.getByText("Decimal128('19.99')")).toBeInTheDocument();
+    });
+
+    it('does not fold a typed value as if it were a nested object', () => {
+        render(<DocumentView columns={['_id']} rows={[[{$uuid: 'u'}]]} />);
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('decodes typed values inside nested objects and arrays', () => {
+        render(<DocumentView columns={['owners']} rows={[[[{id: {$uuid: 'u-1'}}]]]} />);
+        fireEvent.click(screen.getAllByRole('button', {name: 'documentView.expand'})[0]);
+        fireEvent.click(screen.getAllByRole('button', {name: 'documentView.expand'})[0]);
+        expect(screen.getByText("UUID('u-1')")).toBeInTheDocument();
+    });
+
     it('shows numbers and booleans as written', () => {
         render(<DocumentView columns={['n', 'ok']} rows={[[42, false]]} />);
         expect(screen.getByText('42')).toBeInTheDocument();
