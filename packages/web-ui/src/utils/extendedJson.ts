@@ -100,7 +100,7 @@ export function asExtendedScalar(value: unknown): ExtendedScalar | null {
     }
 }
 
-/** Compass-style text for a scalar: `ObjectId('...')`, `UUID('...')`, the bare ISO date, and so on. */
+/** Shell-notation text for a scalar: `ObjectId('...')`, `UUID('...')`, the bare ISO date, and so on. */
 export function formatExtendedScalar(scalar: ExtendedScalar): string {
     switch (scalar.kind) {
         case 'objectId':

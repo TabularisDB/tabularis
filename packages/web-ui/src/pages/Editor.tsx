@@ -8305,6 +8305,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             resetToken={toolbarResetTokens[activeTab?.id ?? ''] ?? 0}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
+                            queryStyle={isDocumentDriver ? 'document' : 'sql'}
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}
