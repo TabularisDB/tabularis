@@ -116,6 +116,14 @@ describe('DocumentView', () => {
         expect(shown.textContent).toContain('…');
     });
 
+    it('lets the user select and copy values, despite the app-wide no-select rule', () => {
+        render(<DocumentView columns={['name']} rows={[['Ana']]} />);
+        expect(screen.getByRole('list').className).toContain('select-text');
+        // The fold toggles stay out of a selection.
+        render(<DocumentView columns={['owners']} rows={[[['x']]]} />);
+        expect(screen.getByRole('button').className).toContain('select-none');
+    });
+
     it('says so when there are no documents', () => {
         render(<DocumentView columns={columns} rows={[]} />);
         expect(screen.getByText('documentView.noDocuments')).toBeInTheDocument();
