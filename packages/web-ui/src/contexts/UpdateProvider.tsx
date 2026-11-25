@@ -1,4 +1,4 @@
-import {useCallback, useState, useEffect, type ReactNode} from 'react';
+import {useCallback, useState, useEffect, useRef, type ReactNode} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {UpdateContext, type UpdateCheckResult} from './UpdateContext';
@@ -28,6 +28,11 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
     const [error, setError] = useState<string | null>(null);
     const [isUpToDate, setIsUpToDate] = useState(false);
     const [installationSource, setInstallationSource] = useState<string | null>(null);
+    // Checks can overlap (the startup check and a manual one). Only the latest
+    // check may write its result and clear isChecking. A background check never
+    // starts while another check runs, so it cannot replace a manual result.
+    const latestCheckRef = useRef(0);
+    const checkRunningRef = useRef(false);
 
     // Native updater events do not exist in browser-hosted sessions.
     useEffect(() => {
@@ -50,7 +55,11 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
     const checkForUpdates = useCallback(
         async (force = false) => {
             if (!nativeUpdater) return;
+            if (!force && checkRunningRef.current) return;
 
+            const check = ++latestCheckRef.current;
+            const isLatest = () => check === latestCheckRef.current;
+            checkRunningRef.current = true;
             setIsChecking(true);
             setError(null);
             setIsUpToDate(false);
@@ -58,6 +67,7 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                 const result = await invoke<UpdateCheckResult>('check_for_updates', {
                     force,
                 });
+                if (!isLatest()) return;
                 setAvailableUpdate(result.hasUpdate ? result : null);
                 if (result.hasUpdate) {
                     // A manual check (force) always surfaces an available update. Only a
@@ -67,6 +77,7 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                     let dismissed = false;
                     if (!force) {
                         const config = await client.call('get_config', undefined);
+                        if (!isLatest()) return;
                         dismissed = config.lastDismissedVersion === result.latestVersion;
                     }
 
@@ -84,10 +95,14 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                 }
             } catch (err) {
                 console.error('Failed to check for updates:', err);
+                if (!isLatest()) return;
                 setError(toErrorMessage(err));
                 setIsUpToDate(false);
             } finally {
-                setIsChecking(false);
+                if (isLatest()) {
+                    checkRunningRef.current = false;
+                    setIsChecking(false);
+                }
             }
         },
         [client, nativeUpdater],

@@ -31,6 +31,7 @@ const createOperations = (): TauriPlatformOperations => ({
     setNativeWindowTheme: vi.fn(),
     setInterfaceScale: vi.fn().mockResolvedValue(undefined),
     setAppMenu: vi.fn().mockResolvedValue(undefined),
+    focusCurrentWindow: vi.fn().mockResolvedValue(undefined),
     getSystemIsDark: vi.fn().mockResolvedValue(false),
     listenForSystemThemeChanges: vi.fn().mockResolvedValue(vi.fn()),
     currentWindowLabel: vi.fn(() => 'main'),
@@ -62,6 +63,12 @@ describe('TauriPlatformCapabilities', () => {
         const operations = createOperations();
         await new TauriPlatformCapabilities(operations).setInterfaceScale(1.25);
         expect(operations.setInterfaceScale).toHaveBeenCalledWith(1.25);
+    });
+
+    it('delegates focusing the current window', async () => {
+        const operations = createOperations();
+        await new TauriPlatformCapabilities(operations).focusCurrentWindow();
+        expect(operations.focusCurrentWindow).toHaveBeenCalledOnce();
     });
 
     it('normalizes Tauri input and save dialog paths as opaque references', async () => {

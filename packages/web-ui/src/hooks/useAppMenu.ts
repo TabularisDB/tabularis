@@ -26,7 +26,8 @@ export function useAppMenu() {
     const navigate = useNavigate();
     const {openPalette} = useCommandPaletteDispatch();
     const {isMac} = useKeybindings();
-    const {checkForUpdates, installationSource, updaterMode} = useUpdate();
+    const {checkForUpdates, installationSource, isChecking, isDownloading, updaterMode} =
+        useUpdate();
 
     const enabled = shouldInstallAppMenu({
         environment: platform.negotiation.environment,
@@ -39,7 +40,8 @@ export function useAppMenu() {
             check_for_updates: () => {
                 // The Info tab shows the result of the check.
                 navigate(APP_MENU_SETTINGS_INFO_PATH);
-                if (updaterMode === 'native' && !installationSource) void checkForUpdates(true);
+                const canCheck = updaterMode === 'native' && !installationSource;
+                if (canCheck && !isChecking && !isDownloading) void checkForUpdates(true);
             },
             open_settings: () => navigate('/settings'),
             new_connection: () => navigate('/connections', {state: {openNew: true}}),
@@ -54,7 +56,16 @@ export function useAppMenu() {
             report_issue: () => void platform.openExternalUrl(APP_MENU_LINKS.report_issue),
             open_discord: () => void platform.openExternalUrl(APP_MENU_LINKS.open_discord),
         }),
-        [checkForUpdates, installationSource, navigate, openPalette, platform, updaterMode],
+        [
+            checkForUpdates,
+            installationSource,
+            isChecking,
+            isDownloading,
+            navigate,
+            openPalette,
+            platform,
+            updaterMode,
+        ],
     );
 
     // Native menu items keep the callback they were built with; the ref lets them
@@ -74,7 +85,17 @@ export function useAppMenu() {
                     : {
                           id: `tabularis:${entry.id}`,
                           label: t(entry.labelKey),
-                          run: () => handlersRef.current[entry.id](),
+                          run: () => {
+                              // The menu bar is shared by every window, but the actions
+                              // change this one, so it must not stay behind another window.
+                              // Links open in the browser and leave the app as it is.
+                              if (!(entry.id in APP_MENU_LINKS)) {
+                                  platform.focusCurrentWindow?.().catch((err: unknown) => {
+                                      console.error('Failed to focus the main window:', err);
+                                  });
+                              }
+                              handlersRef.current[entry.id]();
+                          },
                       },
             ),
         }));

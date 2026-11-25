@@ -9,8 +9,11 @@ const openPaletteMock = vi.fn();
 const checkForUpdatesMock = vi.fn();
 const openExternalUrlMock = vi.fn(async () => undefined);
 const setAppMenuMock = vi.fn(async (_sections: readonly AppMenuSectionSpec[]) => undefined);
+const focusCurrentWindowMock = vi.fn(async () => undefined);
 let environment = 'tauri';
 let installationSource: string | null = null;
+let isChecking = false;
+let isDownloading = false;
 
 vi.mock('react-router-dom', () => ({useNavigate: () => navigateMock}));
 vi.mock('react-i18next', () => ({useTranslation: () => ({t: (key: string) => key})}));
@@ -22,6 +25,8 @@ vi.mock('@/hooks/useUpdate', () => ({
     useUpdate: () => ({
         checkForUpdates: checkForUpdatesMock,
         installationSource,
+        isChecking,
+        isDownloading,
         updaterMode: 'native',
     }),
 }));
@@ -32,6 +37,7 @@ const platform = {
     currentWindowLabel: () => 'main',
     openExternalUrl: openExternalUrlMock,
     setAppMenu: setAppMenuMock,
+    focusCurrentWindow: focusCurrentWindowMock,
 };
 vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => platform}));
 
@@ -53,6 +59,8 @@ describe('useAppMenu', () => {
         vi.clearAllMocks();
         environment = 'tauri';
         installationSource = null;
+        isChecking = false;
+        isDownloading = false;
     });
 
     it('installs translated entries with the update check right after About', async () => {
@@ -86,6 +94,31 @@ describe('useAppMenu', () => {
 
         expect(navigateMock).toHaveBeenCalledWith('/settings?tab=info');
         expect(checkForUpdatesMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a check is running', () => (isChecking = true)],
+        ['an update is downloading', () => (isDownloading = true)],
+    ])('does not start another update check while %s', async (_case, arrange) => {
+        arrange();
+        renderHook(() => useAppMenu());
+        await waitFor(() => expect(setAppMenuMock).toHaveBeenCalled());
+
+        clickItem('check_for_updates');
+
+        expect(navigateMock).toHaveBeenCalledWith('/settings?tab=info');
+        expect(checkForUpdatesMock).not.toHaveBeenCalled();
+    });
+
+    it('brings the main window to the front for in-app actions only', async () => {
+        renderHook(() => useAppMenu());
+        await waitFor(() => expect(setAppMenuMock).toHaveBeenCalled());
+
+        clickItem('open_settings');
+        expect(focusCurrentWindowMock).toHaveBeenCalledOnce();
+
+        clickItem('open_website');
+        expect(focusCurrentWindowMock).toHaveBeenCalledOnce();
     });
 
     it('routes file, view and help entries to their actions', async () => {

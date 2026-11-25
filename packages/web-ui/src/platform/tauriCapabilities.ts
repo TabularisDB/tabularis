@@ -85,6 +85,7 @@ export interface TauriPlatformOperations {
     setNativeWindowTheme(theme: NativeWindowTheme | null): Promise<void>;
     setInterfaceScale(factor: number): Promise<void>;
     setAppMenu(sections: readonly AppMenuSectionSpec[]): Promise<void>;
+    focusCurrentWindow(): Promise<void>;
     getSystemIsDark(): Promise<boolean>;
     listenForSystemThemeChanges(onChange: SystemThemeListener): Promise<() => void>;
     currentWindowLabel(): string;
@@ -360,6 +361,12 @@ const defaultTauriOperations: TauriPlatformOperations = {
     setNativeWindowTheme: (theme) => getCurrentWindow().setTheme(theme),
     setInterfaceScale: (factor) => getCurrentWebview().setZoom(factor),
     setAppMenu: installTauriAppMenu,
+    focusCurrentWindow: async () => {
+        const appWindow = getCurrentWindow();
+        await appWindow.show();
+        await appWindow.unminimize();
+        await appWindow.setFocus();
+    },
     getSystemIsDark: getTauriSystemIsDark,
     listenForSystemThemeChanges: listenForTauriSystemThemeChanges,
     currentWindowLabel: () => getCurrentWindow().label,
@@ -610,6 +617,10 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
 
     setAppMenu(sections: readonly AppMenuSectionSpec[]): Promise<void> {
         return this.operations.setAppMenu(sections);
+    }
+
+    focusCurrentWindow(): Promise<void> {
+        return this.operations.focusCurrentWindow();
     }
 
     getSystemIsDark(): Promise<boolean> {

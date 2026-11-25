@@ -332,6 +332,145 @@ describe('UpdateProvider', () => {
         });
     });
 
+    it('keeps the result of the latest check when two checks overlap', async () => {
+        const result = (latestVersion: string): UpdateCheckResult => ({
+            hasUpdate: true,
+            currentVersion: '1.0.0',
+            latestVersion,
+            releaseNotes: '',
+            releaseUrl: '',
+            publishedAt: '',
+            downloadUrls: [],
+        });
+        const pending: ((value: UpdateCheckResult) => void)[] = [];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_installation_source') return Promise.resolve(null);
+            if (cmd === 'check_for_updates') {
+                return new Promise((resolve) => pending.push(resolve));
+            }
+            if (cmd === 'get_config') {
+                return Promise.resolve({
+                    lastDismissedVersion: '',
+                    autoCheckUpdatesOnStartup: false,
+                });
+            }
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(UpdateProvider, null, children);
+        const {result: hook} = renderHook(() => useUpdate(), {wrapper});
+
+        let first!: Promise<void>;
+        let second!: Promise<void>;
+        act(() => {
+            first = hook.current.checkForUpdates(false);
+            second = hook.current.checkForUpdates(true);
+        });
+        await waitFor(() => expect(pending).toHaveLength(2));
+
+        await act(async () => {
+            pending[1](result('1.2.0'));
+            await second;
+        });
+        expect(hook.current.isChecking).toBe(false);
+
+        await act(async () => {
+            pending[0](result('1.1.0'));
+            await first;
+        });
+        expect(hook.current.updateInfo?.latestVersion).toBe('1.2.0');
+        expect(hook.current.isChecking).toBe(false);
+    });
+
+    it('does not let a background check replace a running manual check', async () => {
+        const pending: ((value: UpdateCheckResult) => void)[] = [];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_installation_source') return Promise.resolve(null);
+            if (cmd === 'check_for_updates') {
+                return new Promise((resolve) => pending.push(resolve));
+            }
+            if (cmd === 'get_config') return Promise.resolve({autoCheckUpdatesOnStartup: false});
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(UpdateProvider, null, children);
+        const {result: hook} = renderHook(() => useUpdate(), {wrapper});
+
+        let manual!: Promise<void>;
+        await act(async () => {
+            manual = hook.current.checkForUpdates(true);
+            await hook.current.checkForUpdates(false);
+        });
+        expect(pending).toHaveLength(1);
+
+        await act(async () => {
+            pending[0]({
+                hasUpdate: true,
+                currentVersion: '1.0.0',
+                latestVersion: '1.1.0',
+                releaseNotes: '',
+                releaseUrl: '',
+                publishedAt: '',
+                downloadUrls: [],
+            });
+            await manual;
+        });
+        expect(hook.current.updateInfo?.latestVersion).toBe('1.1.0');
+        expect(hook.current.isChecking).toBe(false);
+    });
+
+    it('stays checking until the latest of two overlapping checks finishes', async () => {
+        const upToDate: UpdateCheckResult = {
+            hasUpdate: false,
+            currentVersion: '1.0.0',
+            latestVersion: '1.0.0',
+            releaseNotes: '',
+            releaseUrl: '',
+            publishedAt: '',
+            downloadUrls: [],
+        };
+        const pending: ((value: UpdateCheckResult) => void)[] = [];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_installation_source') return Promise.resolve(null);
+            if (cmd === 'check_for_updates') {
+                return new Promise((resolve) => pending.push(resolve));
+            }
+            if (cmd === 'get_config') return Promise.resolve({autoCheckUpdatesOnStartup: false});
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(UpdateProvider, null, children);
+        const {result: hook} = renderHook(() => useUpdate(), {wrapper});
+
+        let first!: Promise<void>;
+        let second!: Promise<void>;
+        act(() => {
+            first = hook.current.checkForUpdates(false);
+            second = hook.current.checkForUpdates(true);
+        });
+        await waitFor(() => expect(pending).toHaveLength(2));
+
+        await act(async () => {
+            pending[0](upToDate);
+            await first;
+        });
+        expect(hook.current.isChecking).toBe(true);
+        expect(hook.current.isUpToDate).toBe(false);
+
+        await act(async () => {
+            pending[1](upToDate);
+            await second;
+        });
+        expect(hook.current.isChecking).toBe(false);
+        expect(hook.current.isUpToDate).toBe(true);
+    });
+
     it('should download and install update', async () => {
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_installation_source') return Promise.resolve(null);
