@@ -109,11 +109,17 @@ pub fn returns_result_set_for(query: &str, hash_comments: bool) -> bool {
 
 /// Whether the statement has a `RETURNING` clause of its own: a top-level
 /// token, not one inside a comment, a string, a quoted name or a
-/// parenthesized subquery.
+/// parenthesized subquery. The keyword may touch punctuation
+/// (`RETURNING*`), so only the leading word of a token is compared.
 fn has_returning_clause(statement: &str, rules: ScanRules) -> bool {
     tokenize_sql_with_pos(statement, rules)
         .iter()
-        .any(|(token, _)| token.eq_ignore_ascii_case("RETURNING"))
+        .any(|(token, _)| {
+            let word_end = token
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(token.len());
+            token[..word_end].eq_ignore_ascii_case("RETURNING")
+        })
 }
 
 /// Check if a query type supports EXPLAIN.

@@ -175,6 +175,9 @@ fn test_returns_result_set_for_dml_with_returning() {
         "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE RETURNING t.id",
         "REPLACE INTO t VALUES (1) RETURNING id",
         "INSERT INTO t SELECT * FROM s RETURNING\n  id",
+        // The keyword may touch punctuation.
+        "DELETE FROM t RETURNING*",
+        "UPDATE t SET a = 1 RETURNING*;",
     ] {
         assert!(returns_result_set(q), "{q}");
     }
@@ -189,6 +192,8 @@ fn test_returns_result_set_for_dml_with_returning() {
         "UPDATE orders SET status = 'closed' WHERE id = 1 -- RETURNING is not needed here",
         "UPDATE orders SET status = 'closed' --RETURNING id",
         "DELETE FROM t /* RETURNING id */ WHERE id = 1",
+        // A longer name that starts with the keyword is not the clause.
+        "UPDATE t SET returning_count = 1",
     ] {
         assert!(!returns_result_set(q), "{q}");
     }
