@@ -21,8 +21,14 @@ import {toErrorMessage} from '@/utils/errors';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import type {DbPrivilegeCatalog, DbUserGrantSet, DbUserInfo} from '@/api/contract';
 
-const scopeKey = (s: Pick<DbUserGrantSet, 'database' | 'table'>) =>
-    `${s.database ?? '*'}\0${s.table ?? '*'}`;
+interface PrivilegeScope {
+    database: string | null;
+    schema: string | null;
+    table: string | null;
+}
+
+const scopeKey = (s: Pick<DbUserGrantSet, 'database' | 'schema' | 'table'>) =>
+    `${s.database ?? '*'}\0${s.schema ?? '*'}\0${s.table ?? '*'}`;
 
 interface Props {
     connectionId: string;
@@ -30,9 +36,9 @@ interface Props {
 }
 
 /**
- * One editable scope (global / database / table): checkboxes reflect the
- * account's current privileges; toggling builds a grant/revoke diff applied
- * on demand.
+ * One editable scope (global / database / schema / table): checkboxes reflect
+ * the account's current privileges; toggling builds a grant/revoke diff
+ * applied on demand.
  */
 function ScopeCard({
     scope,
@@ -41,43 +47,54 @@ function ScopeCard({
     busy,
     onApply,
 }: {
-    scope: {database: string | null; table: string | null};
+    scope: PrivilegeScope;
     original: string[];
     catalog: DbPrivilegeCatalog;
     busy: boolean;
-    onApply: (
-        scope: {database: string | null; table: string | null},
-        toGrant: string[],
-        toRevoke: string[],
-    ) => Promise<boolean>;
+    onApply: (scope: PrivilegeScope, toGrant: string[], toRevoke: string[]) => Promise<boolean>;
 }) {
     const {t} = useTranslation();
+    const supportsHost = catalog.supports_host ?? true;
     // The parent keys this card on scope + original privileges, so a refresh
     // after an apply remounts it with a fresh initial state — no sync effect.
     const [checked, setChecked] = useState<Set<string>>(new Set(original));
 
-    const options =
-        scope.database === null
+    const isGlobal = scope.database === null && scope.schema === null && scope.table === null;
+    const isSchema = scope.schema !== null && scope.table === null;
+    const isDatabase = scope.database !== null && scope.schema === null && scope.table === null;
+
+    const options = isGlobal
+        ? supportsHost
             ? [...catalog.database, ...catalog.global]
-            : scope.table === null
-              ? catalog.database
-              : catalog.table;
+            : catalog.global
+        : isDatabase
+          ? catalog.database
+          : isSchema
+            ? (catalog.schema ?? [])
+            : catalog.table;
 
     const toGrant = [...checked].filter((p) => !original.includes(p));
     const toRevoke = original.filter((p) => !checked.has(p));
     const dirty = toGrant.length > 0 || toRevoke.length > 0;
 
-    const title =
-        scope.database === null
+    const title = isGlobal
+        ? supportsHost
             ? t('userManagement.globalScope')
-            : scope.table === null
+            : t('userManagement.roleAttributesScope')
+        : isDatabase
+          ? supportsHost
               ? scope.database
+              : t('userManagement.databaseScope', {database: scope.database})
+          : isSchema
+            ? t('userManagement.schemaScope', {schema: scope.schema})
+            : scope.schema
+              ? `${scope.schema}.${scope.table}`
               : `${scope.database}.${scope.table}`;
 
     return (
         <div className="rounded-lg border border-default bg-elevated p-3 space-y-2.5">
             <div className="flex items-center gap-2">
-                {scope.database === null ? (
+                {isGlobal ? (
                     <Globe size={13} className="text-accent shrink-0" />
                 ) : (
                     <Table2 size={13} className="text-muted shrink-0" />
@@ -158,9 +175,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
 
     const [grants, setGrants] = useState<string[]>([]);
     const [grantSets, setGrantSets] = useState<DbUserGrantSet[]>([]);
-    const [extraScopes, setExtraScopes] = useState<
-        {database: string | null; table: string | null}[]
-    >([]);
+    const [extraScopes, setExtraScopes] = useState<PrivilegeScope[]>([]);
     const [grantsLoading, setGrantsLoading] = useState(false);
     const [grantsError, setGrantsError] = useState<string | null>(null);
 
@@ -171,13 +186,22 @@ export function UserManagementView({connectionId, isActive}: Props) {
         database: [],
         global: [],
         table: [],
+        schema: [],
+        supports_host: true,
     });
+    const supportsHost = catalog.supports_host ?? true;
+    const hasSchemas = (catalog.schema?.length ?? 0) > 0;
+    const formatAccount = useCallback(
+        (u: Pick<DbUserInfo, 'user' | 'host'>) => (supportsHost ? `${u.user}@${u.host}` : u.user),
+        [supportsHost],
+    );
 
     // Create-user form
     const [creating, setCreating] = useState(false);
     const [newUser, setNewUser] = useState('');
     const [newHost, setNewHost] = useState('%');
     const [newPassword, setNewPassword] = useState('');
+    const [newCanLogin, setNewCanLogin] = useState(true);
     const [newScopeDb, setNewScopeDb] = useState('');
     const [newPrivs, setNewPrivs] = useState<Set<string>>(new Set());
 
@@ -187,7 +211,9 @@ export function UserManagementView({connectionId, isActive}: Props) {
 
     // Add-scope form
     const [addingScope, setAddingScope] = useState(false);
+    const [addScopeKind, setAddScopeKind] = useState<'database' | 'schema'>('database');
     const [addDb, setAddDb] = useState('');
+    const [addSchema, setAddSchema] = useState('');
     const [addTable, setAddTable] = useState('');
 
     useEffect(() => {
@@ -249,22 +275,27 @@ export function UserManagementView({connectionId, isActive}: Props) {
     const filteredUsers = useMemo(() => {
         const q = filter.trim().toLowerCase();
         if (!q) return users;
-        return users.filter((u) => `${u.user}@${u.host}`.toLowerCase().includes(q));
-    }, [users, filter]);
+        return users.filter((u) => formatAccount(u).toLowerCase().includes(q));
+    }, [users, filter, formatAccount]);
 
     // Cards to render: the global scope always, then every scope carrying
     // grants, then scopes added locally in this session.
     const scopeCards = useMemo(() => {
         const cards: {
-            scope: {database: string | null; table: string | null};
+            scope: PrivilegeScope;
             original: string[];
-        }[] = [{scope: {database: null, table: null}, original: []}];
+        }[] = [{scope: {database: null, schema: null, table: null}, original: []}];
         for (const s of grantSets) {
-            const existing = cards.find((c) => scopeKey(c.scope) === scopeKey(s));
+            const normalized: PrivilegeScope = {
+                database: s.database ?? null,
+                schema: s.schema ?? null,
+                table: s.table ?? null,
+            };
+            const existing = cards.find((c) => scopeKey(c.scope) === scopeKey(normalized));
             if (existing) existing.original = s.privileges;
             else
                 cards.push({
-                    scope: {database: s.database, table: s.table},
+                    scope: normalized,
                     original: s.privileges,
                 });
         }
@@ -293,12 +324,13 @@ export function UserManagementView({connectionId, isActive}: Props) {
     const handleCreate = () =>
         runAction(async () => {
             const user = newUser.trim();
-            const host = newHost.trim() || '%';
+            const host = supportsHost ? newHost.trim() || '%' : '';
             await client.call('create_db_user', {
                 connectionId,
                 user,
                 host,
                 password: newPassword,
+                ...(supportsHost ? {} : {login: newCanLogin}),
             });
             // Initial privileges, scoped to the chosen database (or globally
             // when the field is left empty on purpose).
@@ -317,16 +349,22 @@ export function UserManagementView({connectionId, isActive}: Props) {
             setNewUser('');
             setNewHost('%');
             setNewPassword('');
+            setNewCanLogin(true);
             setNewScopeDb('');
             setNewPrivs(new Set());
             await refreshUsers();
-            setSelected({user, host, locked: false});
+            setSelected({
+                user,
+                host,
+                locked: supportsHost ? false : !newCanLogin,
+                ...(supportsHost ? {} : {can_login: newCanLogin}),
+            });
         });
 
     const handleDrop = async (account: DbUserInfo) => {
         const ok = await confirm(
             t('userManagement.dropConfirm', {
-                account: `${account.user}@${account.host}`,
+                account: formatAccount(account),
             }),
             {title: t('userManagement.dropTitle'), kind: 'warning'},
         );
@@ -358,22 +396,31 @@ export function UserManagementView({connectionId, isActive}: Props) {
         });
 
     const handleApplyScope = async (
-        scope: {database: string | null; table: string | null},
+        scope: PrivilegeScope,
         toGrant: string[],
         toRevoke: string[],
     ): Promise<boolean> => {
         if (!selected) return false;
+        const scopeLabel =
+            scope.database === null && scope.schema === null && scope.table === null
+                ? supportsHost
+                    ? '*.*'
+                    : t('userManagement.roleAttributesLabel')
+                : scope.schema !== null && scope.table === null
+                  ? `SCHEMA ${scope.schema}`
+                  : scope.table === null
+                    ? supportsHost
+                        ? `${scope.database}.*`
+                        : `DATABASE ${scope.database}`
+                    : scope.schema !== null
+                      ? `${scope.schema}.${scope.table}`
+                      : `${scope.database}.${scope.table}`;
         if (toRevoke.length > 0) {
             const ok = await confirm(
                 t('userManagement.revokeConfirm', {
-                    account: `${selected.user}@${selected.host}`,
+                    account: formatAccount(selected),
                     privileges: toRevoke.join(', '),
-                    scope:
-                        scope.database === null
-                            ? '*.*'
-                            : scope.table === null
-                              ? `${scope.database}.*`
-                              : `${scope.database}.${scope.table}`,
+                    scope: scopeLabel,
                 }),
                 {title: t('userManagement.revokeTitle'), kind: 'warning'},
             );
@@ -385,6 +432,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
                 user: selected.user,
                 host: selected.host,
                 database: scope.database,
+                ...(scope.schema !== null ? {schema: scope.schema} : {}),
                 table: scope.table,
             };
             // Revoke first: switching away from ALL PRIVILEGES is expressed as
@@ -481,9 +529,19 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                 <UserRound size={13} className="text-muted shrink-0" />
                                 <span className="text-xs truncate flex-1">
                                     {u.user}
-                                    <span className="text-muted">@{u.host}</span>
+                                    {supportsHost && <span className="text-muted">@{u.host}</span>}
                                 </span>
-                                {u.locked && (
+                                {u.can_login === false && (
+                                    <span className="text-[10px] px-1 py-0.5 rounded bg-surface-secondary text-muted shrink-0">
+                                        {t('userManagement.noLogin')}
+                                    </span>
+                                )}
+                                {u.is_superuser && (
+                                    <span className="text-[10px] px-1 py-0.5 rounded bg-accent-primary/15 text-accent shrink-0">
+                                        {t('userManagement.superuser')}
+                                    </span>
+                                )}
+                                {u.locked && u.can_login === undefined && (
                                     <Lock
                                         size={11}
                                         className="text-accent-warning shrink-0"
@@ -525,18 +583,22 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                 spellCheck={false}
                                 className="flex-1 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
                             />
-                            <span className="text-muted text-xs">@</span>
-                            <input
-                                autoCorrect="off"
-                                autoCapitalize="off"
-                                autoComplete="off"
-                                type="text"
-                                value={newHost}
-                                onChange={(e) => setNewHost(e.target.value)}
-                                placeholder="%"
-                                spellCheck={false}
-                                className="w-28 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
-                            />
+                            {supportsHost && (
+                                <>
+                                    <span className="text-muted text-xs">@</span>
+                                    <input
+                                        autoCorrect="off"
+                                        autoCapitalize="off"
+                                        autoComplete="off"
+                                        type="text"
+                                        value={newHost}
+                                        onChange={(e) => setNewHost(e.target.value)}
+                                        placeholder="%"
+                                        spellCheck={false}
+                                        className="w-28 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
+                                    />
+                                </>
+                            )}
                         </div>
                         <input
                             autoCorrect="off"
@@ -549,11 +611,23 @@ export function UserManagementView({connectionId, isActive}: Props) {
                             placeholder={t('userManagement.passwordPlaceholder')}
                             className="w-full max-w-md px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
                         />
+                        {!supportsHost && (
+                            <label className="flex items-center gap-2 text-xs text-secondary cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={newCanLogin}
+                                    onChange={(e) => setNewCanLogin(e.target.checked)}
+                                />
+                                {t('userManagement.canLogin')}
+                            </label>
+                        )}
 
                         {/* Initial privileges (optional) */}
                         <div className="space-y-2 pt-1 border-t border-default/60">
                             <p className="text-[11px] text-muted">
-                                {t('userManagement.initialPrivilegesHint')}
+                                {supportsHost
+                                    ? t('userManagement.initialPrivilegesHint')
+                                    : t('userManagement.initialPrivilegesHintRole')}
                             </p>
                             <div className="flex items-center gap-2 max-w-md">
                                 <label className="text-xs text-muted shrink-0">
@@ -566,27 +640,36 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                     type="text"
                                     value={newScopeDb}
                                     onChange={(e) => {
-                                        setNewScopeDb(e.target.value);
-                                        if (e.target.value.trim() !== '') {
-                                            setNewPrivs(
-                                                (prev) =>
-                                                    new Set(
-                                                        [...prev].filter((p) =>
-                                                            catalog.database.includes(p),
-                                                        ),
-                                                    ),
-                                            );
-                                        }
+                                        const nextDb = e.target.value;
+                                        setNewScopeDb(nextDb);
+                                        const allowed =
+                                            nextDb.trim() === ''
+                                                ? supportsHost
+                                                    ? [...catalog.database, ...catalog.global]
+                                                    : catalog.global
+                                                : catalog.database;
+                                        setNewPrivs(
+                                            (prev) =>
+                                                new Set(
+                                                    [...prev].filter((p) => allowed.includes(p)),
+                                                ),
+                                        );
                                     }}
                                     list="user-mgmt-databases"
-                                    placeholder={t('userManagement.scopePlaceholder')}
+                                    placeholder={
+                                        supportsHost
+                                            ? t('userManagement.scopePlaceholder')
+                                            : t('userManagement.scopePlaceholderRole')
+                                    }
                                     spellCheck={false}
                                     className="flex-1 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
                                 />
                             </div>
                             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-1.5">
                                 {(newScopeDb.trim() === ''
-                                    ? [...catalog.database, ...catalog.global]
+                                    ? supportsHost
+                                        ? [...catalog.database, ...catalog.global]
+                                        : catalog.global
                                     : catalog.database
                                 ).map((p) => (
                                     <label
@@ -635,9 +718,21 @@ export function UserManagementView({connectionId, isActive}: Props) {
                         <div className="flex items-center gap-3 flex-wrap">
                             <h2 className="text-base font-semibold text-primary">
                                 {selected.user}
-                                <span className="text-muted">@{selected.host}</span>
+                                {supportsHost && (
+                                    <span className="text-muted">@{selected.host}</span>
+                                )}
                             </h2>
-                            {selected.locked && (
+                            {selected.can_login === false && (
+                                <span className="text-[11px] px-1.5 py-0.5 rounded bg-surface-secondary text-muted">
+                                    {t('userManagement.noLogin')}
+                                </span>
+                            )}
+                            {selected.is_superuser && (
+                                <span className="text-[11px] px-1.5 py-0.5 rounded bg-accent-primary/15 text-accent">
+                                    {t('userManagement.superuser')}
+                                </span>
+                            )}
+                            {selected.locked && selected.can_login === undefined && (
                                 <span className="flex items-center gap-1 text-[11px] text-accent-warning">
                                     <Lock size={11} /> {t('userManagement.locked')}
                                 </span>
@@ -707,46 +802,107 @@ export function UserManagementView({connectionId, isActive}: Props) {
 
                             {addingScope && (
                                 <div className="flex items-center gap-2 flex-wrap max-w-xl p-2 rounded-lg border border-strong bg-elevated">
-                                    <input
-                                        autoCorrect="off"
-                                        autoCapitalize="off"
-                                        autoComplete="off"
-                                        type="text"
-                                        value={addDb}
-                                        onChange={(e) => setAddDb(e.target.value)}
-                                        list="user-mgmt-databases"
-                                        placeholder={t('userManagement.databasePlaceholder')}
-                                        autoFocus
-                                        spellCheck={false}
-                                        className="w-44 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
-                                    />
-                                    <span className="text-muted text-xs">.</span>
-                                    <input
-                                        autoCorrect="off"
-                                        autoCapitalize="off"
-                                        autoComplete="off"
-                                        type="text"
-                                        value={addTable}
-                                        onChange={(e) => setAddTable(e.target.value)}
-                                        placeholder={t('userManagement.tablePlaceholder')}
-                                        spellCheck={false}
-                                        className="w-44 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
-                                    />
+                                    {hasSchemas && (
+                                        <select
+                                            value={addScopeKind}
+                                            onChange={(e) =>
+                                                setAddScopeKind(
+                                                    e.target.value as 'database' | 'schema',
+                                                )
+                                            }
+                                            aria-label={t('userManagement.scopeType')}
+                                            className="px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary focus:border-focus focus:outline-none"
+                                        >
+                                            <option value="database">
+                                                {t('userManagement.scopeDatabaseOption')}
+                                            </option>
+                                            <option value="schema">
+                                                {t('userManagement.scopeSchemaOption')}
+                                            </option>
+                                        </select>
+                                    )}
+                                    {(!hasSchemas || addScopeKind === 'database') && (
+                                        <input
+                                            autoCorrect="off"
+                                            autoCapitalize="off"
+                                            autoComplete="off"
+                                            type="text"
+                                            value={addDb}
+                                            onChange={(e) => setAddDb(e.target.value)}
+                                            list="user-mgmt-databases"
+                                            placeholder={t('userManagement.databasePlaceholder')}
+                                            autoFocus
+                                            spellCheck={false}
+                                            className="w-44 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
+                                        />
+                                    )}
+                                    {hasSchemas && addScopeKind === 'schema' && (
+                                        <input
+                                            autoCorrect="off"
+                                            autoCapitalize="off"
+                                            autoComplete="off"
+                                            type="text"
+                                            value={addSchema}
+                                            onChange={(e) => setAddSchema(e.target.value)}
+                                            placeholder={t('userManagement.schemaPlaceholder')}
+                                            autoFocus
+                                            spellCheck={false}
+                                            className="w-36 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
+                                        />
+                                    )}
+                                    {(!hasSchemas || addScopeKind === 'schema') && (
+                                        <>
+                                            <span className="text-muted text-xs">.</span>
+                                            <input
+                                                autoCorrect="off"
+                                                autoCapitalize="off"
+                                                autoComplete="off"
+                                                type="text"
+                                                value={addTable}
+                                                onChange={(e) => setAddTable(e.target.value)}
+                                                placeholder={t('userManagement.tablePlaceholder')}
+                                                spellCheck={false}
+                                                className="w-44 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
+                                            />
+                                        </>
+                                    )}
                                     <button
                                         onClick={() => {
+                                            if (hasSchemas && addScopeKind === 'schema') {
+                                                if (!addSchema.trim()) return;
+                                                setExtraScopes((prev) => [
+                                                    ...prev,
+                                                    {
+                                                        database: null,
+                                                        schema: addSchema.trim(),
+                                                        table: addTable.trim() || null,
+                                                    },
+                                                ]);
+                                                setAddSchema('');
+                                                setAddTable('');
+                                                setAddingScope(false);
+                                                return;
+                                            }
                                             if (!addDb.trim()) return;
                                             setExtraScopes((prev) => [
                                                 ...prev,
                                                 {
                                                     database: addDb.trim(),
-                                                    table: addTable.trim() || null,
+                                                    schema: null,
+                                                    table: hasSchemas
+                                                        ? null
+                                                        : addTable.trim() || null,
                                                 },
                                             ]);
                                             setAddDb('');
                                             setAddTable('');
                                             setAddingScope(false);
                                         }}
-                                        disabled={!addDb.trim()}
+                                        disabled={
+                                            hasSchemas && addScopeKind === 'schema'
+                                                ? !addSchema.trim()
+                                                : !addDb.trim()
+                                        }
                                         className="px-2.5 py-1.5 rounded-md bg-accent-primary hover:bg-accent-primary/90 disabled:opacity-50 text-inverse text-xs transition-colors"
                                     >
                                         {t('userManagement.add')}

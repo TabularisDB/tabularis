@@ -3464,7 +3464,20 @@
     "addScope": "Thêm cơ sở dữ liệu / bảng",
     "databasePlaceholder": "cơ sở dữ liệu",
     "tablePlaceholder": "bảng (không bắt buộc)",
-    "initialPrivilegesHint": "Không bắt buộc: các quyền được cấp ngay sau khi tạo. Chọn một cơ sở dữ liệu, hoặc để trống để cấp quyền toàn cục."
+    "initialPrivilegesHint": "Không bắt buộc: các quyền được cấp ngay sau khi tạo. Chọn một cơ sở dữ liệu, hoặc để trống để cấp quyền toàn cục.",
+    "roleAttributesScope": "Thuộc tính vai trò (Toàn cục)",
+    "roleAttributesLabel": "thuộc tính vai trò",
+    "databaseScope": "CƠ SỞ DỮ LIỆU {{database}}",
+    "schemaScope": "LƯỢC ĐỒ {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Cho phép đăng nhập (LOGIN)",
+    "scopePlaceholderRole": "Trống = thuộc tính vai trò",
+    "initialPrivilegesHintRole": "Tùy chọn: quyền ban đầu được cấp ngay sau khi tạo. Chọn cơ sở dữ liệu hoặc để trống cho thuộc tính vai trò.",
+    "scopeType": "Loại phạm vi",
+    "scopeDatabaseOption": "Cơ sở dữ liệu",
+    "scopeSchemaOption": "Lược đồ",
+    "schemaPlaceholder": "lược đồ"
   },
   "deepLink": {
     "installTitle": "Cài plugin từ registry",

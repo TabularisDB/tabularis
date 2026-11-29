@@ -3414,7 +3414,20 @@
     "addScope": "データベース / テーブルを追加",
     "databasePlaceholder": "データベース",
     "tablePlaceholder": "テーブル（任意）",
-    "initialPrivilegesHint": "任意: 作成直後に付与する初期権限です。データベースを選択するか、空のままにするとグローバルに付与されます。"
+    "initialPrivilegesHint": "任意: 作成直後に付与する初期権限です。データベースを選択するか、空のままにするとグローバルに付与されます。",
+    "roleAttributesScope": "ロール属性 (グローバル)",
+    "roleAttributesLabel": "ロール属性",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "ログイン可能 (LOGIN)",
+    "scopePlaceholderRole": "空欄 = ロール属性",
+    "initialPrivilegesHintRole": "任意: 作成直後に付与する初期権限です。データベースを選択するか、空欄のままロール属性を設定してください。",
+    "scopeType": "スコープ種別",
+    "scopeDatabaseOption": "データベース",
+    "scopeSchemaOption": "スキーマ",
+    "schemaPlaceholder": "スキーマ"
   },
   "deepLink": {
     "installTitle": "レジストリからプラグインをインストール",

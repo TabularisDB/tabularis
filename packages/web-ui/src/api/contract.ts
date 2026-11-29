@@ -410,16 +410,21 @@ export interface DbUserInfo {
     user: string;
     host: string;
     locked: boolean;
+    can_login?: boolean;
+    is_superuser?: boolean;
 }
 
 export interface DbPrivilegeCatalog {
     database: string[];
     global: string[];
     table: string[];
+    schema?: string[];
+    supports_host?: boolean;
 }
 
 export interface DbUserGrantSet {
     database: string | null;
+    schema?: string | null;
     table: string | null;
     privileges: string[];
 }
@@ -1217,7 +1222,11 @@ export interface CommandMap {
     get_db_users: CommandDefinition<ConnectionIdRequest, DbUserInfo[], 'sensitive'>;
     get_db_user_grants: CommandDefinition<DbUserTargetRequest, string[], 'sensitive'>;
     get_db_user_privileges: CommandDefinition<DbUserTargetRequest, DbUserGrantSet[], 'sensitive'>;
-    create_db_user: CommandDefinition<DbUserTargetRequest & {password: string}, void, 'sensitive'>;
+    create_db_user: CommandDefinition<
+        DbUserTargetRequest & {password: string; login?: boolean},
+        void,
+        'sensitive'
+    >;
     drop_db_user: CommandDefinition<DbUserTargetRequest, void, 'sensitive'>;
     set_db_user_password: CommandDefinition<
         DbUserTargetRequest & {password: string},
@@ -1227,6 +1236,7 @@ export interface CommandMap {
     apply_db_user_privileges: CommandDefinition<
         DbUserTargetRequest & {
             database: string | null;
+            schema?: string | null;
             table: string | null;
             privileges: string[];
             grant: boolean;

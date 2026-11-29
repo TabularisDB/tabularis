@@ -3480,7 +3480,20 @@
     "addScope": "Добавить базу данных / таблицу",
     "databasePlaceholder": "база данных",
     "tablePlaceholder": "таблица (необязательно)",
-    "initialPrivilegesHint": "Необязательно: начальные привилегии, выдаваемые сразу после создания. Выберите базу данных или оставьте поле пустым, чтобы выдать их глобально."
+    "initialPrivilegesHint": "Необязательно: начальные привилегии, выдаваемые сразу после создания. Выберите базу данных или оставьте поле пустым, чтобы выдать их глобально.",
+    "roleAttributesScope": "Атрибуты роли (Глобально)",
+    "roleAttributesLabel": "атрибуты роли",
+    "databaseScope": "БД {{database}}",
+    "schemaScope": "СХЕМА {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Разрешён вход (LOGIN)",
+    "scopePlaceholderRole": "Пусто = атрибуты роли",
+    "initialPrivilegesHintRole": "Необязательно: начальные привилегии сразу после создания. Укажите базу данных или оставьте пустым для атрибутов роли.",
+    "scopeType": "Тип области",
+    "scopeDatabaseOption": "База данных",
+    "scopeSchemaOption": "Схема",
+    "schemaPlaceholder": "схема"
   },
   "connectionCatalogue": {
     "deprecated": "Устарел",

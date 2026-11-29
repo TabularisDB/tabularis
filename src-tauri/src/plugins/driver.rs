@@ -2108,13 +2108,18 @@ impl DatabaseDriver for RpcDriver {
         user: &str,
         host: &str,
         password: &str,
+        login: Option<bool>,
     ) -> Result<(), String> {
-        self.process
-            .call(
-                "create_db_user",
-                json!({ "params": self.with_primary_database(params), "user": user, "host": host, "password": password }),
-            )
-            .await?;
+        let mut payload = json!({
+            "params": self.with_primary_database(params),
+            "user": user,
+            "host": host,
+            "password": password,
+        });
+        if let Some(can_login) = login {
+            payload["login"] = json!(can_login);
+        }
+        self.process.call("create_db_user", payload).await?;
         Ok(())
     }
 
@@ -2171,23 +2176,25 @@ impl DatabaseDriver for RpcDriver {
         user: &str,
         host: &str,
         database: Option<&str>,
+        schema: Option<&str>,
         table: Option<&str>,
         privileges: &[String],
         grant: bool,
     ) -> Result<(), String> {
+        let mut payload = json!({
+            "params": self.with_primary_database(params),
+            "user": user,
+            "host": host,
+            "database": database,
+            "table": table,
+            "privileges": privileges,
+            "grant": grant
+        });
+        if let Some(schema_name) = schema {
+            payload["schema"] = json!(schema_name);
+        }
         self.process
-            .call(
-                "apply_db_user_privileges",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "user": user,
-                    "host": host,
-                    "database": database,
-                    "table": table,
-                    "privileges": privileges,
-                    "grant": grant
-                }),
-            )
+            .call("apply_db_user_privileges", payload)
             .await?;
         Ok(())
     }

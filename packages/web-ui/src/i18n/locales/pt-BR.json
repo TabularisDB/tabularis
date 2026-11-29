@@ -3503,7 +3503,20 @@
     "addScope": "Adicionar banco de dados / tabela",
     "databasePlaceholder": "banco de dados",
     "tablePlaceholder": "tabela (opcional)",
-    "initialPrivilegesHint": "Opcional: privilégios iniciais concedidos logo após a criação. Escolha um banco de dados ou deixe vazio para conceder globalmente."
+    "initialPrivilegesHint": "Opcional: privilégios iniciais concedidos logo após a criação. Escolha um banco de dados ou deixe vazio para conceder globalmente.",
+    "roleAttributesScope": "Atributos da função (Global)",
+    "roleAttributesLabel": "atributos da função",
+    "databaseScope": "BANCO {{database}}",
+    "schemaScope": "ESQUEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Pode fazer login (LOGIN)",
+    "scopePlaceholderRole": "Vazio = atributos da função",
+    "initialPrivilegesHintRole": "Opcional: privilégios iniciais concedidos após a criação. Escolha um banco ou deixe vazio para atributos da função.",
+    "scopeType": "Tipo de escopo",
+    "scopeDatabaseOption": "Banco de dados",
+    "scopeSchemaOption": "Esquema",
+    "schemaPlaceholder": "esquema"
   },
   "deepLink": {
     "installTitle": "Instalar plugin do registro",

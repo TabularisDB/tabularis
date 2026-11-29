@@ -3459,7 +3459,20 @@
     "addScope": "Magdagdag ng database / talahanayan",
     "databasePlaceholder": "database",
     "tablePlaceholder": "talahanayan (opsyonal)",
-    "initialPrivilegesHint": "Opsyonal: mga paunang pribilehiyong ibibigay agad pagkatapos gumawa. Pumili ng database, o iwanang walang laman para ibigay ito nang global."
+    "initialPrivilegesHint": "Opsyonal: mga paunang pribilehiyong ibibigay agad pagkatapos gumawa. Pumili ng database, o iwanang walang laman para ibigay ito nang global.",
+    "roleAttributesScope": "Mga katangian ng role (Global)",
+    "roleAttributesLabel": "mga katangian ng role",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Maaaring mag-login (LOGIN)",
+    "scopePlaceholderRole": "Walang laman = mga katangian ng role",
+    "initialPrivilegesHintRole": "Opsyonal: mga paunang pribilehiyo pagkatapos ng paggawa. Pumili ng database o iwanang walang laman para sa mga katangian ng role.",
+    "scopeType": "Uri ng saklaw",
+    "scopeDatabaseOption": "Database",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "schema"
   },
   "connectionCatalogue": {
     "deprecated": "Deprecated",
