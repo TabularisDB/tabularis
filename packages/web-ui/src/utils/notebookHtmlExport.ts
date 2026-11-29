@@ -1,6 +1,8 @@
-import type {NotebookCell} from '@/types/notebook';
+import type {QueryResult} from '@/types/editor';
+import type {CellChartConfig, NotebookCell} from '@/types/notebook';
 import {formatCellValue} from './dataGrid';
 import {escapeHtml} from './escape';
+import {canRenderChart, transformResultToChartData, type ChartDataPoint} from './notebookChart';
 
 function renderMarkdownCell(content: string): string {
     // Basic markdown to HTML: headings, bold, italic, code, lists
@@ -55,6 +57,13 @@ function renderSqlCell(cell: NotebookCell, index: number): string {
             html += ` · ${Math.round(cell.executionTime)}ms`;
         }
         html += `</div>`;
+        const chart = renderCellChart(
+            cell.result,
+            cell.chartConfig,
+            cell.error,
+            cell.isChartVisible,
+        );
+        html += chart;
         html += `<table class="result-table">`;
         html += `<thead><tr>${cell.result.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead>`;
         html += `<tbody>`;
@@ -66,6 +75,242 @@ function renderSqlCell(cell: NotebookCell, index: number): string {
 
     html += `</div>`;
     return html;
+}
+
+// The exported document has no theme CSS, so chart colors are the colors of
+// the export's own dark palette. Everything is drawn as inline SVG: no scripts,
+// external stylesheets or image requests.
+const CHART_WIDTH = 800;
+const CHART_BASE_HEIGHT = 250;
+const CHART_LEFT = 56;
+const CHART_RIGHT = 20;
+const CHART_TOP = 18;
+const CHART_BOTTOM = 34;
+const CHART_SERIES = [
+    '#58a6ff',
+    '#3fb950',
+    '#d29922',
+    '#f85149',
+    '#bc8cff',
+    '#39c5cf',
+    '#ff7b72',
+    '#8b949e',
+];
+
+function chartNumber(value: number): string {
+    return Number.isFinite(value) ? String(Math.round(value * 100) / 100) : '0';
+}
+
+function chartValue(value: unknown): number {
+    return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function chartText(value: string, maxLength = 22): string {
+    return escapeHtml(value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value);
+}
+
+function formatTick(value: number): string {
+    if (value === 0) return '0';
+    const absolute = Math.abs(value);
+    const sign = value < 0 ? '-' : '';
+    if (absolute >= 1e9) return `${sign}${Number((absolute / 1e9).toFixed(1))}B`;
+    if (absolute >= 1e6) return `${sign}${Number((absolute / 1e6).toFixed(1))}M`;
+    if (absolute >= 1e3) return `${sign}${Number((absolute / 1e3).toFixed(1))}k`;
+    return `${sign}${Number(absolute.toPrecision(2))}`;
+}
+
+function chartBounds(data: ChartDataPoint[], valueColumns: string[]): {min: number; max: number} {
+    let min = 0;
+    let max = 0;
+    for (const point of data) {
+        for (const column of valueColumns) {
+            const value = chartValue(point[column]);
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+        }
+    }
+    if (min === max) max = min + 1;
+    return {min, max};
+}
+
+function chartLegendHeight(seriesCount: number): number {
+    return seriesCount > 1 ? Math.ceil(seriesCount / 4) * 18 + 8 : 0;
+}
+
+function renderChartGrid(min: number, max: number, top: number, bottom: number): string {
+    let svg = '';
+    for (let step = 0; step <= 4; step += 1) {
+        const value = min + ((max - min) * step) / 4;
+        const y = top + ((max - value) / (max - min)) * (bottom - top);
+        svg += `<line x1="${CHART_LEFT}" y1="${chartNumber(y)}" x2="${
+            CHART_WIDTH - CHART_RIGHT
+        }" y2="${chartNumber(y)}" stroke="${step === 0 ? '#484f58' : '#21262d'}" />`;
+        svg += `<text x="${CHART_LEFT - 8}" y="${chartNumber(y + 3)}" text-anchor="end" fill="#8b949e" font-size="10">${formatTick(value)}</text>`;
+    }
+    return svg;
+}
+
+function renderChartXLabels(data: ChartDataPoint[], bottom: number, groupWidth: number): string {
+    const step = Math.max(1, Math.ceil(data.length / 10));
+    let svg = '';
+    data.forEach((point, index) => {
+        if (index % step !== 0 && index !== data.length - 1) return;
+        const x = CHART_LEFT + (index + 0.5) * groupWidth;
+        svg += `<text x="${chartNumber(x)}" y="${bottom + 16}" text-anchor="middle" fill="#8b949e" font-size="10">${chartText(point.label, 14)}</text>`;
+    });
+    return svg;
+}
+
+function renderChartLegend(valueColumns: string[]): string {
+    if (valueColumns.length <= 1) return '';
+    return valueColumns
+        .map((column, index) => {
+            const x = CHART_LEFT + (index % 4) * 180;
+            const y = CHART_BASE_HEIGHT + 14 + Math.floor(index / 4) * 18;
+            return `<rect x="${x}" y="${y - 8}" width="9" height="9" rx="2" fill="${
+                CHART_SERIES[index % CHART_SERIES.length]
+            }" /><text x="${x + 14}" y="${y}" fill="#c9d1d9" font-size="10">${chartText(
+                column,
+            )}</text>`;
+        })
+        .join('');
+}
+
+function wrapChartSvg(content: string, height: number, description: string): string {
+    const label = escapeHtml(description);
+    return `<svg viewBox="0 0 ${CHART_WIDTH} ${height}" width="100%" height="${height}" role="img" aria-label="${label}" xmlns="http://www.w3.org/2000/svg"><title>${label}</title>${content}</svg>`;
+}
+
+function chartDescription(config: CellChartConfig): string {
+    const kind = config.type.charAt(0).toUpperCase() + config.type.slice(1);
+    return `${kind} chart: ${config.labelColumn} by ${config.valueColumns.join(', ')}`;
+}
+
+function renderCartesianChart(data: ChartDataPoint[], config: CellChartConfig): string {
+    const {min, max} = chartBounds(data, config.valueColumns);
+    const legendHeight = chartLegendHeight(config.valueColumns.length);
+    const height = CHART_BASE_HEIGHT + legendHeight;
+    const bottom = CHART_BASE_HEIGHT - CHART_BOTTOM;
+    const plotHeight = bottom - CHART_TOP;
+    const groupWidth = (CHART_WIDTH - CHART_LEFT - CHART_RIGHT) / data.length;
+    const xFor = (index: number) => CHART_LEFT + (index + 0.5) * groupWidth;
+    const yFor = (value: number) => CHART_TOP + ((max - value) / (max - min)) * plotHeight;
+
+    let svg = renderChartGrid(min, max, CHART_TOP, bottom);
+    svg += renderChartXLabels(data, bottom, groupWidth);
+
+    if (config.type === 'bar') {
+        const slotWidth = groupWidth / config.valueColumns.length;
+        const barWidth = Math.max(1, Math.min(28, slotWidth * 0.72));
+        const zeroY = yFor(0);
+        data.forEach((point, row) => {
+            config.valueColumns.forEach((column, series) => {
+                const value = chartValue(point[column]);
+                if (value === 0) return;
+                const y = yFor(value);
+                const x =
+                    xFor(row) - groupWidth / 2 + series * slotWidth + (slotWidth - barWidth) / 2;
+                svg += `<rect x="${chartNumber(x)}" y="${chartNumber(Math.min(y, zeroY))}" width="${chartNumber(
+                    barWidth,
+                )}" height="${chartNumber(Math.max(1, Math.abs(zeroY - y)))}" rx="3" fill="${
+                    CHART_SERIES[series % CHART_SERIES.length]
+                }" />`;
+            });
+        });
+    } else {
+        const dotStep = Math.max(1, Math.ceil(data.length / 40));
+        config.valueColumns.forEach((column, series) => {
+            const color = CHART_SERIES[series % CHART_SERIES.length];
+            const points = data
+                .map(
+                    (point, row) =>
+                        `${chartNumber(xFor(row))},${chartNumber(yFor(chartValue(point[column])))}`,
+                )
+                .join(' ');
+            svg += `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" />`;
+            data.forEach((point, row) => {
+                if (row % dotStep !== 0 && row !== data.length - 1) return;
+                svg += `<circle cx="${chartNumber(xFor(row))}" cy="${chartNumber(
+                    yFor(chartValue(point[column])),
+                )}" r="2.5" fill="${color}" />`;
+            });
+        });
+    }
+
+    svg += renderChartLegend(config.valueColumns);
+    return wrapChartSvg(svg, height, chartDescription(config));
+}
+
+function renderPieChart(data: ChartDataPoint[], config: CellChartConfig): string {
+    const column = config.valueColumns[0];
+    const values = data.map((point) => Math.max(0, chartValue(point[column])));
+    const total = values.reduce((sum, value) => sum + value, 0);
+    if (total <= 0) return '';
+
+    const centerX = 180;
+    const centerY = CHART_BASE_HEIGHT / 2;
+    const radius = 95;
+    const height = Math.max(
+        CHART_BASE_HEIGHT,
+        36 + values.filter((value) => value > 0).length * 18,
+    );
+    let angle = -Math.PI / 2;
+    let svg = '';
+    let legendRow = 0;
+
+    data.forEach((point, index) => {
+        const share = values[index] / total;
+        if (share <= 0) return;
+        const color = CHART_SERIES[index % CHART_SERIES.length];
+        const end = angle + share * 2 * Math.PI;
+        if (share >= 0.9999) {
+            svg += `<circle cx="${centerX}" cy="${centerY}" r="${radius}" fill="${color}" />`;
+        } else {
+            const largeArc = end - angle > Math.PI ? 1 : 0;
+            const x1 = centerX + radius * Math.cos(angle);
+            const y1 = centerY + radius * Math.sin(angle);
+            const x2 = centerX + radius * Math.cos(end);
+            const y2 = centerY + radius * Math.sin(end);
+            svg += `<path d="M ${centerX} ${centerY} L ${chartNumber(x1)} ${chartNumber(
+                y1,
+            )} A ${radius} ${radius} 0 ${largeArc} 1 ${chartNumber(x2)} ${chartNumber(
+                y2,
+            )} Z" fill="${color}" stroke="#0d1117" />`;
+            if (share >= 0.08) {
+                const middle = angle + (end - angle) / 2;
+                const labelX = centerX + radius * 0.65 * Math.cos(middle);
+                const labelY = centerY + radius * 0.65 * Math.sin(middle);
+                svg += `<text x="${chartNumber(labelX)}" y="${chartNumber(
+                    labelY + 3,
+                )}" text-anchor="middle" fill="#0d1117" font-size="10" font-weight="600">${Math.round(
+                    share * 100,
+                )}%</text>`;
+            }
+        }
+        angle = end;
+        const legendY = 24 + legendRow * 18;
+        legendRow += 1;
+        svg += `<rect x="320" y="${legendY - 9}" width="9" height="9" rx="2" fill="${color}" /><text x="334" y="${legendY}" fill="#c9d1d9" font-size="10">${chartText(
+            point.label,
+            28,
+        )} · ${Math.round(share * 100)}%</text>`;
+    });
+
+    return wrapChartSvg(svg, height, chartDescription(config));
+}
+
+function renderCellChart(
+    result: QueryResult,
+    config: CellChartConfig | null | undefined,
+    error?: string,
+    isChartVisible?: boolean,
+): string {
+    if (!config || isChartVisible === false || error || !canRenderChart(result)) return '';
+    const data = transformResultToChartData(result, config);
+    if (data.length === 0) return '';
+    const svg =
+        config.type === 'pie' ? renderPieChart(data, config) : renderCartesianChart(data, config);
+    return svg ? `<div class="cell-chart">${svg}</div>` : '';
 }
 
 const CSS = `
@@ -82,6 +327,8 @@ const CSS = `
   .sql-code { background: #0d1117; padding: 1rem; margin: 0; font-size: .85rem; overflow-x: auto; color: #79c0ff; }
   .cell-meta { padding: .4rem 1rem; font-size: .75rem; color: #8b949e; background: #161b22; border-top: 1px solid #21262d; }
   .cell-error { padding: .75rem 1rem; background: #3d1114; color: #f85149; font-size: .85rem; border-top: 1px solid #48211d; }
+  .cell-chart { padding: 1rem 1rem .25rem; background: #0d1117; border-top: 1px solid #21262d; }
+  .cell-chart svg { display: block; width: 100%; height: auto; }
   .result-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
   .result-table th { background: #161b22; padding: .4rem .75rem; text-align: left; border: 1px solid #21262d; color: #8b949e; font-weight: 600; }
   .result-table td { padding: .4rem .75rem; border: 1px solid #21262d; }
