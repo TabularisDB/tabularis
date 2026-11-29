@@ -1954,6 +1954,159 @@ describe('DataGrid cell range selection', () => {
         expect(writeText).toHaveBeenCalledWith('60');
     });
 
+    it('summarizes an entire selected column', () => {
+        render(<DataGrid columns={['amount']} data={[[10], [20]]} readonly />);
+
+        fireEvent.click(screen.getByLabelText('dataGrid.selectColumn'));
+
+        expect(screen.getByLabelText('dataGrid.selectionSummary')).toBeInTheDocument();
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '15',
+        );
+    });
+
+    it('uses staged cell values in a selected column', () => {
+        render(
+            <DataGrid
+                columns={['id', 'amount']}
+                data={[
+                    [1, 10],
+                    [2, 20],
+                ]}
+                pkColumns={['id']}
+                pendingChanges={{
+                    [serializePkKey({id: 2})]: {
+                        pkOriginalValue: {id: 2},
+                        changes: {amount: 25},
+                    },
+                }}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '35',
+        );
+    });
+
+    it('summarizes an entire selected row', () => {
+        const {container} = render(
+            <DataGrid
+                columns={['first', 'second']}
+                data={[
+                    [10, 20],
+                    [30, 40],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+
+        expect(screen.getByLabelText('dataGrid.selectionSummary')).toBeInTheDocument();
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '10',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '20',
+        );
+    });
+
+    it('counts overlapping row and column selections only once', () => {
+        render(
+            <DataGrid
+                columns={['first', 'second']}
+                data={[
+                    [1, 10],
+                    [2, 20],
+                ]}
+                selectedRows={new Set([0])}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[0]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '13',
+        );
+    });
+
+    it.each([
+        {colIndex: 0, count: '2', sum: '3', average: '1.5', minimum: '1', maximum: '2'},
+        {colIndex: 1, count: '2', sum: '30', average: '15', minimum: '10', maximum: '20'},
+    ])('summarizes logical duplicate-name column $colIndex', (expected) => {
+        render(
+            <DataGrid
+                columns={['x', 'x']}
+                data={[
+                    [1, 10],
+                    [2, 20],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[expected.colIndex]);
+
+        for (const [key, value] of Object.entries(expected)) {
+            if (key === 'colIndex') continue;
+            const label = `dataGrid.selection${key[0].toUpperCase()}${key.slice(1)}`;
+            expect(screen.getByText(label).nextElementSibling).toHaveTextContent(String(value));
+        }
+    });
+
+    it('uses indexed originals with name-keyed staged edits for duplicate columns', () => {
+        render(
+            <DataGrid
+                columns={['id', 'x', 'x']}
+                data={[
+                    [1, 1, 10],
+                    [2, 2, 20],
+                ]}
+                pkColumns={['id']}
+                pendingChanges={{
+                    [serializePkKey({id: 1})]: {
+                        pkOriginalValue: {id: 1},
+                        changes: {x: 11},
+                    },
+                }}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '13',
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[2]);
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '31',
+        );
+    });
+
     it('removes the summary when a range is collapsed to one cell', () => {
         renderGrid();
 
@@ -2439,6 +2592,40 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         );
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '9666666666665558',
+        );
+    });
+
+    it('excludes hidden and masked cells from row and column summaries', () => {
+        const {container} = render(
+            <DataGrid
+                columns={['amount', 'credit_card', 'hidden']}
+                data={[
+                    [10, '4111111111111111', 999],
+                    [20, '5555555555554444', 888],
+                ]}
+                hiddenColumns={new Set([2])}
+                readonly
+            />,
+        );
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+        fireEvent.click(container.querySelector('tr[data-row-index="1"] td')!, {shiftKey: true});
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+        expect(screen.queryByLabelText('dataGrid.selectionSummary')).not.toBeInTheDocument();
+
+        fireEvent.click(container.querySelector('button[title="dataGrid.revealColumn"]')!);
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '9666666666665555',
         );
     });
 

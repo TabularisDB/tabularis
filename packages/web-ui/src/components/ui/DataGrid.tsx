@@ -1088,33 +1088,71 @@ export const DataGrid = React.memo(function DataGrid({
     );
 
     const selectionSummary = useMemo(() => {
-        if (!cellRange) return null;
-        if (
-            cellRange.minRow < 0 ||
-            cellRange.maxRow >= mergedRows.length ||
-            cellRange.minCol < 0 ||
-            cellRange.maxCol >= columns.length
-        ) {
-            return null;
-        }
+        const range =
+            cellRange &&
+            cellRange.minRow >= 0 &&
+            cellRange.maxRow < mergedRows.length &&
+            cellRange.minCol >= 0 &&
+            cellRange.maxCol < columns.length
+                ? cellRange
+                : null;
+        if (!range && selectedRowIndices.size === 0 && selectedColIndices.size === 0) return null;
 
         const values: unknown[] = [];
         const columnTypes: (string | undefined)[] = [];
-        for (let rowIndex = cellRange.minRow; rowIndex <= cellRange.maxRow; rowIndex++) {
+        const rowPkValues: (string | null | undefined)[] = [];
+        const inRange = (rowIndex: number, colIndex: number) =>
+            range !== null &&
+            rowIndex >= range.minRow &&
+            rowIndex <= range.maxRow &&
+            colIndex >= range.minCol &&
+            colIndex <= range.maxCol;
+        const addCell = (rowIndex: number, colIndex: number) => {
+            if (hiddenColIndices.has(colIndex) || isCellMasked(rowIndex, colIndex)) return;
             const mergedRow = mergedRows[rowIndex];
-            if (!mergedRow) continue;
-            const rowData = buildRowDataWithPending(
-                mergedRow.rowData,
-                mergedRow.type === 'insertion',
-            );
-            for (let colIndex = cellRange.minCol; colIndex <= cellRange.maxCol; colIndex++) {
-                if (hiddenColIndices.has(colIndex) || isCellMasked(rowIndex, colIndex)) {
-                    continue;
+            const columnName = columns[colIndex];
+            if (!mergedRow || columnName === undefined) return;
+
+            let value = mergedRow.rowData[colIndex];
+            if (mergedRow.type === 'existing') {
+                let pkVal = rowPkValues[rowIndex];
+                if (pkVal === undefined) {
+                    pkVal =
+                        pkIndexMaps.length > 0 && pkColumns
+                            ? serializePkKey(buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps))
+                            : null;
+                    rowPkValues[rowIndex] = pkVal;
                 }
-                const columnName = columns[colIndex];
-                if (columnName !== undefined) {
-                    values.push(rowData[columnName]);
-                    columnTypes.push(columnTypeMap?.get(columnName));
+                value = resolveExistingCellDisplay(value, pkVal, pkColumns, pendingChanges, {
+                    colName: columnName,
+                    autoIncrementColumns,
+                    defaultValueColumns,
+                    nullableColumns,
+                }).displayValue;
+            }
+
+            values.push(value);
+            columnTypes.push(columnTypeMap?.get(columnName));
+        };
+
+        if (range) {
+            for (let rowIndex = range.minRow; rowIndex <= range.maxRow; rowIndex++) {
+                for (let colIndex = range.minCol; colIndex <= range.maxCol; colIndex++) {
+                    addCell(rowIndex, colIndex);
+                }
+            }
+        }
+        for (const rowIndex of selectedRowIndices) {
+            if (rowIndex < 0 || rowIndex >= mergedRows.length) continue;
+            for (const colIndex of visibleColIndices) {
+                if (!inRange(rowIndex, colIndex)) addCell(rowIndex, colIndex);
+            }
+        }
+        for (const colIndex of selectedColIndices) {
+            if (colIndex < 0 || colIndex >= columns.length) continue;
+            for (let rowIndex = 0; rowIndex < mergedRows.length; rowIndex++) {
+                if (!selectedRowIndices.has(rowIndex) && !inRange(rowIndex, colIndex)) {
+                    addCell(rowIndex, colIndex);
                 }
             }
         }
@@ -1122,12 +1160,20 @@ export const DataGrid = React.memo(function DataGrid({
         return values.length >= 2 ? summarizeSelection(values, columnTypes) : null;
     }, [
         cellRange,
+        selectedRowIndices,
+        selectedColIndices,
         mergedRows,
         columns,
+        visibleColIndices,
         hiddenColIndices,
-        buildRowDataWithPending,
         isCellMasked,
         columnTypeMap,
+        pkIndexMaps,
+        pkColumns,
+        pendingChanges,
+        autoIncrementColumns,
+        defaultValueColumns,
+        nullableColumns,
     ]);
 
     // Keep the sidebar's onChangeRef always pointing at the latest logic.
