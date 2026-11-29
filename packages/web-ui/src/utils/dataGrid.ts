@@ -11,6 +11,7 @@ import {escapeRegExp} from './escape';
 import type {FormatTone} from './conditionalFormatting';
 import {DEFAULT_FONT_SIZE} from './settings';
 import type {ResultGridDensity} from '@/contexts/SettingsContext';
+import {isTextColumn} from './text';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
 export const USE_DEFAULT_SENTINEL = '__USE_DEFAULT__';
@@ -76,8 +77,9 @@ interface ExactDecimal {
 }
 
 const NUMERIC_SELECTION_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
-const MAX_SELECTION_EXPONENT_ABSOLUTE = 10_000;
-const MAX_SELECTION_DECIMAL_PLACES = 10_000;
+// Covers database decimals while bounding the scale shared by every selected value.
+const MAX_SELECTION_EXPONENT_ABSOLUTE = 1_000;
+const MAX_SELECTION_DECIMAL_PLACES = 1_000;
 
 function parseExactDecimal(value: unknown): ExactDecimal | null {
     let text: string;
@@ -109,11 +111,11 @@ function parseExactDecimal(value: unknown): ExactDecimal | null {
     const whole = parts[0] || '0';
     const fraction = parts[1] ?? '';
     const digits = `${whole}${fraction}`.replace(/^0+(?=\d)/, '') || '0';
-    let coefficient = BigInt(`${sign}${digits}`);
     const scale = fraction.length - exponent;
     if (scale > MAX_SELECTION_DECIMAL_PLACES || -scale > MAX_SELECTION_EXPONENT_ABSOLUTE) {
         return null;
     }
+    let coefficient = BigInt(`${sign}${digits}`);
 
     if (scale < 0) {
         coefficient *= 10n ** BigInt(-scale);
@@ -142,13 +144,6 @@ function formatExactDecimal(coefficient: bigint, scale: number): string {
     return `${negative ? '-' : ''}${text}`;
 }
 
-function compareDecimals(a: ExactDecimal, b: ExactDecimal): number {
-    const aligned = alignDecimals([a, b]);
-    if (aligned[0].coefficient < aligned[1].coefficient) return -1;
-    if (aligned[0].coefficient > aligned[1].coefficient) return 1;
-    return 0;
-}
-
 function formatAverage(sum: ExactDecimal, count: number): string {
     const scaleFactor = 10n ** BigInt(sum.scale);
     const denominator = BigInt(count) * scaleFactor;
@@ -170,9 +165,16 @@ function formatAverage(sum: ExactDecimal, count: number): string {
     return `${negative ? '-' : ''}${result}`;
 }
 
-export function summarizeSelection(values: readonly unknown[]): SelectionSummary {
+export function summarizeSelection(
+    values: readonly unknown[],
+    columnTypes?: readonly (string | undefined)[],
+): SelectionSummary {
     const numericValues = values
-        .map(parseExactDecimal)
+        .map((value, index) =>
+            typeof value === 'string' && isTextColumn(columnTypes?.[index])
+                ? null
+                : parseExactDecimal(value),
+        )
         .filter((value): value is ExactDecimal => value !== null);
 
     if (numericValues.length === 0) {
@@ -186,15 +188,15 @@ export function summarizeSelection(values: readonly unknown[]): SelectionSummary
     }
 
     const aligned = alignDecimals(numericValues);
-    const scale = aligned.reduce((maximum, value) => Math.max(maximum, value.scale), 0);
+    const scale = aligned[0].scale;
     let sumCoefficient = 0n;
     let minimum = aligned[0];
     let maximum = aligned[0];
 
     for (const value of aligned) {
         sumCoefficient += value.coefficient;
-        if (compareDecimals(value, minimum) < 0) minimum = value;
-        if (compareDecimals(value, maximum) > 0) maximum = value;
+        if (value.coefficient < minimum.coefficient) minimum = value;
+        if (value.coefficient > maximum.coefficient) maximum = value;
     }
 
     const sum = {coefficient: sumCoefficient, scale};

@@ -1959,11 +1959,87 @@ describe('DataGrid cell range selection', () => {
 
         fireEvent.click(screen.getByText('Alice'));
         fireEvent.click(screen.getByText('Seattle'), {shiftKey: true});
-        expect(screen.queryByText('dataGrid.selectionSummary')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('dataGrid.selectionSummary')).toBeInTheDocument();
         expect(screen.getByText('dataGrid.selectionCount')).toBeInTheDocument();
 
         fireEvent.click(screen.getByText('Alice'));
+        expect(screen.queryByLabelText('dataGrid.selectionSummary')).not.toBeInTheDocument();
         expect(screen.queryByText('dataGrid.selectionCount')).not.toBeInTheDocument();
+    });
+
+    it('excludes typed ZIP strings while aggregating DECIMAL strings', () => {
+        render(
+            <DataGrid
+                columns={['zip', 'amount']}
+                data={[
+                    ['00123', '9007199254740993.25'],
+                    ['90210', '0.75'],
+                ]}
+                columnMetadata={[
+                    {
+                        name: 'zip',
+                        data_type: 'TEXT',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                    {
+                        name: 'amount',
+                        data_type: 'DECIMAL(30,2)',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ]}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getByText('00123'));
+        fireEvent.click(screen.getByText('0.75'), {shiftKey: true});
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '4',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '9007199254740994',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '4503599627370497',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '0.75',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '9007199254740993.25',
+        );
+    });
+
+    it('excludes hidden columns from an existing range', () => {
+        const props = {
+            columns: ['first', 'hidden', 'last'],
+            data: [[10, 999, 20]],
+            selectedRows: new Set<number>(),
+            onSelectionChange: vi.fn(),
+            readonly: true,
+        };
+        const {rerender} = render(<DataGrid {...props} hiddenColumns={new Set()} />);
+
+        fireEvent.click(screen.getByText('10'));
+        fireEvent.click(screen.getByText('20'), {shiftKey: true});
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '1029',
+        );
+
+        rerender(<DataGrid {...props} hiddenColumns={new Set([1])} />);
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
     });
 
     it('copies only the range with Cmd/Ctrl+C', async () => {
@@ -2305,6 +2381,65 @@ describe('DataGrid sensitive-column masking (#485)', () => {
             cellAt(container, 1, 1).querySelector('button[title="dataGrid.maskCell"]')!,
         );
         expect(cellAt(container, 1, 1)).toHaveTextContent('••••••');
+    });
+
+    it('keeps masked numeric values out of the summary until revealed', () => {
+        const {container} = render(
+            <DataGrid
+                columns={['id', 'credit_card']}
+                data={[
+                    [1, '4111111111111111'],
+                    [2, '5555555555554444'],
+                ]}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+
+        fireEvent.click(cellAt(container, 0, 0));
+        fireEvent.click(cellAt(container, 1, 1), {shiftKey: true});
+        const summary = screen.getByLabelText('dataGrid.selectionSummary');
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent('3');
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '1.5',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '1',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(summary).not.toHaveTextContent('4111111111111111');
+        expect(summary).not.toHaveTextContent('5555555555554444');
+
+        fireEvent.click(
+            cellAt(container, 0, 1).querySelector('button[title="dataGrid.revealCell"]')!,
+        );
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '4111111111111114',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '1',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '4111111111111111',
+        );
+        expect(summary).not.toHaveTextContent('5555555555554444');
+
+        fireEvent.click(container.querySelector('button[title="dataGrid.revealColumn"]')!);
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '4',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '9666666666665558',
+        );
     });
 
     it('copies the real value from a masked cell (display-only masking)', async () => {
@@ -4211,6 +4346,31 @@ describe('DataGrid transposed layout (#561)', () => {
         expect(cellAt(container, 0, 1)).toHaveClass('bg-accent-primary/15');
         expect(cellAt(container, 1, 1)).toHaveClass('bg-accent-primary/15');
         expect(cellAt(container, 1, 0)).not.toHaveClass('bg-accent-primary/15');
+    });
+
+    it('summarizes a logical range across records', () => {
+        const {container} = renderTransposed({
+            columns: ['amount', 'label'],
+            data: [
+                [10, 'A'],
+                [20, 'B'],
+                [30, 'C'],
+            ],
+        });
+
+        fireEvent.click(cellAt(container, 0, 0));
+        fireEvent.click(cellAt(container, 2, 0), {shiftKey: true});
+
+        expect(screen.getByLabelText('dataGrid.selectionSummary')).toBeInTheDocument();
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '60',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '20',
+        );
     });
 
     describe('zebra stripes', () => {

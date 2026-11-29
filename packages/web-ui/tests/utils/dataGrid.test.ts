@@ -1703,6 +1703,22 @@ describe('summarizeSelection', () => {
         });
     });
 
+    it('uses text metadata to exclude numeric-looking strings without losing DECIMAL precision', () => {
+        expect(
+            summarizeSelection(
+                ['00123', '90210', '9007199254740993.25', '0.75', 2n],
+                ['TEXT', 'VARCHAR(10)', 'DECIMAL(30,2)', 'NUMERIC', 'BIGINT'],
+            ),
+        ).toEqual({
+            count: 5,
+            sum: '9007199254740996',
+            average: '3002399751580332',
+            minimum: '0.75',
+            maximum: '9007199254740993.25',
+        });
+        expect(summarizeSelection(['00123', '90210']).sum).toBe('90333');
+    });
+
     it('excludes null, undefined, blank, text, boolean, and unsupported values', () => {
         expect(
             summarizeSelection([null, undefined, '', '   ', 'abc', true, false, {}, 4]),
@@ -1777,6 +1793,27 @@ describe('summarizeSelection', () => {
             minimum: '1',
             maximum: '1',
         });
+    });
+
+    it('bounds exponent and ordinary fractional scales at 1000 places', () => {
+        const smallest = `0.${'0'.repeat(999)}1`;
+        const tooSmall = `0.${'0'.repeat(1000)}1`;
+        expect(summarizeSelection(['1e-1000', 0])).toMatchObject({
+            count: 2,
+            sum: smallest,
+            minimum: '0',
+            maximum: smallest,
+        });
+        expect(summarizeSelection([smallest, 0]).sum).toBe(smallest);
+        expect(summarizeSelection(['1e-1001', tooSmall, 2])).toMatchObject({
+            count: 3,
+            sum: '2',
+            average: '2',
+            minimum: '2',
+            maximum: '2',
+        });
+        expect(summarizeSelection(['1e1000']).sum).toBe(`1${'0'.repeat(1000)}`);
+        expect(summarizeSelection(['1e1001', 3]).sum).toBe('3');
     });
 
     it('rejects NaN and infinite numbers', () => {

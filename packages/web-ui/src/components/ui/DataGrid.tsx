@@ -1099,6 +1099,7 @@ export const DataGrid = React.memo(function DataGrid({
         }
 
         const values: unknown[] = [];
+        const columnTypes: (string | undefined)[] = [];
         for (let rowIndex = cellRange.minRow; rowIndex <= cellRange.maxRow; rowIndex++) {
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) continue;
@@ -1107,14 +1108,27 @@ export const DataGrid = React.memo(function DataGrid({
                 mergedRow.type === 'insertion',
             );
             for (let colIndex = cellRange.minCol; colIndex <= cellRange.maxCol; colIndex++) {
-                if (hiddenColIndices.has(colIndex)) continue;
+                if (hiddenColIndices.has(colIndex) || isCellMasked(rowIndex, colIndex)) {
+                    continue;
+                }
                 const columnName = columns[colIndex];
-                if (columnName !== undefined) values.push(rowData[columnName]);
+                if (columnName !== undefined) {
+                    values.push(rowData[columnName]);
+                    columnTypes.push(columnTypeMap?.get(columnName));
+                }
             }
         }
 
-        return values.length >= 2 ? summarizeSelection(values) : null;
-    }, [cellRange, mergedRows, columns, hiddenColIndices, buildRowDataWithPending]);
+        return values.length >= 2 ? summarizeSelection(values, columnTypes) : null;
+    }, [
+        cellRange,
+        mergedRows,
+        columns,
+        hiddenColIndices,
+        buildRowDataWithPending,
+        isCellMasked,
+        columnTypeMap,
+    ]);
 
     // Keep the sidebar's onChangeRef always pointing at the latest logic.
     // This avoids storing stale closures in context state.
