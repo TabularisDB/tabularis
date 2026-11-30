@@ -28,6 +28,8 @@ import {
     getFrozenFirstColumnLayout,
     getFrozenCellBackdropClass,
     isUuidColumnType,
+    canSelectEditorText,
+    focusEditorInput,
     isOriginalCellValue,
     navigateCell,
     toLogicalArrowKey,
@@ -1615,5 +1617,123 @@ describe('navigateCell', () => {
     it('ignores keys that do not navigate', () => {
         expect(nav('Enter')).toBeNull();
         expect(nav('a', true)).toBeNull();
+    });
+});
+
+describe('canSelectEditorText', () => {
+    it('accepts a textarea and a text input', () => {
+        expect(canSelectEditorText(document.createElement('textarea'))).toBe(true);
+        expect(canSelectEditorText(document.createElement('input'))).toBe(true);
+        const password = document.createElement('input');
+        password.type = 'password';
+        expect(canSelectEditorText(password)).toBe(true);
+    });
+
+    it('refuses the inputs that have no selectable text', () => {
+        const number = document.createElement('input');
+        number.type = 'number';
+        expect(canSelectEditorText(number)).toBe(false);
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        expect(canSelectEditorText(checkbox)).toBe(false);
+        expect(canSelectEditorText(document.createElement('div'))).toBe(false);
+        expect(canSelectEditorText(null)).toBe(false);
+    });
+});
+
+describe('focusEditorInput', () => {
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+
+    it('focuses an input that is already mounted', () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        focusEditorInput(() => input);
+        expect(document.activeElement).toBe(input);
+        input.remove();
+    });
+
+    it('waits for a virtualized input that mounts later', async () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        let mounted = false;
+        focusEditorInput(() => (mounted ? input : null));
+        expect(document.activeElement).not.toBe(input);
+
+        mounted = true;
+        await nextFrame();
+        await nextFrame();
+        expect(document.activeElement).toBe(input);
+        input.remove();
+    });
+
+    it('stops waiting when the editor is closed', async () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        const cancel = focusEditorInput(() => null);
+        cancel();
+        await nextFrame();
+        await nextFrame();
+        expect(document.activeElement).not.toBe(input);
+        input.remove();
+    });
+
+    it('gives up after the frame budget', async () => {
+        const onGiveUp = vi.fn();
+        focusEditorInput(() => null, {maxFrames: 2, maxWaitMs: 60_000, onGiveUp});
+        await nextFrame();
+        await nextFrame();
+        await nextFrame();
+        expect(onGiveUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up when the input does not mount in time', async () => {
+        const onGiveUp = vi.fn();
+        // The frames are plentiful, but the wait is over: a backgrounded tab
+        // must not leave the editor open without a focused input.
+        focusEditorInput(() => null, {maxFrames: 100, maxWaitMs: 10, onGiveUp});
+        await nextFrame();
+        await nextFrame();
+        expect(onGiveUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('selects the whole value when the editor asks for it', () => {
+        const input = document.createElement('textarea');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'all'});
+        expect(input.selectionStart).toBe(0);
+        expect(input.selectionEnd).toBe('Alice'.length);
+        input.remove();
+    });
+
+    it('puts the caret behind the value when the editor asks for it', () => {
+        const input = document.createElement('input');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'end'});
+        expect(input.selectionStart).toBe('Alice'.length);
+        expect(input.selectionEnd).toBe('Alice'.length);
+        input.remove();
+    });
+
+    it('leaves the text alone when the editor asks for it', () => {
+        const input = document.createElement('textarea');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'none'});
+        // The value is not selected, so typing appends to it instead of
+        // replacing it — the behaviour Enter and F2 keep.
+        expect(input.selectionStart === 0 && input.selectionEnd === 'Alice'.length).toBe(false);
+        input.remove();
+    });
+
+    it('does not select an input that has no selectable text', () => {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.value = '42';
+        document.body.appendChild(input);
+        expect(() => focusEditorInput(() => input, {selection: 'all'})).not.toThrow();
+        expect(document.activeElement).toBe(input);
+        input.remove();
     });
 });

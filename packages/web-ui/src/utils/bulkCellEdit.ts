@@ -1,5 +1,15 @@
 import {isBlobWireFormat} from './blob';
-import {USE_DEFAULT_SENTINEL} from './dataGrid';
+import {booleanEditValue, parseBooleanValue} from './boolean';
+import {
+    isEnumType,
+    isSetType,
+    parseEnumValues,
+    parseSetMembers,
+    parseSetValues,
+    serializeSetMembers,
+} from './columnTypes';
+import {isOriginalCellValue, USE_DEFAULT_SENTINEL} from './dataGrid';
+import {isJsonColumn} from './json';
 
 export type CaseMode = 'upper' | 'lower' | 'title';
 
@@ -22,7 +32,10 @@ export interface CellWrite {
     value: unknown;
 }
 
-export interface GridSelectionState {
+/**
+ * The selection state a typed value is scoped by.
+ */
+export interface TypeEditSelectionState {
     cellRange: {
         minRow: number;
         maxRow: number;
@@ -30,16 +43,132 @@ export interface GridSelectionState {
         maxCol: number;
     } | null;
     selectedColIndices: ReadonlySet<number>;
+    /** The selected rows. A typed value never fans out over them. */
     selectedRowIndices: ReadonlySet<number>;
     rowCount: number;
     columnCount: number;
+}
+
+/**
+ * The selection state the grid keeps. A whole-row selection also edits the
+ * row's columns, except the primary keys.
+ */
+export interface GridSelectionState extends TypeEditSelectionState {
     /** Columns a whole-row selection never edits (primary keys), as with a single-value paste. */
     excludedRowSelectionCols: ReadonlySet<number>;
 }
 
+/**
+ * The cells a typed value applies to, and the cell its editor opens in.
+ */
+export interface TypeEditTarget {
+    selection: EditSelection;
+    anchor: {rowIndex: number; colIndex: number};
+}
+
+/**
+ * What the typed edit may reach beyond the focused cell.
+ */
+export interface TypeEditOptions {
+    /** Columns that are hidden and never take part in the edit. */
+    hiddenCols?: ReadonlySet<number>;
+    /**
+     * The row the editor opens in when the selection names the anchor itself,
+     * as a column header click does. It keeps the editor on a row the grid
+     * shows.
+     */
+    fallbackRowIndex?: number;
+}
+
+/**
+ * What the grid knows about the column a typed value goes into.
+ */
+export interface TypedColumnTarget {
+    /** The column's declared type, when the grid knows it. */
+    colType?: string;
+    /** Whether the column holds booleans, from the grid's boolean type map. */
+    isBoolean?: boolean;
+}
+
+/**
+ * The value a typed text becomes in a column. A text that doesn't fit the
+ * column's type is refused instead of being written.
+ */
+export type TypedValue = {ok: true; value: unknown} | {ok: false};
+
+/**
+ * The outcome of applying a typed value to a selection. A refused edit keeps
+ * the editor open, so the value can be corrected.
+ */
+export type TypedEditResult = {ok: true; applied: number} | {ok: false; reason: 'type'};
+
 const range = (from: number, to: number) => Array.from({length: to - from + 1}, (_, i) => from + i);
 
 const ascending = (values: Iterable<number>) => [...values].sort((a, b) => a - b);
+
+/** The shape of the cells a selection resolved to. */
+export type EditSelectionKind = 'range' | 'columns' | 'rows' | 'cell';
+
+interface ResolvedEditSelection {
+    kind: EditSelectionKind;
+    selection: EditSelection;
+}
+
+/** Whether a cell lies inside a cell range. */
+const rangeHoldsCell = (
+    cellRange: {minRow: number; maxRow: number; minCol: number; maxCol: number},
+    cell: {rowIndex: number; colIndex: number},
+): boolean =>
+    cell.rowIndex >= cellRange.minRow &&
+    cell.rowIndex <= cellRange.maxRow &&
+    cell.colIndex >= cellRange.minCol &&
+    cell.colIndex <= cellRange.maxCol;
+
+/**
+ * The selection a cell belongs to, and the shape it resolved to. The
+ * containment is what keeps a stale selection from capturing an edit: the
+ * cell range only counts when it holds the cell, the selected columns only
+ * when they hold its column, the selected rows only when they hold its row.
+ */
+function resolveEditSelectionKind(
+    cell: {rowIndex: number; colIndex: number},
+    state: TypeEditSelectionState & {
+        /** The columns a whole-row selection never edits, when the caller has them. */
+        excludedRowSelectionCols?: ReadonlySet<number>;
+    },
+): ResolvedEditSelection {
+    const {cellRange} = state;
+    if (cellRange && rangeHoldsCell(cellRange, cell)) {
+        return {
+            kind: 'range',
+            selection: {
+                rows: range(cellRange.minRow, cellRange.maxRow),
+                cols: range(cellRange.minCol, cellRange.maxCol),
+            },
+        };
+    }
+    if (state.selectedColIndices.has(cell.colIndex)) {
+        return {
+            kind: 'columns',
+            selection: {
+                rows: range(0, state.rowCount - 1),
+                cols: ascending(state.selectedColIndices),
+            },
+        };
+    }
+    if (state.selectedRowIndices.has(cell.rowIndex)) {
+        return {
+            kind: 'rows',
+            selection: {
+                rows: ascending(state.selectedRowIndices),
+                cols: range(0, state.columnCount - 1).filter(
+                    (col) => !state.excludedRowSelectionCols?.has(col),
+                ),
+            },
+        };
+    }
+    return {kind: 'cell', selection: {rows: [cell.rowIndex], cols: [cell.colIndex]}};
+}
 
 /**
  * The selection a right-click on `cell` edits: the cell range, the selected
@@ -50,34 +179,7 @@ export function resolveEditSelection(
     cell: {rowIndex: number; colIndex: number},
     state: GridSelectionState,
 ): EditSelection {
-    const {cellRange} = state;
-    if (
-        cellRange &&
-        cell.rowIndex >= cellRange.minRow &&
-        cell.rowIndex <= cellRange.maxRow &&
-        cell.colIndex >= cellRange.minCol &&
-        cell.colIndex <= cellRange.maxCol
-    ) {
-        return {
-            rows: range(cellRange.minRow, cellRange.maxRow),
-            cols: range(cellRange.minCol, cellRange.maxCol),
-        };
-    }
-    if (state.selectedColIndices.has(cell.colIndex)) {
-        return {
-            rows: range(0, state.rowCount - 1),
-            cols: ascending(state.selectedColIndices),
-        };
-    }
-    if (state.selectedRowIndices.has(cell.rowIndex)) {
-        return {
-            rows: ascending(state.selectedRowIndices),
-            cols: range(0, state.columnCount - 1).filter(
-                (col) => !state.excludedRowSelectionCols.has(col),
-            ),
-        };
-    }
-    return {rows: [cell.rowIndex], cols: [cell.colIndex]};
+    return resolveEditSelectionKind(cell, state).selection;
 }
 
 const isPlainText = (value: unknown): value is string =>
@@ -141,4 +243,195 @@ export function planBulkEdit(
         }
     }
     return writes;
+}
+
+/**
+ * The cells a typed value applies to and the cell its editor opens in.
+ *
+ * The scope is an explicit cell range or a selected column, and only when it
+ * holds the anchor: a selection somewhere else never captures the typing. A
+ * selected row never fans out over the row's columns — the typed value stays
+ * on the anchor cell. With nothing selected the typed value edits that cell
+ * alone. Hidden columns never take part in the edit.
+ */
+export function resolveTypeEditTarget(
+    cell: {rowIndex: number; colIndex: number} | null,
+    state: TypeEditSelectionState,
+    options: TypeEditOptions = {},
+): TypeEditTarget | null {
+    const {hiddenCols = new Set<number>(), fallbackRowIndex = 0} = options;
+    const {cellRange, selectedColIndices} = state;
+
+    // The anchor is the cell the editor opens in. A column header click clears
+    // the focused cell but keeps the selection, so the selection names the
+    // anchor itself in that case.
+    const anchorCell =
+        cell ??
+        (selectedColIndices.size > 0
+            ? {rowIndex: fallbackRowIndex, colIndex: ascending(selectedColIndices)[0]}
+            : cellRange
+              ? {rowIndex: cellRange.minRow, colIndex: cellRange.minCol}
+              : null);
+    if (!anchorCell) return null;
+
+    // The scope follows the selection the anchor belongs to. A selected row is
+    // not a scope for a typed value: the anchor cell alone is edited.
+    const resolved = resolveEditSelectionKind(anchorCell, state);
+    const scope: EditSelection =
+        resolved.kind === 'rows'
+            ? {rows: [anchorCell.rowIndex], cols: [anchorCell.colIndex]}
+            : resolved.selection;
+
+    const visibleCols = scope.cols.filter((col) => !hiddenCols.has(col));
+    if (visibleCols.length === 0 || scope.rows.length === 0) return null;
+
+    return {
+        selection: {rows: scope.rows, cols: visibleCols},
+        anchor: {
+            rowIndex: anchorCell.rowIndex,
+            colIndex: visibleCols.includes(anchorCell.colIndex)
+                ? anchorCell.colIndex
+                : visibleCols[0],
+        },
+    };
+}
+
+/** The type name without its length or modifiers: `varchar(255)` → `varchar`. */
+const baseTypeName = (colType: string): string =>
+    colType
+        .replace(/\(.*\)/, '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+(?:unsigned|zerofill)$/, '');
+
+const INTEGER_TYPES = new Set([
+    'int',
+    'int2',
+    'int4',
+    'int8',
+    'integer',
+    'smallint',
+    'mediumint',
+    'bigint',
+    'tinyint',
+    'serial',
+    'serial2',
+    'serial4',
+    'serial8',
+    'smallserial',
+    'bigserial',
+    'year',
+]);
+
+const NUMERIC_TYPES = new Set([
+    'numeric',
+    'decimal',
+    'dec',
+    'float',
+    'float4',
+    'float8',
+    'double',
+    'double precision',
+    'real',
+    'money',
+    'number',
+]);
+
+const INTEGER_LITERAL = /^[+-]?\d+$/;
+const NUMBER_LITERAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/**
+ * Coerces the text typed into a cell to the column's type.
+ *
+ * A boolean column takes `1`/`0`/`true`/`false` and keeps the wire form the
+ * cell already uses; an integer column takes a signed integer and a numeric
+ * column a number. A column with a constrained editor — a JSON, ENUM or SET
+ * column — only takes a value that editor accepts. Every other column takes
+ * the text as typed. A text that doesn't fit the column's type is refused, so
+ * a bulk edit never sends the database a value it will reject.
+ */
+export function coerceTypedValue(
+    text: string,
+    target: TypedColumnTarget,
+    original: unknown,
+): TypedValue {
+    const trimmed = text.trim();
+    if (target.isBoolean) {
+        const parsed = parseBooleanValue(trimmed);
+        if (parsed === undefined || parsed === null) return {ok: false};
+        return {ok: true, value: booleanEditValue(parsed, original, target.colType)};
+    }
+    const colType = target.colType;
+    // Constrained editors: the value has to be one the editor accepts, or the
+    // database rejects it later.
+    if (colType && isEnumType(colType)) {
+        const allowed = parseEnumValues(colType);
+        if (!allowed.includes(trimmed)) return {ok: false};
+        return {ok: true, value: trimmed};
+    }
+    if (colType && isSetType(colType)) {
+        const allowed = parseSetValues(colType);
+        const members = parseSetMembers(trimmed);
+        if (members.some((member) => !allowed.includes(member))) return {ok: false};
+        return {ok: true, value: serializeSetMembers(members, allowed)};
+    }
+    if (colType && isJsonColumn(colType)) {
+        try {
+            JSON.parse(trimmed);
+        } catch {
+            return {ok: false};
+        }
+        return {ok: true, value: trimmed};
+    }
+    const base = colType ? baseTypeName(colType) : '';
+    if (base && INTEGER_TYPES.has(base)) {
+        if (!INTEGER_LITERAL.test(trimmed)) return {ok: false};
+        const parsed = Number(trimmed);
+        // A big integer beyond the safe range keeps its text, so no digits are lost.
+        return {ok: true, value: Number.isSafeInteger(parsed) ? parsed : trimmed};
+    }
+    if (base && NUMERIC_TYPES.has(base)) {
+        if (!NUMBER_LITERAL.test(trimmed)) return {ok: false};
+        const parsed = Number(trimmed);
+        // A value that doesn't survive the round trip keeps its text, so no
+        // precision is lost on the way to the database.
+        return {
+            ok: true,
+            value: Number.isFinite(parsed) && String(parsed) === trimmed ? parsed : trimmed,
+        };
+    }
+    return {ok: true, value: text};
+}
+
+/**
+ * Plans the writes a typed value makes on a selection: every cell takes the
+ * value its column's type accepts. Columns whose type the text doesn't fit
+ * are reported, and the whole edit is then refused.
+ *
+ * A cell that already holds the value produces no write, with the same
+ * equality the staging helper uses: "5" over 5 is no change.
+ */
+export function planTypedEdit(
+    text: string,
+    selection: EditSelection,
+    valueAt: (rowIndex: number, colIndex: number) => unknown,
+    targetAt: (colIndex: number) => TypedColumnTarget,
+): {writes: CellWrite[]; invalidCols: number[]} {
+    const writes: CellWrite[] = [];
+    const invalidCols: number[] = [];
+    for (const colIndex of selection.cols) {
+        const target = targetAt(colIndex);
+        for (const rowIndex of selection.rows) {
+            const current = valueAt(rowIndex, colIndex);
+            const coerced = coerceTypedValue(text, target, current);
+            if (!coerced.ok) {
+                invalidCols.push(colIndex);
+                break;
+            }
+            if (!isOriginalCellValue(coerced.value, current)) {
+                writes.push({rowIndex, colIndex, value: coerced.value});
+            }
+        }
+    }
+    return {writes, invalidCols};
 }

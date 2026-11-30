@@ -104,8 +104,9 @@ import {
     type RangeExtendKey,
     getFrozenFirstColumnLayout,
     FROZEN_HEADER_CELL_CLASS,
+    focusEditorInput,
 } from '@/utils/dataGrid';
-import {isTypingTarget} from '@/utils/keyboardEvents';
+import {isTypingTarget, isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
 import {useSettings} from '@/hooks/useSettings';
 import {getNullDisplayLabel} from '@/utils/nullDisplay';
@@ -117,10 +118,13 @@ import {isJsonColumn, isJsonContent, isStructuredValue} from '@/utils/json';
 import {supportsEmptyString} from '@/utils/text';
 import {
     planBulkEdit,
+    planTypedEdit,
     resolveEditSelection,
+    resolveTypeEditTarget,
     type BulkEdit,
     type CellWrite,
     type EditSelection,
+    type TypedEditResult,
 } from '@/utils/bulkCellEdit';
 import {
     pickPrimaryForeignKeyByColumn,
@@ -185,7 +189,7 @@ import {
 } from '@/utils/hiddenColumns';
 import type {PendingInsertion, TableColumn, ForeignKey} from '@/types/editor';
 import type {ResultCommands} from '@/types/commands';
-import {MemoRow, type RowCtx} from './DataGridRow';
+import {MemoRow, type EditorOpenReason, type RowCtx} from './DataGridRow';
 import {DataGridExpansionRow} from './DataGridCell';
 import {MemoTransposedRow, type TransposedRecord} from './DataGridTransposedRow';
 import {ColumnResizeHandle} from './ColumnResizeHandle';
@@ -588,6 +592,18 @@ export const DataGrid = React.memo(function DataGrid({
         colIndex: number;
         value: unknown;
         isRawSql?: boolean;
+        /**
+         * The cells a value typed into the grid applies to (#1692). When it is
+         * set the editor is a plain text input and the commit writes the whole
+         * selection instead of the single cell.
+         */
+        bulkSelection?: EditSelection;
+        /**
+         * Why the editor opened. Only a double click selects the value, so
+         * typing over it replaces it; Enter and F2 keep the caret where the
+         * browser puts it.
+         */
+        openReason?: EditorOpenReason;
     } | null>(null);
     const [expandedCellState, setExpandedCell] = useState<{
         rowIndex: number;
@@ -659,6 +675,11 @@ export const DataGrid = React.memo(function DataGrid({
     useEffect(() => {
         editingCellRef.current = editingCell;
     }, [editingCell]);
+    // `applyTypedEdit` is built next to the other bulk-edit code, further
+    // down; the ref lets the commit handler reach the current one.
+    const applyTypedEditRef = useRef<(text: string, selection: EditSelection) => TypedEditResult>(
+        () => ({ok: true, applied: 0}),
+    );
     const isGridEditing =
         !!editingCell ||
         !!expandedCell ||
@@ -989,6 +1010,10 @@ export const DataGrid = React.memo(function DataGrid({
                 setSelectedColIndices(new Set([index]));
                 setLastSelectedColIndex(index);
             }
+            // The grid takes the focus back from the header button, so the
+            // keyboard model — the arrows, and typing a value over the
+            // selected column (#1692) — carries on where the user left off.
+            parentRef.current?.focus({preventScroll: true});
         },
         [lastSelectedColIndex, updateSelection, onForeignKeyHidePanel],
     );
@@ -1054,16 +1079,58 @@ export const DataGrid = React.memo(function DataGrid({
         }
     }, [selectedRowIndices.size, mergedRows, updateSelection, onForeignKeyHidePanel]);
 
+    // Clear the ref together with the state: a commit later in the same
+    // event (e.g. the grid's Enter handler after commitEditWithValue) must
+    // see the edit as closed, not commit the value a second time.
+    const closeEditor = useCallback(() => {
+        editingCellRef.current = null;
+        setEditingCell(null);
+    }, []);
+
+    // The cell the editor last opened in. It tells a fresh editor from one the
+    // user is already typing in, so the text is selected once, not on every
+    // keystroke.
+    const openedEditorCellRef = useRef('');
+
     useEffect(() => {
-        if (editingCell && editInputRef.current) {
-            // A frozen cell's editor is already in view, and a scrolling focus
-            // would honor the scroll padding and jump back to the start (#1152).
-            // The first field is the frozen one in either layout.
-            editInputRef.current.focus({
-                preventScroll: isFirstColumnFrozen && editingCell.colIndex === visibleColIndices[0],
-            });
+        if (!editingCell) {
+            openedEditorCellRef.current = '';
+            return;
         }
-    }, [editingCell, isFirstColumnFrozen, visibleColIndices]);
+        const editorCell = `${editingCell.rowIndex}:${editingCell.colIndex}`;
+        const isFreshEditor = openedEditorCellRef.current !== editorCell;
+        openedEditorCellRef.current = editorCell;
+        // The editor may not be mounted yet: a virtualized cell is only
+        // rendered once the grid has scrolled to it. The focus follows the
+        // input, so the editor never stays open without a focused input.
+        return focusEditorInput(() => editInputRef.current, {
+            // Only a double click selects the value, so typing over it
+            // replaces it. Enter and F2 keep the caret where it was, and a
+            // typed value keeps the caret behind the text.
+            selection: isFreshEditor
+                ? editingCell.openReason === 'doubleClick'
+                    ? 'all'
+                    : editingCell.openReason === 'typed'
+                      ? 'end'
+                      : 'none'
+                : 'none',
+            // A frozen cell's editor is already in view, and a scrolling focus
+            // would honor the scroll padding and jump back to the start
+            // (#1152). The first field is the frozen one in either layout.
+            preventScroll: isFirstColumnFrozen && editingCell.colIndex === visibleColIndices[0],
+            // An editor whose cell is not rendered at all — a virtualized row
+            // that was scrolled away — would stay open without a focused
+            // input: close it instead. An editor that is rendered but has no
+            // text input (the Boolean checkbox) keeps its editor.
+            onGiveUp: () => {
+                const parent = parentRef.current;
+                const cell = parent?.querySelector(
+                    `td[data-row-index="${editingCell.rowIndex}"][data-col-index="${editingCell.colIndex}"]`,
+                );
+                if (!cell) closeEditor();
+            },
+        });
+    }, [editingCell, isFirstColumnFrozen, visibleColIndices, closeEditor]);
 
     const buildRowDataWithPending = useCallback(
         (rowArray: unknown[], isInsertion: boolean): Record<string, unknown> => {
@@ -1245,7 +1312,13 @@ export const DataGrid = React.memo(function DataGrid({
     }, [rightSidebar, selectedRowIndices, openInSidebar, readonlyProp, tableName]);
 
     const handleCellDoubleClick = useCallback(
-        (rowIndex: number, colIndex: number, value: unknown, directValue?: unknown) => {
+        (
+            rowIndex: number,
+            colIndex: number,
+            value: unknown,
+            directValue?: unknown,
+            openReason: EditorOpenReason = 'doubleClick',
+        ) => {
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) return;
 
@@ -1344,7 +1417,7 @@ export const DataGrid = React.memo(function DataGrid({
             }
 
             if (directValue !== undefined) {
-                editingCellRef.current = {rowIndex, colIndex, value: directValue};
+                editingCellRef.current = {rowIndex, colIndex, value: directValue, openReason};
                 setEditingCell(editingCellRef.current);
                 return true;
             }
@@ -1361,12 +1434,12 @@ export const DataGrid = React.memo(function DataGrid({
             if (doubleClickAction === 'sidebar') {
                 openInSidebar(rowIndex, colName);
             } else if (doubleClickAction === 'both') {
-                setEditingCell({rowIndex, colIndex, value: editValue});
+                setEditingCell({rowIndex, colIndex, value: editValue, openReason});
                 // Don't pass focusField — inline edit keeps focus, sidebar just scrolls
                 openInSidebar(rowIndex);
             } else {
                 // "inline" — default current behavior
-                setEditingCell({rowIndex, colIndex, value: editValue});
+                setEditingCell({rowIndex, colIndex, value: editValue, openReason});
             }
         },
         [
@@ -1390,19 +1463,51 @@ export const DataGrid = React.memo(function DataGrid({
 
     const isCommittingRef = useRef(false);
 
+    /**
+     * Submits the value typed into the grid to the whole selection (#1692).
+     * With `keepOpenOnError` the editor stays open and focused when the value
+     * doesn't fit the column's type, so it can be corrected.
+     *
+     * Returns whether the editor was closed.
+     */
+    const commitTypedEdit = useCallback(
+        (keepOpenOnError: boolean): boolean => {
+            const editingCell = editingCellRef.current;
+            if (!editingCell?.bulkSelection) return false;
+            const result = applyTypedEditRef.current(
+                String(editingCell.value ?? ''),
+                editingCell.bulkSelection,
+            );
+            if (!result.ok) {
+                if (!keepOpenOnError) {
+                    closeEditor();
+                    return true;
+                }
+                // The value doesn't fit: the editor stays open and focused, so
+                // the user can correct it.
+                editInputRef.current?.focus({preventScroll: true});
+                return false;
+            }
+            closeEditor();
+            return true;
+        },
+        [closeEditor],
+    );
+
     const handleEditCommit = useCallback(async () => {
-        // Clear the ref together with the state: a commit later in the same
-        // event (e.g. the grid's Enter handler after commitEditWithValue) must
-        // see the edit as closed, not commit the value a second time.
-        const closeEditor = () => {
-            editingCellRef.current = null;
-            setEditingCell(null);
-        };
         // Prevent multiple concurrent commits (e.g., from rapid blur events)
         if (isCommittingRef.current) return;
         const editingCell = editingCellRef.current;
         if (!editingCell || !tableName) {
             closeEditor();
+            return;
+        }
+
+        // A value typed into the grid applies to the whole selection (#1692).
+        // Leaving the editor submits it; a value that doesn't fit closes the
+        // editor with the error.
+        if (editingCell.bulkSelection) {
+            commitTypedEdit(false);
             return;
         }
 
@@ -1514,12 +1619,23 @@ export const DataGrid = React.memo(function DataGrid({
         t,
         guardProductionWrite,
         client,
+        closeEditor,
+        commitTypedEdit,
     ]);
 
     const handleKeyDown = useCallback(
         (e: React.KeyboardEvent) => {
             const editingCell = editingCellRef.current;
             if (e.key === 'Enter') {
+                // A value typed into the grid applies to a whole selection
+                // (#1692): Enter submits it and keeps the editor open when the
+                // value doesn't fit, so it can be corrected.
+                if (editingCell?.bulkSelection) {
+                    if (commitTypedEdit(true)) {
+                        parentRef.current?.focus({preventScroll: true});
+                    }
+                    return;
+                }
                 handleEditCommit();
                 // The editor unmounts here, dropping focus to <body>. Hand it back to
                 // the grid so arrow-key navigation keeps working. Only for keyboard
@@ -1534,6 +1650,16 @@ export const DataGrid = React.memo(function DataGrid({
                 e.preventDefault(); // Prevent default tab behavior
 
                 if (!editingCell) return;
+
+                // A value typed into the grid applies to a whole selection
+                // (#1692): Tab submits it and stops there, instead of opening
+                // an editor on the next cell.
+                if (editingCell.bulkSelection) {
+                    if (commitTypedEdit(true)) {
+                        parentRef.current?.focus({preventScroll: true});
+                    }
+                    return;
+                }
 
                 // Commit current cell first
                 handleEditCommit();
@@ -1573,7 +1699,7 @@ export const DataGrid = React.memo(function DataGrid({
                 }
             }
         },
-        [handleEditCommit, mergedRows, visibleColIndices],
+        [handleEditCommit, commitTypedEdit, mergedRows, visibleColIndices],
     );
 
     // Commit a specific value in a single event, bypassing the editingCellRef
@@ -3045,22 +3171,28 @@ export const DataGrid = React.memo(function DataGrid({
         ],
     );
 
+    // Reads the values the grid shows (pending edits included) for the bulk
+    // edits, one row at a time.
+    const createBulkValueReader = useCallback(() => {
+        const rowValues = new Map<number, Record<string, unknown>>();
+        return (rowIndex: number, colIndex: number) => {
+            let row = rowValues.get(rowIndex);
+            if (!row) {
+                const mergedRow = mergedRows[rowIndex];
+                row = mergedRow
+                    ? buildRowDataWithPending(mergedRow.rowData, mergedRow.type === 'insertion')
+                    : {};
+                rowValues.set(rowIndex, row);
+            }
+            return row[columns[colIndex]];
+        };
+    }, [mergedRows, columns, buildRowDataWithPending]);
+
     // Applies an "Edit selection" action: plans the writes against the values
     // the grid shows (pending edits included) and stages them like a paste.
     const applyBulkEdit = useCallback(
         (edit: BulkEdit, selection: EditSelection) => {
-            const rowValues = new Map<number, Record<string, unknown>>();
-            const valueAt = (rowIndex: number, colIndex: number) => {
-                let row = rowValues.get(rowIndex);
-                if (!row) {
-                    const mergedRow = mergedRows[rowIndex];
-                    row = mergedRow
-                        ? buildRowDataWithPending(mergedRow.rowData, mergedRow.type === 'insertion')
-                        : {};
-                    rowValues.set(rowIndex, row);
-                }
-                return row[columns[colIndex]];
-            };
+            const valueAt = createBulkValueReader();
             const writes = planBulkEdit(edit, selection, valueAt);
             const applied = writes.length > 0 ? stageCellWrites(writes) : 0;
             if (applied > 0) {
@@ -3078,8 +3210,60 @@ export const DataGrid = React.memo(function DataGrid({
                 );
             }
         },
-        [mergedRows, columns, buildRowDataWithPending, stageCellWrites, showToast, t],
+        [createBulkValueReader, stageCellWrites, showToast, t],
     );
+
+    // Applies a value typed into the grid to every cell of the selection
+    // (#1692). The text is coerced to the type of each target column, so a
+    // value that doesn't fit is refused instead of being written. The edit is
+    // all or nothing: one column that refuses the value refuses the whole
+    // edit.
+    const applyTypedEdit = useCallback(
+        (text: string, selection: EditSelection): TypedEditResult => {
+            const valueAt = createBulkValueReader();
+            const {writes, invalidCols} = planTypedEdit(text, selection, valueAt, (colIndex) => ({
+                colType: columnTypeMap?.get(columns[colIndex]),
+                isBoolean: booleanTypeMap.has(columns[colIndex]),
+            }));
+            if (invalidCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditTypeMismatch', {
+                        value: text,
+                        columns: invalidCols.map((colIndex) => columns[colIndex]).join(', '),
+                    }),
+                    {kind: 'error'},
+                );
+                return {ok: false, reason: 'type'};
+            }
+            const applied = writes.length > 0 ? stageCellWrites(writes) : 0;
+            if (applied > 0) {
+                showToast(t('dataGrid.editedCells', {count: applied}), {kind: 'success'});
+            } else {
+                showToast(
+                    t(
+                        writes.length > 0
+                            ? 'dataGrid.pasteNotEditable'
+                            : 'dataGrid.editSelectionNoChange',
+                    ),
+                    {kind: 'info'},
+                );
+            }
+            return {ok: true, applied};
+        },
+        [
+            createBulkValueReader,
+            columnTypeMap,
+            booleanTypeMap,
+            columns,
+            stageCellWrites,
+            showToast,
+            t,
+        ],
+    );
+
+    useEffect(() => {
+        applyTypedEditRef.current = applyTypedEdit;
+    }, [applyTypedEdit]);
 
     // Track the last-interacted grid so document-level shortcuts don't fire in
     // every mounted grid at once.
@@ -3233,12 +3417,196 @@ export const DataGrid = React.memo(function DataGrid({
         }
     }, [closeFindBar]);
 
+    // The pending scroll into view, so a new scroll replaces it and an
+    // unmount cancels it.
+    const scrollIntoViewFrameRef = useRef<number | null>(null);
+
+    // Scrolls a cell into view. The record axis is virtualized, so the row is
+    // scrolled first and the cell is looked up on the next frame.
+    const scrollCellIntoView = useCallback(
+        (rowIndex: number, colIndex: number) => {
+            const parent = parentRef.current;
+            if (!parent) return;
+            recordAxisVirtualizer.scrollToIndex(rowIndex, {align: 'auto'});
+            if (scrollIntoViewFrameRef.current !== null) {
+                cancelAnimationFrame(scrollIntoViewFrameRef.current);
+            }
+            scrollIntoViewFrameRef.current = requestAnimationFrame(() => {
+                scrollIntoViewFrameRef.current = null;
+                const cell = parent.querySelector<HTMLElement>(
+                    `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
+                );
+                cell?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+            });
+        },
+        [recordAxisVirtualizer],
+    );
+
+    useEffect(
+        () => () => {
+            // The grid is gone: the pending scroll has nothing to scroll.
+            if (scrollIntoViewFrameRef.current !== null) {
+                cancelAnimationFrame(scrollIntoViewFrameRef.current);
+                scrollIntoViewFrameRef.current = null;
+            }
+        },
+        [],
+    );
+
+    // A result without a usable row identity can't be staged, exactly as the
+    // context menu reports it.
+    const canStageExistingRows = !!onPendingChange && !!pkColumns && pkIndexMaps.length > 0;
+
+    /**
+     * Why a typed value can't be written to `selection`, or null when it can.
+     * The same restrictions the double click and the context menu apply.
+     */
+    const typeEditBlocker = useCallback(
+        (selection: EditSelection): string | null => {
+            if (!tableName) return 'dataGrid.editSelectionNoTable';
+            if (readonlyProp) return 'dataGrid.editSelectionReadOnly';
+            if (
+                !canStageExistingRows &&
+                selection.rows.every((rowIndex) => mergedRows[rowIndex]?.type !== 'insertion')
+            ) {
+                return 'dataGrid.editSelectionNoKey';
+            }
+            return null;
+        },
+        [tableName, readonlyProp, canStageExistingRows, mergedRows],
+    );
+
+    // A typed value never writes a primary key: it would change the row's
+    // identity. The scope is refused as a whole instead of being applied to
+    // the other columns.
+    //
+    // The guard covers both sources of the row identity: the primary keys the
+    // metadata flags, and the `pkColumns` prop the update is built from. A
+    // driver that reports the key columns without flagging them in the
+    // metadata is protected too.
+    const typedEditKeyColumns = useMemo(() => {
+        const keyNames = new Set<string>();
+        for (const col of pkColumns ?? []) keyNames.add(col.toLowerCase());
+        for (const col of columnMetadata ?? []) {
+            if (col.is_pk) keyNames.add(col.name.toLowerCase());
+        }
+        return new Set(
+            columns.flatMap((col, idx) => (keyNames.has(col.toLowerCase()) ? [idx] : [])),
+        );
+    }, [pkColumns, columnMetadata, columns]);
+
+    /**
+     * Opens the editor for a value typed into the grid (#1692). The value is
+     * applied to the whole selection — a cell range or the selected columns —
+     * when the editor closes. A selected row is not a scope: the typed value
+     * stays on the focused cell.
+     */
+    const startTypeEdit = useCallback(
+        (firstChar: string) => {
+            if (readonlyProp || !tableName) return;
+            // The anchor is the focused cell. A column header click clears it
+            // but keeps the selection, and the selection then names the
+            // anchor: the topmost row the grid shows.
+            const topmostRow = recordAxisVirtualizer.getVirtualItems()[0]?.index ?? 0;
+            const target = resolveTypeEditTarget(
+                focusedCell,
+                {
+                    cellRange,
+                    selectedColIndices,
+                    selectedRowIndices,
+                    rowCount: mergedRows.length,
+                    columnCount: columns.length,
+                },
+                {hiddenCols: hiddenColIndices, fallbackRowIndex: topmostRow},
+            );
+            if (!target) return;
+            const blocker = typeEditBlocker(target.selection);
+            if (blocker) {
+                showToast(t('dataGrid.typedEditNotEditable', {reason: t(blocker)}), {
+                    kind: 'warning',
+                });
+                return;
+            }
+            const keyCols = target.selection.cols.filter((col) => typedEditKeyColumns.has(col));
+            if (keyCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditPrimaryKey', {
+                        columns: keyCols.map((col) => columns[col]).join(', '),
+                    }),
+                    {kind: 'warning'},
+                );
+                return;
+            }
+            // A generated or computed column takes no value: refuse the edit
+            // instead of dropping that column silently.
+            const notEditableCols = target.selection.cols.filter((colIndex) => {
+                const colName = columns[colIndex]?.toLowerCase();
+                if (!colName) return true;
+                if (generatedColumns?.has(colName)) return true;
+                return !!physicalColumnSet && !physicalColumnSet.has(colName);
+            });
+            if (notEditableCols.length > 0) {
+                showToast(
+                    t('dataGrid.columnNotEditable', {
+                        column: columns[notEditableCols[0]],
+                        table: tableName,
+                    }),
+                    {kind: 'warning'},
+                );
+                return;
+            }
+            // The anchor may still be virtualized away: scroll it into view
+            // before the editor opens, so its input is mounted and can take
+            // the focus.
+            scrollCellIntoView(target.anchor.rowIndex, target.anchor.colIndex);
+            setFocusedCell(target.anchor);
+            editingCellRef.current = {
+                rowIndex: target.anchor.rowIndex,
+                colIndex: target.anchor.colIndex,
+                value: firstChar,
+                bulkSelection: target.selection,
+                openReason: 'typed',
+            };
+            setEditingCell(editingCellRef.current);
+        },
+        [
+            readonlyProp,
+            tableName,
+            focusedCell,
+            cellRange,
+            selectedColIndices,
+            selectedRowIndices,
+            mergedRows.length,
+            columns,
+            hiddenColIndices,
+            recordAxisVirtualizer,
+            scrollCellIntoView,
+            typeEditBlocker,
+            typedEditKeyColumns,
+            generatedColumns,
+            physicalColumnSet,
+            setFocusedCell,
+            showToast,
+            t,
+        ],
+    );
+
     // Arrow-key cell navigation. Bound to the grid container instead of the
     // document so that pages rendering several grids (e.g. a notebook with
     // multiple SQL cells) only move the one the user is actually inside.
     const handleGridKeyDown = useCallback(
         (e: React.KeyboardEvent<HTMLDivElement>) => {
-            if (editingCellRef.current) return;
+            if (editingCellRef.current) {
+                // An editor that never mounted — a virtualized cell that was
+                // scrolled away — would leave the grid without a focused
+                // input and swallow every key. Escape always closes it.
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeEditor();
+                    parentRef.current?.focus({preventScroll: true});
+                }
+                return;
+            }
 
             if (
                 keybindings?.matchesShortcut(e.nativeEvent, 'jump_to_column') &&
@@ -3369,6 +3737,18 @@ export const DataGrid = React.memo(function DataGrid({
             }
 
             if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+            // Typing a character starts a value edit over the selection
+            // (#1692): the typed text is applied to every selected cell when
+            // the editor closes. Space is left to the row and column
+            // selection shortcuts, and a key that only produces text (an IME
+            // composition) is left to the input that handles it.
+            if (!isTextCompositionKeyEvent(e.nativeEvent) && e.key.length === 1 && e.key !== ' ') {
+                e.preventDefault();
+                startTypeEdit(e.key);
+                return;
+            }
+
             if (!NAVIGATION_KEYS.has(e.key)) return;
             e.preventDefault();
 
@@ -3413,7 +3793,15 @@ export const DataGrid = React.memo(function DataGrid({
                 ) {
                     return;
                 }
-                handleCellDoubleClick(rowIndex, colIndex, editableCellValue(mergedRow, colIndex));
+                // Enter and F2 open the editor like a double click, but keep
+                // the caret where it is: only a double click selects the value.
+                handleCellDoubleClick(
+                    rowIndex,
+                    colIndex,
+                    editableCellValue(mergedRow, colIndex),
+                    undefined,
+                    'keyboard',
+                );
                 return;
             }
 
@@ -3455,6 +3843,8 @@ export const DataGrid = React.memo(function DataGrid({
             isFindOpen,
             closeFindBar,
             transposed,
+            startTypeEdit,
+            closeEditor,
         ],
     );
 
@@ -4128,6 +4518,11 @@ export const DataGrid = React.memo(function DataGrid({
                                             editingValue={
                                                 isFieldEditing ? editingCell!.value : undefined
                                             }
+                                            bulkSelection={
+                                                isFieldEditing
+                                                    ? editingCell!.bulkSelection
+                                                    : undefined
+                                            }
                                             focusedRowIndex={
                                                 focusedCell?.colIndex === colIndex
                                                     ? focusedCell.rowIndex
@@ -4298,6 +4693,9 @@ export const DataGrid = React.memo(function DataGrid({
                                             isRowEditing ? editingCell!.colIndex : null
                                         }
                                         editingValue={isRowEditing ? editingCell!.value : undefined}
+                                        bulkSelection={
+                                            isRowEditing ? editingCell!.bulkSelection : undefined
+                                        }
                                         focusedColIndex={
                                             isRowFocused ? focusedCell!.colIndex : null
                                         }

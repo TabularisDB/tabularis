@@ -1,5 +1,6 @@
 import React from 'react';
 import {isZebraStripedRow, DATA_GRID_ROW_HEIGHT, type MergedRow} from '@/utils/dataGrid';
+import type {EditSelection} from '@/utils/bulkCellEdit';
 import {getFindMatchState} from '@/utils/gridFind';
 import {DataGridCell, DataGridExpansionRow} from './DataGridCell';
 import type {ForeignKey} from '@/types/editor';
@@ -9,6 +10,13 @@ import {
     getFormatTextClass,
     type RowFormat,
 } from '@/utils/conditionalFormatting';
+
+/**
+ * Why the inline editor opened. A double click selects the value, so typing
+ * over it replaces it; Enter and F2 keep the caret where the browser puts it,
+ * and a typed value keeps the caret behind the text.
+ */
+export type EditorOpenReason = 'doubleClick' | 'keyboard' | 'typed';
 
 /**
  * Stable, per-grid dependencies shared by every row. Bundled into a single
@@ -89,11 +97,24 @@ export interface RowCtx {
             colIndex: number;
             value: unknown;
             isRawSql?: boolean;
+            /**
+             * The cells a value typed into the grid applies to (#1692). When it
+             * is set the editor writes the whole selection.
+             */
+            bulkSelection?: EditSelection;
+            /** Why the editor opened; see {@link EditorOpenReason}. */
+            openReason?: EditorOpenReason;
         } | null>
     >;
     openInSidebar: (rowIndex: number, focusField?: string) => void;
     handleRowClick: (index: number, e: React.MouseEvent) => void;
-    handleCellDoubleClick: (rowIndex: number, colIndex: number, value: unknown) => void;
+    handleCellDoubleClick: (
+        rowIndex: number,
+        colIndex: number,
+        value: unknown,
+        directValue?: unknown,
+        openReason?: EditorOpenReason,
+    ) => void;
     handleContextMenu: (
         e: React.MouseEvent,
         row: unknown[],
@@ -132,6 +153,8 @@ export interface MemoRowProps {
     pkVal: string | null;
     editingColIndex: number | null;
     editingValue: unknown;
+    /** The cells the editor applies its value to, when it edits a selection (#1692). */
+    bulkSelection?: EditSelection;
     focusedColIndex: number | null;
     expandedColIndex: number | null;
     expandedKind: 'json' | 'text' | null;
@@ -154,6 +177,7 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
         pkVal,
         editingColIndex,
         editingValue,
+        bulkSelection,
         focusedColIndex,
         expandedColIndex,
         expandedKind,
@@ -243,6 +267,7 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
                         pkVal={pkVal}
                         isEditing={editingColIndex === colIndex}
                         editingValue={editingValue}
+                        bulkSelection={bulkSelection}
                         isFocused={focusedColIndex === colIndex}
                         expandedKind={expandedColIndex === colIndex ? expandedKind : null}
                         frozenLeft={
