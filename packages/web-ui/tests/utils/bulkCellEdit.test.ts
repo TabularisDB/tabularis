@@ -571,6 +571,13 @@ describe('bulkCellEdit', () => {
             });
         });
 
+        it('accepts an ENUM member that names a reference system', () => {
+            // The ENUM declaration reaches the spatial check, and a member
+            // that says "SRID" must not turn the column into a spatial one.
+            const colType = "enum('uses SRID','none')";
+            expect(coerceTypedValue('none', {colType}, null)).toEqual({ok: true, value: 'none'});
+        });
+
         it('refuses a MySQL spatial column that declares a reference system', () => {
             // The write path builds the value without the reference system, so
             // the database would refuse it.

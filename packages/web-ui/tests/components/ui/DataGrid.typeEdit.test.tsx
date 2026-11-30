@@ -1202,6 +1202,86 @@ describe('DataGrid type to edit a geometry column (#1692)', () => {
         );
     });
 
+    it('edits an ENUM column whose member names a reference system', () => {
+        // MySQL keeps the ENUM declaration in the base type, so a member that
+        // says "SRID" must not make the column a spatial one.
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'status'],
+            data: [
+                [1, 'none'],
+                [2, 'uses SRID'],
+            ],
+            columnMetadata: [
+                METADATA[0],
+                {
+                    name: 'status',
+                    data_type: "enum('uses SRID','none')",
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'n'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'none'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // The first row already holds the member, so only the second one is
+        // written.
+        expect(stagedWrites(onPendingChange)).toEqual([
+            {pk: {id: 2}, column: 'status', value: 'none'},
+        ]);
+    });
+
+    it('refuses a MySQL geometry column that declares a reference system', () => {
+        // The generic geometry type carries the attribute too.
+        databaseControl.driver = 'mysql';
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'g'],
+            data: [
+                [1, '0x0101000000'],
+                [2, '0x0101000000'],
+            ],
+            columnMetadata: [
+                METADATA[0],
+                {
+                    name: 'g',
+                    data_type: 'geometry',
+                    full_type: 'geometry SRID 4326',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditSridColumn'),
+            {kind: 'error'},
+        );
+    });
+
     it('keeps a MySQL point column a WKT column', () => {
         databaseControl.driver = 'mysql';
         const onPendingChange = vi.fn();

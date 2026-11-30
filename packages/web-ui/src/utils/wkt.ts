@@ -536,29 +536,43 @@ const POSTGRES_NATIVE_TYPES: ReadonlySet<string> = new Set(['POINT', 'POLYGON'])
 function readSpatialType(declared: string, postgresDialect: boolean): SpatialColumnType | null {
     const trimmed = declared.trim();
     // MySQL keeps the reference system of a spatial column in an attribute of
-    // the type: `point SRID 4326`.
+    // the type: `point SRID 4326`. The attribute belongs to a spatial
+    // declaration only, so the base in front of it decides whether the
+    // declaration is spatial at all: an ENUM member may name a reference
+    // system too.
     const attribute = SRID_ATTRIBUTE.exec(trimmed);
-    const srid = attribute ? attribute[1] : undefined;
-    if (!attribute && SRID_ATTRIBUTE_KEYWORD.test(trimmed)) {
-        // The type names a reference system that is not a number: it does not
-        // read.
-        return {base: 'GEOMETRY', badSrid: true};
-    }
-    const withoutAttribute = attribute ? trimmed.slice(0, attribute.index).trim() : trimmed;
-    const base = withoutAttribute.split('(')[0].trim().toUpperCase();
-    if (base !== 'GEOMETRY' && base !== 'GEOGRAPHY') {
-        if ((WKT_GEOMETRY_TYPES as readonly string[]).includes(base)) {
-            if (postgresDialect && POSTGRES_NATIVE_TYPES.has(base)) {
-                // A native PostgreSQL type, not a geometry.
-                return {base: 'GEOMETRY', native: true};
-            }
-            // The base type is the shape: MySQL reports `point` for a point
-            // column, with the reference system in a separate attribute.
-            return {base: 'GEOMETRY', subtype: base, srid};
-        }
+    const keyword = attribute ? null : SRID_ATTRIBUTE_KEYWORD.exec(trimmed);
+    const declaration = attribute
+        ? trimmed.slice(0, attribute.index).trim()
+        : keyword
+          ? trimmed.slice(0, keyword.index).trim()
+          : trimmed;
+    const base = declaration.split('(')[0].trim().toUpperCase();
+    const isSpatialBase =
+        base === 'GEOMETRY' ||
+        base === 'GEOGRAPHY' ||
+        (WKT_GEOMETRY_TYPES as readonly string[]).includes(base);
+    if (!isSpatialBase) {
+        // Not a spatial declaration: the type is a plain one, or an ENUM whose
+        // member names a reference system.
         return null;
     }
-    const match = SPATIAL_TYPE.exec(trimmed);
+    if (keyword) {
+        // The declaration names a reference system that is not a number: it
+        // does not read.
+        return {base: 'GEOMETRY', badSrid: true};
+    }
+    const srid = attribute ? attribute[1] : undefined;
+    if (base !== 'GEOMETRY' && base !== 'GEOGRAPHY') {
+        if (postgresDialect && POSTGRES_NATIVE_TYPES.has(base)) {
+            // A native PostgreSQL type, not a geometry.
+            return {base: 'GEOMETRY', native: true};
+        }
+        // The base type is the shape: MySQL reports `point` for a point
+        // column, with the reference system in a separate attribute.
+        return {base: 'GEOMETRY', subtype: base, srid};
+    }
+    const match = SPATIAL_TYPE.exec(declaration);
     if (!match) {
         // The name says spatial, but the type does not read: fail closed.
         return {base: base as 'GEOMETRY' | 'GEOGRAPHY', malformed: true};

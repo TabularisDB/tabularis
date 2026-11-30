@@ -334,6 +334,21 @@ describe('wkt', () => {
             });
         });
 
+        it('refuses a MySQL geometry column that declares a reference system', () => {
+            // The generic geometry type carries the attribute too.
+            expect(geometryColumnConstraint('geometry', 'geometry SRID 4326')).toEqual({
+                kind: 'refused',
+                reason: 'srid',
+            });
+        });
+
+        it('leaves an ENUM column alone, even when a member names a reference system', () => {
+            // MySQL keeps the ENUM declaration in the base type, so a member
+            // may say "SRID" without the column being spatial.
+            expect(geometryColumnConstraint("enum('uses SRID','none')")).toEqual({kind: 'none'});
+            expect(geometryColumnConstraint("set('SRID 4326','none')")).toEqual({kind: 'none'});
+        });
+
         it('refuses a MySQL spatial column with a malformed reference system', () => {
             expect(geometryColumnConstraint('point', 'point SRID abc')).toEqual({
                 kind: 'refused',
