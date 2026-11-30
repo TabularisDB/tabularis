@@ -117,6 +117,8 @@ import {isBlobColumn, isBlobWireFormat} from '@/utils/blob';
 import {isJsonColumn, isJsonContent, isStructuredValue} from '@/utils/json';
 import {supportsEmptyString} from '@/utils/text';
 import {
+    canStageRows,
+    isTypedEditUnsupportedColumn,
     planBulkEdit,
     planTypedEdit,
     resolveEditSelection,
@@ -717,6 +719,16 @@ export const DataGrid = React.memo(function DataGrid({
     const columnTypeMap = useMemo(() => {
         if (!columnMetadata) return null;
         return new Map(columnMetadata.map((col) => [col.name, col.data_type]));
+    }, [columnMetadata]);
+    // The full type of a column says more than its base type does
+    // (`geometry(Point,4326)`), which is what a geometry column takes.
+    const columnFullTypeMap = useMemo(() => {
+        if (!columnMetadata) return null;
+        return new Map(
+            columnMetadata.flatMap((col) =>
+                col.full_type ? ([[col.name, col.full_type]] as const) : [],
+            ),
+        );
     }, [columnMetadata]);
     const booleanTypeMap = useMemo(
         () =>
@@ -1631,6 +1643,10 @@ export const DataGrid = React.memo(function DataGrid({
                 // (#1692): Enter submits it and keeps the editor open when the
                 // value doesn't fit, so it can be corrected.
                 if (editingCell?.bulkSelection) {
+                    // An IME composition is confirmed with Enter, and the text
+                    // is not finished then: submitting it would stage the
+                    // partial text over the whole selection.
+                    if (isTextCompositionKeyEvent(e.nativeEvent)) return;
                     if (commitTypedEdit(true)) {
                         parentRef.current?.focus({preventScroll: true});
                     }
@@ -2995,6 +3011,21 @@ export const DataGrid = React.memo(function DataGrid({
         setContextMenu(null);
     }, [contextMenu, copyCellValue]);
 
+    // A result without a usable row identity can't be staged, exactly as the
+    // context menu reports it.
+    const canStageExistingRows = !!onPendingChange && !!pkColumns && pkIndexMaps.length > 0;
+
+    // What the grid can stage: an existing row needs a usable row identity, a
+    // pending insertion takes a value without one. The paste, the typed edit
+    // and the context menu share this, so they refuse the same rows.
+    const stagingCapability = useMemo(
+        () => ({
+            canStageExistingRows,
+            isInsertionRow: (rowIndex: number) => mergedRows[rowIndex]?.type === 'insertion',
+        }),
+        [canStageExistingRows, mergedRows],
+    );
+
     // Stages cell writes from a paste or an "Edit selection" action and
     // returns how many were staged. Existing rows can only be staged when the
     // grid can identify them: without a usable key (raw query results,
@@ -3144,6 +3175,16 @@ export const DataGrid = React.memo(function DataGrid({
             }
             if (targets.length === 0) return;
 
+            // A row the grid cannot identify does not take a value: without a
+            // usable key only pending insertions do. A paste that reaches such
+            // a row is refused, like the other edit paths, instead of writing
+            // the rows it can and reporting that as the whole paste.
+            const targetRows = [...new Set(targets.map((target) => target.rowIndex))];
+            if (!canStageRows(targetRows, stagingCapability)) {
+                showToast(t('dataGrid.pasteNotEditable'), {kind: 'info'});
+                return;
+            }
+
             const applied = stageCellWrites(targets);
             if (applied > 0) {
                 showToast(t('dataGrid.pastedCells', {count: applied}), {
@@ -3166,6 +3207,7 @@ export const DataGrid = React.memo(function DataGrid({
             pkColumnSet,
             csvDelimiter,
             stageCellWrites,
+            stagingCapability,
             showToast,
             t,
         ],
@@ -3221,10 +3263,29 @@ export const DataGrid = React.memo(function DataGrid({
     const applyTypedEdit = useCallback(
         (text: string, selection: EditSelection): TypedEditResult => {
             const valueAt = createBulkValueReader();
-            const {writes, invalidCols} = planTypedEdit(text, selection, valueAt, (colIndex) => ({
-                colType: columnTypeMap?.get(columns[colIndex]),
-                isBoolean: booleanTypeMap.has(columns[colIndex]),
-            }));
+            const {writes, invalidCols, unsupportedCols} = planTypedEdit(
+                text,
+                selection,
+                valueAt,
+                (colIndex) => ({
+                    colType: columnTypeMap?.get(columns[colIndex]),
+                    fullType: columnFullTypeMap?.get(columns[colIndex]),
+                    isBoolean: booleanTypeMap.has(columns[colIndex]),
+                }),
+            );
+            // A column that cannot take a typed value at all — a spatial
+            // column that declares a coordinate system — is refused with its
+            // own reason: the value would reach the database without the
+            // reference system the column expects.
+            if (unsupportedCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditSridColumn', {
+                        columns: unsupportedCols.map((colIndex) => columns[colIndex]).join(', '),
+                    }),
+                    {kind: 'error'},
+                );
+                return {ok: false, reason: 'unsupported'};
+            }
             if (invalidCols.length > 0) {
                 showToast(
                     t('dataGrid.typedEditTypeMismatch', {
@@ -3253,6 +3314,7 @@ export const DataGrid = React.memo(function DataGrid({
         [
             createBulkValueReader,
             columnTypeMap,
+            columnFullTypeMap,
             booleanTypeMap,
             columns,
             stageCellWrites,
@@ -3453,10 +3515,6 @@ export const DataGrid = React.memo(function DataGrid({
         [],
     );
 
-    // A result without a usable row identity can't be staged, exactly as the
-    // context menu reports it.
-    const canStageExistingRows = !!onPendingChange && !!pkColumns && pkIndexMaps.length > 0;
-
     /**
      * Why a typed value can't be written to `selection`, or null when it can.
      * The same restrictions the double click and the context menu apply.
@@ -3465,15 +3523,18 @@ export const DataGrid = React.memo(function DataGrid({
         (selection: EditSelection): string | null => {
             if (!tableName) return 'dataGrid.editSelectionNoTable';
             if (readonlyProp) return 'dataGrid.editSelectionReadOnly';
-            if (
-                !canStageExistingRows &&
-                selection.rows.every((rowIndex) => mergedRows[rowIndex]?.type !== 'insertion')
-            ) {
+            // A selection that holds an existing row can only be written when
+            // the grid can identify that row. A selection of pending
+            // insertions alone stays editable: those rows take a value
+            // without a key. A selection that mixes both is refused, because
+            // the existing rows would be skipped silently and the edit would
+            // report success for a part of the selection only.
+            if (!canStageRows(selection.rows, stagingCapability)) {
                 return 'dataGrid.editSelectionNoKey';
             }
             return null;
         },
-        [tableName, readonlyProp, canStageExistingRows, mergedRows],
+        [tableName, readonlyProp, stagingCapability],
     );
 
     // A typed value never writes a primary key: it would change the row's
@@ -3555,6 +3616,46 @@ export const DataGrid = React.memo(function DataGrid({
                 );
                 return;
             }
+            // A masked cell keeps its value hidden: the typed value would be
+            // written over it while the user never saw what was there. The
+            // other edit paths refuse a masked cell, so the typed path
+            // refuses the whole scope instead of leaving the masked cells
+            // out of it.
+            const maskedCols = target.selection.cols.filter(
+                (colIndex) =>
+                    maskedColIndices.has(colIndex) &&
+                    target.selection.rows.some((rowIndex) => isCellMasked(rowIndex, colIndex)),
+            );
+            if (maskedCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditMaskedColumn', {
+                        columns: maskedCols.map((colIndex) => columns[colIndex]).join(', '),
+                    }),
+                    {kind: 'warning'},
+                );
+                return;
+            }
+            // A blob holds a value of its own, the wire format the sidebar
+            // editor writes: a plain text is not a value it accepts. The
+            // double click path opens its own editor for it, so the typed
+            // path refuses it. A geometry column takes a plain WKT value,
+            // which is checked when the value is submitted.
+            const unsupportedCols = target.selection.cols.filter((colIndex) => {
+                const colName = columns[colIndex];
+                return isTypedEditUnsupportedColumn(
+                    columnTypeMap?.get(colName),
+                    columnLengthMap?.get(colName),
+                );
+            });
+            if (unsupportedCols.length > 0) {
+                showToast(
+                    t('dataGrid.typedEditUnsupportedColumn', {
+                        columns: unsupportedCols.map((colIndex) => columns[colIndex]).join(', '),
+                    }),
+                    {kind: 'warning'},
+                );
+                return;
+            }
             // The anchor may still be virtualized away: scroll it into view
             // before the editor opens, so its input is mounted and can take
             // the focus.
@@ -3585,6 +3686,10 @@ export const DataGrid = React.memo(function DataGrid({
             typedEditKeyColumns,
             generatedColumns,
             physicalColumnSet,
+            maskedColIndices,
+            isCellMasked,
+            columnTypeMap,
+            columnLengthMap,
             setFocusedCell,
             showToast,
             t,
@@ -5250,16 +5355,18 @@ export const DataGrid = React.memo(function DataGrid({
                                 (col) => !hiddenColIndices.has(col),
                             ),
                         };
-                        const canStageExistingRows =
-                            !!onPendingChange && !!pkColumns && pkIndexMaps.length > 0;
                         const editSelectionBlocker = !tableName
                             ? 'dataGrid.editSelectionNoTable'
                             : readonlyProp
                               ? 'dataGrid.editSelectionReadOnly'
-                              : !canStageExistingRows &&
-                                  editSelection.rows.every(
-                                      (rowIndex) => mergedRows[rowIndex]?.type !== 'insertion',
-                                  )
+                              : // A selection that holds an existing row can only
+                                // be staged when the grid can identify that row.
+                                // A selection of pending insertions alone stays
+                                // editable; a selection that mixes both is
+                                // refused, because the existing rows would be
+                                // skipped silently and the edit would report
+                                // success for a part of the selection only.
+                                !canStageRows(editSelection.rows, stagingCapability)
                                 ? 'dataGrid.editSelectionNoKey'
                                 : null;
                         if (editSelectionBlocker) {

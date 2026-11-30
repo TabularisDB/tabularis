@@ -1,4 +1,4 @@
-import {isBlobWireFormat} from './blob';
+import {isBlobColumn, isBlobWireFormat} from './blob';
 import {booleanEditValue, parseBooleanValue} from './boolean';
 import {
     isEnumType,
@@ -10,6 +10,7 @@ import {
 } from './columnTypes';
 import {isOriginalCellValue, USE_DEFAULT_SENTINEL} from './dataGrid';
 import {isJsonColumn} from './json';
+import {geometryColumnConstraint, parseWkt} from './wkt';
 
 export type CaseMode = 'upper' | 'lower' | 'title';
 
@@ -86,6 +87,12 @@ export interface TypeEditOptions {
 export interface TypedColumnTarget {
     /** The column's declared type, when the grid knows it. */
     colType?: string;
+    /**
+     * The column's full declared type, when it says more than its base type
+     * (`geometry(Point,4326)`). A geometry column takes only the type it
+     * declares.
+     */
+    fullType?: string;
     /** Whether the column holds booleans, from the grid's boolean type map. */
     isBoolean?: boolean;
 }
@@ -100,7 +107,8 @@ export type TypedValue = {ok: true; value: unknown} | {ok: false};
  * The outcome of applying a typed value to a selection. A refused edit keeps
  * the editor open, so the value can be corrected.
  */
-export type TypedEditResult = {ok: true; applied: number} | {ok: false; reason: 'type'};
+export type TypedEditResult =
+    {ok: true; applied: number} | {ok: false; reason: 'type' | 'unsupported'};
 
 const range = (from: number, to: number) => Array.from({length: to - from + 1}, (_, i) => from + i);
 
@@ -180,6 +188,30 @@ export function resolveEditSelection(
     state: GridSelectionState,
 ): EditSelection {
     return resolveEditSelectionKind(cell, state).selection;
+}
+
+/**
+ * What the grid can stage.
+ */
+export interface StagingCapability {
+    /** Whether an existing row takes a write, which needs a usable row identity. */
+    canStageExistingRows: boolean;
+    /** Whether the row is a pending insertion, which takes a value without a key. */
+    isInsertionRow: (rowIndex: number) => boolean;
+}
+
+/**
+ * Whether every row of a selection takes the write.
+ *
+ * An existing row can only be staged when the grid can identify it: without a
+ * usable key (raw query results, keyless tables) only pending insertions take
+ * a value. A selection that mixes both is refused, because the existing rows
+ * would be skipped silently and the edit would report success for a part of
+ * the selection only.
+ */
+export function canStageRows(rows: number[], capability: StagingCapability): boolean {
+    if (capability.canStageExistingRows) return true;
+    return rows.every((rowIndex) => capability.isInsertionRow(rowIndex));
 }
 
 const isPlainText = (value: unknown): value is string =>
@@ -341,14 +373,36 @@ const INTEGER_LITERAL = /^[+-]?\d+$/;
 const NUMBER_LITERAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /**
+ * Whether a column refuses a typed value.
+ *
+ * A blob holds a value of its own — the wire format the sidebar editor
+ * writes — so a plain text is not a value it accepts. The double click path
+ * sends a blob to its own editor, and a typed value refuses it instead of
+ * writing text into it.
+ *
+ * A geometry column takes a plain WKT value, which is checked against the
+ * column's own type before it is written. Every other type takes a text: a
+ * number, a boolean, a date and a JSON document are text, and an ENUM or a
+ * SET member is checked against the column's own list before it is written.
+ */
+export function isTypedEditUnsupportedColumn(
+    colType: string | undefined,
+    maxLength?: number,
+): boolean {
+    if (!colType) return false;
+    return isBlobColumn(colType, maxLength);
+}
+
+/**
  * Coerces the text typed into a cell to the column's type.
  *
  * A boolean column takes `1`/`0`/`true`/`false` and keeps the wire form the
  * cell already uses; an integer column takes a signed integer and a numeric
- * column a number. A column with a constrained editor — a JSON, ENUM or SET
- * column — only takes a value that editor accepts. Every other column takes
- * the text as typed. A text that doesn't fit the column's type is refused, so
- * a bulk edit never sends the database a value it will reject.
+ * column a number. A column with a constrained editor — a geometry, JSON,
+ * ENUM or SET column — only takes a value that editor accepts. Every other
+ * column takes the text as typed. A text that doesn't fit the column's type
+ * is refused, so a bulk edit never sends the database a value it will
+ * reject.
  */
 export function coerceTypedValue(
     text: string,
@@ -362,15 +416,39 @@ export function coerceTypedValue(
         return {ok: true, value: booleanEditValue(parsed, original, target.colType)};
     }
     const colType = target.colType;
+    // A spatial column takes a plain WKT value, in the form the drivers write,
+    // and only the shape the column declares. A column that declares a
+    // coordinate system takes no typed value at all: the write path builds the
+    // value without one, so the database would refuse it.
+    const constraint = geometryColumnConstraint(colType, target.fullType);
+    if (constraint.kind === 'refused') {
+        return {ok: false};
+    }
+    if (constraint.kind === 'wkt') {
+        const parsed = parseWkt(text);
+        if (!parsed.ok) return {ok: false};
+        if (!constraint.types.includes(parsed.value.type)) return {ok: false};
+        return {ok: true, value: parsed.value.text};
+    }
     // Constrained editors: the value has to be one the editor accepts, or the
     // database rejects it later.
     if (colType && isEnumType(colType)) {
         const allowed = parseEnumValues(colType);
-        if (!allowed.includes(trimmed)) return {ok: false};
-        return {ok: true, value: trimmed};
+        // A member may carry spaces of its own ("' pending'"), so the text as
+        // it was typed is checked first: trimming it first would match a
+        // different member, or no member at all.
+        if (allowed.includes(text)) return {ok: true, value: text};
+        if (allowed.includes(trimmed)) return {ok: true, value: trimmed};
+        return {ok: false};
     }
     if (colType && isSetType(colType)) {
         const allowed = parseSetValues(colType);
+        // The same as for an ENUM: the members of the text as it was typed
+        // come first, so a member with spaces of its own survives.
+        const exact = parseSetMembers(text);
+        if (exact.every((member) => allowed.includes(member))) {
+            return {ok: true, value: serializeSetMembers(exact, allowed)};
+        }
         const members = parseSetMembers(trimmed);
         if (members.some((member) => !allowed.includes(member))) return {ok: false};
         return {ok: true, value: serializeSetMembers(members, allowed)};
@@ -404,6 +482,22 @@ export function coerceTypedValue(
 }
 
 /**
+ * The writes a typed value makes on a selection, and the columns that stand
+ * in the way.
+ */
+export interface TypedEditPlan {
+    /** The cell writes the value makes. */
+    writes: CellWrite[];
+    /** The columns whose type the text does not fit. */
+    invalidCols: number[];
+    /**
+     * The columns that cannot take a typed value at all, e.g. a spatial
+     * column that declares a coordinate system.
+     */
+    unsupportedCols: number[];
+}
+
+/**
  * Plans the writes a typed value makes on a selection: every cell takes the
  * value its column's type accepts. Columns whose type the text doesn't fit
  * are reported, and the whole edit is then refused.
@@ -416,11 +510,18 @@ export function planTypedEdit(
     selection: EditSelection,
     valueAt: (rowIndex: number, colIndex: number) => unknown,
     targetAt: (colIndex: number) => TypedColumnTarget,
-): {writes: CellWrite[]; invalidCols: number[]} {
+): TypedEditPlan {
     const writes: CellWrite[] = [];
     const invalidCols: number[] = [];
+    const unsupportedCols: number[] = [];
     for (const colIndex of selection.cols) {
         const target = targetAt(colIndex);
+        // A column that cannot take a typed value at all is reported on its
+        // own, so the grid can say why instead of reporting a type mismatch.
+        if (geometryColumnConstraint(target.colType, target.fullType).kind === 'refused') {
+            unsupportedCols.push(colIndex);
+            continue;
+        }
         for (const rowIndex of selection.rows) {
             const current = valueAt(rowIndex, colIndex);
             const coerced = coerceTypedValue(text, target, current);
@@ -433,5 +534,5 @@ export function planTypedEdit(
             }
         }
     }
-    return {writes, invalidCols};
+    return {writes, invalidCols, unsupportedCols};
 }

@@ -1,6 +1,8 @@
 import {describe, expect, it} from 'vitest';
 import {
+    canStageRows,
     coerceTypedValue,
+    isTypedEditUnsupportedColumn,
     planBulkEdit,
     planTypedEdit,
     resolveEditSelection,
@@ -399,6 +401,225 @@ describe('bulkCellEdit', () => {
             });
             expect(coerceTypedValue('news,unknown', {colType}, null)).toEqual({ok: false});
         });
+
+        it('matches the ENUM member as it was typed, spaces included', () => {
+            // A member may carry spaces of its own, so the text is matched
+            // before it is trimmed: trimming it first would match a
+            // different member, or none at all.
+            const colType = "enum(' pending','pending')";
+            expect(coerceTypedValue(' pending', {colType}, null)).toEqual({
+                ok: true,
+                value: ' pending',
+            });
+            expect(coerceTypedValue('pending', {colType}, null)).toEqual({
+                ok: true,
+                value: 'pending',
+            });
+        });
+
+        it('accepts an ENUM member that carries spaces of its own', () => {
+            const colType = "enum(' pending')";
+            expect(coerceTypedValue(' pending', {colType}, null)).toEqual({
+                ok: true,
+                value: ' pending',
+            });
+        });
+
+        it('keeps trimming the text of an ENUM without a member with spaces', () => {
+            const colType = "enum('pending')";
+            expect(coerceTypedValue(' pending', {colType}, null)).toEqual({
+                ok: true,
+                value: 'pending',
+            });
+        });
+
+        it('keeps the SET members as they were typed, spaces included', () => {
+            const colType = "set(' pending','done')";
+            expect(coerceTypedValue(' pending', {colType}, null)).toEqual({
+                ok: true,
+                value: ' pending',
+            });
+            expect(coerceTypedValue(' pending,done', {colType}, null)).toEqual({
+                ok: true,
+                value: ' pending,done',
+            });
+        });
+
+        it('reads a geometry column as a WKT value', () => {
+            expect(coerceTypedValue('POINT(1 2)', {colType: 'geometry'}, null)).toEqual({
+                ok: true,
+                value: 'POINT(1 2)',
+            });
+            expect(
+                coerceTypedValue('POLYGON((0 0,1 0,1 1,0 0))', {colType: 'geometry'}, null),
+            ).toEqual({
+                ok: true,
+                value: 'POLYGON((0 0,1 0,1 1,0 0))',
+            });
+        });
+
+        it('gives a geometry value the form the drivers write', () => {
+            expect(coerceTypedValue('point( 1 2 )', {colType: 'point'}, null)).toEqual({
+                ok: true,
+                value: 'POINT(1 2)',
+            });
+        });
+
+        it.each([
+            ['a text that is not a geometry', 'hello'],
+            ['a malformed value', 'POINT(1 2'],
+            ['an empty geometry', 'POINT EMPTY'],
+            ['a dimension', 'POINT Z (1 2 3)'],
+            ['an SRID', 'SRID=4326;POINT(1 2)'],
+            ['a SQL function', "ST_GeomFromText('POINT(1 2)')"],
+        ])('refuses %s in a geometry column', (_label, text) => {
+            expect(coerceTypedValue(text, {colType: 'geometry'}, null)).toEqual({ok: false});
+        });
+
+        it('refuses a geometry type the column does not declare', () => {
+            expect(coerceTypedValue('LINESTRING(0 0,1 1)', {colType: 'point'}, null)).toEqual({
+                ok: false,
+            });
+            expect(
+                coerceTypedValue(
+                    'LINESTRING(0 0,1 1)',
+                    {
+                        colType: 'geometry',
+                        fullType: 'geometry(Point,4326)',
+                    },
+                    null,
+                ),
+            ).toEqual({ok: false});
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {
+                        colType: 'geometry',
+                        fullType: 'geometry(Point,4326)',
+                    },
+                    null,
+                ),
+            ).toEqual({ok: false});
+        });
+
+        it('refuses every value in a column with an unknown geometry subtype', () => {
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {
+                        colType: 'geometry',
+                        fullType: 'geometry(CircularString,4326)',
+                    },
+                    null,
+                ),
+            ).toEqual({ok: false});
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {colType: 'geometry', fullType: 'geometry(PointZ)'},
+                    null,
+                ),
+            ).toEqual({ok: false});
+        });
+
+        it('refuses a column that declares a coordinate system', () => {
+            // The write path builds the value without a reference system, so
+            // the database would refuse it: the edit never reaches it.
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {colType: 'geometry', fullType: 'geometry(Point,4326)'},
+                    null,
+                ),
+            ).toEqual({ok: false});
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {colType: 'USER-DEFINED', fullType: 'geometry(Point,4326)'},
+                    null,
+                ),
+            ).toEqual({ok: false});
+        });
+
+        it('refuses a geography column, which always has a coordinate system', () => {
+            expect(coerceTypedValue('POINT(1 2)', {colType: 'geography'}, null)).toEqual({
+                ok: false,
+            });
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {colType: 'geography', fullType: 'geography(Point,4326)'},
+                    null,
+                ),
+            ).toEqual({ok: false});
+        });
+
+        it('accepts a column with SRID 0', () => {
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {colType: 'geometry', fullType: 'geometry(Point,0)'},
+                    null,
+                ),
+            ).toEqual({ok: true, value: 'POINT(1 2)'});
+        });
+
+        it('accepts a shape-only column, the way MySQL reports it', () => {
+            expect(coerceTypedValue('POINT(1 2)', {colType: 'point'}, null)).toEqual({
+                ok: true,
+                value: 'POINT(1 2)',
+            });
+        });
+    });
+
+    describe('canStageRows', () => {
+        const capability = (canStageExistingRows: boolean, insertions: number[]) => ({
+            canStageExistingRows,
+            isInsertionRow: (rowIndex: number) => insertions.includes(rowIndex),
+        });
+
+        it('stages every row when the grid can identify the existing ones', () => {
+            expect(canStageRows([0, 1], capability(true, []))).toBe(true);
+        });
+
+        it('stages the pending insertions of a keyless result', () => {
+            expect(canStageRows([2], capability(false, [2]))).toBe(true);
+        });
+
+        it('refuses the existing rows of a keyless result', () => {
+            expect(canStageRows([0], capability(false, [2]))).toBe(false);
+        });
+
+        it('refuses a selection that mixes an existing row and a pending insertion', () => {
+            expect(canStageRows([0, 2], capability(false, [2]))).toBe(false);
+        });
+    });
+
+    describe('isTypedEditUnsupportedColumn', () => {
+        it('refuses a blob column, whose value is a wire format of its own', () => {
+            expect(isTypedEditUnsupportedColumn('blob')).toBe(true);
+            expect(isTypedEditUnsupportedColumn('longblob')).toBe(true);
+            expect(isTypedEditUnsupportedColumn('bytea')).toBe(true);
+        });
+
+        it('accepts a geometry column, whose value is a WKT value', () => {
+            expect(isTypedEditUnsupportedColumn('geometry')).toBe(false);
+            expect(isTypedEditUnsupportedColumn('point')).toBe(false);
+            expect(isTypedEditUnsupportedColumn('multipolygon')).toBe(false);
+        });
+
+        it('accepts the columns a text is a value for', () => {
+            expect(isTypedEditUnsupportedColumn('integer')).toBe(false);
+            expect(isTypedEditUnsupportedColumn('character varying(255)')).toBe(false);
+            expect(isTypedEditUnsupportedColumn('json')).toBe(false);
+            expect(isTypedEditUnsupportedColumn("enum('a','b')")).toBe(false);
+            expect(isTypedEditUnsupportedColumn(undefined)).toBe(false);
+        });
+
+        it('accepts a short binary column, which the grid edits as text', () => {
+            expect(isTypedEditUnsupportedColumn('varbinary(16)', 16)).toBe(false);
+            expect(isTypedEditUnsupportedColumn('varbinary(16)', 65536)).toBe(true);
+        });
     });
 
     describe('planTypedEdit', () => {
@@ -415,6 +636,7 @@ describe('bulkCellEdit', () => {
             expect(planTypedEdit('1', all(2, 1), valueAt, () => ({colType: 'integer'}))).toEqual({
                 writes: [{rowIndex: 0, colIndex: 0, value: 1}],
                 invalidCols: [],
+                unsupportedCols: [],
             });
         });
 
@@ -430,6 +652,7 @@ describe('bulkCellEdit', () => {
                     {rowIndex: 0, colIndex: 1, value: '1'},
                 ],
                 invalidCols: [],
+                unsupportedCols: [],
             });
         });
 
@@ -439,7 +662,11 @@ describe('bulkCellEdit', () => {
                 planTypedEdit('abc', all(1, 2), valueAt, (colIndex) =>
                     colIndex === 0 ? {colType: 'integer'} : {colType: 'text'},
                 ),
-            ).toEqual({writes: [{rowIndex: 0, colIndex: 1, value: 'abc'}], invalidCols: [0]});
+            ).toEqual({
+                writes: [{rowIndex: 0, colIndex: 1, value: 'abc'}],
+                invalidCols: [0],
+                unsupportedCols: [],
+            });
         });
 
         it('refuses a boolean column that the text does not fit', () => {
@@ -447,6 +674,7 @@ describe('bulkCellEdit', () => {
             expect(planTypedEdit('maybe', all(1, 1), valueAt, () => ({isBoolean: true}))).toEqual({
                 writes: [],
                 invalidCols: [0],
+                unsupportedCols: [],
             });
         });
 
@@ -462,6 +690,7 @@ describe('bulkCellEdit', () => {
                     {rowIndex: 0, colIndex: 2, value: 'abc'},
                 ],
                 invalidCols: [1],
+                unsupportedCols: [],
             });
         });
 
@@ -474,7 +703,28 @@ describe('bulkCellEdit', () => {
             ).toEqual({
                 writes: [{rowIndex: 0, colIndex: 0, value: '{oops'}],
                 invalidCols: [1],
+                unsupportedCols: [],
             });
+        });
+
+        it('reports the columns that cannot take a typed value at all', () => {
+            const valueAt = grid([[0, 'x']]);
+            const plan = planTypedEdit('POINT(1 2)', all(1, 2), valueAt, (colIndex) =>
+                colIndex === 1
+                    ? {colType: 'geometry', fullType: 'geometry(Point,4326)'}
+                    : {colType: 'text'},
+            );
+            expect(plan.unsupportedCols).toEqual([1]);
+            expect(plan.invalidCols).toEqual([]);
+        });
+
+        it('refuses the whole edit when a geography column is part of it', () => {
+            const valueAt = grid([[0, 'x']]);
+            const plan = planTypedEdit('POINT(1 2)', all(1, 2), valueAt, (colIndex) =>
+                colIndex === 1 ? {colType: 'geography'} : {colType: 'text'},
+            );
+            expect(plan.unsupportedCols).toEqual([1]);
+            expect(plan.invalidCols).toEqual([]);
         });
     });
 });

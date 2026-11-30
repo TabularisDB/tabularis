@@ -133,6 +133,12 @@ describe('type to edit the selection translations', () => {
         expect(dataGrid.typedEditNotEditable).toContain('{{reason}}');
         expect(dataGrid.typedEditPrimaryKey.trim()).not.toBe('');
         expect(dataGrid.typedEditPrimaryKey).toContain('{{columns}}');
+        expect(dataGrid.typedEditMaskedColumn.trim()).not.toBe('');
+        expect(dataGrid.typedEditMaskedColumn).toContain('{{columns}}');
+        expect(dataGrid.typedEditUnsupportedColumn.trim()).not.toBe('');
+        expect(dataGrid.typedEditUnsupportedColumn).toContain('{{columns}}');
+        expect(dataGrid.typedEditSridColumn.trim()).not.toBe('');
+        expect(dataGrid.typedEditSridColumn).toContain('{{columns}}');
     });
 });
 

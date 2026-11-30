@@ -616,4 +616,521 @@ describe('DataGrid type to edit the selection (#1692)', () => {
             'dataGrid.typeEditValue {"column":"name"}',
         );
     });
+
+    it('refuses a masked column, its value stays hidden', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'password', 'name'],
+            data: [
+                [1, 'secret', 'Alice'],
+                [2, 'other', 'Bob'],
+            ],
+            columnMetadata: [
+                METADATA[0],
+                {
+                    name: 'password',
+                    data_type: 'character varying(255)',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+                METADATA[2],
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'X'});
+
+        // A masked cell is not edited by typing: the editor would write over
+        // a value the user never saw, and the masked cell renders no input
+        // to focus, which would leave the grid without one.
+        expect(bulkEditor()).toBeNull();
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditMaskedColumn'),
+            {kind: 'warning'},
+        );
+    });
+
+    it.each([['a blob column', 'blob']])(
+        'refuses %s, whose value is not a text',
+        (_label, dataType) => {
+            const onPendingChange = vi.fn();
+            const {grid, cell, bulkEditor} = renderGrid({
+                onPendingChange,
+                columns: ['id', 'payload'],
+                data: [
+                    [1, 'value'],
+                    [2, 'other'],
+                ],
+                columnMetadata: [
+                    METADATA[0],
+                    {
+                        name: 'payload',
+                        data_type: dataType,
+                        is_pk: false,
+                        is_nullable: true,
+                        is_auto_increment: false,
+                    },
+                ],
+            });
+
+            fireEvent.click(cell(0, 1));
+            fireEvent.click(cell(1, 1), {shiftKey: true});
+            fireEvent.keyDown(grid, {key: 'X'});
+
+            expect(bulkEditor()).toBeNull();
+            expect(onPendingChange).not.toHaveBeenCalled();
+            expect(showToastMock).toHaveBeenCalledWith(
+                expect.stringContaining('dataGrid.typedEditUnsupportedColumn'),
+                {kind: 'warning'},
+            );
+        },
+    );
+
+    it('refuses a selection that mixes an existing row and an insertion', () => {
+        const onPendingChange = vi.fn();
+        const onPendingInsertionChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            onPendingInsertionChange,
+            // A keyless result: the existing rows cannot be staged.
+            pkColumns: [],
+            pendingInsertions: {
+                'tmp-1': {tempId: 'tmp-1', data: {id: null, name: 'New'}, displayIndex: 3},
+            },
+        });
+
+        // The first row is an existing row, the last one a pending insertion.
+        fireEvent.click(cell(0, 2));
+        fireEvent.click(cell(3, 2), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'X'});
+
+        // The existing row would be skipped silently, so the whole scope is
+        // refused instead of reporting success for a part of it.
+        expect(bulkEditor()).toBeNull();
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(onPendingInsertionChange).not.toHaveBeenCalled();
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditNotEditable'),
+            {kind: 'warning'},
+        );
+    });
+
+    it('still edits a pending insertion on a keyless result', () => {
+        const onPendingChange = vi.fn();
+        const onPendingInsertionChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            onPendingInsertionChange,
+            pkColumns: [],
+            pendingInsertions: {
+                'tmp-1': {tempId: 'tmp-1', data: {id: null, name: 'New'}, displayIndex: 3},
+            },
+        });
+
+        fireEvent.click(cell(3, 2));
+        fireEvent.keyDown(grid, {key: 'X'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingInsertionChange).toHaveBeenCalledWith('tmp-1', 'name', 'X');
+        expect(onPendingChange).not.toHaveBeenCalled();
+    });
+
+    it('does not submit the typed value when an IME composition confirms it', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({onPendingChange});
+
+        fireEvent.click(cell(0, 2));
+        fireEvent.click(cell(1, 2), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'X'});
+
+        const input = bulkEditor();
+        // The composition is confirmed with Enter, and the text is not
+        // finished then.
+        fireEvent.keyDown(input!, {key: 'Enter', keyCode: 229});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+    });
+});
+
+describe('DataGrid type to edit a geometry column (#1692)', () => {
+    const geometryMetadata = (dataType: string, fullType?: string) => [
+        {
+            name: 'id',
+            data_type: 'integer',
+            is_pk: true,
+            is_nullable: false,
+            is_auto_increment: false,
+        },
+        {
+            name: 'geom',
+            data_type: dataType,
+            ...(fullType ? {full_type: fullType} : {}),
+            is_pk: false,
+            is_nullable: true,
+            is_auto_increment: false,
+        },
+    ];
+
+    /** A grid with a geometry column and two rows. */
+    const renderGeometryGrid = (
+        props: Partial<ComponentProps<typeof DataGrid>> = {},
+        dataType = 'geometry',
+        fullType?: string,
+    ) =>
+        renderGrid({
+            columns: ['id', 'geom'],
+            data: [
+                [1, 'POINT(0 0)'],
+                [2, 'POINT(1 1)'],
+            ],
+            columnMetadata: geometryMetadata(dataType, fullType),
+            ...props,
+        });
+
+    it('stages a WKT value in every cell of a geometry scope', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid({onPendingChange});
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'point(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // The value is staged in the form the drivers write.
+        expect(stagedWrites(onPendingChange)).toEqual([
+            {pk: {id: 1}, column: 'geom', value: 'POINT(5 5)'},
+            {pk: {id: 2}, column: 'geom', value: 'POINT(5 5)'},
+        ]);
+    });
+
+    it('stages nothing when the value already holds the WKT value', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid({onPendingChange});
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(0 0)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+    });
+
+    it('refuses a value that is not a WKT value, atomically', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid({onPendingChange});
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // Nothing is staged, and the editor stays open so the value can be
+        // corrected.
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditTypeMismatch'),
+            {kind: 'error'},
+        );
+    });
+
+    it('refuses a geometry type the column does not declare', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid({onPendingChange}, 'point');
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.keyDown(grid, {key: 'L'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'LINESTRING(0 0,1 1)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+    });
+
+    it('refuses every value in a column with an unknown geometry subtype', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid(
+            {onPendingChange},
+            'geometry',
+            'geometry(CircularString,4326)',
+        );
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+    });
+
+    it('edits a geometry column and a text column in the same scope', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'geom', 'name'],
+            data: [
+                [1, 'POINT(0 0)', 'Alice'],
+                [2, 'POINT(1 1)', 'Bob'],
+            ],
+            columnMetadata: [
+                ...geometryMetadata('geometry'),
+                {
+                    name: 'name',
+                    data_type: 'character varying(255)',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 2), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // The geometry column takes the WKT value, the text column the text.
+        expect(stagedWrites(onPendingChange)).toEqual([
+            {pk: {id: 1}, column: 'geom', value: 'POINT(5 5)'},
+            {pk: {id: 2}, column: 'geom', value: 'POINT(5 5)'},
+            {pk: {id: 1}, column: 'name', value: 'POINT(5 5)'},
+            {pk: {id: 2}, column: 'name', value: 'POINT(5 5)'},
+        ]);
+    });
+
+    it('refuses the whole scope when only the geometry column refuses the value', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'geom', 'name'],
+            data: [
+                [1, 'POINT(0 0)', 'Alice'],
+                [2, 'POINT(1 1)', 'Bob'],
+            ],
+            columnMetadata: [
+                ...geometryMetadata('geometry'),
+                {
+                    name: 'name',
+                    data_type: 'character varying(255)',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 2), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // The text column would take the value, but the geometry column does
+        // not: the whole scope is refused.
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+    });
+
+    it('edits a geometry column in the transposed layout', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid({
+            onPendingChange,
+            transposed: true,
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(stagedWrites(onPendingChange)).toEqual([
+            {pk: {id: 1}, column: 'geom', value: 'POINT(5 5)'},
+            {pk: {id: 2}, column: 'geom', value: 'POINT(5 5)'},
+        ]);
+    });
+
+    it('refuses a column that declares a coordinate system', () => {
+        // The write path builds the value without a reference system, so the
+        // database would refuse it: the edit never reaches it.
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid(
+            {onPendingChange},
+            'geometry',
+            'geometry(Point,4326)',
+        );
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // Nothing is staged, and the editor stays open and focused so the
+        // value can be corrected.
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+        expect(document.activeElement).toBe(bulkEditor());
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditSridColumn'),
+            {kind: 'error'},
+        );
+    });
+
+    it('refuses the realistic PostgreSQL metadata, whose base type is USER-DEFINED', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid(
+            {onPendingChange},
+            'USER-DEFINED',
+            'geometry(Point,4326)',
+        );
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditSridColumn'),
+            {kind: 'error'},
+        );
+    });
+
+    it('refuses a geography column, which always has a coordinate system', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid({onPendingChange}, 'geography');
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditSridColumn'),
+            {kind: 'error'},
+        );
+    });
+
+    it('accepts a column with SRID 0', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid(
+            {onPendingChange},
+            'geometry',
+            'geometry(Point,0)',
+        );
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(stagedWrites(onPendingChange)).toEqual([
+            {pk: {id: 1}, column: 'geom', value: 'POINT(5 5)'},
+            {pk: {id: 2}, column: 'geom', value: 'POINT(5 5)'},
+        ]);
+    });
+
+    it('refuses the whole scope when only the column with a coordinate system refuses it', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'geom', 'name'],
+            data: [
+                [1, 'POINT(0 0)', 'Alice'],
+                [2, 'POINT(1 1)', 'Bob'],
+            ],
+            columnMetadata: [
+                ...geometryMetadata('geometry', 'geometry(Point,4326)'),
+                {
+                    name: 'name',
+                    data_type: 'character varying(255)',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 2), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // The text column would take the value, but the spatial column has a
+        // coordinate system: the whole scope is refused.
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+    });
+
+    it('refuses a column with a coordinate system in the transposed layout', () => {
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGeometryGrid(
+            {onPendingChange, transposed: true},
+            'geometry',
+            'geometry(Point,4326)',
+        );
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditSridColumn'),
+            {kind: 'error'},
+        );
+    });
 });
