@@ -31,7 +31,7 @@ use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_bytes_literal, mysql_column_types, mysql_default_sql, mysql_on_update,
     mysql_row_max_length, mysql_row_str, mysql_row_str_opt, mysql_server_flags,
-    mysql_string_literal,
+    mysql_spatial_srid_type, mysql_string_literal, mysql_supports_srs_id,
 };
 use row_identity::get_float_columns;
 use sqlx::{Column, Row};
@@ -111,6 +111,49 @@ async fn server_no_backslash_escapes(pool: &sqlx::MySqlPool) -> Result<bool, Str
     Ok(mode
         .split(',')
         .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES")))
+}
+
+/// The SRID attribute of the spatial columns of a table.
+///
+/// MySQL 8 keeps the reference system of a spatial column in
+/// `information_schema.columns.SRS_ID`, not in its type, so the type alone
+/// does not say which reference system the column holds. MySQL 5.7 and MariaDB
+/// do not have that column, so the lookup is skipped there and the columns
+/// keep their plain type.
+async fn fetch_spatial_srs_ids(
+    pool: &sqlx::MySqlPool,
+    text: TextProto,
+    db_name: &str,
+    table_name: &str,
+    version: &str,
+) -> std::collections::HashMap<String, u32> {
+    let mut ids = std::collections::HashMap::new();
+    if !mysql_supports_srs_id(version) {
+        return ids;
+    }
+    let query = "SELECT column_name, srs_id FROM information_schema.columns \
+WHERE table_schema = ? AND table_name = ? AND srs_id IS NOT NULL";
+    let rows = match fetch_all_rows(pool, text, query, &[db_name, table_name]).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            log::debug!(
+                "MySQL: Could not read the SRS_ID of the spatial columns of {}.{}: {}",
+                db_name,
+                table_name,
+                err
+            );
+            return ids;
+        }
+    };
+    for row in &rows {
+        let column = mysql_row_str(row, 0);
+        if let Ok(Some(srs_id)) = row.try_get::<Option<u64>, _>(1) {
+            if let Ok(srs_id) = u32::try_from(srs_id) {
+                ids.insert(column, srs_id);
+            }
+        }
+    }
+    ids
 }
 
 /// Runs a `SELECT` and returns all rows, choosing the wire protocol from
@@ -333,6 +376,10 @@ pub async fn get_columns(
     "#;
 
     let rows = fetch_all_rows(&pool, text, query, &[db_name, table_name]).await?;
+    // The server version comes with the rows: the SRID attribute of a spatial
+    // column exists from MySQL 8 on.
+    let version = rows.first().map(|row| mysql_row_str(row, 11)).unwrap_or_default();
+    let srs_ids = fetch_spatial_srs_ids(&pool, text, db_name, table_name, &version).await;
 
     Ok(rows
         .iter()
@@ -357,6 +404,10 @@ pub async fn get_columns(
                 .and_then(|v| i32::try_from(v).ok());
 
             let (data_type, full_type) = mysql_column_types(raw_data_type, column_type);
+            // A spatial column that declares a reference system keeps it in
+            // its full type, the way MySQL writes the column definition.
+            let full_type = mysql_spatial_srid_type(&data_type, srs_ids.get(&column_name).copied())
+                .or(full_type);
 
             let is_auto_increment = extra.contains("auto_increment");
 

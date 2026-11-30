@@ -570,6 +570,28 @@ describe('bulkCellEdit', () => {
                 value: 'POINT(1 2)',
             });
         });
+
+        it('refuses a MySQL spatial column that declares a reference system', () => {
+            // The write path builds the value without the reference system, so
+            // the database would refuse it.
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {colType: 'point', fullType: 'point SRID 4326'},
+                    null,
+                ),
+            ).toEqual({ok: false});
+            expect(
+                coerceTypedValue('POINT(1 2)', {colType: 'point', fullType: 'point SRID 0'}, null),
+            ).toEqual({ok: true, value: 'POINT(1 2)'});
+        });
+
+        it('refuses a native PostgreSQL type that is not a geometry', () => {
+            // PostgreSQL's native `point` column takes `(1,2)`, not WKT.
+            expect(
+                coerceTypedValue('POINT(1 2)', {colType: 'point', postgresDialect: true}, null),
+            ).toEqual({ok: false});
+        });
     });
 
     describe('canStageRows', () => {
@@ -716,6 +738,26 @@ describe('bulkCellEdit', () => {
             );
             expect(plan.unsupportedCols).toEqual([1]);
             expect(plan.invalidCols).toEqual([]);
+        });
+
+        it('reports a column with a reference system as unsupported', () => {
+            const valueAt = grid([[0, 'x']]);
+            const plan = planTypedEdit('POINT(1 2)', all(1, 1), valueAt, () => ({
+                colType: 'point',
+                fullType: 'point SRID 4326',
+            }));
+            expect(plan.unsupportedCols).toEqual([0]);
+            expect(plan.invalidCols).toEqual([]);
+        });
+
+        it('reports a native type as a column the value does not fit', () => {
+            const valueAt = grid([[0, 'x']]);
+            const plan = planTypedEdit('POINT(1 2)', all(1, 1), valueAt, () => ({
+                colType: 'point',
+                postgresDialect: true,
+            }));
+            expect(plan.invalidCols).toEqual([0]);
+            expect(plan.unsupportedCols).toEqual([]);
         });
 
         it('refuses the whole edit when a geography column is part of it', () => {

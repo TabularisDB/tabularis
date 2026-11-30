@@ -166,7 +166,7 @@ import {
     type SqlUpdateBlocker,
 } from '@/utils/clipboard';
 import {formatColumnNamesAsSqlList} from '@/utils/objectNameCopy';
-import {quoteIdentifier} from '@/utils/identifiers';
+import {isPostgresDialect, quoteIdentifier} from '@/utils/identifiers';
 import {buildExportFileName} from '@/utils/exportFileName';
 import {formatRowsForExport} from '@/utils/resultExport';
 import {downloadTextFile} from '@/utils/fileDownloads';
@@ -470,6 +470,9 @@ export const DataGrid = React.memo(function DataGrid({
         connectionData?.driver ??
         activeCapabilities ??
         activeDriver;
+    // Whether the column types come from a PostgreSQL dialect, where `point`
+    // and `polygon` are native types and not geometries.
+    const postgresDialect = isPostgresDialect(copyDriver);
     const activeSchema = schemaProp ?? globalActiveSchema;
     const guardProductionWrite = useProductionGuard();
     const {showAlert} = useAlert();
@@ -3270,6 +3273,7 @@ export const DataGrid = React.memo(function DataGrid({
                 (colIndex) => ({
                     colType: columnTypeMap?.get(columns[colIndex]),
                     fullType: columnFullTypeMap?.get(columns[colIndex]),
+                    postgresDialect,
                     isBoolean: booleanTypeMap.has(columns[colIndex]),
                 }),
             );
@@ -3315,6 +3319,7 @@ export const DataGrid = React.memo(function DataGrid({
             createBulkValueReader,
             columnTypeMap,
             columnFullTypeMap,
+            postgresDialect,
             booleanTypeMap,
             columns,
             stageCellWrites,

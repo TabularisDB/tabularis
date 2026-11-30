@@ -1,6 +1,7 @@
 use super::build_mysql_pk_where;
 use super::helpers::{
-    inline_str_placeholders, mysql_bytes_literal, mysql_column_types, mysql_string_literal,
+    inline_str_placeholders, mysql_bytes_literal, mysql_column_types, mysql_spatial_srid_type,
+    mysql_string_literal, mysql_supports_srs_id,
 };
 use super::{is_text_protocol_stmt, push_mysql_update_value, MysqlDriver, TextProto};
 use crate::drivers::driver_trait::DatabaseDriver;
@@ -1246,5 +1247,48 @@ mod live_mysql_query_timeout {
             wait_until(&params, marker, false).await,
             "the server is still running the stopped statement"
         );
+    }
+}
+
+/// The SRID attribute of a spatial column (MySQL 8).
+mod spatial_srid_tests {
+    use super::*;
+
+    #[test]
+    fn a_spatial_column_with_an_srid_keeps_it_in_its_full_type() {
+        assert_eq!(
+            mysql_spatial_srid_type("point", Some(4326)),
+            Some("point SRID 4326".to_string())
+        );
+        assert_eq!(
+            mysql_spatial_srid_type("polygon", Some(3857)),
+            Some("polygon SRID 3857".to_string())
+        );
+        assert_eq!(
+            mysql_spatial_srid_type("geometry", Some(4326)),
+            Some("geometry SRID 4326".to_string())
+        );
+    }
+
+    #[test]
+    fn a_column_without_an_srid_keeps_its_plain_type() {
+        // No attribute, and SRID 0, the undefined reference system.
+        assert_eq!(mysql_spatial_srid_type("point", None), None);
+        assert_eq!(mysql_spatial_srid_type("point", Some(0)), None);
+        // A column that is not spatial has no reference system.
+        assert_eq!(mysql_spatial_srid_type("varchar(255)", Some(4326)), None);
+        assert_eq!(mysql_spatial_srid_type("integer", Some(4326)), None);
+    }
+
+    #[test]
+    fn only_mysql_8_has_the_srid_attribute() {
+        assert!(mysql_supports_srs_id("8.0.36"));
+        assert!(mysql_supports_srs_id("8.4.0"));
+        assert!(mysql_supports_srs_id("9.1.0"));
+        assert!(!mysql_supports_srs_id("5.7.44"));
+        // MariaDB has no SRS_ID column, whatever its version says.
+        assert!(!mysql_supports_srs_id("10.6.12-MariaDB"));
+        assert!(!mysql_supports_srs_id("5.5.5-10.6.12-MariaDB"));
+        assert!(!mysql_supports_srs_id(""));
     }
 }

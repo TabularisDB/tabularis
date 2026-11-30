@@ -10,21 +10,32 @@ import {DataGrid, type DataGridCommandTarget} from '@/components/ui/DataGrid';
 
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
-const {showToastMock, translationMock, scrollToIndexMock, virtualizerRenderControl} = vi.hoisted(
-    () => ({
-        showToastMock: vi.fn(),
-        translationMock: vi.fn((key: string, options?: Record<string, unknown>) =>
-            options ? `${key} ${JSON.stringify(options)}` : key,
-        ),
-        scrollToIndexMock: vi.fn(),
-        // Lets a test simulate a virtualized grid that renders only some of
-        // its rows, so the editor's cell can be mounted away.
-        virtualizerRenderControl: {renderedIndexes: null as number[] | null},
-    }),
-);
+const {
+    showToastMock,
+    translationMock,
+    scrollToIndexMock,
+    virtualizerRenderControl,
+    databaseControl,
+} = vi.hoisted(() => ({
+    showToastMock: vi.fn(),
+    translationMock: vi.fn((key: string, options?: Record<string, unknown>) =>
+        options ? `${key} ${JSON.stringify(options)}` : key,
+    ),
+    scrollToIndexMock: vi.fn(),
+    // Lets a test simulate a virtualized grid that renders only some of
+    // its rows, so the editor's cell can be mounted away.
+    virtualizerRenderControl: {renderedIndexes: null as number[] | null},
+    // The driver the grid's connection speaks, when a test needs one.
+    databaseControl: {driver: null as string | null},
+}));
 
 vi.mock('@/hooks/useDatabase', () => ({
-    useDatabase: () => ({activeSchema: null, connections: [], getConnectionData: vi.fn()}),
+    useDatabase: () => ({
+        activeSchema: null,
+        connections: [],
+        getConnectionData: vi.fn(),
+        activeDriver: databaseControl.driver,
+    }),
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: vi.fn()})}));
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call: vi.fn()})}));
@@ -92,6 +103,7 @@ afterEach(() => {
     translationMock.mockClear();
     scrollToIndexMock.mockClear();
     virtualizerRenderControl.renderedIndexes = null;
+    databaseControl.driver = null;
 });
 
 const METADATA = [
@@ -1107,6 +1119,124 @@ describe('DataGrid type to edit a geometry column (#1692)', () => {
         // coordinate system: the whole scope is refused.
         expect(onPendingChange).not.toHaveBeenCalled();
         expect(bulkEditor()).not.toBeNull();
+    });
+
+    it('refuses a native PostgreSQL point column, whose value is not WKT', () => {
+        // PostgreSQL has a native `point` type that takes `(1,2)`, not WKT: a
+        // WKT value would be refused by the database.
+        databaseControl.driver = 'postgres';
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'p'],
+            data: [
+                [1, '(1,2)'],
+                [2, '(3,4)'],
+            ],
+            columnMetadata: [
+                METADATA[0],
+                {
+                    name: 'p',
+                    data_type: 'point',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'POINT(1 2)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // Nothing is staged, and the editor stays open.
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+    });
+
+    it('refuses a MySQL point column that declares a reference system', () => {
+        // MySQL keeps the reference system of a spatial column in an
+        // attribute of its type: the write path builds the value without it,
+        // so the database would refuse it.
+        databaseControl.driver = 'mysql';
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'p'],
+            data: [
+                [1, '0x0101000000'],
+                [2, '0x0101000000'],
+            ],
+            columnMetadata: [
+                METADATA[0],
+                {
+                    name: 'p',
+                    data_type: 'point',
+                    full_type: 'point SRID 4326',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        // Nothing is staged, and the editor stays open.
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditSridColumn'),
+            {kind: 'error'},
+        );
+    });
+
+    it('keeps a MySQL point column a WKT column', () => {
+        databaseControl.driver = 'mysql';
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'p'],
+            data: [
+                [1, '0x0101000000'],
+                [2, '0x0101000000'],
+            ],
+            columnMetadata: [
+                METADATA[0],
+                {
+                    name: 'p',
+                    data_type: 'point',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(stagedWrites(onPendingChange)).toEqual([
+            {pk: {id: 1}, column: 'p', value: 'POINT(5 5)'},
+            {pk: {id: 2}, column: 'p', value: 'POINT(5 5)'},
+        ]);
     });
 
     it('refuses a column with a coordinate system in the transposed layout', () => {

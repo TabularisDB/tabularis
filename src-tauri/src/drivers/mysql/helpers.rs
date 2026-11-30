@@ -210,6 +210,64 @@ fn is_current_timestamp_default(value: &str) -> bool {
     known && args_ok
 }
 
+/// The MySQL spatial types, the ones that can carry an SRID attribute.
+const MYSQL_SPATIAL_TYPES: [&str; 8] = [
+    "point",
+    "linestring",
+    "polygon",
+    "multipoint",
+    "multilinestring",
+    "multipolygon",
+    "geometrycollection",
+    "geometry",
+];
+
+/// Whether the type is one of the MySQL spatial types.
+fn is_mysql_spatial_type(data_type: &str) -> bool {
+    MYSQL_SPATIAL_TYPES
+        .iter()
+        .any(|spatial| data_type.trim().eq_ignore_ascii_case(spatial))
+}
+
+/// The full type of a spatial column that declares a reference system:
+/// `point SRID 4326`.
+///
+/// MySQL 8 keeps the reference system of a spatial column in an attribute of
+/// the column definition, not in its type, so the type alone does not say
+/// which reference system the column holds. The full type carries it, in the
+/// form MySQL itself writes the column definition, so the DDL and the column
+/// editor keep the attribute.
+pub(super) fn mysql_spatial_srid_type(data_type: &str, srid: Option<u32>) -> Option<String> {
+    let srid = srid?;
+    // SRID 0 is the undefined reference system: the column takes a value of
+    // any reference system, so it needs no attribute.
+    if srid == 0 {
+        return None;
+    }
+    if !is_mysql_spatial_type(data_type) {
+        return None;
+    }
+    Some(format!("{} SRID {}", data_type.trim(), srid))
+}
+
+/// Whether the server has the SRID attribute of a spatial column.
+///
+/// The attribute arrived with MySQL 8.0. MySQL 5.7 and MariaDB do not have
+/// the column in `information_schema`, so the lookup is skipped there and the
+/// columns keep their plain type.
+pub(super) fn mysql_supports_srs_id(version: &str) -> bool {
+    let (is_mariadb, _) = mysql_server_flags(version, "");
+    if is_mariadb {
+        return false;
+    }
+    version
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|part| !part.is_empty())
+        .and_then(|part| part.parse::<u32>().ok())
+        .map(|major| major >= 8)
+        .unwrap_or(false)
+}
+
 /// Turns the `COLUMN_DEFAULT` that `information_schema.columns` reports into
 /// SQL that can follow `DEFAULT` when the column is restated with `CHANGE` or
 /// `MODIFY` (#271).

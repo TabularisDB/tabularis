@@ -464,6 +464,11 @@ export type GeometryRefusalReason =
      */
     | 'geography'
     /**
+     * The column is a native type of the dialect that is not a geometry,
+     * e.g. a PostgreSQL `point` column.
+     */
+    | 'native'
+    /**
      * The column's geometry type is not one this path knows, e.g. a PostGIS
      * `geometry(CircularString)` or a dimensioned `POINTZ`.
      */
@@ -490,6 +495,8 @@ interface SpatialColumnType {
     srid?: string;
     /** The type does not read: the shape is not one this path knows. */
     malformed?: boolean;
+    /** The type is a native type of the dialect, not a geometry. */
+    native?: boolean;
     /** The reference system is not a number. */
     badSrid?: boolean;
 }
@@ -498,19 +505,56 @@ interface SpatialColumnType {
 const SPATIAL_TYPE = /^\s*([a-zA-Z]+)\s*(?:\(\s*([^()]*)\))?\s*$/;
 
 /**
+ * The reference system attribute MySQL reports on a spatial column:
+ * `point SRID 4326`.
+ *
+ * MySQL keeps the reference system of a spatial column in an attribute of the
+ * column definition, not in the type, so the driver reports it there.
+ */
+const SRID_ATTRIBUTE = /\s+SRID\s+(\d+)\s*$/i;
+
+/** A type that names a reference system but does not carry a number. */
+const SRID_ATTRIBUTE_KEYWORD = /\s+SRID\b/i;
+
+/**
+ * The PostgreSQL types whose names are also WKT type names.
+ *
+ * PostgreSQL has native `point` and `polygon` types. They are not
+ * geometries: they take their own syntax (`(1,2)`), not WKT, so a WKT value
+ * built for them would be refused by the database.
+ */
+const POSTGRES_NATIVE_TYPES: ReadonlySet<string> = new Set(['POINT', 'POLYGON']);
+
+/**
  * Reads the spatial type a column declares.
  *
  * `null` means the column is not spatial at all; the other answers are the
- * spatial type it declares.
+ * spatial type it declares. A base type that names a shape on its own is the
+ * way MySQL reports a geometry column, but in a PostgreSQL dialect `point`
+ * and `polygon` are native types instead.
  */
-function readSpatialType(declared: string): SpatialColumnType | null {
+function readSpatialType(declared: string, postgresDialect: boolean): SpatialColumnType | null {
     const trimmed = declared.trim();
-    const base = trimmed.split('(')[0].trim().toUpperCase();
+    // MySQL keeps the reference system of a spatial column in an attribute of
+    // the type: `point SRID 4326`.
+    const attribute = SRID_ATTRIBUTE.exec(trimmed);
+    const srid = attribute ? attribute[1] : undefined;
+    if (!attribute && SRID_ATTRIBUTE_KEYWORD.test(trimmed)) {
+        // The type names a reference system that is not a number: it does not
+        // read.
+        return {base: 'GEOMETRY', badSrid: true};
+    }
+    const withoutAttribute = attribute ? trimmed.slice(0, attribute.index).trim() : trimmed;
+    const base = withoutAttribute.split('(')[0].trim().toUpperCase();
     if (base !== 'GEOMETRY' && base !== 'GEOGRAPHY') {
         if ((WKT_GEOMETRY_TYPES as readonly string[]).includes(base)) {
+            if (postgresDialect && POSTGRES_NATIVE_TYPES.has(base)) {
+                // A native PostgreSQL type, not a geometry.
+                return {base: 'GEOMETRY', native: true};
+            }
             // The base type is the shape: MySQL reports `point` for a point
             // column, with the reference system in a separate attribute.
-            return {base: 'GEOMETRY', subtype: base};
+            return {base: 'GEOMETRY', subtype: base, srid};
         }
         return null;
     }
@@ -519,7 +563,7 @@ function readSpatialType(declared: string): SpatialColumnType | null {
         // The name says spatial, but the type does not read: fail closed.
         return {base: base as 'GEOMETRY' | 'GEOGRAPHY', malformed: true};
     }
-    const type: SpatialColumnType = {base: base as 'GEOMETRY' | 'GEOGRAPHY'};
+    const type: SpatialColumnType = {base: base as 'GEOMETRY' | 'GEOGRAPHY', srid};
     const modifiers = (match[2] ?? '')
         .split(',')
         .map((part) => part.trim())
@@ -563,20 +607,31 @@ function readSpatialType(declared: string): SpatialColumnType | null {
  *   column always has one (WGS84), whether it says so or not.
  * - A spatial column whose type this path does not know takes no typed value
  *   either: a text that does not fit it must not be written silently.
+ * - A native type of the dialect that is not a geometry takes no typed value:
+ *   a PostgreSQL `point` column takes `(1,2)`, not WKT.
+ * - The reference system a MySQL spatial column declares (`point SRID 4326`)
+ *   counts as one: the write path builds the value without it, so the
+ *   database would refuse the value.
  */
 export function geometryColumnConstraint(
     colType?: string,
     fullType?: string,
+    postgresDialect?: boolean,
 ): GeometryColumnConstraint {
     const declared = [fullType, colType]
         .filter((type): type is string => !!type)
-        .map(readSpatialType)
+        .map((type) => readSpatialType(type, postgresDialect === true))
         .find((type): type is SpatialColumnType => type !== null);
     if (!declared) {
         return {kind: 'none'};
     }
     if (declared.base === 'GEOGRAPHY') {
         return {kind: 'refused', reason: 'geography'};
+    }
+    if (declared.native) {
+        // A native type of the dialect that is not a geometry: a WKT value is
+        // not a value for it.
+        return {kind: 'refused', reason: 'native'};
     }
     if (declared.malformed) {
         // The type does not read: fail closed.

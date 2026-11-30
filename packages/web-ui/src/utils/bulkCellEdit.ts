@@ -93,6 +93,11 @@ export interface TypedColumnTarget {
      * declares.
      */
     fullType?: string;
+    /**
+     * Whether the column's dialect is PostgreSQL's, where `point` and
+     * `polygon` are native types and not geometries.
+     */
+    postgresDialect?: boolean;
     /** Whether the column holds booleans, from the grid's boolean type map. */
     isBoolean?: boolean;
 }
@@ -420,7 +425,7 @@ export function coerceTypedValue(
     // and only the shape the column declares. A column that declares a
     // coordinate system takes no typed value at all: the write path builds the
     // value without one, so the database would refuse it.
-    const constraint = geometryColumnConstraint(colType, target.fullType);
+    const constraint = geometryColumnConstraint(colType, target.fullType, target.postgresDialect);
     if (constraint.kind === 'refused') {
         return {ok: false};
     }
@@ -518,8 +523,20 @@ export function planTypedEdit(
         const target = targetAt(colIndex);
         // A column that cannot take a typed value at all is reported on its
         // own, so the grid can say why instead of reporting a type mismatch.
-        if (geometryColumnConstraint(target.colType, target.fullType).kind === 'refused') {
-            unsupportedCols.push(colIndex);
+        const constraint = geometryColumnConstraint(
+            target.colType,
+            target.fullType,
+            target.postgresDialect,
+        );
+        if (constraint.kind === 'refused') {
+            if (constraint.reason === 'srid' || constraint.reason === 'geography') {
+                // The column declares a coordinate system: the value would
+                // reach the database without it.
+                unsupportedCols.push(colIndex);
+            } else {
+                // The column is not a geometry this path can write.
+                invalidCols.push(colIndex);
+            }
             continue;
         }
         for (const rowIndex of selection.rows) {

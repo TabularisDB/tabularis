@@ -287,6 +287,60 @@ describe('wkt', () => {
             });
         });
 
+        it('refuses a native PostgreSQL type that is not a geometry', () => {
+            // PostgreSQL has native `point` and `polygon` types: they take
+            // their own syntax, not WKT.
+            expect(geometryColumnConstraint('point', undefined, true)).toEqual({
+                kind: 'refused',
+                reason: 'native',
+            });
+            expect(geometryColumnConstraint('polygon', undefined, true)).toEqual({
+                kind: 'refused',
+                reason: 'native',
+            });
+        });
+
+        it('keeps the shape-only columns of a MySQL connection', () => {
+            expect(geometryColumnConstraint('point', undefined, false)).toEqual({
+                kind: 'wkt',
+                types: ['POINT'],
+            });
+            expect(geometryColumnConstraint('polygon', undefined, false)).toEqual({
+                kind: 'wkt',
+                types: ['POLYGON'],
+            });
+        });
+
+        it('refuses a MySQL spatial column that declares a reference system', () => {
+            // MySQL keeps the reference system in an attribute of the type.
+            expect(geometryColumnConstraint('point', 'point SRID 4326')).toEqual({
+                kind: 'refused',
+                reason: 'srid',
+            });
+            expect(geometryColumnConstraint('polygon', 'polygon SRID 3857')).toEqual({
+                kind: 'refused',
+                reason: 'srid',
+            });
+        });
+
+        it('accepts a MySQL spatial column with SRID 0 or none', () => {
+            expect(geometryColumnConstraint('point', 'point SRID 0')).toEqual({
+                kind: 'wkt',
+                types: ['POINT'],
+            });
+            expect(geometryColumnConstraint('point', 'point')).toEqual({
+                kind: 'wkt',
+                types: ['POINT'],
+            });
+        });
+
+        it('refuses a MySQL spatial column with a malformed reference system', () => {
+            expect(geometryColumnConstraint('point', 'point SRID abc')).toEqual({
+                kind: 'refused',
+                reason: 'srid',
+            });
+        });
+
         it('reads the full type before the base type', () => {
             expect(geometryColumnConstraint('point', 'geometry(Point)')).toEqual({
                 kind: 'wkt',
