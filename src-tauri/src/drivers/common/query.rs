@@ -697,6 +697,16 @@ pub fn build_paginated_query_for(
     };
 
     let offset = user_offset.saturating_add(u64::from(page_offset));
+    let max_sqlite_offset = i64::MAX as u64;
+    let (fetch_count, offset) = if rules.negative_limit_unbounded
+        && user_offset <= max_sqlite_offset
+        && offset > max_sqlite_offset
+    {
+        // The next page is beyond SQLite's largest valid OFFSET.
+        (0, max_sqlite_offset)
+    } else {
+        (fetch_count, offset)
+    };
 
     let separator = if trailing_comment_start(&base, rules).is_some() {
         "\n"

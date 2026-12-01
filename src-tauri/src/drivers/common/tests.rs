@@ -438,6 +438,25 @@ fn test_build_paginated_query_keeps_an_offset_above_u32_max() {
 }
 
 #[test]
+fn test_build_paginated_query_returns_empty_sqlite_page_past_i64_max() {
+    for q in [
+        "SELECT id FROM t LIMIT -1 OFFSET 9223372036854775807",
+        "SELECT id FROM t LIMIT 9223372036854775807, -1",
+    ] {
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, SQLITE),
+            "SELECT id FROM t LIMIT 101 OFFSET 9223372036854775807",
+            "{q}"
+        );
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            "SELECT id FROM t LIMIT 0 OFFSET 9223372036854775807",
+            "{q}"
+        );
+    }
+}
+
+#[test]
 fn test_build_paginated_query_leaves_negative_limit_to_mysql_and_postgres() {
     // MySQL and PostgreSQL reject a negative LIMIT; the query must still reach
     // them with it, so the user sees that error instead of a paged result.
