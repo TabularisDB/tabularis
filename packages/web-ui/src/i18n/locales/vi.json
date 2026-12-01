@@ -2170,6 +2170,7 @@
     "transformToUppercase": "Chuyển thành chữ hoa",
     "transformToLowercase": "Chuyển thành chữ thường",
     "removeInvisibleCharacters": "Dọn ký tự lạ từ nội dung dán",
+    "compactSql": "Thu gọn SQL",
     "cursorPosition": "Dòng {{line}}, Cột {{column}}",
     "cursorSelection": "Đã chọn {{length}}",
     "cursorSelections": "{{selections}} vùng chọn, đã chọn {{length}}",

@@ -2093,6 +2093,7 @@
     "transformToUppercase": "대문자로 변환",
     "transformToLowercase": "소문자로 변환",
     "removeInvisibleCharacters": "붙여넣은 문자 정리",
+    "compactSql": "SQL을 한 줄로 압축",
     "cursorPosition": "줄 {{line}}, 열 {{column}}",
     "cursorSelection": "{{length}} 선택됨",
     "cursorSelections": "선택 {{selections}}개, {{length}} 선택됨",

@@ -17,6 +17,7 @@ interface CreateActiveEditorCommandsOptions {
         closeTab: string;
         aiGenerate: string;
         aiExplain: string;
+        compactSql: string;
     };
     actions: {
         run: () => void | Promise<void>;
@@ -25,6 +26,7 @@ interface CreateActiveEditorCommandsOptions {
         closeTab: () => void | Promise<void>;
         aiGenerate: () => void;
         aiExplain: () => void;
+        compactSql: () => void | Promise<void>;
     };
 }
 
@@ -61,6 +63,11 @@ export function createActiveEditorCommands({
                       : {}),
               }
             : {};
+    // Rewrites the console's own text, so it needs SQL but no connection.
+    const compactSqlCommand: EditorCommands =
+        tabType === 'console' && hasRunnableQuery && !isReadOnly
+            ? {compactSql: {label: labels.compactSql, execute: actions.compactSql}}
+            : {};
 
     const canRun =
         hasConnection &&
@@ -71,11 +78,14 @@ export function createActiveEditorCommands({
         tabType !== 'users' &&
         tabType !== 'plugin-workspace';
 
-    if (!canRun) return {...closeTabCommand, ...saveSqlFileCommand, ...aiCommands};
+    if (!canRun) {
+        return {...closeTabCommand, ...saveSqlFileCommand, ...compactSqlCommand, ...aiCommands};
+    }
 
     return {
         ...closeTabCommand,
         ...saveSqlFileCommand,
+        ...compactSqlCommand,
         ...aiCommands,
         run: {label: labels.run, execute: actions.run},
         ...(tabType === 'console' && statementCount > 1

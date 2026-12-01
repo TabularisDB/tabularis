@@ -2177,6 +2177,7 @@
         "transformToUppercase": "轉換為大寫",
         "transformToLowercase": "轉換為小寫",
         "removeInvisibleCharacters": "清理貼上的字元",
+        "compactSql": "壓縮 SQL 為單行",
         "cursorPosition": "行 {{line}}，欄 {{column}}",
         "cursorSelection": "已選取 {{length}}",
         "cursorSelections": "{{selections}} 個選取範圍，已選取 {{length}}",

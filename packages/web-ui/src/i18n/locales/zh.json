@@ -2098,6 +2098,7 @@
     "transformToUppercase": "转换为大写",
     "transformToLowercase": "转换为小写",
     "removeInvisibleCharacters": "清理粘贴的字符",
+    "compactSql": "压缩 SQL 为单行",
     "cursorPosition": "行 {{line}}，列 {{column}}",
     "cursorSelection": "已选择 {{length}}",
     "cursorSelections": "{{selections}} 个选区，已选择 {{length}}",

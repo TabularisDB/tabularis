@@ -24,6 +24,7 @@ import {
     type Statement,
 } from '@/utils/sqlSplitter';
 import {formatSql} from '@/utils/sqlFormat';
+import {COMPACT_SQL_ACTION_ID, compactSql} from '@/utils/sqlCompact';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -599,6 +600,52 @@ const SqlEditorInternal = ({
                         }
                     }
                 }
+            },
+        });
+
+        // Puts each selection, or the statement under the cursor, on one line
+        // for pasting into logs and chat. All ranges change in one edit, so a
+        // single undo restores the original text.
+        editor.addAction({
+            id: COMPACT_SQL_ACTION_ID,
+            label: t('editor.compactSql'),
+            contextMenuGroupId: '1_modification',
+            contextMenuOrder: 1.55,
+            precondition: '!editorReadonly',
+            run: (ed) => {
+                const model = ed.getModel();
+                if (!model) return;
+                let ranges: Monaco.IRange[] = (ed.getSelections() ?? []).filter(
+                    (selection) => !selection.isEmpty(),
+                );
+                if (ranges.length === 0) {
+                    const position = ed.getPosition();
+                    if (!position) return;
+                    const statement = findStatementAtOffset(
+                        getStatements(model),
+                        model.getOffsetAt(position),
+                    );
+                    if (!statement) return;
+                    const start = model.getPositionAt(statement.range.start);
+                    const end = model.getPositionAt(statement.range.end);
+                    ranges = [
+                        {
+                            startLineNumber: start.lineNumber,
+                            startColumn: start.column,
+                            endLineNumber: end.lineNumber,
+                            endColumn: end.column,
+                        },
+                    ];
+                }
+                const edits = ranges.flatMap((range) => {
+                    const original = model.getValueInRange(range);
+                    const text = compactSql(original, dialectRef.current);
+                    return text === original ? [] : [{range, text, forceMoveMarkers: true}];
+                });
+                if (edits.length === 0) return;
+                ed.pushUndoStop();
+                ed.executeEdits('compactSql', edits);
+                ed.pushUndoStop();
             },
         });
 

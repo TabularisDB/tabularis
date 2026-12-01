@@ -349,6 +349,24 @@ describe('createBuiltInCommandItems', () => {
         expect(closeTab).toHaveBeenCalledOnce();
     });
 
+    it('should list Compact SQL in the editor group and execute it', async () => {
+        const compactSql = vi.fn();
+        const scope = createScope({
+            getEditorCommands: () => ({
+                compactSql: {label: 'Compact SQL', execute: compactSql},
+            }),
+        });
+
+        const items = createBuiltInCommandItems(scope, labels, modals(), getShortcut);
+        const item = findItem(items, 'editor.compact-sql');
+
+        expect(item.group).toBe('Editor');
+        expect(item.title).toBe('Compact SQL');
+        expect(item.keywords).toEqual(expect.arrayContaining(['compact', 'minify', 'line']));
+        await item.primaryAction.execute();
+        expect(compactSql).toHaveBeenCalledOnce();
+    });
+
     it('should list AI editor commands and execute them', async () => {
         const aiGenerate = vi.fn();
         const aiExplain = vi.fn();
