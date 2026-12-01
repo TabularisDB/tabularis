@@ -3,7 +3,7 @@ import type {NotebookCell, NotebookState} from '@/types/notebook';
 import {restoreFromHistory} from '@/utils/notebookHistory';
 import {captureNotebookExecution, findOutdatedNotebookResults} from '@/utils/notebookFreshness';
 
-const context = {connectionId: 'db', schema: 'public', dialect: undefined};
+const context = {connectionId: 'db', schema: 'public', dialect: undefined, pageSize: 100};
 const emptyResult = {columns: ['id'], rows: [], affected_rows: 0};
 
 function sql(id: string, content: string): NotebookCell {

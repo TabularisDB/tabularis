@@ -26,6 +26,7 @@ const fixtures = vi.hoisted(() => ({
     },
     guardQuery: vi.fn(),
     showAlert: vi.fn(),
+    settings: {resultPageSize: 37, safetyConfirmationDelayEnabled: false},
 }));
 
 vi.mock('react-i18next', () => {
@@ -36,7 +37,7 @@ vi.mock('react-i18next', () => {
 });
 vi.mock('@/hooks/useDatabase', () => ({useDatabase: () => fixtures.database}));
 vi.mock('@/hooks/useSettings', () => ({
-    useSettings: () => ({settings: {resultPageSize: 37, safetyConfirmationDelayEnabled: false}}),
+    useSettings: () => ({settings: fixtures.settings}),
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: fixtures.showAlert})}));
 vi.mock('@/hooks/useKeybindings', () => ({
@@ -175,6 +176,7 @@ describe('NotebookView typed parameters', () => {
         vi.clearAllMocks();
         fixtures.notebooks.clear();
         fixtures.database.activeCapabilities = sqliteDriver;
+        fixtures.settings.resultPageSize = 37;
         fixtures.guardQuery.mockReset().mockResolvedValue(true);
         mockInvoke.mockReset().mockResolvedValue(queryResult);
     });
@@ -425,5 +427,38 @@ describe('NotebookView typed parameters', () => {
         });
         await click('Run q');
         expect(executedQueries()).toEqual(['SELECT id FROM t LIMIT 50']);
+    });
+
+    it('refreshes a shared prerequisite once when the result limit changes', async () => {
+        fixtures.settings.resultPageSize = 10;
+        renderNotebook({
+            cells: [
+                sqlCell('intermediate', 'SELECT * FROM {{cell_2}}'),
+                sqlCell('source', 'SELECT id FROM t'),
+                sqlCell('consumer', 'SELECT * FROM {{cell_1}} JOIN {{cell_2}} USING (id)'),
+            ],
+        });
+        await click('Run consumer');
+        expect(executedQueries()).toHaveLength(3);
+        expect(mockInvoke).toHaveBeenCalledWith(
+            'execute_query',
+            expect.objectContaining({limit: 10}),
+        );
+        mockInvoke.mockClear();
+
+        fixtures.settings.resultPageSize = 100;
+        await click('Report mode');
+        expect(screen.getAllByText('editor.notebook.reportOutdated')).toHaveLength(3);
+        expect(executedQueries()).toEqual([]);
+        await click('Edit mode');
+        await click('Run consumer');
+
+        const calls = mockInvoke.mock.calls.filter(([command]) => command === 'execute_query');
+        expect(calls.map(([, args]) => args)).toEqual([
+            expect.objectContaining({query: 'SELECT id FROM t', limit: 100}),
+            expect.objectContaining({query: expect.stringContaining('FROM cell_2'), limit: 100}),
+            expect.objectContaining({query: expect.stringContaining('JOIN cell_2'), limit: 100}),
+        ]);
+        expect(screen.queryByText(/editor\.notebook\.reportOutdated/)).not.toBeInTheDocument();
     });
 });

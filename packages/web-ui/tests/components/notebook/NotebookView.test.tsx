@@ -222,7 +222,7 @@ const mockResolveParams = vi.mocked(resolveParams);
 
 function cachedSource(result: QueryResult): NotebookCell {
     const cell = sqlCell('source', 'SELECT id, label FROM people', {result});
-    const context = {connectionId, schema: 'tab_schema', dialect: undefined};
+    const context = {connectionId, schema: 'tab_schema', dialect: undefined, pageSize: 37};
     return {
         ...cell,
         executionSnapshot: captureNotebookExecution(cell, {cells: [cell]}, context),
@@ -1496,6 +1496,16 @@ describe('NotebookView', () => {
             await waitFor(() => expect(screen.getByTestId('run-all-summary')).toBeInTheDocument());
             expect(mockInvoke).toHaveBeenCalledTimes(1);
             expect(summary()).toMatchObject({total: 2, succeeded: 1, skipped: 1});
+        });
+
+        it('counts a declined query as skipped even when the cell has a previous error', async () => {
+            fixtures.guardQuery.mockResolvedValueOnce(false);
+            renderNotebook({cells: [sqlCell('q', 'SELECT 1', {error: 'Previous failure'})]});
+
+            await click('Run All');
+
+            expect(mockInvoke).not.toHaveBeenCalled();
+            expect(summary()).toMatchObject({succeeded: 0, failed: 0, skipped: 1});
         });
 
         it('does not send a consumer disabled while its lazy dependency runs', async () => {

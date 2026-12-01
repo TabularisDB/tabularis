@@ -7,6 +7,7 @@ export interface NotebookExecutionContext {
     connectionId: string;
     schema: string | null | undefined;
     dialect: DialectInput;
+    pageSize: number;
 }
 
 export interface NotebookExecutionSnapshot {
@@ -32,6 +33,7 @@ export function notebookExecutionInputs(
             source,
             context.connectionId,
             cell.schema || context.schema || null,
+            context.pageSize,
             prepared.sql,
             prepared.errors,
         ]),

@@ -102,7 +102,7 @@ import {NotebookReportView} from './NotebookReportView';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 
-/** 'skipped': the cell was disabled before its query was sent, so nothing ran. */
+/** 'skipped': execution was cancelled before the cell sent its query. */
 type CellRunOutcome = 'skipped' | undefined;
 
 interface NotebookViewProps {
@@ -229,9 +229,11 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     const cells = notebook?.cells ?? [];
     const stopOnError = notebook?.stopOnError ?? false;
     const params = useMemo(() => notebook?.params ?? [], [notebook?.params]);
+    const pageSize =
+        settings.resultPageSize && settings.resultPageSize > 0 ? settings.resultPageSize : 100;
     const executionContext = useMemo(
-        () => ({connectionId, schema: effectiveSchema, dialect: sqlDialect}),
-        [connectionId, effectiveSchema, sqlDialect],
+        () => ({connectionId, schema: effectiveSchema, dialect: sqlDialect, pageSize}),
+        [connectionId, effectiveSchema, sqlDialect, pageSize],
     );
     const executionContextRef = useRef(executionContext);
     useLayoutEffect(() => {
@@ -417,11 +419,11 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             const context = executionContextRef.current;
             const notebookId = notebookIdRef.current;
             const params = state.params ?? [];
-            const {signature: inputSignature, prepared} = notebookExecutionInputs(
-                cell,
-                state,
-                context,
-            );
+            const {
+                signature: inputSignature,
+                prepared,
+                references,
+            } = notebookExecutionInputs(cell, state, context);
             const currentRunCell = () =>
                 notebookIdRef.current === notebookId
                     ? cellsRef.current.find((c) => c.id === cellId && c.isLoading)
@@ -443,11 +445,6 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             // Earlier output stays until the query is really sent, so a cell that is
             // disabled while it waits keeps what it showed before.
             updateCell(cellId, {isLoading: true});
-
-            const pageSize =
-                settings.resultPageSize && settings.resultPageSize > 0
-                    ? settings.resultPageSize
-                    : 100;
 
             const cellSchema = cell.schema || context.schema;
 
@@ -484,49 +481,59 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
 
             // Lazy-execute unresolved cell dependencies
             const unresolvedDeps = findUnresolvedDependencies(sql, available);
-            if (unresolvedDeps.length > 0) {
-                for (const depIndex of unresolvedDeps) {
-                    const depCell = available[depIndex];
-                    if (
-                        depCell &&
-                        depCell.type === 'sql' &&
-                        depCell.content.trim() &&
-                        !depCell.isLoading &&
-                        !depCell.isDisabled
-                    ) {
-                        await runCellRef.current(depCell.id);
-                        if (!currentRunCell()) return;
-                        if (disabledMeanwhile()) return 'skipped';
-                        // Check if dependency failed
-                        const updated = cellsRef.current[depIndex];
-                        if (updated?.error) {
-                            updateCell(cellId, {
-                                error: `Dependency {{cell_${depIndex + 1}}} failed: ${updated.error}`,
-                                isLoading: false,
-                                result: null,
-                            });
-                            return;
-                        }
-                    }
+            let currentResults = available;
+            for (const depIndex of unresolvedDeps) {
+                const depCell = currentResults[depIndex];
+                if (
+                    !depCell ||
+                    depCell.type !== 'sql' ||
+                    !depCell.content.trim() ||
+                    depCell.isLoading ||
+                    depCell.isDisabled ||
+                    (depCell.result && !depCell.error)
+                ) {
+                    continue;
                 }
+                const outcome = await runCellRef.current(depCell.id);
+                const latestCell = currentRunCell();
+                const latestState = notebookRef.current;
+                if (!latestCell || !latestState || disabledMeanwhile()) return 'skipped';
+                if (outcome === 'skipped') {
+                    updateCell(cellId, {isLoading: false});
+                    return 'skipped';
+                }
+                if (
+                    notebookExecutionInputs(latestCell, latestState, executionContextRef.current)
+                        .signature !== inputSignature ||
+                    references.some(
+                        ({cellIndex}) =>
+                            latestState.cells[cellIndex]?.id !== state.cells[cellIndex]?.id,
+                    )
+                ) {
+                    updateCell(cellId, {isLoading: false});
+                    showAlert(t('editor.notebook.refreshOutdatedResult'), {kind: 'warning'});
+                    return 'skipped';
+                }
+                const updated = latestState.cells[depIndex];
+                if (updated?.error) {
+                    updateCell(cellId, {
+                        error: `Dependency {{cell_${depIndex + 1}}} failed: ${updated.error}`,
+                        isLoading: false,
+                        result: null,
+                    });
+                    return;
+                }
+                currentResults = availableCells(latestState);
             }
 
             const latestCell = currentRunCell();
             const latestState = notebookRef.current;
-            if (!latestCell || !latestState) return;
-            if (
-                notebookExecutionInputs(latestCell, latestState, executionContextRef.current)
-                    .signature !== inputSignature
-            ) {
-                updateCell(cellId, {isLoading: false});
-                showAlert(t('editor.notebook.refreshOutdatedResult'), {kind: 'warning'});
-                return;
-            }
+            if (!latestCell || !latestState) return 'skipped';
 
             // Resolve cell variable references from current outputs only.
             const {sql: resolvedSql, unresolvedRefs} = resolveQueryVariables(
                 sql,
-                availableCells(latestState),
+                currentResults,
                 variableOptions,
             );
 
@@ -547,11 +554,11 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             const mayRun = await guardQueryExecution(resolvedSql);
             const confirmedCell = currentRunCell();
             const confirmedState = notebookRef.current;
-            if (!confirmedCell || !confirmedState) return;
+            if (!confirmedCell || !confirmedState) return 'skipped';
             if (disabledMeanwhile()) return 'skipped';
             if (!mayRun) {
                 updateCell(cellId, {isLoading: false});
-                return;
+                return 'skipped';
             }
             if (
                 !isNotebookExecutionCurrent(
@@ -563,7 +570,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             ) {
                 updateCell(cellId, {isLoading: false});
                 showAlert(t('editor.notebook.refreshOutdatedResult'), {kind: 'warning'});
-                return;
+                return 'skipped';
             }
 
             updateCell(cellId, {error: undefined, result: null});
@@ -572,7 +579,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                 const res = await client.call('execute_query', {
                     connectionId,
                     query: resolvedSql,
-                    limit: pageSize,
+                    limit: context.pageSize,
                     page: 1,
                     ...(cellSchema ? {schema: cellSchema} : {}),
                 });
@@ -621,7 +628,6 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         [
             client,
             connectionId,
-            settings.resultPageSize,
             updateCell,
             describeParamErrors,
             variableOptions,
