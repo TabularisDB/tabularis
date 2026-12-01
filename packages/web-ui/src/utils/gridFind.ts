@@ -1,4 +1,11 @@
-import {formatCellValue, USE_DEFAULT_SENTINEL} from './dataGrid';
+import {
+    buildPkMap,
+    formatCellValue,
+    serializePkKey,
+    USE_DEFAULT_SENTINEL,
+    type MergedRow,
+} from './dataGrid';
+import type {CellWrite} from './bulkCellEdit';
 
 /**
  * "Find in results" for the data grid (#1298): searches the rows already
@@ -55,38 +62,119 @@ export function getFindRowTexts(
 }
 
 /** Cell texts prepared once per result, so each keystroke only compares strings. */
-export interface GridFindIndex {
-    caseSensitive: boolean;
-    rows: ReadonlyArray<ReadonlyArray<string | null>>;
-}
+export type GridFindIndex = ReadonlyArray<ReadonlyArray<string | null>>;
 
 export function buildGridFindIndex(
     rowCount: number,
     getRowTexts: (rowIndex: number) => ReadonlyArray<string | null>,
-    caseSensitive: boolean,
 ): GridFindIndex {
-    const rows: ReadonlyArray<string | null>[] = [];
-    for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
-        const texts = getRowTexts(rowIndex);
-        rows.push(caseSensitive ? texts : texts.map((text) => text?.toLowerCase() ?? null));
-    }
-    return {caseSensitive, rows};
+    return Array.from({length: rowCount}, (_, rowIndex) => getRowTexts(rowIndex));
 }
 
-/**
- * Cells whose text contains `query`, in reading order (row by row, then column
- * by column). Whitespace in the query counts; an empty query matches nothing.
- */
-export function searchGridFindIndex(index: GridFindIndex, query: string): GridCellPosition[] {
-    if (query === '') return [];
-    const needle = index.caseSensitive ? query : query.toLowerCase();
+export interface GridFindOptions {
+    caseSensitive?: boolean;
+    wholeCell?: boolean;
+    regex?: boolean;
+}
+
+/** An empty query matches nothing. A malformed expression is reported without throwing. */
+export function compileGridFindPattern(
+    query: string,
+    {caseSensitive = false, wholeCell = false, regex = false}: GridFindOptions = {},
+): {pattern: RegExp | null; invalid: boolean} {
+    if (query === '') return {pattern: null, invalid: false};
+    const source = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    try {
+        const flags = caseSensitive ? 'u' : 'iu';
+        const pattern = new RegExp(source, flags);
+        // Validate the user expression before wrapping; keep its capture indexes intact.
+        return {
+            pattern: wholeCell ? new RegExp(`^(?:${pattern.source})(?![\\s\\S])`, flags) : pattern,
+            invalid: false,
+        };
+    } catch {
+        return {pattern: null, invalid: true};
+    }
+}
+
+/** Matching logical cells in reading order. Undefined scope means all searchable columns. */
+export function searchGridFindIndex(
+    index: GridFindIndex,
+    pattern: RegExp | null,
+    columnScope?: ReadonlySet<number>,
+): GridCellPosition[] {
+    if (!pattern) return [];
     const matches: GridCellPosition[] = [];
-    index.rows.forEach((texts, rowIndex) => {
+    index.forEach((texts, rowIndex) => {
         texts.forEach((text, colIndex) => {
-            if (text !== null && text.includes(needle)) matches.push({rowIndex, colIndex});
+            if (
+                text !== null &&
+                (!columnScope || columnScope.has(colIndex)) &&
+                pattern.test(text)
+            ) {
+                matches.push({rowIndex, colIndex});
+            }
         });
     });
     return matches;
+}
+
+/**
+ * Keys by logical row index for replacement. Count all loaded records, not
+ * just matches, because edits are staged by identity rather than by position.
+ */
+export function getUniqueReplaceRowKeys(
+    rows: readonly MergedRow[],
+    pkColumns: string[],
+    pkIndices: number[],
+    allowsNullIdentity: boolean,
+): (string | null)[] {
+    const counts = new Map<string, number>();
+    const keys = rows.map(({type, rowData}) => {
+        if (
+            type !== 'existing' ||
+            pkIndices.some((index) => {
+                const value = rowData[index];
+                return value === undefined || (value === null && !allowsNullIdentity);
+            })
+        ) {
+            return null;
+        }
+        const key = serializePkKey(buildPkMap(pkColumns, rowData, pkIndices));
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        return key;
+    });
+    return keys.map((key) => (key !== null && counts.get(key) === 1 ? key : null));
+}
+
+/** Plan one write per changed cell. Only regex mode expands JS replacement tokens. */
+export function planGridReplace(
+    matches: readonly GridCellPosition[],
+    pattern: RegExp,
+    replacement: string,
+    regex: boolean,
+    valueAt: (match: GridCellPosition) => unknown,
+): {writes: CellWrite[]; skipped: number} {
+    const globalPattern = new RegExp(pattern.source, `${pattern.flags}g`);
+    const writes: CellWrite[] = [];
+    let skipped = 0;
+    for (const match of matches) {
+        const value = valueAt(match);
+        if (typeof value !== 'string' || value === USE_DEFAULT_SENTINEL) {
+            skipped++;
+            continue;
+        }
+        const next = regex
+            ? value.replace(globalPattern, replacement)
+            : value.replace(globalPattern, () => replacement);
+        // The pending-edit protocol interprets this exact value as an operation, not text.
+        if (next === USE_DEFAULT_SENTINEL) {
+            skipped++;
+            continue;
+        }
+        if (next !== value) writes.push({...match, value: next});
+    }
+    return {writes, skipped};
 }
 
 /** Orders cells in reading order. */
