@@ -1240,15 +1240,17 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                                     isRunBusy={isRunning}
                                     onDuplicate={() => duplicateCell(cell.id)}
                                     canDuplicate={!isExecuting}
-                                    checkAlias={(alias) =>
-                                        checkAliasChange(
+                                    checkAlias={(alias) => {
+                                        // A reference typed elsewhere may still sit in an editor's debounce.
+                                        flushPendingEditorChanges();
+                                        return checkAliasChange(
                                             readNotebookCells(),
                                             readNotebook()?.params,
                                             cell.id,
                                             alias,
                                             sqlDialect,
-                                        )
-                                    }
+                                        );
+                                    }}
                                     getReferenceSuggestions={() =>
                                         referenceSuggestions(readNotebookCells(), cell.id)
                                     }

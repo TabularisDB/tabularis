@@ -3087,15 +3087,15 @@ describe('NotebookView result aliases', () => {
         await click('Run target');
         expect(mockInvoke.mock.calls).toEqual([
             requestSql('SELECT id FROM people'),
-            requestSql(people('"people"')),
+            requestSql(people('cell_2')),
         ]);
         expect(savedCell('target')).toMatchObject({result: queryResult, error: undefined});
     });
 
     it.each([
-        {name: 'by alias', ref: '{{people}}', cte: '"people"'},
-        {name: 'by position', ref: '{{cell_2}}', cte: 'cell_2'},
-    ])('Run All runs a source placed below its consumer first, $name', async ({ref, cte}) => {
+        {name: 'by alias', ref: '{{people}}'},
+        {name: 'by position', ref: '{{cell_2}}'},
+    ])('Run All runs a source placed below its consumer first, $name', async ({ref}) => {
         renderNotebook({
             cells: [
                 sqlCell('target', `SELECT * FROM ${ref}`),
@@ -3108,7 +3108,7 @@ describe('NotebookView result aliases', () => {
         await click('Run All');
         expect(mockInvoke.mock.calls).toEqual([
             requestSql('SELECT id FROM people'),
-            requestSql(people(cte)),
+            requestSql(people('cell_2')),
         ]);
     });
 
@@ -3129,7 +3129,7 @@ describe('NotebookView result aliases', () => {
         await click('Run target');
         expect(mockInvoke.mock.calls).toEqual([
             requestSql('SELECT id FROM people'),
-            requestSql(`${people('"people"')} -- copied from '{{people}}'`),
+            requestSql(`${people('cell_1')} -- copied from '{{people}}'`),
         ]);
     });
 

@@ -185,17 +185,30 @@ export function buildNotebookExecutionPlan({
                 continue;
             }
             const {cellIndex: prerequisite, match, alias} = ref;
+            // Checked per reference, before deduplicating by target: `{{cell_1}}`
+            // must not let a later `{{source}}` for the same cell through.
+            const aliasIssue =
+                alias === undefined
+                    ? undefined
+                    : !namedReferences
+                      ? 'unsupported'
+                      : findCellsByAlias(snapshot, alias).length > 1
+                        ? 'duplicate'
+                        : undefined;
+            if (aliasIssue) {
+                if (!frame.seen.has(match)) {
+                    frame.seen.add(match);
+                    issues.push({kind: aliasIssue, index: source, reference: match});
+                }
+                continue;
+            }
             // An alias no single cell answers to has no index: tell each one apart.
             const key = prerequisite < 0 ? match : prerequisite;
             if (frame.seen.has(key)) continue;
             frame.seen.add(key);
             const target = nodes.get(prerequisite);
             const cycleStart = visiting.get(prerequisite);
-            if (alias !== undefined && !namedReferences)
-                issues.push({kind: 'unsupported', index: source, reference: match});
-            else if (alias !== undefined && findCellsByAlias(snapshot, alias).length > 1)
-                issues.push({kind: 'duplicate', index: source, reference: match});
-            else if (prerequisite === source) issues.push({kind: 'self', index: source});
+            if (prerequisite === source) issues.push({kind: 'self', index: source});
             else if (target?.cell.isDisabled)
                 issues.push({kind: 'disabled', index: source, reference: match});
             else if (!target) issues.push({kind: 'missing', index: source, reference: match});

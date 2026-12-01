@@ -226,6 +226,17 @@ describe('buildNotebookExecutionPlan with result aliases', () => {
         ]);
     });
 
+    it('reports a shared alias even after a positional reference to one of its cells', () => {
+        const planned = build([
+            sql('a', 'SELECT 1', {alias: 'twin'}),
+            sql('b', 'SELECT 2', {alias: 'twin'}),
+            sql('use', 'SELECT * FROM {{cell_1}}, {{twin}}'),
+        ]);
+        expect(planned.kind === 'invalid' && planned.issues).toEqual([
+            {kind: 'duplicate', index: 2, reference: '{{twin}}'},
+        ]);
+    });
+
     it('reports each missing alias, a shared one, and a disabled source', () => {
         const planned = build([
             sql('a', 'SELECT 1', {alias: 'twin'}),
@@ -269,6 +280,20 @@ describe('buildNotebookExecutionPlan with result aliases', () => {
         expect(named.kind === 'invalid' && named.issues).toEqual([
             {kind: 'unsupported', index: 1, reference: '{{source}}'},
         ]);
+        // Also when the same cell is named by position too, in either order.
+        for (const content of [
+            'SELECT * FROM {{cell_1}} CROSS JOIN {{source}}',
+            'SELECT * FROM {{source}} CROSS JOIN {{cell_1}} CROSS JOIN {{source}}',
+        ]) {
+            const both = buildNotebookExecutionPlan({
+                ...options,
+                cells: [cells[0], sql('both', content)],
+                request: {mode: 'cell', cellId: 'both'},
+            });
+            expect(both.kind === 'invalid' && both.issues).toEqual([
+                {kind: 'unsupported', index: 1, reference: '{{source}}'},
+            ]);
+        }
         const positional = buildNotebookExecutionPlan({
             ...options,
             request: {mode: 'cell', cellId: 'positional'},

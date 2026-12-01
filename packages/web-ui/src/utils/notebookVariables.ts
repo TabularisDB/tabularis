@@ -299,8 +299,7 @@ export function resolveQueryVariables(
 
     const unresolvedRefs: CellReference[] = [];
     const ctes: string[] = [];
-    const seen = new Set<string>();
-    const identifierQuote = options?.identifierQuote || '"';
+    const seen = new Set<number>();
     let resolvedSql = '';
     let cursor = 0;
     for (const {match, cellIndex, alias: name, start, end} of references) {
@@ -321,20 +320,18 @@ export function resolveQueryVariables(
             continue;
         }
 
-        // Named results are quoted, so an alias that is also a keyword still works.
-        const alias =
-            name === undefined
-                ? `cell_${cellIndex + 1}`
-                : quoteIdentifierWith(name, identifierQuote);
-        if (!seen.has(alias)) {
-            seen.add(alias);
+        // A named reference gets the same generated name as `{{cell_N}}`: using the
+        // alias itself would hide a real table of that name elsewhere in the query.
+        const alias = `cell_${cellIndex + 1}`;
+        if (!seen.has(cellIndex)) {
+            seen.add(cellIndex);
             ctes.push(
                 resultToCte(
                     targetCell.result,
                     alias,
                     options?.escapeBackslashes ?? false,
                     options?.backslashLiterals ?? false,
-                    identifierQuote,
+                    options?.identifierQuote || '"',
                     options?.booleanLiterals,
                 ),
             );

@@ -809,22 +809,39 @@ describe('notebookVariables named result aliases', () => {
         }
     });
 
-    it('resolves a named reference to a quoted CTE of that cell', () => {
+    it('resolves a named reference to a CTE of that cell', () => {
         const {sql, unresolvedRefs} = resolveQueryVariables('SELECT * FROM {{sales}}', notebook());
         expect(unresolvedRefs).toEqual([]);
         expect(sql).toBe(
-            'WITH "sales" AS (\n  SELECT \'eu\' AS "region", 10 AS "total"\n)\nSELECT * FROM "sales"',
+            'WITH cell_2 AS (\n  SELECT \'eu\' AS "region", 10 AS "total"\n)\nSELECT * FROM cell_2',
+        );
+    });
+
+    it('does not hide a real table that has the same name as the alias', () => {
+        const {sql} = resolveQueryVariables(
+            'SELECT * FROM sales live JOIN {{sales}} cached ON live.region = cached.region',
+            notebook(),
+            {dialect: resolveSqlSyntax({sql_dialect: 'sqlite'})},
+        );
+        expect(sql).toBe(
+            'WITH cell_2 AS (\n  SELECT \'eu\' AS "region", 10 AS "total"\n)\n' +
+                'SELECT * FROM sales live JOIN cell_2 cached ON live.region = cached.region',
         );
     });
 
     it('follows the cell when it is moved: same alias, same result', () => {
         const cells = notebook();
-        const before = resolveQueryVariables('SELECT * FROM {{sales}}', cells).sql;
+        const data = 'SELECT \'eu\' AS "region", 10 AS "total"';
+        expect(resolveQueryVariables('SELECT * FROM {{sales}}', cells).sql).toContain(data);
         const moved = reorderCells(cells, 1, 2);
         expect(moved[2].id).toBe('sales');
-        expect(resolveQueryVariables('SELECT * FROM {{sales}}', moved).sql).toBe(before);
+        expect(resolveQueryVariables('SELECT * FROM {{sales}}', moved).sql).toBe(
+            `WITH cell_3 AS (\n  ${data}\n)\nSELECT * FROM cell_3`,
+        );
         const top = reorderCells(cells, 1, 0);
-        expect(resolveQueryVariables('SELECT * FROM {{sales}}', top).sql).toBe(before);
+        expect(resolveQueryVariables('SELECT * FROM {{sales}}', top).sql).toBe(
+            `WITH cell_1 AS (\n  ${data}\n)\nSELECT * FROM cell_1`,
+        );
         // A positional reference still follows the position, as before.
         expect(resolveQueryVariables('SELECT * FROM {{cell_2}}', top).sql).toContain('7 AS "id"');
         expect(resolveQueryVariables('SELECT * FROM {{cell_2}}', moved).unresolvedRefs).toEqual([
@@ -864,7 +881,7 @@ describe('notebookVariables named result aliases', () => {
             variableOptionsForDriver(caps, 'my-plugin'),
         );
         expect(sql).toBe(
-            "WITH `sales` AS (\n  SELECT 'eu' AS `region`, 10 AS `total`\n)\nSELECT * FROM `sales`",
+            "WITH cell_2 AS (\n  SELECT 'eu' AS `region`, 10 AS `total`\n)\nSELECT * FROM cell_2",
         );
 
         const brackets = {
@@ -876,16 +893,16 @@ describe('notebookVariables named result aliases', () => {
             notebook(),
             {...variableOptionsForDriver(brackets, 'mssql-plugin'), dialect: 'mssql'},
         ).sql;
-        expect(bracketSql).toContain('[sales] AS (');
+        expect(bracketSql).toContain('cell_2 AS (');
         expect(bracketSql).toContain('AS [region]');
         expect(bracketSql).toContain('cell_1 AS (');
-        expect(bracketSql).toContain('FROM [sales] JOIN cell_1 ON 1=1');
+        expect(bracketSql).toContain('FROM cell_2 JOIN cell_1 ON 1=1');
     });
 
-    it('quotes an alias that is also a keyword', () => {
+    it('accepts an alias that is also a keyword', () => {
         const cells = [makeCell({id: 'k', alias: 'select', result: ordersResult})];
         const {sql} = resolveQueryVariables('SELECT * FROM {{select}}', cells);
-        expect(sql).toBe('WITH "select" AS (\n  SELECT 7 AS "id"\n)\nSELECT * FROM "select"');
+        expect(sql).toBe('WITH cell_1 AS (\n  SELECT 7 AS "id"\n)\nSELECT * FROM cell_1');
     });
 
     it('expands named references only for drivers that declare an SQL dialect', () => {
@@ -920,14 +937,13 @@ describe('notebookVariables named result aliases', () => {
         expect(supportsNamedResultReferences(null)).toBe(true);
     });
 
-    it('adds one CTE per name when a cell is referenced by alias and position', () => {
+    it('adds one CTE per cell when it is referenced by alias and position', () => {
         const {sql} = resolveQueryVariables(
             'SELECT * FROM {{sales}} a JOIN {{sales}} b JOIN {{cell_2}} c',
             notebook(),
         );
-        expect(sql.match(/"sales" AS \(/g)).toHaveLength(1);
         expect(sql.match(/cell_2 AS \(/g)).toHaveLength(1);
-        expect(sql).toContain('FROM "sales" a JOIN "sales" b JOIN cell_2 c');
+        expect(sql).toContain('FROM cell_2 a JOIN cell_2 b JOIN cell_2 c');
     });
 
     it('merges named CTEs into a query that has its own WITH clause', () => {
@@ -935,8 +951,8 @@ describe('notebookVariables named result aliases', () => {
             'WITH x AS (SELECT 1) SELECT * FROM x, {{sales}}',
             notebook(),
         );
-        expect(sql.startsWith('WITH "sales" AS (')).toBe(true);
-        expect(sql).toContain('),\nx AS (SELECT 1) SELECT * FROM x, "sales"');
+        expect(sql.startsWith('WITH cell_2 AS (')).toBe(true);
+        expect(sql).toContain('),\nx AS (SELECT 1) SELECT * FROM x, cell_2');
     });
 
     describe('references inside string literals and comments', () => {
@@ -974,8 +990,8 @@ describe('notebookVariables named result aliases', () => {
             });
             expect(unresolvedRefs).toEqual([]);
             expect(sql).toBe(
-                'WITH "customer" AS (\n  SELECT 1 AS "id"\n)\n' +
-                    'SELECT \'{{customer}}\' AS label, id FROM "customer" -- {{customer}}',
+                'WITH cell_1 AS (\n  SELECT 1 AS "id"\n)\n' +
+                    "SELECT '{{customer}}' AS label, id FROM cell_1 -- {{customer}}",
             );
         });
 
