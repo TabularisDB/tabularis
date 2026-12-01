@@ -2917,6 +2917,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // through from the keyboard. On the last statement the cursor stays put.
     const handleRunStatementAndAdvance = useCallback(() => {
         if (!activeTab || !activeConnectionId) return;
+        // runQuery lets a second run start while one is in flight, so a quick
+        // second press would send the next statement before the previous one
+        // returned. Wait for it, as the palette does for its run commands.
+        if (activeTab.isLoading) return;
         const editor = editorsRef.current[activeTab.id];
         const model = editor?.getModel();
         const position = editor?.getPosition();

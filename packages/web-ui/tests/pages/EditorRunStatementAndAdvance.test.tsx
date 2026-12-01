@@ -281,6 +281,27 @@ describe('Run statement and move to next', () => {
         expect(editor.revealPositionInCenterIfOutsideViewport).not.toHaveBeenCalled();
     });
 
+    it('ignores a second press while the previous statement is still running', async () => {
+        // The first statement never returns, so the tab stays loading.
+        vi.mocked(invoke).mockImplementation((command) =>
+            command === 'execute_query' ? new Promise(() => {}) : Promise.resolve([]),
+        );
+        const editor = mountEditor(sql, {lineNumber: 1, column: 4});
+
+        await act(async () => {
+            mocks.onRunStatementAndAdvance?.();
+        });
+        await waitFor(() => expect(executedQueries()).toHaveLength(1));
+
+        await act(async () => {
+            mocks.onRunStatementAndAdvance?.();
+        });
+
+        expect(executedQueries()).toHaveLength(1);
+        expect(executedQueries()[0]).toContain('SELECT 1');
+        expect(editor.setPosition).toHaveBeenCalledOnce();
+    });
+
     it('does not run anything when the guard declines', async () => {
         mocks.guard.mockResolvedValueOnce(false);
         mountEditor(sql, {lineNumber: 1, column: 4});
