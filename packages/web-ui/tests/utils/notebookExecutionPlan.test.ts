@@ -197,3 +197,84 @@ describe('buildNotebookExecutionPlan', () => {
         expect(build(cells)).toMatchObject({kind: 'ready', plan: {steps: [], skipped: 1}});
     });
 });
+
+describe('buildNotebookExecutionPlan with result aliases', () => {
+    it('runs an aliased source before its consumer, wherever each sits', () => {
+        const planned = build([
+            sql('report', 'SELECT * FROM {{sales}} JOIN {{cell_4}} ON 1=1'),
+            sql('other', 'SELECT 2'),
+            sql('sales', 'SELECT * FROM {{base}}', {alias: 'sales', result}),
+            sql('base', 'SELECT 1', {alias: 'base'}),
+        ]);
+        expect(planned.kind === 'ready' && planned.plan.steps.map(({cell}) => cell.id)).toEqual([
+            'other',
+            'base',
+            'sales',
+            'report',
+        ]);
+    });
+
+    it('follows an alias that a notebook parameter puts in the query', () => {
+        const planned = build(
+            [sql('report', 'SELECT * FROM @src'), sql('sales', 'SELECT 1', {alias: 'sales'})],
+            {mode: 'cell', cellId: 'report'},
+            [{name: 'src', value: '{{sales}}'}],
+        );
+        expect(planned.kind === 'ready' && planned.plan.steps.map(({cell}) => cell.id)).toEqual([
+            'sales',
+            'report',
+        ]);
+    });
+
+    it('reports each missing alias, a shared one, and a disabled source', () => {
+        const planned = build([
+            sql('a', 'SELECT 1', {alias: 'twin'}),
+            sql('b', 'SELECT 2', {alias: 'twin'}),
+            sql('off', 'SELECT 3', {alias: 'off', isDisabled: true}),
+            sql('use', 'SELECT * FROM {{nope}}, {{gone}}, {{twin}}, {{off}}, {{nope}}'),
+        ]);
+        expect(planned.kind === 'invalid' && planned.issues).toEqual([
+            {kind: 'missing', index: 3, reference: '{{nope}}'},
+            {kind: 'missing', index: 3, reference: '{{gone}}'},
+            {kind: 'duplicate', index: 3, reference: '{{twin}}'},
+            {kind: 'disabled', index: 3, reference: '{{off}}'},
+        ]);
+    });
+
+    it('reports a loop and a self-reference through aliases', () => {
+        const loop = build([
+            sql('a', 'SELECT * FROM {{b}}', {alias: 'a'}),
+            sql('b', 'SELECT * FROM {{a}}', {alias: 'b'}),
+        ]);
+        expect(loop.kind === 'invalid' && loop.issues).toEqual([{kind: 'cycle', path: [0, 1, 0]}]);
+        const self = build([sql('me', 'SELECT * FROM {{me}}', {alias: 'me'})]);
+        expect(self.kind === 'invalid' && self.issues).toEqual([{kind: 'self', index: 0}]);
+    });
+
+    it('explains named references for a driver that cannot take them, but keeps {{cell_N}}', () => {
+        const cells = [
+            sql('source', 'SELECT 1', {alias: 'source'}),
+            sql('named', 'SELECT * FROM {{source}}'),
+            sql('positional', 'SELECT * FROM {{cell_1}}'),
+        ];
+        const options = {
+            cells,
+            prepare: (text: string) => ({sql: text, errors: []}),
+            namedReferences: false,
+        };
+        const named = buildNotebookExecutionPlan({
+            ...options,
+            request: {mode: 'cell', cellId: 'named'},
+        });
+        expect(named.kind === 'invalid' && named.issues).toEqual([
+            {kind: 'unsupported', index: 1, reference: '{{source}}'},
+        ]);
+        const positional = buildNotebookExecutionPlan({
+            ...options,
+            request: {mode: 'cell', cellId: 'positional'},
+        });
+        expect(
+            positional.kind === 'ready' && positional.plan.steps.map(({cell}) => cell.id),
+        ).toEqual(['source', 'positional']);
+    });
+});

@@ -44,6 +44,11 @@ const fixtures = vi.hoisted(() => ({
     matchesShortcut: vi.fn(),
     showAlert: vi.fn(),
     mounts: new Map<string, number>(),
+    checkAlias: new Map<string, ComponentProps<typeof NotebookCellWrapper>['checkAlias']>(),
+    suggestions: new Map<
+        string,
+        ComponentProps<typeof NotebookCellWrapper>['getReferenceSuggestions']
+    >(),
 }));
 
 vi.mock('react-i18next', () => {
@@ -198,7 +203,11 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
             onMoveDown,
             onDuplicate,
             canDuplicate,
+            checkAlias,
+            getReferenceSuggestions,
         }: ComponentProps<typeof NotebookCellWrapper>) => {
+            fixtures.checkAlias.set(cell.id, checkAlias);
+            fixtures.suggestions.set(cell.id, getReferenceSuggestions);
             // A remount discards per-cell plan state, so mounts are observable here.
             useEffect(() => {
                 fixtures.mounts.set(cell.id, (fixtures.mounts.get(cell.id) ?? 0) + 1);
@@ -3035,5 +3044,186 @@ describe('NotebookView', () => {
             expect(explainFor('off')).toBeNull();
             expect(mockInvoke).not.toHaveBeenCalled();
         });
+    });
+});
+
+describe('NotebookView result aliases', () => {
+    afterEach(_resetForTesting);
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        fixtures.mounts.clear();
+        fixtures.checkAlias.clear();
+        fixtures.suggestions.clear();
+        fixtures.database.activeDriver = 'postgres';
+        fixtures.database.activeCapabilities = {sql_dialect: 'postgres', identifier_quote: '"'};
+        fixtures.database.activeSchema = 'active_schema';
+        fixtures.database.selectedDatabases = [];
+        fixtures.database.connections = [];
+        snoozedConnectionIds.clear();
+        fixtures.settings.resultPageSize = 37;
+        fixtures.guardQuery.mockReset().mockResolvedValue(true);
+        fixtures.matchesShortcut.mockReset().mockReturnValue(false);
+        mockInvoke.mockReset().mockResolvedValue(queryResult);
+    });
+
+    const people = (name: string) =>
+        `WITH ${name} AS (\n  SELECT 7 AS "id"\n  UNION ALL\n  SELECT 8 AS "id"\n)\nSELECT * FROM ${name}`;
+
+    it('runs a named reference against the aliased cell after it moves', async () => {
+        renderNotebook({
+            cells: [
+                sqlCell('source', 'SELECT id FROM people', {alias: 'people'}),
+                sqlCell('other', 'SELECT 1'),
+                sqlCell('target', 'SELECT * FROM {{people}}'),
+            ],
+        });
+        fireEvent.click(screen.getByRole('button', {name: 'Move down source'}));
+        expect(getNotebookState(notebookId)?.cells.map((c) => c.id)).toEqual([
+            'other',
+            'source',
+            'target',
+        ]);
+        await click('Run target');
+        expect(mockInvoke.mock.calls).toEqual([
+            requestSql('SELECT id FROM people'),
+            requestSql(people('"people"')),
+        ]);
+        expect(savedCell('target')).toMatchObject({result: queryResult, error: undefined});
+    });
+
+    it.each([
+        {name: 'by alias', ref: '{{people}}', cte: '"people"'},
+        {name: 'by position', ref: '{{cell_2}}', cte: 'cell_2'},
+    ])('Run All runs a source placed below its consumer first, $name', async ({ref, cte}) => {
+        renderNotebook({
+            cells: [
+                sqlCell('target', `SELECT * FROM ${ref}`),
+                sqlCell('source', 'SELECT id FROM people', {
+                    alias: 'people',
+                    result: sourceResult,
+                }),
+            ],
+        });
+        await click('Run All');
+        expect(mockInvoke.mock.calls).toEqual([
+            requestSql('SELECT id FROM people'),
+            requestSql(people(cte)),
+        ]);
+    });
+
+    it('leaves text that only looks like a reference alone', async () => {
+        const sql = "SELECT '{{customer}}' AS label -- {{customer}}\n/* {{customer}} */";
+        renderNotebook({cells: [sqlCell('target', sql)]});
+        await click('Run target');
+        expect(mockInvoke.mock.calls).toEqual([requestSql(sql)]);
+    });
+
+    it('replaces only the reference in code when a quoted one sits next to it', async () => {
+        renderNotebook({
+            cells: [
+                sqlCell('source', 'SELECT id FROM people', {alias: 'people'}),
+                sqlCell('target', "SELECT * FROM {{people}} -- copied from '{{people}}'"),
+            ],
+        });
+        await click('Run target');
+        expect(mockInvoke.mock.calls).toEqual([
+            requestSql('SELECT id FROM people'),
+            requestSql(`${people('"people"')} -- copied from '{{people}}'`),
+        ]);
+    });
+
+    it.each([
+        {
+            name: 'a missing alias',
+            cells: [] as NotebookCell[],
+            capabilities: {sql_dialect: 'postgres', identifier_quote: '"'},
+            diagnostic:
+                'editor.notebook.execution.missing editor.notebook.execution.cell 1 {{people}}',
+        },
+        {
+            name: 'a duplicated alias',
+            cells: [
+                sqlCell('a', 'SELECT 1', {alias: 'people'}),
+                sqlCell('b', 'SELECT 2', {alias: 'people'}),
+            ],
+            capabilities: {sql_dialect: 'postgres', identifier_quote: '"'},
+            diagnostic:
+                'editor.notebook.execution.duplicate editor.notebook.execution.cell 3 {{people}}',
+        },
+        {
+            name: 'a driver that declares no SQL dialect',
+            cells: [sqlCell('a', 'SELECT 1', {alias: 'people', result: sourceResult})],
+            capabilities: {identifier_quote: '"'},
+            diagnostic:
+                'editor.notebook.execution.unsupported editor.notebook.execution.cell 2 {{people}}',
+        },
+    ])(
+        'stops with an explanation and sends nothing for $name',
+        async ({cells, capabilities, diagnostic}) => {
+            fixtures.database.activeCapabilities = capabilities;
+            renderNotebook({cells: [...cells, sqlCell('target', 'SELECT * FROM {{people}}')]});
+            await click('Run target');
+            expect(mockInvoke).not.toHaveBeenCalled();
+            expect(fixtures.guardQuery).not.toHaveBeenCalled();
+            expect(summary().preflightErrors).toEqual([diagnostic]);
+        },
+    );
+
+    it.each([
+        {
+            name: 'itself by alias',
+            cells: [sqlCell('self', 'SELECT * FROM {{loop}}', {alias: 'loop'})],
+            diagnostic: 'editor.notebook.execution.self editor.notebook.execution.cell 1',
+        },
+        {
+            name: 'each other by alias',
+            cells: [
+                sqlCell('a', 'SELECT * FROM {{b}}', {alias: 'a'}),
+                sqlCell('b', 'SELECT * FROM {{a}}', {alias: 'b'}),
+            ],
+            diagnostic:
+                'editor.notebook.execution.cycle editor.notebook.execution.cell 1 → editor.notebook.execution.cell 2 → editor.notebook.execution.cell 1',
+        },
+    ])('reports cells that need $name, and runs nothing', async ({cells, diagnostic}) => {
+        renderNotebook({cells});
+        await click('Run All');
+        expect(mockInvoke).not.toHaveBeenCalled();
+        expect(summary().preflightErrors).toEqual([diagnostic]);
+    });
+
+    it('checks alias changes against the current cells and parameters', () => {
+        renderNotebook({
+            params: [{name: 'src', value: '{{people}}'}],
+            cells: [
+                sqlCell('source', 'SELECT 1', {alias: 'people'}),
+                sqlCell('target', 'SELECT 2'),
+            ],
+        });
+        expect(fixtures.checkAlias.get('target')?.('PEOPLE')).toEqual({
+            ok: false,
+            issue: 'duplicate',
+            conflictIndex: 0,
+        });
+        expect(fixtures.checkAlias.get('source')?.('humans')).toEqual({
+            ok: false,
+            issue: 'inUse',
+            usage: {cellIndices: [], params: ['src']},
+        });
+        expect(fixtures.suggestions.get('target')?.()).toEqual([
+            {label: 'people', cellIndex: 0, kind: 'alias'},
+            {label: 'cell_1', cellIndex: 0, kind: 'position'},
+        ]);
+    });
+
+    it('allows renaming an alias that is only mentioned in strings and comments', () => {
+        renderNotebook({
+            params: [{name: 'note', value: "'{{people}}'"}],
+            cells: [
+                sqlCell('source', 'SELECT 1', {alias: 'people'}),
+                sqlCell('target', "SELECT '{{people}}' -- {{people}}"),
+            ],
+        });
+        expect(fixtures.checkAlias.get('source')?.('humans')).toEqual({ok: true, alias: 'humans'});
     });
 });

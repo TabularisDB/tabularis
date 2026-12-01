@@ -2,9 +2,10 @@ import type {NotebookCell} from '@/types/notebook';
 import type {QueryResult} from '@/types/editor';
 import type {BooleanLiteralStyle, DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {getQuoteChar, quoteIdentifierWith} from './identifiers';
-import {optionsFor, type DialectInput} from './sqlSplitter';
+import {isDialect, optionsFor, type DialectInput} from './sqlSplitter';
 import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {resolveSqlSyntax} from './sqlSyntax';
+import {findCellsByAlias} from './notebookAlias';
 import {
     booleanLiteralWithStyle,
     declaredBooleanLiterals,
@@ -12,11 +13,22 @@ import {
     stringEscapeStyle,
 } from './sqlLiteral';
 
-const CELL_REF_PATTERN = /\{\{cell_(\d+)\}\}/g;
+/**
+ * `{{cell_N}}` names the N-th cell by position (the original syntax); any other
+ * `{{name}}` names the SQL cell whose result alias is `name`, wherever it is.
+ */
+const CELL_REF_PATTERN = /\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g;
+const POSITIONAL_REF = /^cell_(\d+)$/;
 
 export interface CellReference {
     match: string;
+    /**
+     * 0-based index of the referenced cell. A named reference that no cell, or
+     * more than one cell, answers to has -1.
+     */
     cellIndex: number;
+    /** Set for a named reference: the alias it uses. */
+    alias?: string;
 }
 
 export interface CellReferenceToken extends CellReference {
@@ -44,8 +56,16 @@ export function resolveNotebookSqlSyntax(
         : syntax;
 }
 
-export function extractCellReferences(sql: string, dialect?: DialectInput): CellReferenceToken[] {
-    if (!sql.includes('{{cell_')) return [];
+/**
+ * The references in `sql` outside its strings and comments, in order. Named
+ * references are looked up in `cells`; without them their `cellIndex` is -1.
+ */
+export function extractCellReferences(
+    sql: string,
+    dialect?: DialectInput,
+    cells?: NotebookCell[],
+): CellReferenceToken[] {
+    if (!sql.includes('{{')) return [];
     const spans = nonCodeSpans(sql, dialect);
     if (
         typeof dialect === 'object' &&
@@ -75,12 +95,24 @@ export function extractCellReferences(sql: string, dialect?: DialectInput): Cell
     const refs: CellReferenceToken[] = [];
     let span = 0;
     for (const token of sql.matchAll(CELL_REF_PATTERN)) {
-        const [match, number] = token;
+        const [match, name] = token;
         const start = token.index;
         const end = start + match.length;
         while (spans[span] && spans[span].end <= start) span++;
         if (spans[span] && spans[span].start < end) continue;
-        refs.push({match, cellIndex: Number(number) - 1, start, end});
+        const positional = POSITIONAL_REF.exec(name);
+        if (positional) {
+            refs.push({match, cellIndex: Number(positional[1]) - 1, start, end});
+            continue;
+        }
+        const targets = cells ? findCellsByAlias(cells, name) : [];
+        refs.push({
+            match,
+            cellIndex: targets.length === 1 ? targets[0] : -1,
+            alias: name,
+            start,
+            end,
+        });
     }
     return refs;
 }
@@ -180,7 +212,7 @@ export interface ResolvedQuery {
  * Returns them in sorted order (lowest index first) for sequential execution.
  */
 export function findUnresolvedDependencies(sql: string, cells: NotebookCell[]): number[] {
-    const refs = extractCellReferences(sql);
+    const refs = extractCellReferences(sql, undefined, cells);
     const indices = new Set<number>();
     for (const ref of refs) {
         const targetCell = cells[ref.cellIndex];
@@ -218,6 +250,20 @@ export interface ResolveVariablesOptions {
 }
 
 /**
+ * Whether a named result reference can be expanded for this driver. The CTE is
+ * SQL the host writes, so a plugin has to declare a dialect (`sql_dialect` or
+ * `sql_syntax.extends`) first, as for other host-written SQL; a bare driver id
+ * is a built-in SQL driver. `{{cell_N}}` keeps working everywhere, as before.
+ */
+export function supportsNamedResultReferences(
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): boolean {
+    if (typeof driver !== 'object' || driver === null) return true;
+    const caps = 'capabilities' in driver ? driver.capabilities : driver;
+    return isDialect(caps?.sql_syntax?.extends) || isDialect(caps?.sql_dialect);
+}
+
+/**
  * Variable-resolution options for the active driver, read from its
  * capabilities (`identifier_quote`, and the resolved `sql_syntax` /
  * `sql_dialect` literal style) so plugin drivers get column aliases and
@@ -247,16 +293,17 @@ export function resolveQueryVariables(
     sql: string,
     cells: NotebookCell[],
     options?: ResolveVariablesOptions,
-    references = extractCellReferences(sql, options?.dialect),
+    references = extractCellReferences(sql, options?.dialect, cells),
 ): ResolvedQuery {
     if (!references.length) return {sql, unresolvedRefs: []};
 
     const unresolvedRefs: CellReference[] = [];
     const ctes: string[] = [];
-    const seen = new Set<number>();
+    const seen = new Set<string>();
+    const identifierQuote = options?.identifierQuote || '"';
     let resolvedSql = '';
     let cursor = 0;
-    for (const {match, cellIndex, start, end} of references) {
+    for (const {match, cellIndex, alias: name, start, end} of references) {
         resolvedSql += sql.slice(cursor, start);
         cursor = end;
         const targetCell = cells[cellIndex];
@@ -267,21 +314,27 @@ export function resolveQueryVariables(
             !targetCell.result ||
             targetCell.error
         ) {
-            unresolvedRefs.push({match, cellIndex});
+            unresolvedRefs.push(
+                name === undefined ? {match, cellIndex} : {match, cellIndex, alias: name},
+            );
             resolvedSql += match;
             continue;
         }
 
-        const alias = `cell_${cellIndex + 1}`;
-        if (!seen.has(cellIndex)) {
-            seen.add(cellIndex);
+        // Named results are quoted, so an alias that is also a keyword still works.
+        const alias =
+            name === undefined
+                ? `cell_${cellIndex + 1}`
+                : quoteIdentifierWith(name, identifierQuote);
+        if (!seen.has(alias)) {
+            seen.add(alias);
             ctes.push(
                 resultToCte(
                     targetCell.result,
                     alias,
                     options?.escapeBackslashes ?? false,
                     options?.backslashLiterals ?? false,
-                    options?.identifierQuote || '"',
+                    identifierQuote,
                     options?.booleanLiterals,
                 ),
             );
