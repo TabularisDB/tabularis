@@ -81,6 +81,7 @@ vi.mock('@/components/notebook/NotebookToolbar', () => ({
     NotebookToolbar: ({
         onRunAll,
         onUndo,
+        onRedo,
         onImport,
         onViewModeChange,
     }: ComponentProps<typeof NotebookToolbar>) => (
@@ -88,6 +89,7 @@ vi.mock('@/components/notebook/NotebookToolbar', () => ({
             <button onClick={onRunAll}>Run All</button>
             <button onClick={onImport}>Import</button>
             <button onClick={onUndo}>Undo</button>
+            <button onClick={onRedo}>Redo</button>
             <button onClick={() => onViewModeChange?.('edit')}>Edit mode</button>
             <button onClick={() => onViewModeChange?.('report')}>Report mode</button>
         </>
@@ -349,5 +351,79 @@ describe('NotebookView typed parameters', () => {
         expect(saved().params).toEqual([{name: 'limit', value: '10', type: 'number'}]);
         expect(valueOf('limit')).toHaveValue('10');
         expect(executedQueries()).toHaveLength(3);
+        expect(screen.queryByText('editor.notebook.reportOutdated')).not.toBeInTheDocument();
+
+        await click('Redo');
+        expect(valueOf('limit')).toHaveValue('50');
+        expect(screen.queryByText('editor.notebook.reportOutdated')).not.toBeInTheDocument();
+        expect(executedQueries()).toHaveLength(3);
+    });
+
+    it('keeps late results outdated and refreshes them before running a dependent cell', async () => {
+        const emptyResult = {...queryResult, rows: []};
+        let finishQuery!: (result: QueryResult) => void;
+        mockInvoke.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishQuery = resolve;
+                }),
+        );
+        renderNotebook({
+            params: [{name: 'limit', value: '10', type: 'number'}],
+            cells: [
+                sqlCell('source', 'SELECT id FROM t LIMIT @limit'),
+                sqlCell('consumer', 'SELECT * FROM {{cell_1}}'),
+            ],
+        });
+
+        await click('Run source');
+        expect(executedQueries()).toEqual(['SELECT id FROM t LIMIT 10']);
+        fireEvent.change(valueOf('limit'), {target: {value: '50'}});
+        await click(`${K}.apply`);
+        await act(async () => finishQuery(emptyResult));
+
+        expect(valueOf('limit')).toHaveValue('50');
+        expect(savedCell('source').result).toEqual(emptyResult);
+        expect(screen.getByText(/editor\.notebook\.reportOutdated/)).toHaveAttribute(
+            'role',
+            'status',
+        );
+        expect(executedQueries()).toHaveLength(1);
+
+        await click('Run consumer');
+        expect(executedQueries()).toEqual([
+            'SELECT id FROM t LIMIT 10',
+            'SELECT id FROM t LIMIT 50',
+            expect.stringContaining('WITH cell_1 AS'),
+        ]);
+        expect(savedCell('consumer').result).toEqual(queryResult);
+        expect(screen.queryByText('editor.notebook.refreshOutdatedResult')).not.toBeInTheDocument();
+    });
+
+    it('requires a retry when applied parameters change during confirmation', async () => {
+        let confirm!: (approved: boolean) => void;
+        fixtures.guardQuery.mockImplementationOnce(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    confirm = resolve;
+                }),
+        );
+        renderNotebook({
+            params: [{name: 'limit', value: '10', type: 'number'}],
+            cells: [sqlCell('q', 'SELECT id FROM t LIMIT @limit')],
+        });
+
+        await click('Run q');
+        fireEvent.change(valueOf('limit'), {target: {value: '50'}});
+        await click(`${K}.apply`);
+        await act(async () => confirm(true));
+
+        expect(executedQueries()).toEqual([]);
+        expect(savedCell('q').isLoading).toBe(false);
+        expect(fixtures.showAlert).toHaveBeenCalledWith('editor.notebook.refreshOutdatedResult', {
+            kind: 'warning',
+        });
+        await click('Run q');
+        expect(executedQueries()).toEqual(['SELECT id FROM t LIMIT 50']);
     });
 });

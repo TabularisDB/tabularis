@@ -1,4 +1,4 @@
-import {useState, useCallback, useRef, useEffect, useMemo} from 'react';
+import {useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo} from 'react';
 import {flushSync} from 'react-dom';
 import {useTranslation} from 'react-i18next';
 import {BookOpen, Loader2} from 'lucide-react';
@@ -11,6 +11,13 @@ import type {
     NotebookViewMode,
     RunAllResult,
 } from '@/types/notebook';
+import {
+    captureNotebookExecution,
+    findOutdatedNotebookResults,
+    isNotebookExecutionCurrent,
+    notebookExecutionInputs,
+    withCurrentNotebookResults,
+} from '@/utils/notebookFreshness';
 import {
     updateCellInCells,
     addCellToCells,
@@ -144,7 +151,6 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     const [runAllResult, setRunAllResult] = useState<RunAllResult | null>(null);
     const [isClearOutputsConfirmOpen, setIsClearOutputsConfirmOpen] = useState(false);
     const [viewMode, setViewMode] = useState<NotebookViewMode>('edit');
-    const [executedParamsByCell, setExecutedParamsByCell] = useState<Record<string, string>>({});
     // Rows edited in the Parameters panel and not applied yet. Kept here so they
     // survive a switch between Edit and Report view; never saved, never in undo.
     const [paramDrafts, setParamDrafts] = useState<ParamDrafts>({});
@@ -158,6 +164,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     const autoScrollRafRef = useRef<number | null>(null);
     const notebookIdRef = useRef(tab.notebookId);
     const runCellRef = useRef<(cellId: string) => Promise<CellRunOutcome>>(async () => undefined);
+    const runningCellIdsRef = useRef(new Set<string>());
 
     // Undo/redo history (autosave means edits are otherwise irreversible).
     const notebookRef = useRef<NotebookState | null>(notebook);
@@ -222,16 +229,19 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     const cells = notebook?.cells ?? [];
     const stopOnError = notebook?.stopOnError ?? false;
     const params = useMemo(() => notebook?.params ?? [], [notebook?.params]);
-    const currentParamsSignature = useMemo(() => JSON.stringify(params), [params]);
-    const outdatedCellIds = useMemo(() => {
-        const set = new Set<string>();
-        for (const [cellId, ranParams] of Object.entries(executedParamsByCell)) {
-            if (ranParams !== currentParamsSignature) {
-                set.add(cellId);
-            }
-        }
-        return set;
-    }, [executedParamsByCell, currentParamsSignature]);
+    const executionContext = useMemo(
+        () => ({connectionId, schema: effectiveSchema, dialect: sqlDialect}),
+        [connectionId, effectiveSchema, sqlDialect],
+    );
+    const executionContextRef = useRef(executionContext);
+    useLayoutEffect(() => {
+        executionContextRef.current = executionContext;
+    }, [executionContext]);
+    const outdatedCellIds = useMemo(
+        () =>
+            notebook ? findOutdatedNotebookResults(notebook, executionContext) : new Set<string>(),
+        [notebook, executionContext],
+    );
 
     const updateNotebook = useCallback(
         (
@@ -245,11 +255,8 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             cellsRef.current = newCells;
             const newState: NotebookState = {
                 cells: newCells,
-                stopOnError:
-                    extraState?.stopOnError !== undefined
-                        ? extraState.stopOnError
-                        : notebook?.stopOnError,
-                params: extraState?.params !== undefined ? extraState.params : notebook?.params,
+                stopOnError: extraState?.stopOnError ?? prevState?.stopOnError,
+                params: extraState?.params ?? prevState?.params,
             };
             notebookRef.current = newState;
             setNotebook(newState);
@@ -261,16 +268,24 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                 storeSetState(notebookIdRef.current, newState);
             }
         },
-        [notebook?.stopOnError, notebook?.params, commitHistory],
+        [commitHistory],
     );
 
     /** Apply a state from the history without recording a new entry. */
     const applyHistoryState = useCallback((state: NotebookState) => {
-        cellsRef.current = state.cells;
-        notebookRef.current = state;
-        setNotebook(state);
+        const restored = {
+            ...state,
+            cells: state.cells.map((cell) =>
+                cell.isLoading && !runningCellIdsRef.current.has(cell.id)
+                    ? {...cell, isLoading: false}
+                    : cell,
+            ),
+        };
+        cellsRef.current = restored.cells;
+        notebookRef.current = restored;
+        setNotebook(restored);
         if (notebookIdRef.current) {
-            storeSetState(notebookIdRef.current, state);
+            storeSetState(notebookIdRef.current, restored);
         }
     }, []);
 
@@ -393,9 +408,29 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     const runCellInner = useCallback(
         async (cellId: string): Promise<CellRunOutcome> => {
             const cell = cellsRef.current.find((c) => c.id === cellId);
+            const state = notebookRef.current;
             // A disabled cell never runs, whichever way it is asked to.
             if (cell?.isDisabled) return 'skipped';
-            if (!cell || cell.type !== 'sql' || !cell.content.trim()) return;
+            if (!state || !cell || cell.type !== 'sql' || !cell.content.trim() || cell.isLoading)
+                return;
+
+            const context = executionContextRef.current;
+            const notebookId = notebookIdRef.current;
+            const params = state.params ?? [];
+            const {signature: inputSignature, prepared} = notebookExecutionInputs(
+                cell,
+                state,
+                context,
+            );
+            const currentRunCell = () =>
+                notebookIdRef.current === notebookId
+                    ? cellsRef.current.find((c) => c.id === cellId && c.isLoading)
+                    : undefined;
+            const availableCells = (current: NotebookState) =>
+                withCurrentNotebookResults(
+                    current.cells,
+                    findOutdatedNotebookResults(current, executionContextRef.current),
+                );
 
             // The cell can be disabled while it waits (dependencies, the query
             // guard's confirmation): look again before every step that can send SQL.
@@ -414,32 +449,26 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                     ? settings.resultPageSize
                     : 100;
 
-            const cellSchema = cell.schema || effectiveSchema;
+            const cellSchema = cell.schema || context.schema;
 
-            // Resolve notebook parameters first
-            let sql = cell.content.trim();
-            if (params.length > 0) {
-                const paramResult = resolveParams(sql, params, sqlDialect);
-                if (paramResult.unresolvedParams.length > 0) {
-                    // Only warn, don't block — unresolved @params might be SQL variables
-                }
-                // A typed parameter that cannot be written as a value stops the cell:
-                // its reference is still in the SQL and must not reach the database.
-                if (paramResult.errors.length > 0) {
-                    updateCell(cellId, {
-                        error: describeParamErrors(paramResult.errors),
-                        isLoading: false,
-                        result: null,
-                    });
-                    return;
-                }
-                sql = paramResult.sql;
+            // Invalid typed parameters must never reach the database.
+            const {sql, errors} = prepared;
+            if (errors.length > 0) {
+                updateCell(cellId, {
+                    error: describeParamErrors(errors),
+                    isLoading: false,
+                    result: null,
+                });
+                return;
             }
 
             // Block before anything runs when a prerequisite, direct or through cells
             // that would have to run first, is disabled.
-            const disabledDeps = findDisabledPrerequisites(sql, cellsRef.current, (source) =>
-                params.length > 0 ? resolveParams(source, params).sql : source,
+            const available = availableCells(state);
+            const disabledDeps = findDisabledPrerequisites(
+                sql,
+                available,
+                (source) => resolveParams(source, params, context.dialect).sql,
             );
             if (disabledDeps.length > 0) {
                 updateCell(cellId, {
@@ -454,17 +483,19 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             }
 
             // Lazy-execute unresolved cell dependencies
-            const unresolvedDeps = findUnresolvedDependencies(sql, cellsRef.current);
+            const unresolvedDeps = findUnresolvedDependencies(sql, available);
             if (unresolvedDeps.length > 0) {
                 for (const depIndex of unresolvedDeps) {
-                    const depCell = cellsRef.current[depIndex];
+                    const depCell = available[depIndex];
                     if (
                         depCell &&
                         depCell.type === 'sql' &&
                         depCell.content.trim() &&
+                        !depCell.isLoading &&
                         !depCell.isDisabled
                     ) {
                         await runCellRef.current(depCell.id);
+                        if (!currentRunCell()) return;
                         if (disabledMeanwhile()) return 'skipped';
                         // Check if dependency failed
                         const updated = cellsRef.current[depIndex];
@@ -480,10 +511,22 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                 }
             }
 
-            // Resolve cell variable references (dependencies should now have results)
+            const latestCell = currentRunCell();
+            const latestState = notebookRef.current;
+            if (!latestCell || !latestState) return;
+            if (
+                notebookExecutionInputs(latestCell, latestState, executionContextRef.current)
+                    .signature !== inputSignature
+            ) {
+                updateCell(cellId, {isLoading: false});
+                showAlert(t('editor.notebook.refreshOutdatedResult'), {kind: 'warning'});
+                return;
+            }
+
+            // Resolve cell variable references from current outputs only.
             const {sql: resolvedSql, unresolvedRefs} = resolveQueryVariables(
                 sql,
-                cellsRef.current,
+                availableCells(latestState),
                 variableOptions,
             );
 
@@ -492,18 +535,34 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                     .map((r) => `{{cell_${r.cellIndex + 1}}}`)
                     .join(', ');
                 updateCell(cellId, {
-                    error: `Unresolved cell references: ${refLabels}. Referenced cells must be SQL cells with content.`,
+                    error: `Unresolved cell references: ${refLabels}. Referenced cells must be SQL cells with content and current results.`,
                     isLoading: false,
                     result: null,
                 });
                 return;
             }
 
+            const snapshot = captureNotebookExecution(latestCell, latestState, context);
             if (disabledMeanwhile()) return 'skipped';
             const mayRun = await guardQueryExecution(resolvedSql);
+            const confirmedCell = currentRunCell();
+            const confirmedState = notebookRef.current;
+            if (!confirmedCell || !confirmedState) return;
             if (disabledMeanwhile()) return 'skipped';
             if (!mayRun) {
                 updateCell(cellId, {isLoading: false});
+                return;
+            }
+            if (
+                !isNotebookExecutionCurrent(
+                    confirmedCell,
+                    confirmedState,
+                    executionContextRef.current,
+                    snapshot,
+                )
+            ) {
+                updateCell(cellId, {isLoading: false});
+                showAlert(t('editor.notebook.refreshOutdatedResult'), {kind: 'warning'});
                 return;
             }
 
@@ -517,6 +576,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                     page: 1,
                     ...(cellSchema ? {schema: cellSchema} : {}),
                 });
+                if (!currentRunCell()) return;
                 const elapsed = performance.now() - start;
 
                 const historyEntry = createHistoryEntry(
@@ -529,13 +589,14 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
 
                 updateCell(cellId, {
                     result: res,
+                    executionSnapshot: snapshot,
                     executionTime: elapsed,
                     isLoading: false,
                     error: undefined,
                     history: newHistory,
                 });
-                setExecutedParamsByCell((prev) => ({...prev, [cellId]: currentParamsSignature}));
             } catch (e: unknown) {
+                if (!currentRunCell()) return;
                 const elapsed = performance.now() - start;
                 const errorMsg = e instanceof Error ? e.message : String(e);
 
@@ -552,23 +613,20 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                     executionTime: elapsed,
                     isLoading: false,
                     result: null,
+                    executionSnapshot: undefined,
                     history: newHistory,
                 });
-                setExecutedParamsByCell((prev) => ({...prev, [cellId]: currentParamsSignature}));
             }
         },
         [
             client,
             connectionId,
-            effectiveSchema,
             settings.resultPageSize,
             updateCell,
-            params,
-            currentParamsSignature,
-            sqlDialect,
             describeParamErrors,
             variableOptions,
             guardQueryExecution,
+            showAlert,
             t,
         ],
     );
@@ -576,19 +634,19 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     // Number of cells currently executing. The tab's `isLoading` flag drives the
     // running indicator on the editor tab strip, so it must stay on while any
     // cell is still running and go off only when the last one finishes.
-    const runningCellsRef = useRef(0);
-
     const runCell = useCallback(
         async (cellId: string): Promise<CellRunOutcome> => {
-            runningCellsRef.current += 1;
-            if (runningCellsRef.current === 1) {
+            const runningCellIds = runningCellIdsRef.current;
+            if (runningCellIds.has(cellId)) return;
+            runningCellIds.add(cellId);
+            if (runningCellIds.size === 1) {
                 updateTab(tab.id, {isLoading: true});
             }
             try {
                 return await runCellInner(cellId);
             } finally {
-                runningCellsRef.current -= 1;
-                if (runningCellsRef.current === 0) {
+                runningCellIds.delete(cellId);
+                if (runningCellIds.size === 0) {
                     updateTab(tab.id, {isLoading: false});
                 }
             }
@@ -1083,7 +1141,6 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         setIsClearOutputsConfirmOpen(false);
         if (isExecuting) return;
         updateNotebook(clearCellOutputs(cellsRef.current));
-        setExecutedParamsByCell({});
         setRunAllResult(null);
     }, [isExecuting, updateNotebook]);
 
@@ -1100,7 +1157,11 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         if (cell.type !== 'sql' || !cell.isQueryPlanVisible || cell.isDisabled) return {};
         const resolved = resolveParams(cell.content.trim(), params, sqlDialect);
         return {
-            explainQuery: resolveQueryVariables(resolved.sql, cells, variableOptions),
+            explainQuery: resolveQueryVariables(
+                resolved.sql,
+                withCurrentNotebookResults(cells, outdatedCellIds),
+                variableOptions,
+            ),
             explainError:
                 resolved.errors.length > 0 ? describeParamErrors(resolved.errors) : undefined,
         };
@@ -1270,6 +1331,12 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                                 className="relative scroll-mt-4"
                             >
                                 {showLineAt(index) && renderDropLine('top')}
+                                {outdatedCellIds.has(cell.id) && !cell.isLoading && !cell.error && (
+                                    <p role="status" className="mb-1 text-xs text-accent-warning">
+                                        {t('editor.notebook.reportOutdated')} ·{' '}
+                                        {t('editor.notebook.refreshOutdatedResult')}
+                                    </p>
+                                )}
                                 <NotebookCellWrapper
                                     cell={cell}
                                     index={index}

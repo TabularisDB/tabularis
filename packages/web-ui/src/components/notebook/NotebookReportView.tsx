@@ -51,9 +51,17 @@ function ReportSqlCell({cell, paramsOutdated}: {cell: NotebookCell; paramsOutdat
                             <h3 className="text-sm font-semibold text-primary truncate">{title}</h3>
                         )}
                         {outdated && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-accent-warning/15 text-accent-warning">
-                                <AlertTriangle size={12} />
+                            <span
+                                role="status"
+                                title={t('editor.notebook.refreshOutdatedResult')}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium bg-accent-warning/15 text-accent-warning"
+                            >
+                                <AlertTriangle size={12} aria-hidden="true" />
                                 {t('editor.notebook.reportOutdated')}
+                                <span className="sr-only">
+                                    {' '}
+                                    {t('editor.notebook.refreshOutdatedResult')}
+                                </span>
                             </span>
                         )}
                     </div>

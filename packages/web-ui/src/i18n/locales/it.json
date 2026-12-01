@@ -2551,6 +2551,7 @@
       "includedInReport": "Incluso nel report",
       "excludedFromReport": "Escluso dal report",
       "reportOutdated": "Obsoleto",
+      "refreshOutdatedResult": "Esegui di nuovo questa cella per usare gli input correnti.",
       "reportNoOutput": "Nessun risultato ancora. Esegui il notebook per caricare i dati.",
       "reportEmpty": "Nessuna cella è inclusa in questo report."
     },

@@ -13,6 +13,7 @@ import {useQueryGuards} from '@/hooks/useQueryGuards';
 import type {QueryResult, Tab} from '@/types/editor';
 import type {NotebookCell, NotebookState} from '@/types/notebook';
 import {resolveParams} from '@/utils/notebookParams';
+import {captureNotebookExecution} from '@/utils/notebookFreshness';
 import {resolveQueryVariables, type ResolvedQuery} from '@/utils/notebookVariables';
 import {loadNotebook, setNotebookState} from '@/utils/notebookStore';
 
@@ -218,6 +219,15 @@ const mockInvoke = vi.mocked(invoke);
 const mockSave = vi.mocked(save);
 const mockWriteFile = vi.mocked(writeFile);
 const mockResolveParams = vi.mocked(resolveParams);
+
+function cachedSource(result: QueryResult): NotebookCell {
+    const cell = sqlCell('source', 'SELECT id, label FROM people', {result});
+    const context = {connectionId, schema: 'tab_schema', dialect: undefined};
+    return {
+        ...cell,
+        executionSnapshot: captureNotebookExecution(cell, {cells: [cell]}, context),
+    };
+}
 const mockResolveVariables = vi.mocked(resolveQueryVariables);
 const notebookId = 'notebook-1';
 const connectionId = 'notebook-connection';
@@ -305,7 +315,7 @@ describe('NotebookView', () => {
             const state: NotebookState = {
                 params,
                 cells: [
-                    sqlCell('source', 'SELECT id, label FROM people', {result: sourceResult}),
+                    cachedSource(sourceResult),
                     sqlCell('target', rawQuery, {isQueryPlanVisible: true}),
                 ],
             };
@@ -347,7 +357,7 @@ describe('NotebookView', () => {
                 renderNotebook({
                     params,
                     cells: [
-                        sqlCell('source', 'SELECT id, label FROM people', {result: cachedResult}),
+                        cachedSource(cachedResult),
                         sqlCell('target', rawQuery, {isQueryPlanVisible}),
                         {
                             id: 'notes',
@@ -523,7 +533,7 @@ describe('NotebookView', () => {
                 renderNotebook({
                     params,
                     cells: [
-                        sqlCell('source', 'SELECT id, label FROM people', {result: sourceResult}),
+                        cachedSource(sourceResult),
                         sqlCell('target', rawQuery, {
                             schema: 'cell_schema',
                             isQueryPlanVisible: true,

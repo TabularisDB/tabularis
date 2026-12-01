@@ -84,6 +84,8 @@ export interface NotebookCell {
     name?: string; // Optional display name shown in header and outline
     schema?: string; // SQL only: per-cell database override
     result?: QueryResult | null;
+    /** Session-only provenance for the displayed query result. */
+    executionSnapshot?: import('@/utils/notebookFreshness').NotebookExecutionSnapshot;
     error?: string;
     executionTime?: number | null;
     isLoading?: boolean;

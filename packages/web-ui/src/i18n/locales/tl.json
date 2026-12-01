@@ -2517,6 +2517,7 @@
       "includedInReport": "Kasama sa ulat",
       "excludedFromReport": "Nakabukod sa ulat",
       "reportOutdated": "Luma na",
+      "refreshOutdatedResult": "Patakbuhin muli ang cell na ito para magamit ang kasalukuyang mga input.",
       "reportNoOutput": "Wala pang output. Patakbuhin ang notebook upang mag-load ng mga resulta.",
       "reportEmpty": "Walang mga cell na kasama sa ulat na ito."
     },
