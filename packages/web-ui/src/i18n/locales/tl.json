@@ -2754,6 +2754,7 @@
     "exportSuccess": "Na-export ang diagram",
     "exportDbml": "I-export bilang DBML",
     "exportMarkdown": "I-export bilang Markdown",
+    "exportHtml": "I-export bilang HTML",
     "export": "I-export",
     "legend": "Gabay",
     "primaryKey": "Primary Key",

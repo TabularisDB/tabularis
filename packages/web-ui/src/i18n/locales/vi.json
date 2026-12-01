@@ -2760,6 +2760,7 @@
     "exportSuccess": "Đã xuất sơ đồ",
     "exportDbml": "Xuất ra DBML",
     "exportMarkdown": "Xuất ra Markdown",
+    "exportHtml": "Xuất ra HTML",
     "export": "Xuất",
     "legend": "Chú giải",
     "primaryKey": "Khóa chính",

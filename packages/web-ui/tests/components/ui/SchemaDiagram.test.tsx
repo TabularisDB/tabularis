@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({
     searchParams: new URLSearchParams(),
     settings: {settings: {}},
     platform: {},
+    clientCall: vi.fn(),
+    client: {} as {call: (...args: unknown[]) => unknown},
 }));
+mocks.client.call = (...args: unknown[]) => mocks.clientCall(...args);
 
 // React Flow measures the DOM and draws on a canvas, neither of which jsdom
 // supports. Render each node as a button wired to the same handlers instead,
@@ -104,6 +107,10 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
     usePlatformCapabilities: () => mocks.platform,
 }));
 
+vi.mock('@/hooks/useTabularisClient', () => ({
+    useTabularisClient: () => mocks.client,
+}));
+
 vi.mock('@/utils/fileDownloads', () => ({
     downloadTextFile: mocks.downloadTextFile,
 }));
@@ -191,5 +198,71 @@ describe('SchemaDiagram Markdown export', () => {
         await waitFor(() => expect(mocks.downloadTextFile).toHaveBeenCalledTimes(1));
         expect(mocks.downloadTextFile.mock.calls[0][1].contents).not.toContain('Scope:');
         expect(mocks.showAlert).not.toHaveBeenCalled();
+    });
+});
+
+describe('SchemaDiagram HTML export', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.getSchema.mockResolvedValue(SCHEMA);
+        mocks.downloadTextFile.mockResolvedValue(true);
+    });
+
+    it('exports a data dictionary with notes and comments next to the Markdown export', async () => {
+        mocks.clientCall.mockImplementation(async (command: string) => {
+            if (command === 'get_schema_notes') {
+                return {
+                    projectNote: '',
+                    includeInAiContext: false,
+                    notes: [{schema: 'public', table: 'orders', note: 'Placed by <customers>'}],
+                };
+            }
+            if (command === 'get_tables') return [{name: 'users', comment: 'People who sign in'}];
+            throw new Error(`unexpected ${command}`);
+        });
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />);
+
+        await screen.findByTestId('node-users');
+        fireEvent.click(screen.getByRole('button', {name: /erDiagram\.export$/}));
+        fireEvent.click(screen.getByText('erDiagram.exportHtml'));
+
+        await waitFor(() => expect(mocks.downloadTextFile).toHaveBeenCalledTimes(1));
+        const [, request] = mocks.downloadTextFile.mock.calls[0];
+        expect(request.fileName).toMatch(/^schema_\d{4}-\d{2}-\d{2}\.html$/);
+        expect(request.mimeType).toBe('text/html');
+        expect(request.filters).toEqual([{name: 'HTML', extensions: ['html']}]);
+        expect(mocks.clientCall).toHaveBeenCalledWith('get_schema_notes', {connectionId: 'conn-1'});
+        expect(mocks.clientCall).toHaveBeenCalledWith('get_tables', {
+            connectionId: 'conn-1',
+            schema: 'public',
+        });
+
+        const doc = new DOMParser().parseFromString(request.contents as string, 'text/html');
+        expect(doc.title).toBe('Data dictionary: public');
+        expect([...doc.querySelectorAll('nav.toc a')].map((a) => a.textContent)).toEqual([
+            'audit_log',
+            'orders',
+            'users',
+        ]);
+        expect(doc.body.textContent).toContain('Placed by <customers>');
+        expect(doc.body.textContent).toContain('People who sign in');
+        expect(doc.body.textContent).toContain('fk_orders_user');
+        await waitFor(() =>
+            expect(mocks.showAlert).toHaveBeenCalledWith('erDiagram.exportSuccess', {kind: 'info'}),
+        );
+    });
+
+    it('still exports when the notes and table comments cannot be loaded', async () => {
+        mocks.clientCall.mockRejectedValue(new Error('offline'));
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} />);
+
+        await screen.findByTestId('node-users');
+        fireEvent.click(screen.getByRole('button', {name: /erDiagram\.export$/}));
+        fireEvent.click(screen.getByText('erDiagram.exportHtml'));
+
+        await waitFor(() => expect(mocks.downloadTextFile).toHaveBeenCalledTimes(1));
+        const contents = mocks.downloadTextFile.mock.calls[0][1].contents as string;
+        expect(contents).toContain('<title>Data dictionary</title>');
+        expect(contents).toContain('fk_orders_user');
     });
 });

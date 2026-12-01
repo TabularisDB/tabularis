@@ -1,4 +1,8 @@
 import type {Node, Edge} from '@xyflow/react';
+import type {ForeignKey, TableSchema} from '@/types/editor';
+import type {SchemaNote, SchemaNotesState} from '@/types/schemaNotes';
+import {formatColumnType} from './columnType';
+import {escapeHtml} from './escape';
 
 export interface SchemaColumn {
     name: string;
@@ -320,4 +324,261 @@ export const generateMarkdownSchema = (
     }
 
     return lines.join('\n');
+};
+
+export interface HtmlSchemaOptions {
+    /** Schema (or database) the diagram was loaded from, shown in the title. */
+    scope?: string;
+    /** Levels of the loaded scope, used to match local schema notes. */
+    database?: string;
+    schema?: string;
+    /** Local business notes of the connection, when they could be loaded. */
+    notes?: SchemaNotesState | null;
+    /** Table comments reported by the database, keyed by table name. */
+    tableComments?: ReadonlyMap<string, string | null | undefined>;
+}
+
+/**
+ * System colors follow the reader's light or dark mode without a single
+ * hardcoded color, and print as plain dark text on white.
+ */
+const HTML_SCHEMA_CSS = `
+:root { color-scheme: light dark; }
+body { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: Canvas; color: CanvasText; max-width: 1100px; margin: 0 auto; padding: 2rem; line-height: 1.5; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 2.5rem; padding-bottom: .25rem; border-bottom: 1px solid GrayText; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+a { color: LinkText; }
+code, .ident { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; }
+h2.ident { font-size: 1.4rem; }
+.muted { color: GrayText; }
+.note { white-space: pre-wrap; overflow-wrap: break-word; }
+.toc ol { columns: 2 16rem; padding-left: 1.5rem; }
+table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+th, td { border: 1px solid GrayText; padding: .35rem .6rem; text-align: left; vertical-align: top; overflow-wrap: break-word; }
+th { font-weight: 600; }
+section { margin-bottom: 2rem; }
+@media print {
+  :root { color-scheme: light; }
+  body { max-width: none; padding: 0; }
+  table { font-size: 9pt; }
+  th, td, h2 { border-color: CanvasText; }
+  a { color: inherit; text-decoration: none; }
+  section { break-inside: auto; }
+  h2, h3 { break-after: avoid; break-inside: avoid; }
+  /* Firefox ignores break-after: avoid; reserving room below a heading keeps
+     it on the same page as what follows. */
+  h2::after, h3::after { content: ''; display: block; height: 5rem; margin-bottom: -5rem; }
+  tr { break-inside: avoid; }
+}
+`;
+
+const htmlText = (value: string | null | undefined): string =>
+    value == null || value.trim() === '' ? '<span class="muted">unknown</span>' : escapeHtml(value);
+
+const htmlOptional = (value: string | null | undefined): string =>
+    value == null || value.trim() === '' ? '' : escapeHtml(value);
+
+const htmlNote = (value: string | null | undefined): string =>
+    value == null || value.trim() === ''
+        ? ''
+        : `<div class="note">${escapeHtml(value.trim())}</div>`;
+
+/** A level the note or the export does not know about matches any value. */
+const levelMatches = (left: string | undefined, right: string | undefined): boolean =>
+    !left || !right || left === right;
+
+const noteLookupKey = (table: string, column?: string): string =>
+    JSON.stringify([table, column ?? null]);
+
+/**
+ * Finds the note of a table (or one of its columns) in the exported scope.
+ * Notes are indexed once, so large schemas with many notes stay fast.
+ */
+const schemaNoteFinder = (
+    notes: SchemaNotesState | null | undefined,
+    options: HtmlSchemaOptions,
+): ((table: string, column?: string) => SchemaNote | undefined) => {
+    const byTarget = new Map<string, SchemaNote[]>();
+    for (const note of notes?.notes ?? []) {
+        const key = noteLookupKey(note.table, note.column);
+        const matches = byTarget.get(key) ?? [];
+        matches.push(note);
+        byTarget.set(key, matches);
+    }
+    return (table, column) =>
+        byTarget
+            .get(noteLookupKey(table, column))
+            ?.find(
+                (note) =>
+                    levelMatches(note.schema, options.schema) &&
+                    levelMatches(note.database, options.database),
+            );
+};
+
+interface ForeignKeyGroup {
+    name: string;
+    columns: string[];
+    refTable: string;
+    refColumns: string[];
+    onDelete?: string | null;
+    onUpdate?: string | null;
+}
+
+/** One row per constraint: a composite key arrives as one entry per column. */
+const groupForeignKeys = (foreignKeys: readonly ForeignKey[]): ForeignKeyGroup[] => {
+    const groups = new Map<string, {fk: ForeignKey; position: number}[]>();
+    foreignKeys.forEach((fk, position) => {
+        const key = fk.name
+            ? JSON.stringify([fk.name, fk.ref_schema ?? null, fk.ref_table])
+            : JSON.stringify(['', position]);
+        const parts = groups.get(key) ?? [];
+        parts.push({fk, position});
+        groups.set(key, parts);
+    });
+    return [...groups.values()].map((parts) => {
+        const ordered = [...parts].sort(
+            (a, b) =>
+                (a.fk.seq_in_fk ?? a.position + 1) - (b.fk.seq_in_fk ?? b.position + 1) ||
+                a.position - b.position,
+        );
+        const first = ordered[0].fk;
+        return {
+            name: first.name,
+            columns: ordered.map((part) => part.fk.column_name),
+            refTable: first.ref_schema ? `${first.ref_schema}.${first.ref_table}` : first.ref_table,
+            refColumns: ordered.map((part) => part.fk.ref_column),
+            onDelete: first.on_delete,
+            onUpdate: first.on_update,
+        };
+    });
+};
+
+/**
+ * Builds a standalone HTML data dictionary: a table of contents, then for each
+ * table its columns (type, nullability, default, keys, comment), its foreign
+ * keys and the local business notes when available.
+ *
+ * Every value from the database or the notes is HTML-escaped and the document
+ * carries no script; a Content-Security-Policy that only allows the inline
+ * stylesheet keeps it from running code or loading anything, so the file can
+ * be opened, mailed or published as is.
+ */
+export const generateHtmlSchema = (
+    tables: readonly TableSchema[],
+    options: HtmlSchemaOptions = {},
+): string => {
+    const sorted = [...tables].sort((a, b) => compareIdentifiers(a.name, b.name));
+    const scope = describeMarkdownScope(options.scope);
+    const title = scope ? `Data dictionary: ${scope}` : 'Data dictionary';
+    const anchor = (index: number) => `table-${index + 1}`;
+    const findSchemaNote = schemaNoteFinder(options.notes, options);
+
+    const body: string[] = [`<h1>${escapeHtml(title)}</h1>`];
+    body.push(
+        `<p class="muted">${sorted.length} ${sorted.length === 1 ? 'table' : 'tables'}. ` +
+            'Exported from Tabularis.</p>',
+    );
+    body.push(htmlNote(options.notes?.projectNote));
+
+    if (sorted.length === 0) {
+        body.push('<p class="muted">No tables are loaded.</p>');
+    } else {
+        body.push(
+            '<nav class="toc" aria-label="Tables"><h2>Tables</h2><ol>',
+            ...sorted.map(
+                (table, index) =>
+                    `<li><a href="#${anchor(index)}" class="ident">${htmlText(table.name)}</a></li>`,
+            ),
+            '</ol></nav>',
+        );
+    }
+
+    sorted.forEach((table, index) => {
+        const tableNote = findSchemaNote(table.name);
+        const fkColumns = new Set(table.foreign_keys.map((fk) => fk.column_name));
+        const section: string[] = [
+            `<section id="${anchor(index)}" aria-labelledby="${anchor(index)}-title">`,
+            `<h2 id="${anchor(index)}-title" class="ident">${htmlText(table.name)}</h2>`,
+        ];
+        const comment = htmlOptional(options.tableComments?.get(table.name));
+        if (comment) section.push(`<p>${comment}</p>`);
+        if (tableNote?.domain?.trim()) {
+            section.push(`<p><strong>Domain:</strong> ${escapeHtml(tableNote.domain.trim())}</p>`);
+        }
+        section.push(htmlNote(tableNote?.note));
+
+        section.push('<h3>Columns</h3>');
+        if (table.columns.length === 0) {
+            section.push('<p class="muted">No columns are loaded for this table.</p>');
+        } else {
+            section.push(
+                '<table><thead><tr><th scope="col">Column</th><th scope="col">Type</th>' +
+                    '<th scope="col">Nullable</th><th scope="col">Default</th>' +
+                    '<th scope="col">Key</th><th scope="col">Comment</th>' +
+                    '<th scope="col">Note</th></tr></thead><tbody>',
+            );
+            for (const column of table.columns) {
+                const keys = [column.is_pk ? 'PK' : null, fkColumns.has(column.name) ? 'FK' : null]
+                    .filter(Boolean)
+                    .join(', ');
+                const note = findSchemaNote(table.name, column.name);
+                section.push(
+                    '<tr>' +
+                        `<th scope="row" class="ident">${htmlText(column.name)}</th>` +
+                        `<td><code>${htmlText(formatColumnType(column))}</code></td>` +
+                        `<td>${column.is_nullable ? 'Yes' : 'No'}</td>` +
+                        `<td>${column.default_value == null ? '' : `<code>${escapeHtml(column.default_value)}</code>`}</td>` +
+                        `<td>${keys}</td>` +
+                        `<td>${htmlOptional(column.comment)}</td>` +
+                        `<td>${htmlNote(note?.note)}</td>` +
+                        '</tr>',
+                );
+            }
+            section.push('</tbody></table>');
+        }
+
+        const foreignKeys = groupForeignKeys(table.foreign_keys);
+        if (foreignKeys.length > 0) {
+            section.push(
+                '<h3>Foreign keys</h3>',
+                '<table><thead><tr><th scope="col">Name</th><th scope="col">Columns</th>' +
+                    '<th scope="col">References</th><th scope="col">On delete</th>' +
+                    '<th scope="col">On update</th></tr></thead><tbody>',
+            );
+            for (const fk of foreignKeys) {
+                section.push(
+                    '<tr>' +
+                        `<td class="ident">${htmlOptional(fk.name)}</td>` +
+                        `<td class="ident">${escapeHtml(fk.columns.join(', '))}</td>` +
+                        `<td class="ident">${escapeHtml(`${fk.refTable} (${fk.refColumns.join(', ')})`)}</td>` +
+                        `<td>${htmlOptional(fk.onDelete)}</td>` +
+                        `<td>${htmlOptional(fk.onUpdate)}</td>` +
+                        '</tr>',
+                );
+            }
+            section.push('</tbody></table>');
+        }
+
+        section.push('</section>');
+        body.push(...section);
+    });
+
+    return [
+        '<!DOCTYPE html>',
+        '<html lang="en">',
+        '<head>',
+        '<meta charset="utf-8">',
+        `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">`,
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '<meta name="color-scheme" content="light dark">',
+        `<title>${escapeHtml(title)}</title>`,
+        `<style>${HTML_SCHEMA_CSS}</style>`,
+        '</head>',
+        '<body>',
+        ...body.filter((part) => part !== ''),
+        '</body>',
+        '</html>',
+        '',
+    ].join('\n');
 };

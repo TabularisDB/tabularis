@@ -2749,6 +2749,7 @@
     "exportSuccess": "Диаграмма экспортирована",
     "exportDbml": "Экспортировать как DBML",
     "exportMarkdown": "Экспортировать как Markdown",
+    "exportHtml": "Экспортировать как HTML",
     "export": "Экспорт",
     "legend": "Легенда",
     "primaryKey": "Первичный ключ",

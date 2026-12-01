@@ -2798,6 +2798,7 @@
     "exportSuccess": "Diagrama exportado",
     "exportDbml": "Exportar como DBML",
     "exportMarkdown": "Exportar como Markdown",
+    "exportHtml": "Exportar como HTML",
     "export": "Exportar",
     "legend": "Legenda",
     "primaryKey": "Chave primária",
