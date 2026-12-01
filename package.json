@@ -70,6 +70,7 @@
     "clsx": "^2.1.1",
     "dagre": "^0.8.5",
     "dompurify": "^3.4.13",
+    "html-to-image": "^1.11.13",
     "emoji-picker-react": "^4.19.1",
     "fuse.js": "^7.4.2",
     "i18next": "^25.10.10",

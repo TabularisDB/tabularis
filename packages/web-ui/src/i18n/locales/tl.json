@@ -2846,6 +2846,8 @@
     "focusedOn": "Nakatuon sa",
     "focusOnTable": "Tumuon sa Table",
     "exportMermaid": "I-export bilang Mermaid diagram",
+    "exportSvg": "I-export bilang SVG",
+    "exportPng": "I-export bilang PNG",
     "exportSuccess": "Na-export ang diagram",
     "exportDbml": "I-export bilang DBML",
     "exportMarkdown": "I-export bilang Markdown",
