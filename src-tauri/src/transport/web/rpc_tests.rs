@@ -285,6 +285,17 @@ impl ApplicationApi for FixtureApplication {
             crate::application::generic_exports::GenericExportCommand::CancelExport { .. } => {
                 Value::Null
             }
+            crate::application::generic_exports::GenericExportCommand::ExportRowsToXlsx {
+                ..
+            } => {
+                serde_json::json!({
+                    "kind": "download",
+                    "fileName": "result.xlsx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "token": "rows-export-download-token",
+                    "size": 5120
+                })
+            }
         })
     }
 
@@ -752,7 +763,11 @@ fn declares_authorization_for_each_registered_command() {
 
 #[test]
 fn registers_generic_export_commands_with_explicit_authorization() {
-    for name in ["export_query_to_file", "cancel_export"] {
+    for name in [
+        "export_query_to_file",
+        "cancel_export",
+        "export_rows_to_xlsx",
+    ] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(
             command.metadata().authorization,

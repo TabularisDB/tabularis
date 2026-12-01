@@ -28,6 +28,8 @@ import {
     resolveExportScope,
     type ExportScope,
     getLoadedRowsExportLimit,
+    getExportFileType,
+    type EditorExportFormat,
     type ResultExportFormat,
 } from '@/utils/resultExport';
 import {serializePkKey, buildPkMap} from '@/utils/dataGrid';
@@ -118,6 +120,7 @@ import {
     Copy,
     FileText,
     FileJson,
+    FileSpreadsheet,
     Maximize2,
     Minimize2,
     ExternalLink,
@@ -5243,12 +5246,69 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         }
     };
 
-    const handleExportCommon = async (format: ResultExportFormat) => {
+    // Excel is binary, so the loaded rows go to the backend, which writes them
+    // with the same cell rules as the streaming export.
+    const handleExportLoadedRowsXlsx = async (result: QueryResult) => {
+        if (!activeTab) return;
+
+        const {extension, filterName} = getExportFileType('xlsx');
+        try {
+            const warningMessage = getLoadedRowsWarning(result);
+            const fileName = buildExportFileName({
+                tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
+                extension,
+            });
+            const usesNativeSaveTarget =
+                platform.negotiation.environment === 'tauri' &&
+                platform.supports('chooseSaveTarget');
+            const target = usesNativeSaveTarget
+                ? await platform.chooseSaveTarget({
+                      suggestedName: fileName,
+                      filters: [{name: filterName, extensions: [extension]}],
+                  })
+                : null;
+            if (usesNativeSaveTarget && !target) return;
+
+            setExportState({
+                isOpen: true,
+                status: 'exporting',
+                rowsProcessed: result.rows.length,
+                fileName,
+                errorMessage: undefined,
+                warningMessage,
+            });
+            setExportMenuOpen(false);
+
+            const generated = await client.call('export_rows_to_xlsx', {
+                columns: result.columns,
+                rows: result.rows,
+                ...(target ? {filePath: target.reference} : {}),
+            });
+            await downloadGeneratedFile(client, platform, generated);
+
+            setExportState((prev) => ({
+                ...prev,
+                status: 'completed',
+            }));
+        } catch (e) {
+            setExportState((prev) => ({
+                ...prev,
+                status: 'error',
+                errorMessage: String(e),
+            }));
+        }
+    };
+
+    const handleExportCommon = async (format: EditorExportFormat) => {
         if (!activeTab || !activeConnectionId || !activeExportResult) return;
 
         const scope = resolveExportScope(activeExportResult, exportScope, canStreamActiveResult);
         if (scope === 'loaded') {
-            await handleExportLoadedRows(activeExportResult, format);
+            if (format === 'xlsx') {
+                await handleExportLoadedRowsXlsx(activeExportResult);
+            } else {
+                await handleExportLoadedRows(activeExportResult, format);
+            }
             return;
         }
 
@@ -5260,7 +5320,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             return;
         }
 
-        const extension = format === 'markdown' ? 'md' : format;
+        const {extension, filterName} = getExportFileType(format);
         const effectiveSchema = activeCapabilities?.schemas === true ? activeTab.schema : undefined;
         const tabForQuery = {...activeTab, schema: effectiveSchema};
         // On a multi-result tab, re-run only the active statement.
@@ -5278,7 +5338,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 extension,
             });
             const filter = {
-                name: format === 'markdown' ? 'Markdown' : format.toUpperCase(),
+                name: filterName,
                 extensions: [extension],
             };
             const usesNativeSaveTarget =
@@ -5355,6 +5415,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleExportNDJSON = () => handleExportCommon('ndjson');
     const handleExportMarkdown = () => handleExportCommon('markdown');
     const handleExportHtml = () => handleExportCommon('html');
+    const handleExportXlsx = () => handleExportCommon('xlsx');
 
     const handleRunDropdownToggle = useCallback(() => {
         if (!isRunDropdownOpen) {
@@ -6152,6 +6213,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     <FileCode size={14} className="shrink-0 opacity-80" />
                                     <span className="flex-1">HTML</span>
                                     <span className="text-xs text-muted">.html</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={handleExportXlsx}
+                                    className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                >
+                                    <FileSpreadsheet size={14} className="shrink-0 opacity-80" />
+                                    <span className="flex-1">Excel</span>
+                                    <span className="text-xs text-muted">.xlsx</span>
                                 </button>
                             </div>
                         )}

@@ -37,6 +37,10 @@ pub enum GenericExportCommand {
     CancelExport {
         connection_id: String,
     },
+    ExportRowsToXlsx {
+        columns: Vec<String>,
+        rows: Vec<Vec<serde_json::Value>>,
+    },
     ExportAiActivityJson,
     ExportAiActivityCsv,
     ExportAiSessionAsNotebook {
@@ -103,6 +107,19 @@ pub async fn execute(
         GenericExportCommand::CancelExport { connection_id } => {
             cancel_export(state, session_id, &connection_id)?;
             Ok(serde_json::Value::Null)
+        }
+        GenericExportCommand::ExportRowsToXlsx { columns, rows } => {
+            let owner = session_id.ok_or_else(|| "A browser session is required".to_string())?;
+            json(
+                export_rows_to_xlsx(
+                    runtime,
+                    columns,
+                    rows,
+                    ExportDestination::SessionDownload(owner),
+                )
+                .await?
+                .ok_or_else(|| "The browser export did not create a download".to_string())?,
+            )
         }
         GenericExportCommand::ExportAiActivityJson => json(generate_ai_activity_json().await?),
         GenericExportCommand::ExportAiActivityCsv => json(generate_ai_activity_csv().await?),
@@ -228,6 +245,66 @@ pub async fn export_query(
             QUERY_EXPORT_PURPOSE,
             &format!("result.{extension}"),
             Some(mime_type),
+            ReaderStream::new(file),
+        )
+        .await?;
+    drop(temporary);
+    Ok(Some(GeneratedFile::Download {
+        file_name: metadata.file_name,
+        mime_type: metadata.mime_type,
+        token: metadata.token,
+        size: metadata.size,
+    }))
+}
+
+/// Writes rows the client already holds (the result grid's loaded rows) to an
+/// Excel workbook. The streaming export cannot cover this case: it re-runs the
+/// query, and the grid may show rows that a re-run would not return.
+pub async fn export_rows_to_xlsx(
+    runtime: &RuntimeContext,
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
+    destination: ExportDestination,
+) -> Result<Option<GeneratedFile>, String> {
+    let format = ExportFormat::Xlsx;
+    let extension = format.extension();
+    let (file_path, download_owner, temporary) = match destination {
+        ExportDestination::ServerPath(path) => (path, None, None),
+        ExportDestination::SessionDownload(owner) => {
+            let directory = runtime.paths.data_dir().join("query-export-jobs");
+            create_private_directory(&directory)?;
+            let path = directory.join(format!(".pending-{}.{}", Uuid::new_v4(), extension));
+            let temporary = TemporaryFile::new(path.clone());
+            (path, Some(owner), Some(temporary))
+        }
+    };
+
+    let task_path = file_path.clone();
+    let enforce_browser_limit = download_owner.is_some();
+    tokio::task::spawn_blocking(move || {
+        let writer = BufWriter::new(create_private_file(&task_path)?);
+        let writer = if enforce_browser_limit {
+            ExportWriter::Limited(LimitedWriter::new(writer, MAX_FILE_TRANSFER_BYTES))
+        } else {
+            ExportWriter::Plain(writer)
+        };
+        crate::export::write_rows_to_xlsx(writer, &columns, &rows)
+    })
+    .await
+    .map_err(|error| format!("Export task failed: {error}"))??;
+
+    let Some(owner) = download_owner else {
+        return Ok(None);
+    };
+    let file = tokio::fs::File::open(&file_path)
+        .await
+        .map_err(|error| error.to_string())?;
+    let metadata = FileTransferStore::new(runtime.paths.data_dir())
+        .store_download(
+            owner,
+            QUERY_EXPORT_PURPOSE,
+            &format!("result.{extension}"),
+            Some(format.mime_type()),
             ReaderStream::new(file),
         )
         .await?;

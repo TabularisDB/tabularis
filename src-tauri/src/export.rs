@@ -1,6 +1,7 @@
 mod format;
 mod progress;
 mod sink;
+mod xlsx;
 
 #[cfg(test)]
 mod tests;
@@ -9,9 +10,14 @@ mod tests;
 #[path = "export/read_only_tests.rs"]
 mod read_only_tests;
 
+#[cfg(test)]
+#[path = "export/xlsx_tests.rs"]
+mod xlsx_tests;
+
 pub use format::{parse_csv_delimiter, value_to_csv_string, ExportFormat, DEFAULT_CSV_DELIMITER};
 pub use progress::{ProgressEmitter, DEFAULT_INTERVAL as DEFAULT_PROGRESS_INTERVAL};
 pub use sink::{CsvSink, HtmlSink, JsonSink, MarkdownSink, NdjsonSink, RowSink};
+pub use xlsx::{xlsx_cell, XlsxCell, XlsxSink, XLSX_MAX_ROWS_PER_SHEET};
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -33,6 +39,21 @@ impl Default for ExportCancellationState {
             handles: Arc::new(Mutex::new(HashMap::new())),
         }
     }
+}
+
+/// Writes rows already held in memory, such as the rows loaded in the result
+/// grid, to an Excel workbook with the same cell rules as the streaming
+/// export.
+pub fn write_rows_to_xlsx<W: Write + Send>(
+    writer: W,
+    columns: &[String],
+    rows: &[Vec<Value>],
+) -> Result<(), String> {
+    let mut sink = XlsxSink::new(writer);
+    for row in rows {
+        sink.write_row(columns, row)?;
+    }
+    sink.finish()
 }
 
 /// Wires the driver stream, the row sink, and the progress emitter together.
@@ -75,6 +96,11 @@ where
         }
         ExportFormat::Html => {
             let mut sink = HtmlSink::new(writer);
+            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            sink.finish()?;
+        }
+        ExportFormat::Xlsx => {
+            let mut sink = XlsxSink::new(writer);
             stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
             sink.finish()?;
         }

@@ -295,6 +295,7 @@ enum GenericExportRpcCommand {
     ExportQuery,
     ExportTable,
     CancelExport,
+    ExportRowsToXlsx,
     ExportAiActivityJson,
     ExportAiActivityCsv,
     ExportAiSessionAsNotebook,
@@ -1266,6 +1267,13 @@ struct QueryExportRequest {
     csv_delimiter: Option<String>,
     database: Option<String>,
     session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RowsXlsxExportRequest {
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2507,6 +2515,7 @@ impl GenericExportRpcCommand {
             "export_query_to_file" => Self::ExportQuery,
             "export_table_to_sql" => Self::ExportTable,
             "cancel_export" => Self::CancelExport,
+            "export_rows_to_xlsx" => Self::ExportRowsToXlsx,
             "export_ai_activity_json" => Self::ExportAiActivityJson,
             "export_ai_activity_csv" => Self::ExportAiActivityCsv,
             "export_ai_session_as_notebook" => Self::ExportAiSessionAsNotebook,
@@ -2517,7 +2526,9 @@ impl GenericExportRpcCommand {
 
     fn authorization(self) -> AuthorizationLevel {
         match self {
-            Self::ExportQuery | Self::CancelExport => AuthorizationLevel::Database,
+            Self::ExportQuery | Self::CancelExport | Self::ExportRowsToXlsx => {
+                AuthorizationLevel::Database
+            }
             Self::ExportTable
             | Self::ExportAiActivityJson
             | Self::ExportAiActivityCsv
@@ -3091,6 +3102,13 @@ fn decode_generic_export_command(
             let request: ConnectionIdRequest = decode_payload(body)?;
             GenericExportCommand::CancelExport {
                 connection_id: request.connection_id,
+            }
+        }
+        GenericExportRpcCommand::ExportRowsToXlsx => {
+            let request: RowsXlsxExportRequest = decode_payload(body)?;
+            GenericExportCommand::ExportRowsToXlsx {
+                columns: request.columns,
+                rows: request.rows,
             }
         }
         GenericExportRpcCommand::ExportAiActivityJson => {
