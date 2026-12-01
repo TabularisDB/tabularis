@@ -596,6 +596,32 @@ describe('generateHtmlSchema', () => {
         expect(statusRow?.lastElementChild?.textContent).toBe('active | banned');
     });
 
+    it('prefers the note stored for the exported schema over an unqualified one', () => {
+        const tables: TableSchema[] = [
+            {name: 'users', columns: [col('id', 'int')], foreign_keys: []},
+        ];
+        const notes: SchemaNotesState = {
+            projectNote: '',
+            includeInAiContext: false,
+            notes: [
+                {table: 'users', note: 'Unqualified note'},
+                {table: 'users', column: 'id', note: 'Unqualified column note'},
+                {schema: 'public', table: 'users', note: 'Public note'},
+                {schema: 'public', table: 'users', column: 'id', note: 'Public column note'},
+            ],
+        };
+        const scoped = parse(generateHtmlSchema(tables, {schema: 'public', notes})).body
+            .textContent;
+        expect(scoped).toContain('Public note');
+        expect(scoped).toContain('Public column note');
+        expect(scoped).not.toContain('Unqualified');
+        // Without an exact match the unqualified note still applies.
+        const other = parse(generateHtmlSchema(tables, {schema: 'sales', notes})).body.textContent;
+        expect(other).toContain('Unqualified note');
+        expect(other).toContain('Unqualified column note');
+        expect(other).not.toContain('Public');
+    });
+
     it('escapes hostile names, types, defaults, comments and notes', () => {
         const hostileColumn = col(HOSTILE, ATTRIBUTE, {
             default_value: '</code></td><script>x()</script>',

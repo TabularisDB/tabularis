@@ -394,6 +394,13 @@ const SchemaDiagramContent = ({
                 // missing an optional batch RPC before the RpcDriver-level fallback
                 // for it existed.
                 if (isMounted) {
+                    // Drop the previously loaded schema, so the canvas and every
+                    // export never show it under the newly selected scope.
+                    setAllTables([]);
+                    setAllNodes([]);
+                    setAllEdges([]);
+                    setNodes([]);
+                    setEdges([]);
                     showAlert(t('erDiagram.loadError', {message: toErrorMessage(e)}), {
                         kind: 'error',
                     });

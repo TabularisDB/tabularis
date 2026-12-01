@@ -266,3 +266,28 @@ describe('SchemaDiagram HTML export', () => {
         expect(contents).toContain('fk_orders_user');
     });
 });
+
+describe('SchemaDiagram after a failed reload', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.downloadTextFile.mockResolvedValue(true);
+    });
+
+    it('does not export the previous schema under the newly selected one', async () => {
+        mocks.getSchema.mockResolvedValueOnce(SCHEMA).mockRejectedValueOnce(new Error('offline'));
+        const {rerender} = render(
+            <SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />,
+        );
+        await screen.findByTestId('node-users');
+        expect(screen.getByRole('button', {name: /erDiagram\.export$/})).not.toBeDisabled();
+
+        rerender(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="sales" />);
+
+        await waitFor(() =>
+            expect(mocks.showAlert).toHaveBeenCalledWith('erDiagram.loadError', {kind: 'error'}),
+        );
+        await waitFor(() => expect(screen.queryByTestId('node-users')).toBeNull());
+        expect(screen.getByRole('button', {name: /erDiagram\.export$/})).toBeDisabled();
+        expect(mocks.downloadTextFile).not.toHaveBeenCalled();
+    });
+});

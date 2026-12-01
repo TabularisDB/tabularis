@@ -406,14 +406,21 @@ const schemaNoteFinder = (
         matches.push(note);
         byTarget.set(key, matches);
     }
-    return (table, column) =>
-        byTarget
-            .get(noteLookupKey(table, column))
-            ?.find(
+    // A note stored for exactly this scope wins over one that only matches
+    // because it has no database or schema level.
+    return (table, column) => {
+        const candidates = byTarget.get(noteLookupKey(table, column)) ?? [];
+        return (
+            candidates.find(
+                (note) => note.schema === options.schema && note.database === options.database,
+            ) ??
+            candidates.find(
                 (note) =>
                     levelMatches(note.schema, options.schema) &&
                     levelMatches(note.database, options.database),
-            );
+            )
+        );
+    };
 };
 
 interface ForeignKeyGroup {
