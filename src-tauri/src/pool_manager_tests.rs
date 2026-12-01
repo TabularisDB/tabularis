@@ -1150,6 +1150,29 @@ mod tests {
              is likely no longer enabled"
         );
     }
+
+    #[test]
+    fn a_target_scope_gets_its_own_pool_that_the_connection_prefix_still_selects() {
+        let plain = connection_params("postgres", None);
+        let mut east = plain.clone();
+        east.pool_scope = Some("east".to_string());
+        let mut west = plain.clone();
+        west.pool_scope = Some("west".to_string());
+
+        let plain_key = build_connection_key(&plain, Some("conn-1"));
+        let east_key = build_connection_key(&east, Some("conn-1"));
+        let west_key = build_connection_key(&west, Some("conn-1"));
+        assert_ne!(plain_key, east_key);
+        assert_ne!(east_key, west_key);
+        assert_eq!(east_key, build_connection_key(&east, Some("conn-1")));
+
+        let prefix = connection_pool_prefix("postgres", "conn-1");
+        let mut pools: HashMap<String, ()> = [plain_key, east_key, west_key]
+            .into_iter()
+            .map(|key| (key, ()))
+            .collect();
+        assert_eq!(remove_pools_with_prefix(&mut pools, &prefix).len(), 3);
+    }
 }
 
 #[cfg(test)]

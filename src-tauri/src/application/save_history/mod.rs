@@ -164,6 +164,15 @@ fn snapshot_params(
     database: Option<&str>,
 ) -> Result<ConnectionParams, String> {
     let (_driver_id, mut params) = snapshot.resolve_pinned(runtime, session_id)?;
+    // The pool is tied to the checked target and the endpoint it resolved to,
+    // so a pool that was opened for another route is never reused.
+    params.pool_scope = Some(format!(
+        "{}:{}:{}:{}",
+        fingerprint_with_route(snapshot.params(), snapshot.route()),
+        params.host.as_deref().unwrap_or(""),
+        params.port.map(|port| port.to_string()).unwrap_or_default(),
+        params.local_unix_socket_path().unwrap_or(""),
+    ));
     if let Some(database) = database {
         params.database = DatabaseSelection::Single(database.to_string());
     }

@@ -400,8 +400,16 @@ pub(crate) fn build_connection_key(
     };
 
     // Same for the connect timeout: the pool applies it when it is built.
-    match connect_timeout(params) {
+    let key = match connect_timeout(params) {
         Some(timeout) => format!("{key}:connect_timeout:{}", timeout.as_secs()),
+        None => key,
+    };
+
+    // A pool tied to a checked target is never shared with the connection's
+    // ordinary pool or with another target. Kept last so the connection's
+    // pool prefix still selects it when the connection is closed.
+    match params.pool_scope.as_deref() {
+        Some(scope) => format!("{key}:target:{scope}"),
         None => key,
     }
 }

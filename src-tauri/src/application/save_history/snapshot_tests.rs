@@ -187,3 +187,63 @@ async fn a_restore_is_refused_when_only_the_proxy_route_changed() {
     let stored = super::store::load(runtime.paths.data_dir(), &id).unwrap();
     assert_eq!(stored.records[0].restored_at, None);
 }
+
+#[tokio::test]
+async fn the_pool_scope_follows_the_checked_target_and_its_route() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(FixedRuntimePaths::new(
+            temp.path().to_path_buf(),
+            temp.path().to_path_buf(),
+        )),
+        Arc::new(NoopRuntimeEvents),
+        Arc::new(NoSecrets),
+    );
+    let state = Arc::new(ApplicationState::default());
+    let saved = execute(
+        &runtime,
+        &state,
+        ConnectionCommand::SaveConnection {
+            name: "Prod".to_string(),
+            params: proxied("db.internal", "east-proxy"),
+            plugin_secret_changes: None,
+            detect_json_in_text_columns: None,
+            environment: None,
+        },
+    )
+    .await
+    .unwrap();
+    let id = saved["id"].as_str().unwrap().to_string();
+
+    let east = snapshot_target(&runtime, &id).unwrap();
+    let opened = snapshot_params(&runtime, None, &east.snapshot, None).unwrap();
+    let scope = opened.pool_scope.clone().expect("a scope is set");
+    assert!(scope.starts_with(&east.fingerprint), "{scope}");
+    assert_eq!(
+        snapshot_params(&runtime, None, &east.snapshot, None)
+            .unwrap()
+            .pool_scope,
+        Some(scope.clone())
+    );
+
+    execute(
+        &runtime,
+        &state,
+        ConnectionCommand::UpdateConnection {
+            id: id.clone(),
+            name: "Prod".to_string(),
+            params: proxied("db.internal", "west-proxy"),
+            plugin_secret_changes: None,
+            detect_json_in_text_columns: None,
+            environment: None,
+        },
+    )
+    .await
+    .unwrap();
+    let west = snapshot_target(&runtime, &id).unwrap();
+    let west_scope = snapshot_params(&runtime, None, &west.snapshot, None)
+        .unwrap()
+        .pool_scope
+        .unwrap();
+    assert_ne!(west_scope, scope);
+}

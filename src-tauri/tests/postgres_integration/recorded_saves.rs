@@ -1074,3 +1074,84 @@ mod application_flow {
         sql("DROP TABLE rec_repoint").await;
     }
 }
+
+#[tokio::test]
+#[ignore]
+async fn test_a_pool_opened_for_another_target_does_not_serve_a_checked_one() {
+    require_pg!();
+    fresh_orders("rec_pool").await;
+    let id = "rec-pool-connection";
+    let driver = PostgresDriver::new();
+
+    // The cache already holds the connection's ordinary pool, keyed by its id.
+    let mut cached = pg_params();
+    cached.connection_id = Some(id.to_string());
+    tabularis_lib::pool_manager::get_postgres_pool(&cached)
+        .await
+        .unwrap();
+
+    // The checked target resolved to an endpoint where nothing listens.
+    let mut elsewhere = cached.clone();
+    elsewhere.port = Some(1);
+    elsewhere.pool_scope = Some("checked-elsewhere".to_string());
+    let names = vec!["status".to_string()];
+
+    driver
+        .read_row_images(&elsewhere, "rec_pool", &key(1), &names, Some(SCHEMA))
+        .await
+        .expect_err("the cached pool of another target must not answer");
+    let saved = driver
+        .update_row_recorded(
+            &elsewhere,
+            "rec_pool",
+            &key(1),
+            vec![("status".to_string(), json!("closed"))],
+            Some(SCHEMA),
+            MAX_BLOB,
+        )
+        .await;
+    assert!(saved.is_err(), "the write must not reach the cached pool");
+    let restored = driver
+        .restore_row_images(
+            &elsewhere,
+            "rec_pool",
+            &key(1),
+            &[RestoreColumn {
+                name: "status".to_string(),
+                expected: text("open"),
+                target: text("closed"),
+            }],
+            Some(SCHEMA),
+        )
+        .await;
+    assert!(
+        restored.is_err(),
+        "the restore must not reach the cached pool"
+    );
+    assert_eq!(
+        scalar("SELECT status FROM rec_pool WHERE id = 1").await,
+        json!("open")
+    );
+
+    // Without a scope the same params still resolve to the cached pool, which
+    // is what the scope guards against.
+    let mut unscoped = elsewhere.clone();
+    unscoped.pool_scope = None;
+    driver
+        .read_row_images(&unscoped, "rec_pool", &key(1), &names, Some(SCHEMA))
+        .await
+        .expect("an unscoped key reuses the cached pool");
+
+    // The target that really is reachable is served, by a pool of its own.
+    let mut reachable = cached.clone();
+    reachable.pool_scope = Some("checked-reachable".to_string());
+    let images = driver
+        .read_row_images(&reachable, "rec_pool", &key(1), &names, Some(SCHEMA))
+        .await
+        .unwrap()
+        .expect("the row exists");
+    assert_eq!(images, vec![text("open")]);
+
+    tabularis_lib::pool_manager::close_pools_for_connection_id("postgres", id).await;
+    sql("DROP TABLE rec_pool").await;
+}

@@ -393,6 +393,12 @@ pub struct ConnectionParams {
     // Connection ID for stable pooling (not persisted, set at runtime)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
+    /// Ties the connection pool to the target that was checked (not
+    /// persisted, set at runtime). A saved connection's pool is otherwise
+    /// keyed by its id alone, so a pool opened for another route would be
+    /// reused. Recorded saves and restores set this to the checked target.
+    #[serde(skip)]
+    pub pool_scope: Option<String>,
 }
 
 impl ConnectionParams {

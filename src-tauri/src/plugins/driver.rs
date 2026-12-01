@@ -2886,6 +2886,7 @@ mod tests {
             pooler_mode: None,
             connect_timeout_secs: None,
             query_timeout_secs: None,
+            pool_scope: None,
             use_iam_auth: None,
             extra: HashMap::new(),
             connection_id: Some("conn-1".to_string()),
