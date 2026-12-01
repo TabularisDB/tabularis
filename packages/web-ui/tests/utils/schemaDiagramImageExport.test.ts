@@ -33,9 +33,7 @@ describe('schemaDiagramImageExport', () => {
         });
 
         it('should include nodes placed at negative coordinates', () => {
-            const bounds = computeDiagramExportBounds([
-                {x: -300, y: -200, width: 100, height: 50},
-            ]);
+            const bounds = computeDiagramExportBounds([{x: -300, y: -200, width: 100, height: 50}]);
             expect(bounds!.x).toBe(-300 - IMAGE_EXPORT_PADDING);
             expect(bounds!.y).toBe(-200 - IMAGE_EXPORT_PADDING);
         });
