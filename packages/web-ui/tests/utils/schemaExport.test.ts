@@ -441,13 +441,15 @@ describe('quoteDotId', () => {
         expect(quoteDotId('order_items_2')).toBe('order_items_2');
     });
 
-    it('quotes schema-qualified names, spaces, punctuation and DOT keywords', () => {
+    it('quotes schema-qualified names, spaces, punctuation, line breaks and DOT keywords', () => {
         expect(quoteDotId('public.users')).toBe('"public.users"');
         expect(quoteDotId('order details')).toBe('"order details"');
         expect(quoteDotId('node')).toBe('"node"');
         expect(quoteDotId('Edge')).toBe('"Edge"');
         expect(quoteDotId('a"b\\c')).toBe('"a\\"b\\\\c"');
         expect(quoteDotId('a{b}|<c>')).toBe('"a{b}|<c>"');
+        expect(quoteDotId('a\nb')).toBe('"a\nb"');
+        expect(quoteDotId('a\nb')).not.toBe(quoteDotId('a b'));
     });
 });
 
@@ -584,12 +586,29 @@ describe('generateGraphvizDot', () => {
             [
                 edge('tokens', 'targets', 'node', 'id'),
                 {id: 'e-table-level', source: 'tokens', target: 'targets'} as Edge,
+                // Missing column handle falls back to the same table-level endpoint and is deduplicated
+                edge('tokens', 'targets', 'missing_col', 'missing_ref'),
             ],
         );
 
         expect(result).toContain('<c_2fa_code> 2fa_code : text (PK)');
         expect(result).toContain('<c_node> node : int (FK)');
         expect(result).toContain('  tokens:c_node -> targets:id;');
-        expect(result).toContain('  tokens -> targets;');
+        const tableEdges = result.split('\n').filter((line) => line === '  tokens -> targets;');
+        expect(tableEdges).toHaveLength(1);
+    });
+
+    it('keeps distinct DOT node IDs for table names differing only by line breaks vs spaces', () => {
+        const result = generateGraphvizDot(
+            [
+                node('a\nb', [{name: 'x', type: 'int', isPk: true}]),
+                node('a b', [{name: 'y', type: 'int', isFk: true}]),
+            ],
+            [edge('a b', 'a\nb', 'y', 'x')],
+        );
+
+        expect(result).toContain('  "a\nb" [label="{a b|<x> x : int (PK)}"];');
+        expect(result).toContain('  "a b" [label="{a b|<y> y : int (FK)}"];');
+        expect(result).toContain('  "a b":y -> "a\nb":x;');
     });
 });

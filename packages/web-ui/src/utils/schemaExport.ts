@@ -327,19 +327,15 @@ const DOT_KEYWORDS = new Set(['node', 'edge', 'graph', 'digraph', 'subgraph', 's
 
 /**
  * Quotes a Graphviz DOT identifier when it is not a plain word or collides
- * with a DOT keyword. Backslashes and double quotes are escaped so table,
- * column and schema names like `public.users`, `order "a"`, or `node` remain
- * valid DOT IDs.
+ * with a DOT keyword. Backslashes and double quotes are escaped while line
+ * breaks are preserved inside quoted DOT strings so distinct table names such
+ * as `"a\nb"` and `"a b"` keep distinct DOT node identities.
  */
 export const quoteDotId = (name: string): string => {
-    const normalized = name.replace(/\r\n|\r|\n/g, ' ');
-    if (
-        /^[A-Za-z_][A-Za-z0-9_]*$/.test(normalized) &&
-        !DOT_KEYWORDS.has(normalized.toLowerCase())
-    ) {
-        return normalized;
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !DOT_KEYWORDS.has(name.toLowerCase())) {
+        return name;
     }
-    return `"${normalized.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    return `"${name.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 };
 
 /**
@@ -450,27 +446,15 @@ export const generateGraphvizDot = (nodes: Node[], edges: Edge[]): string => {
     }
 
     // One edge is drawn per foreign key column, so a composite foreign key
-    // produces one column-to-column edge per column pair; only exact duplicates
-    // are dropped.
-    const seen = new Set<string>();
-    const relationships = edges.filter((edge) => {
-        const key = JSON.stringify([
-            edge.source,
-            edge.sourceHandle ?? null,
-            edge.target,
-            edge.targetHandle ?? null,
-        ]);
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-    });
-
+    // produces one column-to-column edge per column pair. Sort deterministically
+    // first, then deduplicate on the formatted DOT edge line so edges that
+    // resolve to the same table-level fallback endpoint never emit duplicates.
     const columnIndex = (table: string, column: string | null | undefined): number =>
         column == null
             ? Number.MAX_SAFE_INTEGER
             : (columnOrder.get(table)?.get(column) ?? Number.MAX_SAFE_INTEGER);
 
-    relationships.sort(
+    const relationships = [...edges].sort(
         (a, b) =>
             compareIdentifiers(a.source, b.source) ||
             compareIdentifiers(a.target, b.target) ||
@@ -486,10 +470,14 @@ export const generateGraphvizDot = (nodes: Node[], edges: Edge[]): string => {
         return port ? `${quotedTable}:${port}` : quotedTable;
     };
 
+    const seenEdges = new Set<string>();
     for (const edge of relationships) {
         const from = formatEndpoint(edge.source, edge.sourceHandle);
         const to = formatEndpoint(edge.target, edge.targetHandle);
-        lines.push(`  ${from} -> ${to};`);
+        const edgeLine = `  ${from} -> ${to};`;
+        if (seenEdges.has(edgeLine)) continue;
+        seenEdges.add(edgeLine);
+        lines.push(edgeLine);
     }
 
     lines.push('}');
