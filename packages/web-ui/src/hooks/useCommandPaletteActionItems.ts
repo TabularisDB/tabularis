@@ -37,6 +37,7 @@ export function useCommandPaletteActionItems(
 
         const shortcutAvailable: Record<string, boolean> = {
             run_query_editor: !!focusContext?.inMonaco,
+            run_statement_and_advance: !!focusContext?.inMonaco,
             run_all_editor: !!focusContext?.inMonaco,
             copy_selection: !focusContext?.inEditable,
         };
