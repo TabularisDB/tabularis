@@ -2684,6 +2684,8 @@
     "focusedOn": "포커스 대상",
     "focusOnTable": "테이블에 포커스",
     "exportMermaid": "Mermaid 다이어그램으로 내보내기",
+    "exportSvg": "SVG로 내보내기",
+    "exportPng": "PNG로 내보내기",
     "exportSuccess": "다이어그램 내보내기 완료",
     "exportDbml": "DBML로 내보내기",
     "exportMarkdown": "Markdown으로 내보내기",

@@ -2746,6 +2746,8 @@
     "focusedOn": "Фокус на",
     "focusOnTable": "Фокус на таблице",
     "exportMermaid": "Экспортировать как диаграмму Mermaid",
+    "exportSvg": "Экспорт в SVG",
+    "exportPng": "Экспорт в PNG",
     "exportSuccess": "Диаграмма экспортирована",
     "exportDbml": "Экспортировать как DBML",
     "exportMarkdown": "Экспортировать как Markdown",
