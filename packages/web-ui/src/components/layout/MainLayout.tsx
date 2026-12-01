@@ -14,6 +14,7 @@ import {resolveRenderedSplitLayout} from '@/utils/connectionLayout';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {CommandPaletteModal} from '@/components/modals/CommandPaletteModal';
 import {DataFileGate} from '@/components/modals/DataFileGate';
+import {ShortcutsOverlayGate} from '@/components/modals/ShortcutsOverlayModal';
 import {CommandPaletteScopeBridge} from './CommandPaletteScopeBridge';
 import {ConnectionColorBar} from './ConnectionColorBar';
 import {ProductionBanner} from './ProductionBanner';
@@ -71,6 +72,7 @@ const MainLayoutContent = () => {
                 <RightSidebar />
                 <CommandPaletteModal />
                 <DataFileGate />
+                <ShortcutsOverlayGate />
             </div>
             <ConnectionColorBar />
         </div>

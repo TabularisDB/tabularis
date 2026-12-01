@@ -1337,7 +1337,10 @@
       "findInGrid": "Find in results",
       "extendCellRangeToEdge": "Extend cell range to edge",
       "selectRow": "Select row",
-      "selectColumn": "Select column"
+      "selectColumn": "Select column",
+      "showShortcuts": "Show keyboard shortcuts",
+      "overlaySubtitle": "Press ? outside a text field to open this list",
+      "editInSettings": "Edit in Settings"
     },
     "aiActivity": "AI Activity",
     "storage": {

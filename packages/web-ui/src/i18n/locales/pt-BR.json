@@ -1330,7 +1330,10 @@
       "findInGrid": "Localizar nos resultados",
       "extendCellRangeToEdge": "Estender intervalo até a borda",
       "selectRow": "Selecionar linha",
-      "selectColumn": "Selecionar coluna"
+      "selectColumn": "Selecionar coluna",
+      "showShortcuts": "Mostrar atalhos de teclado",
+      "overlaySubtitle": "Pressione ? fora de um campo de texto para abrir esta lista",
+      "editInSettings": "Editar nas configurações"
     },
     "aiActivity": "Atividade de IA",
     "storage": {

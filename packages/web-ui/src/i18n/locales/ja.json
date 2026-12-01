@@ -1285,7 +1285,10 @@
       "findInGrid": "結果内を検索",
       "extendCellRangeToEdge": "セル範囲を端まで拡張",
       "selectRow": "行を選択",
-      "selectColumn": "列を選択"
+      "selectColumn": "列を選択",
+      "showShortcuts": "キーボードショートカットを表示",
+      "overlaySubtitle": "テキスト入力欄の外で ? を押すと、この一覧を開きます",
+      "editInSettings": "設定で編集"
     },
     "aiActivity": "AI アクティビティ",
     "storage": {
