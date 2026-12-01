@@ -2789,6 +2789,7 @@
     "exportSuccess": "Diagramma esportato",
     "exportDbml": "Esporta come DBML",
     "exportMarkdown": "Esporta come Markdown",
+    "exportDot": "Esporta come Graphviz (DOT)",
     "export": "Esporta",
     "legend": "Legenda",
     "primaryKey": "Chiave primaria",
