@@ -108,6 +108,7 @@ which = "7.0.3"
 serde_yaml = "0.9.34"
 sysinfo = { version = "0.32", features = ["system"] }
 zip = "4.2.0"
+flate2 = "1"
 tabularium-sdk = "0.2"
 url = "2"
 semver = "1"
