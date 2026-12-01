@@ -577,6 +577,9 @@
   .z-\[10050\] {
     z-index: 10050;
   }
+  .z-\[2147483647\] {
+    z-index: 2147483647;
+  }
   .order-first {
     order: -9999;
   }
@@ -6824,6 +6827,11 @@
   .\[\&_\*\]\:\!max-w-full {
     & * {
       max-width: 100% !important;
+    }
+  }
+  .\[\&_\.inline-flex\]\:align-top {
+    & .inline-flex {
+      vertical-align: top;
     }
   }
   .\[\&_a\]\:cursor-pointer {

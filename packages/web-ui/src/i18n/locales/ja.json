@@ -858,6 +858,10 @@
     "dataGrid": {
       "zebraStripes": "交互の行背景",
       "zebraStripesDesc": "1行おきに背景を網掛けし、横幅の広いテーブルでも行を追いやすくします。",
+      "rowDensity": "行の密度",
+      "rowDensityDesc": "コンパクトでは余白を減らして行の高さを抑え、より多くの行を画面に表示します。",
+      "rowDensityComfortable": "標準",
+      "rowDensityCompact": "コンパクト",
       "defaultSortDirection": "デフォルトの並び替え方向",
       "defaultSortDirectionDesc": "列ヘッダーを初めてクリックしたときの初期並び替え順序。",
       "sortAscending": "昇順",
@@ -1153,6 +1157,9 @@
       "openFolder": "プラグインフォルダーを開く",
       "legacyGoogleSheetsOAuthHint": "この Tabularis バージョンで Google ログインを再開するには、Google Sheets プラグインを更新してください。",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "プラグインからファイルを保存",
+      "saveFileMessage": "「{{plugin}}」が「{{fileName}}」({{size}})をダウンロードしようとしています。",
+      "saveFileConfirm": "ダウンロード",
       "installError": {
         "title": "インストール失敗",
         "subtitle": "プラグインのインストール中にエラーが発生しました。詳細は下記を参照してください。",
@@ -1469,6 +1476,9 @@
     "configError": "設定で AI プロバイダを構成し、プロンプトを入力してください。"
   },
   "newConnection": {
+    "mcpApprovalMode": "MCP クエリの承認",
+    "mcpApprovalInherit": "グローバル設定を継承（{{mode}}）",
+    "mcpApprovalReadOnly": "この読み取り専用接続では、承認モードにかかわらず書き込みがブロックされます。",
     "ssmForwardHint": "{{document}} に解決されます。マネージドノード経由で {{host}}:{{port}} に転送します。転送先アドレスは「一般」タブで変更します。ループバックホストはノード自身を意味します。",
     "ssmIamHint": "対象と解決されたドキュメントに対する ssm:StartSession 権限が必要です。",
     "ssmNotAvailable": "AWS SSM はこのドライバーでは利用できません。",
@@ -2318,8 +2328,23 @@
       "addCell": "追加",
       "resizeResult": "結果のサイズを変更",
       "runAll": "すべて実行",
-      "runAllTooltip": "上から下へすべての SQL セルを実行",
+      "runAllTooltip": "有効な SQL セルを依存関係に従って実行",
       "runCell": "セルを実行",
+      "execution": {
+        "runAffected": "影響を受けるセルを実行",
+        "busy": "ノートブックはすでに実行中です。",
+        "complete": "ノートブックの実行が完了しました",
+        "preflightFailed": "SQL を実行する前にノートブックの実行を中止しました",
+        "cell": "セル #{{number}}",
+        "self": "{{cell}} が自分自身を参照しています。",
+        "cycle": "循環依存: {{path}}。",
+        "missing": "{{cell}} が {{reference}} を参照しています。参照先には空でない SQL セルを指定してください。",
+        "disabled": "{{cell}} の前提セル {{reference}} が無効です。有効にしてから再試行してください。",
+        "guardDenied": "クエリは承認されませんでした。",
+        "unconfirmedWrite": "書き込みの結果を確認できませんでした。このセルを再実行する前にデータベースを確認してください。",
+        "blockedBy": "をブロックした前提セル:",
+        "changed": "は編集、無効化、または削除されたためスキップされました。"
+      },
       "deleteCell": "セルを削除",
       "copySource": "ソースをコピー",
       "copiedSource": "ソースをクリップボードにコピーしました",
@@ -2342,7 +2367,7 @@
       "runningAll": "すべてのセルを実行中...",
       "cellResult": "{{count}} 行 · {{time}}ms",
       "stopOnError": "エラー時に停止",
-      "stopOnErrorTooltip": "セルが失敗したら実行を停止します",
+      "stopOnErrorTooltip": "失敗したセルと同じデータベースに残っているセルをスキップ",
       "runAllComplete": "すべての実行が完了",
       "succeeded": "成功",
       "failed": "失敗",
@@ -2391,7 +2416,6 @@
           "noOptions": "選択肢を1つ以上追加してください",
           "required": "値が必要です",
           "emptyNeedsNull": "値を入力するか、NULL にチェックを入れてください",
-          "cellReference": "タイプ付きの値にセル参照を含めることはできません",
           "unknownType": "このバージョンの Tabularis では認識できないタイプです"
         },
         "errors": {
@@ -2400,7 +2424,7 @@
           "unsupported": "パラメータ @{{name}} にはタイプがありますが、この接続ではタイプ付きパラメータを使用できません。ここで使用するには「そのまま」に戻してください。"
         }
       },
-      "parallelExecution": "並列実行 (すべて実行)",
+      "parallelExecution": "異なるデータベースでの並列読み取りを許可",
       "disableCell": "セルを無効化",
       "enableCell": "セルを有効化",
       "cellDisabled": "無効",

@@ -880,6 +880,10 @@
       "stickyHeadersDesc": "Keep the column headers visible at the top while scrolling through results.",
       "zebraStripes": "Alternating row background",
       "zebraStripesDesc": "Shade every other row so it is easier to follow a row across wide tables.",
+      "rowDensity": "Row density",
+      "rowDensityDesc": "Compact uses shorter rows with less padding, so more rows fit on screen.",
+      "rowDensityComfortable": "Comfortable",
+      "rowDensityCompact": "Compact",
       "defaultSortDirection": "Default sort direction",
       "defaultSortDirectionDesc": "Initial sort order when clicking a column header for the first time.",
       "sortAscending": "Ascending",
@@ -1204,6 +1208,9 @@
       "openFolder": "Open plugins folder",
       "legacyGoogleSheetsOAuthHint": "Update the Google Sheets plugin to restore Google sign-in in this Tabularis version.",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "Save a file from a plugin",
+      "saveFileMessage": "“{{plugin}}” wants to download “{{fileName}}” ({{size}}).",
+      "saveFileConfirm": "Download",
       "installError": {
         "title": "Installation Failed",
         "subtitle": "An error occurred while installing the plugin. See the details below.",
@@ -1525,6 +1532,9 @@
     "configError": "Please configure AI provider in Settings and enter a prompt."
   },
   "newConnection": {
+    "mcpApprovalMode": "MCP query approval",
+    "mcpApprovalInherit": "Inherit global ({{mode}})",
+    "mcpApprovalReadOnly": "This read-only connection blocks writes in every approval mode.",
     "ssmForwardHint": "Resolves to {{document}} - forwards to {{host}}:{{port}} through the managed node. Change the target address on the General tab; a loopback host means the node itself.",
     "ssmIamHint": "Requires ssm:StartSession on the target and on the resolved document.",
     "ssmNotAvailable": "AWS SSM is not available for this driver.",
@@ -2384,8 +2394,23 @@
       "addCell": "Add",
       "resizeResult": "Resize result",
       "runAll": "Run All",
-      "runAllTooltip": "Execute all SQL cells top to bottom",
+      "runAllTooltip": "Run all enabled SQL cells in dependency order",
       "runCell": "Run Cell",
+      "execution": {
+        "runAffected": "Run affected cells",
+        "busy": "A notebook run is already in progress.",
+        "complete": "Notebook run complete",
+        "preflightFailed": "Notebook run stopped before executing SQL",
+        "cell": "Cell #{{number}}",
+        "self": "{{cell}} references itself.",
+        "cycle": "Circular dependency: {{path}}.",
+        "missing": "{{cell}} references {{reference}}, which must point to a non-empty SQL cell.",
+        "disabled": "{{cell}} needs {{reference}}, which is disabled. Enable it and try again.",
+        "guardDenied": "The query was not approved.",
+        "unconfirmedWrite": "The write outcome could not be confirmed. Check the database before running this cell again.",
+        "blockedBy": "was blocked by",
+        "changed": "was skipped because it was edited, disabled, or removed."
+      },
       "deleteCell": "Delete Cell",
       "copySource": "Copy source",
       "copiedSource": "Source copied to clipboard",
@@ -2408,7 +2433,7 @@
       "runningAll": "Running all cells...",
       "cellResult": "{{count}} rows · {{time}}ms",
       "stopOnError": "Stop on Error",
-      "stopOnErrorTooltip": "Stop execution when a cell fails",
+      "stopOnErrorTooltip": "After a failure, skip the remaining cells in that database",
       "runAllComplete": "Run All Complete",
       "succeeded": "succeeded",
       "failed": "failed",
@@ -2457,7 +2482,6 @@
           "noOptions": "Add at least one option",
           "required": "A value is required",
           "emptyNeedsNull": "Enter a value or tick NULL",
-          "cellReference": "A typed value cannot contain a cell reference",
           "unknownType": "This version of Tabularis does not know this type"
         },
         "errors": {
@@ -2466,7 +2490,7 @@
           "unsupported": "Parameter @{{name}} has a type, and typed parameters are not available on this connection. Set it back to Raw to use it here."
         }
       },
-      "parallelExecution": "Parallel Execution (Run All)",
+      "parallelExecution": "Allow parallel reads on different databases",
       "disableCell": "Disable cell",
       "enableCell": "Enable cell",
       "cellDisabled": "Disabled",

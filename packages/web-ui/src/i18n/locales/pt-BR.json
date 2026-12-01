@@ -873,6 +873,10 @@
       "stickyHeadersDesc": "Mantém os cabeçalhos das colunas visíveis no topo ao rolar pelos resultados.",
       "zebraStripes": "Fundo de linhas alternadas",
       "zebraStripesDesc": "Sombreia as linhas alternadas para ficar mais fácil acompanhar uma linha em tabelas largas.",
+      "rowDensity": "Densidade das linhas",
+      "rowDensityDesc": "Compacta usa linhas mais baixas e com menos espaçamento, para caber mais linhas na tela.",
+      "rowDensityComfortable": "Confortável",
+      "rowDensityCompact": "Compacta",
       "defaultSortDirection": "Direção padrão de ordenação",
       "defaultSortDirectionDesc": "Ordem de ordenação inicial ao clicar no cabeçalho de uma coluna pela primeira vez.",
       "sortAscending": "Crescente",
@@ -1197,6 +1201,9 @@
       "openFolder": "Abrir pasta de plugins",
       "legacyGoogleSheetsOAuthHint": "Atualize o plugin Google Sheets para restaurar o login do Google nesta versão do Tabularis.",
       "closePluginOverlay": "Fechar janela do plugin",
+      "saveFileTitle": "Salvar um arquivo de um plugin",
+      "saveFileMessage": "“{{plugin}}” quer baixar “{{fileName}}” ({{size}}).",
+      "saveFileConfirm": "Baixar",
       "installError": {
         "title": "Falha na Instalação",
         "subtitle": "Ocorreu um erro ao instalar o plugin. Veja os detalhes abaixo.",
@@ -1521,6 +1528,9 @@
     "configError": "Configure o provedor de IA em Configurações e digite um prompt."
   },
   "newConnection": {
+    "mcpApprovalMode": "Aprovação de consultas MCP",
+    "mcpApprovalInherit": "Herdar configuração global ({{mode}})",
+    "mcpApprovalReadOnly": "Esta conexão somente leitura bloqueia gravações em todos os modos de aprovação.",
     "ssmForwardHint": "Resolve para {{document}}: encaminha para {{host}}:{{port}} através do nó gerenciado. Altere o endereço de destino na aba Geral; um host de loopback significa o próprio nó.",
     "ssmIamHint": "Requer ssm:StartSession no destino e no documento resolvido.",
     "ssmNotAvailable": "O AWS SSM não está disponível para este driver.",
@@ -2380,8 +2390,23 @@
       "addCell": "Adicionar",
       "resizeResult": "Redimensionar resultado",
       "runAll": "Executar Tudo",
-      "runAllTooltip": "Executar todas as células SQL de cima para baixo",
+      "runAllTooltip": "Executar todas as células SQL ativadas em ordem de dependência",
       "runCell": "Executar Célula",
+      "execution": {
+        "runAffected": "Executar células afetadas",
+        "busy": "Já há uma execução do notebook em andamento.",
+        "complete": "Execução do notebook concluída",
+        "preflightFailed": "A execução do notebook foi interrompida antes de executar SQL",
+        "cell": "Célula nº {{number}}",
+        "self": "{{cell}} faz referência a si mesma.",
+        "cycle": "Dependência circular: {{path}}.",
+        "missing": "{{cell}} referencia {{reference}}, que deve apontar para uma célula SQL não vazia.",
+        "disabled": "{{cell}} depende de {{reference}}, que está desativada. Ative-a e tente novamente.",
+        "guardDenied": "A consulta não foi aprovada.",
+        "unconfirmedWrite": "Não foi possível confirmar o resultado da gravação. Verifique o banco de dados antes de executar esta célula novamente.",
+        "blockedBy": "foi bloqueada por",
+        "changed": "foi ignorada porque foi editada, desativada ou removida."
+      },
       "deleteCell": "Excluir Célula",
       "copySource": "Copiar fonte",
       "copiedSource": "Fonte copiada para a área de transferência",
@@ -2404,7 +2429,7 @@
       "runningAll": "Executando todas as células...",
       "cellResult": "{{count}} linhas · {{time}}ms",
       "stopOnError": "Parar em Caso de Erro",
-      "stopOnErrorTooltip": "Interromper a execução quando uma célula falhar",
+      "stopOnErrorTooltip": "Em caso de falha, ignorar as células restantes desse banco de dados",
       "runAllComplete": "Execução de Todas Concluída",
       "succeeded": "com sucesso",
       "failed": "com falha",
@@ -2453,7 +2478,6 @@
           "noOptions": "Adicione pelo menos uma opção",
           "required": "Um valor é obrigatório",
           "emptyNeedsNull": "Digite um valor ou marque NULL",
-          "cellReference": "Um valor tipado não pode conter uma referência a uma célula",
           "unknownType": "Esta versão do Tabularis não conhece este tipo"
         },
         "errors": {
@@ -2462,7 +2486,7 @@
           "unsupported": "O parâmetro @{{name}} tem um tipo, e parâmetros tipados não estão disponíveis nesta conexão. Volte-o para Bruto para usá-lo aqui."
         }
       },
-      "parallelExecution": "Execução Paralela (Executar Tudo)",
+      "parallelExecution": "Permitir leituras paralelas em bancos de dados diferentes",
       "disableCell": "Desativar célula",
       "enableCell": "Ativar célula",
       "cellDisabled": "Desativada",
