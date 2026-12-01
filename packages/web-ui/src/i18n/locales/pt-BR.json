@@ -2560,6 +2560,7 @@
       "includedInReport": "Incluído no relatório",
       "excludedFromReport": "Excluído do relatório",
       "reportOutdated": "Desatualizado",
+      "refreshOutdatedResult": "Execute esta célula novamente para usar as entradas atuais.",
       "reportNoOutput": "Sem resultados ainda. Execute o notebook para carregar.",
       "reportEmpty": "Nenhuma célula está incluída neste relatório."
     },

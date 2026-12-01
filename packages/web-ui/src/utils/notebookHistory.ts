@@ -38,6 +38,7 @@ export function restoreFromHistory(
     return {
         content: entry.query,
         result: entry.result,
+        executionSnapshot: undefined,
         error: entry.error,
         executionTime: entry.executionTime,
         isLoading: false,
