@@ -26,15 +26,47 @@ pub enum XlsxCell {
     Text(String),
 }
 
+/// Upper bound of the `<c>` element rust_xlsxwriter writes around a cell
+/// value, with the longest cell reference (`XFD1048576`) and a style index.
+const CELL_TAG_BYTES: usize = 64;
+
+/// Upper bound of a `<row …></row>` element around its cells.
+const ROW_TAG_BYTES: usize = 64;
+
+/// Upper bound of a worksheet's fixed XML (sheet view, frozen pane, sheet
+/// data tags).
+const SHEET_BYTES: usize = 2048;
+
 impl XlsxCell {
-    /// Bytes the cell adds to the export's content budget.
-    fn content_bytes(&self) -> usize {
+    /// Upper bound of the worksheet XML this cell adds to the temp file.
+    fn xml_bytes(&self) -> usize {
         match self {
+            // Nothing is written for an empty cell.
             Self::Empty => 0,
-            Self::Number(_) | Self::Bool(_) => 8,
-            Self::Text(text) => text.len(),
+            Self::Bool(_) => CELL_TAG_BYTES,
+            // rust_xlsxwriter writes numbers with `Display`, which can be
+            // hundreds of digits long (1e300).
+            Self::Number(n) => CELL_TAG_BYTES + n.to_string().len(),
+            Self::Text(text) => CELL_TAG_BYTES + escaped_len(text),
         }
     }
+}
+
+/// Upper bound of `text` once rust_xlsxwriter escapes it: `&` becomes
+/// `&amp;`, `<` and `>` become `&lt;` and `&gt;`, control characters become
+/// `_xHHHH_`, and a literal `_x` gets an escape prefix.
+fn escaped_len(text: &str) -> usize {
+    let mut len = text.len() + text.matches("_x").count() * 6;
+    for c in text.chars() {
+        match c {
+            '&' => len += 4,
+            '<' | '>' => len += 3,
+            '\t' | '\n' => {}
+            c if c.is_control() => len += 6,
+            _ => {}
+        }
+    }
+    len
 }
 
 /// Maps a driver value to a typed cell.
@@ -95,8 +127,9 @@ fn number_cell(n: &Number) -> XlsxCell {
 ///
 /// The workbook is only zipped into the writer on `finish`, so a writer that
 /// caps the output size cannot stop a large export early: the rows pile up in
-/// the temp files first. `with_content_limit` closes that gap by failing as
-/// soon as the cell text written so far exceeds the limit.
+/// the temp files first. `with_byte_limit` closes that gap: it keeps an upper
+/// bound of the worksheet XML written so far and fails as soon as that bound
+/// exceeds the limit.
 pub struct XlsxSink<W: Write + Send> {
     writer: W,
     workbook: Workbook,
@@ -108,11 +141,10 @@ pub struct XlsxSink<W: Write + Send> {
     next_row: u32,
     /// Data rows written so far, across sheets, for error messages.
     rows_written: u64,
-    /// Upper bound for `content_bytes`, if any.
-    content_limit: Option<u64>,
-    /// Bytes of cell content written so far (text as UTF-8, numbers and
-    /// booleans as 8 bytes), headers included.
-    content_bytes: u64,
+    /// Upper bound for `xml_bytes`, if any.
+    byte_limit: Option<u64>,
+    /// Upper bound of the worksheet XML written so far, headers included.
+    xml_bytes: u64,
 }
 
 impl<W: Write + Send> XlsxSink<W> {
@@ -131,24 +163,29 @@ impl<W: Write + Send> XlsxSink<W> {
             sheet: None,
             next_row: 0,
             rows_written: 0,
-            content_limit: None,
-            content_bytes: 0,
+            byte_limit: None,
+            xml_bytes: 0,
         }
     }
 
-    /// Fails the export once the cell content written so far exceeds `limit`
-    /// bytes. Used for browser downloads, whose file size is capped: the
-    /// uncompressed content is checked as rows arrive, which bounds the temp
-    /// files too, instead of only the zipped workbook on `finish`.
-    pub fn with_content_limit(mut self, limit: Option<u64>) -> Self {
-        self.content_limit = limit;
+    /// Fails the export once the worksheet XML written so far may exceed
+    /// `limit` bytes. Used for browser downloads, whose file size is capped:
+    /// checking the uncompressed XML as rows arrive bounds the temp files
+    /// too, instead of only the zipped workbook on `finish`.
+    pub fn with_byte_limit(mut self, limit: Option<u64>) -> Self {
+        self.byte_limit = limit;
         self
     }
 
-    fn add_content(&mut self, bytes: usize) -> Result<(), String> {
-        self.content_bytes = self.content_bytes.saturating_add(bytes as u64);
-        match self.content_limit {
-            Some(limit) if self.content_bytes > limit => Err(format!(
+    /// Upper bound of the worksheet XML written so far.
+    pub(crate) fn xml_bytes_written(&self) -> u64 {
+        self.xml_bytes
+    }
+
+    fn add_xml_bytes(&mut self, bytes: usize) -> Result<(), String> {
+        self.xml_bytes = self.xml_bytes.saturating_add(bytes as u64);
+        match self.byte_limit {
+            Some(limit) if self.xml_bytes > limit => Err(format!(
                 "Export exceeds the {limit} byte browser download limit"
             )),
             _ => Ok(()),
@@ -163,7 +200,11 @@ impl<W: Write + Send> XlsxSink<W> {
                 XLSX_MAX_COLUMNS
             ));
         }
-        self.add_content(headers.iter().map(String::len).sum())?;
+        let header_bytes: usize = headers
+            .iter()
+            .map(|name| CELL_TAG_BYTES + escaped_len(name))
+            .sum();
+        self.add_xml_bytes(SHEET_BYTES + ROW_TAG_BYTES + header_bytes)?;
         let header_format = self.header_format.clone();
         let worksheet = self
             .workbook
@@ -214,7 +255,8 @@ impl<W: Write + Send> RowSink for XlsxSink<W> {
             .take(XLSX_MAX_COLUMNS)
             .map(xlsx_cell)
             .collect();
-        self.add_content(cells.iter().map(XlsxCell::content_bytes).sum())?;
+        let row_bytes: usize = cells.iter().map(XlsxCell::xml_bytes).sum();
+        self.add_xml_bytes(ROW_TAG_BYTES + row_bytes)?;
         let worksheet = self
             .workbook
             .worksheet_from_index(sheet)

@@ -267,31 +267,64 @@ fn write_rows_to_xlsx_matches_the_streaming_sink() {
 }
 
 #[test]
-fn content_limit_fails_the_export_as_soon_as_it_is_exceeded() {
+fn byte_limit_bounds_the_worksheet_xml_actually_written() {
+    // Cells whose XML is much larger than their value: long cell references,
+    // escaped text, control characters, `_x` sequences and a 300-digit float.
+    let headers = names(&["a<b", "c&d", "e"]);
+    let rows: Vec<Value> = (0..200)
+        .map(|i| json!([i, "<&>\r_x0041_", 1e300]))
+        .chain(std::iter::once(json!([true, null, "plain"])))
+        .collect();
+    let mut out = Vec::new();
+    let written;
+    {
+        let mut sink = XlsxSink::with_rows_per_sheet(&mut out, 50);
+        for row in &rows {
+            sink.write_row(&headers, row.as_array().unwrap()).unwrap();
+        }
+        written = sink.xml_bytes_written();
+        sink.finish().unwrap();
+    }
+
+    let actual: usize = (1..=5)
+        .filter_map(|i| sheet(&out, i))
+        .map(|xml| xml.len())
+        .sum();
+    assert!(
+        actual as u64 <= written,
+        "estimated {written} bytes but the sheets hold {actual}"
+    );
+}
+
+#[test]
+fn byte_limit_fails_the_export_as_soon_as_it_is_exceeded() {
     let headers = names(&["name"]);
     let mut out = Vec::new();
-    // "name" (4 bytes) + "abc" (3) fits in 10 bytes; another "abcd" does not.
-    let mut sink = XlsxSink::new(&mut out).with_content_limit(Some(10));
+    let mut sink = XlsxSink::new(&mut out).with_byte_limit(Some(4096));
     sink.write_row(&headers, &[json!("abc")]).unwrap();
 
-    let error = sink.write_row(&headers, &[json!("abcd")]).unwrap_err();
-    assert_eq!(error, "Export exceeds the 10 byte browser download limit");
+    let error = sink
+        .write_row(&headers, &[json!("x".repeat(4096))])
+        .unwrap_err();
+    assert_eq!(error, "Export exceeds the 4096 byte browser download limit");
 }
 
 #[test]
-fn content_limit_counts_numbers_and_booleans_but_not_nulls() {
-    let headers = names(&["a", "b", "c"]);
+fn byte_limit_charges_the_xml_of_numbers_not_their_size_in_memory() {
+    // 1e300 is 8 bytes as an f64 but 301 digits in the sheet XML.
+    let headers = names(&["n"]);
     let mut out = Vec::new();
-    // Header "a", "b", "c" = 3 bytes; a number and a boolean add 8 each.
-    let mut sink = XlsxSink::new(&mut out).with_content_limit(Some(19));
-    sink.write_row(&headers, &[json!(1), json!(true), Value::Null])
-        .unwrap();
-    assert!(sink.write_row(&headers, &[json!(2)]).is_err());
+    let mut sink = XlsxSink::new(&mut out).with_byte_limit(Some(8192));
+    let mut rows = 0;
+    while sink.write_row(&headers, &[json!(1e300)]).is_ok() {
+        rows += 1;
+    }
+    assert!(rows < 20, "{rows} rows of 1e300 fit in 8 KiB");
 }
 
 #[test]
-fn write_rows_to_xlsx_applies_the_content_limit() {
-    let rows = vec![vec![json!("x".repeat(64))]];
-    let error = write_rows_to_xlsx(Vec::new(), &names(&["notes"]), &rows, Some(32)).unwrap_err();
-    assert_eq!(error, "Export exceeds the 32 byte browser download limit");
+fn write_rows_to_xlsx_applies_the_byte_limit() {
+    let rows = vec![vec![json!("x".repeat(4096))]];
+    let error = write_rows_to_xlsx(Vec::new(), &names(&["notes"]), &rows, Some(2048)).unwrap_err();
+    assert_eq!(error, "Export exceeds the 2048 byte browser download limit");
 }
