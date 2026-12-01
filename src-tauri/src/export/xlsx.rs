@@ -26,6 +26,17 @@ pub enum XlsxCell {
     Text(String),
 }
 
+impl XlsxCell {
+    /// Bytes the cell adds to the export's content budget.
+    fn content_bytes(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Number(_) | Self::Bool(_) => 8,
+            Self::Text(text) => text.len(),
+        }
+    }
+}
+
 /// Maps a driver value to a typed cell.
 ///
 /// - `null` becomes an empty cell.
@@ -81,6 +92,11 @@ fn number_cell(n: &Number) -> XlsxCell {
 /// header); the export then continues on a new sheet (`Sheet2`, `Sheet3`, ...)
 /// that repeats the header. An empty stream yields a workbook with one empty
 /// sheet, since no column names are known without a row.
+///
+/// The workbook is only zipped into the writer on `finish`, so a writer that
+/// caps the output size cannot stop a large export early: the rows pile up in
+/// the temp files first. `with_content_limit` closes that gap by failing as
+/// soon as the cell text written so far exceeds the limit.
 pub struct XlsxSink<W: Write + Send> {
     writer: W,
     workbook: Workbook,
@@ -92,6 +108,11 @@ pub struct XlsxSink<W: Write + Send> {
     next_row: u32,
     /// Data rows written so far, across sheets, for error messages.
     rows_written: u64,
+    /// Upper bound for `content_bytes`, if any.
+    content_limit: Option<u64>,
+    /// Bytes of cell content written so far (text as UTF-8, numbers and
+    /// booleans as 8 bytes), headers included.
+    content_bytes: u64,
 }
 
 impl<W: Write + Send> XlsxSink<W> {
@@ -110,6 +131,27 @@ impl<W: Write + Send> XlsxSink<W> {
             sheet: None,
             next_row: 0,
             rows_written: 0,
+            content_limit: None,
+            content_bytes: 0,
+        }
+    }
+
+    /// Fails the export once the cell content written so far exceeds `limit`
+    /// bytes. Used for browser downloads, whose file size is capped: the
+    /// uncompressed content is checked as rows arrive, which bounds the temp
+    /// files too, instead of only the zipped workbook on `finish`.
+    pub fn with_content_limit(mut self, limit: Option<u64>) -> Self {
+        self.content_limit = limit;
+        self
+    }
+
+    fn add_content(&mut self, bytes: usize) -> Result<(), String> {
+        self.content_bytes = self.content_bytes.saturating_add(bytes as u64);
+        match self.content_limit {
+            Some(limit) if self.content_bytes > limit => Err(format!(
+                "Export exceeds the {limit} byte browser download limit"
+            )),
+            _ => Ok(()),
         }
     }
 
@@ -121,6 +163,7 @@ impl<W: Write + Send> XlsxSink<W> {
                 XLSX_MAX_COLUMNS
             ));
         }
+        self.add_content(headers.iter().map(String::len).sum())?;
         let header_format = self.header_format.clone();
         let worksheet = self
             .workbook
@@ -166,14 +209,20 @@ impl<W: Write + Send> RowSink for XlsxSink<W> {
         let sheet = self.sheet.unwrap_or_default();
         let row = self.next_row;
         let data_row = self.rows_written + 1;
+        let cells: Vec<XlsxCell> = values
+            .iter()
+            .take(XLSX_MAX_COLUMNS)
+            .map(xlsx_cell)
+            .collect();
+        self.add_content(cells.iter().map(XlsxCell::content_bytes).sum())?;
         let worksheet = self
             .workbook
             .worksheet_from_index(sheet)
             .map_err(xlsx_error)?;
 
-        for (col, value) in values.iter().enumerate().take(XLSX_MAX_COLUMNS) {
+        for (col, cell) in cells.into_iter().enumerate() {
             let col_num = col as u16;
-            match xlsx_cell(value) {
+            match cell {
                 XlsxCell::Empty => {}
                 XlsxCell::Number(n) => {
                     worksheet

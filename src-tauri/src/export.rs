@@ -44,12 +44,15 @@ impl Default for ExportCancellationState {
 /// Writes rows already held in memory, such as the rows loaded in the result
 /// grid, to an Excel workbook with the same cell rules as the streaming
 /// export.
+/// `content_limit` caps the cell content in bytes (see
+/// `XlsxSink::with_content_limit`).
 pub fn write_rows_to_xlsx<W: Write + Send>(
     writer: W,
     columns: &[String],
     rows: &[Vec<Value>],
+    content_limit: Option<u64>,
 ) -> Result<(), String> {
-    let mut sink = XlsxSink::new(writer);
+    let mut sink = XlsxSink::new(writer).with_content_limit(content_limit);
     for row in rows {
         sink.write_row(columns, row)?;
     }
@@ -57,6 +60,7 @@ pub fn write_rows_to_xlsx<W: Write + Send>(
 }
 
 /// Wires the driver stream, the row sink, and the progress emitter together.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_export<W, F>(
     driver: &str,
     params: &ConnectionParams,
@@ -65,6 +69,42 @@ pub async fn run_export<W, F>(
     format: ExportFormat,
     delimiter: u8,
     session_id: Option<&str>,
+    on_progress: F,
+) -> Result<(), String>
+where
+    W: Write + Send,
+    F: FnMut(u64) + Send,
+{
+    run_export_with_limit(
+        driver,
+        params,
+        query,
+        writer,
+        format,
+        delimiter,
+        session_id,
+        None,
+        on_progress,
+    )
+    .await
+}
+
+/// `run_export` with a cap on the export size, for browser downloads.
+///
+/// Text formats are capped by the caller's writer, which sees every byte as
+/// it is written. An Excel workbook only reaches the writer when it is zipped
+/// on `finish`, after its rows have piled up in temp files, so for `xlsx` the
+/// same limit is also applied to the cell content as rows arrive.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_export_with_limit<W, F>(
+    driver: &str,
+    params: &ConnectionParams,
+    query: &str,
+    writer: W,
+    format: ExportFormat,
+    delimiter: u8,
+    session_id: Option<&str>,
+    byte_limit: Option<u64>,
     on_progress: F,
 ) -> Result<(), String>
 where
@@ -100,7 +140,7 @@ where
             sink.finish()?;
         }
         ExportFormat::Xlsx => {
-            let mut sink = XlsxSink::new(writer);
+            let mut sink = XlsxSink::new(writer).with_content_limit(byte_limit);
             stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
             sink.finish()?;
         }

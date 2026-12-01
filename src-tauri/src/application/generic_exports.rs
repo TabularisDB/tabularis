@@ -195,7 +195,7 @@ pub async fn export_query(
         };
         let progress_runtime = runtime_for_task.clone();
         let progress_connection = connection_for_task.clone();
-        crate::export::run_export(
+        crate::export::run_export_with_limit(
             &driver,
             &params,
             &query,
@@ -203,6 +203,7 @@ pub async fn export_query(
             export_format,
             delimiter,
             driver_session.as_deref(),
+            enforce_browser_limit.then_some(MAX_FILE_TRANSFER_BYTES),
             move |rows_processed| {
                 let payload = serde_json::json!({
                     "connection_id": progress_connection,
@@ -288,7 +289,12 @@ pub async fn export_rows_to_xlsx(
         } else {
             ExportWriter::Plain(writer)
         };
-        crate::export::write_rows_to_xlsx(writer, &columns, &rows)
+        crate::export::write_rows_to_xlsx(
+            writer,
+            &columns,
+            &rows,
+            enforce_browser_limit.then_some(MAX_FILE_TRANSFER_BYTES),
+        )
     })
     .await
     .map_err(|error| format!("Export task failed: {error}"))??;

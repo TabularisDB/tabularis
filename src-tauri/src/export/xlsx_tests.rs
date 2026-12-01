@@ -256,7 +256,7 @@ fn write_rows_to_xlsx_matches_the_streaming_sink() {
         vec![json!(2), json!("Linus"), json!(true)],
     ];
     let mut out = Vec::new();
-    write_rows_to_xlsx(&mut out, &names(&["id", "name", "active"]), &rows).unwrap();
+    write_rows_to_xlsx(&mut out, &names(&["id", "name", "active"]), &rows, None).unwrap();
 
     let streamed = export(
         super::XLSX_MAX_ROWS_PER_SHEET,
@@ -264,4 +264,34 @@ fn write_rows_to_xlsx_matches_the_streaming_sink() {
         &[json!([1, "Ada", null]), json!([2, "Linus", true])],
     );
     assert_eq!(sheet(&out, 1), sheet(&streamed, 1));
+}
+
+#[test]
+fn content_limit_fails_the_export_as_soon_as_it_is_exceeded() {
+    let headers = names(&["name"]);
+    let mut out = Vec::new();
+    // "name" (4 bytes) + "abc" (3) fits in 10 bytes; another "abcd" does not.
+    let mut sink = XlsxSink::new(&mut out).with_content_limit(Some(10));
+    sink.write_row(&headers, &[json!("abc")]).unwrap();
+
+    let error = sink.write_row(&headers, &[json!("abcd")]).unwrap_err();
+    assert_eq!(error, "Export exceeds the 10 byte browser download limit");
+}
+
+#[test]
+fn content_limit_counts_numbers_and_booleans_but_not_nulls() {
+    let headers = names(&["a", "b", "c"]);
+    let mut out = Vec::new();
+    // Header "a", "b", "c" = 3 bytes; a number and a boolean add 8 each.
+    let mut sink = XlsxSink::new(&mut out).with_content_limit(Some(19));
+    sink.write_row(&headers, &[json!(1), json!(true), Value::Null])
+        .unwrap();
+    assert!(sink.write_row(&headers, &[json!(2)]).is_err());
+}
+
+#[test]
+fn write_rows_to_xlsx_applies_the_content_limit() {
+    let rows = vec![vec![json!("x".repeat(64))]];
+    let error = write_rows_to_xlsx(Vec::new(), &names(&["notes"]), &rows, Some(32)).unwrap_err();
+    assert_eq!(error, "Export exceeds the 32 byte browser download limit");
 }
