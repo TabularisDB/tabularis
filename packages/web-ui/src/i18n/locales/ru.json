@@ -1769,8 +1769,10 @@
     "exportedRows": "Экспортировано строк: {{count}}",
     "selectColumn": "Выбрать столбец",
     "deselectColumn": "Снять выбор столбца",
-    "freezeFirstColumn": "Закрепить первый столбец",
-    "unfreezeFirstColumn": "Открепить первый столбец",
+    "freezeThroughColumn": "Закрепить до этого столбца включительно",
+    "unfreezeColumns": "Открепить столбцы",
+    "freezeThroughRow": "Закрепить до этой строки включительно",
+    "unfreezeRows": "Открепить строки",
     "columnVisibility": {
       "hideColumn": "Скрыть столбец",
       "hideColumns_one": "Скрыть {{count}} столбец",
@@ -1793,8 +1795,6 @@
       "hiddenLabel_many": "Скрыто столбцов: {{count}}",
       "hiddenLabel_other": "Скрыто столбцов: {{count}}"
     },
-    "freezeFirstRow": "Закрепить первую строку",
-    "unfreezeFirstRow": "Открепить первую строку",
     "resetColumnWidths": "Сбросить ширину столбцов",
     "copySelectedColumns": "Копировать выбранные столбцы ({{count}})",
     "copyRangeN": "Копировать диапазон ({{rows}}×{{cols}})",

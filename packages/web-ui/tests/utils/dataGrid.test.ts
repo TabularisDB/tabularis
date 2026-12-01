@@ -27,7 +27,7 @@ import {
     resolveLockedColumnWidths,
     resizeLockedColumn,
     getResizedTableWidth,
-    getFrozenFirstColumnLayout,
+    getFrozenFieldLayout,
     getFrozenCellBackdropClass,
     isUuidColumnType,
     isOriginalCellValue,
@@ -1421,22 +1421,89 @@ describe('resolveLockedColumnWidths', () => {
     });
 });
 
-describe('getFrozenFirstColumnLayout', () => {
-    it('should sit after the fallback gutter width before columns are measured', () => {
-        expect(getFrozenFirstColumnLayout(null)).toEqual({
-            left: 49,
-            scrollPaddingLeft: 50,
+describe('getFrozenFieldLayout', () => {
+    const options = {
+        visibleColIndices: [0, 2, 5],
+        frozenThrough: 2,
+        columnWidths: [58, 120, 90, 200],
+        transposed: false,
+        stickyColumnHeaders: true,
+        rowHeight: 25,
+        viewportSize: 0,
+    };
+
+    it.each([{frozenThrough: null}, {visibleColIndices: []}, {visibleColIndices: [3, 5]}])(
+        'leaves no boundary or offsets without visible frozen columns (%o)',
+        (overrides) => {
+            expect(getFrozenFieldLayout({...options, ...overrides})).toEqual({
+                offsets: new Map(),
+                boundaryColIndex: null,
+                scrollPadding: 58,
+            });
+        },
+    );
+
+    it('anchors the first field under the shared 1px border before measurement', () => {
+        expect(getFrozenFieldLayout({...options, frozenThrough: 0, columnWidths: null})).toEqual({
+            offsets: new Map([[0, 49]]),
+            boundaryColIndex: 0,
+            scrollPadding: 98,
         });
     });
 
-    // The collapsed border between the gutter and the column belongs to the
-    // column's box but is painted by the table where the column started, so the
-    // sticky cell is pulled 1px under the gutter to cover it.
-    it('should overlap the gutter by the shared 1px border', () => {
-        expect(getFrozenFirstColumnLayout([58, 120, 200])).toEqual({
-            left: 57,
-            scrollPaddingLeft: 178,
+    it('accumulates rendered widths, skipping hidden logical columns', () => {
+        expect(getFrozenFieldLayout(options)).toEqual({
+            offsets: new Map([
+                [0, 57],
+                [2, 177],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 268,
         });
+    });
+
+    it('clamps the prefix to the last visible column and preserves space on a narrow viewport', () => {
+        expect(getFrozenFieldLayout({...options, frozenThrough: 30})).toEqual({
+            offsets: new Map([
+                [0, 57],
+                [2, 177],
+                [5, 267],
+            ]),
+            boundaryColIndex: 5,
+            scrollPadding: 468,
+        });
+        expect(getFrozenFieldLayout({...options, viewportSize: 300})).toEqual({
+            offsets: new Map([[0, 57]]),
+            boundaryColIndex: 0,
+            scrollPadding: 178,
+        });
+    });
+
+    it('uses measured field heights and optional record header height in transposed mode', () => {
+        const transposed = {
+            ...options,
+            transposed: true,
+            transposedHeights: {header: 40, fields: new Map([[0, 32]])},
+        };
+        expect(getFrozenFieldLayout(transposed)).toEqual({
+            offsets: new Map([
+                [0, 40],
+                [2, 72],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 97,
+        });
+        expect(getFrozenFieldLayout({...transposed, stickyColumnHeaders: false})).toEqual({
+            offsets: new Map([
+                [0, 0],
+                [2, 32],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 57,
+        });
+        expect(getFrozenFieldLayout({...transposed, viewportSize: 100}).offsets).toEqual(
+            new Map([[0, 40]]),
+        );
     });
 });
 

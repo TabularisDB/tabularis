@@ -192,6 +192,61 @@ describe('DataGrid find in results (#1298)', () => {
         expect(findState()).toEqual(['0:1:match', '2:1:current', '3:1:match']);
     });
 
+    it.each([false, true])(
+        'reveals a match behind the frozen prefix (transposed=%s)',
+        async (transposed) => {
+            const {container, grid, search} = renderFindGrid({
+                transposed,
+                columns: ['id', 'status', 'note'],
+                data: [[1, 'needle', 'needle']],
+            });
+            fireEvent.contextMenu(container.querySelector('th[data-col-index="1"]')!);
+            fireEvent.click(
+                screen.getByText(
+                    transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                ),
+            );
+            Object.defineProperties(grid, {
+                clientWidth: {value: 800},
+                clientHeight: {value: 400},
+            });
+            vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(
+                DOMRect.fromRect({width: 800, height: 400}),
+            );
+            const frozen = container.querySelector('td[data-row-index="0"][data-col-index="1"]')!;
+            const moving = container.querySelector('td[data-row-index="0"][data-col-index="2"]')!;
+            vi.spyOn(frozen, 'getBoundingClientRect').mockReturnValue(
+                DOMRect.fromRect({x: 400, y: 70, width: 220, height: 35}),
+            );
+            vi.spyOn(moving, 'getBoundingClientRect').mockReturnValue(
+                DOMRect.fromRect(
+                    transposed
+                        ? {x: 400, y: 74, width: 220, height: 35}
+                        : {x: 110, y: 50, width: 100, height: 35},
+                ),
+            );
+            const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+            grid.scrollLeft = 500;
+            try {
+                search('needle');
+                await new Promise((resolve) => requestAnimationFrame(resolve));
+                expect(frozen).toHaveAttribute('data-find-match', 'current');
+                expect(grid.scrollLeft).toBe(500);
+                expect(scrollIntoView.mock.contexts).not.toContain(frozen);
+                fireEvent.keyDown(screen.getByRole('searchbox'), {key: 'Enter'});
+                expect(moving).toHaveAttribute('data-find-match', 'current');
+                if (transposed) {
+                    expect(scrollIntoView.mock.contexts).toContain(moving);
+                } else {
+                    // Center x=160 in the pane between the prefix (146px) and the right edge (800px).
+                    await waitFor(() => expect(grid.scrollLeft).toBe(187));
+                }
+            } finally {
+                scrollIntoView.mockRestore();
+            }
+        },
+    );
+
     describe('transposed (#561)', () => {
         const transposedState = (container: HTMLElement) =>
             Array.from(container.querySelectorAll<HTMLElement>('td[data-find-match]')).map(
@@ -221,9 +276,9 @@ describe('DataGrid find in results (#1298)', () => {
             const {container, grid, search} = renderFindGrid({transposed: true});
             if (freezeFirstField) {
                 fireEvent.contextMenu(
-                    container.querySelector('th[scope="row"][data-col-index="1"]')!,
+                    container.querySelector('th[scope="row"][data-col-index="0"]')!,
                 );
-                fireEvent.click(await screen.findByText('dataGrid.freezeFirstRow'));
+                fireEvent.click(await screen.findByText('dataGrid.freezeThroughRow'));
             }
             Object.defineProperty(grid, 'clientWidth', {configurable: true, value: 800});
             Object.defineProperty(grid, 'clientHeight', {configurable: true, value: 400});

@@ -1732,8 +1732,10 @@
     "exportedRows": "{{count}}개 행을 내보냈습니다",
     "selectColumn": "열 선택",
     "deselectColumn": "열 선택 해제",
-    "freezeFirstColumn": "첫 번째 열 고정",
-    "unfreezeFirstColumn": "첫 번째 열 고정 해제",
+    "freezeThroughColumn": "이 열까지 고정",
+    "unfreezeColumns": "열 고정 해제",
+    "freezeThroughRow": "이 행까지 고정",
+    "unfreezeRows": "행 고정 해제",
     "columnVisibility": {
       "hideColumn": "컬럼 숨기기",
       "hideColumns_one": "컬럼 {{count}}개 숨기기",
@@ -1750,8 +1752,6 @@
       "hiddenLabel_one": "숨긴 컬럼 {{count}}개",
       "hiddenLabel_other": "숨긴 컬럼 {{count}}개"
     },
-    "freezeFirstRow": "첫 번째 행 고정",
-    "unfreezeFirstRow": "첫 번째 행 고정 해제",
     "resetColumnWidths": "열 너비 초기화",
     "copySelectedColumns": "선택한 열 복사 ({{count}})",
     "copyRangeN": "범위 복사 ({{rows}}×{{cols}})",

@@ -53,7 +53,7 @@ export interface GridFind {
  * Scrolls a cell into view in a virtualized grid: the row through the
  * virtualizer when it is not fully visible below the sticky header, then the
  * column once the row is mounted, clear of the sticky row numbers and frozen
- * first column. Returns a function that cancels the pending column scroll.
+ * columns. Returns a function that cancels the pending column scroll.
  */
 function revealCell(
     scrollElement: HTMLElement,
@@ -82,18 +82,19 @@ function revealCell(
     }
 
     const frame = requestAnimationFrame(() => {
-        const cell = scrollElement.querySelector(
-            `tr[data-row-index="${rowIndex}"] td[data-col-index="${colIndex}"]`,
+        const cell = scrollElement.querySelector<HTMLTableCellElement>(
+            `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
         );
-        // A frozen cell never leaves the view horizontally.
-        if (!cell || getComputedStyle(cell).position === 'sticky') return;
+        // The frozen prefix uses the same padding as keyboard navigation.
+        if (!cell || cell.style.left !== '') return;
         const {left: viewLeft} = scrollElement.getBoundingClientRect();
-        let visibleLeft = viewLeft;
-        scrollElement.querySelectorAll('thead th:nth-child(-n+2)').forEach((th) => {
-            if (getComputedStyle(th).position === 'sticky') {
-                visibleLeft = Math.max(visibleLeft, th.getBoundingClientRect().right);
-            }
-        });
+        const padding = parseFloat(scrollElement.style.scrollPaddingLeft);
+        const gutter = scrollElement.querySelector('thead th:first-child');
+        const visibleLeft = Number.isFinite(padding)
+            ? viewLeft + padding
+            : gutter && getComputedStyle(gutter).position === 'sticky'
+              ? gutter.getBoundingClientRect().right
+              : viewLeft;
         const rect = cell.getBoundingClientRect();
         const delta = getRevealScrollDelta(
             rect.left,
