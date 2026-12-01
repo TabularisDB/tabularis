@@ -25,6 +25,7 @@ import {
     ChevronDown,
     AppWindow,
     ArrowLeftRight,
+    Link,
     Loader2,
 } from 'lucide-react';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -34,6 +35,11 @@ import clsx from 'clsx';
 import {ContextMenu} from '@/components/ui/ContextMenu';
 import type {SavedConnection} from '@/contexts/DatabaseContext';
 import {flattenGroupTree} from '@/utils/groupTree';
+import {
+    buildConnectionUrl,
+    CONNECTION_URL_TUNNEL_NAMES,
+    type ConnectionUrlTunnel,
+} from '@/utils/connectionUrl';
 import {toErrorMessage} from '@/utils/errors';
 import {
     connectionOrderAfterMove,
@@ -734,6 +740,32 @@ export const Connections = () => {
             setError(`${t('connections.newSqliteDatabase.error')}\n\nError: ${toErrorMessage(e)}`);
         }
     };
+
+    // The drivers the connection-string import knows, so a copied URL uses a
+    // scheme that imports back to the same driver (plugins included).
+    const connectionUrlDrivers = useMemo(
+        () => drivers.map((item) => ({id: item.id, capabilities: item.capabilities})),
+        [drivers],
+    );
+
+    const handleCopyConnectionUrl = useCallback(
+        async (url: string, tunnel?: ConnectionUrlTunnel) => {
+            try {
+                await platform.writeClipboard(url);
+                showToast(
+                    tunnel
+                        ? t('connections.connectionUrlCopiedTunnel', {
+                              tunnel: CONNECTION_URL_TUNNEL_NAMES[tunnel],
+                          })
+                        : t('connections.connectionUrlCopied'),
+                    {kind: 'success'},
+                );
+            } catch {
+                showToast(t('connections.connectionUrlCopyFailed'), {kind: 'error'});
+            }
+        },
+        [platform, showToast, t],
+    );
 
     const handleOpenInNewWindow = async (conn: SavedConnection) => {
         setError(null);
@@ -1826,6 +1858,27 @@ export const Connections = () => {
                                         if (conn) void handleOpenInNewWindow(conn);
                                     },
                                 },
+                                // Only for drivers whose connection-string scheme is known;
+                                // hidden otherwise. The password is never part of the URL.
+                                ...(() => {
+                                    if (!conn) return [];
+                                    const connectionUrl = buildConnectionUrl(
+                                        conn.params,
+                                        connectionUrlDrivers,
+                                    );
+                                    if (!connectionUrl.success) return [];
+                                    return [
+                                        {
+                                            label: t('connections.copyAsConnectionUrl'),
+                                            icon: Link,
+                                            action: () =>
+                                                void handleCopyConnectionUrl(
+                                                    connectionUrl.url,
+                                                    connectionUrl.tunnel,
+                                                ),
+                                        },
+                                    ];
+                                })(),
                                 // Bidirectional "Switch to plugin" / "Switch back to builtin"
                                 // per-connection action. Direction is driven by the current
                                 // driver — always available, even after the banner is

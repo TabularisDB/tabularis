@@ -556,6 +556,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Копировать как URL подключения",
+    "connectionUrlCopied": "URL подключения скопирован (без пароля)",
+    "connectionUrlCopiedTunnel": "URL подключения скопирован (без пароля). Туннель {{tunnel}} не входит в URL: он указывает на базу данных так, как её видит туннель.",
+    "connectionUrlCopyFailed": "Не удалось скопировать URL подключения",
     "title": "Подключения",
     "addConnection": "Добавить подключение",
     "deprecated": "Устарел",

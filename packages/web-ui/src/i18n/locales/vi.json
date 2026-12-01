@@ -554,6 +554,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Sao chép dưới dạng URL kết nối",
+    "connectionUrlCopied": "Đã sao chép URL kết nối (không có mật khẩu)",
+    "connectionUrlCopiedTunnel": "Đã sao chép URL kết nối (không có mật khẩu). Đường hầm {{tunnel}} không nằm trong URL: URL trỏ tới cơ sở dữ liệu như đường hầm truy cập.",
+    "connectionUrlCopyFailed": "Không thể sao chép URL kết nối",
     "title": "Kết nối",
     "addConnection": "Thêm kết nối",
     "deprecated": "Ngừng hỗ trợ",

@@ -556,6 +556,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copier comme URL de connexion",
+    "connectionUrlCopied": "URL de connexion copiée (sans le mot de passe)",
+    "connectionUrlCopiedTunnel": "URL de connexion copiée (sans le mot de passe). Le tunnel {{tunnel}} ne fait pas partie de l’URL : elle désigne la base de données telle que le tunnel l’atteint.",
+    "connectionUrlCopyFailed": "Impossible de copier l’URL de connexion",
     "title": "Connexions",
     "addConnection": "Ajouter une connexion",
     "deprecated": "Obsolète",

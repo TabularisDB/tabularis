@@ -556,6 +556,10 @@
         }
     },
     "connections": {
+        "copyAsConnectionUrl": "複製為連線 URL",
+        "connectionUrlCopied": "已複製連線 URL（不含密碼）",
+        "connectionUrlCopiedTunnel": "已複製連線 URL（不含密碼）。{{tunnel}} 通道不包含在 URL 中：URL 指向通道所連到的資料庫。",
+        "connectionUrlCopyFailed": "無法複製連線 URL",
         "title": "連線",
         "addConnection": "新增連線",
         "deprecated": "已棄用",

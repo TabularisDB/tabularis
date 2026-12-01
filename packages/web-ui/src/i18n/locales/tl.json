@@ -556,6 +556,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Kopyahin bilang Connection URL",
+    "connectionUrlCopied": "Nakopya ang connection URL (walang password)",
+    "connectionUrlCopiedTunnel": "Nakopya ang connection URL (walang password). Hindi kasama sa URL ang {{tunnel}} tunnel: tumuturo ito sa database ayon sa naaabot ng tunnel.",
+    "connectionUrlCopyFailed": "Hindi makopya ang connection URL",
     "title": "Mga Koneksyon",
     "addConnection": "Magdagdag ng Koneksyon",
     "deprecated": "Deprecated",
