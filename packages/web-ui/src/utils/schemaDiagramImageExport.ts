@@ -3,23 +3,25 @@
  *
  * The text exports (Mermaid, DBML, Markdown) are generated from the node and
  * edge data, but an image export must capture the rendered diagram. These
- * helpers compute the flow-coordinate bounds of every node (so the export
- * contains the whole diagram, not only the visible viewport) and render the
- * React Flow container through `html-to-image` with the viewport temporarily
- * translated to those bounds.
+ * helpers measure the rendered node elements (so the bounds match the real
+ * table sizes, which the layout data never carries) and render the React Flow
+ * container through `html-to-image` with the viewport temporarily translated
+ * to those bounds. MiniMap, Controls and attribution panels are filtered out
+ * of the capture.
  */
 
 import {toBlob, toSvg} from 'html-to-image';
-import type {Node} from '@xyflow/react';
 
 export type DiagramImageFormat = 'svg' | 'png';
 
-export interface DiagramExportBounds {
+export interface Rect {
     x: number;
     y: number;
     width: number;
     height: number;
 }
+
+export type DiagramExportBounds = Rect;
 
 /** Empty margin around the outermost nodes so edges and node borders are not clipped. */
 export const IMAGE_EXPORT_PADDING = 40;
@@ -27,34 +29,25 @@ export const IMAGE_EXPORT_PADDING = 40;
 /** PNG is rendered at 2x scale for sharp text (per the export issue). */
 export const PNG_EXPORT_PIXEL_RATIO = 2;
 
-// Fallback node size when xyflow has not measured a node yet. Mirrors the
-// minimum table node size (min-w-[220px] plus header and a couple of rows).
-const FALLBACK_NODE_SIZE = {width: 220, height: 100};
-
 /**
- * Compute the flow-coordinate rectangle covering every node plus padding.
+ * Compute the padded bounds covering the given node rectangles.
  *
- * @param nodes - All diagram nodes (measured dimensions are used when
- * available, so the bounds match the rendered sizes even for wide tables)
- * @returns The padded bounds, or null when there are no nodes
+ * @param rects - Node rectangles in flow coordinates (from the rendered DOM)
+ * @returns The padded bounds, or null when there are no rectangles
  */
-export function computeDiagramExportBounds(nodes: Node[]): DiagramExportBounds | null {
-    if (nodes.length === 0) return null;
+export function computeDiagramExportBounds(rects: Rect[]): DiagramExportBounds | null {
+    if (rects.length === 0) return null;
 
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
 
-    for (const node of nodes) {
-        const width = node.measured?.width ?? FALLBACK_NODE_SIZE.width;
-        const height = node.measured?.height ?? FALLBACK_NODE_SIZE.height;
-        const {x, y} = node.position;
-
-        minX = Math.min(minX, x);
-        minY = Math.min(minY, y);
-        maxX = Math.max(maxX, x + width);
-        maxY = Math.max(maxY, y + height);
+    for (const rect of rects) {
+        minX = Math.min(minX, rect.x);
+        minY = Math.min(minY, rect.y);
+        maxX = Math.max(maxX, rect.x + rect.width);
+        maxY = Math.max(maxY, rect.y + rect.height);
     }
 
     return {
@@ -65,18 +58,32 @@ export function computeDiagramExportBounds(nodes: Node[]): DiagramExportBounds |
     };
 }
 
+/** React Flow panels that must not be baked into the exported image. */
+function isReactFlowPanel(element: HTMLElement): boolean {
+    const classes = element.classList;
+    return (
+        classes.contains('react-flow__minimap') ||
+        classes.contains('react-flow__controls') ||
+        classes.contains('react-flow__panel')
+    );
+}
+
 export interface DiagramImageExportOptions {
     /** The `.react-flow` root element (the capture source). */
     flowElement: HTMLElement;
-    bounds: DiagramExportBounds;
     /** Theme background color, so the image matches the current theme. */
     background: string;
     format: DiagramImageFormat;
 }
 
 function decodeDataUrlBytes(dataUrl: string): Uint8Array {
-    const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-    const binary = atob(base64);
+    const payload = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    // html-to-image returns a percent-encoded XML payload for SVG data URLs
+    // (data:image/svg+xml;charset=utf-8,...) and base64 for raster formats.
+    if (dataUrl.startsWith('data:image/svg+xml')) {
+        return new TextEncoder().encode(decodeURIComponent(payload));
+    }
+    const binary = atob(payload);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
         bytes[i] = binary.charCodeAt(i);
@@ -87,29 +94,53 @@ function decodeDataUrlBytes(dataUrl: string): Uint8Array {
 /**
  * Render the diagram as SVG or PNG bytes.
  *
- * The viewport transform is temporarily set to `translate(-x, -y)` at scale 1
- * and restored afterwards; the container size is overridden for the capture
- * so the output covers exactly the computed bounds.
+ * The caller must ensure the diagram currently shows every node that should
+ * be exported. The viewport transform is temporarily reset (so node bounding
+ * rectangles can be read in flow coordinates) and then translated to the
+ * measured bounds for the capture; the original transform is restored
+ * afterwards. Panels (MiniMap, Controls, attribution) are excluded.
  */
 export async function exportDiagramImage(options: DiagramImageExportOptions): Promise<Uint8Array> {
-    const {flowElement, bounds, background, format} = options;
+    const {flowElement, background, format} = options;
     const viewport = flowElement.querySelector<HTMLElement>('.react-flow__viewport');
-    if (!viewport) {
+    const nodeElements = viewport?.querySelectorAll<HTMLElement>('.react-flow__node');
+    if (!viewport || !nodeElements || nodeElements.length === 0) {
         throw new Error('React Flow viewport element not found');
     }
 
     const previousTransform = viewport.style.transform;
-    const {x, y, width, height} = bounds;
-    const captureOptions = {
-        width,
-        height,
-        backgroundColor: background,
-        pixelRatio: format === 'png' ? PNG_EXPORT_PIXEL_RATIO : 1,
-        style: {width: `${width}px`, height: `${height}px`},
-    };
-
     try {
-        viewport.style.transform = `translate(${-x}px, ${-y}px)`;
+        // Reset the transform so node rectangles are read in flow coordinates,
+        // then force a synchronous layout before measuring.
+        viewport.style.transform = 'translate(0px, 0px) scale(1)';
+        void viewport.offsetWidth;
+
+        const viewportRect = viewport.getBoundingClientRect();
+        const rects: Rect[] = [];
+        for (const element of nodeElements) {
+            const rect = element.getBoundingClientRect();
+            rects.push({
+                x: rect.left - viewportRect.left,
+                y: rect.top - viewportRect.top,
+                width: rect.width,
+                height: rect.height,
+            });
+        }
+        const bounds = computeDiagramExportBounds(rects);
+        if (!bounds) {
+            throw new Error('No diagram nodes to export');
+        }
+
+        viewport.style.transform = `translate(${-bounds.x}px, ${-bounds.y}px)`;
+        const captureOptions = {
+            width: bounds.width,
+            height: bounds.height,
+            backgroundColor: background,
+            pixelRatio: format === 'png' ? PNG_EXPORT_PIXEL_RATIO : 1,
+            filter: (element: HTMLElement) => !isReactFlowPanel(element),
+            style: {width: `${bounds.width}px`, height: `${bounds.height}px`},
+        };
+
         if (format === 'svg') {
             const dataUrl = await toSvg(flowElement, captureOptions);
             return decodeDataUrlBytes(dataUrl);

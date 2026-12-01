@@ -42,11 +42,7 @@ import {withThemeAlpha} from '@/utils/themeColor';
 import {DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {downloadTextFile} from '@/utils/fileDownloads';
-import {
-    computeDiagramExportBounds,
-    exportDiagramImage,
-    type DiagramImageFormat,
-} from '@/utils/schemaDiagramImageExport';
+import {exportDiagramImage, type DiagramImageFormat} from '@/utils/schemaDiagramImageExport';
 
 const nodeTypes = {
     schemaTable: SchemaTableNodeComponent,
@@ -178,6 +174,7 @@ const SchemaDiagramContent = ({
     const [exportMenu, setExportMenu] = useState<{x: number; y: number} | null>(null);
     const [searchParams] = useSearchParams();
     const flowWrapperRef = useRef<HTMLDivElement>(null);
+    const imageExportInFlight = useRef(false);
 
     // Callback per gestire il click su una tabella
     const handleTableClick = useCallback((tableId: string) => {
@@ -240,20 +237,33 @@ const SchemaDiagramContent = ({
         [allNodes, allEdges, database, schema, platform, showAlert, t],
     );
 
-    // Export the diagram as an image (SVG / PNG). Uses allNodes so the export
-    // contains every node even while a single table is focused on screen.
+    // Export the diagram as an image (SVG / PNG). The full diagram is rendered
+    // for the capture (even while a single table is focused on screen), the
+    // bounds are measured from the rendered nodes, and the previously rendered
+    // nodes are restored afterwards.
     const handleImageExport = useCallback(
         async (format: DiagramImageFormat) => {
-            if (allNodes.length === 0) return;
+            if (allNodes.length === 0 || imageExportInFlight.current) return;
 
-            const bounds = computeDiagramExportBounds(allNodes);
             const flowElement = flowWrapperRef.current?.querySelector<HTMLElement>('.react-flow');
-            if (!bounds || !flowElement) return;
+            if (!flowElement) return;
 
+            imageExportInFlight.current = true;
+            const renderedNodes = nodes;
+            const renderedEdges = edges;
             try {
+                // Render every node for the capture: while a table is focused,
+                // `nodes` holds only the filtered subgraph.
+                setNodes(allNodes);
+                setEdges(allEdges);
+                await new Promise<void>((resolve) =>
+                    requestAnimationFrame(() => {
+                        requestAnimationFrame(() => resolve());
+                    }),
+                );
+
                 const contents = await exportDiagramImage({
                     flowElement,
-                    bounds,
                     background: currentTheme.colors.bg.base,
                     format,
                 });
@@ -270,9 +280,24 @@ const SchemaDiagramContent = ({
                 }
             } catch (err) {
                 showAlert(String(err), {kind: 'error'});
+            } finally {
+                setNodes(renderedNodes);
+                setEdges(renderedEdges);
+                imageExportInFlight.current = false;
             }
         },
-        [allNodes, currentTheme, platform, showAlert, t],
+        [
+            allNodes,
+            allEdges,
+            nodes,
+            edges,
+            setNodes,
+            setEdges,
+            currentTheme,
+            platform,
+            showAlert,
+            t,
+        ],
     );
 
     // Callback per tornare alla vista completa
