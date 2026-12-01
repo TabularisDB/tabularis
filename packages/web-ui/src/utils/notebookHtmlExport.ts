@@ -2,7 +2,12 @@ import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig, NotebookCell} from '@/types/notebook';
 import {formatCellValue} from './dataGrid';
 import {escapeHtml} from './escape';
-import {canRenderChart, transformResultToChartData, type ChartDataPoint} from './notebookChart';
+import {
+    canRenderChart,
+    transformResultToChartData,
+    CHART_CATEGORY_KEY,
+    type ChartDataPoint,
+} from './notebookChart';
 import {
     formatScalarResolutionText,
     resolveScalarReference,
@@ -268,7 +273,7 @@ function renderChartXLabels(data: ChartDataPoint[], bottom: number, groupWidth: 
     data.forEach((point, index) => {
         if (index % step !== 0 && index !== data.length - 1) return;
         const x = CHART_LEFT + (index + 0.5) * groupWidth;
-        svg += `<text x="${chartNumber(x)}" y="${bottom + 16}" text-anchor="middle" fill="#8b949e" font-size="10">${chartText(point.label, 14)}</text>`;
+        svg += `<text x="${chartNumber(x)}" y="${bottom + 16}" text-anchor="middle" fill="#8b949e" font-size="10">${chartText(point[CHART_CATEGORY_KEY], 14)}</text>`;
     });
     return svg;
 }
@@ -403,7 +408,7 @@ function renderPieChart(data: ChartDataPoint[], config: CellChartConfig): string
         const legendY = 24 + legendRow * 18;
         legendRow += 1;
         svg += `<rect x="320" y="${legendY - 9}" width="9" height="9" rx="2" fill="${color}" /><text x="334" y="${legendY}" fill="#c9d1d9" font-size="10">${chartText(
-            point.label,
+            point[CHART_CATEGORY_KEY],
             28,
         )} · ${Math.round(share * 100)}%</text>`;
     });
