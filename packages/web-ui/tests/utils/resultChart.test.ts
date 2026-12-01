@@ -5,12 +5,19 @@ import {
     getBarCategoryGap,
     MAX_CHART_POINTS,
     MAX_CHART_SERIES,
+    MAX_PIE_SLICES,
+    RESULT_CHART_TYPES,
     buildTemporalFormatters,
     formatChartCount,
+    formatChartShare,
     formatChartTick,
     formatChartValue,
+    getChartTypeUnavailableReason,
     getSeriesDash,
+    getSeriesShape,
     getSeriesSlots,
+    shapePieSlices,
+    toScatterPoints,
     truncateChartLabel,
     ROW_NUMBER,
     buildDefaultResultChartConfig,
@@ -60,6 +67,12 @@ const monthly = makeResult(
 );
 
 describe('resultChart', () => {
+    describe('RESULT_CHART_TYPES', () => {
+        it('offers bar, line, area, scatter and pie charts', () => {
+            expect(RESULT_CHART_TYPES).toEqual(['bar', 'line', 'area', 'scatter', 'pie']);
+        });
+    });
+
     describe('isNumericValue', () => {
         it('accepts finite numbers, bigints and numeric strings', () => {
             expect(isNumericValue(42)).toBe(true);
@@ -220,6 +233,146 @@ describe('resultChart', () => {
 
         it('charts a single numeric column once there are several rows', () => {
             expect(getChartUnavailableReason(makeResult(['n'], [[1], [2]]))).toBeNull();
+        });
+    });
+
+    describe('getChartTypeUnavailableReason', () => {
+        // sales: id 0, region 1, revenue 2, cost 3
+        const byRegion: ResultChartConfig = {
+            type: 'bar',
+            labelIndex: 1,
+            valueIndices: [2, 3],
+            columns: sales.columns,
+        };
+
+        it('draws any config as bars, lines or areas', () => {
+            for (const type of ['bar', 'line', 'area'] as const) {
+                expect(getChartTypeUnavailableReason(type, byRegion, sales)).toBeNull();
+                expect(
+                    getChartTypeUnavailableReason(
+                        type,
+                        {...byRegion, labelIndex: ROW_NUMBER},
+                        sales,
+                    ),
+                ).toBeNull();
+            }
+        });
+
+        describe('scatter', () => {
+            it('plots a numeric X column against the Y columns', () => {
+                const byCost = {...byRegion, labelIndex: 3, valueIndices: [2, 0]};
+                expect(getChartTypeUnavailableReason('scatter', byCost, sales)).toBeNull();
+                // monthly: orders (with a NULL) on X, revenue as DECIMAL strings on Y.
+                const byOrders = {
+                    ...byRegion,
+                    labelIndex: 1,
+                    valueIndices: [2],
+                    columns: monthly.columns,
+                };
+                expect(getChartTypeUnavailableReason('scatter', byOrders, monthly)).toBeNull();
+            });
+
+            it('needs a numeric X column', () => {
+                expect(getChartTypeUnavailableReason('scatter', byRegion, sales)).toBe(
+                    'scatterNoNumericX',
+                );
+                const byMonth = {...byRegion, labelIndex: 0, valueIndices: [1]};
+                expect(getChartTypeUnavailableReason('scatter', byMonth, monthly)).toBe(
+                    'scatterNoNumericX',
+                );
+            });
+
+            it('does not treat the row number or an all-NULL column as a numeric X', () => {
+                expect(
+                    getChartTypeUnavailableReason(
+                        'scatter',
+                        {...byRegion, labelIndex: ROW_NUMBER},
+                        sales,
+                    ),
+                ).toBe('scatterNoNumericX');
+                const result = makeResult(
+                    ['note', 'a'],
+                    [
+                        [null, 1],
+                        [null, 2],
+                    ],
+                );
+                expect(
+                    getChartTypeUnavailableReason(
+                        'scatter',
+                        {...byRegion, labelIndex: 0, valueIndices: [1]},
+                        result,
+                    ),
+                ).toBe('scatterNoNumericX');
+            });
+        });
+
+        describe('pie', () => {
+            const regions = (values: unknown[]) =>
+                makeResult(
+                    ['region', 'revenue'],
+                    values.map((v, i) => [`r${i}`, v]),
+                );
+            const pie = (result: QueryResult, maxSlices?: number) =>
+                getChartTypeUnavailableReason(
+                    'pie',
+                    {type: 'pie', labelIndex: 0, valueIndices: [1], columns: result.columns},
+                    result,
+                    maxSlices,
+                );
+
+            it('shows one label column and one value column', () => {
+                expect(
+                    getChartTypeUnavailableReason('pie', {...byRegion, valueIndices: [2]}, sales),
+                ).toBeNull();
+                expect(pie(regions([10, 20, 30]))).toBeNull();
+            });
+
+            it('shows a single value column', () => {
+                expect(getChartTypeUnavailableReason('pie', byRegion, sales)).toBe(
+                    'pieSeveralValues',
+                );
+                // Checked first: a negative value in another column is not the problem to fix.
+                const mixed = makeResult(['region', 'a', 'b'], [['North', -1, 2]]);
+                expect(
+                    getChartTypeUnavailableReason(
+                        'pie',
+                        {type: 'pie', labelIndex: 0, valueIndices: [1, 2], columns: mixed.columns},
+                        mixed,
+                    ),
+                ).toBe('pieSeveralValues');
+            });
+
+            it('refuses negative values', () => {
+                expect(pie(regions([10, -5, 30]))).toBe('pieNotPositive');
+                expect(pie(regions(['10.5', '-0.25']))).toBe('pieNotPositive');
+            });
+
+            it('needs at least one value above zero', () => {
+                expect(pie(regions([0, 0, null]))).toBe('pieNotPositive');
+            });
+
+            it('gives NULLs and zeros no slice', () => {
+                const values = [1, null, 0, 2, 3, 4, 5, 6, 7, 8];
+                expect(values.filter((v) => typeof v === 'number' && v > 0)).toHaveLength(
+                    MAX_PIE_SLICES,
+                );
+                expect(pie(regions(values))).toBeNull();
+            });
+
+            it('refuses more slices than it can colour apart', () => {
+                const values = Array.from({length: MAX_PIE_SLICES + 1}, (_, i) => i + 1);
+                expect(pie(regions(values))).toBe('pieTooManySlices');
+                expect(pie(regions([1, 2, 3]), 2)).toBe('pieTooManySlices');
+                expect(pie(regions([1, 2]), 2)).toBeNull();
+            });
+
+            it('looks only at the rows a chart can plot', () => {
+                const values: unknown[] = Array.from({length: MAX_CHART_POINTS}, () => 0);
+                values[0] = 1;
+                values.push(-1);
+                expect(pie(regions(values))).toBeNull();
+            });
         });
     });
 
@@ -446,6 +599,16 @@ describe('resultChart', () => {
 
         it('never removes the last column', () => {
             expect(toggleChartValueColumn(config, 2)).toBe(config);
+        });
+
+        it('swaps the only column of a pie instead of adding one', () => {
+            const pie: ResultChartConfig = {...config, type: 'pie'};
+            expect(toggleChartValueColumn(pie, 3)).toEqual({...pie, valueIndices: [3]});
+            expect(toggleChartValueColumn(pie, 2)).toBe(pie);
+            // A pie switched from a chart with several columns keeps the one picked.
+            const several: ResultChartConfig = {...pie, valueIndices: [2, 3]};
+            expect(toggleChartValueColumn(several, 2).valueIndices).toEqual([2]);
+            expect(toggleChartValueColumn(several, 0, 1).valueIndices).toEqual([0]);
         });
 
         it('never goes past the series limit', () => {
@@ -700,6 +863,78 @@ describe('resultChart', () => {
         });
     });
 
+    describe('toScatterPoints', () => {
+        const key = chartSeriesKey(1);
+
+        it('gives every point its X as a number', () => {
+            const data = [
+                {label: '1.5', [key]: 10},
+                {label: '-2', [key]: 0},
+                {label: '1200.50', [key]: 7},
+            ];
+            expect(toScatterPoints(data, key)).toEqual([
+                {label: '1.5', [key]: 10, xValue: 1.5},
+                {label: '-2', [key]: 0, xValue: -2},
+                {label: '1200.50', [key]: 7, xValue: 1200.5},
+            ]);
+        });
+
+        it('leaves out points with a NULL on either axis instead of placing them at 0', () => {
+            const data = [
+                {label: '', [key]: 4},
+                {label: '3', [key]: null},
+                {label: '5', [key]: 6},
+            ];
+            expect(toScatterPoints(data, key)).toEqual([{label: '5', [key]: 6, xValue: 5}]);
+        });
+
+        it('builds its points from the shaped result rows', () => {
+            const config: ResultChartConfig = {
+                type: 'scatter',
+                labelIndex: 3,
+                valueIndices: [2],
+                columns: sales.columns,
+            };
+            const revenue = chartSeriesKey(2);
+            const points = toScatterPoints(shapeResultChartData(sales, config), revenue);
+            expect(points.map((p) => [p.xValue, p[revenue]])).toEqual([
+                [40, 100],
+                [80, 200],
+                [60, 150],
+            ]);
+        });
+    });
+
+    describe('shapePieSlices', () => {
+        it('gives each positive value a slice with its share, in row order', () => {
+            const data = [
+                {label: 'North', v: 30},
+                {label: 'South', v: 10},
+                {label: 'East', v: 60},
+            ];
+            expect(shapePieSlices(data, 'v')).toEqual([
+                {label: 'North', value: 30, share: 0.3},
+                {label: 'South', value: 10, share: 0.1},
+                {label: 'East', value: 60, share: 0.6},
+            ]);
+        });
+
+        it('gives NULLs, zeros and negative values no slice', () => {
+            const data = [
+                {label: 'a', v: null},
+                {label: 'b', v: 0},
+                {label: 'c', v: -4},
+                {label: 'd', v: 2},
+                {label: 'e', v: 6},
+            ];
+            expect(shapePieSlices(data, 'v')).toEqual([
+                {label: 'd', value: 2, share: 0.25},
+                {label: 'e', value: 6, share: 0.75},
+            ]);
+            expect(shapePieSlices([{label: 'a', v: 0}], 'v')).toEqual([]);
+        });
+    });
+
     describe('getSeriesSlots', () => {
         it('assigns slots by column, id-like columns last, skipping X', () => {
             // sales: id 0, region 1, revenue 2, cost 3
@@ -720,6 +955,23 @@ describe('resultChart', () => {
             expect(getSeriesDash(0)).toBeUndefined();
             expect(getSeriesDash(1)).toMatch(/\d/);
             expect(getSeriesDash(1)).not.toBe(getSeriesDash(2));
+        });
+    });
+
+    describe('getSeriesShape', () => {
+        it('starts with a circle and gives every series up to the limit its own shape', () => {
+            expect(getSeriesShape(0)).toBe('circle');
+            const shapes = Array.from({length: MAX_CHART_SERIES}, (_, i) => getSeriesShape(i));
+            expect(new Set(shapes).size).toBe(MAX_CHART_SERIES);
+        });
+    });
+
+    describe('formatChartShare', () => {
+        it('formats a share as a percentage for the locale', () => {
+            expect(formatChartShare(0.425, 'en')).toBe('42.5%');
+            expect(formatChartShare(1 / 3, 'en')).toBe('33.3%');
+            expect(formatChartShare(0.425, 'de')).toMatch(/^42,5\s%$/);
+            expect(formatChartShare(0.5, 'not a locale!')).toBe('50%');
         });
     });
 
