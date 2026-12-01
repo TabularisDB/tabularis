@@ -116,7 +116,9 @@ fn has_returning_clause(statement: &str, rules: ScanRules) -> bool {
         .iter()
         .any(|(token, _)| {
             let word_end = token
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .find(|c: char| {
+                    c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '_' | '$')
+                })
                 .unwrap_or(token.len());
             token[..word_end].eq_ignore_ascii_case("RETURNING")
         })

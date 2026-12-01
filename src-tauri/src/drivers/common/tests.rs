@@ -194,6 +194,8 @@ fn test_returns_result_set_for_dml_with_returning() {
         "DELETE FROM t /* RETURNING id */ WHERE id = 1",
         // A longer name that starts with the keyword is not the clause.
         "UPDATE t SET returning_count = 1",
+        "UPDATE t SET returning$flag = 1",
+        "UPDATE t SET returningé = 1",
     ] {
         assert!(!returns_result_set(q), "{q}");
     }
