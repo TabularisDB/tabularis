@@ -26,6 +26,7 @@ import {
     getNumericColumns,
     getLabelColumns,
     transformResultToChartData,
+    CHART_CATEGORY_KEY,
 } from '@/utils/notebookChart';
 import {CompactSelect} from '@/components/notebook/CompactSelect';
 
@@ -134,7 +135,7 @@ function BarChartView({data, valueColumns, palette}: ChartViewProps) {
         <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data} margin={{top: 10, right: 20, left: 0, bottom: 0}}>
                 <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} />
-                <XAxis dataKey="label" tick={{fontSize: 10, fill: palette.tick}} />
+                <XAxis dataKey={CHART_CATEGORY_KEY} tick={{fontSize: 10, fill: palette.tick}} />
                 <YAxis tick={{fontSize: 10, fill: palette.tick}} />
                 <Tooltip contentStyle={tooltipStyle(palette)} />
                 {valueColumns.length > 1 && <Legend wrapperStyle={{fontSize: 11}} />}
@@ -156,7 +157,7 @@ function LineChartView({data, valueColumns, palette}: ChartViewProps) {
         <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{top: 10, right: 20, left: 0, bottom: 0}}>
                 <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} />
-                <XAxis dataKey="label" tick={{fontSize: 10, fill: palette.tick}} />
+                <XAxis dataKey={CHART_CATEGORY_KEY} tick={{fontSize: 10, fill: palette.tick}} />
                 <YAxis tick={{fontSize: 10, fill: palette.tick}} />
                 <Tooltip contentStyle={tooltipStyle(palette)} />
                 {valueColumns.length > 1 && <Legend wrapperStyle={{fontSize: 11}} />}
@@ -185,7 +186,7 @@ function PieChartView({data, valueColumns, palette}: ChartViewProps) {
                 <Pie
                     data={data}
                     dataKey={valueCol}
-                    nameKey="label"
+                    nameKey={CHART_CATEGORY_KEY}
                     cx="50%"
                     cy="50%"
                     outerRadius="70%"

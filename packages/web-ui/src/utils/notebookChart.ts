@@ -1,8 +1,10 @@
 import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig, ChartType} from '@/types/notebook';
 
+export const CHART_CATEGORY_KEY = '__chartCategory';
+
 export interface ChartDataPoint {
-    label: string;
+    [CHART_CATEGORY_KEY]: string;
     [key: string]: string | number;
 }
 
@@ -80,7 +82,7 @@ export function transformResultToChartData(
 
     return result.rows.map((row) => {
         const point: ChartDataPoint = {
-            label: row[labelIdx] != null ? String(row[labelIdx]) : '',
+            [CHART_CATEGORY_KEY]: row[labelIdx] != null ? String(row[labelIdx]) : '',
         };
         for (const {name, idx} of valueIndices) {
             const val = row[idx];
