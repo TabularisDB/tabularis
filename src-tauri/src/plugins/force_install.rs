@@ -229,9 +229,6 @@ pub async fn ensure_replacement_plugins(runtime: &RuntimeContext) {
             ensure_plugin_installed(runtime, plugin_id).await;
         }
     }
-    // Connections wait on the built-in id until the plugin can serve them, so
-    // the move happens here once an install or update has made it current.
-    migrate_ready_connections(runtime).await;
 }
 
 /// Moves saved connections off the built-in ids whose replacement plugin is
@@ -281,6 +278,9 @@ pub async fn ensure_plugin_installed(runtime: &RuntimeContext, plugin_id: &str) 
     if let Err(error) = persist_activation(runtime, plugin_id) {
         log::warn!("{LOG_PREFIX} could not activate {plugin_id}: {error}");
     }
+    // Connections waited on the built-in id for this plugin; move them now so
+    // the UI reloads them already on the plugin id.
+    migrate_ready_connections(runtime).await;
     // Tell an already-open UI the plugin is installed and registered. Emitted
     // even if the activation write failed: the driver is registered for this
     // session either way.

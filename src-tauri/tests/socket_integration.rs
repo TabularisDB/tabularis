@@ -7,6 +7,20 @@ use tabularis_lib::drivers::registry;
 use tabularis_lib::models::{ConnectionParams, DatabaseSelection};
 use tabularis_lib::pool_manager::{close_pool_with_id, get_mysql_pool_with_id};
 
+struct NoSecrets;
+
+impl tabularis_lib::runtime::secrets::RuntimeSecrets for NoSecrets {
+    fn get(&self, _account: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn set(&self, _account: &str, _value: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn delete(&self, _account: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 fn params(driver: &str, port: u16) -> ConnectionParams {
     ConnectionParams {
         driver: driver.to_string(),
@@ -111,10 +125,38 @@ async fn mysql_socket_auth_and_tcp_regression() {
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL on port 54320, PG_UNIX_SOCKET, and the postgresql plugin installed"]
 async fn postgresql_plugin_honors_unix_socket_path() {
-    // Bootstrap with external plugins so the postgresql plugin registers.
+    // Bootstrap with external plugins so the postgresql plugin registers. A
+    // plugin directory given in TABULARIS_TEST_PG_PLUGIN_DIR is copied into a
+    // scratch app directory; otherwise the installed plugin is used.
     tabularis_lib::runtime::bootstrap::install_process_prerequisites();
+    let scratch = tempfile::tempdir().expect("scratch app directory");
+    let runtime = match std::env::var("TABULARIS_TEST_PG_PLUGIN_DIR") {
+        Ok(plugin_dir) => {
+            let target = scratch
+                .path()
+                .join("plugins")
+                .join("drivers")
+                .join("postgresql");
+            std::fs::create_dir_all(&target).unwrap();
+            for entry in std::fs::read_dir(plugin_dir).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_file() {
+                    std::fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+                }
+            }
+            tabularis_lib::runtime::RuntimeContext::new(
+                std::sync::Arc::new(tabularis_lib::runtime::paths::FixedRuntimePaths::new(
+                    scratch.path().to_path_buf(),
+                    scratch.path().to_path_buf(),
+                )),
+                std::sync::Arc::new(tabularis_lib::runtime::events::NoopRuntimeEvents),
+                std::sync::Arc::new(NoSecrets),
+            )
+        }
+        Err(_) => tabularis_lib::runtime::RuntimeContext::system(),
+    };
     let _ = tabularis_lib::runtime::bootstrap::bootstrap_application(
-        tabularis_lib::runtime::RuntimeContext::system(),
+        runtime,
         tabularis_lib::runtime::bootstrap::BootstrapOptions {
             load_external_plugins: true,
             run_connection_migrations: false,
@@ -130,7 +172,12 @@ async fn postgresql_plugin_honors_unix_socket_path() {
     let tcp = ConnectionParams {
         driver: "postgresql".to_string(),
         host: Some("127.0.0.1".to_string()),
-        port: Some(54320),
+        port: Some(
+            std::env::var("PG_PORT")
+                .ok()
+                .and_then(|port| port.parse().ok())
+                .unwrap_or(54320),
+        ),
         username: Some("postgres".to_string()),
         password: Some("password".to_string()),
         database: DatabaseSelection::Single("testdb".to_string()),
