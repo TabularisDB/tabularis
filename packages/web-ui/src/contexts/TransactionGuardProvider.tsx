@@ -25,6 +25,10 @@ interface GuardRequest {
 
 type PendingRequest = Omit<GuardRequest, 'id'>;
 
+/** The editor tab that is active once the answered question closed tabs. */
+const activeEditorTab = () =>
+    document.querySelector<HTMLElement>('[data-tab-id][aria-current="true"]');
+
 /**
  * Asks before a Manual commit transaction with changes goes away, unless
  * the user chose "Don't ask again". The decision rests on the backend's
@@ -151,6 +155,7 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                     onChoose={choose}
                     busy={busy}
                     error={error}
+                    fallbackFocus={activeEditorTab}
                 />
             )}
         </TransactionGuardContext.Provider>

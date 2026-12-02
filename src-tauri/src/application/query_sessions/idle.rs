@@ -4,8 +4,8 @@
 //! tell the editor: a driver's own idle sweep stays as a backstop and is
 //! silent.
 
-use super::operation::{self, SessionOperation};
-use super::{emit, emit_state, record, sessions, Session, TabState};
+use super::operation::{self, Outcome, SessionOperation};
+use super::{emit, finish_and_publish, sessions, PendingChange, Session};
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::runtime::RuntimeContext;
 use std::sync::{Arc, OnceLock};
@@ -106,18 +106,20 @@ async fn roll_back(
         log::warn!("Rolling back an idle transaction failed: {error}");
         driver.release_session(rollback.key()).await;
     }
-    let (owner, connection_id, tab_id) = (
-        rollback.owner,
-        rollback.connection_id.clone(),
-        rollback.tab_id.clone(),
-    );
-    let state = operation::finish(rollback, |session| record(session, false));
-    emit_state(runtime, owner, TabState::of(&connection_id, &tab_id, state));
+    let owner = rollback.owner;
     let ended = serde_json::json!({
-        "session_id": tab_id,
-        "connection_id": connection_id,
+        "session_id": rollback.tab_id,
+        "connection_id": rollback.connection_id,
         "reason": "idle",
         "idle_minutes": timeout.as_secs() / 60,
     });
-    emit(runtime, owner, "session-transaction-ended", ended);
+    let closed = Outcome {
+        in_transaction: Some(false),
+        change: PendingChange::default(),
+    };
+    // Published under the session lock, so a run that starts once the claim
+    // is released reports after this closed state, never before it.
+    finish_and_publish(runtime, rollback, closed, |_| {
+        emit(runtime, owner, "session-transaction-ended", ended);
+    });
 }

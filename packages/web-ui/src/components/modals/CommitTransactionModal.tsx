@@ -16,6 +16,8 @@ interface CommitTransactionModalProps {
     busy: boolean;
     /** Why the last commit failed; the tabs then stay open. */
     error: string | null;
+    /** Where focus goes when the control that opened the question is gone. */
+    fallbackFocus: () => HTMLElement | null;
 }
 
 /**
@@ -30,6 +32,7 @@ export const CommitTransactionModal = ({
     onChoose,
     busy,
     error,
+    fallbackFocus,
 }: CommitTransactionModalProps) => {
     const {t} = useTranslation();
     const titleId = useId();
@@ -40,7 +43,7 @@ export const CommitTransactionModal = ({
     const cancelRef = useRef<HTMLButtonElement>(null);
     // Cancel takes the focus: Enter keeps the tab and its transaction open.
     const focusCancel = useCallback(() => cancelRef.current, []);
-    useDialogFocus(isOpen, dialogRef, focusCancel);
+    useDialogFocus(isOpen, dialogRef, focusCancel, fallbackFocus);
 
     const close = () => {
         if (!busy) onClose();

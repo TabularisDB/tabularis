@@ -69,9 +69,9 @@ fn overlapping_read_completion_keeps_later_transaction_registered() {
     let read = run(owner, "db", "tab", sqlite(), false);
     let begin = run(owner, "db", "tab", sqlite(), false);
     let key = read.key().to_string();
-    report(&runtime, read, false, PendingChange::default());
+    report(&runtime, read, Some(false), PendingChange::default());
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
-    report(&runtime, begin, true, PendingChange::default());
+    report(&runtime, begin, Some(true), PendingChange::default());
     let released = take_matching(owner, Some("db"));
     assert_eq!(
         released.len(),
@@ -91,9 +91,9 @@ fn a_late_report_never_overwrites_a_later_one() {
     let key = commit.key().to_string();
 
     // The UPDATE opened a new transaction and reported first.
-    report(&runtime, update, true, pending_writes(1));
+    report(&runtime, update, Some(true), pending_writes(1));
     // The earlier COMMIT reports late: the session keeps the UPDATE's state.
-    report(&runtime, commit, false, PendingChange::default());
+    report(&runtime, commit, Some(false), PendingChange::default());
 
     {
         let sessions = sessions().lock().unwrap();
@@ -106,13 +106,80 @@ fn a_late_report_never_overwrites_a_later_one() {
 }
 
 #[test]
+fn a_write_that_reports_late_still_waits_in_the_open_transaction() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "db", "tab", sqlite(), true);
+    let select = run(owner, "db", "tab", sqlite(), true);
+    let key = update.key().to_string();
+
+    // The SELECT reports first; the UPDATE's report arrives after it.
+    report(&runtime, select, Some(true), PendingChange::default());
+    report(&runtime, update, Some(true), pending_writes(1));
+
+    assert_eq!(
+        sessions().lock().unwrap()[&key].pending_statements,
+        1,
+        "the UPDATE still waits for a commit"
+    );
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn a_late_report_from_an_ended_transaction_adds_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let opened = run(owner, "db", "tab", sqlite(), true);
+    let key = opened.key().to_string();
+    report(&runtime, opened, Some(true), pending_writes(1));
+    let late_update = run(owner, "db", "tab", sqlite(), true);
+    let commit = run(owner, "db", "tab", sqlite(), true);
+
+    report(&runtime, commit, Some(false), PendingChange::default());
+    report(&runtime, late_update, Some(true), pending_writes(1));
+
+    let sessions = sessions().lock().unwrap();
+    assert!(!sessions[&key].in_transaction);
+    assert_eq!(sessions[&key].pending_statements, 0);
+    drop(sessions);
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn an_unknown_state_after_a_failed_manual_run_is_taken_as_open() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let failed = run(owner, "db", "tab", sqlite(), true);
+    let key = failed.key().to_string();
+
+    // A batch failed after a write, and the driver could not report its state.
+    report(&runtime, failed, None, pending_writes(1));
+
+    {
+        let sessions = sessions().lock().unwrap();
+        assert!(sessions[&key].in_transaction, "closing the tab must ask");
+        assert_eq!(sessions[&key].pending_statements, 1);
+    }
+
+    // An auto-commit run keeps reading an unknown state as no transaction.
+    let auto = run(owner, "db", "auto-tab", sqlite(), false);
+    let auto_key = auto.key().to_string();
+    report(&runtime, auto, None, pending_writes(1));
+    assert!(!sessions().lock().unwrap().contains_key(&auto_key));
+    drop(take_matching(owner, None));
+}
+
+#[test]
 fn an_abandoned_run_ends_without_changing_the_state() {
     let root = tempfile::tempdir().unwrap();
     let runtime = noop_runtime(&root);
     let owner = Some(Uuid::new_v4());
     let update = run(owner, "db", "tab", sqlite(), true);
     let key = update.key().to_string();
-    report(&runtime, update, true, pending_writes(1));
+    report(&runtime, update, Some(true), pending_writes(1));
 
     // A web request that timed out drops its run without a report.
     drop(run(owner, "db", "tab", sqlite(), true));
@@ -133,12 +200,12 @@ fn a_run_that_joins_an_open_transaction_keeps_its_mode() {
     let owner = Some(Uuid::new_v4());
     let update = run(owner, "db", "tab", sqlite(), true);
     let key = update.key().to_string();
-    report(&runtime, update, true, pending_writes(1));
+    report(&runtime, update, Some(true), pending_writes(1));
 
     // A page fetch or a count does not say Manual commit.
     let fetch = run(owner, "db", "tab", sqlite(), false);
     assert!(sessions().lock().unwrap()[&key].manual_commit);
-    report(&runtime, fetch, true, PendingChange::default());
+    report(&runtime, fetch, Some(true), PendingChange::default());
     assert!(
         sessions().lock().unwrap()[&key].manual_commit,
         "the idle sweep still watches it"
@@ -153,7 +220,7 @@ fn an_idle_rollback_refuses_runs_until_it_ends() {
     let owner = Some(Uuid::new_v4());
     let update = run(owner, "db", "tab", sqlite(), true);
     let key = update.key().to_string();
-    report(&runtime, update, true, pending_writes(1));
+    report(&runtime, update, Some(true), pending_writes(1));
 
     let rollback = {
         let mut sessions = sessions().lock().unwrap();
@@ -167,7 +234,11 @@ fn an_idle_rollback_refuses_runs_until_it_ends() {
         "a run now would be rolled back with the idle transaction"
     );
 
-    operation::finish(rollback, |session| record(session, false));
+    let closed = operation::Outcome {
+        in_transaction: Some(false),
+        change: PendingChange::default(),
+    };
+    operation::finish(rollback, closed, |_| {});
     let after = register(owner, "db", "tab", sqlite(), true);
     assert!(after.is_ok(), "the session takes runs again");
     drop(after);
@@ -180,11 +251,11 @@ fn open_transactions_lists_the_connections_tabs_holding_one() {
     let runtime = noop_runtime(&root);
     let owner = Some(Uuid::new_v4());
     let open = run(owner, "listed-db", "open", sqlite(), true);
-    report(&runtime, open, true, pending_writes(2));
+    report(&runtime, open, Some(true), pending_writes(2));
     let closed = run(owner, "listed-db", "closed", sqlite(), true);
-    report(&runtime, closed, false, PendingChange::default());
+    report(&runtime, closed, Some(false), PendingChange::default());
     let elsewhere = run(owner, "other-db", "open", sqlite(), true);
-    report(&runtime, elsewhere, true, pending_writes(1));
+    report(&runtime, elsewhere, Some(true), pending_writes(1));
 
     assert_eq!(
         open_transactions(owner, "listed-db"),
@@ -319,9 +390,9 @@ async fn reports_carry_the_pending_count_until_the_transaction_ends() {
     let driver = manual_commit_driver(Default::default(), None, false);
 
     let first = run(owner, "db", "tab", driver.clone(), true);
-    report(&runtime, first, true, pending_writes(2));
+    report(&runtime, first, Some(true), pending_writes(2));
     let second = run(owner, "db", "tab", driver, true);
-    report(&runtime, second, false, pending_writes(1));
+    report(&runtime, second, Some(false), pending_writes(1));
 
     let pending: Vec<_> = state_events(&events)
         .iter()
@@ -339,7 +410,7 @@ async fn committing_ends_the_transaction_and_tells_the_editor() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let driver = manual_commit_driver(calls.clone(), None, false);
     let update = run(owner, "db", "tab", driver, true);
-    report(&runtime, update, true, pending_writes(1));
+    report(&runtime, update, Some(true), pending_writes(1));
 
     end_transaction(&runtime, owner, "db", "tab", TransactionEnd::Commit)
         .await
@@ -360,7 +431,7 @@ async fn a_failed_commit_reports_the_state_the_driver_still_holds() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let driver = manual_commit_driver(calls.clone(), Some("commit_session"), true);
     let updates = run(owner, "db", "tab", driver, true);
-    report(&runtime, updates, true, pending_writes(3));
+    report(&runtime, updates, Some(true), pending_writes(3));
 
     let error = end_transaction(&runtime, owner, "db", "tab", TransactionEnd::Commit)
         .await
@@ -403,13 +474,13 @@ async fn idle_manual_commit_transactions_are_rolled_back_and_reported() {
 
     // Idle Manual commit transaction: rolled back.
     let idle_update = run(owner, "idle-db", "idle", driver.clone(), true);
-    report(&runtime, idle_update, true, pending_writes(1));
+    report(&runtime, idle_update, Some(true), pending_writes(1));
     // Auto-commit tab that opened a transaction itself: left to the driver.
     let begin = run(owner, "db", "auto", driver.clone(), false);
-    report(&runtime, begin, true, PendingChange::default());
+    report(&runtime, begin, Some(true), PendingChange::default());
     // Run in flight: not idle.
     let busy_update = run(owner, "db", "busy", driver.clone(), true);
-    report(&runtime, busy_update, true, pending_writes(1));
+    report(&runtime, busy_update, Some(true), pending_writes(1));
     let _in_flight = run(owner, "db", "busy", driver, true);
 
     // Other tests share the session table: sweep this test's owner only.

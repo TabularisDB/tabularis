@@ -7,11 +7,17 @@ const FOCUSABLE =
  * While `active`, moves focus to `initialFocus()` inside the dialog, keeps
  * Tab and Shift+Tab inside it, and returns focus to the element that had it
  * when the dialog closes.
+ *
+ * When the dialog's answer can remove that element (closing the tab whose
+ * button opened it), pass `fallbackFocus`: focus then returns once the
+ * answer has rendered, to the element if it is still there, otherwise to
+ * `fallbackFocus()`.
  */
 export function useDialogFocus(
     active: boolean,
     dialogRef: RefObject<HTMLElement | null>,
     initialFocus: () => HTMLElement | null,
+    fallbackFocus?: () => HTMLElement | null,
 ) {
     useEffect(() => {
         if (!active) return;
@@ -39,9 +45,14 @@ export function useDialogFocus(
         };
         document.addEventListener('keydown', trapTab, true);
 
+        const restoreFocus = () => {
+            const stillThere = previous instanceof HTMLElement && previous.isConnected;
+            (stillThere ? previous : fallbackFocus?.())?.focus();
+        };
         return () => {
             document.removeEventListener('keydown', trapTab, true);
-            if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+            if (fallbackFocus) requestAnimationFrame(restoreFocus);
+            else restoreFocus();
         };
-    }, [active, dialogRef, initialFocus]);
+    }, [active, dialogRef, initialFocus, fallbackFocus]);
 }

@@ -417,7 +417,7 @@ pub async fn execute_query(
         Ok(Ok((query_result, in_transaction))) => {
             if let Some(session) = tab_session.take() {
                 let change = run.pending_change([true]);
-                super::query_sessions::report(runtime, session, in_transaction, change);
+                super::query_sessions::report(runtime, session, Some(in_transaction), change);
             }
             enforce_response_size(policy, &query_result)?;
             log::info!(
@@ -624,7 +624,7 @@ pub async fn execute_query_batch(
         Ok(Ok((batch_results, in_transaction))) => {
             if let Some(session) = tab_session.take() {
                 let change = run.pending_change(batch_results.iter().map(|r| r.error.is_none()));
-                super::query_sessions::report(runtime, session, in_transaction, change);
+                super::query_sessions::report(runtime, session, Some(in_transaction), change);
             }
             enforce_response_size(policy, &batch_results)?;
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
@@ -891,7 +891,7 @@ pub(super) async fn driver_and_params(
 }
 
 /// End a tab-session run that returned no state (a failure, a cancellation)
-/// with the state the driver still holds.
+/// with the state the driver still holds, or none when it cannot tell.
 async fn report_held_state(
     runtime: &RuntimeContext,
     driver: &dyn DatabaseDriver,
@@ -901,10 +901,7 @@ async fn report_held_state(
     let Some(tab_session) = tab_session else {
         return;
     };
-    let in_transaction = driver
-        .session_in_transaction(tab_session.key())
-        .await
-        .unwrap_or(false);
+    let in_transaction = driver.session_in_transaction(tab_session.key()).await;
     super::query_sessions::report(runtime, tab_session, in_transaction, change);
 }
 

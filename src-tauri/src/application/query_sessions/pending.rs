@@ -57,6 +57,17 @@ impl PendingChange {
         }
     }
 
+    /// The count after a run that reported late, once a later operation
+    /// recorded the state of the same transaction: the statements it ran
+    /// still wait, unless one of them ended a transaction.
+    pub fn late(self, before: usize) -> usize {
+        if self.restarted {
+            before
+        } else {
+            before + self.added
+        }
+    }
+
     /// The count after the run, from the count before it and the state the
     /// driver reported. The driver has the last word: a transaction it reports
     /// closed (an implicit commit, an aborted transaction) has nothing pending.

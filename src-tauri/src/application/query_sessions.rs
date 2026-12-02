@@ -11,7 +11,7 @@ mod operation;
 mod pending;
 mod run;
 pub use idle::MANUAL_COMMIT_IDLE_TIMEOUT;
-use operation::SessionState;
+use operation::{Outcome, SessionState};
 pub use operation::{SessionOperation, IDLE_ROLLBACK_IN_PROGRESS};
 pub use pending::{PendingChange, StatementOutcome};
 pub use run::{manual_commit_run, SessionRun};
@@ -35,6 +35,8 @@ struct Session {
     /// one whose outcome is the session's state (see `operation`).
     issued: u64,
     applied: u64,
+    /// Changes each time a transaction of this session ends.
+    generation: u64,
     /// An idle rollback holds the session: new operations are refused.
     idle_rollback: bool,
 }
@@ -79,6 +81,7 @@ pub fn register(
         last_activity: Instant::now(),
         issued: 0,
         applied: 0,
+        generation: 0,
         idle_rollback: false,
     });
     let run = operation::start(&key, session)?;
@@ -89,25 +92,39 @@ pub fn register(
     Ok(run)
 }
 
-/// End a run with the transaction state the driver reported, and tell the
-/// editor the session's state.
+/// End a run with the transaction state the driver reported (`None` when it
+/// could not tell), and tell the editor the session's state.
 pub fn report(
     runtime: &RuntimeContext,
     run: SessionOperation,
-    in_transaction: bool,
+    in_transaction: Option<bool>,
     change: PendingChange,
 ) {
-    let owner = run.owner;
-    let (connection_id, tab_id) = (run.connection_id.clone(), run.tab_id.clone());
-    let state = operation::finish(run, |session| {
-        session.pending_statements = change.apply(session.pending_statements, in_transaction);
-        session.in_transaction = in_transaction;
-        session.saw_transaction |= in_transaction;
+    let outcome = Outcome {
+        in_transaction,
+        change,
+    };
+    finish_and_publish(runtime, run, outcome, |state| {
+        if state.manual_commit && state.in_transaction {
+            idle::start_sweep(runtime);
+        }
     });
-    if state.manual_commit && state.in_transaction {
-        idle::start_sweep(runtime);
-    }
-    emit_state(runtime, owner, TabState::of(&connection_id, &tab_id, state));
+}
+
+/// End `operation` with `outcome` and send the editor the resulting state.
+/// `also` runs with that state, under the session lock like the event.
+fn finish_and_publish(
+    runtime: &RuntimeContext,
+    operation: SessionOperation,
+    outcome: Outcome,
+    also: impl FnOnce(SessionState),
+) {
+    let owner = operation.owner;
+    let (connection_id, tab_id) = (operation.connection_id.clone(), operation.tab_id.clone());
+    operation::finish(operation, outcome, |state| {
+        emit_state(runtime, owner, TabState::of(&connection_id, &tab_id, state));
+        also(state);
+    });
 }
 
 /// What the editor shows for a tab: its transaction and the statements
@@ -184,22 +201,16 @@ pub async fn end_transaction(
         TransactionEnd::Commit => driver.commit_session(&key).await,
         TransactionEnd::Rollback => driver.rollback_session(&key).await,
     };
-    let in_transaction = match &outcome {
-        Ok(()) => false,
-        Err(_) => driver.session_in_transaction(&key).await.unwrap_or(true),
+    let in_transaction_after = match &outcome {
+        Ok(()) => Some(false),
+        Err(_) => driver.session_in_transaction(&key).await,
     };
-    let state = operation::finish(ending, |session| record(session, in_transaction));
-    emit_state(runtime, owner, TabState::of(connection_id, tab_id, state));
+    let ended = Outcome {
+        in_transaction: in_transaction_after,
+        change: PendingChange::default(),
+    };
+    finish_and_publish(runtime, ending, ended, |_| {});
     outcome
-}
-
-/// Record a state the host learned outside a run: an ended transaction has
-/// nothing pending, an open one keeps its count.
-fn record(session: &mut Session, in_transaction: bool) {
-    session.in_transaction = in_transaction;
-    if !in_transaction {
-        session.pending_statements = 0;
-    }
 }
 
 /// A tab transaction as the editor shows it, for a client that lost track of
