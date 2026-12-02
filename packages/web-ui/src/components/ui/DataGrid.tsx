@@ -1992,20 +1992,24 @@ export const DataGrid = React.memo(function DataGrid({
         [frozenOffsets, transposed],
     );
 
-    const editingRowIndex = editingCell?.rowIndex;
-    const editingColIndex = editingCell?.colIndex;
+    const editingCellSelector = editingCell
+        ? `td[data-row-index="${editingCell.rowIndex}"][data-col-index="${editingCell.colIndex}"]`
+        : null;
+    // Layout changes only keep the editor visible; scrollCellIntoView handles the frozen offsets.
     useEffect(() => {
-        if (resizePreview || editingRowIndex === undefined || editingColIndex === undefined) return;
-        const cell = parentRef.current?.querySelector<HTMLElement>(
-            `td[data-row-index="${editingRowIndex}"][data-col-index="${editingColIndex}"]`,
-        );
+        if (resizePreview || !editingCellSelector) return;
+        const cell = parentRef.current?.querySelector<HTMLElement>(editingCellSelector);
+        if (cell) scrollCellIntoView(cell);
+    }, [editingCellSelector, scrollCellIntoView, resizePreview]);
+
+    // Only entering or switching the logical edit cell moves focus.
+    useEffect(() => {
+        if (!editingCellSelector) return;
+        const cell = parentRef.current?.querySelector<HTMLElement>(editingCellSelector);
         if (!cell) return;
         const input = editInputRef.current ?? cell.querySelector('input');
-        if (frozenOffsets.size > 0) scrollCellIntoView(cell);
-        // Native focus scrolling can pull a sticky cell back to its natural
-        // position, or put an unfrozen editor behind the frozen prefix.
-        input?.focus({preventScroll: frozenOffsets.size > 0});
-    }, [editingRowIndex, editingColIndex, frozenOffsets, scrollCellIntoView, resizePreview]);
+        input?.focus({preventScroll: true});
+    }, [editingCellSelector]);
     useLayoutEffect(() => {
         if (columnWidths) return;
         // Wait until the grid is visible and its rows are rendered: a hidden

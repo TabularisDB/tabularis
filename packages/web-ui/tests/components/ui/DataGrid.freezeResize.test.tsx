@@ -1,4 +1,4 @@
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {DataGrid} from '@/components/ui/DataGrid';
@@ -20,8 +20,22 @@ const columns = ['id', 'status', 'note'];
 const data = [[1, 'needle', 'needle']];
 const selectedRows = new Set<number>();
 const onSelectionChange = vi.fn();
+const dateColumns = ['id', 'created', 'note'];
+const dateData = [[1, '2026-12-02', 'scheduled']];
+const dateMetadata = dateColumns.map((name, index) => ({
+    name,
+    data_type: ['INTEGER', 'DATE', 'TEXT'][index],
+    is_pk: index === 0,
+    is_nullable: false,
+    is_auto_increment: false,
+}));
 
-function renderGrid(transposed: boolean, {hasColumns = true, withPreviousResult = false} = {}) {
+function renderGrid(
+    transposed: boolean,
+    {hasColumns = true, withPreviousResult = false, withDateEditor = false} = {},
+) {
+    const currentColumns = withDateEditor ? dateColumns : columns;
+    const currentData = withDateEditor ? dateData : data;
     const result = (loaded: boolean, hiddenColumns?: ReadonlySet<number>) => (
         <KeybindingsContext.Provider
             value={{
@@ -47,13 +61,16 @@ function renderGrid(transposed: boolean, {hasColumns = true, withPreviousResult 
             )}
             <section aria-label="Current result">
                 <DataGrid
-                    columns={loaded ? columns : []}
-                    data={loaded ? data : []}
+                    columns={loaded ? currentColumns : []}
+                    data={loaded ? currentData : []}
                     selectedRows={selectedRows}
                     onSelectionChange={onSelectionChange}
                     transposed={transposed}
                     hiddenColumns={hiddenColumns}
-                    readonly
+                    readonly={!withDateEditor}
+                    tableName={withDateEditor ? 'events' : undefined}
+                    pkColumns={withDateEditor ? ['id'] : undefined}
+                    columnMetadata={withDateEditor ? dateMetadata : undefined}
                 />
             </section>
         </KeybindingsContext.Provider>
@@ -355,6 +372,49 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
             expect(input).toHaveFocus();
             expect(previousFocus).not.toHaveBeenCalled();
             expect(currentFocus).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([false, true])(
+        'keeps the DATE month focused during viewport resize (transposed=%s)',
+        async (transposed) => {
+            const user = userEvent.setup();
+            const {grid, cell, freezeThroughSecond} = renderGrid(transposed, {
+                withDateEditor: true,
+            });
+            await freezeThroughSecond();
+            const dateCell = cell(1);
+            expect(dateCell).toHaveClass('sticky');
+            await user.dblClick(dateCell);
+            const year = within(dateCell).getByRole('spinbutton');
+            expect(year).toHaveValue(2026);
+            expect(year).toHaveFocus();
+            const [, month] = within(dateCell).getAllByRole('combobox');
+            expect(month).toHaveValue('12');
+            await user.click(month);
+            await nextFrame();
+            expect(month).toHaveFocus();
+
+            await resizeViewports(800, 400, grid());
+            await nextFrame();
+            expect(month, 'same-size observer notification').toHaveFocus();
+            await resizeViewports(760, 400, grid());
+            await nextFrame();
+            expect(document.activeElement).toBe(month);
+
+            vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+            await user.keyboard('{Tab}');
+            const noteCell = cell(2);
+            const note = await within(noteCell).findByRole('textbox');
+            expect(note).toHaveValue('scheduled');
+            expect(note).toHaveFocus();
+
+            const reveal = vi.mocked(Element.prototype.scrollIntoView);
+            reveal.mockClear();
+            await resizeViewports(720, 400, grid());
+            await nextFrame();
+            expect(reveal.mock.contexts).toContain(noteCell);
+            expect(note).toHaveFocus();
         },
     );
 
