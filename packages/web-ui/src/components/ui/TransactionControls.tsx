@@ -58,7 +58,12 @@ export const TransactionControls = ({
 
     const manual = mode === 'manual';
     const lockReason = modeLockReason(mode, support, transaction, hasStagedGridEdits);
-    const canEnd = manual && transaction !== undefined && !busy;
+    // A transaction the tab holds can always be ended where the driver
+    // supports it, even if the switch shows auto-commit (a rerun that was
+    // closed while it ran may open one after the switch changed).
+    const holdsTransaction = transaction !== undefined && support === 'supported';
+    const showEnd = manual || holdsTransaction;
+    const canEnd = transaction !== undefined && !busy;
 
     return (
         <>
@@ -76,7 +81,7 @@ export const TransactionControls = ({
                     {t('editor.transaction.manualCommit')}
                 </span>
             </button>
-            {manual && (
+            {showEnd && (
                 <>
                     <button
                         type="button"

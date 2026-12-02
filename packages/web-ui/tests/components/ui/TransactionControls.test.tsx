@@ -94,4 +94,14 @@ describe('TransactionControls', () => {
         render(<Harness support="read-only" />);
         expect(screen.queryByRole('button')).toBeNull();
     });
+
+    it('offers Commit and Rollback for a transaction held in auto-commit', () => {
+        // A rerun closed while it ran opened it after the switch went to Auto.
+        render(<Harness initialMode="auto" transaction={openTransaction} />);
+        expect(screen.getByRole('button', {name: 'editor.transaction.commit'})).toHaveProperty(
+            'disabled',
+            false,
+        );
+        expect(screen.getByRole('button', {name: 'editor.transaction.rollback'})).toBeTruthy();
+    });
 });
