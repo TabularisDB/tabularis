@@ -1936,6 +1936,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             // Entry ids are reused per tab, so drop offsets from the previous run.
             clearEntryScrollTops(targetTabId);
+            // Single runs still in flight must not publish over this batch.
+            queryGenerationRef.current[targetTabId] =
+                (queryGenerationRef.current[targetTabId] ?? 0) + 1;
             const entries = createResultEntries(targetTabId, queries);
 
             setIsResultsCollapsed(false);
@@ -2372,6 +2375,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     });
                     const latest = tabsRef.current.find((t) => t.id === tab.id) ?? tab;
                     if (!latest.result?.pagination) return;
+                    // Another statement may be shown by now; its total is not this one.
+                    if (
+                        tab.type !== 'table' &&
+                        (lastRunQueryRef.current[tab.id] ?? latest.query) !== countTarget
+                    ) {
+                        return;
+                    }
                     updateTab(tab.id, {
                         result: {
                             ...latest.result,

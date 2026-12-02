@@ -25,6 +25,7 @@ import type {SlotComponentProps} from '@/types/pluginSlots';
 // without rendering the filter-value picker UI.
 let capturedRunStatement: ((sql: string) => void) | undefined;
 let capturedRun: (() => void) | undefined;
+let capturedRunAll: (() => void) | undefined;
 // The editor the Run button reads: its text and the cursor's offset in it.
 const editorState = {text: '', offset: 0};
 const fakeEditor = {
@@ -166,14 +167,17 @@ vi.mock('@/components/ui/ContextMenu', () => ({ContextMenu: () => null}));
 vi.mock('@/components/ui/SqlEditorWrapper', () => ({
     SqlEditorWrapper: ({
         onRun,
+        onRunAll,
         onRunStatement,
         onMount,
     }: {
         onRun: () => void;
+        onRunAll: () => void;
         onRunStatement?: (sql: string) => void;
         onMount?: (editor: unknown, monaco: unknown) => void;
     }) => {
         capturedRun = onRun;
+        capturedRunAll = onRunAll;
         capturedRunStatement = onRunStatement;
         useLayoutEffect(() => {
             onMount?.(fakeEditor, {});
@@ -346,8 +350,11 @@ function Harness({initialTabs}: {initialTabs: Tab[]}) {
     );
 }
 
-/** execute_query calls answered by hand, so a test decides which run finishes first. */
-function deferQueries() {
+/**
+ * execute_query calls (and, when asked, count_query calls) answered by hand,
+ * so a test decides which one finishes first.
+ */
+function deferQueries({deferCounts = false} = {}) {
     const pending: Array<{query: string; resolve: (result: QueryResult) => void}> = [];
     vi.mocked(invoke).mockImplementation((command, args) => {
         if (command === 'execute_query') {
@@ -355,7 +362,16 @@ function deferQueries() {
                 pending.push({query: (args as {query: string}).query, resolve});
             });
         }
-        if (command === 'count_query') return Promise.resolve(42);
+        if (command === 'execute_query_batch') return new Promise(() => {});
+        if (command === 'count_query') {
+            if (!deferCounts) return Promise.resolve(42);
+            return new Promise((resolve) => {
+                pending.push({
+                    query: `COUNT ${(args as {query: string}).query}`,
+                    resolve: resolve as unknown as (result: QueryResult) => void,
+                });
+            });
+        }
         if (command === 'export_query_to_file') return Promise.resolve({path: 'x'});
         return Promise.resolve([]);
     });
@@ -389,6 +405,8 @@ describe('statement run buttons in the editor', () => {
     beforeEach(() => {
         mocks.connectionId = 'connection-1';
         capturedRunStatement = undefined;
+        editorState.text = '';
+        editorState.offset = 0;
         latestTabs = [];
         vi.mocked(invoke).mockReset();
     });
@@ -436,6 +454,51 @@ describe('statement run buttons in the editor', () => {
 
         expect(latestTabs[0].result?.columns).toEqual(['b']);
         expect(latestTabs[0].results ?? []).toEqual([]);
+    });
+
+    it('keeps a running Run All batch when an older run returns several result sets', async () => {
+        const pending = deferQueries();
+        render(<Harness initialTabs={[consoleTab()]} />);
+
+        await runStatement('CALL two_sets()');
+        editorState.text = SCRIPT;
+        await act(async () => {
+            capturedRunAll?.();
+        });
+        const batch = latestTabs[0].results?.map((entry) => entry.query);
+        expect(batch).toEqual(['SELECT 1 AS a', 'SELECT 2 AS b']);
+
+        await answer(pending, 'CALL two_sets()', {
+            ...pageResult('first', false),
+            additional_results: [pageResult('second', false)],
+        } as QueryResult);
+
+        expect(latestTabs[0].results?.map((entry) => entry.query)).toEqual(batch);
+        expect(latestTabs[0].isLoading).toBe(true);
+    });
+
+    it('drops a row count that finishes after another statement is shown', async () => {
+        const pending = deferQueries({deferCounts: true});
+        render(<Harness initialTabs={[consoleTab()]} />);
+
+        await runStatement('SELECT 1 AS a');
+        await answer(pending, 'SELECT 1 AS a', pageResult('a'));
+        await act(async () => {
+            screen.getByTitle('editor.loadRowCount').click();
+        });
+        await runStatement('SELECT 2 AS b');
+        await answer(pending, 'SELECT 2 AS b', pageResult('b'));
+        await answer(pending, 'COUNT SELECT 1 AS a', 1000 as unknown as QueryResult);
+
+        expect(latestTabs[0].result?.columns).toEqual(['b']);
+        expect(latestTabs[0].result?.pagination?.total_rows).toBeNull();
+
+        // Counting the statement shown still fills in its total.
+        await act(async () => {
+            screen.getByTitle('editor.loadRowCount').click();
+        });
+        await answer(pending, 'COUNT SELECT 2 AS b', 7 as unknown as QueryResult);
+        expect(latestTabs[0].result?.pagination?.total_rows).toBe(7);
     });
 
     it('counts and exports the statement that produced the result, not the whole script', async () => {
