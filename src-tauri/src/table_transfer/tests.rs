@@ -35,6 +35,167 @@ fn run(
     apply(&conversion, value)
 }
 
+fn numeric(precision: u32, scale: u32) -> TargetType {
+    TargetType::Pg(PgTarget::Decimal {
+        precision: Some(precision),
+        scale: Some(scale),
+    })
+}
+
+#[test]
+fn numeric_must_fit_target_precision_and_scale() {
+    let target = || numeric(5, 2);
+    assert_eq!(
+        run(SourceKind::Decimal, target(), text("123.45")),
+        Ok(text("123.45"))
+    );
+    assert_eq!(
+        run(SourceKind::Decimal, target(), text("123.450")),
+        Ok(text("123.450"))
+    );
+    assert_eq!(
+        run(SourceKind::Decimal, target(), text("1.234")),
+        Err(ConvertError::Lossy)
+    );
+    assert_eq!(
+        run(SourceKind::Decimal, target(), text("1234.5")),
+        Err(ConvertError::OutOfRange)
+    );
+    assert_eq!(
+        run(SourceKind::Decimal, target(), TransferValue::Null),
+        Ok(TransferValue::Null)
+    );
+    assert_eq!(
+        run(SourceKind::Int, target(), TransferValue::Int(999)),
+        Ok(text("999"))
+    );
+    assert_eq!(
+        run(SourceKind::Int, target(), TransferValue::Int(1000)),
+        Err(ConvertError::OutOfRange)
+    );
+}
+
+#[test]
+fn integer_targets_check_range() {
+    let small = TargetType::Pg(PgTarget::Int(16));
+    assert!(run(SourceKind::Int, small.clone(), TransferValue::Int(32_767)).is_ok());
+    assert_eq!(
+        run(SourceKind::Int, small, TransferValue::Int(32_768)),
+        Err(ConvertError::OutOfRange)
+    );
+    let int = TargetType::Pg(PgTarget::Int(32));
+    assert_eq!(
+        run(SourceKind::Decimal, int.clone(), text("10.5")),
+        Err(ConvertError::Lossy)
+    );
+    assert_eq!(
+        run(SourceKind::Decimal, int.clone(), text("2147483648")),
+        Err(ConvertError::OutOfRange)
+    );
+    assert_eq!(
+        run(SourceKind::Decimal, int, text("-5.00")),
+        Ok(TransferValue::Int(-5))
+    );
+}
+
+#[test]
+fn sqlite_numeric_values_must_round_trip() {
+    let real = TargetType::Sqlite(SqliteTarget::Real);
+    assert_eq!(
+        run(SourceKind::Decimal, real.clone(), text("0.1")),
+        Ok(TransferValue::Float(0.1))
+    );
+    assert_eq!(
+        run(
+            SourceKind::Decimal,
+            real.clone(),
+            text("0.12345678901234567890123")
+        ),
+        Err(ConvertError::Lossy)
+    );
+    assert_eq!(
+        run(SourceKind::Decimal, real.clone(), text("NaN")),
+        Err(ConvertError::NonFinite)
+    );
+    assert_eq!(
+        run(SourceKind::Int, real, TransferValue::Int((1 << 53) + 1)),
+        Err(ConvertError::Lossy)
+    );
+    let any_number = TargetType::Sqlite(SqliteTarget::Numeric);
+    assert_eq!(
+        run(SourceKind::Decimal, any_number.clone(), text("42.00")),
+        Ok(TransferValue::Int(42))
+    );
+    assert_eq!(
+        run(SourceKind::Decimal, any_number, text("1.5")),
+        Ok(TransferValue::Float(1.5))
+    );
+    assert!(plan_conversion(SourceKind::Decimal, &TargetType::Sqlite(SqliteTarget::Text)).is_ok());
+}
+
+#[test]
+fn float32_targets_reject_double_precision_values() {
+    let real = TargetType::Pg(PgTarget::Float(32));
+    assert!(run(SourceKind::Float, real.clone(), TransferValue::Float(0.1)).is_ok());
+    assert_eq!(
+        run(
+            SourceKind::Float,
+            real,
+            TransferValue::Float(0.123456789012345)
+        ),
+        Err(ConvertError::Lossy)
+    );
+    let sqlite = TargetType::Sqlite(SqliteTarget::Real);
+    assert_eq!(
+        run(SourceKind::Float, sqlite, TransferValue::Float(f64::NAN)),
+        Err(ConvertError::NonFinite)
+    );
+    assert!(run(
+        SourceKind::Float,
+        TargetType::Pg(PgTarget::Float(64)),
+        TransferValue::Float(f64::INFINITY)
+    )
+    .is_ok());
+}
+
+#[test]
+fn text_length_is_counted_in_characters() {
+    let target = TargetType::Pg(PgTarget::Text { max_len: Some(3) });
+    assert_eq!(
+        run(SourceKind::Text, target.clone(), text("héé")),
+        Ok(text("héé"))
+    );
+    assert_eq!(
+        run(SourceKind::Text, target, text("日本語子")),
+        Err(ConvertError::TooLong)
+    );
+}
+
+#[test]
+fn temporal_precision_is_not_rounded() {
+    let target = TargetType::Pg(PgTarget::Timestamp { precision: Some(0) });
+    assert!(run(
+        SourceKind::Timestamp,
+        target.clone(),
+        text("2024-01-02 03:04:05")
+    )
+    .is_ok());
+    assert_eq!(
+        run(SourceKind::Timestamp, target, text("2024-01-02 03:04:05.5")),
+        Err(ConvertError::Lossy)
+    );
+}
+
+#[test]
+fn sqlite_json_columns_refuse_bare_numbers() {
+    let target = TargetType::Sqlite(SqliteTarget::Json);
+    assert!(run(SourceKind::Json, target.clone(), text("{\"a\":1}")).is_ok());
+    assert_eq!(
+        run(SourceKind::Json, target, text("123")),
+        Err(ConvertError::Lossy)
+    );
+}
+
 #[test]
 fn bool_and_bytes_conversions() {
     let target = TargetType::Sqlite(SqliteTarget::Integer);
@@ -48,6 +209,22 @@ fn bool_and_bytes_conversions() {
     assert!(plan_conversion(SourceKind::Bytes, &TargetType::Sqlite(SqliteTarget::Text)).is_err());
 }
 
+#[test]
+fn implicit_coercions_are_refused() {
+    let pg = |t| TargetType::Pg(t);
+    assert!(plan_conversion(SourceKind::Int, &pg(PgTarget::Text { max_len: None })).is_err());
+    assert!(plan_conversion(SourceKind::Text, &pg(PgTarget::Jsonb)).is_err());
+    assert!(plan_conversion(
+        SourceKind::Timestamp,
+        &pg(PgTarget::TimestampTz { precision: None })
+    )
+    .is_err());
+    assert!(plan_conversion(SourceKind::Float, &pg(PgTarget::Int(32))).is_err());
+    assert!(plan_conversion(SourceKind::Int, &TargetType::Sqlite(SqliteTarget::Text)).is_err());
+    assert!(plan_conversion(SourceKind::Text, &TargetType::Sqlite(SqliteTarget::Integer)).is_err());
+}
+
+#[test]
 fn sqlite_declared_types_follow_affinity_rules() {
     assert_eq!(
         classify_sqlite_target("BIGINT", false),
@@ -231,6 +408,59 @@ fn explicit_skip_is_not_an_issue_but_duplicates_and_unknowns_are() {
     assert!(found.contains(&"unknownTargetColumn".to_string()));
 }
 
+#[test]
+fn plan_never_creates_tables_and_rejects_same_table() {
+    let source = [column("id", "integer")];
+    let missing = plan(&selection(vec![]), &source, &[], TransferDialect::Postgres);
+    assert_eq!(codes(&missing), vec!["targetTableNotFound"]);
+    let same = build_table_plan(&PlanInputs {
+        selection: &selection(vec![]),
+        source_columns: &source,
+        target_columns: &source,
+        target_dialect: TransferDialect::Postgres,
+        target_strict: false,
+        estimated_rows: None,
+        same_table: true,
+    });
+    assert!(codes(&same).contains(&"sourceEqualsTarget".to_string()));
+}
+
+#[test]
+fn generated_and_unsupported_target_columns_block() {
+    let source = [column("id", "integer")];
+    let mut generated = column("id", "integer");
+    generated.is_generated = true;
+    assert!(codes(&plan(
+        &selection(vec![]),
+        &source,
+        &[generated],
+        TransferDialect::Postgres
+    ))
+    .contains(&"targetColumnGenerated".to_string()));
+    let target = [column("id", "inet")];
+    assert!(codes(&plan(
+        &selection(vec![]),
+        &source,
+        &target,
+        TransferDialect::Postgres
+    ))
+    .contains(&"unsupportedTargetType".to_string()));
+}
+
+#[test]
+fn pg_target_reads_precision_from_declared_type() {
+    let mut ts = column("at", "timestamp without time zone");
+    ts.full_type = Some("timestamp(3) without time zone".into());
+    let source = [column("at", "timestamp without time zone")];
+    let planned = plan(
+        &selection(vec![]),
+        &source,
+        &[ts],
+        TransferDialect::Postgres,
+    );
+    assert_eq!(planned.bindings[0].conversion.rule, ConversionRule::Checked);
+}
+
 // --- Regression tests for SQLite source type classification (#631 review #3) ---
 
 #[test]
@@ -338,4 +568,101 @@ fn fractional_decimals_are_still_judged_by_their_text() {
         decimal_to_real(text("0.30000000000000004")),
         Ok(TransferValue::Float(0.30000000000000004))
     );
+}
+
+// --- Capability-driven pairs ---
+
+fn manifest(
+    id: &str,
+    table_copy: bool,
+    dialect: Option<crate::drivers::driver_trait::SqlDialect>,
+) -> crate::drivers::driver_trait::PluginManifest {
+    let mut manifest = crate::plugins::driver::test_manifest();
+    manifest.id = id.to_string();
+    manifest.capabilities.table_copy = table_copy;
+    manifest.capabilities.sql_dialect = dialect;
+    manifest
+}
+
+fn postgres_plugin(id: &str) -> crate::drivers::driver_trait::PluginManifest {
+    manifest(
+        id,
+        true,
+        Some(crate::drivers::driver_trait::SqlDialect::Postgres),
+    )
+}
+
+fn sqlite_manifest() -> crate::drivers::driver_trait::PluginManifest {
+    manifest(
+        "sqlite",
+        false,
+        Some(crate::drivers::driver_trait::SqlDialect::Sqlite),
+    )
+}
+
+#[test]
+fn a_postgres_dialect_plugin_with_table_copy_pairs_with_itself_and_sqlite() {
+    let manifests = [sqlite_manifest(), postgres_plugin("postgresql")];
+    assert!(ensure_supported_pair(&manifests, "postgresql", "postgresql").is_ok());
+    assert!(ensure_supported_pair(&manifests, "postgresql", "sqlite").is_ok());
+    assert!(ensure_supported_pair(&manifests, "sqlite", "sqlite").is_ok());
+    assert!(ensure_supported_pair(&manifests, "sqlite", "postgresql").is_err());
+}
+
+#[test]
+fn the_pairs_follow_the_declared_capability_not_the_driver_id() {
+    let postgres = crate::drivers::driver_trait::SqlDialect::Postgres;
+    let manifests = [
+        sqlite_manifest(),
+        postgres_plugin("my-pg-fork"),
+        manifest("no-table-copy", false, Some(postgres)),
+        manifest(
+            "wrong-dialect",
+            true,
+            Some(crate::drivers::driver_trait::SqlDialect::Mysql),
+        ),
+        manifest("undeclared-dialect", true, None),
+    ];
+    assert!(ensure_supported_pair(&manifests, "my-pg-fork", "sqlite").is_ok());
+    assert!(ensure_supported_pair(&manifests, "my-pg-fork", "my-pg-fork").is_ok());
+    for id in ["no-table-copy", "wrong-dialect", "undeclared-dialect"] {
+        assert!(
+            ensure_supported_pair(&manifests, id, "sqlite").is_err(),
+            "{id}"
+        );
+        assert!(
+            ensure_supported_pair(&manifests, "my-pg-fork", id).is_err(),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn two_postgres_plugins_pair_with_each_other() {
+    let manifests = [postgres_plugin("postgresql"), postgres_plugin("my-pg-fork")];
+    assert!(ensure_supported_pair(&manifests, "postgresql", "my-pg-fork").is_ok());
+    assert!(ensure_supported_pair(&manifests, "my-pg-fork", "postgresql").is_ok());
+}
+
+#[test]
+fn without_a_copy_capable_plugin_only_sqlite_pairs_with_itself() {
+    let pairs = capabilities(&[sqlite_manifest()]).pairs;
+    assert_eq!(pairs.len(), 1);
+    assert_eq!(
+        (pairs[0].source.as_str(), pairs[0].target.as_str()),
+        ("sqlite", "sqlite")
+    );
+}
+
+#[test]
+fn dialect_comes_from_the_manifest() {
+    assert_eq!(
+        dialect_for_manifest(&sqlite_manifest()),
+        Some(TransferDialect::Sqlite)
+    );
+    assert_eq!(
+        dialect_for_manifest(&postgres_plugin("anything")),
+        Some(TransferDialect::Postgres)
+    );
+    assert_eq!(dialect_for_manifest(&manifest("x", false, None)), None);
 }

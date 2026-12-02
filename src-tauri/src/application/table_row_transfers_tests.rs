@@ -59,26 +59,6 @@ fn dropping_the_registration_cancels_and_unregisters() {
     assert!(state.table_transfers.lock().unwrap().is_empty());
 }
 
-fn types_plan(
-    kind: crate::table_transfer::SourceKind,
-    target: &crate::table_transfer::TargetType,
-) -> crate::table_transfer::Conversion {
-    let _ = (kind, target);
-    crate::table_transfer::Conversion {
-        op: crate::table_transfer::Op::Copy,
-        out: crate::table_transfer::OutKind::Int,
-        rule: crate::table_transfer::ConversionRule::Exact,
-    }
-}
-
-fn selection() -> TableSelection {
-    TableSelection {
-        source_table: "src".into(),
-        target_table: "dst".into(),
-        columns: vec![],
-    }
-}
-
 fn sqlite_params(path: &std::path::Path) -> ConnectionParams {
     ConnectionParams {
         driver: "sqlite".into(),
@@ -560,4 +540,462 @@ async fn a_numeric_column_copied_into_an_untyped_column_keeps_its_storage_class(
             .unwrap();
     assert_eq!(stored[0], ("real".into(), 1.2345678901234567));
     assert_eq!(stored[1].0, "integer");
+}
+
+// --- Plugin-backed copy (fake plugin process) ---
+
+use serde_json::json;
+use std::sync::Mutex;
+
+/// What a fake PostgreSQL plugin saw and how it answers.
+#[derive(Default)]
+struct FakePlugin {
+    /// Pages `read_rows` serves in order; the last repeats forever.
+    pages: Vec<serde_json::Value>,
+    calls: Vec<String>,
+    inserted: Vec<serde_json::Value>,
+    /// `on_conflict` of each `insert_records`.
+    conflicts: Vec<String>,
+    /// `read_rows` returns this error on its n-th call (1-based).
+    fail_read_on: Option<usize>,
+    reads: usize,
+    skipped_per_batch: u64,
+}
+
+fn pg_manifest(version: &str) -> crate::drivers::driver_trait::PluginManifest {
+    let mut manifest = crate::plugins::driver::test_manifest();
+    manifest.id = "postgresql".into();
+    manifest.version = version.into();
+    manifest.capabilities.table_copy = true;
+    manifest.capabilities.sql_dialect = Some(crate::drivers::driver_trait::SqlDialect::Postgres);
+    manifest
+}
+
+fn fake_driver(version: &str, plugin: Arc<Mutex<FakePlugin>>) -> Arc<dyn DatabaseDriver> {
+    Arc::new(crate::plugins::driver::test_driver_with_manifest(
+        pg_manifest(version),
+        move |request| {
+            let mut state = plugin.lock().unwrap();
+            state.calls.push(request.method.clone());
+            match request.method.as_str() {
+                "read_rows" => {
+                    state.reads += 1;
+                    if state.fail_read_on == Some(state.reads) {
+                        return Err("read_rows: the source went away".into());
+                    }
+                    let index = (state.reads - 1).min(state.pages.len() - 1);
+                    Ok(state.pages[index].clone())
+                }
+                "insert_records" => {
+                    state.conflicts.push(
+                        request.params["on_conflict"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string(),
+                    );
+                    let rows = request.params["rows"].clone();
+                    let skipped = state.skipped_per_batch;
+                    let count = rows.as_array().map_or(0, |r| r.len()) as u64;
+                    state.inserted.push(rows);
+                    Ok(json!({"affected_rows": count - skipped, "skipped": skipped}))
+                }
+                "release_session" => Ok(json!({"released": true})),
+                other => Err(format!("unexpected {other}")),
+            }
+        },
+    ))
+}
+
+fn pg_endpoint(version: &str, plugin: Arc<Mutex<FakePlugin>>) -> Endpoint {
+    Endpoint {
+        driver: "postgresql".into(),
+        dialect: TransferDialect::Postgres,
+        params: ConnectionParams {
+            driver: "postgresql".into(),
+            database: DatabaseSelection::Single("db".into()),
+            ..Default::default()
+        },
+        schema: "public".into(),
+        drv: fake_driver(version, plugin),
+    }
+}
+
+fn int_text_planned() -> PlannedTable {
+    use crate::table_transfer::*;
+    let columns = [("id", "bigint"), ("name", "text")];
+    let source: Vec<_> = columns.iter().map(|(n, t)| table_column(n, t)).collect();
+    build_table_plan(&PlanInputs {
+        selection: &pick("src", "dst"),
+        source_columns: &source,
+        target_columns: &source,
+        target_dialect: TransferDialect::Postgres,
+        target_strict: false,
+        estimated_rows: None,
+        same_table: false,
+    })
+}
+
+fn table_column(name: &str, data_type: &str) -> crate::models::TableColumn {
+    serde_json::from_value(json!({
+        "name": name, "data_type": data_type, "is_pk": false, "is_nullable": true,
+        "is_auto_increment": false,
+    }))
+    .unwrap()
+}
+
+fn page_of(ids: std::ops::RangeInclusive<i64>, has_more: bool) -> serde_json::Value {
+    json!({
+        "columns": [{"name": "id", "type": "int8"}, {"name": "name", "type": "text"}],
+        "rows": ids.map(|i| json!([i, format!("n{i}")])).collect::<Vec<_>>(),
+        "has_more": has_more, "page": 1, "page_size": 2,
+    })
+}
+
+async fn run_plugin_copy(
+    dir: &std::path::Path,
+    version: &str,
+    plugin: Arc<Mutex<FakePlugin>>,
+    conflict: ConflictMode,
+    cancel: bool,
+) -> TableTransferTableResult {
+    let planned = int_text_planned();
+    assert!(!planned.plan.blocking, "{:?}", planned.plan.issues);
+    let job = Job {
+        runtime: runtime(dir),
+        session_id: None,
+        transfer_id: "plugin-copy".into(),
+        cancel: Arc::new(AtomicBool::new(cancel)),
+        source: pg_endpoint(version, plugin.clone()),
+        target: pg_endpoint(version, plugin),
+        conflict,
+        batch_rows: 2,
+        total_tables: 1,
+    };
+    run_job(job, vec![planned]).await.tables.remove(0)
+}
+
+fn count(plugin: &Mutex<FakePlugin>, method: &str) -> usize {
+    plugin
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .filter(|c| *c == method)
+        .count()
+}
+
+#[tokio::test]
+async fn a_plugin_copy_pages_until_has_more_is_false_and_releases_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![
+            page_of(1..=2, true),
+            page_of(3..=4, true),
+            page_of(5..=5, false),
+        ],
+        ..Default::default()
+    }));
+    let result = run_plugin_copy(
+        dir.path(),
+        "1.0.0-rc.15",
+        plugin.clone(),
+        ConflictMode::Fail,
+        false,
+    )
+    .await;
+    assert_eq!(result.error, None);
+    assert_eq!(result.status, TransferStatus::Completed);
+    assert_eq!(
+        (result.rows_read, result.rows_written, result.rows_skipped),
+        (5, 5, 0)
+    );
+    assert_eq!(count(&plugin, "read_rows"), 3);
+    assert_eq!(count(&plugin, "insert_records"), 3);
+    assert_eq!(count(&plugin, "release_session"), 1);
+    let state = plugin.lock().unwrap();
+    assert_eq!(state.conflicts, vec!["fail"; 3]);
+    assert_eq!(state.inserted[0][0], json!({"id": 1, "name": "n1"}));
+}
+
+#[tokio::test]
+async fn skip_mode_asks_for_skip_and_reports_the_skipped_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![page_of(1..=2, false)],
+        skipped_per_batch: 1,
+        ..Default::default()
+    }));
+    let result = run_plugin_copy(
+        dir.path(),
+        "1.0.0-rc.15",
+        plugin.clone(),
+        ConflictMode::Skip,
+        false,
+    )
+    .await;
+    assert_eq!(
+        (result.rows_read, result.rows_written, result.rows_skipped),
+        (2, 1, 1)
+    );
+    assert_eq!(plugin.lock().unwrap().conflicts, vec!["skip"]);
+}
+
+#[tokio::test]
+async fn an_empty_plugin_source_completes_and_still_releases_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![json!({"columns": [], "rows": [], "has_more": false})],
+        ..Default::default()
+    }));
+    let result = run_plugin_copy(
+        dir.path(),
+        "1.0.0-rc.15",
+        plugin.clone(),
+        ConflictMode::Fail,
+        false,
+    )
+    .await;
+    assert_eq!(result.status, TransferStatus::Completed);
+    assert_eq!(count(&plugin, "insert_records"), 0);
+    assert_eq!(count(&plugin, "release_session"), 1);
+}
+
+#[tokio::test]
+async fn a_read_failure_keeps_earlier_batches_and_releases_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![page_of(1..=2, true), page_of(3..=4, true)],
+        fail_read_on: Some(2),
+        ..Default::default()
+    }));
+    let result = run_plugin_copy(
+        dir.path(),
+        "1.0.0-rc.15",
+        plugin.clone(),
+        ConflictMode::Fail,
+        false,
+    )
+    .await;
+    assert_eq!(result.status, TransferStatus::Failed);
+    assert_eq!(result.rows_written, 2);
+    assert!(result.error.unwrap().contains("source went away"));
+    assert_eq!(count(&plugin, "release_session"), 1);
+}
+
+#[tokio::test]
+async fn a_transfer_cancelled_before_the_first_page_reads_nothing_but_still_releases() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![page_of(1..=2, true)],
+        ..Default::default()
+    }));
+    let result = run_plugin_copy(
+        dir.path(),
+        "1.0.0-rc.15",
+        plugin.clone(),
+        ConflictMode::Fail,
+        true,
+    )
+    .await;
+    assert_eq!(result.status, TransferStatus::NotStarted);
+    assert_eq!(count(&plugin, "read_rows"), 0);
+}
+
+#[tokio::test]
+async fn an_unfixed_plugin_page_cut_by_the_size_budget_stops_before_writing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // limit 2, one row returned, more to come: the size budget cut the page.
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![page_of(1..=1, true), page_of(1..=2, false)],
+        ..Default::default()
+    }));
+    let result = run_plugin_copy(
+        dir.path(),
+        "1.0.0-rc.15",
+        plugin.clone(),
+        ConflictMode::Fail,
+        false,
+    )
+    .await;
+    assert_eq!(result.status, TransferStatus::Failed);
+    assert!(result.error.unwrap().contains("rc.16"));
+    assert_eq!(count(&plugin, "insert_records"), 0);
+    assert_eq!(count(&plugin, "release_session"), 1);
+
+    let fixed = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![page_of(1..=1, true), page_of(2..=2, false)],
+        ..Default::default()
+    }));
+    let result = run_plugin_copy(
+        dir.path(),
+        "1.0.0-rc.16",
+        fixed.clone(),
+        ConflictMode::Fail,
+        false,
+    )
+    .await;
+    assert_eq!(result.status, TransferStatus::Completed);
+    assert_eq!(result.rows_written, 2);
+}
+
+#[tokio::test]
+async fn a_value_the_plugin_cannot_write_exactly_fails_the_batch_before_any_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let blob_text = json!({
+        "columns": [{"name": "id", "type": "int8"}, {"name": "name", "type": "text"}],
+        "rows": [[1, "fine"], [2, "BLOB:1:a:Zg=="]],
+        "has_more": false,
+    });
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![blob_text],
+        ..Default::default()
+    }));
+    let result = run_plugin_copy(
+        dir.path(),
+        "1.0.0-rc.15",
+        plugin.clone(),
+        ConflictMode::Fail,
+        false,
+    )
+    .await;
+    assert_eq!(result.status, TransferStatus::Failed);
+    let error = result.error.unwrap();
+    assert!(
+        error.contains("row 2") && error.contains("\"name\""),
+        "{error}"
+    );
+    assert!(!error.contains("Zg=="));
+    assert_eq!(count(&plugin, "insert_records"), 0);
+    assert_eq!(count(&plugin, "release_session"), 1);
+}
+
+#[tokio::test]
+async fn a_plugin_source_can_write_into_sqlite() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![page_of(1..=2, true), page_of(3..=3, false)],
+        ..Default::default()
+    }));
+    let target = sqlite_endpoint(&dir.path().join("t.db")).await;
+    let pool = get_sqlite_pool(&target.params).await.unwrap();
+    sqlx::query("DROP TABLE dst").execute(&pool).await.unwrap();
+    sqlx::query("CREATE TABLE dst (id INTEGER PRIMARY KEY, name TEXT)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let source = pg_endpoint("1.0.0-rc.15", plugin.clone());
+    let source_columns = [table_column("id", "bigint"), table_column("name", "text")];
+    let target_columns = target
+        .drv
+        .get_columns(&target.params, "dst", None)
+        .await
+        .unwrap();
+    let planned = build_table_plan(&PlanInputs {
+        selection: &pick("src", "dst"),
+        source_columns: &source_columns,
+        target_columns: &target_columns,
+        target_dialect: TransferDialect::Sqlite,
+        target_strict: false,
+        estimated_rows: None,
+        same_table: false,
+    });
+    assert!(!planned.plan.blocking, "{:?}", planned.plan.issues);
+    let job = Job {
+        runtime: runtime(dir.path()),
+        session_id: None,
+        transfer_id: "pg-to-sqlite".into(),
+        cancel: Arc::new(AtomicBool::new(false)),
+        source,
+        target,
+        conflict: ConflictMode::Fail,
+        batch_rows: 2,
+        total_tables: 1,
+    };
+    let result = run_job(job, vec![planned]).await.tables.remove(0);
+    assert_eq!(result.error, None);
+    assert_eq!(result.rows_written, 3);
+    let rows: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM dst ORDER BY id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![(1, "n1".into()), (2, "n2".into()), (3, "n3".into())]
+    );
+    assert_eq!(count(&plugin, "release_session"), 1);
+}
+
+#[tokio::test]
+async fn the_postgres_side_of_a_copy_is_never_the_same_table_when_the_servers_differ() {
+    let a = pg_endpoint("1.0.0-rc.15", Arc::default());
+    let mut b = pg_endpoint("1.0.0-rc.15", Arc::default());
+    let mut a = a;
+    a.params.host = Some("db-one".into());
+    b.params.host = Some("db-two".into());
+    assert!(!reaches_same_database(
+        &a.params,
+        &b.params,
+        TransferDialect::Postgres
+    ));
+    b.params.host = Some("DB-ONE".into());
+    assert!(reaches_same_database(
+        &a.params,
+        &b.params,
+        TransferDialect::Postgres
+    ));
+    // Sockets are never provable from the names alone.
+    a.params.unix_socket_path = Some("/tmp".into());
+    assert!(!reaches_same_database(
+        &a.params,
+        &b.params,
+        TransferDialect::Postgres
+    ));
+}
+
+#[tokio::test]
+async fn a_cancel_that_lands_mid_copy_stops_after_the_batch_and_releases_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = Arc::new(Mutex::new(FakePlugin {
+        pages: vec![
+            page_of(1..=2, true),
+            page_of(3..=4, true),
+            page_of(5..=6, false),
+        ],
+        ..Default::default()
+    }));
+    let planned = int_text_planned();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let job = Job {
+        runtime: runtime(dir.path()),
+        session_id: None,
+        transfer_id: "cancel-mid".into(),
+        cancel: cancel.clone(),
+        source: pg_endpoint("1.0.0-rc.16", plugin.clone()),
+        target: pg_endpoint("1.0.0-rc.16", plugin.clone()),
+        conflict: ConflictMode::Fail,
+        batch_rows: 2,
+        total_tables: 1,
+    };
+    // Raise the flag once the first batch has been written.
+    let watcher = {
+        let plugin = plugin.clone();
+        tokio::spawn(async move {
+            loop {
+                if !plugin.lock().unwrap().inserted.is_empty() {
+                    cancel.store(true, Ordering::SeqCst);
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+    };
+    let result = run_job(job, vec![planned]).await.tables.remove(0);
+    watcher.await.unwrap();
+    assert_eq!(result.status, TransferStatus::Cancelled);
+    assert!(
+        result.rows_written >= 2 && result.rows_written < 6,
+        "{}",
+        result.rows_written
+    );
+    assert_eq!(count(&plugin, "release_session"), 1);
 }

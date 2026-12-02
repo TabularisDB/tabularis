@@ -232,7 +232,7 @@ pub async fn execute(
             Ok(serde_json::Value::Null)
         }
         DatabaseTransferCommand::GetTableTransferCapabilities => {
-            json(table_row_transfers::get_capabilities())
+            json(table_row_transfers::get_capabilities().await)
         }
         DatabaseTransferCommand::PlanTableTransfer { request } => {
             json(table_row_transfers::plan(runtime, session_id, request).await?)

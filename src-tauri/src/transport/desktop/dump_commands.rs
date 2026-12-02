@@ -80,7 +80,7 @@ pub async fn import_database(
 
 #[tauri::command]
 pub async fn get_table_transfer_capabilities() -> Result<TableTransferCapabilities, String> {
-    Ok(table_row_transfers::get_capabilities())
+    Ok(table_row_transfers::get_capabilities().await)
 }
 
 #[tauri::command]
