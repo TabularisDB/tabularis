@@ -1636,25 +1636,44 @@ pub(crate) enum RetiredPools {
 /// Take every pool of a saved connection out of the registry without closing
 /// it. A pool opened for the connection afterwards is a new one, so closing
 /// the returned pools later never closes it.
+#[cfg(test)]
 pub(crate) async fn retire_pools_for_connection_id(
     driver: &str,
     connection_id: &str,
 ) -> RetiredPools {
+    retire_pools_for_connection_id_with(driver, connection_id, || ())
+        .await
+        .0
+}
+
+/// Like [`retire_pools_for_connection_id`], and runs `while_retiring` under
+/// the driver's pool registry write lock, after the pools have left it. No
+/// pool can be opened for the connection between the two, so state that
+/// `while_retiring` takes belongs to the retired pools and not to a pool
+/// opened later.
+pub(crate) async fn retire_pools_for_connection_id_with<T>(
+    driver: &str,
+    connection_id: &str,
+    while_retiring: impl FnOnce() -> T,
+) -> (RetiredPools, T) {
     let prefix = connection_pool_prefix(driver, connection_id);
     match driver {
-        "mysql" => RetiredPools::MySql(remove_pools_with_prefix(
-            &mut *MYSQL_POOLS.write().await,
-            &prefix,
-        )),
-        "postgres" => RetiredPools::Postgres(remove_pools_with_prefix(
-            &mut *POSTGRES_POOLS.write().await,
-            &prefix,
-        )),
-        "sqlite" => RetiredPools::Sqlite(remove_pools_with_prefix(
-            &mut *SQLITE_POOLS.write().await,
-            &prefix,
-        )),
-        _ => RetiredPools::None,
+        "mysql" => {
+            let mut pools = MYSQL_POOLS.write().await;
+            let retired = remove_pools_with_prefix(&mut pools, &prefix);
+            (RetiredPools::MySql(retired), while_retiring())
+        }
+        "postgres" => {
+            let mut pools = POSTGRES_POOLS.write().await;
+            let retired = remove_pools_with_prefix(&mut pools, &prefix);
+            (RetiredPools::Postgres(retired), while_retiring())
+        }
+        "sqlite" => {
+            let mut pools = SQLITE_POOLS.write().await;
+            let retired = remove_pools_with_prefix(&mut pools, &prefix);
+            (RetiredPools::Sqlite(retired), while_retiring())
+        }
+        _ => (RetiredPools::None, while_retiring()),
     }
 }
 

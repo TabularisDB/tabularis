@@ -339,20 +339,25 @@ async fn handle_connection_failure(
     connection_id: &str,
     error: &str,
 ) {
-    // The pools leave the registry before the holders are taken. A session that
-    // opens the connection once it has no holders gets a new pool, and only the
-    // pools of the failed connection are closed below.
-    let retired = retire_pools(runtime, connection_id).await;
-    crate::health_check::unregister_connection(connection_id).await;
-    let owners = take_owners(state, connection_id);
-    release_sessions(runtime, &owners, connection_id).await;
+    // The holders are taken under the pool registry lock, as the pools leave
+    // it. A session that opens the connection afterwards gets a new pool and
+    // keeps its hold, so only the failed connection's sessions are released and
+    // only its pools are closed below. The connection stays registered while
+    // such a session holds it: sessions record their hold before registering.
+    let (retired, failed_owners) =
+        retire_pools_with(runtime, connection_id, || take_owners(state, connection_id)).await;
+    crate::health_check::unregister_connection_if(connection_id, || {
+        owners(state, connection_id).is_empty()
+    })
+    .await;
+    release_sessions(runtime, &failed_owners, connection_id).await;
     close_retired(retired, connection_id).await;
 
     let payload = serde_json::json!({
         "connectionId": connection_id,
         "error": error,
     });
-    for owner in owners {
+    for owner in failed_owners {
         if let Err(e) =
             runtime
                 .events
@@ -372,25 +377,34 @@ async fn close_connection_resources(
     owners: &[Uuid],
     connection_id: &str,
 ) -> usize {
-    let retired = retire_pools(runtime, connection_id).await;
+    let (retired, ()) = retire_pools_with(runtime, connection_id, || ()).await;
     let released = release_sessions(runtime, owners, connection_id).await;
     close_retired(retired, connection_id).await;
     released
 }
 
 /// Take the connection's pools out of the registry, to be closed by
-/// `close_retired` once its sessions are released.
-async fn retire_pools(
+/// `close_retired` once its sessions are released, and run `while_retiring`
+/// under the pool registry lock. When the driver can't be looked up no pools
+/// are retired, and `while_retiring` still runs.
+async fn retire_pools_with<T>(
     runtime: &RuntimeContext,
     connection_id: &str,
-) -> Option<crate::pool_manager::RetiredPools> {
+    while_retiring: impl FnOnce() -> T,
+) -> (Option<crate::pool_manager::RetiredPools>, T) {
     match crate::application::connections::saved_connection_driver(runtime, connection_id) {
         Ok(driver) => {
-            Some(crate::pool_manager::retire_pools_for_connection_id(&driver, connection_id).await)
+            let (retired, value) = crate::pool_manager::retire_pools_for_connection_id_with(
+                &driver,
+                connection_id,
+                while_retiring,
+            )
+            .await;
+            (Some(retired), value)
         }
         Err(err) => {
             log::warn!("Health check: cannot close pools for {connection_id}: {err}");
-            None
+            (None, while_retiring())
         }
     }
 }
