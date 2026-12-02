@@ -6785,6 +6785,7 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "toon-format",
+ "tower",
  "tower-http",
  "ulid",
  "url",
