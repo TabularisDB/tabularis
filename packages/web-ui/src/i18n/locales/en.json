@@ -1289,6 +1289,7 @@
       "title": "Keyboard Shortcuts",
       "searchPlaceholder": "Search actions or shortcuts",
       "noMatches": "No shortcuts match your search.",
+      "customized": "customized",
       "categories": {
         "editor": "Editor",
         "navigation": "Navigation",
@@ -1337,7 +1338,10 @@
       "findInGrid": "Find in results",
       "extendCellRangeToEdge": "Extend cell range to edge",
       "selectRow": "Select row",
-      "selectColumn": "Select column"
+      "selectColumn": "Select column",
+      "showShortcuts": "Show keyboard shortcuts",
+      "overlaySubtitle": "Press ? outside a text field to open this list",
+      "editInSettings": "Edit in Settings"
     },
     "aiActivity": "AI Activity",
     "storage": {
@@ -1797,7 +1801,19 @@
       "noResults": "No results",
       "loadedRowsOnly": "Loaded rows only ({{loaded}})",
       "loadedRowsOfTotal": "Loaded rows only ({{loaded}} of {{total}})",
-      "loadedRowsHint": "Find searches the rows already loaded in the grid. Filter the table or refine the query to search every row."
+      "loadedRowsHint": "Find searches the rows already loaded in the grid. Filter the table or refine the query to search every row.",
+      "wholeCell": "Match whole cell",
+      "regex": "Use regular expression",
+      "invalidRegex": "Invalid regular expression",
+      "scope": "Search in",
+      "allColumns": "All columns",
+      "selectedColumns": "Selected columns",
+      "replaceOptions": "Replace…",
+      "replacement": "Replace with",
+      "replaceCurrent": "Replace",
+      "replaceAll": "Replace all",
+      "replaceSummary": "Cells replaced: {{replaced}} · Skipped: {{skipped}}",
+      "replaceLoadedRowsHint": "Only loaded rows can be replaced. Changes are pending until saved."
     },
     "noRowIdentity": "Rows can't be edited: \"{{table}}\" has no primary key, so editing requires the result to include all table columns. Select all columns (e.g. SELECT *) or add a primary key.",
     "resizeRelatedPanel": "Drag to resize panel",
@@ -1805,6 +1821,13 @@
     "keylessDeleteNotFound": "No row matched the original values while deleting. The table has no primary key and its data may have changed — refresh and retry.",
     "newRow": "NEW",
     "noData": "No data to display",
+    "selectionSummary": "Selection summary",
+    "selectionCount": "Count",
+    "selectionSum": "Sum",
+    "selectionAverage": "Average",
+    "selectionMinimum": "Minimum",
+    "selectionMaximum": "Maximum",
+    "selectionCopy": "Copy {{label}}: {{value}}",
     "editRow": "Edit Row",
     "deleteRow": "Delete Row",
     "deleteRows": "Delete {{count}} rows",
@@ -2815,6 +2838,7 @@
     "exportDbml": "Export as DBML",
     "exportMarkdown": "Export as Markdown",
     "exportDot": "Export as Graphviz (DOT)",
+    "exportHtml": "Export as HTML",
     "export": "Export",
     "legend": "Legend",
     "primaryKey": "Primary Key",
@@ -3988,5 +4012,19 @@
     "saveBeforeExport": "Save your changes before exporting.",
     "discardTitle": "Discard unsaved notes?",
     "discardMessage": "Your changes to the notes have not been saved. Closing now discards them."
+  },
+  "appMenu": {
+    "checkForUpdates": "Check for Updates…",
+    "settings": "Settings…",
+    "website": "Tabularis Website",
+    "reportIssue": "Report an Issue…",
+    "discord": "Discord Community",
+    "newConnection": "New Connection…",
+    "openConnections": "Show Connections",
+    "commandPalette": "Command Palette",
+    "quickNavigator": "Quick Navigator",
+    "searchActions": "Search Actions",
+    "toggleSidebar": "Toggle Sidebar",
+    "toggleRightSidebar": "Toggle Right Sidebar"
   }
 }

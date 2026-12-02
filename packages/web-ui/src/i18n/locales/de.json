@@ -1220,6 +1220,7 @@
       "title": "Tastenkürzel",
       "searchPlaceholder": "Aktionen oder Tastenkürzel suchen",
       "noMatches": "Keine passenden Tastenkürzel gefunden.",
+      "customized": "angepasst",
       "categories": {
         "editor": "Editor",
         "navigation": "Navigation",
@@ -1267,7 +1268,10 @@
       "findInGrid": "In Ergebnissen suchen",
       "extendCellRangeToEdge": "Zellbereich bis zum Rand erweitern",
       "selectRow": "Zeile auswählen",
-      "selectColumn": "Spalte auswählen"
+      "selectColumn": "Spalte auswählen",
+      "showShortcuts": "Tastenkürzel anzeigen",
+      "overlaySubtitle": "Mit ? außerhalb eines Textfelds öffnet sich diese Liste",
+      "editInSettings": "In den Einstellungen bearbeiten"
     },
     "aiActivity": "KI-Aktivität",
     "storage": {
@@ -1726,7 +1730,19 @@
       "noResults": "Keine Treffer",
       "loadedRowsOnly": "Nur geladene Zeilen ({{loaded}})",
       "loadedRowsOfTotal": "Nur geladene Zeilen ({{loaded}} von {{total}})",
-      "loadedRowsHint": "Die Suche umfasst nur die bereits im Ergebnisraster geladenen Zeilen. Zum Durchsuchen aller Zeilen die Tabelle filtern oder die Abfrage eingrenzen."
+      "loadedRowsHint": "Die Suche umfasst nur die bereits im Ergebnisraster geladenen Zeilen. Zum Durchsuchen aller Zeilen die Tabelle filtern oder die Abfrage eingrenzen.",
+      "wholeCell": "Ganze Zelle abgleichen",
+      "regex": "Regulären Ausdruck verwenden",
+      "invalidRegex": "Ungültiger regulärer Ausdruck",
+      "scope": "Suchen in",
+      "allColumns": "Alle Spalten",
+      "selectedColumns": "Ausgewählte Spalten",
+      "replaceOptions": "Ersetzen…",
+      "replacement": "Ersetzen durch",
+      "replaceCurrent": "Ersetzen",
+      "replaceAll": "Alle ersetzen",
+      "replaceSummary": "Zellen ersetzt: {{replaced}} · Übersprungen: {{skipped}}",
+      "replaceLoadedRowsHint": "Nur geladene Zeilen können geändert werden. Änderungen werden erst beim Speichern übernommen."
     },
     "noRowIdentity": "Zeilen können nicht bearbeitet werden: \"{{table}}\" hat keinen Primärschlüssel, daher muss das Ergebnis alle Spalten der Tabelle enthalten. Wählen Sie alle Spalten aus (z. B. SELECT *) oder fügen Sie einen Primärschlüssel hinzu.",
     "resizeRelatedPanel": "Ziehen, um die Größe des Bereichs zu ändern",
@@ -1734,6 +1750,13 @@
     "keylessDeleteNotFound": "Beim Löschen stimmte keine Zeile mit den ursprünglichen Werten überein. Die Tabelle hat keinen Primärschlüssel und die Daten haben sich möglicherweise geändert – aktualisieren und erneut versuchen.",
     "newRow": "NEU",
     "noData": "Keine Daten zum Anzeigen",
+    "selectionSummary": "Auswahlzusammenfassung",
+    "selectionCount": "Anzahl",
+    "selectionSum": "Summe",
+    "selectionAverage": "Durchschnitt",
+    "selectionMinimum": "Minimum",
+    "selectionMaximum": "Maximum",
+    "selectionCopy": "{{label}} kopieren: {{value}}",
     "editRow": "Zeile bearbeiten",
     "deleteRow": "Zeile löschen",
     "deleteRows": "{{count}} Zeilen löschen",
@@ -2741,6 +2764,7 @@
     "exportDbml": "Als DBML exportieren",
     "exportMarkdown": "Als Markdown exportieren",
     "exportDot": "Als Graphviz (DOT) exportieren",
+    "exportHtml": "Als HTML exportieren",
     "export": "Exportieren",
     "legend": "Legende",
     "primaryKey": "Primärschlüssel",
@@ -3756,5 +3780,19 @@
     "saveBeforeExport": "Speichere deine Änderungen vor dem Export.",
     "discardTitle": "Ungespeicherte Notizen verwerfen?",
     "discardMessage": "Deine Änderungen an den Notizen wurden nicht gespeichert. Wenn du jetzt schließt, gehen sie verloren."
+  },
+  "appMenu": {
+    "checkForUpdates": "Nach Updates suchen…",
+    "settings": "Einstellungen…",
+    "website": "Tabularis-Website",
+    "reportIssue": "Problem melden…",
+    "discord": "Discord-Community",
+    "newConnection": "Neue Verbindung…",
+    "openConnections": "Verbindungen öffnen",
+    "commandPalette": "Befehlspalette",
+    "quickNavigator": "Schnellnavigation",
+    "searchActions": "Aktionen suchen",
+    "toggleSidebar": "Seitenleiste umschalten",
+    "toggleRightSidebar": "Rechte Seitenleiste umschalten"
   }
 }

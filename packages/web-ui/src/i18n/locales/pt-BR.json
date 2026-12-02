@@ -1282,6 +1282,7 @@
       "title": "Atalhos de Teclado",
       "searchPlaceholder": "Buscar ações ou atalhos",
       "noMatches": "Nenhum atalho corresponde à pesquisa.",
+      "customized": "personalizado",
       "categories": {
         "editor": "Editor",
         "navigation": "Navegação",
@@ -1330,7 +1331,10 @@
       "findInGrid": "Localizar nos resultados",
       "extendCellRangeToEdge": "Estender intervalo até a borda",
       "selectRow": "Selecionar linha",
-      "selectColumn": "Selecionar coluna"
+      "selectColumn": "Selecionar coluna",
+      "showShortcuts": "Mostrar atalhos de teclado",
+      "overlaySubtitle": "Pressione ? fora de um campo de texto para abrir esta lista",
+      "editInSettings": "Editar nas configurações"
     },
     "aiActivity": "Atividade de IA",
     "storage": {
@@ -1793,7 +1797,19 @@
       "noResults": "Nenhum resultado",
       "loadedRowsOnly": "Somente linhas carregadas ({{loaded}})",
       "loadedRowsOfTotal": "Somente linhas carregadas ({{loaded}} de {{total}})",
-      "loadedRowsHint": "A busca considera apenas as linhas já carregadas na grade. Filtre a tabela ou refine a consulta para buscar em todas as linhas."
+      "loadedRowsHint": "A busca considera apenas as linhas já carregadas na grade. Filtre a tabela ou refine a consulta para buscar em todas as linhas.",
+      "wholeCell": "Corresponder à célula inteira",
+      "regex": "Usar expressão regular",
+      "invalidRegex": "Expressão regular inválida",
+      "scope": "Buscar em",
+      "allColumns": "Todas as colunas",
+      "selectedColumns": "Colunas selecionadas",
+      "replaceOptions": "Substituir…",
+      "replacement": "Substituir por",
+      "replaceCurrent": "Substituir",
+      "replaceAll": "Substituir tudo",
+      "replaceSummary": "Células substituídas: {{replaced}} · Ignoradas: {{skipped}}",
+      "replaceLoadedRowsHint": "Somente as linhas carregadas podem ser alteradas. As alterações ficam pendentes até serem salvas."
     },
     "noRowIdentity": "Não é possível editar as linhas: \"{{table}}\" não tem chave primária, então a edição exige que o resultado inclua todas as colunas da tabela. Selecione todas as colunas (ex.: SELECT *) ou adicione uma chave primária.",
     "resizeRelatedPanel": "Arraste para redimensionar o painel",
@@ -1801,6 +1817,13 @@
     "keylessDeleteNotFound": "Nenhuma linha correspondeu aos valores originais ao excluir. A tabela não tem chave primária e os dados podem ter mudado: atualize e tente novamente.",
     "newRow": "NOVO",
     "noData": "Nenhum dado para exibir",
+    "selectionSummary": "Resumo da seleção",
+    "selectionCount": "Contagem",
+    "selectionSum": "Soma",
+    "selectionAverage": "Média",
+    "selectionMinimum": "Mínimo",
+    "selectionMaximum": "Máximo",
+    "selectionCopy": "Copiar {{label}}: {{value}}",
     "editRow": "Editar Linha",
     "deleteRow": "Excluir Linha",
     "deleteRows": "Excluir {{count}} linhas",
@@ -2812,6 +2835,7 @@
     "exportDbml": "Exportar como DBML",
     "exportMarkdown": "Exportar como Markdown",
     "exportDot": "Exportar como Graphviz (DOT)",
+    "exportHtml": "Exportar como HTML",
     "export": "Exportar",
     "legend": "Legenda",
     "primaryKey": "Chave primária",
@@ -3992,5 +4016,19 @@
     "saveBeforeExport": "Salve suas alterações antes de exportar.",
     "discardTitle": "Descartar as notas não salvas?",
     "discardMessage": "Suas alterações nas notas não foram salvas. Fechar agora vai descartá-las."
+  },
+  "appMenu": {
+    "checkForUpdates": "Verificar atualizações…",
+    "settings": "Ajustes…",
+    "website": "Site do Tabularis",
+    "reportIssue": "Relatar um problema…",
+    "discord": "Comunidade no Discord",
+    "newConnection": "Nova conexão…",
+    "openConnections": "Abrir conexões",
+    "commandPalette": "Paleta de Comandos",
+    "quickNavigator": "Navegador Rápido",
+    "searchActions": "Buscar ações",
+    "toggleSidebar": "Alternar barra lateral",
+    "toggleRightSidebar": "Alternar barra lateral direita"
   }
 }
