@@ -2299,13 +2299,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         activeCapabilities?.schemas === true
                             ? (layoutSchema ?? undefined)
                             : undefined;
+                    const effectiveDatabase =
+                        targetTabInput.database ??
+                        (isMultiDb && layoutSchema ? layoutSchema : undefined);
                     const connId = activeConnectionId;
                     void client
                         .call('get_columns', {
                             connectionId: connId,
                             tableName,
                             ...(effectiveSchema ? {schema: effectiveSchema} : {}),
-                            ...(targetTabInput.database ? {database: targetTabInput.database} : {}),
+                            ...(effectiveDatabase ? {database: effectiveDatabase} : {}),
                         })
                         .then((cols) => {
                             const colNames = cols.map((c) => c.name);
