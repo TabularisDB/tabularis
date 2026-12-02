@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import type React from 'react';
 import {useTranslation} from 'react-i18next';
 import {
     Activity,
@@ -43,6 +44,9 @@ type PendingAction = {
     session: ServerSession;
 };
 
+const FOCUSABLE_SELECTOR =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function ServerSessionsView({
     connectionId,
     isActive,
@@ -53,6 +57,7 @@ export function ServerSessionsView({
 
     const [sessions, setSessions] = useState<ServerSession[]>([]);
     const [loading, setLoading] = useState(false);
+    const [hasLoaded, setHasLoaded] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const [search, setSearch] = useState('');
@@ -66,49 +71,112 @@ export function ServerSessionsView({
     const [copied, setCopied] = useState(false);
 
     const requestGenerationRef = useRef(0);
+    const inFlightRef = useRef(false);
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const returnFocusRef = useRef<HTMLElement | null>(null);
 
-    const loadSessions = useCallback(async () => {
-        const gen = ++requestGenerationRef.current;
-        setLoading(true);
-        setError(null);
-        try {
-            const result = await client.call('list_server_sessions', {connectionId});
-            if (requestGenerationRef.current !== gen) return;
-            setSessions(result);
-        } catch (err) {
-            if (requestGenerationRef.current !== gen) return;
-            setError(err instanceof Error ? err.message : String(err));
-        } finally {
-            if (requestGenerationRef.current === gen) {
-                setLoading(false);
+    const fetchSessions = useCallback(
+        async (options?: {skipIfInFlight?: boolean; silentStart?: boolean}) => {
+            if (options?.skipIfInFlight && inFlightRef.current) return;
+            const gen = ++requestGenerationRef.current;
+            inFlightRef.current = true;
+            if (!options?.silentStart) {
+                setLoading(true);
+                setError(null);
             }
-        }
-    }, [client, connectionId]);
+            try {
+                const result = await client.call('list_server_sessions', {connectionId});
+                if (requestGenerationRef.current !== gen) return;
+                setSessions(result);
+                setError(null);
+                setHasLoaded(true);
+            } catch (err) {
+                if (requestGenerationRef.current !== gen) return;
+                setError(err instanceof Error ? err.message : String(err));
+                setHasLoaded(true);
+            } finally {
+                if (requestGenerationRef.current === gen) {
+                    inFlightRef.current = false;
+                    setLoading(false);
+                }
+            }
+        },
+        [client, connectionId],
+    );
 
     useEffect(() => {
         if (!isActive) return;
-        void loadSessions();
-    }, [isActive, loadSessions]);
+        void fetchSessions({silentStart: true});
+    }, [isActive, fetchSessions]);
 
     useEffect(() => {
         if (!isActive || refreshInterval <= 0 || pendingAction || inspectedSession) return;
         const timer = setInterval(() => {
-            void loadSessions();
+            void fetchSessions({skipIfInFlight: true, silentStart: true});
         }, refreshInterval);
         return () => clearInterval(timer);
-    }, [isActive, refreshInterval, pendingAction, inspectedSession, loadSessions]);
+    }, [isActive, refreshInterval, pendingAction, inspectedSession, fetchSessions]);
+
+    const openDialogActive = Boolean(pendingAction || inspectedSession);
+
+    const closeDialogs = useCallback(() => {
+        if (actionBusy) return;
+        setPendingAction(null);
+        setInspectedSession(null);
+    }, [actionBusy]);
 
     useEffect(() => {
-        if (!pendingAction && !inspectedSession) return;
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && !actionBusy) {
-                setPendingAction(null);
-                setInspectedSession(null);
+        if (!openDialogActive) {
+            const trigger = returnFocusRef.current;
+            returnFocusRef.current = null;
+            if (trigger && trigger.isConnected) {
+                trigger.focus();
             }
-        };
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [pendingAction, inspectedSession, actionBusy]);
+            return;
+        }
+        const frame = requestAnimationFrame(() => {
+            const panel = dialogRef.current;
+            if (!panel) return;
+            const firstFocusable = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+            (firstFocusable ?? panel).focus();
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [openDialogActive]);
+
+    const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (event.key === 'Escape') {
+            event.stopPropagation();
+            closeDialogs();
+            return;
+        }
+        if (event.key !== 'Tab') return;
+        const panel = dialogRef.current;
+        if (!panel) return;
+        const focusables = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+        if (focusables.length === 0) {
+            event.preventDefault();
+            return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    };
+
+    const openQueryModal = (session: ServerSession) => {
+        returnFocusRef.current = document.activeElement as HTMLElement | null;
+        setInspectedSession(session);
+    };
+
+    const openConfirmModal = (action: PendingAction) => {
+        returnFocusRef.current = document.activeElement as HTMLElement | null;
+        setPendingAction(action);
+    };
 
     const visibleSessions = useMemo(() => {
         const filtered = filterServerSessions(sessions, search, onlyActive);
@@ -138,7 +206,7 @@ export function ServerSessionsView({
                 sessionId: pendingAction.session.id,
             });
             setPendingAction(null);
-            await loadSessions();
+            await fetchSessions();
         } catch (err) {
             setActionError(err instanceof Error ? err.message : String(err));
             setPendingAction(null);
@@ -164,7 +232,6 @@ export function ServerSessionsView({
 
     return (
         <div className="flex-1 flex flex-col min-h-0 bg-base text-primary overflow-hidden">
-            {/* Toolbar */}
             <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-default bg-elevated shrink-0">
                 <div className="flex items-center gap-2 mr-2">
                     <Activity size={16} className="text-accent" />
@@ -197,7 +264,7 @@ export function ServerSessionsView({
                             type="button"
                             onClick={() => setSearch('')}
                             aria-label={t('common.clear')}
-                            className="text-muted hover:text-primary"
+                            className="text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                         >
                             <X size={12} />
                         </button>
@@ -219,7 +286,7 @@ export function ServerSessionsView({
                 <div className="flex items-center gap-2 text-xs text-secondary shrink-0">
                     <button
                         type="button"
-                        onClick={() => void loadSessions()}
+                        onClick={() => void fetchSessions()}
                         disabled={loading}
                         aria-label={t('serverSessions.refresh')}
                         title={t('serverSessions.refresh')}
@@ -249,7 +316,6 @@ export function ServerSessionsView({
                 </div>
             </div>
 
-            {/* Error banners */}
             {(error || actionError) && (
                 <div
                     role="alert"
@@ -264,16 +330,15 @@ export function ServerSessionsView({
                             setActionError(null);
                         }}
                         aria-label={t('common.close')}
-                        className="text-accent-error/80 hover:text-accent-error"
+                        className="text-accent-error/80 hover:text-accent-error focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     >
                         <X size={13} />
                     </button>
                 </div>
             )}
 
-            {/* Sessions table */}
             <div className="flex-1 overflow-auto min-h-0">
-                {loading && sessions.length === 0 ? (
+                {!hasLoaded && sessions.length === 0 ? (
                     <div className="flex items-center justify-center h-full gap-2 text-sm text-muted">
                         <Loader2 size={16} className="animate-spin" />
                         <span>{t('serverSessions.loading')}</span>
@@ -303,7 +368,7 @@ export function ServerSessionsView({
                                         <button
                                             type="button"
                                             onClick={() => toggleSort(key)}
-                                            className="inline-flex items-center gap-1 hover:text-primary transition-colors"
+                                            className="inline-flex items-center gap-1 hover:text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                         >
                                             <span>{label}</span>
                                             {renderSortIcon(key)}
@@ -364,16 +429,14 @@ export function ServerSessionsView({
                                                     {truncated && (
                                                         <button
                                                             type="button"
-                                                            onClick={() =>
-                                                                setInspectedSession(session)
-                                                            }
+                                                            onClick={() => openQueryModal(session)}
                                                             title={t(
                                                                 'serverSessions.viewFullQuery',
                                                             )}
                                                             aria-label={t(
                                                                 'serverSessions.viewFullQuery',
                                                             )}
-                                                            className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-accent hover:bg-accent-primary/15 transition-colors"
+                                                            className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] text-accent hover:bg-accent-primary/15 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                                         >
                                                             <Eye size={11} />
                                                             <span>
@@ -392,7 +455,7 @@ export function ServerSessionsView({
                                                     type="button"
                                                     disabled={readOnly}
                                                     onClick={() =>
-                                                        setPendingAction({
+                                                        openConfirmModal({
                                                             kind: 'cancel',
                                                             session,
                                                         })
@@ -402,7 +465,7 @@ export function ServerSessionsView({
                                                             ? t('serverSessions.readOnlyBlocked')
                                                             : t('serverSessions.cancelQuery')
                                                     }
-                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-warning/30 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-warning/30 bg-accent-warning/10 text-accent-warning hover:bg-accent-warning/20 disabled:opacity-40 disabled:pointer-events-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                                 >
                                                     <Square size={11} />
                                                     <span>{t('serverSessions.cancelQuery')}</span>
@@ -411,7 +474,7 @@ export function ServerSessionsView({
                                                     type="button"
                                                     disabled={readOnly}
                                                     onClick={() =>
-                                                        setPendingAction({
+                                                        openConfirmModal({
                                                             kind: 'terminate',
                                                             session,
                                                         })
@@ -421,7 +484,7 @@ export function ServerSessionsView({
                                                             ? t('serverSessions.readOnlyBlocked')
                                                             : t('serverSessions.terminateSession')
                                                     }
-                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-error/30 bg-accent-error/10 text-accent-error hover:bg-accent-error/20 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs border border-accent-error/30 bg-accent-error/10 text-accent-error hover:bg-accent-error/20 disabled:opacity-40 disabled:pointer-events-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                                 >
                                                     <XCircle size={11} />
                                                     <span>
@@ -438,15 +501,24 @@ export function ServerSessionsView({
                 )}
             </div>
 
-            {/* Full SQL modal */}
             {inspectedSession && (
                 <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="session-query-modal-title"
+                    role="presentation"
+                    onClick={(event) => {
+                        if (event.target === event.currentTarget) closeDialogs();
+                    }}
                     className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 backdrop-blur-sm p-4"
                 >
-                    <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col overflow-hidden">
+                    {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape and Tab focus trap belong on the dialog */}
+                    <div
+                        ref={dialogRef}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="session-query-modal-title"
+                        tabIndex={-1}
+                        onKeyDown={handleDialogKeyDown}
+                        className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col overflow-hidden"
+                    >
                         <div className="flex items-center justify-between px-4 py-3 border-b border-default bg-base">
                             <h3
                                 id="session-query-modal-title"
@@ -458,9 +530,9 @@ export function ServerSessionsView({
                             </h3>
                             <button
                                 type="button"
-                                onClick={() => setInspectedSession(null)}
+                                onClick={closeDialogs}
                                 aria-label={t('common.close')}
-                                className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary"
+                                className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
                                 <X size={16} />
                             </button>
@@ -474,15 +546,15 @@ export function ServerSessionsView({
                             <button
                                 type="button"
                                 onClick={() => void handleCopyQuery(inspectedSession.query ?? '')}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-default bg-elevated hover:bg-surface-secondary text-primary"
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-default bg-elevated hover:bg-surface-secondary text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
                                 <Copy size={13} />
                                 <span>{copied ? t('common.copied') : t('common.copy')}</span>
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setInspectedSession(null)}
-                                className="px-3 py-1.5 rounded-lg text-xs text-muted hover:text-primary hover:bg-surface-secondary"
+                                onClick={closeDialogs}
+                                className="px-3 py-1.5 rounded-lg text-xs text-muted hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
                                 {t('common.close')}
                             </button>
@@ -491,15 +563,24 @@ export function ServerSessionsView({
                 </div>
             )}
 
-            {/* Confirmation modal */}
             {pendingAction && (
                 <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="session-confirm-modal-title"
+                    role="presentation"
+                    onClick={(event) => {
+                        if (event.target === event.currentTarget) closeDialogs();
+                    }}
                     className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 backdrop-blur-sm p-4"
                 >
-                    <div className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-md overflow-hidden">
+                    {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape and Tab focus trap belong on the dialog */}
+                    <div
+                        ref={dialogRef}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="session-confirm-modal-title"
+                        tabIndex={-1}
+                        onKeyDown={handleDialogKeyDown}
+                        className="bg-elevated border border-strong rounded-xl shadow-2xl w-full max-w-md overflow-hidden"
+                    >
                         <div className="flex items-center gap-3 p-4 border-b border-default bg-base">
                             <div className="p-2 rounded-lg bg-accent-error/20 border border-accent-error/30">
                                 <TriangleAlert size={18} className="text-accent-error" />
@@ -515,9 +596,9 @@ export function ServerSessionsView({
                             <button
                                 type="button"
                                 disabled={actionBusy}
-                                onClick={() => setPendingAction(null)}
+                                onClick={closeDialogs}
                                 aria-label={t('common.close')}
-                                className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary"
+                                className="p-1 rounded text-muted hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
                                 <X size={16} />
                             </button>
@@ -545,8 +626,8 @@ export function ServerSessionsView({
                             <button
                                 type="button"
                                 disabled={actionBusy}
-                                onClick={() => setPendingAction(null)}
-                                className="px-3 py-1.5 rounded-lg text-xs text-muted hover:text-primary hover:bg-surface-secondary"
+                                onClick={closeDialogs}
+                                className="px-3 py-1.5 rounded-lg text-xs text-muted hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
                                 {t('common.cancel')}
                             </button>
@@ -555,7 +636,7 @@ export function ServerSessionsView({
                                 disabled={actionBusy}
                                 onClick={() => void handleConfirmAction()}
                                 className={clsx(
-                                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors disabled:opacity-50',
+                                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
                                     pendingAction.kind === 'cancel'
                                         ? 'bg-accent-warning/15 border-accent-warning/30 text-accent-warning hover:bg-accent-warning/25'
                                         : 'bg-accent-error/15 border-accent-error/30 text-accent-error hover:bg-accent-error/25',
