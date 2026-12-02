@@ -202,7 +202,13 @@ import {compileFormatRules, getRowFormats} from '@/utils/conditionalFormatting';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {GridFindBar} from './GridFindBar';
 import {useGridFind} from '@/hooks/useGridFind';
-import {getFindRowTexts, getRevealScrollDelta} from '@/utils/gridFind';
+import {
+    getFindCellText,
+    getFindRowTexts,
+    getRevealScrollDelta,
+    getUniqueReplaceRowKeys,
+    planGridReplace,
+} from '@/utils/gridFind';
 
 /** Horizontal padding of a grid cell (px-4 on both sides) plus its 1px border. */
 const FIT_COLUMN_PADDING = 33;
@@ -219,6 +225,8 @@ interface DataGridProps {
     data: unknown[][];
     tableName?: string | null;
     pkColumns?: string[] | null;
+    /** True when pkColumns is a value-based fallback, not a primary key. */
+    isKeyless?: boolean;
     autoIncrementColumns?: string[];
     defaultValueColumns?: string[];
     nullableColumns?: string[];
@@ -397,6 +405,7 @@ export const DataGrid = React.memo(function DataGrid({
     data,
     tableName,
     pkColumns,
+    isKeyless,
     autoIncrementColumns,
     defaultValueColumns,
     nullableColumns,
@@ -2882,14 +2891,12 @@ export const DataGrid = React.memo(function DataGrid({
         setContextMenu(null);
     }, [contextMenu, copyCellValue]);
 
-    // Stages cell writes from a paste or an "Edit selection" action and
-    // returns how many were staged. Existing rows can only be staged when the
-    // grid can identify them: without a usable key (raw query results,
-    // keyless tables) only pending-insertion rows take a value.
+    // Stages writes from paste, "Edit selection", or Find and Replace, and
+    // returns how many were staged. Existing rows require a usable identity.
     const stageCellWrites = useCallback(
-        (writes: CellWrite[]): number => {
+        (writes: CellWrite[], source: 'paste-or-bulk' | 'replace' = 'paste-or-bulk'): number => {
             if (writes.length === 0) return 0;
-            const isBatch = writes.length > 1;
+            const isBatch = source === 'replace' || writes.length > 1;
             if (isBatch) {
                 onBeginBatchEdit?.();
             }
@@ -2917,9 +2924,13 @@ export const DataGrid = React.memo(function DataGrid({
                             continue;
                         }
                         const pkMapVal = buildPkMap(pkColumns!, mergedRow.rowData, pkIndexMaps);
-                        // Same convention as handleEditCommit: writing the original value
-                        // back clears any pending change instead of staging a no-op.
-                        const isUnchanged = isOriginalCellValue(value, mergedRow.rowData[colIndex]);
+                        // Replace writes literal text, so e.g. "null" is distinct
+                        // from SQL NULL. Keep clipboard/bulk equivalence for other writes.
+                        const original = mergedRow.rowData[colIndex];
+                        const isUnchanged =
+                            source === 'replace'
+                                ? value === original
+                                : isOriginalCellValue(value, original);
                         onPendingChange!(pkMapVal, colName, isUnchanged ? undefined : value);
                         applied++;
                     }
@@ -3229,11 +3240,75 @@ export const DataGrid = React.memo(function DataGrid({
     const gridFind = useGridFind({
         rowCount: mergedRows.length,
         getRowTexts: getFindRowTextsAt,
+        selectedColumns: selectedColIndices,
         scrollElementRef: parentRef,
         scrollToRow: scrollRowToCenter,
         revealMatch: transposed ? revealTransposedMatch : undefined,
     });
     const {isOpen: isFindOpen, open: openFind, close: closeFindBar} = gridFind;
+
+    const replaceFindMatches = (replacement: string, all: boolean) => {
+        const {pattern, matches, currentMatch, mode, goToNext} = gridFind;
+        if (!pattern || !currentMatch) return {replaced: 0, skipped: 0};
+        const targets = all ? matches : [currentMatch];
+        // A value-based identity can match duplicates outside the loaded page.
+        const hasKeylessIdentity =
+            isKeyless ?? (!!columnMetadata?.length && !columnMetadata.some((col) => col.is_pk));
+        if (
+            hasKeylessIdentity ||
+            readonlyProp ||
+            connections.some(
+                (connection) => connection.id === connectionId && connection.params.read_only,
+            ) ||
+            isGridEditing ||
+            !tableName ||
+            !onPendingChange ||
+            !pkColumns ||
+            !pkIndexMaps.length
+        ) {
+            return {replaced: 0, skipped: targets.length};
+        }
+
+        const rowKeys = getUniqueReplaceRowKeys(mergedRows, pkColumns, pkIndexMaps);
+        const {writes, skipped} = planGridReplace(
+            targets,
+            pattern,
+            replacement,
+            mode.regex,
+            ({rowIndex, colIndex}) => {
+                const row = mergedRows[rowIndex];
+                const colName = columns[colIndex];
+                const colKey = colName.toLowerCase();
+                if (
+                    row?.type !== 'existing' ||
+                    generatedColumns?.has(colKey) ||
+                    (physicalColumnSet && !physicalColumnSet.has(colKey))
+                ) {
+                    return null;
+                }
+                const rowKey = rowKeys[rowIndex];
+                if (rowKey == null || pendingDeletions?.[rowKey] !== undefined) return null;
+                const pending = pendingChanges?.[rowKey]?.changes[colName];
+                const value = pending === undefined ? row.rowData[colIndex] : pending;
+                const columnType = columnTypeMap?.get(colName);
+                const columnLength = columnLengthMap?.get(colName);
+                // Never write the grid's formatted representation back to a typed cell.
+                if (
+                    typeof value !== 'string' ||
+                    booleanTypeMap.has(colName) ||
+                    isJsonCellTarget(columnType, value) ||
+                    value !== getFindCellText(value, columnType, columnLength)
+                )
+                    return null;
+                return value;
+            },
+        );
+        // An explicit action is its own history step, even if only one write survives.
+        const replaced = stageCellWrites(writes, 'replace');
+        if (!all) goToNext();
+        return {replaced, skipped: skipped + writes.length - replaced};
+    };
+
     // Closing from the bar leaves the grid focused on the match it was on, the
     // way a browser leaves the selection on the text it found.
     const closeFind = useCallback(() => {
@@ -3241,9 +3316,9 @@ export const DataGrid = React.memo(function DataGrid({
         if (match) {
             setCellRange(null);
             setFocusedCell(match);
-        } else {
-            parentRef.current?.focus({preventScroll: true});
         }
+        isActiveGridRef.current = true;
+        parentRef.current?.focus({preventScroll: true});
     }, [closeFindBar]);
 
     // Arrow-key cell navigation. Bound to the grid container instead of the
@@ -4007,14 +4082,16 @@ export const DataGrid = React.memo(function DataGrid({
                 <GridFindBar
                     inputRef={gridFind.inputRef}
                     query={gridFind.query}
-                    caseSensitive={gridFind.caseSensitive}
+                    mode={gridFind.mode}
+                    invalidPattern={gridFind.invalidPattern}
                     matchCount={gridFind.matchCount}
                     currentIndex={gridFind.currentIndex}
                     hasUnloadedRows={hasRowsBeyondLoadedPage}
                     loadedRowCount={data.length}
                     totalRowCount={totalRows}
                     onQueryChange={gridFind.setQuery}
-                    onToggleCaseSensitive={gridFind.toggleCaseSensitive}
+                    onModeOptionChange={gridFind.setModeOption}
+                    onReplace={replaceFindMatches}
                     onNext={gridFind.goToNext}
                     onPrevious={gridFind.goToPrevious}
                     onClose={closeFind}
