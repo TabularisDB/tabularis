@@ -1,16 +1,45 @@
+use std::collections::HashSet;
+
+use crate::models::ServerSession;
+
 use super::{
-    non_empty_opt, parse_is_current_flag, parse_mysql_session_id, seconds_str_to_duration_ms,
+    finalize_sessions, non_empty_opt, parse_mysql_session_id, seconds_str_to_duration_ms,
+    PROCESSLIST_SQL,
 };
+
+fn sample_session(id: &str) -> ServerSession {
+    ServerSession {
+        id: id.to_string(),
+        user: "root".to_string(),
+        host: Some("127.0.0.1:40000".to_string()),
+        database: Some("app".to_string()),
+        command: Some("Sleep".to_string()),
+        duration_ms: Some(1_000),
+        state: None,
+        query: None,
+        is_current: false,
+    }
+}
 
 #[test]
 fn parses_valid_mysql_session_ids() {
     assert_eq!(parse_mysql_session_id("42"), Ok(42));
-    assert_eq!(parse_mysql_session_id("  18446744073709551615 "), Ok(u64::MAX));
+    assert_eq!(
+        parse_mysql_session_id("  18446744073709551615 "),
+        Ok(u64::MAX)
+    );
 }
 
 #[test]
 fn rejects_invalid_or_injected_mysql_session_ids() {
-    for raw in ["", "   ", "-1", "42; DROP TABLE users", "abc", "18446744073709551616"] {
+    for raw in [
+        "",
+        "   ",
+        "-1",
+        "42; DROP TABLE users",
+        "abc",
+        "18446744073709551616",
+    ] {
         assert!(parse_mysql_session_id(raw).is_err(), "{raw}");
     }
 }
@@ -25,12 +54,46 @@ fn converts_processlist_seconds_to_duration_ms() {
 }
 
 #[test]
-fn parses_is_current_flag_and_non_empty_strings() {
-    assert!(parse_is_current_flag(Some("1")));
-    assert!(parse_is_current_flag(Some("true")));
-    assert!(!parse_is_current_flag(Some("0")));
-    assert!(!parse_is_current_flag(None));
-
+fn drops_empty_optional_strings() {
     assert_eq!(non_empty_opt(Some(String::new())), None);
     assert_eq!(non_empty_opt(Some("Sleep".into())), Some("Sleep".into()));
+}
+
+#[test]
+fn processlist_sql_excludes_observer_connection() {
+    assert!(PROCESSLIST_SQL.contains("WHERE ID <> CONNECTION_ID()"));
+    assert!(!PROCESSLIST_SQL.contains("ID = CONNECTION_ID()"));
+}
+
+#[test]
+fn finalize_sessions_excludes_observer_and_marks_live_pool_connection_current() {
+    let observer_id = 101;
+    let pool_query_id = 102;
+    let external_query_id = 103;
+    let own_ids = HashSet::from([pool_query_id]);
+
+    let result = finalize_sessions(
+        vec![
+            sample_session("101"),
+            sample_session("102"),
+            sample_session("103"),
+        ],
+        observer_id,
+        &own_ids,
+    );
+
+    assert_eq!(result.len(), 2);
+    assert!(result.iter().all(|s| s.id != observer_id.to_string()));
+
+    let pool_row = result
+        .iter()
+        .find(|s| s.id == pool_query_id.to_string())
+        .expect("pooled connection present");
+    assert!(pool_row.is_current);
+
+    let external_row = result
+        .iter()
+        .find(|s| s.id == external_query_id.to_string())
+        .expect("external connection present");
+    assert!(!external_row.is_current);
 }

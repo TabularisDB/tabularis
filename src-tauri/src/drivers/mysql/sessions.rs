@@ -1,9 +1,10 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use sqlx::{Connection as _, Executor as _, MySqlConnection};
 
 use crate::models::{ConnectionParams, ServerSession};
-use crate::pool_manager::get_mysql_pool;
+use crate::pool_manager::{get_mysql_pool, init_mysql_connection, mysql_pool_session_ids};
 
 use super::helpers::{mysql_row_str, mysql_row_str_opt};
 
@@ -13,16 +14,16 @@ mod tests;
 
 const SESSION_OP_TIMEOUT: Duration = Duration::from_secs(10);
 
-const PROCESSLIST_SQL: &str = "SELECT CAST(ID AS CHAR) AS id, \
+pub(super) const PROCESSLIST_SQL: &str = "SELECT CAST(ID AS CHAR) AS id, \
     COALESCE(USER, '') AS user, \
     HOST AS host, \
     DB AS db, \
     COMMAND AS command, \
     CAST(TIME AS CHAR) AS time_sec, \
     STATE AS state, \
-    INFO AS info, \
-    CAST(ID = CONNECTION_ID() AS CHAR) AS is_current \
+    INFO AS info \
     FROM information_schema.PROCESSLIST \
+    WHERE ID <> CONNECTION_ID() \
     ORDER BY TIME DESC, ID ASC";
 
 pub(super) fn parse_mysql_session_id(value: &str) -> Result<u64, String> {
@@ -43,27 +44,47 @@ pub(super) fn seconds_str_to_duration_ms(raw: Option<&str>) -> Option<u64> {
     (parsed as u64).checked_mul(1000)
 }
 
-pub(super) fn parse_is_current_flag(raw: Option<&str>) -> bool {
-    matches!(raw.map(str::trim), Some("1" | "true" | "TRUE"))
-}
-
 pub(super) fn non_empty_opt(value: Option<String>) -> Option<String> {
     value.and_then(|s| if s.is_empty() { None } else { Some(s) })
 }
 
+pub(super) fn finalize_sessions(
+    rows: Vec<ServerSession>,
+    observer_id: u64,
+    own_session_ids: &HashSet<u64>,
+) -> Vec<ServerSession> {
+    rows.into_iter()
+        .filter_map(|mut session| {
+            let parsed_id = parse_mysql_session_id(&session.id).ok();
+            if parsed_id == Some(observer_id) {
+                return None;
+            }
+            session.is_current = parsed_id.is_some_and(|id| own_session_ids.contains(&id));
+            Some(session)
+        })
+        .collect()
+}
+
 async fn connect_management(params: &ConnectionParams) -> Result<MySqlConnection, String> {
-    // Open a dedicated connection using the pool's resolved options so saturated
-    // query pools cannot block listing, cancelling, or terminating sessions.
     let pool = get_mysql_pool(params).await?;
     let options = pool.connect_options();
-    tokio::time::timeout(SESSION_OP_TIMEOUT, MySqlConnection::connect_with(&options))
-        .await
-        .map_err(|_| "Timed out opening MySQL management connection".to_string())?
-        .map_err(|e| e.to_string())
+    tokio::time::timeout(SESSION_OP_TIMEOUT, async {
+        let mut conn = MySqlConnection::connect_with(&options)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Err(e) = init_mysql_connection(&mut conn, params).await {
+            let _ = conn.close().await;
+            return Err(e.to_string());
+        }
+        Ok(conn)
+    })
+    .await
+    .map_err(|_| "Timed out opening MySQL management connection".to_string())?
 }
 
 pub async fn list_server_sessions(params: &ConnectionParams) -> Result<Vec<ServerSession>, String> {
     let mut conn = connect_management(params).await?;
+    let observer_id = u64::from(conn.handshake_connection_id());
     let rows = tokio::time::timeout(
         SESSION_OP_TIMEOUT,
         conn.fetch_all(sqlx::raw_sql(PROCESSLIST_SQL)),
@@ -73,8 +94,9 @@ pub async fn list_server_sessions(params: &ConnectionParams) -> Result<Vec<Serve
     .map_err(|e| e.to_string());
     let _ = conn.close().await;
     let rows = rows?;
+    let own_session_ids = mysql_pool_session_ids(params).await;
 
-    Ok(rows
+    let sessions = rows
         .iter()
         .map(|row| ServerSession {
             id: mysql_row_str(row, 0),
@@ -85,9 +107,11 @@ pub async fn list_server_sessions(params: &ConnectionParams) -> Result<Vec<Serve
             duration_ms: seconds_str_to_duration_ms(mysql_row_str_opt(row, 5).as_deref()),
             state: non_empty_opt(mysql_row_str_opt(row, 6)),
             query: non_empty_opt(mysql_row_str_opt(row, 7)),
-            is_current: parse_is_current_flag(mysql_row_str_opt(row, 8).as_deref()),
+            is_current: false,
         })
-        .collect())
+        .collect();
+
+    Ok(finalize_sessions(sessions, observer_id, &own_session_ids))
 }
 
 async fn execute_kill(params: &ConnectionParams, statement: String) -> Result<(), String> {
