@@ -90,6 +90,7 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
   - [Linux (Flatpak)](#linux-flatpak)
   - [Linux (AppImage)](#linux-appimage)
   - [Arch Linux (AUR)](#arch-linux-aur)
+  - [Solus Linux (eopkg)](#solus-linux-eopkg)
 - [Updates](#updates)
 - [Discord](#discord)
 - [Changelog](#changelog)
@@ -248,6 +249,12 @@ chmod +x tabularis_x.x.x_amd64.AppImage
 
 ```bash
 yay -S tabularis-bin
+```
+
+### Solus Linux (eopkg)
+
+```bash
+sudo eopkg it tabularis
 ```
 
 ## Updates
