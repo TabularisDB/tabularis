@@ -280,6 +280,7 @@ async fn a_saved_read_only_connection_hears_the_plugin_in_the_editor_paths() {
             None,
             None,
             None,
+            false,
             None,
         )
     };
@@ -295,6 +296,7 @@ async fn a_saved_read_only_connection_hears_the_plugin_in_the_editor_paths() {
             None,
             None,
             None,
+            false,
             None,
             None,
         )

@@ -12,7 +12,8 @@ use tokio::sync::{mpsc, oneshot, OnceCell};
 
 use crate::drivers::driver_trait::{
     BatchProgressFn, DatabaseDriver, DatabaseSqlCapabilities, DatabaseSqlExportOptions,
-    DatabaseSqlExportResult, DatabaseSqlImportResult, PluginManifest,
+    DatabaseSqlExportResult, DatabaseSqlImportResult, PluginManifest, QuerySession,
+    MANUAL_COMMIT_UNSUPPORTED,
 };
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
@@ -129,6 +130,15 @@ fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         states.insert(id.to_string(), in_transaction);
+    }
+}
+
+/// Ask a session-aware run to keep its statements in the session's
+/// transaction. Only Manual commit runs carry the field, so an auto-commit
+/// request is byte-for-byte what plugins received before the capability.
+fn add_manual_commit(request: &mut Value, session: Option<QuerySession<'_>>) {
+    if session.is_some_and(|s| s.manual_commit) {
+        request["manual_commit"] = Value::Bool(true);
     }
 }
 
@@ -734,6 +744,21 @@ impl RpcDriver {
             Some("postgres" | "postgresql") => "postgres".to_string(),
             _ => String::new(),
         }
+    }
+
+    /// Run `commit_session` or `rollback_session`. Only a driver that
+    /// declares `manual_commit` implements them, so the others fail without
+    /// a round trip. On success the session has no transaction left; on
+    /// failure the caller reads the state with `get_session_state`.
+    async fn end_session_transaction(&self, method: &str, session_id: &str) -> Result<(), String> {
+        if !self.manifest.capabilities.manual_commit {
+            return Err(MANUAL_COMMIT_UNSUPPORTED.to_string());
+        }
+        self.process
+            .call(method, json!({ "session_id": session_id }))
+            .await?;
+        remember_session_state(Some(session_id), false);
+        Ok(())
     }
 }
 
@@ -1435,22 +1460,19 @@ impl DatabaseDriver for RpcDriver {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<QuerySession<'_>>,
     ) -> Result<(QueryResult, bool), String> {
-        let res = self
-            .process
-            .call(
-                "execute_query",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "query": query,
-                    "limit": limit,
-                    "page": page,
-                    "schema": schema,
-                    "session_id": session_id
-                }),
-            )
-            .await?;
+        let session_id = session.map(|s| s.id);
+        let mut request = json!({
+            "params": self.with_primary_database(params),
+            "query": query,
+            "limit": limit,
+            "page": page,
+            "schema": schema,
+            "session_id": session_id
+        });
+        add_manual_commit(&mut request, session);
+        let res = self.process.call("execute_query", request).await?;
         if let Some((error, in_transaction)) = parse_session_error(&res) {
             remember_session_state(session_id, in_transaction);
             return Err(error);
@@ -1467,22 +1489,22 @@ impl DatabaseDriver for RpcDriver {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<QuerySession<'_>>,
         on_progress: Option<&BatchProgressFn>,
     ) -> Result<(Vec<BatchStatementResult>, bool), String> {
+        let session_id = session.map(|s| s.id);
+        let mut request = json!({
+            "params": self.with_primary_database(params),
+            "queries": queries,
+            "limit": limit,
+            "page": page,
+            "schema": schema,
+            "session_id": session_id
+        });
+        add_manual_commit(&mut request, session);
         let res = self
             .process
-            .call_detailed(
-                "execute_query_batch",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "queries": queries,
-                    "limit": limit,
-                    "page": page,
-                    "schema": schema,
-                    "session_id": session_id
-                }),
-            )
+            .call_detailed("execute_query_batch", request)
             .await;
 
         match res {
@@ -1539,6 +1561,16 @@ impl DatabaseDriver for RpcDriver {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         states.get(session_id).copied()
+    }
+
+    async fn commit_session(&self, session_id: &str) -> Result<(), String> {
+        self.end_session_transaction("commit_session", session_id)
+            .await
+    }
+
+    async fn rollback_session(&self, session_id: &str) -> Result<(), String> {
+        self.end_session_transaction("rollback_session", session_id)
+            .await
     }
 
     async fn release_session(&self, session_id: &str) {
@@ -2397,6 +2429,17 @@ where
     test_driver_result(move |request| Ok(handle_request(request)))
 }
 
+/// A fake driver, as [`test_driver_result`], declaring `manual_commit`.
+#[cfg(test)]
+pub(crate) fn test_manual_commit_driver<F>(handle_request: F) -> RpcDriver
+where
+    F: FnMut(JsonRpcRequest) -> Result<Value, String> + Send + 'static,
+{
+    let mut driver = test_driver_result(handle_request);
+    driver.manifest.capabilities.manual_commit = true;
+    driver
+}
+
 #[cfg(test)]
 pub(crate) fn test_driver_result<F>(mut handle_request: F) -> RpcDriver
 where
@@ -2739,7 +2782,7 @@ mod tests {
                 None,
                 1,
                 Some("3"),
-                Some("db3-session"),
+                Some(QuerySession::auto_commit("db3-session")),
             )
             .await
             .unwrap();
@@ -2751,7 +2794,7 @@ mod tests {
                 None,
                 1,
                 Some("3"),
-                Some("db3-session"),
+                Some(QuerySession::auto_commit("db3-session")),
                 None,
             )
             .await
@@ -2842,6 +2885,7 @@ mod tests {
         ConnectionParams {
             driver: "test-plugin".to_string(),
             read_only: false,
+            transaction_mode: None,
             mcp_approval_mode: None,
             host: Some("localhost".to_string()),
             port: Some(1234),
@@ -4430,6 +4474,10 @@ mod query_classification_tests;
 #[cfg(test)]
 #[path = "read_only_tests.rs"]
 mod read_only_tests;
+
+#[cfg(test)]
+#[path = "manual_commit_tests.rs"]
+mod manual_commit_tests;
 
 #[cfg(test)]
 #[path = "startup_tests.rs"]

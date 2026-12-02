@@ -370,6 +370,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         safety_confirmation_delay_enabled,
         notify_long_queries,
         notify_long_queries_threshold_sec,
+        manual_commit_close_action,
         formatter_keyword_case,
         formatter_indent_style,
         formatter_tab_width,

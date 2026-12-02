@@ -325,6 +325,8 @@ interface ViewMetadataRequest extends MetadataRequest {
 
 export interface ExecuteQueryRequest extends MetadataRequest {
     sessionId?: string;
+    /** Run in the tab session's transaction instead of committing each statement. */
+    manualCommit?: boolean;
     query: string;
     limit?: number;
     page?: number;
@@ -336,6 +338,8 @@ export interface ExecutePluginReadOnlyQueryRequest extends MetadataRequest {
 
 export interface ExecuteQueryBatchRequest extends MetadataRequest {
     sessionId?: string;
+    /** Run in the tab session's transaction instead of committing each statement. */
+    manualCommit?: boolean;
     queries: string[];
     limit?: number;
     page?: number;
@@ -713,6 +717,16 @@ export interface CommandMap {
         'database'
     >;
     release_query_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'database'
+    >;
+    commit_query_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'database'
+    >;
+    rollback_query_session: CommandDefinition<
         ConnectionIdRequest & {sessionId: string},
         void,
         'database'

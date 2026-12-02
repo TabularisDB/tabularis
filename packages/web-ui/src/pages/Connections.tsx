@@ -28,6 +28,7 @@ import {
     Loader2,
 } from 'lucide-react';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useConfirmDisconnect} from '@/hooks/useConfirmDisconnect';
 import {useDrivers} from '@/hooks/useDrivers';
 import {useSettings} from '@/hooks/useSettings';
 import clsx from 'clsx';
@@ -118,6 +119,7 @@ export const Connections = () => {
         connections: contextConnections,
     } = useDatabase();
     const {drivers, allDrivers, installedPlugins} = useDrivers();
+    const confirmDisconnect = useConfirmDisconnect();
     const {tags, refresh: refreshTags} = useConnectionTags();
     const openConnectionInNewWindow = useOpenConnectionInNewWindow();
     const {createSqliteDatabase, isCreating: isCreatingSqliteDatabase} = useCreateSqliteDatabase();
@@ -752,6 +754,7 @@ export const Connections = () => {
 
     const handleDisconnect = async (connId: string) => {
         setError(null);
+        if (!(await confirmDisconnect(connId))) return;
         try {
             await disconnect(connId);
         } catch (e) {

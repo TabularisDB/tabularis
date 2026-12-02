@@ -231,6 +231,7 @@ impl WebEventBus {
             | "database-dropped"
             | "batch-statement-complete"
             | "session-transaction-state"
+            | "session-transaction-ended"
             | "query-status"
             | "query-cancelled"
             | "dump_progress"

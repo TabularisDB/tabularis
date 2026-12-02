@@ -15,11 +15,25 @@ export type ConnectionLifecycleEvent =
     | {connectionId: string; state: 'reconnecting'}
     | {connectionId: string; state: 'reconnected'; releasedSessions: number};
 
+/** A tab's transaction, and its statements waiting for a commit. */
+export interface TabTransactionStateEvent {
+    session_id: string;
+    connection_id: string;
+    in_transaction: boolean;
+    pending_statements: number;
+}
+
+/** A Manual commit transaction the host ended on its own. */
+export interface TabTransactionEndedEvent {
+    session_id: string;
+    connection_id: string;
+    reason: 'idle';
+    idle_minutes: number;
+}
+
 export interface EventMap {
-    'session-transaction-state': EventDefinition<
-        {session_id: string; in_transaction: boolean},
-        'database'
-    >;
+    'session-transaction-state': EventDefinition<TabTransactionStateEvent, 'database'>;
+    'session-transaction-ended': EventDefinition<TabTransactionEndedEvent, 'database'>;
     'connection-test-progress': EventDefinition<ConnectionTestProgressPayload, 'database'>;
     'connection-health-failed': EventDefinition<{connectionId: string; error: string}, 'database'>;
     'connection-lifecycle': EventDefinition<ConnectionLifecycleEvent, 'database'>;
@@ -116,6 +130,7 @@ export interface EventSubscriber {
 /** Runtime counterpart of the event contract, checked against every event's authorization. */
 export const EVENT_AUTHORIZATION = {
     'session-transaction-state': 'database',
+    'session-transaction-ended': 'database',
     'connection-test-progress': 'database',
     'connection-health-failed': 'database',
     'connection-lifecycle': 'database',

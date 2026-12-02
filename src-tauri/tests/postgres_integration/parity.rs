@@ -295,6 +295,7 @@ fn plugin_manifest() -> PluginManifest {
             column_stats: false,
             query_classification: false,
             read_only_queries: false,
+            manual_commit: false,
             query_timeout: false,
             alter_column: true,
             create_foreign_keys: true,

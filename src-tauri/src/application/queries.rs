@@ -1,4 +1,5 @@
-use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver};
+use super::query_sessions::{SessionRun, TransactionEnd};
+use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver, QuerySession};
 use crate::models::{BatchStatementResult, ExplainQueryOutput, QueryResult};
 use crate::runtime::{state::ApplicationState, RuntimeContext};
 use serde::Serialize;
@@ -25,6 +26,7 @@ pub enum QueryCommand {
         page: Option<u32>,
         schema: Option<String>,
         query_session_id: Option<String>,
+        manual_commit: bool,
         database: Option<String>,
     },
     PluginReadOnly {
@@ -39,6 +41,7 @@ pub enum QueryCommand {
         page: Option<u32>,
         schema: Option<String>,
         query_session_id: Option<String>,
+        manual_commit: bool,
         batch_id: Option<String>,
         database: Option<String>,
     },
@@ -59,6 +62,11 @@ pub enum QueryCommand {
     ReleaseSession {
         connection_id: String,
         query_session_id: String,
+    },
+    EndTransaction {
+        connection_id: String,
+        query_session_id: String,
+        end: TransactionEnd,
     },
     GetServerNow {
         connection_id: String,
@@ -135,6 +143,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             database,
         } => execute_query(
             runtime,
@@ -147,6 +156,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             database,
         )
         .await
@@ -165,6 +175,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             batch_id,
             database,
         } => execute_query_batch(
@@ -178,6 +189,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             batch_id,
             database,
         )
@@ -231,6 +243,21 @@ pub async fn execute(
             .await?;
             Ok(Value::Null)
         }
+        QueryCommand::EndTransaction {
+            connection_id,
+            query_session_id,
+            end,
+        } => {
+            super::query_sessions::end_transaction(
+                runtime,
+                scope.session_id,
+                &connection_id,
+                &query_session_id,
+                end,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
         QueryCommand::GetServerNow { connection_id } => {
             get_server_now(runtime, scope.session_id, connection_id)
                 .await
@@ -280,7 +307,8 @@ impl QueryCommand {
             | Self::Explain { connection_id, .. }
             | Self::GetServerNow { connection_id }
             | Self::PreviewDml { connection_id, .. }
-            | Self::ReleaseSession { connection_id, .. } => connection_id,
+            | Self::ReleaseSession { connection_id, .. }
+            | Self::EndTransaction { connection_id, .. } => connection_id,
         }
     }
 }
@@ -297,6 +325,7 @@ pub async fn execute_query(
     page: Option<u32>,
     schema: Option<String>,
     query_session_id: Option<String>,
+    manual_commit: bool,
     database: Option<String>,
 ) -> Result<QueryResult, String> {
     log::info!(
@@ -310,13 +339,28 @@ pub async fn execute_query(
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
+    let run = SessionRun::prepare(
+        driver.as_ref(),
+        &params,
+        std::slice::from_ref(&sanitized_query),
+        manual_commit,
+        query_session_id.is_some(),
+    )
+    .await?;
 
     let effective_limit = response_limit(policy, limit);
     let driver_session = query_session_id.as_deref().map(|id| {
-        super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
+        super::query_sessions::register(
+            scope.session_id,
+            &connection_id,
+            id,
+            driver.clone(),
+            run.manual_commit(),
+        )
     });
     let session_driver = driver.clone();
     let task_session = driver_session.clone();
+    let manual_commit = run.manual_commit();
     let task = tokio::spawn(async move {
         if params.read_only {
             if let Some(id) = task_session.as_deref() {
@@ -340,7 +384,9 @@ pub async fn execute_query(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                task_session.as_deref(),
+                task_session
+                    .as_deref()
+                    .map(|id| QuerySession { id, manual_commit }),
             )
             .await
     });
@@ -362,6 +408,7 @@ pub async fn execute_query(
                 &connection_id,
                 query_session_id.as_deref(),
                 in_transaction,
+                run.pending_change_unknown(),
             );
         }
     }
@@ -374,6 +421,7 @@ pub async fn execute_query(
                 &connection_id,
                 query_session_id.as_deref(),
                 in_transaction,
+                run.pending_change([true]),
             );
             enforce_response_size(policy, &query_result)?;
             log::info!(
@@ -460,6 +508,7 @@ pub async fn execute_query_batch(
     page: Option<u32>,
     schema: Option<String>,
     query_session_id: Option<String>,
+    manual_commit: bool,
     batch_id: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<BatchStatementResult>, String> {
@@ -483,6 +532,14 @@ pub async fn execute_query_batch(
     for query in &sanitized_queries {
         super::read_only::validate_query(driver.as_ref(), &params, query).await?;
     }
+    let run = SessionRun::prepare(
+        driver.as_ref(),
+        &params,
+        &sanitized_queries,
+        manual_commit,
+        query_session_id.is_some(),
+    )
+    .await?;
 
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
@@ -501,10 +558,17 @@ pub async fn execute_query_batch(
     });
     let effective_limit = response_limit(policy, limit);
     let driver_session = query_session_id.as_deref().map(|id| {
-        super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
+        super::query_sessions::register(
+            scope.session_id,
+            &connection_id,
+            id,
+            driver.clone(),
+            run.manual_commit(),
+        )
     });
     let session_driver = driver.clone();
     let task_session = driver_session.clone();
+    let manual_commit = run.manual_commit();
     let task = tokio::spawn(async move {
         if params.read_only {
             if let Some(id) = task_session.as_deref() {
@@ -537,7 +601,9 @@ pub async fn execute_query_batch(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                task_session.as_deref(),
+                task_session
+                    .as_deref()
+                    .map(|id| QuerySession { id, manual_commit }),
                 progress.as_deref(),
             )
             .await
@@ -560,6 +626,7 @@ pub async fn execute_query_batch(
                 &connection_id,
                 query_session_id.as_deref(),
                 in_transaction,
+                run.pending_change_unknown(),
             );
         }
     }
@@ -572,6 +639,7 @@ pub async fn execute_query_batch(
                 &connection_id,
                 query_session_id.as_deref(),
                 in_transaction,
+                run.pending_change(batch_results.iter().map(|r| r.error.is_none())),
             );
             enforce_response_size(policy, &batch_results)?;
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {

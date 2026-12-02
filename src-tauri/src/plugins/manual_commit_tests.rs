@@ -1,0 +1,151 @@
+use super::*;
+use crate::drivers::driver_trait::DriverCapabilities;
+
+#[test]
+fn manual_commit_capability_is_opt_in_and_legacy_manifests_keep_their_wire_shape() {
+    let caps: DriverCapabilities = serde_json::from_value(json!({
+        "schemas":false, "views":false, "routines":false, "file_based":false,
+    }))
+    .unwrap();
+    assert!(!caps.manual_commit);
+    assert!(serde_json::to_value(&caps)
+        .unwrap()
+        .get("manual_commit")
+        .is_none());
+
+    let declared: DriverCapabilities = serde_json::from_value(json!({
+        "schemas":false, "views":false, "routines":false, "file_based":false,
+        "manual_commit": true,
+    }))
+    .unwrap();
+    assert!(declared.manual_commit);
+}
+
+#[tokio::test]
+async fn manual_commit_runs_ask_the_plugin_to_hold_the_transaction() {
+    let driver = test_driver(|rpc| {
+        assert_eq!(rpc.params["session_id"], "tab");
+        assert_eq!(rpc.params["manual_commit"], true);
+        match rpc.method.as_str() {
+            "execute_query" => json!({
+                "result": {"columns":[],"rows":[],"affected_rows":1},
+                "in_transaction": true,
+            }),
+            "execute_query_batch" => json!({
+                "results": [{"result":{"columns":[],"rows":[],"affected_rows":1},"error":null,"execution_time_ms":1.0}],
+                "in_transaction": true,
+            }),
+            other => panic!("unexpected {other}"),
+        }
+    });
+    let session = Some(QuerySession {
+        id: "tab",
+        manual_commit: true,
+    });
+    let params = ConnectionParams::default();
+
+    let (_, in_transaction) = driver
+        .execute_query_in_session(&params, "UPDATE t SET a = 1", None, 1, None, session)
+        .await
+        .unwrap();
+    assert!(in_transaction);
+    let (_, in_transaction) = driver
+        .execute_batch_in_session(
+            &params,
+            &["UPDATE t SET a = 1".to_string()],
+            None,
+            1,
+            None,
+            session,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(in_transaction);
+    plugin_session_states().lock().unwrap().remove("tab");
+}
+
+#[tokio::test]
+async fn auto_commit_runs_send_the_request_plugins_always_received() {
+    let driver = test_driver(|rpc| {
+        assert_eq!(rpc.params["session_id"], "auto-tab");
+        assert!(
+            rpc.params.get("manual_commit").is_none(),
+            "an auto-commit request must not change for plugins without the capability"
+        );
+        json!({"columns":[],"rows":[],"affected_rows":0})
+    });
+    driver
+        .execute_query_in_session(
+            &ConnectionParams::default(),
+            "SELECT 1",
+            None,
+            1,
+            None,
+            Some(QuerySession::auto_commit("auto-tab")),
+        )
+        .await
+        .unwrap();
+    plugin_session_states().lock().unwrap().remove("auto-tab");
+}
+
+#[tokio::test]
+async fn commit_and_rollback_call_their_rpc_and_close_the_cached_state() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    let mut driver = test_driver(move |rpc| {
+        assert_eq!(rpc.params["session_id"], "commit-tab");
+        recorded.lock().unwrap().push(rpc.method);
+        json!({"in_transaction": false})
+    });
+    driver.manifest.capabilities.manual_commit = true;
+
+    remember_session_state(Some("commit-tab"), true);
+    driver.commit_session("commit-tab").await.unwrap();
+    assert_eq!(
+        plugin_session_states().lock().unwrap().get("commit-tab"),
+        Some(&false)
+    );
+    remember_session_state(Some("commit-tab"), true);
+    driver.rollback_session("commit-tab").await.unwrap();
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["commit_session", "rollback_session"]
+    );
+    plugin_session_states().lock().unwrap().remove("commit-tab");
+}
+
+#[tokio::test]
+async fn a_failed_commit_keeps_the_cached_state_for_the_probe() {
+    let mut driver = test_driver_result(|_| Err("deferred constraint violated".to_string()));
+    driver.manifest.capabilities.manual_commit = true;
+    remember_session_state(Some("failed-commit-tab"), true);
+
+    let error = driver
+        .commit_session("failed-commit-tab")
+        .await
+        .unwrap_err();
+
+    assert!(error.contains("deferred constraint violated"), "{error}");
+    assert_eq!(
+        plugin_session_states()
+            .lock()
+            .unwrap()
+            .remove("failed-commit-tab"),
+        Some(true)
+    );
+}
+
+#[tokio::test]
+async fn ending_a_transaction_needs_the_capability() {
+    let driver = test_driver(|rpc| panic!("{} must not reach the plugin", rpc.method));
+    assert_eq!(
+        driver.commit_session("tab").await.unwrap_err(),
+        MANUAL_COMMIT_UNSUPPORTED
+    );
+    assert_eq!(
+        driver.rollback_session("tab").await.unwrap_err(),
+        MANUAL_COMMIT_UNSUPPORTED
+    );
+}
