@@ -1470,11 +1470,12 @@ export const ExplorerSidebar = ({
                                                 )}
                                                 {activeCapabilities?.server_sessions === true && (
                                                     <button
+                                                        type="button"
                                                         onClick={() => {
                                                             openServerSessions();
                                                             setIsActionsDropdownOpen(false);
                                                         }}
-                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap"
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                                     >
                                                         <Activity
                                                             size={16}
@@ -1553,9 +1554,11 @@ export const ExplorerSidebar = ({
                                     )}
                                     {activeCapabilities?.server_sessions === true && (
                                         <button
+                                            type="button"
                                             onClick={openServerSessions}
-                                            className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded"
+                                            className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                             title={t('serverSessions.tabTitle')}
+                                            aria-label={t('serverSessions.tabTitle')}
                                         >
                                             <Activity size={16} />
                                         </button>
@@ -1573,15 +1576,18 @@ export const ExplorerSidebar = ({
                                 <UsersRound size={16} />
                             </button>
                         )}
-                        {isMultiDb && activeCapabilities?.server_sessions === true && (
-                            <button
-                                onClick={openServerSessions}
-                                className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded"
-                                title={t('serverSessions.tabTitle')}
-                            >
-                                <Activity size={16} />
-                            </button>
-                        )}
+                        {(isMultiDb || isNestedMultiDb) &&
+                            activeCapabilities?.server_sessions === true && (
+                                <button
+                                    type="button"
+                                    onClick={openServerSessions}
+                                    className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                    title={t('serverSessions.tabTitle')}
+                                    aria-label={t('serverSessions.tabTitle')}
+                                >
+                                    <Activity size={16} />
+                                </button>
+                            )}
                         <button
                             onClick={onCollapse}
                             className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded"
