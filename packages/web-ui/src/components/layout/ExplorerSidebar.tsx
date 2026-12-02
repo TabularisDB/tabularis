@@ -44,6 +44,7 @@ import {
     BookOpen,
     FolderTree,
     UsersRound,
+    Activity,
     Folder,
     FolderOpen,
     FolderPlus,
@@ -270,6 +271,22 @@ export const ExplorerSidebar = ({
             addTab({
                 type: 'users',
                 title: t('userManagement.tabTitle'),
+                connectionId: activeConnectionId!,
+            });
+        }
+    };
+
+    const openServerSessions = () => {
+        if (!activeConnectionId) return;
+        const existing = tabs.find(
+            (tab) => tab.type === 'sessions' && tab.connectionId === activeConnectionId,
+        );
+        if (existing) {
+            setActiveTabId(existing.id);
+        } else {
+            addTab({
+                type: 'sessions',
+                title: t('serverSessions.tabTitle'),
                 connectionId: activeConnectionId!,
             });
         }
@@ -1451,6 +1468,21 @@ export const ExplorerSidebar = ({
                                                         <span>{t('userManagement.tabTitle')}</span>
                                                     </button>
                                                 )}
+                                                {activeCapabilities?.server_sessions === true && (
+                                                    <button
+                                                        onClick={() => {
+                                                            openServerSessions();
+                                                            setIsActionsDropdownOpen(false);
+                                                        }}
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap"
+                                                    >
+                                                        <Activity
+                                                            size={16}
+                                                            className="text-accent shrink-0"
+                                                        />
+                                                        <span>{t('serverSessions.tabTitle')}</span>
+                                                    </button>
+                                                )}
                                             </div>
                                         </>
                                     )}
@@ -1519,6 +1551,15 @@ export const ExplorerSidebar = ({
                                             <UsersRound size={16} />
                                         </button>
                                     )}
+                                    {activeCapabilities?.server_sessions === true && (
+                                        <button
+                                            onClick={openServerSessions}
+                                            className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded"
+                                            title={t('serverSessions.tabTitle')}
+                                        >
+                                            <Activity size={16} />
+                                        </button>
+                                    )}
                                 </>
                             ))}
                         {/* User management is server-level, so unlike the per-database
@@ -1530,6 +1571,15 @@ export const ExplorerSidebar = ({
                                 title={t('userManagement.tabTitle')}
                             >
                                 <UsersRound size={16} />
+                            </button>
+                        )}
+                        {isMultiDb && activeCapabilities?.server_sessions === true && (
+                            <button
+                                onClick={openServerSessions}
+                                className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded"
+                                title={t('serverSessions.tabTitle')}
+                            >
+                                <Activity size={16} />
                             </button>
                         )}
                         <button

@@ -3723,5 +3723,42 @@
     "searchActions": "Buscar acciones",
     "toggleSidebar": "Mostrar/ocultar barra lateral",
     "toggleRightSidebar": "Alternar barra lateral derecha"
+  },
+  "serverSessions": {
+    "tabTitle": "Sesiones",
+    "title": "Sesiones del servidor",
+    "searchPlaceholder": "Filtrar por usuario, host, base de datos o consulta…",
+    "activeOnly": "Solo activas",
+    "refresh": "Actualizar",
+    "loading": "Cargando sesiones del servidor…",
+    "empty": "No se encontraron sesiones activas.",
+    "currentBadge": "Actual",
+    "viewFullQuery": "SQL completo",
+    "cancelQuery": "Cancelar consulta",
+    "terminateSession": "Finalizar",
+    "readOnlyNotice": "Conexión de solo lectura",
+    "readOnlyBlocked": "Bloqueado en conexiones de solo lectura",
+    "currentSessionWarning": "Esta es la propia sesión de Tabularis. Interrumpirla puede afectar a la conexión actual.",
+    "columns": {
+      "id": "ID",
+      "user": "Usuario",
+      "host": "Host cliente",
+      "database": "Base de datos",
+      "state": "Estado",
+      "duration": "Duración",
+      "statement": "Sentencia actual",
+      "actions": "Acciones"
+    },
+    "queryModal": {
+      "title": "Sesión #{{id}} — Sentencia actual"
+    },
+    "confirmCancel": {
+      "title": "¿Cancelar consulta en ejecución?",
+      "message": "¿Cancelar la consulta activa de la sesión #{{id}} (usuario: {{user}})? La sesión permanecerá abierta."
+    },
+    "confirmTerminate": {
+      "title": "¿Finalizar sesión del servidor?",
+      "message": "¿Finalizar la sesión #{{id}} (usuario: {{user}})? Su consulta actual y conexión se cerrarán a la fuerza."
+    }
   }
 }

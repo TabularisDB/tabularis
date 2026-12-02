@@ -154,6 +154,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `materialized_views` | bool | `true` if the database supports materialized views. Enables the materialized views section in the explorer (see [Materialized Views](#materialized-views)). Defaults to `false`. |
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
+| `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
 | `folder_based` | bool | `true` for plugins that connect to a directory rather than a single file (e.g. CSV plugin). Replaces host/port with a folder picker. |
@@ -1441,6 +1442,57 @@ Get the SQL body of a stored routine.
 **Params:** `{ "params": ConnectionParams, "schema": string | null, "routine": string, "identity_args": string | null }`
 
 **Result:** `"BEGIN ... END"`
+
+---
+
+### Server Sessions
+
+Set `capabilities.server_sessions` to `true` when your driver implements the server session RPCs. Tabularis uses this flag to show the per-connection **Sessions** view. Cancel and terminate requests are blocked by the host on read-only connections.
+
+#### `list_server_sessions`
+
+List active sessions and running queries visible to the connected account.
+
+**Params:** `{ "params": ConnectionParams }`
+
+**Result:**
+```json
+[
+  {
+    "id": "42",
+    "user": "app",
+    "host": "127.0.0.1:54321",
+    "database": "production",
+    "command": "Query",
+    "state": "executing",
+    "duration_ms": 12500,
+    "query": "SELECT * FROM orders WHERE status = 'open'",
+    "is_current": false
+  }
+]
+```
+
+Set `is_current` to `true` for the session executing the request (or the driver's own connection). `host`, `database`, `command`, `state`, `duration_ms`, and `query` are nullable.
+
+---
+
+#### `cancel_server_session`
+
+Cancel the currently running query on a session without closing the session (e.g. `KILL QUERY <id>` in MySQL, `pg_cancel_backend(<pid>)` in PostgreSQL). Return database permission errors as-is.
+
+**Params:** `{ "params": ConnectionParams, "session_id": string }`
+
+**Result:** `null`
+
+---
+
+#### `terminate_server_session`
+
+Terminate a server session (e.g. `KILL CONNECTION <id>` in MySQL, `pg_terminate_backend(<pid>)` in PostgreSQL). Return database permission errors as-is.
+
+**Params:** `{ "params": ConnectionParams, "session_id": string }`
+
+**Result:** `null`
 
 ---
 

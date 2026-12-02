@@ -617,6 +617,10 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::drop_db_user,
             commands::set_db_user_password,
             commands::apply_db_user_privileges,
+            // Server sessions
+            commands::list_server_sessions,
+            commands::cancel_server_session,
+            commands::terminate_server_session,
             // MCP
             mcp::install::get_mcp_status,
             mcp::install::install_mcp_config,
