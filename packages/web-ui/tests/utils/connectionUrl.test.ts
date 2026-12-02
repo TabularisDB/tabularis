@@ -305,6 +305,56 @@ describe('connectionUrl', () => {
         });
     });
 
+    describe('names with leading or trailing spaces', () => {
+        it.each<[string, Partial<ConnectionUrlSource>, string]>([
+            [
+                'PostgreSQL user and database',
+                {driver: 'postgres', host: 'h', username: ' alice ', database: ' sales '},
+                'postgres://%20alice%20@h/%20sales%20',
+            ],
+            [
+                'MySQL selected database',
+                {driver: 'mysql', host: 'h', username: 'bob ', database: [' hr ', 'ops']},
+                'mysql://bob%20@h/%20hr%20',
+            ],
+            [
+                'default database',
+                {driver: 'postgres', host: 'h', database: '', default_database: ' ns/db'},
+                'postgres://h/%20ns%2Fdb',
+            ],
+        ])(
+            'should copy the %s with its spaces and import it back unchanged',
+            (_name, saved, url) => {
+                const result = buildConnectionUrl(params(saved), DRIVERS);
+                expect(result).toEqual({success: true, url});
+
+                const parsed = parseConnectionString(url, DRIVERS);
+                expect(parsed.success).toBe(true);
+                if (!parsed.success) return;
+                const database = Array.isArray(saved.database)
+                    ? saved.database[0]
+                    : saved.database || saved.default_database;
+                expect(parsed.params.username).toBe(saved.username);
+                expect(parsed.params.database).toBe(database);
+            },
+        );
+
+        it('should keep the spaces of a SQLite path and import it back unchanged', () => {
+            const result = buildConnectionUrl(
+                params({driver: 'sqlite', database: ' /home/me/a b.db'}),
+                DRIVERS,
+            );
+            expect(result).toEqual({success: true, url: 'sqlite:///%20/home/me/a%20b.db'});
+        });
+
+        it('should leave out a user name or database that is only spaces', () => {
+            expect(build({host: 'h', username: '   ', database: '  '})).toBe('postgres://h');
+            expect(build({host: 'h', database: [' '], default_database: 'main'})).toBe(
+                'postgres://h/main',
+            );
+        });
+    });
+
     describe('round trip through parseConnectionString', () => {
         it.each<[string, Partial<ConnectionUrlSource>]>([
             [
