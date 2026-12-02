@@ -350,6 +350,14 @@ async fn handle_connection_failure(
         owners(state, connection_id).is_empty()
     })
     .await;
+    // A session that held the failed connection can open it again before this
+    // point. Its new hold is on the fresh pool, so it is neither released nor
+    // told the connection failed.
+    let reopened = owners(state, connection_id);
+    let failed_owners: Vec<Uuid> = failed_owners
+        .into_iter()
+        .filter(|owner| !reopened.contains(owner))
+        .collect();
     release_sessions(runtime, &failed_owners, connection_id).await;
     close_retired(retired, connection_id).await;
 

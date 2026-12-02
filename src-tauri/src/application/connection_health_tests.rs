@@ -663,6 +663,77 @@ async fn a_session_opening_before_failure_cleanup_takes_holders_keeps_its_hold()
     fixture.finish().await;
 }
 
+/// The session that held the failed connection can open it again while the
+/// cleanup waits for the health check registry. Its new hold belongs to the
+/// fresh pool: the session must keep it, keep its tab sessions, and not be told
+/// the connection failed.
+#[tokio::test]
+async fn the_session_that_held_a_failed_connection_reopening_it_keeps_its_new_hold() {
+    let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let session = Uuid::new_v4();
+    fixture.open_in(session).await;
+
+    {
+        let registry = crate::health_check::ACTIVE_CONNECTIONS.write().await;
+        let cleanup = handle_connection_failure(
+            &fixture.runtime,
+            &fixture.state,
+            &fixture.connection_id,
+            "ping failed",
+        );
+        let mut cleanup = std::pin::pin!(cleanup);
+        // Run the cleanup until the old pool has left the registry. It then waits
+        // for the health check registry.
+        let mut polls = 0;
+        while fixture.has_pool().await {
+            assert!(futures::poll!(cleanup.as_mut()).is_pending());
+            tokio::task::yield_now().await;
+            polls += 1;
+            assert!(polls < 1000, "the cleanup never retired the old pool");
+        }
+        assert!(futures::poll!(cleanup.as_mut()).is_pending());
+
+        // The new session opens a fresh pool and records its hold. Registering the
+        // connection waits for the registry too.
+        fixture.open_pool().await;
+        let open = fixture.open_in(session);
+        let mut open = std::pin::pin!(open);
+        assert!(futures::poll!(open.as_mut()).is_pending());
+        assert!(fixture.held_by(session));
+
+        drop(registry);
+        futures::join!(cleanup, open);
+    }
+    // Let a pool close the cleanup left running in the background finish.
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+
+    assert!(
+        fixture.held_by(session),
+        "the failure cleanup released the session that opened the fresh pool"
+    );
+    assert!(fixture.registered().await);
+    assert!(fixture.has_pool().await);
+    let (_, params) = crate::application::connections::resolve_saved_connection_params(
+        &fixture.runtime,
+        Some(session),
+        &fixture.connection_id,
+    )
+    .unwrap();
+    assert_eq!(
+        ping_resolved(&params, &fixture.connection_id).await,
+        PingOutcome::Ok
+    );
+    // The failure reached nobody: the only holder is the new hold.
+    assert!(fixture
+        .events
+        .sent(CONNECTION_HEALTH_FAILED_EVENT)
+        .is_empty());
+    fixture.finish().await;
+}
+
 /// The last holder can log out between the tick's holder check and the
 /// resolve. Resolving then would send an SSH prompt to every session.
 #[tokio::test]
