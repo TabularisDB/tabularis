@@ -6802,6 +6802,11 @@
       display: inline;
     }
   }
+  .\@\[960px\]\:inline {
+    @container (width >= 960px) {
+      display: inline;
+    }
+  }
   .\[\&_\*\]\:\!max-w-full {
     & * {
       max-width: 100% !important;

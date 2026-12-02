@@ -2312,6 +2312,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     const connId = activeConnectionId;
                     const restoreGen = (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
                     layoutRestoreGenerationRef.current[tabId] = restoreGen;
+                    const startQueryGen = queryGenerationRef.current[tabId] ?? 0;
                     void client
                         .call('get_columns', {
                             connectionId: connId,
@@ -2321,7 +2322,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         })
                         .then((cols) => {
                             if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
-                                updateTab(tabId, {columnMetadata: cols});
+                                const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                                if (
+                                    (queryGenerationRef.current[tabId] ?? 0) === startQueryGen &&
+                                    currentTab &&
+                                    currentTab.activeTable === tableName &&
+                                    currentTab.connectionId === connId
+                                ) {
+                                    updateTab(tabId, {columnMetadata: cols});
+                                }
                                 return;
                             }
                             const colNames = cols.map((c) => c.name);
