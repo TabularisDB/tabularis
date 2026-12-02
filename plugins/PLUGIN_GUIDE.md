@@ -1148,6 +1148,8 @@ Answer with the session-aware shape: `{ "result": QueryResult, "in_transaction":
 
 **Ending the transaction.** `commit_session` and `rollback_session` take `{ "session_id": "..." }`, end the session's transaction, release its connection and return `{ "in_transaction": false }`. A session with no transaction has nothing to end: return the same result. On failure, return a JSON-RPC error; the host then asks `get_session_state`, because a failed commit may have ended the transaction (PostgreSQL rolls it back) or left it open. `release_session` is unchanged: the host calls it when a tab closes, and it rolls back and releases without reporting errors.
 
+**Order.** Handle the calls of one session in the order you receive them, even if several workers serve requests. The host sends `release_session` or `rollback_session` only after the runs it is still waiting for, but a run whose request it abandoned (a timeout) may still be queued in the plugin: if the release ran first, that run would pin a transaction nobody ends.
+
 **Idle transactions.** The host rolls back a Manual commit transaction left without a run for 30 minutes, through `rollback_session`, and tells the user. A driver's own idle sweep may stay as a backstop.
 
 ---
