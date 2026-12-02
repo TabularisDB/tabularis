@@ -907,6 +907,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         {enabled: rememberTableLayout},
     );
     const [layoutResetVersion, setLayoutResetVersion] = useState(0);
+    const layoutRestoreGenerationRef = useRef<Record<string, number>>({});
 
     const activeHiddenColumns = useMemo(() => {
         if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
@@ -2303,6 +2304,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         targetTabInput.database ??
                         (isMultiDb && layoutSchema ? layoutSchema : undefined);
                     const connId = activeConnectionId;
+                    const restoreGen = (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+                    layoutRestoreGenerationRef.current[tabId] = restoreGen;
                     void client
                         .call('get_columns', {
                             connectionId: connId,
@@ -2311,6 +2314,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             ...(effectiveDatabase ? {database: effectiveDatabase} : {}),
                         })
                         .then((cols) => {
+                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) return;
                             const colNames = cols.map((c) => c.name);
                             const reconciled = reconcileStructuredFilters(
                                 saved.structuredFilters ?? [],
@@ -2351,6 +2355,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 columnMetadata: cols,
                             });
                             setTimeout(() => {
+                                if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                    return;
+                                }
                                 void runQuery(
                                     undefined,
                                     1,
@@ -2363,6 +2370,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }, 0);
                         })
                         .catch(() => {
+                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) return;
                             pendingExecutionsRef.current[tabId] = {sql, page: 1};
                             if (tabsRef.current.find((tab) => tab.id === tabId)) {
                                 runAutoQuery(sql, 1, tabId);
@@ -3512,6 +3520,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleResetTableLayout = useCallback(() => {
         const tabId = activeTabIdRef.current;
         if (!tabId) return;
+        layoutRestoreGenerationRef.current[tabId] =
+            (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
         const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
         activeTableLayout.resetLayout();
         resultHiddenColumns.setHidden(NO_HIDDEN_COLUMNS);
@@ -3523,7 +3533,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             structuredFilters: [],
             filterCombinator: 'AND',
         });
-        if (hadQueryClauses) {
+        if (hadQueryClauses || (!currentTab?.result && !currentTab?.isLoading)) {
             void runQuery(undefined, 1, tabId, undefined, '', '', currentTab?.limitClause);
         }
     }, [activeTableLayout, resultHiddenColumns, updateTab, runQuery]);
