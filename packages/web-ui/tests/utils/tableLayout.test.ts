@@ -179,6 +179,46 @@ describe('tableLayout', () => {
             expect(getTableLayout(after, 'c1', sExisting)?.sortClause).toBe('id ASC');
             expect(getTableLayout(after, 'c1', sHuge)).toBeNull();
         });
+
+        it('preserves all 51 AND filters on round-trip without silently truncating the last condition', () => {
+            const scope = tableLayoutScope('app', 'public', 'orders');
+            const filters: StructuredFilter[] = [
+                ...Array.from({length: 50}, (_, i) => ({
+                    id: `f-${i}`,
+                    column: `col_${i}`,
+                    operator: '=' as const,
+                    value: String(i),
+                    enabled: true,
+                })),
+                {
+                    id: 'f-status',
+                    column: 'status',
+                    operator: '=' as const,
+                    value: 'paid',
+                    enabled: true,
+                },
+            ];
+
+            const stored = updateTableLayout(
+                {},
+                'conn-1',
+                scope,
+                {structuredFilters: filters, filterCombinator: 'AND'},
+                1000,
+            );
+            const roundTripped = sanitizeTableLayouts(JSON.parse(JSON.stringify(stored)));
+            const layout = getTableLayout(roundTripped, 'conn-1', scope);
+
+            expect(layout?.structuredFilters).toHaveLength(51);
+            expect(layout?.structuredFilters?.[50]).toEqual({
+                id: 'f-status',
+                column: 'status',
+                operator: '=',
+                value: 'paid',
+                enabled: true,
+            });
+            expect(layout?.filterCombinator).toBe('AND');
+        });
     });
 
     describe('resolveLayoutHiddenColumns & hiddenIndicesToNames', () => {

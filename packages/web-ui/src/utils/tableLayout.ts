@@ -8,7 +8,6 @@ import {NO_HIDDEN_COLUMNS} from './hiddenColumns';
 
 // Stay under the backend ui_state 64 KB value cap.
 export const MAX_TABLE_LAYOUTS_BYTES = 56 * 1024;
-export const MAX_LAYOUT_FILTERS_PER_TABLE = 50;
 
 const VALID_OPERATORS: readonly FilterOperator[] = [
     '=',
@@ -116,8 +115,7 @@ function sanitizeLayout(value: unknown): TableLayout | null {
     if (Array.isArray(value.structuredFilters)) {
         const filters = value.structuredFilters
             .map(sanitizeFilter)
-            .filter((f): f is StructuredFilter => f !== null)
-            .slice(0, MAX_LAYOUT_FILTERS_PER_TABLE);
+            .filter((f): f is StructuredFilter => f !== null);
         if (filters.length > 0) {
             layout.structuredFilters = filters;
             if (value.filterCombinator === 'OR' || value.filterCombinator === 'AND') {
