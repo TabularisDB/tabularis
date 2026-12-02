@@ -35,6 +35,7 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
         openExternalUrl: openUrl,
         writeClipboardHtml: writeHtmlMock,
         downloadFile: downloadFileMock,
+        readClipboard: readClipboardMock,
     }),
 }));
 
@@ -52,6 +53,7 @@ const {
     writeHtmlMock,
     downloadFileMock,
     databaseMock,
+    readClipboardMock,
 } = vi.hoisted(() => ({
     openJsonViewerMock: vi.fn(),
     showToastMock: vi.fn(),
@@ -68,6 +70,7 @@ const {
     sidebarState: {isOpen: false, activePanel: null as string | null},
     writeHtmlMock: vi.fn(),
     downloadFileMock: vi.fn(),
+    readClipboardMock: vi.fn().mockResolvedValue(null),
     databaseMock: vi.fn((): Record<string, unknown> => ({
         activeSchema: null,
         connections: [],
@@ -1195,6 +1198,8 @@ describe('DataGrid select all', () => {
 
     beforeEach(() => {
         writeText.mockClear();
+        readClipboardMock.mockReset();
+        readClipboardMock.mockResolvedValue(null);
         showToastMock.mockClear();
         translationMock.mockClear();
         Object.defineProperty(navigator, 'clipboard', {
@@ -2027,6 +2032,72 @@ describe('DataGrid cell range selection', () => {
         expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
             '20',
         );
+    });
+
+    it('keeps grid shortcuts active after clicking a selection-summary value', () => {
+        const onSelectionChange = vi.fn();
+        const Harness = () => {
+            const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+            return (
+                <DataGrid
+                    columns={['first', 'second']}
+                    data={[
+                        [10, 20],
+                        [30, 40],
+                    ]}
+                    selectedRows={selectedRows}
+                    onSelectionChange={(next) => {
+                        onSelectionChange(next);
+                        setSelectedRows(next);
+                    }}
+                    readonly
+                />
+            );
+        };
+        const {container} = render(<Harness />);
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+        const summaryValue = screen.getByText('dataGrid.selectionCount').closest('button')!;
+        fireEvent.mouseDown(summaryValue);
+        fireEvent.click(summaryValue);
+        fireEvent.keyDown(document, {key: 'a', metaKey: true});
+
+        expect(onSelectionChange).toHaveBeenLastCalledWith(new Set([0, 1]));
+    });
+
+    it('deactivates the grid when the user clicks outside the complete grid', () => {
+        const onSelectionChange = vi.fn();
+        const Harness = () => {
+            const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+            return (
+                <>
+                    <button data-testid="outside-grid">Outside</button>
+                    <DataGrid
+                        columns={['first', 'second']}
+                        data={[
+                            [10, 20],
+                            [30, 40],
+                        ]}
+                        selectedRows={selectedRows}
+                        onSelectionChange={(next) => {
+                            onSelectionChange(next);
+                            setSelectedRows(next);
+                        }}
+                        readonly
+                    />
+                </>
+            );
+        };
+        const {container} = render(<Harness />);
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+        const summaryValue = screen.getByText('dataGrid.selectionCount').closest('button')!;
+        fireEvent.mouseDown(summaryValue);
+        fireEvent.click(summaryValue);
+        fireEvent.mouseDown(screen.getByTestId('outside-grid'));
+        fireEvent.keyDown(document, {key: 'a', metaKey: true});
+
+        expect(onSelectionChange).toHaveBeenCalledTimes(1);
     });
 
     it('counts overlapping row and column selections only once', () => {
@@ -3656,6 +3727,39 @@ describe('DataGrid Edit selection context menu (#1000)', () => {
         fireEvent.keyDown(document, {key: 'z', ctrlKey: true});
         expect(onUndo).toHaveBeenCalledTimes(1);
         expect(onRedo).not.toHaveBeenCalled();
+    });
+
+    it('keeps paste and undo shortcuts active after clicking a selection-summary value', async () => {
+        readClipboardMock.mockResolvedValue(null);
+        const onUndo = vi.fn();
+        const Harness = () => {
+            const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+            return (
+                <DataGrid
+                    columns={['first', 'second']}
+                    data={[
+                        [10, 20],
+                        [30, 40],
+                    ]}
+                    selectedRows={selectedRows}
+                    onSelectionChange={setSelectedRows}
+                    onUndo={onUndo}
+                    canUndo
+                />
+            );
+        };
+        const {container} = render(<Harness />);
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+        const summaryValue = screen.getByText('dataGrid.selectionCount').closest('button')!;
+        fireEvent.mouseDown(summaryValue);
+        fireEvent.click(summaryValue);
+        fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+
+        await waitFor(() => expect(readClipboardMock).toHaveBeenCalledOnce());
+
+        fireEvent.keyDown(document, {key: 'z', ctrlKey: true});
+        expect(onUndo).toHaveBeenCalledOnce();
     });
 
     it('triggers onRedo when Cmd/Ctrl+Shift+Z or Ctrl+Y is pressed and canRedo is true', async () => {

@@ -34,6 +34,8 @@ import {
     navigateCell,
     toLogicalArrowKey,
     summarizeSelection,
+    countSelectionSummaryCandidateCells,
+    MAX_SELECTION_SUMMARY_CELLS,
 } from '@/utils/dataGrid';
 import {rowsToCSV, rowsToCSVWithHeaders} from '@/utils/clipboard';
 
@@ -1839,5 +1841,56 @@ describe('summarizeSelection', () => {
         const copy = [...values];
         summarizeSelection(values);
         expect(values).toEqual(copy);
+    });
+});
+
+describe('countSelectionSummaryCandidateCells', () => {
+    it('counts overlapping ranges, rows, and columns once', () => {
+        expect(
+            countSelectionSummaryCandidateCells({
+                rowCount: 4,
+                columnCount: 3,
+                visibleColumnIndices: [0, 1, 2],
+                hiddenColumnIndices: new Set(),
+                selectedRowIndices: new Set([1, 3]),
+                selectedColumnIndices: new Set([1, 2]),
+                cellRange: {minRow: 1, maxRow: 2, minCol: 0, maxCol: 1},
+            }),
+        ).toBe(11);
+    });
+
+    it('excludes hidden columns and saturates at the summary work budget', () => {
+        const hiddenColumnRangeCount = countSelectionSummaryCandidateCells({
+            rowCount: 2,
+            columnCount: 3,
+            visibleColumnIndices: [0, 2],
+            hiddenColumnIndices: new Set([1]),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([1]),
+            cellRange: {minRow: 0, maxRow: 1, minCol: 0, maxCol: 2},
+        });
+        expect(hiddenColumnRangeCount).toBe(4);
+
+        const underBudget = countSelectionSummaryCandidateCells({
+            rowCount: MAX_SELECTION_SUMMARY_CELLS,
+            columnCount: 1,
+            visibleColumnIndices: [0],
+            hiddenColumnIndices: new Set(),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([0]),
+            cellRange: null,
+        });
+        const overBudget = countSelectionSummaryCandidateCells({
+            rowCount: MAX_SELECTION_SUMMARY_CELLS + 1,
+            columnCount: 1,
+            visibleColumnIndices: [0],
+            hiddenColumnIndices: new Set(),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([0]),
+            cellRange: null,
+        });
+
+        expect(underBudget).toBe(MAX_SELECTION_SUMMARY_CELLS);
+        expect(overBudget).toBe(MAX_SELECTION_SUMMARY_CELLS + 1);
     });
 });

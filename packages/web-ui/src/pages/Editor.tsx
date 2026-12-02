@@ -370,6 +370,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         reopenClosedTab,
         canReopenClosedTab,
     } = useEditor();
+    const selectedRowIndices = useMemo(
+        () => new Set(activeTab?.selectedRows ?? []),
+        [activeTab?.selectedRows],
+    );
     const location = useLocation();
     const {matchesShortcut, isMac} = useKeybindings();
     const timingLabels = useTimingLabels();
@@ -7118,7 +7122,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                     handleMarkMultipleForDeletion
                                                 }
                                                 onDuplicateRow={handleDuplicateRow}
-                                                selectedRows={new Set(activeTab.selectedRows || [])}
+                                                selectedRows={selectedRowIndices}
                                                 onSelectionChange={handleSelectionChange}
                                                 copyFormat={copyFormat}
                                                 csvDelimiter={csvDelimiter}

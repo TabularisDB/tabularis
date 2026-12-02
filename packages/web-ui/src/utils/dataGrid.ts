@@ -71,6 +71,9 @@ export interface SelectionSummary {
     maximum: string | null;
 }
 
+/** Maximum logical cells scanned during one synchronous selection summary. */
+export const MAX_SELECTION_SUMMARY_CELLS = 10_000;
+
 interface ExactDecimal {
     coefficient: bigint;
     scale: number;
@@ -403,6 +406,113 @@ export interface CellRangeRect {
     maxRow: number;
     minCol: number;
     maxCol: number;
+}
+
+interface SelectionSummaryCandidateCountInput {
+    rowCount: number;
+    columnCount: number;
+    /** Sorted result-column indices, as returned by getVisibleColumnIndices. */
+    visibleColumnIndices: readonly number[];
+    hiddenColumnIndices: ReadonlySet<number>;
+    selectedRowIndices: ReadonlySet<number>;
+    selectedColumnIndices: ReadonlySet<number>;
+    cellRange: CellRangeRect | null;
+}
+
+/**
+ * Counts the unique visible cells a summary would visit, saturating above the
+ * synchronous work budget so callers can skip an oversized selection early.
+ */
+export function countSelectionSummaryCandidateCells({
+    rowCount,
+    columnCount,
+    visibleColumnIndices,
+    hiddenColumnIndices,
+    selectedRowIndices,
+    selectedColumnIndices,
+    cellRange,
+}: SelectionSummaryCandidateCountInput): number {
+    if (rowCount <= 0 || columnCount <= 0 || visibleColumnIndices.length === 0) return 0;
+
+    const range =
+        cellRange &&
+        cellRange.minRow >= 0 &&
+        cellRange.maxRow < rowCount &&
+        cellRange.minCol >= 0 &&
+        cellRange.maxCol < columnCount &&
+        cellRange.maxRow >= cellRange.minRow &&
+        cellRange.maxCol >= cellRange.minCol
+            ? cellRange
+            : null;
+    const rangeRowCount = range ? range.maxRow - range.minRow + 1 : 0;
+    const visibleColumnLowerBound = (target: number) => {
+        let low = 0;
+        let high = visibleColumnIndices.length;
+        while (low < high) {
+            const middle = Math.floor((low + high) / 2);
+            if (visibleColumnIndices[middle] < target) low = middle + 1;
+            else high = middle;
+        }
+        return low;
+    };
+    const rangeVisibleColumnCount = range
+        ? visibleColumnLowerBound(range.maxCol + 1) - visibleColumnLowerBound(range.minCol)
+        : 0;
+
+    const rangeCellCount = rangeRowCount * rangeVisibleColumnCount;
+    if (rangeCellCount > MAX_SELECTION_SUMMARY_CELLS) {
+        return MAX_SELECTION_SUMMARY_CELLS + 1;
+    }
+
+    // Bound selection metadata inspection as well as cell visitation.
+    if (
+        selectedRowIndices.size > MAX_SELECTION_SUMMARY_CELLS ||
+        selectedColumnIndices.size > MAX_SELECTION_SUMMARY_CELLS
+    ) {
+        return MAX_SELECTION_SUMMARY_CELLS + 1;
+    }
+
+    let validSelectedRowCount = 0;
+    let selectedRowsInRange = 0;
+    for (const rowIndex of selectedRowIndices) {
+        if (rowIndex < 0 || rowIndex >= rowCount) continue;
+        validSelectedRowCount++;
+        if (range && rowIndex >= range.minRow && rowIndex <= range.maxRow) {
+            selectedRowsInRange++;
+        }
+    }
+
+    let validSelectedColumnCount = 0;
+    let selectedColumnsInRange = 0;
+    for (const columnIndex of selectedColumnIndices) {
+        if (columnIndex < 0 || columnIndex >= columnCount || hiddenColumnIndices.has(columnIndex)) {
+            continue;
+        }
+        validSelectedColumnCount++;
+        if (range && columnIndex >= range.minCol && columnIndex <= range.maxCol) {
+            selectedColumnsInRange++;
+        }
+    }
+
+    // Count the range first, then add row/column cells only where those
+    // selections do not overlap an already-counted selection.
+    const selectedRowsOutsideRange = validSelectedRowCount - selectedRowsInRange;
+    const visibleColumnsOutsideRange = visibleColumnIndices.length - rangeVisibleColumnCount;
+    const rowSelectionCellCount =
+        selectedRowsOutsideRange * visibleColumnIndices.length +
+        selectedRowsInRange * visibleColumnsOutsideRange;
+
+    const unselectedRowCount = rowCount - validSelectedRowCount;
+    const unselectedRowsOutsideRange = unselectedRowCount - (rangeRowCount - selectedRowsInRange);
+    const selectedColumnsOutsideRange = validSelectedColumnCount - selectedColumnsInRange;
+    const columnSelectionCellCount =
+        selectedColumnsOutsideRange * unselectedRowCount +
+        selectedColumnsInRange * unselectedRowsOutsideRange;
+
+    return Math.min(
+        rangeCellCount + rowSelectionCellCount + columnSelectionCellCount,
+        MAX_SELECTION_SUMMARY_CELLS + 1,
+    );
 }
 
 export interface CellPosition {

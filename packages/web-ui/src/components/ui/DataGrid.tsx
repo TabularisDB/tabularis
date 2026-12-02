@@ -107,6 +107,8 @@ import {
     getFrozenFirstColumnLayout,
     FROZEN_HEADER_CELL_CLASS,
     summarizeSelection,
+    countSelectionSummaryCandidateCells,
+    MAX_SELECTION_SUMMARY_CELLS,
 } from '@/utils/dataGrid';
 import {isTypingTarget} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
@@ -1097,16 +1099,22 @@ export const DataGrid = React.memo(function DataGrid({
                 ? cellRange
                 : null;
         if (!range && selectedRowIndices.size === 0 && selectedColIndices.size === 0) return null;
+        const candidateCellCount = countSelectionSummaryCandidateCells({
+            rowCount: mergedRows.length,
+            columnCount: columns.length,
+            visibleColumnIndices: visibleColIndices,
+            hiddenColumnIndices: hiddenColIndices,
+            selectedRowIndices,
+            selectedColumnIndices: selectedColIndices,
+            cellRange: range,
+        });
+        if (candidateCellCount < 2 || candidateCellCount > MAX_SELECTION_SUMMARY_CELLS) {
+            return null;
+        }
 
         const values: unknown[] = [];
         const columnTypes: (string | undefined)[] = [];
         const rowPkValues: (string | null | undefined)[] = [];
-        const inRange = (rowIndex: number, colIndex: number) =>
-            range !== null &&
-            rowIndex >= range.minRow &&
-            rowIndex <= range.maxRow &&
-            colIndex >= range.minCol &&
-            colIndex <= range.maxCol;
         const addCell = (rowIndex: number, colIndex: number) => {
             if (hiddenColIndices.has(colIndex) || isCellMasked(rowIndex, colIndex)) return;
             const mergedRow = mergedRows[rowIndex];
@@ -1135,23 +1143,67 @@ export const DataGrid = React.memo(function DataGrid({
             columnTypes.push(columnTypeMap?.get(columnName));
         };
 
+        const selectedRows = Array.from(selectedRowIndices).filter(
+            (rowIndex) => rowIndex >= 0 && rowIndex < mergedRows.length,
+        );
+        const selectedColumns = Array.from(selectedColIndices).filter(
+            (colIndex) =>
+                colIndex >= 0 && colIndex < columns.length && !hiddenColIndices.has(colIndex),
+        );
+        const visibleColumnLowerBound = (target: number) => {
+            let low = 0;
+            let high = visibleColIndices.length;
+            while (low < high) {
+                const middle = Math.floor((low + high) / 2);
+                if (visibleColIndices[middle] < target) low = middle + 1;
+                else high = middle;
+            }
+            return low;
+        };
+        const rangeStart = range ? visibleColumnLowerBound(range.minCol) : 0;
+        const rangeEnd = range ? visibleColumnLowerBound(range.maxCol + 1) : 0;
+        const rangeVisibleColumns = range ? visibleColIndices.slice(rangeStart, rangeEnd) : [];
+        const hasSelectedRowInRange =
+            range &&
+            selectedRows.some((rowIndex) => rowIndex >= range.minRow && rowIndex <= range.maxRow);
+        const visibleColumnsOutsideRange = !range
+            ? visibleColIndices
+            : hasSelectedRowInRange
+              ? [...visibleColIndices.slice(0, rangeStart), ...visibleColIndices.slice(rangeEnd)]
+              : [];
+
         if (range) {
             for (let rowIndex = range.minRow; rowIndex <= range.maxRow; rowIndex++) {
-                for (let colIndex = range.minCol; colIndex <= range.maxCol; colIndex++) {
+                for (const colIndex of rangeVisibleColumns) {
                     addCell(rowIndex, colIndex);
                 }
             }
         }
-        for (const rowIndex of selectedRowIndices) {
-            if (rowIndex < 0 || rowIndex >= mergedRows.length) continue;
-            for (const colIndex of visibleColIndices) {
-                if (!inRange(rowIndex, colIndex)) addCell(rowIndex, colIndex);
+        for (const rowIndex of selectedRows) {
+            const columnsToVisit =
+                range && rowIndex >= range.minRow && rowIndex <= range.maxRow
+                    ? visibleColumnsOutsideRange
+                    : visibleColIndices;
+            for (const colIndex of columnsToVisit) {
+                addCell(rowIndex, colIndex);
             }
         }
-        for (const colIndex of selectedColIndices) {
-            if (colIndex < 0 || colIndex >= columns.length) continue;
+        if (selectedColumns.length > 0) {
+            const unselectedRows: number[] = [];
+            const unselectedRowsOutsideRange: number[] = [];
             for (let rowIndex = 0; rowIndex < mergedRows.length; rowIndex++) {
-                if (!selectedRowIndices.has(rowIndex) && !inRange(rowIndex, colIndex)) {
+                if (selectedRowIndices.has(rowIndex)) continue;
+                unselectedRows.push(rowIndex);
+                if (!range || rowIndex < range.minRow || rowIndex > range.maxRow) {
+                    unselectedRowsOutsideRange.push(rowIndex);
+                }
+            }
+            for (const colIndex of selectedColumns) {
+                const rowsToVisit =
+                    range && colIndex >= range.minCol && colIndex <= range.maxCol
+                        ? unselectedRowsOutsideRange
+                        : unselectedRows;
+                for (const rowIndex of rowsToVisit) {
                     addCell(rowIndex, colIndex);
                 }
             }
@@ -1829,6 +1881,7 @@ export const DataGrid = React.memo(function DataGrid({
     );
 
     const parentRef = useRef<HTMLDivElement>(null);
+    const gridActivityRef = useRef<HTMLDivElement>(null);
     // Tracks whether this grid was the last one interacted with, so
     // document-level shortcuts (Cmd/Ctrl+A) only act on the active grid when
     // several grids are mounted (e.g. multi-result panels).
@@ -3188,7 +3241,7 @@ export const DataGrid = React.memo(function DataGrid({
     // every mounted grid at once.
     useEffect(() => {
         const handleMouseDown = (e: MouseEvent) => {
-            isActiveGridRef.current = !!parentRef.current?.contains(e.target as Node);
+            isActiveGridRef.current = !!gridActivityRef.current?.contains(e.target as Node);
         };
         document.addEventListener('mousedown', handleMouseDown);
         return () => document.removeEventListener('mousedown', handleMouseDown);
@@ -4061,7 +4114,7 @@ export const DataGrid = React.memo(function DataGrid({
             : 0;
 
     return (
-        <div className="h-full min-h-0 flex flex-col">
+        <div ref={gridActivityRef} className="h-full min-h-0 flex flex-col">
             {jumpToColumnOpen && (
                 <JumpToColumnModal
                     isOpen
