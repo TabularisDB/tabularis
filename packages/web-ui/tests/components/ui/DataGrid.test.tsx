@@ -4581,7 +4581,8 @@ describe('DataGrid column resizing (#1151)', () => {
         expect(header(1).style.left).toBe(frozenLeft);
         expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2}px`);
         hideColumns(new Set([0, 1]));
-        expect(header(2)).not.toHaveClass('sticky', 'after:border-r-2');
+        expect(header(2)).not.toHaveClass('sticky');
+        expect(header(2)).not.toHaveClass('after:border-r-2');
         expect(grid.style.scrollPaddingLeft).toBe('');
         fireEvent.contextMenu(header(2));
         fireEvent.click(await screen.findByText('dataGrid.unfreezeColumns'));
@@ -5177,7 +5178,8 @@ describe('DataGrid transposed layout (#561)', () => {
         fireEvent.contextMenu(label(2));
         fireEvent.click(await screen.findByText('dataGrid.unfreezeRows'));
         expect(cellAt(container, 1, 0)).not.toHaveClass('sticky');
-        expect(cellAt(container, 1, 1)).not.toHaveClass('sticky', 'after:border-b-2');
+        expect(cellAt(container, 1, 1)).not.toHaveClass('sticky');
+        expect(cellAt(container, 1, 1)).not.toHaveClass('after:border-b-2');
         expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '35px'});
     });
 

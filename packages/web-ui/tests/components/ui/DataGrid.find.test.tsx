@@ -210,6 +210,75 @@ describe('DataGrid find in results (#1298)', () => {
     });
 
     it.each([false, true])(
+        'keeps a scrolled viewport on freeze and unfreeze until the selection moves (transposed=%s)',
+        async (transposed) => {
+            const {container, grid, cell} = renderFindGrid({transposed});
+            const header = container.querySelector('th[data-col-index="1"]')!;
+            const recordAxis = transposed ? 'scrollLeft' : 'scrollTop';
+            const fieldAxis = transposed ? 'scrollTop' : 'scrollLeft';
+            const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+            const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+            try {
+                fireEvent.click(cell(0, 0));
+                await nextFrame();
+                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                scrollToIndexMock.mockClear();
+                grid[recordAxis] = 17_500;
+                grid[fieldAxis] = 200;
+
+                fireEvent.contextMenu(header);
+                fireEvent.click(
+                    screen.getByText(
+                        transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                    ),
+                );
+                expect(cell(0, 1)).toHaveClass('sticky');
+                await nextFrame();
+                expect(scrollToIndexMock).not.toHaveBeenCalled();
+                expect(grid[recordAxis]).toBe(17_500);
+
+                // Model scrollIntoView perturbing the pinned axis. Navigation to
+                // the newly frozen cell must reveal its record but preserve that axis.
+                scrollIntoView.mockClear();
+                scrollIntoView.mockImplementation(function (this: Element) {
+                    if (this === cell(0, 1)) grid[fieldAxis] = 0;
+                });
+                expect(grid[fieldAxis], 'before navigation').toBe(200);
+                fireEvent.keyDown(grid, {key: transposed ? 'ArrowDown' : 'ArrowRight'});
+                expect(cell(0, 1)).toHaveClass('sticky');
+                await nextFrame();
+                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                expect(scrollIntoView.mock.contexts).toContain(cell(0, 1));
+                expect(grid[fieldAxis]).toBe(200);
+
+                scrollToIndexMock.mockClear();
+                fireEvent.contextMenu(header);
+                fireEvent.click(
+                    screen.getByText(
+                        transposed ? 'dataGrid.unfreezeRows' : 'dataGrid.unfreezeColumns',
+                    ),
+                );
+                expect(cell(0, 1)).not.toHaveClass('sticky');
+                await nextFrame();
+                expect(scrollToIndexMock).not.toHaveBeenCalled();
+                expect(grid[recordAxis]).toBe(17_500);
+
+                scrollIntoView.mockClear();
+                scrollIntoView.mockImplementation(function (this: Element) {
+                    if (this === cell(0, 0)) grid[fieldAxis] = 0;
+                });
+                fireEvent.keyDown(grid, {key: transposed ? 'ArrowUp' : 'ArrowLeft'});
+                await nextFrame();
+                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                expect(scrollIntoView.mock.contexts).toContain(cell(0, 0));
+                expect(grid[fieldAxis]).toBe(0);
+            } finally {
+                scrollIntoView.mockRestore();
+            }
+        },
+    );
+
+    it.each([false, true])(
         'reveals a match behind the frozen prefix (transposed=%s)',
         async (transposed) => {
             const {container, grid, search} = renderFindGrid({
@@ -233,7 +302,11 @@ describe('DataGrid find in results (#1298)', () => {
             const frozen = container.querySelector('td[data-row-index="0"][data-col-index="1"]')!;
             const moving = container.querySelector('td[data-row-index="0"][data-col-index="2"]')!;
             vi.spyOn(frozen, 'getBoundingClientRect').mockReturnValue(
-                DOMRect.fromRect({x: 400, y: 70, width: 220, height: 35}),
+                DOMRect.fromRect(
+                    transposed
+                        ? {x: 400, y: 38, width: 220, height: 30}
+                        : {x: 60, y: 70, width: 60, height: 35},
+                ),
             );
             vi.spyOn(moving, 'getBoundingClientRect').mockReturnValue(
                 DOMRect.fromRect(

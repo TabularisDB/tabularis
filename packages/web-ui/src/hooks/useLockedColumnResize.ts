@@ -40,10 +40,28 @@ export function useLockedColumnResize({
         index: number;
         width: number;
     } | null>(null);
-    // A drag belongs to the captured column layout. Cancel its frame and
-    // listeners when columns change or the table is removed.
-    const endDragRef = useRef<(() => void) | null>(null);
-    useLayoutEffect(() => () => endDragRef.current?.(), [widths, previewStickyLayout]);
+    const dragRef = useRef<{
+        widths: readonly number[];
+        previewStickyLayout: boolean;
+        initialTableWidth: string;
+        end: () => void;
+        cancel: (committedWidths: readonly number[] | null, tableWidth: string) => void;
+    } | null>(null);
+    useLayoutEffect(() => () => dragRef.current?.end(), []);
+    // Called after the grid commits its layout, with the same width it renders.
+    const reconcileLayout = useCallback(
+        (tableWidth: number | undefined) => {
+            const drag = dragRef.current;
+            if (
+                !drag ||
+                (drag.widths === widths && drag.previewStickyLayout === previewStickyLayout)
+            ) {
+                return;
+            }
+            drag.cancel(widths, tableWidth === undefined ? '' : `${tableWidth}px`);
+        },
+        [widths, previewStickyLayout],
+    );
 
     const startResize = useCallback(
         (index: number, e: React.MouseEvent) => {
@@ -56,7 +74,9 @@ export function useLockedColumnResize({
             const col = table?.querySelectorAll('col')[index];
             const startWidth = widths?.[index];
             if (!table || !col || !widths || startWidth === undefined) return;
-            endDragRef.current?.();
+            // Restore the committed layout before taking the new drag's snapshot.
+            const drag = dragRef.current;
+            if (drag) drag.cancel(widths, drag.initialTableWidth);
 
             const handle = e.currentTarget as HTMLElement;
             const startX = e.clientX;
@@ -89,20 +109,33 @@ export function useLockedColumnResize({
             const end = () => {
                 if (frame) cancelAnimationFrame(frame);
                 frame = 0;
-                endDragRef.current = null;
+                dragRef.current = null;
                 document.body.style.cursor = '';
                 document.body.style.userSelect = '';
                 window.removeEventListener('mousemove', onMove);
                 window.removeEventListener('mouseup', onUp);
                 window.removeEventListener('keydown', onKey, true);
             };
-            const cancel = () => {
+            const cancel = (committedWidths: readonly number[] | null, tableWidth: string) => {
                 end();
-                if (previewStickyLayout) setPreview(null);
+                if (previewStickyLayout) {
+                    setPreview(null);
+                } else if (tableRef.current === table) {
+                    table.style.width = tableWidth;
+                    // The col is keyed by slot, while its header can move when fields are hidden.
+                    const colWidth = committedWidths?.[index];
+                    if (colWidth !== undefined) col.style.width = `${colWidth}px`;
+                    const handleWidth = committedWidths?.[handle.closest('th')?.cellIndex ?? index];
+                    if (handleWidth !== undefined) {
+                        handle.setAttribute('aria-valuenow', String(Math.round(handleWidth)));
+                    }
+                }
             };
             const onUp = () => {
-                cancel();
-                if (!previewStickyLayout) {
+                end();
+                if (previewStickyLayout) {
+                    setPreview(null);
+                } else {
                     // Paint the final width if a frame is still pending.
                     paint(
                         width,
@@ -115,8 +148,7 @@ export function useLockedColumnResize({
                 if (ev.key !== 'Escape') return;
                 ev.preventDefault();
                 ev.stopPropagation();
-                cancel();
-                if (!previewStickyLayout) paint(startWidth, initialTableWidth);
+                cancel(widths, initialTableWidth);
             };
 
             document.body.style.cursor = 'col-resize';
@@ -124,7 +156,7 @@ export function useLockedColumnResize({
             window.addEventListener('mousemove', onMove);
             window.addEventListener('mouseup', onUp);
             window.addEventListener('keydown', onKey, true);
-            endDragRef.current = cancel;
+            dragRef.current = {widths, previewStickyLayout, end, cancel, initialTableWidth};
         },
         [tableRef, widths, minWidth, maxWidth, previewStickyLayout, onResize],
     );
@@ -143,5 +175,5 @@ export function useLockedColumnResize({
     );
 
     const resizePreview = previewStickyLayout && preview?.baseWidths === widths ? preview : null;
-    return {startResize, onResizeKeyDown, resizePreview};
+    return {startResize, onResizeKeyDown, resizePreview, reconcileLayout};
 }

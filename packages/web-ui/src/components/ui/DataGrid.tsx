@@ -2289,7 +2289,7 @@ export const DataGrid = React.memo(function DataGrid({
         },
         [renderedWidthIndices],
     );
-    const {startResize, onResizeKeyDown, resizePreview} = useLockedColumnResize({
+    const {startResize, onResizeKeyDown, resizePreview, reconcileLayout} = useLockedColumnResize({
         tableRef,
         widths: transposed ? null : columnWidths,
         minWidth: DATA_GRID_MIN_COLUMN_WIDTH,
@@ -2509,6 +2509,9 @@ export const DataGrid = React.memo(function DataGrid({
         !transposed && (resizePreview || frozenOffsets.size > 0) && displayColumnWidths
             ? displayColumnWidths.reduce((total, width) => total + width, 0)
             : getResizedTableWidth(lockedColumnWidths, columnWidths);
+    useLayoutEffect(() => {
+        reconcileLayout(resizedTableWidth);
+    }, [reconcileLayout, resizedTableWidth]);
 
     const handleContextMenu = useCallback(
         (
@@ -4099,36 +4102,46 @@ export const DataGrid = React.memo(function DataGrid({
         parent.focus({preventScroll: true});
     }, [focusedRowIndex, focusedColIndex, minRow, maxRow, minCol, maxCol]);
 
-    // Keep the focused cell visible without changing focus. The virtualizer
-    // covers the record axis (horizontal in transpose); the cell covers the other.
-    useEffect(() => {
-        if (!focusedCell || resizePreview) return;
-        const parent = parentRef.current;
-        if (!parent) return;
-        // While using this grid's Find bar, keep its match as the scroll target.
-        if (findInputRef.current?.closest('[role="search"]')?.contains(document.activeElement)) {
-            return;
-        }
-        const target = getRangeCursor(focusedCell, cellRange);
-        recordAxisVirtualizer.scrollToIndex(target.rowIndex, {align: 'auto'});
-        // scrollToIndex only updates the virtualizer's state — a row that was
-        // outside the window is mounted on the next frame, so look the cell up
-        // then rather than synchronously (a multi-row PageDown would miss it).
-        const frame = requestAnimationFrame(() => {
-            const cell = parent.querySelector<HTMLTableCellElement>(
-                `td[data-row-index="${target.rowIndex}"][data-col-index="${target.colIndex}"]`,
-            );
-            if (cell) scrollCellIntoView(cell);
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [
-        focusedCell,
-        cellRange,
+    // The virtualizer covers the record axis (horizontal in transpose); the
+    // cell covers the other. Read the current geometry without reacting to it.
+    const selectionRevealRef = useRef({
         recordAxisVirtualizer,
         scrollCellIntoView,
         findInputRef,
         resizePreview,
-    ]);
+    });
+    useLayoutEffect(() => {
+        selectionRevealRef.current = {
+            recordAxisVirtualizer,
+            scrollCellIntoView,
+            findInputRef,
+            resizePreview,
+        };
+    }, [recordAxisVirtualizer, scrollCellIntoView, findInputRef, resizePreview]);
+    const {rowIndex: revealRow, colIndex: revealCol} = focusedCell
+        ? getRangeCursor(focusedCell, cellRange)
+        : {};
+    useEffect(() => {
+        if (revealRow === undefined || revealCol === undefined) return;
+        const {recordAxisVirtualizer, findInputRef, resizePreview} = selectionRevealRef.current;
+        const parent = parentRef.current;
+        if (!parent || resizePreview) return;
+        // While using this grid's Find bar, keep its match as the scroll target.
+        if (findInputRef.current?.closest('[role="search"]')?.contains(document.activeElement)) {
+            return;
+        }
+        recordAxisVirtualizer.scrollToIndex(revealRow, {align: 'auto'});
+        // A virtualized row may mount on the next frame (e.g. after PageDown).
+        const frame = requestAnimationFrame(() => {
+            const cell = parent.querySelector<HTMLTableCellElement>(
+                `td[data-row-index="${revealRow}"][data-col-index="${revealCol}"]`,
+            );
+            if (cell && !selectionRevealRef.current.resizePreview) {
+                selectionRevealRef.current.scrollCellIntoView(cell);
+            }
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [revealRow, revealCol, transposed]);
 
     // Handle keyboard shortcuts
     useEffect(() => {

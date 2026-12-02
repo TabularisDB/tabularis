@@ -171,6 +171,38 @@ afterEach(() => {
 });
 
 describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => {
+    it('restores a non-frozen drag when another column is resized by keyboard', async () => {
+        const {grid, header} = renderGrid(false);
+        const firstHandle = within(header(0)).getByRole('separator');
+        const secondHandle = within(header(1)).getByRole('separator');
+        const table = grid().querySelector('table')!;
+        const [, first, second] = table.querySelectorAll('col');
+        expect(header(0)).not.toHaveClass('sticky');
+        expect(first.style.width).toBe('100px');
+        expect(second.style.width).toBe('100px');
+        secondHandle.focus();
+        fireEvent.mouseDown(firstHandle, {button: 0, clientX: 200});
+        fireEvent.mouseMove(window, {clientX: 260});
+        await nextFrame();
+        expect(first.style.width).toBe('160px');
+        expect(firstHandle).toHaveAttribute('aria-valuenow', '160');
+        expect(table.style.width).toBe('460px');
+        expect(secondHandle).toHaveFocus();
+
+        fireEvent.keyDown(secondHandle, {key: 'ArrowRight'});
+        const expectCommittedWidths = () => {
+            expect(second.style.width).toBe('110px');
+            expect(secondHandle).toHaveAttribute('aria-valuenow', '110');
+            expect(table.style.width).toBe('410px');
+            expect(first.style.width).toBe('100px');
+            expect(firstHandle).toHaveAttribute('aria-valuenow', '100');
+        };
+        expectCommittedWidths();
+        fireEvent.mouseUp(window);
+        await nextFrame();
+        expectCommittedWidths();
+    });
+
     it('updates widths, both sticky edges and the divider during drag, and rolls back on Escape', async () => {
         width = 420;
         const {grid, header, cell, freezeThroughSecond} = renderGrid(false);
@@ -418,7 +450,7 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
         },
     );
 
-    it('reveals the selected cell after resize without taking focus from another control', async () => {
+    it('does not reveal an unchanged selection or take focus from another control on viewport resize', async () => {
         const user = userEvent.setup();
         const {grid, cell, freezeThroughSecond} = renderGrid(false);
         await freezeThroughSecond();
@@ -434,7 +466,7 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
         reveal.mockClear();
         await resizeViewports(760, 400, grid());
         await nextFrame();
-        expect(reveal.mock.contexts).toContain(selected);
+        expect(reveal.mock.contexts).not.toContain(selected);
         expect(input).toHaveFocus();
     });
 
