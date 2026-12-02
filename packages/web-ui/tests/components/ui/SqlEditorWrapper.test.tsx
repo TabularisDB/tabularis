@@ -826,6 +826,30 @@ describe('SqlEditorWrapper', () => {
             expect(steps).toEqual(['undo-stop', 'edit:compactSql', 'undo-stop']);
         });
 
+        it('leaves whitespace inside a selected part of a string literal', () => {
+            const action = registerCompactAction('postgres');
+            const sql = "SELECT 'a   b';";
+            const {ed} = compactEditor(sql, 0, [
+                {startLineNumber: 1, startColumn: 9, endLineNumber: 1, endColumn: 14},
+            ]);
+
+            action.run(ed);
+
+            expect(ed.executeEdits).not.toHaveBeenCalled();
+        });
+
+        it('keeps a separator before unselected code', () => {
+            const action = registerCompactAction('postgres');
+            const sql = 'SELECT\n  id FROM t;';
+            const {ed, replaced} = compactEditor(sql, 0, [
+                {startLineNumber: 1, startColumn: 1, endLineNumber: 2, endColumn: 3},
+            ]);
+
+            action.run(ed);
+
+            expect(replaced()).toEqual([['SELECT\n  ', 'SELECT ']]);
+        });
+
         it('leaves already compact SQL untouched', () => {
             const action = registerCompactAction('postgres');
             const {ed} = compactEditor('SELECT 1 FROM t;', 3);

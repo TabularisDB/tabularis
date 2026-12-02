@@ -206,5 +206,54 @@ describe('sqlCompact', () => {
                 );
             });
         });
+
+        describe('string concatenation', () => {
+            it('should keep the line break that joins two string literals', () => {
+                expect(compactSql("SELECT 'foo'\n'bar';", 'postgres')).toBe("SELECT 'foo'\n'bar';");
+                expect(compactSql("SELECT 'foo'  \n  'bar'\nFROM t", 'postgres')).toBe(
+                    "SELECT 'foo'\n'bar' FROM t",
+                );
+            });
+
+            it('should still join string literals with other code between them', () => {
+                expect(compactSql("SELECT 'a',\n'b'", 'postgres')).toBe("SELECT 'a', 'b'");
+            });
+        });
+
+        describe('a range of a document', () => {
+            const part = (sql: string, text: string, dialect = 'postgres') => {
+                const start = sql.indexOf(text);
+                return compactSql(sql, dialect, {start, end: start + text.length});
+            };
+
+            it('should keep a range inside a string literal as written', () => {
+                expect(part("SELECT 'a   b';", 'a   b')).toBe('a   b');
+                expect(part("SELECT 'x\n  y' AS v;", "x\n  y' AS v")).toBe("x\n  y' AS v");
+            });
+
+            it('should keep one separator where unselected code follows or precedes', () => {
+                expect(part('SELECT\n  id FROM t;', 'SELECT\n  ')).toBe('SELECT ');
+                expect(part('SELECT id\n  FROM t;', '\n  FROM t')).toBe(' FROM t');
+                expect(part('SELECT a,\n\n  b', '\n\n  ')).toBe(' ');
+            });
+
+            it('should drop outer whitespace next to a line break or the document edge', () => {
+                expect(part('SELECT 1;\n  SELECT\n  2;', '  SELECT\n  2;')).toBe('SELECT 2;');
+                expect(part('SELECT\n  1\n', 'SELECT\n  1\n')).toBe('SELECT 1');
+            });
+
+            it('should keep the line break that ends an unselected line comment', () => {
+                const sql = 'SELECT 1 -- note\nFROM t';
+                const start = sql.indexOf('\n');
+                expect(compactSql(sql, 'postgres', {start, end: start + 1})).toBe('\n');
+                expect(part(sql, 'note\nFROM t')).toBe('note\nFROM t');
+            });
+
+            it('should keep the line break between string literals across the range edge', () => {
+                const sql = "SELECT 'foo'\n'bar';";
+                const start = sql.indexOf('\n');
+                expect(compactSql(sql, 'postgres', {start, end: start + 1})).toBe('\n');
+            });
+        });
     });
 });

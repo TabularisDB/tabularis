@@ -637,9 +637,21 @@ const SqlEditorInternal = ({
                         },
                     ];
                 }
+                // Each range is read in the whole document, so a selection
+                // inside a string or next to unselected code keeps its meaning.
+                const sql = model.getValue();
                 const edits = ranges.flatMap((range) => {
                     const original = model.getValueInRange(range);
-                    const text = compactSql(original, dialectRef.current);
+                    const text = compactSql(sql, dialectRef.current, {
+                        start: model.getOffsetAt({
+                            lineNumber: range.startLineNumber,
+                            column: range.startColumn,
+                        }),
+                        end: model.getOffsetAt({
+                            lineNumber: range.endLineNumber,
+                            column: range.endColumn,
+                        }),
+                    });
                     return text === original ? [] : [{range, text, forceMoveMarkers: true}];
                 });
                 if (edits.length === 0) return;
