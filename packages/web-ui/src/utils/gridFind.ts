@@ -85,7 +85,7 @@ export function compileGridFindPattern(
     if (query === '') return {pattern: null, invalid: false};
     const source = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     try {
-        const flags = caseSensitive ? 'u' : 'iu';
+        const flags = `${caseSensitive ? '' : 'i'}${regex ? '' : 'u'}`;
         const pattern = new RegExp(source, flags);
         // Validate the user expression before wrapping; keep its capture indexes intact.
         return {

@@ -131,6 +131,25 @@ describe('gridFind', () => {
             ).toEqual([at(0, 0), at(0, 1)]);
         });
 
+        it.each(['_', '-', ' '])('finds escaped %j in regex mode', (separator) => {
+            const query = `a\\${separator}b`;
+            const cells = [[`a${separator}b`, `A${separator}B`, `a${separator}bc`]];
+            expect(search(cells, query, {regex: true})).toEqual([at(0, 0), at(0, 1), at(0, 2)]);
+            expect(search(cells, query, {regex: true, wholeCell: true})).toEqual([
+                at(0, 0),
+                at(0, 1),
+            ]);
+            expect(search(cells, query, {regex: true, caseSensitive: true})).toEqual([
+                at(0, 0),
+                at(0, 2),
+            ]);
+        });
+
+        it('uses Unicode case folding for plain text', () => {
+            expect(search([['10 K']], 'k')).toEqual([at(0, 0)]);
+            expect(search([['10 K']], 'k', {caseSensitive: true})).toEqual([]);
+        });
+
         it('matches literal punctuation when regex mode is off', () => {
             expect(search([['file.txt', 'file-txt', '[']], '.')).toEqual([at(0, 0)]);
             expect(search([['file.txt', 'file-txt', '[']], '[')).toEqual([at(0, 2)]);
@@ -211,6 +230,14 @@ describe('gridFind', () => {
                 planGridReplace([at(2, 1)], pattern, '$2:$1:$&:$$', true, () => 'AB1, ab2'),
             ).toEqual({
                 writes: [{...at(2, 1), value: '1:AB:AB1:$, 2:ab:ab2:$'}],
+                skipped: 0,
+            });
+        });
+
+        it('replaces every escaped separator in regex mode', () => {
+            const pattern = compileGridFindPattern('a(?:\\_|\\-|\\ )b', {regex: true}).pattern!;
+            expect(planGridReplace([at(0, 0)], pattern, 'x', true, () => 'A_B a-b a b')).toEqual({
+                writes: [{...at(0, 0), value: 'x x x'}],
                 skipped: 0,
             });
         });
