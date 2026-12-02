@@ -113,14 +113,14 @@ export const ModifyColumnModal = ({
 
         try {
             let stmts: string[];
-            if (isEdit) {
-                const oldCol = buildColumnDefinition(existingForm!);
+            if (isEdit && existingForm) {
+                const oldCol = buildColumnDefinition(existingForm);
                 const newCol = buildColumnDefinition(form);
                 // The definition of a column whose reference system could not
                 // be read must not be restated: the preview says so instead
                 // of asking for a statement that would drop the reference
                 // system the column may have.
-                if (restatesUnknownSridType(existingForm!.type, newCol.data_type)) {
+                if (restatesUnknownSridType(existingForm.type, newCol.data_type)) {
                     setSqlPreview('-- ' + t('modifyColumn.unknownSrid'));
                     return;
                 }
@@ -169,13 +169,13 @@ export const ModifyColumnModal = ({
 
         try {
             let stmts: string[];
-            if (isEdit) {
-                const oldCol = buildColumnDefinition(existingForm!);
+            if (isEdit && existingForm) {
+                const oldCol = buildColumnDefinition(existingForm);
                 const newCol = buildColumnDefinition(form);
                 // The definition of a column whose reference system could not
                 // be read must not be restated: the editor stays open and no
                 // statement is sent.
-                if (restatesUnknownSridType(existingForm!.type, newCol.data_type)) {
+                if (restatesUnknownSridType(existingForm.type, newCol.data_type)) {
                     setError(t('modifyColumn.unknownSrid'));
                     return;
                 }

@@ -1519,6 +1519,20 @@ mod unknown_srid_marker_tests {
     }
 
     #[test]
+    fn a_backslash_escapes_the_quote_of_a_literal() {
+        // A backslash escapes the character after it inside a literal, so the
+        // literal does not end at the escaped quote: the words after it are
+        // still inside the literal.
+        assert!(!contains_unknown_srid(
+            "CREATE TABLE `t` (`c` VARCHAR(20) COMMENT 'C:\\', `d` point SRID unknown)"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'C:\\path'"
+        ));
+    }
+
+    #[test]
     fn the_error_carries_the_code_the_frontend_translates() {
         let error = unknown_srid_error();
         assert!(error.starts_with(UNKNOWN_SRID_ERROR_CODE));

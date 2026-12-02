@@ -1387,6 +1387,39 @@ mod spatial_srid_tests {
     }
 
     #[test]
+    fn a_geometry_collection_column_is_marked_under_either_spelling() {
+        // MySQL 8 reports a geometry collection column as `geomcollection`
+        // (WL#2388), next to the `geometrycollection` spelling of the type
+        // itself: both name a spatial column, so both are marked.
+        let lookup = SpatialSrsLookup::Unknown;
+        assert_eq!(
+            mysql_spatial_column_type("geomcollection", "g", &lookup),
+            Some("geomcollection SRID unknown".to_string())
+        );
+        assert_eq!(
+            mysql_spatial_column_type("geometrycollection", "g", &lookup),
+            Some("geometrycollection SRID unknown".to_string())
+        );
+    }
+
+    #[test]
+    fn a_geometry_collection_column_keeps_its_reference_system() {
+        // The reference system of a geometry collection column is part of its
+        // definition, so a statement that restates it keeps the attribute.
+        let mut ids = std::collections::HashMap::new();
+        ids.insert("g".to_string(), 4326);
+        let lookup = SpatialSrsLookup::Known(ids);
+        assert_eq!(
+            mysql_spatial_column_type("geomcollection", "g", &lookup),
+            Some("geomcollection SRID 4326".to_string())
+        );
+        assert_eq!(
+            mysql_spatial_column_type("geometrycollection", "g", &lookup),
+            Some("geometrycollection SRID 4326".to_string())
+        );
+    }
+
+    #[test]
     fn a_server_without_the_attribute_keeps_the_plain_type() {
         let lookup = SpatialSrsLookup::Unavailable;
         assert_eq!(mysql_spatial_column_type("point", "p", &lookup), None);

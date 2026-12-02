@@ -542,6 +542,15 @@ const SRID_ATTRIBUTE_KEYWORD = /\s+SRID\b/i;
 const POSTGRES_NATIVE_TYPES: ReadonlySet<string> = new Set(['POINT', 'POLYGON']);
 
 /**
+ * The MySQL name of a geometry collection column.
+ *
+ * MySQL 8 reports such a column as `geomcollection` in
+ * `INFORMATION_SCHEMA.COLUMNS.DATA_TYPE` (WL#2388), while the WKT name of the
+ * shape is `GEOMETRYCOLLECTION`.
+ */
+const MYSQL_GEOMETRY_COLLECTION_BASE = 'GEOMCOLLECTION';
+
+/**
  * Reads the spatial type a column declares.
  *
  * `null` means the column is not spatial at all; the other answers are the
@@ -566,7 +575,11 @@ function readSpatialType(declared: string, postgresDialect: boolean): SpatialCol
           : keyword
             ? trimmed.slice(0, keyword.index).trim()
             : trimmed;
-    const base = declaration.split('(')[0].trim().toUpperCase();
+    const rawBase = declaration.split('(')[0].trim().toUpperCase();
+    // MySQL reports a geometry collection column as `geomcollection`, while
+    // the WKT name of the shape is `GEOMETRYCOLLECTION`: the base is read in
+    // the WKT name, so both spellings name the same shape.
+    const base = rawBase === MYSQL_GEOMETRY_COLLECTION_BASE ? 'GEOMETRYCOLLECTION' : rawBase;
     const isSpatialBase =
         base === 'GEOMETRY' ||
         base === 'GEOGRAPHY' ||

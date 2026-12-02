@@ -373,6 +373,30 @@ describe('wkt', () => {
             expect(hasUnknownSrid("set('SRID unknown','none')")).toBe(false);
         });
 
+        it('reads a MySQL geometry collection column under either spelling', () => {
+            // MySQL 8 reports a geometry collection column as `geomcollection`
+            // (WL#2388), next to the `geometrycollection` spelling of the type
+            // itself: both name the same shape.
+            expect(geometryColumnConstraint('geomcollection', 'geomcollection')).toEqual({
+                kind: 'wkt',
+                types: ['GEOMETRYCOLLECTION'],
+            });
+            expect(geometryColumnConstraint('geometrycollection', 'geometrycollection')).toEqual({
+                kind: 'wkt',
+                types: ['GEOMETRYCOLLECTION'],
+            });
+        });
+
+        it('refuses a MySQL geometry collection column that declares a reference system', () => {
+            expect(geometryColumnConstraint('geomcollection', 'geomcollection SRID 4326')).toEqual({
+                kind: 'refused',
+                reason: 'srid',
+            });
+            expect(
+                geometryColumnConstraint('geomcollection', 'geomcollection SRID unknown'),
+            ).toEqual({kind: 'refused', reason: 'unknownSrid'});
+        });
+
         it('refuses a MySQL spatial column with a malformed reference system', () => {
             expect(geometryColumnConstraint('point', 'point SRID abc')).toEqual({
                 kind: 'refused',

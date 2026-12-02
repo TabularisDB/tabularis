@@ -211,7 +211,11 @@ fn is_current_timestamp_default(value: &str) -> bool {
 }
 
 /// The MySQL spatial types, the ones that can carry an SRID attribute.
-const MYSQL_SPATIAL_TYPES: [&str; 8] = [
+///
+/// MySQL 8 reports a geometry collection column as `geomcollection` in
+/// `INFORMATION_SCHEMA.COLUMNS.DATA_TYPE` (WL#2388), next to the
+/// `geometrycollection` spelling of the type itself, so both are listed here.
+const MYSQL_SPATIAL_TYPES: [&str; 9] = [
     "point",
     "linestring",
     "polygon",
@@ -219,6 +223,7 @@ const MYSQL_SPATIAL_TYPES: [&str; 8] = [
     "multilinestring",
     "multipolygon",
     "geometrycollection",
+    "geomcollection",
     "geometry",
 ];
 
