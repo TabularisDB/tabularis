@@ -4,7 +4,8 @@
 //! tell the editor: a driver's own idle sweep stays as a backstop and is
 //! silent.
 
-use super::{emit, emit_state, sessions, set_state, TabState};
+use super::operation::{self, SessionOperation};
+use super::{emit, emit_state, record, sessions, Session, TabState};
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::runtime::RuntimeContext;
 use std::sync::{Arc, OnceLock};
@@ -21,15 +22,6 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// The sessions a sweep looks at: every one in production, those of one
 /// owner in tests, which share the session table.
 type SweepScope = Option<Option<Uuid>>;
-
-/// A Manual commit transaction past the timeout, with no run in flight.
-struct IdleTransaction {
-    key: String,
-    owner: Option<Uuid>,
-    connection_id: String,
-    tab_id: String,
-    driver: Arc<dyn DatabaseDriver>,
-}
 
 /// Start the periodic check the first time a Manual commit transaction
 /// opens. It lives as long as the process, like the sessions it watches.
@@ -58,56 +50,74 @@ pub(super) async fn roll_back_idle(
     timeout: Duration,
     scope: SweepScope,
 ) -> Vec<String> {
-    let idle = idle_transactions(now, timeout, scope);
-    for transaction in &idle {
-        roll_back(runtime, transaction, timeout).await;
+    let claimed = claim_idle(now, timeout, scope);
+    let mut rolled_back = Vec::with_capacity(claimed.len());
+    for (rollback, driver) in claimed {
+        rolled_back.push(rollback.tab_id.clone());
+        roll_back(runtime, rollback, driver, timeout).await;
     }
-    if !idle.is_empty() {
+    if !rolled_back.is_empty() {
         log::info!(
             "Rolled back {} manual commit transaction(s) idle for {} minutes",
-            idle.len(),
+            rolled_back.len(),
             timeout.as_secs() / 60
         );
     }
-    idle.into_iter().map(|idle| idle.tab_id).collect()
+    rolled_back
 }
 
-fn idle_transactions(now: Instant, timeout: Duration, scope: SweepScope) -> Vec<IdleTransaction> {
-    let sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+/// Claim the idle transactions under the session lock: each claim holds its
+/// session, so a run that starts before the rollback ends is refused instead
+/// of being rolled back with it.
+fn claim_idle(
+    now: Instant,
+    timeout: Duration,
+    scope: SweepScope,
+) -> Vec<(SessionOperation, Arc<dyn DatabaseDriver>)> {
+    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     sessions
-        .iter()
-        .filter(|(_, s)| {
-            scope.is_none_or(|owner| s.owner == owner)
-                && s.manual_commit
-                && s.in_transaction
-                && s.active_runs == 0
-                && now.saturating_duration_since(s.last_activity) >= timeout
-        })
-        .map(|(key, s)| IdleTransaction {
-            key: key.clone(),
-            owner: s.owner,
-            connection_id: s.connection_id.clone(),
-            tab_id: s.tab_id.clone(),
-            driver: s.driver.clone(),
+        .iter_mut()
+        .filter(|(_, session)| is_idle(session, now, timeout, scope))
+        .map(|(key, session)| {
+            let driver = session.driver.clone();
+            (operation::start_idle_rollback(key, session), driver)
         })
         .collect()
 }
 
+fn is_idle(session: &Session, now: Instant, timeout: Duration, scope: SweepScope) -> bool {
+    scope.is_none_or(|owner| session.owner == owner)
+        && session.manual_commit
+        && session.in_transaction
+        && session.active_runs == 0
+        && !session.idle_rollback
+        && now.saturating_duration_since(session.last_activity) >= timeout
+}
+
 /// A rollback that fails still ends the session, through `release_session`,
 /// which closes a connection it cannot reset.
-async fn roll_back(runtime: &RuntimeContext, idle: &IdleTransaction, timeout: Duration) {
-    if let Err(error) = idle.driver.rollback_session(&idle.key).await {
+async fn roll_back(
+    runtime: &RuntimeContext,
+    rollback: SessionOperation,
+    driver: Arc<dyn DatabaseDriver>,
+    timeout: Duration,
+) {
+    if let Err(error) = driver.rollback_session(rollback.key()).await {
         log::warn!("Rolling back an idle transaction failed: {error}");
-        idle.driver.release_session(&idle.key).await;
+        driver.release_session(rollback.key()).await;
     }
-    set_state(&idle.key, false);
-    let state = TabState::closed(&idle.connection_id, &idle.tab_id);
-    emit_state(runtime, idle.owner, state);
+    let (owner, connection_id, tab_id) = (
+        rollback.owner,
+        rollback.connection_id.clone(),
+        rollback.tab_id.clone(),
+    );
+    let state = operation::finish(rollback, |session| record(session, false));
+    emit_state(runtime, owner, TabState::of(&connection_id, &tab_id, state));
     let ended = serde_json::json!({
-        "session_id": idle.tab_id,
-        "connection_id": idle.connection_id,
+        "session_id": tab_id,
+        "connection_id": connection_id,
         "reason": "idle",
         "idle_minutes": timeout.as_secs() / 60,
     });
-    emit(runtime, idle.owner, "session-transaction-ended", ended);
+    emit(runtime, owner, "session-transaction-ended", ended);
 }

@@ -4,7 +4,9 @@
 //! tab does not need to ask, as in DBeaver (`QMUtils.isTransactionActive`).
 //! A statement counts once it may have changed something: anything but a
 //! successful read, failures included. Transaction-control statements do
-//! not count, and one that ends the transaction drops what came before it.
+//! not count, and one that ended the transaction drops what came before it.
+//! A `COMMIT` that failed or never ran drops nothing: whether the
+//! transaction survived is the driver's to say, and `apply` follows it.
 
 use crate::drivers::common::TransactionEffect;
 
@@ -28,22 +30,31 @@ pub struct PendingChange {
 
 impl PendingChange {
     pub fn of(statements: impl IntoIterator<Item = StatementOutcome>) -> Self {
-        statements
-            .into_iter()
-            .fold(Self::default(), |change, statement| {
-                match statement.effect {
-                    TransactionEffect::Closes | TransactionEffect::Chains => Self {
-                        restarted: true,
-                        added: 0,
-                    },
-                    TransactionEffect::Opens => change,
-                    TransactionEffect::None if statement.succeeded && statement.is_read => change,
-                    TransactionEffect::None => Self {
-                        added: change.added + 1,
-                        ..change
-                    },
-                }
-            })
+        statements.into_iter().fold(Self::default(), Self::then)
+    }
+
+    /// The change once `statement` ran after the ones already counted.
+    fn then(self, statement: StatementOutcome) -> Self {
+        let ended_transaction = statement.succeeded
+            && matches!(
+                statement.effect,
+                TransactionEffect::Closes | TransactionEffect::Chains
+            );
+        let may_have_changed = statement.effect == TransactionEffect::None
+            && !(statement.succeeded && statement.is_read);
+        if ended_transaction {
+            Self {
+                restarted: true,
+                added: 0,
+            }
+        } else if may_have_changed {
+            Self {
+                added: self.added + 1,
+                ..self
+            }
+        } else {
+            self
+        }
     }
 
     /// The count after the run, from the count before it and the state the

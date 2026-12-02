@@ -2203,6 +2203,7 @@
       "modeHint": "Manual commit: statements stay in one transaction until you commit or roll back",
       "unsupported": "This database driver does not support manual commit",
       "endFirst": "Commit or roll back the open transaction before changing the mode",
+      "submitGridEditsFirst": "Submit or discard the grid changes before switching to Manual commit",
       "commit": "Commit",
       "rollback": "Rollback",
       "commitHint": "Commit the transaction",

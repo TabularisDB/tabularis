@@ -2176,6 +2176,7 @@
           "modeHint": "手動提交：在你提交或回滾之前，陳述式都保留在同一個交易中",
           "unsupported": "此資料庫驅動程式不支援手動提交",
           "endFirst": "請先提交或回滾目前開啟的交易，再切換模式",
+          "submitGridEditsFirst": "切換到手動提交前，請先提交或捨棄網格中的變更",
           "commit": "提交",
           "rollback": "回滾",
           "commitHint": "提交交易",

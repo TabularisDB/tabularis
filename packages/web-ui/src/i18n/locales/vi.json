@@ -2169,6 +2169,7 @@
       "modeHint": "Commit thủ công: các câu lệnh nằm trong một transaction cho đến khi bạn commit hoặc rollback",
       "unsupported": "Driver cơ sở dữ liệu này không hỗ trợ commit thủ công",
       "endFirst": "Hãy commit hoặc rollback transaction đang mở trước khi đổi chế độ",
+      "submitGridEditsFirst": "Hãy gửi hoặc hủy các thay đổi trong lưới trước khi chuyển sang commit thủ công",
       "commit": "Commit",
       "rollback": "Rollback",
       "commitHint": "Commit transaction",

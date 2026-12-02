@@ -11,6 +11,8 @@ interface TransactionControlsProps {
     transaction: TabTransaction | undefined;
     /** A run or a commit is in flight. */
     busy: boolean;
+    /** Grid edits wait to be submitted: they would not join a Manual commit transaction. */
+    hasStagedGridEdits: boolean;
     onModeChange: (mode: TransactionMode) => void;
     onCommit: () => void;
     onRollback: () => void;
@@ -18,6 +20,22 @@ interface TransactionControlsProps {
 
 const BUTTON =
     'flex items-center gap-2 px-2 @[640px]:px-3 py-1.5 bg-surface-secondary text-primary rounded text-sm font-medium border border-strong shrink-0 enabled:hover:bg-surface disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+
+/**
+ * Why the mode cannot change now, as the i18n key of the reason, or null.
+ * A run in flight locks it without a reason of its own: the open transaction
+ * it may leave is only known once it ends.
+ */
+function modeLockReason(
+    support: ManualCommitSupport,
+    transaction: TabTransaction | undefined,
+    hasStagedGridEdits: boolean,
+): string | null {
+    if (support === 'unsupported') return 'editor.transaction.unsupported';
+    if (transaction) return 'editor.transaction.endFirst';
+    if (hasStagedGridEdits) return 'editor.transaction.submitGridEditsFirst';
+    return null;
+}
 
 /**
  * Manual commit switch for a SQL console, with Commit and Rollback while the
@@ -28,6 +46,7 @@ export const TransactionControls = ({
     support,
     transaction,
     busy,
+    hasStagedGridEdits,
     onModeChange,
     onCommit,
     onRollback,
@@ -36,13 +55,7 @@ export const TransactionControls = ({
     if (support === 'read-only') return null;
 
     const manual = mode === 'manual';
-    const modeLocked = transaction !== undefined;
-    const modeTitle =
-        support === 'unsupported'
-            ? t('editor.transaction.unsupported')
-            : modeLocked
-              ? t('editor.transaction.endFirst')
-              : t('editor.transaction.modeHint');
+    const lockReason = modeLockReason(support, transaction, hasStagedGridEdits);
     const canEnd = manual && transaction !== undefined && !busy;
 
     return (
@@ -50,9 +63,10 @@ export const TransactionControls = ({
             <button
                 type="button"
                 onClick={() => onModeChange(manual ? 'auto' : 'manual')}
-                disabled={support === 'unsupported' || modeLocked}
+                disabled={lockReason !== null || busy}
                 aria-pressed={manual}
-                title={modeTitle}
+                aria-label={t('editor.transaction.manualCommit')}
+                title={t(lockReason ?? 'editor.transaction.modeHint')}
                 className={clsx(BUTTON, manual && 'border-accent-warning text-accent-warning')}
             >
                 <GitCommitHorizontal size={16} aria-hidden="true" />

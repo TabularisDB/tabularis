@@ -17,20 +17,45 @@ fn tab_keys_are_isolated_by_browser_and_connection() {
     assert_ne!(key(None, "a:b", "c"), key(None, "a", "b:c"));
 }
 
+fn noop_runtime(root: &tempfile::TempDir) -> RuntimeContext {
+    RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    )
+}
+
+fn sqlite() -> Arc<dyn DatabaseDriver> {
+    Arc::new(crate::drivers::sqlite::SqliteDriver::new())
+}
+
+/// Start a run, which no test expects to be refused.
+fn run(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: &str,
+    driver: Arc<dyn DatabaseDriver>,
+    manual_commit: bool,
+) -> SessionOperation {
+    register(owner, connection_id, tab_id, driver, manual_commit).unwrap()
+}
+
 #[tokio::test]
 async fn owner_cleanup_preserves_other_browsers_and_desktop() {
     let first = Uuid::new_v4();
     let second = Uuid::new_v4();
-    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let own = register(Some(first), "db", "tab", driver.clone(), false);
-    let other = register(Some(second), "db", "tab", driver.clone(), false);
-    let desktop = register(None, "isolation-test-db", "tab", driver, false);
+    let own = run(Some(first), "db", "tab", sqlite(), false);
+    let other = run(Some(second), "db", "tab", sqlite(), false);
+    let desktop = run(None, "isolation-test-db", "tab", sqlite(), false);
     clear_owner(first);
     {
         let sessions = sessions().lock().unwrap();
-        assert!(!sessions.contains_key(&own));
-        assert!(sessions.contains_key(&other));
-        assert!(sessions.contains_key(&desktop));
+        assert!(!sessions.contains_key(own.key()));
+        assert!(sessions.contains_key(other.key()));
+        assert!(sessions.contains_key(desktop.key()));
     }
     take_matching(Some(second), None);
     take_matching(None, Some("isolation-test-db"));
@@ -39,35 +64,14 @@ async fn owner_cleanup_preserves_other_browsers_and_desktop() {
 #[test]
 fn overlapping_read_completion_keeps_later_transaction_registered() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = RuntimeContext::new(
-        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
-            root.path().into(),
-            root.path().into(),
-        )),
-        Arc::new(crate::runtime::events::NoopRuntimeEvents),
-        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
-    );
+    let runtime = noop_runtime(&root);
     let owner = Some(Uuid::new_v4());
-    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let key = register(owner, "db", "tab", driver.clone(), false);
-    register(owner, "db", "tab", driver, false);
-    report(
-        &runtime,
-        owner,
-        "db",
-        Some("tab"),
-        false,
-        PendingChange::default(),
-    );
+    let read = run(owner, "db", "tab", sqlite(), false);
+    let begin = run(owner, "db", "tab", sqlite(), false);
+    let key = read.key().to_string();
+    report(&runtime, read, false, PendingChange::default());
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
-    report(
-        &runtime,
-        owner,
-        "db",
-        Some("tab"),
-        true,
-        PendingChange::default(),
-    );
+    report(&runtime, begin, true, PendingChange::default());
     let released = take_matching(owner, Some("db"));
     assert_eq!(
         released.len(),
@@ -78,62 +82,133 @@ fn overlapping_read_completion_keeps_later_transaction_registered() {
 }
 
 #[test]
-fn out_of_order_completions_keep_later_transaction_registered() {
+fn a_late_report_never_overwrites_a_later_one() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = RuntimeContext::new(
-        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
-            root.path().into(),
-            root.path().into(),
-        )),
-        Arc::new(crate::runtime::events::NoopRuntimeEvents),
-        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
-    );
+    let runtime = noop_runtime(&root);
     let owner = Some(Uuid::new_v4());
-    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let key = register(owner, "db", "tab", driver.clone(), false);
-    register(owner, "db", "tab", driver, false);
-    report(
-        &runtime,
-        owner,
-        "db",
-        Some("tab"),
-        true,
-        PendingChange::default(),
+    let commit = run(owner, "db", "tab", sqlite(), true);
+    let update = run(owner, "db", "tab", sqlite(), true);
+    let key = commit.key().to_string();
+
+    // The UPDATE opened a new transaction and reported first.
+    report(&runtime, update, true, pending_writes(1));
+    // The earlier COMMIT reports late: the session keeps the UPDATE's state.
+    report(&runtime, commit, false, PendingChange::default());
+
+    {
+        let sessions = sessions().lock().unwrap();
+        let session = &sessions[&key];
+        assert!(session.in_transaction);
+        assert_eq!(session.pending_statements, 1);
+        assert_eq!(session.active_runs, 0);
+    }
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn an_abandoned_run_ends_without_changing_the_state() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "db", "tab", sqlite(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, true, pending_writes(1));
+
+    // A web request that timed out drops its run without a report.
+    drop(run(owner, "db", "tab", sqlite(), true));
+
+    {
+        let sessions = sessions().lock().unwrap();
+        let session = &sessions[&key];
+        assert_eq!(session.active_runs, 0, "the idle sweep can see it again");
+        assert!(session.in_transaction);
+    }
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn a_run_that_joins_an_open_transaction_keeps_its_mode() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "db", "tab", sqlite(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, true, pending_writes(1));
+
+    // A page fetch or a count does not say Manual commit.
+    let fetch = run(owner, "db", "tab", sqlite(), false);
+    assert!(sessions().lock().unwrap()[&key].manual_commit);
+    report(&runtime, fetch, true, PendingChange::default());
+    assert!(
+        sessions().lock().unwrap()[&key].manual_commit,
+        "the idle sweep still watches it"
     );
-    assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
-    report(
-        &runtime,
-        owner,
-        "db",
-        Some("tab"),
-        false,
-        PendingChange::default(),
-    );
-    let released = take_matching(owner, Some("db"));
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn an_idle_rollback_refuses_runs_until_it_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "db", "tab", sqlite(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, true, pending_writes(1));
+
+    let rollback = {
+        let mut sessions = sessions().lock().unwrap();
+        operation::start_idle_rollback(&key, sessions.get_mut(&key).unwrap())
+    };
     assert_eq!(
-        released.len(),
-        1,
-        "tab close must still find the pinned transaction"
+        register(owner, "db", "tab", sqlite(), true)
+            .err()
+            .as_deref(),
+        Some(IDLE_ROLLBACK_IN_PROGRESS),
+        "a run now would be rolled back with the idle transaction"
     );
-    assert_eq!(released[0].0, key);
+
+    operation::finish(rollback, |session| record(session, false));
+    let after = register(owner, "db", "tab", sqlite(), true);
+    assert!(after.is_ok(), "the session takes runs again");
+    drop(after);
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn open_transactions_lists_the_connections_tabs_holding_one() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let open = run(owner, "listed-db", "open", sqlite(), true);
+    report(&runtime, open, true, pending_writes(2));
+    let closed = run(owner, "listed-db", "closed", sqlite(), true);
+    report(&runtime, closed, false, PendingChange::default());
+    let elsewhere = run(owner, "other-db", "open", sqlite(), true);
+    report(&runtime, elsewhere, true, pending_writes(1));
+
+    assert_eq!(
+        open_transactions(owner, "listed-db"),
+        [OpenTransaction {
+            session_id: "open".into(),
+            connection_id: "listed-db".into(),
+            in_transaction: true,
+            pending_statements: 2,
+        }]
+    );
+    assert!(open_transactions(Some(Uuid::new_v4()), "listed-db").is_empty());
+    drop(take_matching(owner, None));
 }
 
 #[tokio::test]
 async fn release_connection_counts_only_that_connections_sessions() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = RuntimeContext::new(
-        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
-            root.path().into(),
-            root.path().into(),
-        )),
-        Arc::new(crate::runtime::events::NoopRuntimeEvents),
-        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
-    );
+    let runtime = noop_runtime(&root);
     let owner = Some(Uuid::new_v4());
-    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    register(owner, "release-count-db", "tab-1", driver.clone(), false);
-    register(owner, "release-count-db", "tab-2", driver.clone(), false);
-    register(owner, "release-count-other", "tab-1", driver, false);
+    let _runs = [
+        run(owner, "release-count-db", "tab-1", sqlite(), false),
+        run(owner, "release-count-db", "tab-2", sqlite(), false),
+        run(owner, "release-count-other", "tab-1", sqlite(), false),
+    ];
     assert_eq!(
         release_connection(&runtime, owner, "release-count-db").await,
         2
@@ -243,10 +318,10 @@ async fn reports_carry_the_pending_count_until_the_transaction_ends() {
     let owner = Some(Uuid::new_v4());
     let driver = manual_commit_driver(Default::default(), None, false);
 
-    register(owner, "db", "tab", driver.clone(), true);
-    report(&runtime, owner, "db", Some("tab"), true, pending_writes(2));
-    register(owner, "db", "tab", driver, true);
-    report(&runtime, owner, "db", Some("tab"), false, pending_writes(1));
+    let first = run(owner, "db", "tab", driver.clone(), true);
+    report(&runtime, first, true, pending_writes(2));
+    let second = run(owner, "db", "tab", driver, true);
+    report(&runtime, second, false, pending_writes(1));
 
     let pending: Vec<_> = state_events(&events)
         .iter()
@@ -263,8 +338,8 @@ async fn committing_ends_the_transaction_and_tells_the_editor() {
     let owner = Some(Uuid::new_v4());
     let calls = Arc::new(Mutex::new(Vec::new()));
     let driver = manual_commit_driver(calls.clone(), None, false);
-    register(owner, "db", "tab", driver, true);
-    report(&runtime, owner, "db", Some("tab"), true, pending_writes(1));
+    let update = run(owner, "db", "tab", driver, true);
+    report(&runtime, update, true, pending_writes(1));
 
     end_transaction(&runtime, owner, "db", "tab", TransactionEnd::Commit)
         .await
@@ -284,8 +359,8 @@ async fn a_failed_commit_reports_the_state_the_driver_still_holds() {
     let owner = Some(Uuid::new_v4());
     let calls = Arc::new(Mutex::new(Vec::new()));
     let driver = manual_commit_driver(calls.clone(), Some("commit_session"), true);
-    register(owner, "db", "tab", driver, true);
-    report(&runtime, owner, "db", Some("tab"), true, pending_writes(3));
+    let updates = run(owner, "db", "tab", driver, true);
+    report(&runtime, updates, true, pending_writes(3));
 
     let error = end_transaction(&runtime, owner, "db", "tab", TransactionEnd::Commit)
         .await
@@ -327,29 +402,15 @@ async fn idle_manual_commit_transactions_are_rolled_back_and_reported() {
     let driver = manual_commit_driver(calls.clone(), None, false);
 
     // Idle Manual commit transaction: rolled back.
-    register(owner, "idle-db", "idle", driver.clone(), true);
-    report(
-        &runtime,
-        owner,
-        "idle-db",
-        Some("idle"),
-        true,
-        pending_writes(1),
-    );
+    let idle_update = run(owner, "idle-db", "idle", driver.clone(), true);
+    report(&runtime, idle_update, true, pending_writes(1));
     // Auto-commit tab that opened a transaction itself: left to the driver.
-    register(owner, "db", "auto", driver.clone(), false);
-    report(
-        &runtime,
-        owner,
-        "db",
-        Some("auto"),
-        true,
-        PendingChange::default(),
-    );
+    let begin = run(owner, "db", "auto", driver.clone(), false);
+    report(&runtime, begin, true, PendingChange::default());
     // Run in flight: not idle.
-    register(owner, "db", "busy", driver.clone(), true);
-    report(&runtime, owner, "db", Some("busy"), true, pending_writes(1));
-    register(owner, "db", "busy", driver, true);
+    let busy_update = run(owner, "db", "busy", driver.clone(), true);
+    report(&runtime, busy_update, true, pending_writes(1));
+    let _in_flight = run(owner, "db", "busy", driver, true);
 
     // Other tests share the session table: sweep this test's owner only.
     let scope = Some(owner);

@@ -2096,6 +2096,7 @@
       "modeHint": "手动提交：在你提交或回滚之前，语句都保留在同一个事务中",
       "unsupported": "此数据库驱动不支持手动提交",
       "endFirst": "请先提交或回滚当前打开的事务，再切换模式",
+      "submitGridEditsFirst": "切换到手动提交前，请先提交或放弃网格中的更改",
       "commit": "提交",
       "rollback": "回滚",
       "commitHint": "提交事务",

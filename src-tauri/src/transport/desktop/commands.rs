@@ -1656,6 +1656,16 @@ pub async fn release_query_session<R: Runtime>(
     .await
 }
 
+/// The open transactions of the editor tabs on a connection, so the editor
+/// can check them before a tab closes or after it lost track of the
+/// `session-transaction-state` events.
+#[tauri::command]
+pub fn get_open_transactions(
+    connection_id: String,
+) -> Vec<crate::application::query_sessions::OpenTransaction> {
+    crate::application::query_sessions::open_transactions(None, &connection_id)
+}
+
 /// Commits the transaction an editor tab holds in Manual commit mode.
 #[tauri::command]
 pub async fn commit_query_session<R: Runtime>(

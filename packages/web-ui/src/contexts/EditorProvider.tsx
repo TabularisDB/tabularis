@@ -47,7 +47,7 @@ import {useTransactionGuard} from '@/hooks/useTransactionGuard';
 export const EditorProvider = ({children}: {children: ReactNode}) => {
     const client = useTabularisClient();
     const {activeConnectionId} = useDatabase();
-    const {guardTransactions} = useTransactionGuard();
+    const {guardTabs} = useTransactionGuard();
     const [tabs, setTabs] = useState<Tab[]>([]);
     const [activeTabIds, setActiveTabIds] = useState<Record<string, string>>({});
     const [isLoading, setIsLoading] = useState(true);
@@ -479,40 +479,40 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         [activeConnectionId, activeTabId, rememberClosedTabs],
     );
 
-    const closeAllTabs = useCallback(() => {
-        if (!activeConnectionId) return;
-        rememberClosedTabs(
-            getBulkClosedTabIds(
-                tabsRef.current.filter((t) => t.connectionId === activeConnectionId),
-                'all',
-            ),
-        );
-        setTabs((prev) => {
-            const {newTabs, newActiveTabId} = closeAllTabsForConnection(
-                prev,
-                activeConnectionId,
-                activeTabId,
-            );
-            setActiveTabIds((prevIds) => ({
-                ...prevIds,
-                [activeConnectionId]: newActiveTabId || '',
-            }));
-            return newTabs;
-        });
-    }, [activeConnectionId, activeTabId, rememberClosedTabs]);
+    // The bulk closes take the tabs to close, computed once before the
+    // transaction guard checked them, so a tab opened meanwhile stays open.
+    const closeAllTabs = useCallback(
+        (closedIds: string[]) => {
+            if (!activeConnectionId) return;
+            rememberClosedTabs(closedIds);
+            setTabs((prev) => {
+                const {newTabs, newActiveTabId} = closeAllTabsForConnection(
+                    prev,
+                    activeConnectionId,
+                    activeTabId,
+                    closedIds,
+                );
+                setActiveTabIds((prevIds) => ({
+                    ...prevIds,
+                    [activeConnectionId]: newActiveTabId || '',
+                }));
+                return newTabs;
+            });
+        },
+        [activeConnectionId, activeTabId, rememberClosedTabs],
+    );
 
     const closeOtherTabs = useCallback(
-        (id: string) => {
+        (id: string, closedIds: string[]) => {
             if (!activeConnectionId) return;
-            rememberClosedTabs(
-                getBulkClosedTabIds(
-                    tabsRef.current.filter((t) => t.connectionId === activeConnectionId),
-                    'others',
-                    id,
-                ),
-            );
+            rememberClosedTabs(closedIds);
             setTabs((prev) => {
-                const newTabs = closeOtherTabsForConnection(prev, activeConnectionId, id);
+                const newTabs = closeOtherTabsForConnection(
+                    prev,
+                    activeConnectionId,
+                    id,
+                    closedIds,
+                );
                 setActiveTabIds((prevIds) => ({
                     ...prevIds,
                     [activeConnectionId]: id,
@@ -524,16 +524,16 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     );
 
     const closeTabsToLeftInternal = useCallback(
-        (id: string) => {
+        (id: string, closedIds: string[]) => {
             if (!activeConnectionId) return;
-            const connTabs = tabsRef.current.filter((t) => t.connectionId === activeConnectionId);
-            rememberClosedTabs(getBulkClosedTabIds(connTabs, 'left', id));
+            rememberClosedTabs(closedIds);
             setTabs((prev) => {
                 const {newTabs, newActiveTabId} = closeTabsToLeft(
                     prev,
                     activeConnectionId,
                     id,
                     activeTabId,
+                    closedIds,
                 );
                 if (newActiveTabId && newActiveTabId !== activeTabId) {
                     setActiveTabIds((prevIds) => ({
@@ -548,16 +548,16 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     );
 
     const closeTabsToRightInternal = useCallback(
-        (id: string) => {
+        (id: string, closedIds: string[]) => {
             if (!activeConnectionId) return;
-            const connTabs = tabsRef.current.filter((t) => t.connectionId === activeConnectionId);
-            rememberClosedTabs(getBulkClosedTabIds(connTabs, 'right', id));
+            rememberClosedTabs(closedIds);
             setTabs((prev) => {
                 const {newTabs, newActiveTabId} = closeTabsToRight(
                     prev,
                     activeConnectionId,
                     id,
                     activeTabId,
+                    closedIds,
                 );
                 if (newActiveTabId && newActiveTabId !== activeTabId) {
                     setActiveTabIds((prevIds) => ({
@@ -666,7 +666,8 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     const canReopenClosedTab =
         !!activeConnectionId && (closedTabs[activeConnectionId]?.length ?? 0) > 0;
 
-    // Closing a tab whose Manual commit transaction holds changes asks first.
+    // Closing a Manual commit console whose transaction holds changes asks
+    // first (see TransactionGuardProvider). Other tabs close at once.
     const closingTabIds = useCallback(
         (action: BulkTabCloseAction, tabId?: string) =>
             getBulkClosedTabIds(
@@ -676,27 +677,33 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             ),
         [activeConnectionId],
     );
-    const guardedClose = useMemo(
-        () => ({
-            closeTab: (id: string) => guardTransactions([id], () => closeTab(id)),
-            closeAllTabs: () => guardTransactions(closingTabIds('all'), closeAllTabs),
+    const guardedClose = useMemo(() => {
+        const guard = (closedIds: string[], close: () => void) =>
+            guardTabs(
+                tabsRef.current.filter((tab) => closedIds.includes(tab.id)),
+                close,
+            );
+        const guardBulk = (closedIds: string[], close: (ids: string[]) => void) =>
+            guard(closedIds, () => close(closedIds));
+        return {
+            closeTab: (id: string) => guard([id], () => closeTab(id)),
+            closeAllTabs: () => guardBulk(closingTabIds('all'), closeAllTabs),
             closeOtherTabs: (id: string) =>
-                guardTransactions(closingTabIds('others', id), () => closeOtherTabs(id)),
+                guardBulk(closingTabIds('others', id), (ids) => closeOtherTabs(id, ids)),
             closeTabsToLeft: (id: string) =>
-                guardTransactions(closingTabIds('left', id), () => closeTabsToLeftInternal(id)),
+                guardBulk(closingTabIds('left', id), (ids) => closeTabsToLeftInternal(id, ids)),
             closeTabsToRight: (id: string) =>
-                guardTransactions(closingTabIds('right', id), () => closeTabsToRightInternal(id)),
-        }),
-        [
-            guardTransactions,
-            closingTabIds,
-            closeTab,
-            closeAllTabs,
-            closeOtherTabs,
-            closeTabsToLeftInternal,
-            closeTabsToRightInternal,
-        ],
-    );
+                guardBulk(closingTabIds('right', id), (ids) => closeTabsToRightInternal(id, ids)),
+        };
+    }, [
+        guardTabs,
+        closingTabIds,
+        closeTab,
+        closeAllTabs,
+        closeOtherTabs,
+        closeTabsToLeftInternal,
+        closeTabsToRightInternal,
+    ]);
 
     const contextValue = useMemo(
         () => ({

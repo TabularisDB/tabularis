@@ -142,6 +142,27 @@ fn add_manual_commit(request: &mut Value, session: Option<QuerySession<'_>>) {
     }
 }
 
+const MANUAL_COMMIT_NEEDS_BATCH: &str =
+    "This plugin declares manual_commit but does not implement execute_query_batch";
+
+const MANUAL_COMMIT_UNREPORTED: &str = "The plugin did not report the transaction state of a \
+     Manual commit run, so its statements may have been committed. Update the plugin.";
+
+/// A Manual commit run is only safe when the plugin reports the transaction
+/// it holds. A reply without `in_transaction` comes from a plugin that
+/// ignored `manual_commit`, so each statement may have committed: fail
+/// rather than show the tab as having no transaction.
+fn check_manual_commit_reply(
+    reply: &Value,
+    session: Option<QuerySession<'_>>,
+) -> Result<(), String> {
+    let manual_commit = session.is_some_and(|s| s.manual_commit);
+    if manual_commit && reply.get("in_transaction").is_none() {
+        return Err(MANUAL_COMMIT_UNREPORTED.to_string());
+    }
+    Ok(())
+}
+
 /// Read an `execute_query_batch` response in either supported shape.
 ///
 /// A plugin written before session pinning answers with a bare array of
@@ -1473,6 +1494,7 @@ impl DatabaseDriver for RpcDriver {
         });
         add_manual_commit(&mut request, session);
         let res = self.process.call("execute_query", request).await?;
+        check_manual_commit_reply(&res, session)?;
         if let Some((error, in_transaction)) = parse_session_error(&res) {
             remember_session_state(session_id, in_transaction);
             return Err(error);
@@ -1509,6 +1531,7 @@ impl DatabaseDriver for RpcDriver {
 
         match res {
             Ok(value) => {
+                check_manual_commit_reply(&value, session)?;
                 let (results, in_transaction) = parse_batch_response(value)?;
                 remember_session_state(session_id, in_transaction);
                 if let Some(cb) = on_progress {
@@ -1521,8 +1544,12 @@ impl DatabaseDriver for RpcDriver {
             // A plugin built before session pinning existed ignores
             // `session_id` and answers with a bare array, which
             // `parse_batch_response` already accepts. Only a missing
-            // `execute_query_batch` reaches the per-statement fallback.
+            // `execute_query_batch` reaches the per-statement fallback, which
+            // runs outside the session: never for Manual commit.
             Err(e) if is_method_not_found(&e) => {
+                if session.is_some_and(|s| s.manual_commit) {
+                    return Err(MANUAL_COMMIT_NEEDS_BATCH.to_string());
+                }
                 let results = self
                     .execute_batch(params, queries, limit, page, schema, on_progress)
                     .await?;

@@ -2190,6 +2190,7 @@
       "modeHint": "Commit manuale: le istruzioni restano in una transazione finché non esegui commit o rollback",
       "unsupported": "Questo driver di database non supporta il commit manuale",
       "endFirst": "Esegui commit o rollback della transazione aperta prima di cambiare modalità",
+      "submitGridEditsFirst": "Invia o scarta le modifiche della griglia prima di passare al commit manuale",
       "commit": "Commit",
       "rollback": "Rollback",
       "commitHint": "Esegui il commit della transazione",

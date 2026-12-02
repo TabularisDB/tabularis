@@ -1,7 +1,8 @@
-import {useId, useState} from 'react';
+import {useCallback, useId, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {GitCommitHorizontal, Loader2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
+import {useDialogFocus} from '@/hooks/useDialogFocus';
 
 export type TransactionChoice = 'commit' | 'rollback';
 
@@ -35,6 +36,11 @@ export const CommitTransactionModal = ({
     const messageId = useId();
     const rememberId = useId();
     const [remember, setRemember] = useState(false);
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const cancelRef = useRef<HTMLButtonElement>(null);
+    // Cancel takes the focus: Enter keeps the tab and its transaction open.
+    const focusCancel = useCallback(() => cancelRef.current, []);
+    useDialogFocus(isOpen, dialogRef, focusCancel);
 
     const close = () => {
         if (!busy) onClose();
@@ -43,6 +49,7 @@ export const CommitTransactionModal = ({
     return (
         <Modal isOpen={isOpen} onClose={close}>
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
@@ -98,6 +105,7 @@ export const CommitTransactionModal = ({
 
                 <div className="p-4 border-t border-default bg-base/50 flex justify-end gap-3">
                     <button
+                        ref={cancelRef}
                         type="button"
                         onClick={close}
                         disabled={busy}

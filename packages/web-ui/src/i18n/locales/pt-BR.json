@@ -2199,6 +2199,7 @@
       "modeHint": "Commit manual: as instruções ficam em uma transação até você fazer commit ou rollback",
       "unsupported": "Este driver de banco de dados não oferece suporte ao commit manual",
       "endFirst": "Faça commit ou rollback da transação aberta antes de mudar o modo",
+      "submitGridEditsFirst": "Envie ou descarte as alterações da grade antes de mudar para commit manual",
       "commit": "Commit",
       "rollback": "Rollback",
       "commitHint": "Fazer commit da transação",

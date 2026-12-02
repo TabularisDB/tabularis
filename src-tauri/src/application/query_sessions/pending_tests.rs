@@ -49,10 +49,22 @@ fn a_statement_that_ends_the_transaction_drops_earlier_ones() {
 
     let chain = statement(TransactionEffect::Chains, false, true);
     assert_eq!(PendingChange::of([write(), chain]).apply(2, true), 0);
+}
 
-    // A failed COMMIT has ended the transaction too.
+#[test]
+fn a_commit_that_failed_or_never_ran_keeps_the_earlier_statements() {
     let failed_commit = statement(TransactionEffect::Closes, false, false);
-    assert_eq!(PendingChange::of([failed_commit]).apply(2, true), 0);
+    let change = PendingChange::of([write(), failed_commit]);
+    assert_eq!(
+        change.apply(2, true),
+        3,
+        "the driver still holds the transaction"
+    );
+    assert_eq!(
+        change.apply(2, false),
+        0,
+        "the driver ended it (PostgreSQL rolls back): nothing waits"
+    );
 }
 
 #[test]

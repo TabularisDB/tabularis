@@ -35,6 +35,21 @@ export function applyTransactionState(
     });
 }
 
+/**
+ * The transactions once a connection's tabs are replaced by `open`, the
+ * backend's list of that connection's open transactions.
+ */
+export function replaceConnectionTransactions(
+    current: TabTransactions,
+    connectionId: string,
+    open: readonly TabTransactionStateEvent[],
+): TabTransactions {
+    const next = new Map(
+        [...current].filter(([, transaction]) => transaction.connectionId !== connectionId),
+    );
+    return open.reduce(applyTransactionState, next);
+}
+
 /** Tabs whose transaction holds changes, the ones to ask about before they go. */
 export function tabsWithPendingChanges(
     transactions: TabTransactions,

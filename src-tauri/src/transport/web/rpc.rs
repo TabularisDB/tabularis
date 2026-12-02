@@ -382,6 +382,7 @@ enum QueryRpcCommand {
     ReleaseSession,
     CommitSession,
     RollbackSession,
+    OpenTransactions,
     Execute,
     PluginReadOnly,
     ExecuteBatch,
@@ -2675,6 +2676,7 @@ impl QueryRpcCommand {
             "release_query_session" => Self::ReleaseSession,
             "commit_query_session" => Self::CommitSession,
             "rollback_query_session" => Self::RollbackSession,
+            "get_open_transactions" => Self::OpenTransactions,
             "execute_query" => Self::Execute,
             "execute_plugin_read_only_query" => Self::PluginReadOnly,
             "execute_query_batch" => Self::ExecuteBatch,
@@ -3769,6 +3771,12 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
         QueryRpcCommand::GetServerNow => {
             let request: ConnectionIdRequest = decode_payload(body)?;
             QueryCommand::GetServerNow {
+                connection_id: request.connection_id,
+            }
+        }
+        QueryRpcCommand::OpenTransactions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            QueryCommand::OpenTransactions {
                 connection_id: request.connection_id,
             }
         }

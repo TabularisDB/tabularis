@@ -463,6 +463,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::release_query_session,
             commands::commit_query_session,
             commands::rollback_query_session,
+            commands::get_open_transactions,
             commands::get_server_now,
             commands::explain_query_plan,
             commands::preview_dml_changes,

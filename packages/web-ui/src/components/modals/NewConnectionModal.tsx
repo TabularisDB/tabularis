@@ -3599,6 +3599,19 @@ export const NewConnectionModal = ({
         />
     );
 
+    const transactionModeField = (
+        <TransactionModeSelect
+            value={formData.transaction_mode}
+            support={manualCommitSupport(
+                effectiveConnectionCapabilities(
+                    activeDriver?.capabilities ?? null,
+                    formData.read_only,
+                ),
+            )}
+            onChange={(mode) => updateField('transaction_mode', mode)}
+        />
+    );
+
     // ── rendered Advanced tab content (driver-specific options + startup SQL) ──
     const advancedTabContent = (
         <div className="space-y-4">
@@ -3628,16 +3641,7 @@ export const NewConnectionModal = ({
                     )}
                 </p>
             </div>
-            <TransactionModeSelect
-                value={formData.transaction_mode}
-                support={manualCommitSupport(
-                    effectiveConnectionCapabilities(
-                        activeDriver?.capabilities ?? null,
-                        formData.read_only,
-                    ),
-                )}
-                onChange={(mode) => updateField('transaction_mode', mode)}
-            />
+            {transactionModeField}
             {mcpApprovalField}
             {/* MySQL: PIPES_AS_CONCAT compatibility (Vitess/PlanetScale) */}
             {driver === 'mysql' && (
@@ -5413,7 +5417,10 @@ export const NewConnectionModal = ({
                                 sshTabContent
                             ) : activeTab === 'advanced' ? (
                                 hasPluginSetup ? (
-                                    mcpApprovalField
+                                    <div className="space-y-4">
+                                        {transactionModeField}
+                                        {mcpApprovalField}
+                                    </div>
                                 ) : (
                                     advancedTabContent
                                 )

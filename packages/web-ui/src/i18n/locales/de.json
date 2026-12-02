@@ -2129,6 +2129,7 @@
       "modeHint": "Manueller Commit: Anweisungen bleiben in einer Transaktion, bis Sie sie committen oder zurückrollen",
       "unsupported": "Dieser Datenbanktreiber unterstützt keinen manuellen Commit",
       "endFirst": "Committen oder zurückrollen Sie die offene Transaktion, bevor Sie den Modus wechseln",
+      "submitGridEditsFirst": "Übernehmen oder verwerfen Sie die Rasteränderungen, bevor Sie zum manuellen Commit wechseln",
       "commit": "Commit",
       "rollback": "Rollback",
       "commitHint": "Transaktion committen",

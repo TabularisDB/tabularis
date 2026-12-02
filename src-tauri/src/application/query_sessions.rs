@@ -7,9 +7,12 @@ use std::time::Instant;
 use uuid::Uuid;
 
 mod idle;
+mod operation;
 mod pending;
 mod run;
 pub use idle::MANUAL_COMMIT_IDLE_TIMEOUT;
+use operation::SessionState;
+pub use operation::{SessionOperation, IDLE_ROLLBACK_IN_PROGRESS};
 pub use pending::{PendingChange, StatementOutcome};
 pub use run::{manual_commit_run, SessionRun};
 
@@ -20,13 +23,20 @@ struct Session {
     driver: Arc<dyn DatabaseDriver>,
     active_runs: usize,
     saw_transaction: bool,
-    /// The mode of the latest run. The editor only switches modes while no
-    /// transaction is open.
+    /// The mode the open transaction runs in, or of the latest run when none
+    /// is open. A run that does not say Manual commit (a page fetch, a count)
+    /// joins an open transaction without changing its mode.
     manual_commit: bool,
     in_transaction: bool,
     /// Statements of the open transaction that wait for a commit.
     pending_statements: usize,
     last_activity: Instant,
+    /// Tickets of the operations started on this session, and of the latest
+    /// one whose outcome is the session's state (see `operation`).
+    issued: u64,
+    applied: u64,
+    /// An idle rollback holds the session: new operations are refused.
+    idle_rollback: bool,
 }
 
 /// How the editor ends a tab's transaction.
@@ -45,13 +55,15 @@ pub fn key(owner: Option<Uuid>, connection_id: &str, tab_id: &str) -> String {
     serde_json::to_string(&(owner, connection_id, tab_id)).expect("session key is serializable")
 }
 
+/// Start a run in a tab session. Refused while an idle rollback holds the
+/// session, so the rollback never discards a statement that just ran.
 pub fn register(
     owner: Option<Uuid>,
     connection_id: &str,
     tab_id: &str,
     driver: Arc<dyn DatabaseDriver>,
     manual_commit: bool,
-) -> String {
+) -> Result<SessionOperation, String> {
     let key = key(owner, connection_id, tab_id);
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     let session = sessions.entry(key.clone()).or_insert_with(|| Session {
@@ -65,52 +77,37 @@ pub fn register(
         in_transaction: false,
         pending_statements: 0,
         last_activity: Instant::now(),
+        issued: 0,
+        applied: 0,
+        idle_rollback: false,
     });
-    session.active_runs += 1;
-    session.manual_commit = manual_commit;
+    let run = operation::start(&key, session)?;
+    if !session.in_transaction {
+        session.manual_commit = manual_commit;
+    }
     session.last_activity = Instant::now();
-    key
+    Ok(run)
 }
 
+/// End a run with the transaction state the driver reported, and tell the
+/// editor the session's state.
 pub fn report(
     runtime: &RuntimeContext,
-    owner: Option<Uuid>,
-    connection_id: &str,
-    tab_id: Option<&str>,
+    run: SessionOperation,
     in_transaction: bool,
     change: PendingChange,
 ) {
-    let Some(tab_id) = tab_id else { return };
-    let mut pending_statements = 0;
-    let mut watch_idle = false;
-    {
-        let key = key(owner, connection_id, tab_id);
-        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(session) = sessions.get_mut(&key) {
-            session.active_runs = session.active_runs.saturating_sub(1);
-            session.pending_statements = change.apply(session.pending_statements, in_transaction);
-            session.in_transaction = in_transaction;
-            session.last_activity = Instant::now();
-            pending_statements = session.pending_statements;
-            watch_idle = session.manual_commit && in_transaction;
-            // Parent tasks may report out of order after the driver releases its lock.
-            // Retain tabs that used a transaction until explicit tab/session cleanup.
-            session.saw_transaction |= in_transaction;
-            if session.active_runs == 0 && !session.saw_transaction {
-                sessions.remove(&key);
-            }
-        }
-    }
-    if watch_idle {
+    let owner = run.owner;
+    let (connection_id, tab_id) = (run.connection_id.clone(), run.tab_id.clone());
+    let state = operation::finish(run, |session| {
+        session.pending_statements = change.apply(session.pending_statements, in_transaction);
+        session.in_transaction = in_transaction;
+        session.saw_transaction |= in_transaction;
+    });
+    if state.manual_commit && state.in_transaction {
         idle::start_sweep(runtime);
     }
-    let state = TabState {
-        tab_id,
-        connection_id,
-        in_transaction,
-        pending_statements,
-    };
-    emit_state(runtime, owner, state);
+    emit_state(runtime, owner, TabState::of(&connection_id, &tab_id, state));
 }
 
 /// What the editor shows for a tab: its transaction and the statements
@@ -125,6 +122,15 @@ struct TabState<'a> {
 }
 
 impl<'a> TabState<'a> {
+    fn of(connection_id: &'a str, tab_id: &'a str, state: SessionState) -> Self {
+        Self {
+            tab_id,
+            connection_id,
+            in_transaction: state.in_transaction,
+            pending_statements: state.pending_statements,
+        }
+    }
+
     /// A tab with no transaction left.
     fn closed(connection_id: &'a str, tab_id: &'a str) -> Self {
         Self {
@@ -163,12 +169,14 @@ pub async fn end_transaction(
     end: TransactionEnd,
 ) -> Result<(), String> {
     let key = key(owner, connection_id, tab_id);
-    let driver = sessions()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&key)
-        .map(|session| session.driver.clone());
-    let Some(driver) = driver else {
+    let started = {
+        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+        match sessions.get_mut(&key) {
+            Some(session) => Some((operation::start(&key, session)?, session.driver.clone())),
+            None => None,
+        }
+    };
+    let Some((ending, driver)) = started else {
         emit_state(runtime, owner, TabState::closed(connection_id, tab_id));
         return Ok(());
     };
@@ -180,28 +188,47 @@ pub async fn end_transaction(
         Ok(()) => false,
         Err(_) => driver.session_in_transaction(&key).await.unwrap_or(true),
     };
-    let state = TabState {
-        tab_id,
-        connection_id,
-        in_transaction,
-        pending_statements: set_state(&key, in_transaction),
-    };
-    emit_state(runtime, owner, state);
+    let state = operation::finish(ending, |session| record(session, in_transaction));
+    emit_state(runtime, owner, TabState::of(connection_id, tab_id, state));
     outcome
 }
 
-/// Record a state the host learned outside a run. Returns the pending count.
-fn set_state(key: &str, in_transaction: bool) -> usize {
-    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(session) = sessions.get_mut(key) else {
-        return 0;
-    };
+/// Record a state the host learned outside a run: an ended transaction has
+/// nothing pending, an open one keeps its count.
+fn record(session: &mut Session, in_transaction: bool) {
     session.in_transaction = in_transaction;
     if !in_transaction {
         session.pending_statements = 0;
     }
-    session.last_activity = Instant::now();
-    session.pending_statements
+}
+
+/// A tab transaction as the editor shows it, for a client that lost track of
+/// the `session-transaction-state` events (a reconnect, a page reload).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct OpenTransaction {
+    pub session_id: String,
+    pub connection_id: String,
+    pub in_transaction: bool,
+    pub pending_statements: usize,
+}
+
+/// The open transactions of `owner`'s tabs on a connection.
+pub fn open_transactions(owner: Option<Uuid>, connection_id: &str) -> Vec<OpenTransaction> {
+    let sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    sessions
+        .values()
+        .filter(|session| {
+            session.owner == owner
+                && session.connection_id == connection_id
+                && session.in_transaction
+        })
+        .map(|session| OpenTransaction {
+            session_id: session.tab_id.clone(),
+            connection_id: session.connection_id.clone(),
+            in_transaction: true,
+            pending_statements: session.pending_statements,
+        })
+        .collect()
 }
 
 pub async fn release(

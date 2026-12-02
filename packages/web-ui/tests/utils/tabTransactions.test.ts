@@ -3,6 +3,7 @@ import type {TabTransactionStateEvent} from '@/api/events';
 import {
     applyTransactionState,
     connectionTabsWithPendingChanges,
+    replaceConnectionTransactions,
     tabsWithPendingChanges,
     type TabTransactions,
 } from '@/utils/tabTransactions';
@@ -32,6 +33,18 @@ describe('tabTransactions', () => {
         const open = applyTransactionState(empty, state('tab', true, 1));
         expect(applyTransactionState(open, state('tab', true, 1))).toBe(open);
         expect(applyTransactionState(empty, state('other', false))).toBe(empty);
+    });
+
+    it("replaces one connection's transactions with the backend's list", () => {
+        let transactions = applyTransactionState(empty, state('stale', true, 1));
+        transactions = applyTransactionState(transactions, state('other', true, 2, 'other'));
+
+        const replaced = replaceConnectionTransactions(transactions, 'db', [
+            state('open', true, 4),
+        ]);
+
+        expect([...replaced.keys()].sort()).toEqual(['open', 'other']);
+        expect(replaced.get('open')?.pendingStatements).toBe(4);
     });
 
     it('lists only the tabs holding changes', () => {

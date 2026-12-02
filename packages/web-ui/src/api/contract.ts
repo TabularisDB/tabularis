@@ -26,6 +26,7 @@ import type {
 } from '@/types/plugins';
 import type {ConnectionTag} from '@/types/tags';
 import type {ExplainQueryOutput} from '@tabularis/explain';
+import type {TabTransactionStateEvent} from './events';
 import type {
     BatchStatementResult,
     EditorPreferences,
@@ -1272,6 +1273,11 @@ export interface CommandMap {
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
     get_server_now: CommandDefinition<ConnectionIdRequest, string, 'database'>;
+    get_open_transactions: CommandDefinition<
+        ConnectionIdRequest,
+        TabTransactionStateEvent[],
+        'database'
+    >;
 
     get_saved_queries: CommandDefinition<ConnectionIdRequest, SavedQuery[], 'database'>;
     save_query: CommandDefinition<

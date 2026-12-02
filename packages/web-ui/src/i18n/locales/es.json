@@ -2158,6 +2158,7 @@
       "modeHint": "Commit manual: las sentencias permanecen en una transacción hasta que hagas commit o rollback",
       "unsupported": "Este controlador de base de datos no admite el commit manual",
       "endFirst": "Haz commit o rollback de la transacción abierta antes de cambiar el modo",
+      "submitGridEditsFirst": "Envía o descarta los cambios de la cuadrícula antes de cambiar a commit manual",
       "commit": "Commit",
       "rollback": "Rollback",
       "commitHint": "Hacer commit de la transacción",

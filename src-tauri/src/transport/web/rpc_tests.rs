@@ -2755,6 +2755,15 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             _ => panic!("unexpected query command"),
         }
     }
+    let command = decode_query_command(
+        QueryRpcCommand::parse("get_open_transactions").unwrap(),
+        br#"{"connectionId":"db"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        command,
+        QueryCommand::OpenTransactions { connection_id } if connection_id == "db"
+    ));
     for (name, expected) in [
         ("commit_query_session", TransactionEnd::Commit),
         ("rollback_query_session", TransactionEnd::Rollback),

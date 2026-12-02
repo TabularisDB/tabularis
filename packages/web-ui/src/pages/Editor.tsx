@@ -5933,6 +5933,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             support={manualCommitSupport}
                             transaction={tabTransactions.get(activeTab.id)}
                             busy={!!activeTab.isLoading}
+                            hasStagedGridEdits={!!hasPendingChanges}
                             onModeChange={(transactionMode) =>
                                 updateTab(activeTab.id, {transactionMode})
                             }

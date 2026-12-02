@@ -329,10 +329,13 @@ pub struct DriverCapabilities {
     /// - [`DatabaseDriver::rollback_session`] undoes everything since the
     ///   transaction started and [`DatabaseDriver::commit_session`] makes it
     ///   permanent;
-    /// - the reported `in_transaction` is the real state after every run, so
-    ///   a transaction that ended any other way (a typed `COMMIT`, an
-    ///   implicit commit, an aborted transaction, a lost connection) reads
-    ///   `false`, and [`DatabaseDriver::session_in_transaction`] answers.
+    /// - the reported `in_transaction` is the real state after every run, and
+    ///   [`DatabaseDriver::session_in_transaction`] answers. A transaction
+    ///   that ended any other way (a typed `COMMIT`, an implicit commit, an
+    ///   error after which the driver rolled it back, a lost connection)
+    ///   reads `false`. A failed transaction block the session still holds
+    ///   (PostgreSQL after an error, until `ROLLBACK`) reads `true`: it still
+    ///   has to be ended.
     ///
     /// Without it the editor stays in auto-commit and the host refuses
     /// Manual commit runs. Defaults to `false`.

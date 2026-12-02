@@ -1121,7 +1121,7 @@ Declare `capabilities.manual_commit: true` only if the plugin keeps these promis
 
 1. In a run with `manual_commit`, every statement runs in one transaction on the session's own connection, from the tab's first statement until the transaction ends. An `UPDATE` and a later `SELECT` in the same tab see the same uncommitted data.
 2. `rollback_session` undoes everything since the transaction started, and `commit_session` makes it permanent.
-3. `in_transaction` is the real state after every run. When the transaction ends any other way (a typed `COMMIT`, an implicit commit such as DDL on MySQL, an error that aborts it, a lost connection), the next response and `get_session_state` report `false`. Report the server's state where the protocol gives it, not only what the statement keywords suggest.
+3. `in_transaction` is the real state after every run. When the transaction ends any other way (a typed `COMMIT`, an implicit commit such as DDL on MySQL, an error after which the driver rolled it back, a lost connection), the next response and `get_session_state` report `false`. A failed transaction block the session still holds (PostgreSQL after an error, until `ROLLBACK`) reports `true`, because it still has to be ended. Report the server's state where the protocol gives it, not only what the statement keywords suggest.
 
 Without the capability the host never sends `manual_commit` and refuses Manual commit runs, so the editor stays in auto-commit, production connections included. A read-only connection never runs in Manual commit.
 

@@ -149,3 +149,60 @@ async fn ending_a_transaction_needs_the_capability() {
         MANUAL_COMMIT_UNSUPPORTED
     );
 }
+
+#[tokio::test]
+async fn a_manual_commit_batch_never_falls_back_to_runs_outside_the_session() {
+    let driver = test_driver_detailed(|rpc| {
+        assert_eq!(
+            rpc.method, "execute_query_batch",
+            "no statement may run outside the session"
+        );
+        Err(PluginCallError::Remote(crate::plugins::rpc::JsonRpcError {
+            code: -32601,
+            message: "Method not found".into(),
+        }))
+    });
+    let session = Some(QuerySession {
+        id: "no-batch-tab",
+        manual_commit: true,
+    });
+
+    let error = driver
+        .execute_batch_in_session(
+            &ConnectionParams::default(),
+            &["UPDATE t SET a = 1".to_string()],
+            None,
+            1,
+            None,
+            session,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, MANUAL_COMMIT_NEEDS_BATCH);
+}
+
+#[tokio::test]
+async fn a_manual_commit_reply_without_its_transaction_state_is_an_error() {
+    // A plugin that ignored `manual_commit` answers with the bare result.
+    let driver = test_driver(|_| json!({"columns":[],"rows":[],"affected_rows":1}));
+    let session = Some(QuerySession {
+        id: "bare-reply-tab",
+        manual_commit: true,
+    });
+
+    let error = driver
+        .execute_query_in_session(
+            &ConnectionParams::default(),
+            "UPDATE t SET a = 1",
+            None,
+            1,
+            None,
+            session,
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, MANUAL_COMMIT_UNREPORTED);
+}

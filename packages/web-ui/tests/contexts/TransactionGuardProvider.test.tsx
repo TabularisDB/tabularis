@@ -2,13 +2,15 @@ import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {useContext, type ReactNode} from 'react';
 import {TransactionGuardProvider} from '@/contexts/TransactionGuardProvider';
-import {TransactionGuardContext} from '@/contexts/TransactionGuardContext';
-import {recordTabTransactionState, resetTabTransactions} from '@/hooks/useTabTransactions';
+import {TransactionGuardContext, type GuardedTab} from '@/contexts/TransactionGuardContext';
+import {resetTabTransactions} from '@/hooks/useTabTransactions';
+import type {TabTransactionStateEvent} from '@/api/events';
 import type {ManualCommitCloseAction} from '@/contexts/SettingsContext';
 
 const state = vi.hoisted(() => ({
     closeAction: 'ask' as ManualCommitCloseAction,
-    call: vi.fn(),
+    open: [] as TabTransactionStateEvent[],
+    commit: vi.fn(),
     updateSetting: vi.fn(),
 }));
 
@@ -19,8 +21,20 @@ vi.mock('@/hooks/useSettings', () => ({
     }),
 }));
 
-vi.mock('@/hooks/useTabularisClient', () => ({
-    useTabularisClient: () => ({call: state.call}),
+vi.mock('@/hooks/useTabularisClient', () => {
+    const client = {
+        call: (command: string, args: unknown) =>
+            command === 'get_open_transactions'
+                ? Promise.resolve(state.open)
+                : state.commit(command, args),
+    };
+    return {useTabularisClient: () => client};
+});
+
+vi.mock('@/hooks/useTabTransactionMode', () => ({
+    useTabTransactionMode: () => ({
+        isManualCommit: (tab: GuardedTab) => tab.transactionMode === 'manual',
+    }),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -32,17 +46,15 @@ vi.mock('@/components/ui/Modal', () => ({
         isOpen ? <div>{children}</div> : null,
 }));
 
-function CloseButton({tabIds, onClose}: {tabIds: string[]; onClose: () => void}) {
-    const {guardTransactions} = useContext(TransactionGuardContext);
-    return (
-        <button type="button" onClick={() => guardTransactions(tabIds, onClose)}>
-            Close tabs
-        </button>
-    );
-}
+const manualTab = (id: string): GuardedTab => ({
+    id,
+    type: 'console',
+    connectionId: 'db',
+    transactionMode: 'manual',
+});
 
 function holdTransaction(tabId: string, pending: number) {
-    recordTabTransactionState({
+    state.open.push({
         session_id: tabId,
         connection_id: 'db',
         in_transaction: true,
@@ -50,21 +62,45 @@ function holdTransaction(tabId: string, pending: number) {
     });
 }
 
-function renderGuard(tabIds: string[]) {
+function CloseButtons({
+    tabs,
+    onClose,
+    onCancel,
+}: {
+    tabs: GuardedTab[];
+    onClose: () => void;
+    onCancel: () => void;
+}) {
+    const {guardTabs, guardConnection} = useContext(TransactionGuardContext);
+    return (
+        <>
+            <button type="button" onClick={() => guardTabs(tabs, onClose, onCancel)}>
+                Close tabs
+            </button>
+            <button type="button" onClick={() => guardConnection('db', onClose, onCancel)}>
+                Disconnect
+            </button>
+        </>
+    );
+}
+
+function renderGuard(tabs: GuardedTab[], button = 'Close tabs') {
     const onClose = vi.fn();
+    const onCancel = vi.fn();
     render(
         <TransactionGuardProvider>
-            <CloseButton tabIds={tabIds} onClose={onClose} />
+            <CloseButtons tabs={tabs} onClose={onClose} onCancel={onCancel} />
         </TransactionGuardProvider>,
     );
-    fireEvent.click(screen.getByText('Close tabs'));
-    return onClose;
+    fireEvent.click(screen.getByText(button));
+    return {onClose, onCancel};
 }
 
 describe('TransactionGuardProvider', () => {
     beforeEach(() => {
         state.closeAction = 'ask';
-        state.call.mockReset().mockResolvedValue(undefined);
+        state.open = [];
+        state.commit.mockReset().mockResolvedValue(undefined);
         state.updateSetting.mockReset();
     });
 
@@ -72,64 +108,87 @@ describe('TransactionGuardProvider', () => {
         act(() => resetTabTransactions());
     });
 
-    it('closes at once when no transaction holds changes', () => {
-        holdTransaction('reads-only', 0);
-        const onClose = renderGuard(['reads-only', 'auto-commit']);
+    it('closes auto-commit tabs at once, without asking the backend', () => {
+        const autoTab = {...manualTab('auto'), transactionMode: 'auto' as const};
+        const {onClose} = renderGuard([autoTab]);
         expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes a Manual commit tab whose transaction only read', async () => {
+        holdTransaction('reads-only', 0);
+        const {onClose} = renderGuard([manualTab('reads-only')]);
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
         expect(screen.queryByRole('dialog')).toBeNull();
     });
 
-    it('asks, then commits before closing', async () => {
+    it('asks from the backend state, then commits before closing', async () => {
+        // No event ever reached this page (a reload): the backend still knows.
         holdTransaction('tab', 2);
-        const onClose = renderGuard(['tab']);
-        expect(onClose).not.toHaveBeenCalled();
+        const {onClose} = renderGuard([manualTab('tab')]);
 
-        fireEvent.click(screen.getByText('editor.transaction.commit'));
+        fireEvent.click(await screen.findByText('editor.transaction.commit'));
 
         await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-        expect(state.call).toHaveBeenCalledWith('commit_query_session', {
+        expect(state.commit).toHaveBeenCalledWith('commit_query_session', {
             connectionId: 'db',
             sessionId: 'tab',
         });
     });
 
-    it('leaves the rollback to the session release and remembers the choice', () => {
+    it('leaves the rollback to the session release and remembers the choice', async () => {
         holdTransaction('tab', 1);
-        const onClose = renderGuard(['tab']);
+        const {onClose} = renderGuard([manualTab('tab')]);
 
-        fireEvent.click(screen.getByLabelText('editor.transaction.dontAskAgain'));
+        fireEvent.click(await screen.findByLabelText('editor.transaction.dontAskAgain'));
         fireEvent.click(screen.getByText('editor.transaction.rollback'));
 
-        return waitFor(() => {
-            expect(onClose).toHaveBeenCalledTimes(1);
-            expect(state.call).not.toHaveBeenCalled();
-            expect(state.updateSetting).toHaveBeenCalledWith('manualCommitCloseAction', 'rollback');
-        });
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        expect(state.commit).not.toHaveBeenCalled();
+        expect(state.updateSetting).toHaveBeenCalledWith('manualCommitCloseAction', 'rollback');
     });
 
     it('keeps the tab open when the commit fails', async () => {
         holdTransaction('tab', 1);
-        state.call.mockRejectedValue(new Error('deferred constraint violated'));
-        const onClose = renderGuard(['tab']);
+        state.commit.mockRejectedValue(new Error('deferred constraint violated'));
+        const {onClose} = renderGuard([manualTab('tab')]);
 
-        fireEvent.click(screen.getByText('editor.transaction.commit'));
+        fireEvent.click(await screen.findByText('editor.transaction.commit'));
 
         expect(await screen.findByRole('alert')).toBeTruthy();
         expect(onClose).not.toHaveBeenCalled();
     });
 
-    it('cancelling keeps the tab open', () => {
+    it('cancelling keeps the tab open and says so', async () => {
         holdTransaction('tab', 1);
-        const onClose = renderGuard(['tab']);
-        fireEvent.click(screen.getByText('common.cancel'));
+        const {onClose, onCancel} = renderGuard([manualTab('tab')]);
+        fireEvent.click(await screen.findByText('common.cancel'));
         expect(onClose).not.toHaveBeenCalled();
+        expect(onCancel).toHaveBeenCalledTimes(1);
         expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('cancels an open question that a newer one replaces', async () => {
+        holdTransaction('tab', 1);
+        const {onCancel} = renderGuard([manualTab('tab')]);
+        await screen.findByRole('dialog');
+
+        fireEvent.click(screen.getByText('Disconnect'));
+
+        await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+        expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
+    it('asks before a connection with pending changes disconnects', async () => {
+        holdTransaction('tab', 3);
+        const {onClose} = renderGuard([], 'Disconnect');
+        expect(await screen.findByRole('dialog')).toBeTruthy();
+        expect(onClose).not.toHaveBeenCalled();
     });
 
     it('applies a remembered commit without asking', async () => {
         state.closeAction = 'commit';
         holdTransaction('tab', 1);
-        const onClose = renderGuard(['tab']);
+        const {onClose} = renderGuard([manualTab('tab')]);
         await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
         expect(screen.queryByRole('dialog')).toBeNull();
     });
