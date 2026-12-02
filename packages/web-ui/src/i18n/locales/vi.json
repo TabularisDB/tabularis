@@ -2778,6 +2778,7 @@
     "exportDbml": "Xuất ra DBML",
     "exportMarkdown": "Xuất ra Markdown",
     "exportDot": "Xuất ra Graphviz (DOT)",
+    "exportHtml": "Xuất ra HTML",
     "export": "Xuất",
     "legend": "Chú giải",
     "primaryKey": "Khóa chính",

@@ -2745,6 +2745,7 @@
     "exportDbml": "Als DBML exportieren",
     "exportMarkdown": "Als Markdown exportieren",
     "exportDot": "Als Graphviz (DOT) exportieren",
+    "exportHtml": "Als HTML exportieren",
     "export": "Exportieren",
     "legend": "Legende",
     "primaryKey": "Primärschlüssel",

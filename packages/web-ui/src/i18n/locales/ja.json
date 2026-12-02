@@ -2753,6 +2753,7 @@
     "exportDbml": "DBML としてエクスポート",
     "exportMarkdown": "Markdown としてエクスポート",
     "exportDot": "Graphviz (DOT) としてエクスポート",
+    "exportHtml": "HTML としてエクスポート",
     "export": "エクスポート",
     "legend": "凡例",
     "primaryKey": "主キー",

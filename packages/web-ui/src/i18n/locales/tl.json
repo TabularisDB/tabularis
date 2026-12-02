@@ -2772,6 +2772,7 @@
     "exportDbml": "I-export bilang DBML",
     "exportMarkdown": "I-export bilang Markdown",
     "exportDot": "I-export bilang Graphviz (DOT)",
+    "exportHtml": "I-export bilang HTML",
     "export": "I-export",
     "legend": "Gabay",
     "primaryKey": "Primary Key",

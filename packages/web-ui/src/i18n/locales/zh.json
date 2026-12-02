@@ -2688,6 +2688,7 @@
     "exportDbml": "导出为 DBML",
     "exportMarkdown": "导出为 Markdown",
     "exportDot": "导出为 Graphviz (DOT)",
+    "exportHtml": "导出为 HTML",
     "export": "导出",
     "legend": "图例",
     "primaryKey": "主键",
