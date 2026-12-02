@@ -5,6 +5,8 @@ export type RightSidebarPanel = 'row-editor' | null;
 export interface RowEditorPanelData {
     /** Identifies the grid that owns the editor in a multi-result or split view. */
     owner?: string;
+    /** Original serialized primary key, or tempId for a pending insertion. */
+    recordKey?: string;
     readOnly?: boolean;
     /** Keep the touch form and its explicit draft controls until the editor closes. */
     touchMode?: boolean;

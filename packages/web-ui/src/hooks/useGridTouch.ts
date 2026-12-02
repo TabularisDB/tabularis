@@ -1,4 +1,4 @@
-import {useRef, useState, type MouseEvent, type PointerEvent} from 'react';
+import {useCallback, useRef, useState, type MouseEvent, type PointerEvent} from 'react';
 import {useMediaQuery} from './useMediaQuery';
 
 const TAP_SLOP = 8;
@@ -14,6 +14,12 @@ type TouchGesture = {
 export function useGridTouch(width: number) {
     const coarsePointer = useMediaQuery('(pointer: coarse)');
     const [lastClickWasTouch, setLastClickWasTouch] = useState(false);
+    const touchActivation = useRef(false);
+    const compactLayout = coarsePointer || (width > 0 && width <= 640);
+    const shouldOpenDraft = useCallback(
+        () => compactLayout || touchActivation.current,
+        [compactLayout],
+    );
     const touch = useRef<TouchGesture | null>(null);
 
     const trackMovement = (event: PointerEvent) => {
@@ -34,7 +40,8 @@ export function useGridTouch(width: number) {
     };
 
     return {
-        compact: coarsePointer || lastClickWasTouch || (width > 0 && width <= 640),
+        compact: compactLayout || lastClickWasTouch,
+        shouldOpenDraft,
         handlers: {
             onPointerDownCapture(event: PointerEvent) {
                 if (event.pointerType !== 'touch') {
@@ -64,7 +71,8 @@ export function useGridTouch(width: number) {
                 }
             },
             onClickCapture(event: MouseEvent) {
-                if (isTouchClick(event)) {
+                touchActivation.current = isTouchClick(event);
+                if (touchActivation.current) {
                     if (touch.current?.moved) suppress(event);
                     else setLastClickWasTouch(true);
                 } else if (event.detail > 0) {

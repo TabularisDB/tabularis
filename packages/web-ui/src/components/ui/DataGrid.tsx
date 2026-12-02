@@ -1116,29 +1116,35 @@ export const DataGrid = React.memo(function DataGrid({
         [generatedColumns, columnMetadata, columnTypeMap],
     );
 
+    const recordKey = useCallback(
+        (row: MergedRow) =>
+            row.type === 'insertion'
+                ? row.tempId
+                : pkColumns && pkIndexMaps.length
+                  ? serializePkKey(buildPkMap(pkColumns, row.rowData, pkIndexMaps))
+                  : undefined,
+        [pkColumns, pkIndexMaps],
+    );
+
     // Keep the sidebar's onChangeRef always pointing at the latest logic.
     // This avoids storing stale closures in context state.
     useEffect(() => {
         if (!rightSidebar.isOpen || rightSidebar.activePanel !== 'row-editor') return;
         const editorData = rightSidebar.rowEditorData;
         if (!editorData || editorData.owner !== rowEditorOwner) return;
-        const currentRowIndex = editorData.rowIndex;
-
         rightSidebar.onChangeRef.current = (colName: string, value: unknown) => {
-            const mr = mergedRows[currentRowIndex];
-            if (!mr || !canEditRecord(mr) || !canEditRecordField(colName)) return;
-            const isIns = mr.type === 'insertion';
-            if (isIns && onPendingInsertionChange && mr.tempId) {
-                onPendingInsertionChange(mr.tempId, colName, value);
-            } else if (!isIns && onPendingChange && pkColumns && pkIndexMaps.length > 0) {
-                const pkMapVal = buildPkMap(pkColumns, mr.rowData, pkIndexMaps);
-                // A refresh already in flight may have moved another record to
-                // this index while the form was open. Never stage to that row.
-                const originalPk = Object.fromEntries(
-                    pkColumns.map((pk) => [pk, editorData.originalRowData?.[pk]]),
-                );
-                if (serializePkKey(pkMapVal) !== serializePkKey(originalPk)) return;
-                onPendingChange(pkMapVal, colName, value);
+            if (editorData.recordKey === undefined || !canEditRecordField(colName)) return;
+            const matches = (row: MergedRow) =>
+                (row.type === 'insertion') === editorData.isInsertion &&
+                recordKey(row) === editorData.recordKey;
+            // Use the original position only as a fast path: refreshes can move either kind of row.
+            const atIndex = mergedRows[editorData.rowIndex];
+            const mr = atIndex && matches(atIndex) ? atIndex : mergedRows.find(matches);
+            if (!mr || !canEditRecord(mr)) return;
+            if (mr.type === 'insertion' && mr.tempId) {
+                onPendingInsertionChange?.(mr.tempId, colName, value);
+            } else if (mr.type === 'existing' && pkColumns) {
+                onPendingChange?.(buildPkMap(pkColumns, mr.rowData, pkIndexMaps), colName, value);
             }
         };
     });
@@ -1185,6 +1191,7 @@ export const DataGrid = React.memo(function DataGrid({
 
             rightSidebar.openRowEditor({
                 owner: rowEditorOwner,
+                recordKey: recordKey(mergedRow),
                 touchMode,
                 readOnly: !canEditRecord(mergedRow),
                 rowData,
@@ -1222,6 +1229,7 @@ export const DataGrid = React.memo(function DataGrid({
             database,
             rightSidebar.openRowEditor,
             rowEditorOwner,
+            recordKey,
             canEditRecord,
         ],
     );
@@ -1251,6 +1259,7 @@ export const DataGrid = React.memo(function DataGrid({
             : undefined;
 
         rightSidebar.updateRowEditorData({
+            recordKey: recordKey(mergedRow),
             readOnly: !canEditRecord(mergedRow),
             rowData,
             originalRowData,
@@ -1269,6 +1278,7 @@ export const DataGrid = React.memo(function DataGrid({
         rightSidebar.rowEditorData?.touchMode,
         rowEditorOwner,
         canEditRecord,
+        recordKey,
         rightSidebar.updateRowEditorData,
         settings.rowEditorFollowSelection,
         mergedRows,
@@ -3728,10 +3738,11 @@ export const DataGrid = React.memo(function DataGrid({
     }, []);
 
     // The BLOB action also opens the row editor and can expose write controls.
+    const {shouldOpenDraft} = gridTouch;
     const openCellInSidebar = useCallback(
         (rowIndex: number, focusField?: string) =>
-            openInSidebar(rowIndex, focusField, !!focusField && gridTouch.compact),
-        [gridTouch.compact, openInSidebar],
+            openInSidebar(rowIndex, focusField, !!focusField && shouldOpenDraft()),
+        [shouldOpenDraft, openInSidebar],
     );
 
     // Stable per-row dependency bundle. Memoizing it lets React.memo on MemoRow

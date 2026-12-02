@@ -156,6 +156,69 @@ describe('DataGrid touch interactions and row editor', () => {
         expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     });
 
+    it.each([true, false])(
+        'resolves the original insertion after refresh (still present=%s)',
+        async (present) => {
+            viewport(false, true, 820);
+            const stage = vi.fn();
+            const stageExisting = vi.fn();
+            const a = {tempId: 'a', data: {name: 'Alpha'}, displayIndex: 1};
+            const b = {tempId: 'b', data: {name: 'Beta'}, displayIndex: 2};
+            const view = (data: unknown[][], inserts: Record<string, typeof a>) => (
+                <RightSidebarProvider>
+                    <DataGrid
+                        {...rowProps}
+                        data={data}
+                        pendingInsertions={inserts}
+                        onPendingInsertionChange={stage}
+                        onPendingChange={stageExisting}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>
+            );
+            const {container, rerender} = render(view([[1, 'One']], {a, b}));
+            tap(cell(container, 2, 1));
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+            fireEvent.change(await screen.findByDisplayValue('Beta'), {
+                target: {value: 'Beta edited'},
+            });
+            rerender(
+                view(
+                    [
+                        [1, 'One'],
+                        [2, 'Two'],
+                    ],
+                    present ? {a, b} : {a},
+                ),
+            );
+            tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
+            expect(stage.mock.calls).toEqual(present ? [['b', 'name', 'Beta edited']] : []);
+            expect(stageExisting).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([true, false])(
+        'resolves the original stored PK after refresh (still present=%s)',
+        async (present) => {
+            viewport(false, true, 820);
+            const stage = vi.fn();
+            const view = (data: unknown[][]) => (
+                <RightSidebarProvider>
+                    <DataGrid {...rowProps} data={data} onPendingChange={stage} />
+                    <RightSidebar />
+                </RightSidebarProvider>
+            );
+            const original = [5, 'Before'];
+            const {container, rerender} = render(view([original]));
+            tap(cell(container, 0, 1));
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+            fireEvent.change(await screen.findByDisplayValue('Before'), {target: {value: 'After'}});
+            rerender(view(present ? [[7, 'Other'], original] : [[7, 'Other']]));
+            tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
+            expect(stage.mock.calls).toEqual(present ? [[{id: 5}, 'name', 'After']] : []);
+        },
+    );
+
     it('keeps the compact draft while visual viewport shrinks and Cancel stages nothing', async () => {
         viewport(true, true, 360);
         const keyboard = Object.assign(new EventTarget(), {height: 680, offsetTop: 0});
@@ -324,32 +387,57 @@ describe('DataGrid touch interactions and row editor', () => {
         },
     );
 
-    it('stages writes from the BLOB action only after confirmation on a wide touch viewport', async () => {
-        viewport(false, true, 820);
-        const stage = vi.fn();
-        const {container} = render(
-            <RightSidebarProvider>
-                <DataGrid
-                    tableName="files"
-                    pkColumns={['id']}
-                    columns={['id', 'attachment']}
-                    data={[[5, 'BLOB:2:application/octet-stream:AA==']]}
-                    columnMetadata={[
-                        metadata('id', 'integer', true),
-                        metadata('attachment', 'blob'),
-                    ]}
-                    onPendingChange={stage}
-                />
-                <RightSidebar />
-            </RightSidebarProvider>,
-        );
-        tap(cell(container, 0, 1));
-        tap(screen.getByRole('button', {name: 'blobInput.openSidebar'}));
-        tap(await screen.findByRole('button', {name: 'blobInput.delete'}));
-        expect(stage).not.toHaveBeenCalled();
-        tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
-        expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, 'attachment', null);
-    });
+    it.each(['coarse', 'hybrid', 'mouse'])(
+        'uses the activating gesture for writable BLOBs (%s)',
+        async (device) => {
+            viewport(false, device === 'coarse', device === 'coarse' ? 820 : 1024);
+            const stage = vi.fn();
+            const {container} = render(
+                <RightSidebarProvider>
+                    <DataGrid
+                        tableName="files"
+                        pkColumns={['id']}
+                        columns={['id', 'attachment']}
+                        data={[[5, 'BLOB:2:application/octet-stream:AA==']]}
+                        columnMetadata={[
+                            metadata('id', 'integer', true),
+                            metadata('attachment', 'blob'),
+                        ]}
+                        onPendingChange={stage}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            const mouse = (el: Element) => {
+                fireEvent.pointerDown(el, {pointerType: 'mouse'});
+                fireEvent.pointerUp(el, {pointerType: 'mouse'});
+                fireEvent.click(el, {detail: 1});
+            };
+            (device === 'coarse' ? tap : mouse)(cell(container, 0, 1));
+            const open = () =>
+                (device === 'mouse' ? mouse : tap)(
+                    screen.getByRole('button', {name: 'blobInput.openSidebar'}),
+                );
+            open();
+            const remove = await screen.findByRole('button', {name: 'blobInput.delete'});
+            if (device === 'mouse') {
+                mouse(remove);
+            } else {
+                tap(remove);
+                expect(stage).not.toHaveBeenCalled();
+                tap(screen.getByRole('button', {name: 'rowEditor.cancel'}));
+                expect(stage).not.toHaveBeenCalled();
+                open();
+                expect(
+                    await screen.findByRole('button', {name: 'rowEditor.stageChanges'}),
+                ).toBeDisabled();
+                tap(screen.getByRole('button', {name: 'blobInput.delete'}));
+                expect(stage).not.toHaveBeenCalled();
+                tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
+            }
+            expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, 'attachment', null);
+        },
+    );
 
     it('allows downloading an existing read-only BLOB while leaving upload and delete disabled', async () => {
         viewport(true, true, 360);
