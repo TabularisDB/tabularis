@@ -6296,6 +6296,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 }}
                                 onRun={handleRunButton}
                                 onRunAll={handleRunAll}
+                                onRunStatement={
+                                    settings.editorStatementRunButtons !== false && !tab.readOnly
+                                        ? (sql) => runQuery(sql, 1, tab.id)
+                                        : undefined
+                                }
                                 onRunContextChange={isActive ? handleRunContextChange : undefined}
                                 onMount={(editor, monaco) =>
                                     handleEditorMount(editor, monaco, tab.id)
