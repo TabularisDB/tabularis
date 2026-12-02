@@ -6958,8 +6958,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             {!showResultChart && (
                                                 <HiddenColumnsIndicator
                                                     columns={activeTab.result.columns}
-                                                    hidden={resultHiddenColumns.hidden}
-                                                    onChange={resultHiddenColumns.setHidden}
+                                                    hidden={activeHiddenColumns}
+                                                    onChange={handleHiddenColumnsChange}
                                                 />
                                             )}
 
