@@ -225,6 +225,8 @@ interface DataGridProps {
     data: unknown[][];
     tableName?: string | null;
     pkColumns?: string[] | null;
+    /** True when pkColumns is a value-based fallback, not a primary key. */
+    isKeyless?: boolean;
     autoIncrementColumns?: string[];
     defaultValueColumns?: string[];
     nullableColumns?: string[];
@@ -403,6 +405,7 @@ export const DataGrid = React.memo(function DataGrid({
     data,
     tableName,
     pkColumns,
+    isKeyless,
     autoIncrementColumns,
     defaultValueColumns,
     nullableColumns,
@@ -3248,7 +3251,11 @@ export const DataGrid = React.memo(function DataGrid({
         const {pattern, matches, currentMatch, mode, goToNext} = gridFind;
         if (!pattern || !currentMatch) return {replaced: 0, skipped: 0};
         const targets = all ? matches : [currentMatch];
+        // A value-based identity can match duplicates outside the loaded page.
+        const hasKeylessIdentity =
+            isKeyless ?? (!!columnMetadata?.length && !columnMetadata.some((col) => col.is_pk));
         if (
+            hasKeylessIdentity ||
             readonlyProp ||
             connections.some(
                 (connection) => connection.id === connectionId && connection.params.read_only,
@@ -3262,16 +3269,7 @@ export const DataGrid = React.memo(function DataGrid({
             return {replaced: 0, skipped: targets.length};
         }
 
-        // Real primary keys cannot identify a record with a missing value.
-        // A keyless comparison identity can legitimately contain a SQL NULL.
-        const allowsNullIdentity =
-            !!columnMetadata?.length && !columnMetadata.some((col) => col.is_pk);
-        const rowKeys = getUniqueReplaceRowKeys(
-            mergedRows,
-            pkColumns,
-            pkIndexMaps,
-            allowsNullIdentity,
-        );
+        const rowKeys = getUniqueReplaceRowKeys(mergedRows, pkColumns, pkIndexMaps);
         const {writes, skipped} = planGridReplace(
             targets,
             pattern,

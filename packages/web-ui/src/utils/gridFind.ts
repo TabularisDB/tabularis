@@ -120,24 +120,18 @@ export function searchGridFindIndex(
 }
 
 /**
- * Keys by logical row index for replacement. Count all loaded records, not
- * just matches, because edits are staged by identity rather than by position.
+ * Serialized primary keys by logical row index for replacement. Count all
+ * loaded records, not just matches, because edits are staged by key rather
+ * than by position.
  */
 export function getUniqueReplaceRowKeys(
     rows: readonly MergedRow[],
     pkColumns: string[],
     pkIndices: number[],
-    allowsNullIdentity: boolean,
 ): (string | null)[] {
     const counts = new Map<string, number>();
     const keys = rows.map(({type, rowData}) => {
-        if (
-            type !== 'existing' ||
-            pkIndices.some((index) => {
-                const value = rowData[index];
-                return value === undefined || (value === null && !allowsNullIdentity);
-            })
-        ) {
+        if (type !== 'existing' || pkIndices.some((index) => rowData[index] == null)) {
             return null;
         }
         const key = serializePkKey(buildPkMap(pkColumns, rowData, pkIndices));

@@ -7079,6 +7079,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 data={activeTab.result?.rows || []}
                                                 tableName={activeTab.activeTable}
                                                 pkColumns={rowIdentity?.columns ?? null}
+                                                isKeyless={rowIdentity?.isKeyless}
                                                 autoIncrementColumns={
                                                     activeTab.autoIncrementColumns
                                                 }

@@ -488,13 +488,13 @@ function UndoableGrid(props: ComponentProps<typeof DataGrid>) {
 const findButton = (key: string) => screen.getByRole('button', {name: `dataGrid.find.${key}`});
 const editableOrders = {tableName: 'orders', pkColumns: ['id'], readonly: false};
 
-function openReplace(value: string) {
+function openReplace(value: string, scope = 'dataGrid.find.loadedRowsOnly') {
     const toggle = findButton('replaceOptions');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const replacement = screen.getByRole('textbox', {name: 'dataGrid.find.replacement'});
-    expect(replacement).toHaveAccessibleDescription('dataGrid.find.loadedRowsOnly');
+    expect(replacement).toHaveAccessibleDescription(scope);
     fireEvent.change(replacement, {target: {value}});
     return replacement;
 }
@@ -511,34 +511,39 @@ function expectNoDatabaseCalls() {
 }
 
 describe('DataGrid replace in loaded results (#1710)', () => {
-    it('replaces only the current match with Enter and stages a grouped edit', () => {
-        const events: unknown[] = [];
-        const {search, grid} = renderFindGrid({
-            ...editableOrders,
-            onBeginBatchEdit: () => events.push('begin'),
-            onPendingChange: (...args) => events.push(args),
-            onEndBatchEdit: () => events.push('end'),
-        });
-        search('(refund)(ed)?');
-        fireEvent.click(findButton('regex'));
-        expect(findButton('regex')).toHaveAttribute('aria-pressed', 'true');
-        const replacement = openReplace('[$1]-$&-$$');
-        expect(screen.getByText('dataGrid.find.loadedRowsOnly')).toBeVisible();
-        fireEvent.keyDown(replacement, {key: 'Enter', isComposing: true});
-        expect(events).toEqual([]);
-        fireEvent.keyDown(replacement, {key: 'Enter'});
-        expect(events).toEqual([
-            'begin',
-            [{id: 1}, 'status', '[REFUND]-REFUND-$ requested'],
-            'end',
-        ]);
-        expectReplaceSummary(1, 0);
-        expect(screen.getByText('2 of 3')).toBeInTheDocument();
-        fireEvent.keyDown(replacement, {key: 'Escape'});
-        expect(screen.queryByRole('search')).not.toBeInTheDocument();
-        expect(grid).toHaveFocus();
-        expectNoDatabaseCalls();
-    });
+    it.each([false, true])(
+        'replaces only the current match on a page with a primary key (transposed=%s)',
+        (transposed) => {
+            const events: unknown[] = [];
+            const {search, grid} = renderFindGrid({
+                ...editableOrders,
+                hasMore: true,
+                transposed,
+                onBeginBatchEdit: () => events.push('begin'),
+                onPendingChange: (...args) => events.push(args),
+                onEndBatchEdit: () => events.push('end'),
+            });
+            search('(refund)(ed)?');
+            fireEvent.click(findButton('regex'));
+            expect(findButton('regex')).toHaveAttribute('aria-pressed', 'true');
+            const replacement = openReplace('[$1]-$&-$$');
+            expect(screen.getByText('dataGrid.find.loadedRowsOnly')).toBeVisible();
+            fireEvent.keyDown(replacement, {key: 'Enter', isComposing: true});
+            expect(events).toEqual([]);
+            fireEvent.keyDown(replacement, {key: 'Enter'});
+            expect(events).toEqual([
+                'begin',
+                [{id: 1}, 'status', '[REFUND]-REFUND-$ requested'],
+                'end',
+            ]);
+            expectReplaceSummary(1, 0);
+            expect(screen.getByText('2 of 3')).toBeInTheDocument();
+            fireEvent.keyDown(replacement, {key: 'Escape'});
+            expect(screen.queryByRole('search')).not.toBeInTheDocument();
+            expect(grid).toHaveFocus();
+            expectNoDatabaseCalls();
+        },
+    );
 
     it.each([false, true])(
         'undoes all writes in one step and restores earlier pending text (transposed=%s)',
@@ -622,50 +627,70 @@ describe('DataGrid replace in loaded results (#1710)', () => {
         expect(cell(1, 1)).toHaveTextContent('review');
     });
 
-    it.each([false, true])(
-        'skips duplicate keyless identities but can replace a unique nullable identity (transposed=%s)',
-        (transposed) => {
-            const columns = ['note', 'tag'];
-            const columnMetadata = columns.map((name) => ({
-                name,
-                data_type: 'text',
-                is_pk: false,
-                is_nullable: true,
-                is_auto_increment: false,
-            }));
-            const onPendingChange = vi.fn();
-            const {search, cell} = renderFindGrid({
-                ...editableOrders,
-                columns,
-                columnMetadata,
-                pkColumns: resolveRowIdentity(null, columnMetadata, columns)!.columns,
-                data: [
-                    ['same', 'a'],
-                    ['same', 'a'],
-                    ['same', null],
-                ],
-                onPendingChange,
-                transposed,
-                hasMore: true,
-            });
-            search('same');
-            openReplace('new');
-            fireEvent.click(findButton('replaceCurrent'));
-            expectReplaceSummary(0, 1);
-            expect(onPendingChange).not.toHaveBeenCalled();
-            expect(cell(0, 0)).toHaveTextContent('same');
-            expect(cell(1, 0)).toHaveTextContent('same');
+    describe.each([false, true])('keyless pagination (transposed=%s)', (transposed) => {
+        const duplicate = ['same', 'a'];
+        const pages = [
+            {name: 'first page', data: [duplicate, ['same', null]], hasMore: true, totalRows: 3},
+            {
+                name: 'last page with unknown total',
+                data: [duplicate],
+                hasMore: false,
+                totalRows: null,
+            },
+        ];
 
-            fireEvent.click(findButton('replaceAll'));
-            expectReplaceSummary(1, 2);
-            expect(onPendingChange).toHaveBeenCalledExactlyOnceWith(
-                {note: 'same', tag: null},
-                'note',
-                'new',
+        describe.each(pages)('$name', ({data, hasMore, totalRows}) => {
+            it.each(['replaceCurrent', 'replaceAll'])(
+                'skips %s without staging edits',
+                (action) => {
+                    const columns = ['note', 'tag'];
+                    const columnMetadata = columns.map((name) => ({
+                        name,
+                        data_type: 'text',
+                        is_pk: false,
+                        is_nullable: true,
+                        is_auto_increment: false,
+                    }));
+                    const identity = resolveRowIdentity(null, columnMetadata, columns)!;
+                    const onPendingChange = vi.fn();
+                    const onBeginBatchEdit = vi.fn();
+                    const onEndBatchEdit = vi.fn();
+                    const {search, cell} = renderFindGrid({
+                        ...editableOrders,
+                        columns,
+                        // Cover both metadata fallback and an explicitly supplied identity.
+                        ...(hasMore ? {columnMetadata} : {isKeyless: identity.isKeyless}),
+                        pkColumns: identity.columns,
+                        data,
+                        onPendingChange,
+                        onBeginBatchEdit,
+                        onEndBatchEdit,
+                        transposed,
+                        hasMore,
+                        totalRows,
+                    });
+                    search('same');
+                    expect(cell(0, 0)).toHaveAttribute('data-find-match', 'current');
+                    openReplace(
+                        'new',
+                        totalRows === null
+                            ? 'dataGrid.find.loadedRowsOnly'
+                            : 'dataGrid.find.loadedRowsOfTotal',
+                    );
+                    fireEvent.click(findButton(action));
+                    expectReplaceSummary(0, action === 'replaceAll' ? data.length : 1);
+                    expect(onPendingChange).not.toHaveBeenCalled();
+                    expect(onBeginBatchEdit).not.toHaveBeenCalled();
+                    expect(onEndBatchEdit).not.toHaveBeenCalled();
+                    expectNoDatabaseCalls();
+                    if (hasMore) {
+                        fireEvent.click(findButton('next'));
+                        expect(cell(1, 0)).toHaveAttribute('data-find-match', 'current');
+                    }
+                },
             );
-            expectNoDatabaseCalls();
-        },
-    );
+        });
+    });
 
     it.each([false, true])(
         'checks the identity of loaded rows outside the current match set (transposed=%s)',

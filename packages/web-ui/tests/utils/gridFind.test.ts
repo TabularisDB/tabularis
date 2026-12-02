@@ -191,7 +191,7 @@ describe('gridFind', () => {
                     displayIndex,
                 }),
             );
-            expect(getUniqueReplaceRowKeys(rows, ['id'], [0], false)).toEqual([
+            expect(getUniqueReplaceRowKeys(rows, ['id'], [0])).toEqual([
                 null,
                 serializePkKey({id: 2}),
                 null,
@@ -201,24 +201,18 @@ describe('gridFind', () => {
             ]);
         });
 
-        it('allows SQL NULL only in comparison identities and distinguishes it from text', () => {
+        it('rejects SQL NULL in any primary key column but allows the string null', () => {
             const rows: MergedRow[] = [
                 [null, 'a'],
                 ['null', 'a'],
-                [null, 'b'],
-                [null, 'b'],
+                ['valid', null],
+                ['valid', 'b'],
             ].map((rowData, displayIndex) => ({type: 'existing', rowData, displayIndex}));
-            expect(getUniqueReplaceRowKeys(rows, ['note', 'tag'], [0, 1], true)).toEqual([
-                serializePkKey({note: null, tag: 'a'}),
-                serializePkKey({note: 'null', tag: 'a'}),
-                null,
-                null,
-            ]);
-            expect(getUniqueReplaceRowKeys(rows, ['note', 'tag'], [0, 1], false)).toEqual([
+            expect(getUniqueReplaceRowKeys(rows, ['note', 'tag'], [0, 1])).toEqual([
                 null,
                 serializePkKey({note: 'null', tag: 'a'}),
                 null,
-                null,
+                serializePkKey({note: 'valid', tag: 'b'}),
             ]);
         });
     });
