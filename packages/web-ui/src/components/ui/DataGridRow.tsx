@@ -1,5 +1,5 @@
 import React from 'react';
-import {isZebraStripedRow, DATA_GRID_ROW_HEIGHT, type MergedRow} from '@/utils/dataGrid';
+import {isZebraStripedRow, type MergedRow} from '@/utils/dataGrid';
 import type {EditSelection} from '@/utils/bulkCellEdit';
 import {getFindMatchState} from '@/utils/gridFind';
 import {DataGridCell, DataGridExpansionRow} from './DataGridCell';
