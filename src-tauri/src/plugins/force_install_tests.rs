@@ -351,3 +351,99 @@ fn the_activation_event_payload_matches_what_the_frontend_declares() {
     .unwrap();
     assert_eq!(payload, serde_json::json!({ "pluginId": "postgresql" }));
 }
+
+#[test]
+fn the_minimum_plugin_version_is_semver_not_text() {
+    use super::force_install::{meets_minimum, minimum_plugin_version};
+    assert_eq!(minimum_plugin_version("postgresql"), Some("1.0.0-rc.15"));
+    assert_eq!(minimum_plugin_version("mysql"), None);
+    assert!(meets_minimum("1.0.0-rc.15", "1.0.0-rc.15"));
+    assert!(meets_minimum("1.0.0-rc.16", "1.0.0-rc.15"));
+    // rc.9 sorts after rc.15 as text, and is older as a version.
+    assert!(!meets_minimum("1.0.0-rc.9", "1.0.0-rc.15"));
+    assert!(!meets_minimum("1.0.0-rc.14", "1.0.0-rc.15"));
+    assert!(meets_minimum("1.0.0", "1.0.0-rc.15"));
+    assert!(meets_minimum("2.0.0", "1.0.0-rc.15"));
+    assert!(!meets_minimum("garbage", "1.0.0-rc.15"));
+}
+
+fn install_fake_plugin(plugins_dir: &std::path::Path, id: &str, version: &str) {
+    let dir = plugins_dir.join("drivers").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(".tabularium"),
+        format!(
+            r#"{{"id":"{id}","name":"{id}","version":"{version}","description":"d","executable":"x"}}"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_installed_plugin_below_its_minimum_is_not_current() {
+    use super::force_install::installed_plugin_is_current;
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("plugins");
+    assert!(
+        !installed_plugin_is_current(&plugins, "postgresql"),
+        "not installed"
+    );
+    install_fake_plugin(&plugins, "postgresql", "1.0.0-rc.14");
+    assert!(!installed_plugin_is_current(&plugins, "postgresql"));
+    install_fake_plugin(&plugins, "postgresql", "1.0.0-rc.15");
+    assert!(installed_plugin_is_current(&plugins, "postgresql"));
+    install_fake_plugin(&plugins, "other", "0.0.1");
+    assert!(
+        installed_plugin_is_current(&plugins, "other"),
+        "a plugin with no floor only has to be installed"
+    );
+}
+
+#[tokio::test]
+async fn connections_stay_on_the_builtin_id_while_the_installed_plugin_is_too_old() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(dir.path());
+    let connection = crate::models::SavedConnection {
+        id: "c1".into(),
+        name: "pg".into(),
+        params: crate::models::ConnectionParams {
+            driver: "postgres".into(),
+            ..Default::default()
+        },
+        plugin_secret_keys: Vec::new(),
+        group_id: None,
+        sort_order: None,
+        detect_json_in_text_columns: None,
+        appearance: None,
+        tag_ids: None,
+        environment: None,
+        managed: false,
+    };
+    crate::persistence::save_connections_file(
+        &runtime.paths.connections_file(),
+        &crate::models::ConnectionsFile {
+            connections: vec![connection],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let driver_in_file = || {
+        crate::persistence::load_connections(&runtime.paths.connections_file())
+            .unwrap()
+            .remove(0)
+            .params
+            .driver
+    };
+    install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.14");
+
+    assert_eq!(
+        super::force_install::migrate_ready_connections_result(&runtime).await,
+        Ok(false)
+    );
+    assert_eq!(driver_in_file(), "postgres");
+
+    install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.15");
+    let outcome = super::force_install::migrate_ready_connections_result(&runtime).await;
+    assert_eq!(outcome, Ok(true), "{outcome:?}");
+    assert_eq!(driver_in_file(), "postgresql");
+}

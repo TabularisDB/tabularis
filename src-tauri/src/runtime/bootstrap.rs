@@ -114,11 +114,10 @@ pub async fn bootstrap_application(
         // ("postgresql") before the ssl-mode migration tries to resolve their
         // dialect — otherwise the removed "postgres" driver can't resolve and
         // stale ssl_mode spellings are skipped for one launch cycle.
-        match crate::connection_migrations::migrate_builtin_driver_ids_at_path(
-            &context.paths.connections_file(),
-        )
-        .await
-        {
+        // A connection moves only once the installed plugin can serve it; the
+        // auto-install spawned below fetches or updates the plugin and then
+        // moves what was waiting.
+        match crate::plugins::force_install::migrate_ready_connections_result(&context).await {
             Ok(true) => {}
             Ok(false) => {
                 log::info!("Driver-id migration: nothing to migrate or skipped (file changed concurrently)");

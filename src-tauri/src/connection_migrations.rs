@@ -228,6 +228,17 @@ pub(crate) fn migrate_connection_driver_id_in_place(
 /// would take a cross-process file lock (or a compare-and-swap commit) held by
 /// every `connections.json` writer.
 pub async fn migrate_builtin_driver_ids_at_path(conn_path: &Path) -> Result<bool, String> {
+    migrate_builtin_driver_ids_when(conn_path, |_| true).await
+}
+
+/// [`migrate_builtin_driver_ids_at_path`], moving a connection only when
+/// `can_move` accepts the plugin id it would move to. A connection that stays
+/// is left on its built-in id, so nothing is rewritten to a plugin that cannot
+/// serve it yet; the move happens on a later launch once it can.
+pub async fn migrate_builtin_driver_ids_when(
+    conn_path: &Path,
+    can_move: impl Fn(&str) -> bool,
+) -> Result<bool, String> {
     if !conn_path.exists() {
         return Ok(false); // Nothing to migrate
     }
@@ -236,8 +247,13 @@ pub async fn migrate_builtin_driver_ids_at_path(conn_path: &Path) -> Result<bool
     let mut conn_file = persistence::parse_connections_file(&content_before)?;
 
     let mut migrated_count = 0usize;
+    let ready: Vec<(&str, &str)> = FORCE_MIGRATABLE_PAIRS
+        .iter()
+        .copied()
+        .filter(|(_, to)| can_move(to))
+        .collect();
     for conn in conn_file.connections.iter_mut() {
-        if migrate_connection_driver_id_in_place(conn, FORCE_MIGRATABLE_PAIRS) {
+        if migrate_connection_driver_id_in_place(conn, &ready) {
             migrated_count += 1;
         }
     }

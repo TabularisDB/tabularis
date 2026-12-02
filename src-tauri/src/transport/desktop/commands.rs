@@ -1065,8 +1065,15 @@ async fn migrate_postgres_ssl_mode_spelling<R: Runtime>(app: &AppHandle<R>) -> R
 /// for the full rationale, including the concurrency guard.
 async fn migrate_builtin_driver_ids<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let conn_path = get_config_path(app)?;
+    let plugins_dir = app
+        .state::<crate::runtime::RuntimeContext>()
+        .paths
+        .plugins_dir();
     let migrated =
-        crate::connection_migrations::migrate_builtin_driver_ids_at_path(&conn_path).await?;
+        crate::connection_migrations::migrate_builtin_driver_ids_when(&conn_path, |plugin_id| {
+            crate::plugins::force_install::installed_plugin_is_current(&plugins_dir, plugin_id)
+        })
+        .await?;
     if migrated {
         app.state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>()
             .invalidate();

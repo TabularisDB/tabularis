@@ -100,10 +100,10 @@ async fn mysql_socket_auth_and_tcp_regression() {
 /// `pool_manager.rs` (`split_postgres_socket_path` + `build_postgres_configurations`);
 /// the plugin must mirror that logic.
 ///
-/// This test **will fail** against plugin rc.14, which does not honor
-/// `unix_socket_path` — it dials TCP from `host`/`port` instead. The test
-/// documents the expected behavior and will pass once the plugin adds
-/// socket support. See the issue filed on tabularis-postgresql-plugin.
+/// Needs a plugin release that honors `unix_socket_path` (1.0.0-rc.15 or
+/// later); rc.14 and earlier dial TCP from `host`/`port` instead and fail the
+/// socket half of this test. CI runs it against the pinned release in
+/// `.github/workflows/postgres-integration.yml`.
 ///
 /// Run with:
 ///   PG_UNIX_SOCKET=/var/run/postgresql cargo test --test socket_integration \

@@ -219,8 +219,14 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             // The web server and `--mcp` run the same function from bootstrap.
             {
                 let runtime = app.state::<crate::runtime::RuntimeContext>().inner().clone();
+                let cache = app
+                    .state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>()
+                    .inner()
+                    .clone();
                 tauri::async_runtime::spawn(async move {
                     crate::plugins::force_install::ensure_replacement_plugins(&runtime).await;
+                    // The install step may have moved connections on disk.
+                    cache.invalidate();
                 });
             }
 

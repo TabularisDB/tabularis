@@ -6,8 +6,9 @@ mod tests {
 
     use crate::connection_migrations::{
         connections_file_changed_concurrently, migrate_builtin_driver_ids_at_path,
-        migrate_connection_driver_id_in_place, migrate_connection_ssl_mode_in_place,
-        migrate_postgres_ssl_mode_spelling_at_path, stale_postgres_ssl_mode_replacement,
+        migrate_builtin_driver_ids_when, migrate_connection_driver_id_in_place,
+        migrate_connection_ssl_mode_in_place, migrate_postgres_ssl_mode_spelling_at_path,
+        stale_postgres_ssl_mode_replacement,
     };
     use crate::drivers::driver_trait::SqlDialect;
     use crate::models::{ConnectionParams, ConnectionsFile, DatabaseSelection, SavedConnection};
@@ -367,5 +368,35 @@ mod tests {
             .await
             .expect("second run");
         assert!(!second, "second run is a no-op — nothing left to flip");
+    }
+
+    #[tokio::test]
+    async fn a_connection_waits_on_the_builtin_id_until_the_plugin_can_serve_it() {
+        let dir = TempDir::new().expect("create temp dir");
+        let path = dir.path().join("connections.json");
+        let file = ConnectionsFile {
+            groups: Vec::new(),
+            credential_profiles: Vec::new(),
+            connections: vec![saved_connection("postgres", None)],
+            tags: Vec::new(),
+        };
+        persistence::save_connections_file(&path, &file).expect("seed fixture");
+        let before = std::fs::read_to_string(&path).expect("read fixture");
+
+        let moved = migrate_builtin_driver_ids_when(&path, |_| false)
+            .await
+            .expect("a refused move is not an error");
+
+        assert!(!moved);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read after"),
+            before,
+            "a connection the plugin cannot serve yet must not be rewritten"
+        );
+
+        let moved = migrate_builtin_driver_ids_when(&path, |plugin| plugin == "postgresql")
+            .await
+            .expect("the move once the plugin is ready");
+        assert!(moved);
     }
 }

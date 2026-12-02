@@ -25,6 +25,46 @@ use crate::runtime::RuntimeContext;
 /// a pair is the whole change required for the next deprecation.
 pub const MIGRATABLE_DRIVERS: &[(&str, &str)] = &[("postgres", "postgresql")];
 
+/// Oldest release of a replacement plugin that can stand in for the built-in
+/// driver it replaces. The built-in PostgreSQL driver connected through a Unix
+/// socket and copied tables; an older plugin silently dials TCP instead of the
+/// socket (rc.14 and before) and cannot copy. A plugin below the floor is
+/// updated before connections move to it.
+pub const MINIMUM_PLUGIN_VERSIONS: &[(&str, &str)] = &[("postgresql", "1.0.0-rc.15")];
+
+/// The floor for `plugin_id`, if it has one.
+pub fn minimum_plugin_version(plugin_id: &str) -> Option<&'static str> {
+    MINIMUM_PLUGIN_VERSIONS
+        .iter()
+        .find(|(id, _)| *id == plugin_id)
+        .map(|(_, version)| *version)
+}
+
+/// Whether `installed` meets `minimum`. An unparseable version does not: a
+/// plugin that cannot show it is recent enough is updated.
+pub(crate) fn meets_minimum(installed: &str, minimum: &str) -> bool {
+    match (
+        semver::Version::parse(installed),
+        semver::Version::parse(minimum),
+    ) {
+        (Ok(have), Ok(floor)) => have >= floor,
+        _ => false,
+    }
+}
+
+/// Whether the installed copy of `plugin_id` is new enough to receive the
+/// connections that moved off the built-in driver. `true` for a plugin with no
+/// floor, `false` when it is not installed at all.
+pub fn installed_plugin_is_current(plugins_dir: &std::path::Path, plugin_id: &str) -> bool {
+    let Some(installed) = installer::list_installed_from(plugins_dir)
+        .into_iter()
+        .find(|p| p.id == plugin_id)
+    else {
+        return false;
+    };
+    minimum_plugin_version(plugin_id).map_or(true, |floor| meets_minimum(&installed.version, floor))
+}
+
 /// The plugin that replaced `driver_id`, when `driver_id` is either the removed
 /// built-in id or the plugin id itself. Lets an unregistered-driver error name
 /// the plugin to install for both pre- and post-migration connections.
@@ -189,15 +229,41 @@ pub async fn ensure_replacement_plugins(runtime: &RuntimeContext) {
             ensure_plugin_installed(runtime, plugin_id).await;
         }
     }
+    // Connections wait on the built-in id until the plugin can serve them, so
+    // the move happens here once an install or update has made it current.
+    migrate_ready_connections(runtime).await;
 }
 
-/// Install (and activate) `plugin_id` unless it is already installed or the
-/// latest release needs a newer Tabularis. Every failure path logs and returns,
+/// Moves saved connections off the built-in ids whose replacement plugin is
+/// installed at its minimum version.
+pub async fn migrate_ready_connections_result(runtime: &RuntimeContext) -> Result<bool, String> {
+    let plugins_dir = runtime.paths.plugins_dir();
+    crate::connection_migrations::migrate_builtin_driver_ids_when(
+        &runtime.paths.connections_file(),
+        |plugin_id| installed_plugin_is_current(&plugins_dir, plugin_id),
+    )
+    .await
+}
+
+/// [`migrate_ready_connections_result`] for a caller with no error path: a
+/// failure is logged and the move is retried on the next launch. Returns
+/// whether any connection moved.
+pub async fn migrate_ready_connections(runtime: &RuntimeContext) -> bool {
+    migrate_ready_connections_result(runtime)
+        .await
+        .unwrap_or_else(|error| {
+            log::warn!("{LOG_PREFIX} could not move connections to the plugin: {error}");
+            false
+        })
+}
+
+/// Install (and activate) `plugin_id` unless a current copy is already
+/// installed (an older one is updated) or the latest release needs a newer
+/// Tabularis. Every failure path logs and returns,
 /// so a caller never has to handle one.
 pub async fn ensure_plugin_installed(runtime: &RuntimeContext, plugin_id: &str) {
-    match installer::list_installed_from(&runtime.paths.plugins_dir()) {
-        installed if installed.iter().any(|p| p.id == plugin_id) => return,
-        _ => {}
+    if installed_plugin_is_current(&runtime.paths.plugins_dir(), plugin_id) {
+        return;
     }
     if !plugin_compatible_with_this_app(runtime, plugin_id).await {
         log::warn!("{LOG_PREFIX} {plugin_id} has no compatible release, skipping");

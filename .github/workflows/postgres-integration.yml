@@ -1,0 +1,96 @@
+name: Integration Tests (PostgreSQL plugin)
+
+concurrency:
+  group: postgres-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src-tauri/**'
+      - '.github/workflows/postgres-integration.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src-tauri/**'
+      - '.github/workflows/postgres-integration.yml'
+  workflow_dispatch:
+
+env:
+  # The release the host's plugin contract is tested against: Unix sockets and
+  # the table-copy RPCs. Keep in step with MINIMUM_PLUGIN_VERSIONS in
+  # src-tauri/src/plugins/force_install.rs and the web-e2e fixture in ci.yml.
+  PG_PLUGIN_VERSION: v1.0.0-rc.15
+
+jobs:
+  test-postgres-plugin:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+
+    services:
+      postgres:
+        image: postgres:16
+        ports:
+          - 54320:54320
+        env:
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: testdb
+          # One port for TCP and for the socket file name (.s.PGSQL.54320).
+          PGPORT: "54320"
+        options: >-
+          --volume /tmp/tabularis-pg-socket:/var/run/postgresql
+          --health-cmd "pg_isready -U postgres -d testdb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-postgres-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-postgres-
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev build-essential libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev postgresql-client
+
+      - name: Prepare Tauri frontend resource directory
+        run: mkdir -p packages/web-ui/dist
+
+      - name: Install the PostgreSQL plugin
+        run: |
+          plugin_dir="$RUNNER_TEMP/xdg/tabularis/plugins/drivers/postgresql"
+          mkdir -p "$plugin_dir"
+          base="https://github.com/TabularisDB/tabularis-postgresql-plugin/releases/download/${PG_PLUGIN_VERSION}"
+          curl -fsSL "$base/default.tabularium" -o "$plugin_dir/.tabularium"
+          curl -fsSL "$base/postgresql-plugin-linux-x64.zip" -o "$RUNNER_TEMP/pg-plugin.zip"
+          unzip -o "$RUNNER_TEMP/pg-plugin.zip" -d "$plugin_dir"
+          chmod +x "$plugin_dir/postgresql-plugin"
+          echo "XDG_DATA_HOME=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          echo "TABULARIS_TEST_PG_PLUGIN_DIR=$plugin_dir" >> "$GITHUB_ENV"
+
+      - name: Verify PostgreSQL socket and TCP connections through the plugin
+        working-directory: src-tauri
+        env:
+          PG_UNIX_SOCKET: /tmp/tabularis-pg-socket
+        run: cargo test --test socket_integration postgresql_plugin_honors_unix_socket_path -- --ignored --exact
+
+      - name: Copy tables through the plugin
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+          TABULARIS_TEST_PSQL: psql postgresql://postgres:password@127.0.0.1:54320/testdb
+        run: cargo test --test postgres_plugin_table_copy -- --include-ignored
