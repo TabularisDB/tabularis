@@ -1217,6 +1217,7 @@
       "title": "Горячие клавиши",
       "searchPlaceholder": "Поиск действий или сочетаний клавиш",
       "noMatches": "Нет сочетаний клавиш, соответствующих запросу.",
+      "customized": "изменено",
       "categories": {
         "editor": "Редактор",
         "navigation": "Навигация",
@@ -1264,7 +1265,10 @@
       "findInGrid": "Найти в результатах",
       "extendCellRangeToEdge": "Расширить диапазон до края",
       "selectRow": "Выделить строку",
-      "selectColumn": "Выделить столбец"
+      "selectColumn": "Выделить столбец",
+      "showShortcuts": "Показать горячие клавиши",
+      "overlaySubtitle": "Нажмите ? вне текстового поля, чтобы открыть этот список",
+      "editInSettings": "Изменить в настройках"
     },
     "aiActivity": "Активность AI",
     "storage": {

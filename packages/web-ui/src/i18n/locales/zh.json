@@ -1179,6 +1179,7 @@
       "title": "键盘快捷键",
       "searchPlaceholder": "搜索操作或快捷键",
       "noMatches": "没有匹配的快捷键。",
+      "customized": "已自定义",
       "categories": {
         "editor": "编辑器",
         "navigation": "导航",
@@ -1225,7 +1226,10 @@
       "findInGrid": "在结果中查找",
       "extendCellRangeToEdge": "扩展单元格范围至边缘",
       "selectRow": "选择行",
-      "selectColumn": "选择列"
+      "selectColumn": "选择列",
+      "showShortcuts": "显示键盘快捷键",
+      "overlaySubtitle": "在文本输入框之外按 ? 即可打开此列表",
+      "editInSettings": "在设置中编辑"
     },
     "aiActivity": "AI 活动",
     "storage": {

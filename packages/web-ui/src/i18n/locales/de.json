@@ -1220,6 +1220,7 @@
       "title": "Tastenkürzel",
       "searchPlaceholder": "Aktionen oder Tastenkürzel suchen",
       "noMatches": "Keine passenden Tastenkürzel gefunden.",
+      "customized": "angepasst",
       "categories": {
         "editor": "Editor",
         "navigation": "Navigation",
@@ -1267,7 +1268,10 @@
       "findInGrid": "In Ergebnissen suchen",
       "extendCellRangeToEdge": "Zellbereich bis zum Rand erweitern",
       "selectRow": "Zeile auswählen",
-      "selectColumn": "Spalte auswählen"
+      "selectColumn": "Spalte auswählen",
+      "showShortcuts": "Tastenkürzel anzeigen",
+      "overlaySubtitle": "Mit ? außerhalb eines Textfelds öffnet sich diese Liste",
+      "editInSettings": "In den Einstellungen bearbeiten"
     },
     "aiActivity": "KI-Aktivität",
     "storage": {

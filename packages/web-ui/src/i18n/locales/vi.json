@@ -1275,6 +1275,7 @@
       "title": "Phím tắt",
       "searchPlaceholder": "Tìm hành động hoặc phím tắt",
       "noMatches": "Không có phím tắt nào khớp với tìm kiếm.",
+      "customized": "đã tùy chỉnh",
       "categories": {
         "editor": "Trình soạn thảo",
         "navigation": "Điều hướng",
@@ -1323,7 +1324,10 @@
       "findInGrid": "Tìm trong kết quả",
       "extendCellRangeToEdge": "Mở rộng vùng chọn ô tới mép",
       "selectRow": "Chọn dòng",
-      "selectColumn": "Chọn cột"
+      "selectColumn": "Chọn cột",
+      "showShortcuts": "Hiển thị phím tắt",
+      "overlaySubtitle": "Nhấn ? bên ngoài ô nhập văn bản để mở danh sách này",
+      "editInSettings": "Chỉnh sửa trong cài đặt"
     },
     "aiActivity": "Hoạt động AI",
     "storage": {
