@@ -885,6 +885,10 @@
       "stickyHeadersDesc": "Mantieni le intestazioni delle colonne visibili in alto mentre scorri i risultati.",
       "zebraStripes": "Sfondo alternato delle righe",
       "zebraStripesDesc": "Ombreggia una riga sì e una no per seguire più facilmente le righe nelle tabelle larghe.",
+      "rowDensity": "Densità delle righe",
+      "rowDensityDesc": "Compatta usa righe più basse con meno spaziatura, così sullo schermo entrano più righe.",
+      "rowDensityComfortable": "Comoda",
+      "rowDensityCompact": "Compatta",
       "defaultSortDirection": "Direzione di ordinamento predefinita",
       "defaultSortDirectionDesc": "Ordine iniziale al primo clic sull'intestazione di una colonna.",
       "sortAscending": "Crescente",
@@ -1202,6 +1206,9 @@
       "openFolder": "Apri cartella plugin",
       "legacyGoogleSheetsOAuthHint": "Aggiorna il plugin Google Sheets per ripristinare l’accesso Google in questa versione di Tabularis.",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "Salva un file da un plugin",
+      "saveFileMessage": "«{{plugin}}» vuole scaricare «{{fileName}}» ({{size}}).",
+      "saveFileConfirm": "Scarica",
       "installError": {
         "title": "Installazione fallita",
         "subtitle": "Si è verificato un errore durante l'installazione del plugin. Vedi i dettagli qui sotto.",
@@ -1521,6 +1528,9 @@
     "configError": "Configura il provider AI nelle Impostazioni e inserisci un prompt."
   },
   "newConnection": {
+    "mcpApprovalMode": "Approvazione delle query MCP",
+    "mcpApprovalInherit": "Eredita l’impostazione globale ({{mode}})",
+    "mcpApprovalReadOnly": "Questa connessione di sola lettura blocca le scritture in ogni modalità di approvazione.",
     "ssmForwardHint": "Si risolve in {{document}}: inoltra a {{host}}:{{port}} attraverso il nodo gestito. Modifica l'indirizzo di destinazione nella scheda Generale; un host di loopback indica il nodo stesso.",
     "ssmIamHint": "Richiede ssm:StartSession sul target e sul documento risolto.",
     "ssmNotAvailable": "AWS SSM non è disponibile per questo driver.",
@@ -2379,8 +2389,23 @@
       "addCell": "Aggiungi",
       "resizeResult": "Ridimensiona risultato",
       "runAll": "Esegui Tutto",
-      "runAllTooltip": "Esegui tutte le celle SQL dall'alto in basso",
+      "runAllTooltip": "Esegui tutte le celle SQL attive in ordine di dipendenza",
       "runCell": "Esegui Cella",
+      "execution": {
+        "runAffected": "Esegui le celle interessate",
+        "busy": "È già in corso un’esecuzione del notebook.",
+        "complete": "Esecuzione del notebook completata",
+        "preflightFailed": "Esecuzione del notebook interrotta prima di eseguire SQL",
+        "cell": "Cella n. {{number}}",
+        "self": "{{cell}} fa riferimento a se stessa.",
+        "cycle": "Dipendenza circolare: {{path}}.",
+        "missing": "{{cell}} fa riferimento a {{reference}}, che deve indicare una cella SQL non vuota.",
+        "disabled": "{{cell}} richiede {{reference}}, che è disattivata. Attivala e riprova.",
+        "guardDenied": "La query non è stata approvata.",
+        "unconfirmedWrite": "Impossibile confermare l’esito della scrittura. Controlla il database prima di rieseguire questa cella.",
+        "blockedBy": "è stata bloccata da",
+        "changed": "è stata saltata perché è stata modificata, disattivata o rimossa."
+      },
       "deleteCell": "Elimina Cella",
       "copySource": "Copia sorgente",
       "copiedSource": "Sorgente copiata negli appunti",
@@ -2403,7 +2428,7 @@
       "runningAll": "Esecuzione di tutte le celle...",
       "cellResult": "{{count}} righe · {{time}}ms",
       "stopOnError": "Ferma su Errore",
-      "stopOnErrorTooltip": "Ferma l'esecuzione quando una cella fallisce",
+      "stopOnErrorTooltip": "In caso di errore, salta le celle rimanenti dello stesso database",
       "runAllComplete": "Esecuzione Completata",
       "succeeded": "riuscite",
       "failed": "fallite",
@@ -2452,7 +2477,6 @@
           "noOptions": "Aggiungi almeno un'opzione",
           "required": "È richiesto un valore",
           "emptyNeedsNull": "Inserisci un valore o seleziona NULL",
-          "cellReference": "Un valore tipizzato non può contenere un riferimento a una cella",
           "unknownType": "Questa versione di Tabularis non conosce questo tipo"
         },
         "errors": {
@@ -2461,7 +2485,7 @@
           "unsupported": "Il parametro @{{name}} ha un tipo e i parametri tipizzati non sono disponibili su questa connessione. Riportalo su Grezzo per usarlo qui."
         }
       },
-      "parallelExecution": "Esecuzione Parallela (Esegui Tutto)",
+      "parallelExecution": "Consenti letture parallele su database diversi",
       "disableCell": "Disattiva cella",
       "enableCell": "Attiva cella",
       "cellDisabled": "Disattivata",

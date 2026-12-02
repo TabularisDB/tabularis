@@ -843,6 +843,10 @@
     "dataGrid": {
       "zebraStripes": "Abwechselnder Zeilenhintergrund",
       "zebraStripesDesc": "Hebt jede zweite Zeile hervor, damit Sie eine Zeile auch in breiten Tabellen leichter verfolgen können.",
+      "rowDensity": "Zeilendichte",
+      "rowDensityDesc": "Kompakt verwendet niedrigere Zeilen mit weniger Abstand, sodass mehr Zeilen auf den Bildschirm passen.",
+      "rowDensityComfortable": "Komfortabel",
+      "rowDensityCompact": "Kompakt",
       "defaultSortDirection": "Standard-Sortierrichtung",
       "defaultSortDirectionDesc": "Anfängliche Sortierreihenfolge beim ersten Klicken auf einen Spaltenkopf.",
       "sortAscending": "Aufsteigend",
@@ -1135,6 +1139,9 @@
       "openFolder": "Plugin-Ordner öffnen",
       "legacyGoogleSheetsOAuthHint": "Aktualisieren Sie das Google-Sheets-Plugin, um die Google-Anmeldung mit dieser Tabularis-Version wiederherzustellen.",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "Datei aus einem Plugin speichern",
+      "saveFileMessage": "„{{plugin}}“ möchte „{{fileName}}“ ({{size}}) herunterladen.",
+      "saveFileConfirm": "Herunterladen",
       "installError": {
         "title": "Installation fehlgeschlagen",
         "subtitle": "Bei der Installation des Plugins ist ein Fehler aufgetreten. Siehe Details unten.",
@@ -1454,6 +1461,9 @@
     "configError": "Bitte konfiguriere einen KI-Anbieter in den Einstellungen und gib einen Prompt ein."
   },
   "newConnection": {
+    "mcpApprovalMode": "MCP-Abfragefreigabe",
+    "mcpApprovalInherit": "Globale Einstellung übernehmen ({{mode}})",
+    "mcpApprovalReadOnly": "Diese schreibgeschützte Verbindung blockiert Schreibvorgänge in allen Freigabemodi.",
     "ssmForwardHint": "Wird zu {{document}} aufgelöst - leitet über den verwalteten Knoten an {{host}}:{{port}} weiter. Die Zieladresse wird im Tab „Allgemein“ geändert; ein Loopback-Host bedeutet den Knoten selbst.",
     "ssmIamHint": "Erfordert ssm:StartSession für das Ziel und für das aufgelöste Dokument.",
     "ssmNotAvailable": "AWS SSM ist für diesen Treiber nicht verfügbar.",
@@ -2318,8 +2328,23 @@
       "addCell": "Hinzufügen",
       "resizeResult": "Größe des Ergebnisses ändern",
       "runAll": "Alle ausführen",
-      "runAllTooltip": "Alle SQL-Zellen von oben nach unten ausführen",
+      "runAllTooltip": "Alle aktiven SQL-Zellen in Abhängigkeitsreihenfolge ausführen",
       "runCell": "Zelle ausführen",
+      "execution": {
+        "runAffected": "Betroffene Zellen ausführen",
+        "busy": "Das Notebook wird bereits ausgeführt.",
+        "complete": "Notebook-Ausführung abgeschlossen",
+        "preflightFailed": "Notebook-Ausführung vor dem Start von SQL abgebrochen",
+        "cell": "Zelle Nr. {{number}}",
+        "self": "{{cell}} verweist auf sich selbst.",
+        "cycle": "Zyklische Abhängigkeit: {{path}}.",
+        "missing": "{{cell}} verweist auf {{reference}}. Der Verweis muss auf eine nicht leere SQL-Zelle zeigen.",
+        "disabled": "{{cell}} benötigt {{reference}}, aber diese Zelle ist deaktiviert. Aktiviere sie und versuche es erneut.",
+        "guardDenied": "Die Abfrage wurde nicht freigegeben.",
+        "unconfirmedWrite": "Das Ergebnis des Schreibvorgangs ist unklar. Prüfe die Datenbank, bevor du diese Zelle erneut ausführst.",
+        "blockedBy": "wurde blockiert durch",
+        "changed": "wurde übersprungen, weil sie bearbeitet, deaktiviert oder entfernt wurde."
+      },
       "deleteCell": "Zelle löschen",
       "copySource": "Quelle kopieren",
       "copiedSource": "Quelle in die Zwischenablage kopiert",
@@ -2342,7 +2367,7 @@
       "runningAll": "Alle Zellen werden ausgeführt...",
       "cellResult": "{{count}} Zeilen · {{time}} ms",
       "stopOnError": "Bei Fehler stoppen",
-      "stopOnErrorTooltip": "Ausführung stoppen, wenn eine Zelle fehlschlägt",
+      "stopOnErrorTooltip": "Nach einem Fehler die übrigen Zellen dieser Datenbank überspringen",
       "runAllComplete": "Alle Ausführungen abgeschlossen",
       "succeeded": "erfolgreich",
       "failed": "fehlgeschlagen",
@@ -2391,7 +2416,6 @@
           "noOptions": "Füge mindestens eine Option hinzu",
           "required": "Ein Wert ist erforderlich",
           "emptyNeedsNull": "Gib einen Wert ein oder aktiviere NULL",
-          "cellReference": "Ein typisierter Wert darf keinen Zellverweis enthalten",
           "unknownType": "Diese Version von Tabularis kennt diesen Typ nicht"
         },
         "errors": {
@@ -2400,7 +2424,7 @@
           "unsupported": "Parameter @{{name}} hat einen Typ, und typisierte Parameter sind für diese Verbindung nicht verfügbar. Stelle ihn wieder auf „Rohtext“, um ihn hier zu verwenden."
         }
       },
-      "parallelExecution": "Parallele Ausführung (Alle ausführen)",
+      "parallelExecution": "Parallele Leseabfragen auf verschiedenen Datenbanken zulassen",
       "disableCell": "Zelle deaktivieren",
       "enableCell": "Zelle aktivieren",
       "cellDisabled": "Deaktiviert",

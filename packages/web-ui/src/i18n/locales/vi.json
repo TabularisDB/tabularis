@@ -868,6 +868,10 @@
       "stickyHeadersDesc": "Giữ tiêu đề cột luôn hiển thị ở trên cùng khi cuộn kết quả.",
       "zebraStripes": "Xen kẽ màu nền dòng",
       "zebraStripesDesc": "Tô nền cách một dòng để dễ dõi theo một dòng trên các bảng rộng.",
+      "rowDensity": "Mật độ dòng",
+      "rowDensityDesc": "Chế độ thu gọn dùng dòng thấp hơn với ít khoảng đệm hơn để hiển thị nhiều dòng hơn trên màn hình.",
+      "rowDensityComfortable": "Thoải mái",
+      "rowDensityCompact": "Thu gọn",
       "defaultSortDirection": "Chiều sắp xếp mặc định",
       "defaultSortDirectionDesc": "Thứ tự sắp xếp ban đầu khi bấm vào tiêu đề cột lần đầu.",
       "sortAscending": "Tăng dần",
@@ -1190,6 +1194,9 @@
       "enabled": "Đang bật",
       "disabled": "Đã tắt",
       "openFolder": "Mở thư mục plugin",
+      "saveFileTitle": "Lưu tệp từ plugin",
+      "saveFileMessage": "“{{plugin}}” muốn tải xuống “{{fileName}}” ({{size}}).",
+      "saveFileConfirm": "Tải xuống",
       "installError": {
         "title": "Cài đặt thất bại",
         "subtitle": "Đã xảy ra lỗi khi cài plugin. Xem chi tiết bên dưới.",
@@ -1508,6 +1515,9 @@
     "configError": "Hãy cấu hình nhà cung cấp AI trong Cài đặt và nhập prompt."
   },
   "newConnection": {
+    "mcpApprovalMode": "Phê duyệt truy vấn MCP",
+    "mcpApprovalInherit": "Kế thừa thiết lập chung ({{mode}})",
+    "mcpApprovalReadOnly": "Kết nối chỉ đọc này chặn thao tác ghi ở mọi chế độ phê duyệt.",
     "socketPath": "Đường dẫn socket (tùy chọn)",
     "socketPathHint": "Kết nối qua Unix socket trên máy này thay cho máy chủ và cổng.",
     "socketPathActive": "Kết nối dùng socket này thay cho máy chủ và cổng. TLS cơ sở dữ liệu bị tắt vì lưu lượng socket cục bộ không rời khỏi máy.",
@@ -2357,8 +2367,23 @@
       "addCell": "Thêm",
       "resizeResult": "Đổi kích thước kết quả",
       "runAll": "Chạy tất cả",
-      "runAllTooltip": "Chạy lần lượt mọi ô SQL từ trên xuống dưới",
+      "runAllTooltip": "Chạy tất cả ô SQL đang bật theo thứ tự phụ thuộc",
       "runCell": "Chạy ô",
+      "execution": {
+        "runAffected": "Chạy các ô bị ảnh hưởng",
+        "busy": "Notebook đang chạy.",
+        "complete": "Đã chạy xong notebook",
+        "preflightFailed": "Đã dừng chạy notebook trước khi thực thi SQL",
+        "cell": "Ô số {{number}}",
+        "self": "{{cell}} tham chiếu đến chính nó.",
+        "cycle": "Phụ thuộc vòng: {{path}}.",
+        "missing": "{{cell}} tham chiếu đến {{reference}}, nhưng đích phải là một ô SQL không trống.",
+        "disabled": "{{cell}} cần {{reference}}, nhưng ô này đang bị tắt. Hãy bật ô đó rồi thử lại.",
+        "guardDenied": "Truy vấn không được chấp thuận.",
+        "unconfirmedWrite": "Không thể xác nhận kết quả ghi. Hãy kiểm tra cơ sở dữ liệu trước khi chạy lại ô này.",
+        "blockedBy": "bị chặn bởi",
+        "changed": "đã bị bỏ qua vì được sửa, tắt hoặc xóa."
+      },
       "deleteCell": "Xóa ô",
       "copySource": "Sao chép nguồn",
       "copiedSource": "Đã sao chép nguồn vào clipboard",
@@ -2381,7 +2406,7 @@
       "runningAll": "Đang chạy tất cả ô...",
       "cellResult": "{{count}} dòng · {{time}}ms",
       "stopOnError": "Dừng khi gặp lỗi",
-      "stopOnErrorTooltip": "Dừng chạy khi một ô bị lỗi",
+      "stopOnErrorTooltip": "Bỏ qua các ô còn lại trên cơ sở dữ liệu đó khi có ô chạy thất bại",
       "runAllComplete": "Đã chạy xong tất cả",
       "succeeded": "thành công",
       "failed": "thất bại",
@@ -2430,7 +2455,6 @@
           "noOptions": "Thêm ít nhất một tùy chọn",
           "required": "Cần có giá trị",
           "emptyNeedsNull": "Nhập giá trị hoặc chọn NULL",
-          "cellReference": "Giá trị có kiểu không được chứa tham chiếu ô",
           "unknownType": "Phiên bản Tabularis này không nhận biết được kiểu này"
         },
         "errors": {
@@ -2439,7 +2463,7 @@
           "unsupported": "Tham số @{{name}} có kiểu, nhưng tham số có kiểu không khả dụng trên kết nối này. Hãy đặt về Gốc để dùng ở đây."
         }
       },
-      "parallelExecution": "Chạy song song (Chạy tất cả)",
+      "parallelExecution": "Cho phép đọc song song trên các cơ sở dữ liệu khác nhau",
       "disableCell": "Tắt ô",
       "enableCell": "Bật ô",
       "cellDisabled": "Đã tắt",
