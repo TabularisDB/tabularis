@@ -81,6 +81,7 @@ import {
     calculateSelectionRange,
     toggleSetValue,
     getResultValueType,
+    rowToRecord,
     buildPkMap,
     serializePkKey,
     resolveInsertionCellDisplay,
@@ -1076,14 +1077,11 @@ export const DataGrid = React.memo(function DataGrid({
 
     const buildRowDataWithPending = useCallback(
         (rowArray: unknown[], isInsertion: boolean): Record<string, unknown> => {
-            const rowData: Record<string, unknown> = {};
-            columns.forEach((col, idx) => {
-                rowData[col] = rowArray[idx];
-            });
+            const rowData = rowToRecord(columns, rowArray);
             if (!isInsertion && pkIndexMaps.length > 0) {
                 const pkMapVal = buildPkMap(pkColumns!, rowArray, pkIndexMaps);
                 const pending = pendingChanges?.[serializePkKey(pkMapVal)]?.changes;
-                if (pending) Object.assign(rowData, pending);
+                if (pending) return {...rowData, ...pending};
             }
             return rowData;
         },
@@ -1172,10 +1170,7 @@ export const DataGrid = React.memo(function DataGrid({
             const isInsertion = mergedRow.type === 'insertion';
             const rowData = buildRowDataWithPending(mergedRow.rowData, isInsertion);
             const originalRowData = !isInsertion
-                ? columns.reduce<Record<string, unknown>>((acc, col, idx) => {
-                      acc[col] = mergedRow.rowData[idx];
-                      return acc;
-                  }, {})
+                ? rowToRecord(columns, mergedRow.rowData)
                 : undefined;
 
             const colsMeta = columns.map((colName) => {
@@ -1251,12 +1246,7 @@ export const DataGrid = React.memo(function DataGrid({
 
         const isInsertion = mergedRow.type === 'insertion';
         const rowData = buildRowDataWithPending(mergedRow.rowData, isInsertion);
-        const originalRowData = !isInsertion
-            ? columns.reduce<Record<string, unknown>>((acc, col, idx) => {
-                  acc[col] = mergedRow.rowData[idx];
-                  return acc;
-              }, {})
-            : undefined;
+        const originalRowData = !isInsertion ? rowToRecord(columns, mergedRow.rowData) : undefined;
 
         rightSidebar.updateRowEditorData({
             recordKey: recordKey(mergedRow),

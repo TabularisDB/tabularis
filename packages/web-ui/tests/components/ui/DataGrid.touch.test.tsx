@@ -219,6 +219,43 @@ describe('DataGrid touch interactions and row editor', () => {
         },
     );
 
+    it.each([true, false])(
+        'keeps every composite PK column when a draft target moves or disappears (present=%s)',
+        async (present) => {
+            viewport(false, true, 820);
+            const stage = vi.fn();
+            const view = (data: unknown[][]) => (
+                <RightSidebarProvider>
+                    <DataGrid
+                        tableName="items"
+                        columns={['tenant', '__proto__', 'name']}
+                        pkColumns={['tenant', '__proto__']}
+                        columnMetadata={[
+                            metadata('tenant', 'integer', true),
+                            metadata('__proto__', 'integer', true),
+                            metadata('name', 'text'),
+                        ]}
+                        data={data}
+                        onPendingChange={stage}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>
+            );
+            const original = [1, 5, 'Before'];
+            const replacement = [1, 7, 'Other'];
+            const {container, rerender} = render(view([original]));
+            tap(cell(container, 0, 2));
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+            fireEvent.change(await screen.findByDisplayValue('Before'), {target: {value: 'After'}});
+            expect(stage).not.toHaveBeenCalled();
+            rerender(view(present ? [replacement, original] : [replacement]));
+            tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
+            expect(stage.mock.calls).toStrictEqual(
+                present ? [[{tenant: 1, ['__proto__']: 5}, 'name', 'After']] : [],
+            );
+        },
+    );
+
     it('keeps the compact draft while visual viewport shrinks and Cancel stages nothing', async () => {
         viewport(true, true, 360);
         const keyboard = Object.assign(new EventTarget(), {height: 680, offsetTop: 0});
