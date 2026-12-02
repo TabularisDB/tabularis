@@ -1,7 +1,8 @@
 use super::build_mysql_pk_where;
 use super::helpers::{
-    inline_str_placeholders, mysql_bytes_literal, mysql_column_types, mysql_spatial_srid_type,
-    mysql_string_literal, mysql_supports_srs_id,
+    inline_str_placeholders, mysql_bytes_literal, mysql_column_types, mysql_spatial_column_type,
+    mysql_spatial_srid_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, SpatialSrsLookup,
 };
 use super::{is_text_protocol_stmt, push_mysql_update_value, MysqlDriver, TextProto};
 use crate::drivers::driver_trait::DatabaseDriver;
@@ -1281,14 +1282,284 @@ mod spatial_srid_tests {
     }
 
     #[test]
+    fn a_row_that_reports_no_reference_system_fails_the_whole_lookup() {
+        // A column whose reference system is unknown must not pass as a
+        // column without one, so one row without a reference system fails the
+        // whole lookup. The query keeps only the columns that have one, so
+        // this is the guard against a server that reports it differently.
+        let rows = vec![
+            Ok(("p".to_string(), Some(4326))),
+            Ok(("q".to_string(), None)),
+        ];
+        let found = mysql_spatial_srs_ids(rows);
+        assert!(found.is_err());
+        let lookup = mysql_spatial_srs_lookup(true, found);
+        assert!(matches!(lookup, SpatialSrsLookup::Unknown));
+        // Every spatial column is marked, not only the one that failed.
+        assert_eq!(
+            mysql_spatial_column_type("point", "p", &lookup),
+            Some("point SRID unknown".to_string())
+        );
+    }
+
+    #[test]
+    fn a_row_that_could_not_be_read_fails_the_whole_lookup() {
+        // A row the database could not decode makes the whole lookup fail: a
+        // column whose reference system is unknown must not pass as a column
+        // without one.
+        let rows = vec![
+            Ok(("p".to_string(), Some(4326))),
+            Err("the row could not be decoded".to_string()),
+        ];
+        let found = mysql_spatial_srs_ids(rows);
+        assert!(found.is_err());
+        let lookup = mysql_spatial_srs_lookup(true, found);
+        assert!(matches!(lookup, SpatialSrsLookup::Unknown));
+        // Every spatial column is marked, not only the one that failed.
+        assert_eq!(
+            mysql_spatial_column_type("point", "p", &lookup),
+            Some("point SRID unknown".to_string())
+        );
+    }
+
+    #[test]
+    fn a_reference_system_out_of_range_fails_the_whole_lookup() {
+        let rows = vec![Ok(("p".to_string(), Some(u64::MAX)))];
+        let found = mysql_spatial_srs_ids(rows);
+        assert!(found.is_err());
+        assert!(matches!(
+            mysql_spatial_srs_lookup(true, found),
+            SpatialSrsLookup::Unknown
+        ));
+    }
+
+    #[test]
+    fn a_read_reference_system_is_kept_by_column_name() {
+        let rows = vec![
+            Ok(("p".to_string(), Some(4326))),
+            Ok(("q".to_string(), Some(0))),
+        ];
+        let found = mysql_spatial_srs_ids(rows).unwrap();
+        assert_eq!(found.get("p"), Some(&4326));
+        assert_eq!(found.get("q"), Some(&0));
+    }
+
+    #[test]
+    fn a_failed_lookup_leaves_the_reference_system_unknown() {
+        // The decision is pure, so the failed branch is covered without a
+        // database: a query that failed marks every spatial column unknown.
+        let lookup = mysql_spatial_srs_lookup(true, Err("no connection".to_string()));
+        assert!(matches!(lookup, SpatialSrsLookup::Unknown));
+        assert_eq!(
+            mysql_spatial_column_type("point", "p", &lookup),
+            Some("point SRID unknown".to_string())
+        );
+    }
+
+    #[test]
+    fn a_server_without_the_attribute_never_looks_the_reference_system_up() {
+        let lookup = mysql_spatial_srs_lookup(false, Err("no connection".to_string()));
+        assert!(matches!(lookup, SpatialSrsLookup::Unavailable));
+        assert_eq!(mysql_spatial_column_type("point", "p", &lookup), None);
+    }
+
+    #[test]
+    fn a_worked_lookup_keeps_the_reference_system() {
+        let mut ids = std::collections::HashMap::new();
+        ids.insert("p".to_string(), 4326);
+        let lookup = mysql_spatial_srs_lookup(true, Ok(ids));
+        assert!(matches!(lookup, SpatialSrsLookup::Known(_)));
+        assert_eq!(
+            mysql_spatial_column_type("point", "p", &lookup),
+            Some("point SRID 4326".to_string())
+        );
+    }
+
+    #[test]
+    fn a_column_whose_reference_system_is_unknown_is_marked() {
+        let lookup = SpatialSrsLookup::Unknown;
+        assert_eq!(
+            mysql_spatial_column_type("point", "p", &lookup),
+            Some("point SRID unknown".to_string())
+        );
+        // A column that is not spatial has no reference system.
+        assert_eq!(mysql_spatial_column_type("varchar(255)", "v", &lookup), None);
+    }
+
+    #[test]
+    fn a_server_without_the_attribute_keeps_the_plain_type() {
+        let lookup = SpatialSrsLookup::Unavailable;
+        assert_eq!(mysql_spatial_column_type("point", "p", &lookup), None);
+    }
+
+    #[test]
+    fn a_read_reference_system_keeps_its_number() {
+        let mut ids = std::collections::HashMap::new();
+        ids.insert("p".to_string(), 4326);
+        let lookup = SpatialSrsLookup::Known(ids);
+        assert_eq!(
+            mysql_spatial_column_type("point", "p", &lookup),
+            Some("point SRID 4326".to_string())
+        );
+        // A column without a reference system keeps the plain type.
+        assert_eq!(mysql_spatial_column_type("point", "q", &lookup), None);
+    }
+
+    #[test]
     fn only_mysql_8_has_the_srid_attribute() {
-        assert!(mysql_supports_srs_id("8.0.36"));
-        assert!(mysql_supports_srs_id("8.4.0"));
-        assert!(mysql_supports_srs_id("9.1.0"));
-        assert!(!mysql_supports_srs_id("5.7.44"));
+        assert!(mysql_supports_srs_lookup("8.0.36"));
+        assert!(mysql_supports_srs_lookup("8.4.0"));
+        assert!(mysql_supports_srs_lookup("9.1.0"));
+        assert!(!mysql_supports_srs_lookup("5.7.44"));
         // MariaDB has no SRS_ID column, whatever its version says.
-        assert!(!mysql_supports_srs_id("10.6.12-MariaDB"));
-        assert!(!mysql_supports_srs_id("5.5.5-10.6.12-MariaDB"));
-        assert!(!mysql_supports_srs_id(""));
+        assert!(!mysql_supports_srs_lookup("10.6.12-MariaDB"));
+        assert!(!mysql_supports_srs_lookup("5.5.5-10.6.12-MariaDB"));
+        assert!(!mysql_supports_srs_lookup(""));
+    }
+
+    #[test]
+    fn the_lookup_starts_where_the_column_can_be_renamed_without_restating_it() {
+        // `ALTER TABLE ... RENAME COLUMN` arrived with MySQL 8.0.3, and a
+        // column whose reference system could not be read may only be renamed
+        // without restating its definition. The lookup therefore starts
+        // there: before it, the columns keep their plain type.
+        assert!(mysql_supports_srs_lookup("8.0.3"));
+        assert!(mysql_supports_srs_lookup("8.0.11"));
+        assert!(mysql_supports_srs_lookup("8.0.36-0ubuntu0.22.04.1"));
+        assert!(!mysql_supports_srs_lookup("8.0.2"));
+        assert!(!mysql_supports_srs_lookup("8.0.0"));
+        assert!(!mysql_supports_srs_lookup("8.0"));
+        assert!(!mysql_supports_srs_lookup("8"));
+    }
+}
+
+/// The ALTER of a spatial column whose reference system could not be read.
+mod alter_column_with_unknown_srid_tests {
+    use super::*;
+    use crate::models::ColumnDefinition;
+
+    /// A spatial column whose type carries the marker.
+    fn column(name: &str) -> ColumnDefinition {
+        ColumnDefinition {
+            name: name.into(),
+            data_type: "point SRID unknown".into(),
+            is_nullable: true,
+            is_pk: false,
+            is_auto_increment: false,
+            default_value: None,
+            comment: None,
+            on_update: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rename_does_not_restate_the_definition() {
+        // A rename does not restate the definition, so the reference system
+        // the column may have stays as it is.
+        let sql = MysqlDriver::new()
+            .get_alter_column_sql("t", column("p"), column("q"), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            sql,
+            vec!["ALTER TABLE `t` RENAME COLUMN `p` TO `q`".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rename_that_also_changes_the_type_is_refused() {
+        // The rename statement does not carry the type of the column, so a
+        // changed type would be dropped with it: the change is refused
+        // instead of being applied halfway.
+        let old = column("p");
+        let mut new = column("q");
+        new.data_type = "varchar(255)".into();
+        let error = MysqlDriver::new()
+            .get_alter_column_sql("t", old, new, None)
+            .await
+            .unwrap_err();
+        assert!(error.starts_with(crate::drivers::common::UNKNOWN_SRID_ERROR_CODE));
+    }
+
+    #[tokio::test]
+    async fn a_rename_that_keeps_the_type_is_applied() {
+        // The type of the column may not be restated, but it may stay as it
+        // is: the rename is applied without it.
+        let old = column("p");
+        let new = column("q");
+        let sql = MysqlDriver::new()
+            .get_alter_column_sql("t", old, new, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            sql,
+            vec!["ALTER TABLE `t` RENAME COLUMN `p` TO `q`".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_type_change_is_refused() {
+        // Restating the definition would drop the reference system, so the
+        // statement is refused instead.
+        let old = column("p");
+        let mut new = column("p");
+        new.data_type = "varchar(255)".into();
+        let error = MysqlDriver::new()
+            .get_alter_column_sql("t", old, new, None)
+            .await
+            .unwrap_err();
+        assert!(error.starts_with(crate::drivers::common::UNKNOWN_SRID_ERROR_CODE));
+    }
+
+    #[tokio::test]
+    async fn a_change_of_the_nullability_is_refused() {
+        // The nullability of a MySQL column is changed by restating the
+        // definition, which would drop the reference system.
+        let old = column("p");
+        let mut new = column("q");
+        new.is_nullable = false;
+        let error = MysqlDriver::new()
+            .get_alter_column_sql("t", old, new, None)
+            .await
+            .unwrap_err();
+        assert!(error.starts_with(crate::drivers::common::UNKNOWN_SRID_ERROR_CODE));
+    }
+
+    #[tokio::test]
+    async fn a_change_of_the_comment_is_refused() {
+        let old = column("p");
+        let mut new = column("q");
+        new.comment = Some("a note".into());
+        let error = MysqlDriver::new()
+            .get_alter_column_sql("t", old, new, None)
+            .await
+            .unwrap_err();
+        assert!(error.starts_with(crate::drivers::common::UNKNOWN_SRID_ERROR_CODE));
+    }
+
+    #[tokio::test]
+    async fn a_column_with_a_known_reference_system_is_restated() {
+        // A column whose reference system is known keeps it in its type, so
+        // the statement restates the definition as it is.
+        let old = ColumnDefinition {
+            name: "p".into(),
+            data_type: "point SRID 4326".into(),
+            is_nullable: true,
+            is_pk: false,
+            is_auto_increment: false,
+            default_value: None,
+            comment: None,
+            on_update: None,
+        };
+        let mut new = old.clone();
+        new.name = "q".into();
+        let sql = MysqlDriver::new()
+            .get_alter_column_sql("t", old, new, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            sql,
+            vec!["ALTER TABLE `t` CHANGE `p` `q` point SRID 4326 NULL".to_string()]
+        );
     }
 }

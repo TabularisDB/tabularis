@@ -529,7 +529,11 @@ export function planTypedEdit(
             target.postgresDialect,
         );
         if (constraint.kind === 'refused') {
-            if (constraint.reason === 'srid' || constraint.reason === 'geography') {
+            if (
+                constraint.reason === 'srid' ||
+                constraint.reason === 'geography' ||
+                constraint.reason === 'unknownSrid'
+            ) {
                 // The column declares a coordinate system: the value would
                 // reach the database without it.
                 unsupportedCols.push(colIndex);

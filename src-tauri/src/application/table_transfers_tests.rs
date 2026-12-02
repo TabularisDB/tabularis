@@ -54,6 +54,17 @@ fn column(name: &str, is_pk: bool, is_generated: bool) -> TableColumn {
     }
 }
 
+#[test]
+fn the_fallback_create_table_never_carries_the_unknown_srid_marker() {
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a MySQL declaration: it must never reach a statement.
+    let mut point = column("p", false, false);
+    point.data_type = "point".to_string();
+    point.full_type = Some("point SRID unknown".into());
+    let definitions = fallback_column_definitions(&[point]);
+    assert_eq!(definitions[0].data_type, "point");
+}
+
 fn dialect(quote: &str, postgres: bool) -> DumpDialect {
     DumpDialect {
         identifier_quote: quote.to_string(),

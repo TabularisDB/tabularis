@@ -2683,7 +2683,8 @@
     "noChanges": "Walang nakitang pagbabago",
     "unsupported": "Hindi suportadong driver",
     "pkNotSupported": "Ang driver na ito ay sumusuporta lamang ng primary keys sa paglikha ng table",
-    "requiresExtension": "Kailangan ng extension: {{ext}}"
+    "requiresExtension": "Kailangan ng extension: {{ext}}",
+    "unknownSrid": "Hindi nabasa ng reference system (SRID) ng column na ito, kaya ang type nito ay hindi maaaring baguhin."
   },
   "createIndex": {
     "title": "Gumawa ng Index",

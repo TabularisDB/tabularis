@@ -2664,7 +2664,8 @@
     "noChanges": "変更は検出されませんでした",
     "unsupported": "サポートされていないドライバ",
     "pkNotSupported": "このドライバはテーブル作成時のみ主キーをサポートします",
-    "requiresExtension": "拡張機能が必要: {{ext}}"
+    "requiresExtension": "拡張機能が必要: {{ext}}",
+    "unknownSrid": "この列の参照系 (SRID) を読み取れなかったため、型を変更できません。"
   },
   "createIndex": {
     "title": "インデックスを作成",

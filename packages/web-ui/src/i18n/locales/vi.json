@@ -2689,7 +2689,8 @@
     "noChanges": "Không có thay đổi nào",
     "unsupported": "Driver không được hỗ trợ",
     "pkNotSupported": "Driver này chỉ hỗ trợ khóa chính khi tạo bảng",
-    "requiresExtension": "Cần extension: {{ext}}"
+    "requiresExtension": "Cần extension: {{ext}}",
+    "unknownSrid": "Không thể đọc hệ thống tham chiếu (SRID) của cột này, nên không thể thay đổi kiểu của nó."
   },
   "createIndex": {
     "title": "Tạo chỉ mục",

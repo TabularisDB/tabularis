@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {
     geometryColumnConstraint,
+    hasUnknownSrid,
     MAX_WKT_DEPTH,
     parseWkt,
     WKT_GEOMETRY_TYPES,
@@ -347,6 +348,29 @@ describe('wkt', () => {
             // may say "SRID" without the column being spatial.
             expect(geometryColumnConstraint("enum('uses SRID','none')")).toEqual({kind: 'none'});
             expect(geometryColumnConstraint("set('SRID 4326','none')")).toEqual({kind: 'none'});
+        });
+
+        it('refuses a spatial column whose reference system could not be read', () => {
+            // The marker says the column may carry a reference system that this
+            // path cannot name: nothing is written into it blind.
+            expect(geometryColumnConstraint('point', 'point SRID unknown')).toEqual({
+                kind: 'refused',
+                reason: 'unknownSrid',
+            });
+            expect(geometryColumnConstraint('geometry', 'geometry SRID unknown')).toEqual({
+                kind: 'refused',
+                reason: 'unknownSrid',
+            });
+        });
+
+        it('finds the marker in the type of a column', () => {
+            expect(hasUnknownSrid('point SRID unknown')).toBe(true);
+            expect(hasUnknownSrid('POINT SRID UNKNOWN')).toBe(true);
+            expect(hasUnknownSrid('point SRID 4326')).toBe(false);
+            expect(hasUnknownSrid('point')).toBe(false);
+            // A member that says the words is not the marker's own type.
+            expect(hasUnknownSrid("enum('SRID unknown','none')")).toBe(false);
+            expect(hasUnknownSrid("set('SRID unknown','none')")).toBe(false);
         });
 
         it('refuses a MySQL spatial column with a malformed reference system', () => {

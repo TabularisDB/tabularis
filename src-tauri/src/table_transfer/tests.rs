@@ -373,6 +373,15 @@ fn generated_and_unsupported_target_columns_block() {
 }
 
 #[test]
+fn the_unknown_srid_marker_never_reaches_the_transferred_type() {
+    // The marker that says the reference system could not be read is not a
+    // declaration: it must never reach a statement.
+    let mut point = column("p", "point");
+    point.full_type = Some("point SRID unknown".into());
+    assert_eq!(super::mapping::display_type(&point), "point");
+}
+
+#[test]
 fn pg_target_reads_precision_from_declared_type() {
     let mut ts = column("at", "timestamp without time zone");
     ts.full_type = Some("timestamp(3) without time zone".into());

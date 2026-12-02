@@ -2616,7 +2616,8 @@
     "noChanges": "변경 사항이 없습니다",
     "unsupported": "지원하지 않는 드라이버입니다",
     "pkNotSupported": "이 드라이버는 테이블 생성 시점에만 기본 키를 지원합니다",
-    "requiresExtension": "필요한 확장 기능: {{ext}}"
+    "requiresExtension": "필요한 확장 기능: {{ext}}",
+    "unknownSrid": "이 열의 참조 시스템(SRID)을 읽을 수 없어 유형을 변경할 수 없습니다."
   },
   "createIndex": {
     "title": "인덱스 생성",

@@ -2606,7 +2606,8 @@
     "fail": "失败：",
     "noChanges": "未检测到更改",
     "unsupported": "不支持的驱动程序",
-    "pkNotSupported": "此驱动程序仅在表创建时支持主键"
+    "pkNotSupported": "此驱动程序仅在表创建时支持主键",
+    "unknownSrid": "无法读取此列的参考系 (SRID)，因此无法更改其类型。"
   },
   "createIndex": {
     "title": "创建索引",

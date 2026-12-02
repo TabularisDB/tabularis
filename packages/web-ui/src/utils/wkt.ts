@@ -469,6 +469,11 @@ export type GeometryRefusalReason =
      */
     | 'native'
     /**
+     * The reference system of the column could not be read, so it may carry
+     * one that this path cannot name.
+     */
+    | 'unknownSrid'
+    /**
      * The column's geometry type is not one this path knows, e.g. a PostGIS
      * `geometry(CircularString)` or a dimensioned `POINTZ`.
      */
@@ -499,6 +504,8 @@ interface SpatialColumnType {
     native?: boolean;
     /** The reference system is not a number. */
     badSrid?: boolean;
+    /** The reference system could not be read. */
+    unknownSrid?: boolean;
 }
 
 /** The declared type of a spatial column: its name and its modifiers. */
@@ -512,6 +519,15 @@ const SPATIAL_TYPE = /^\s*([a-zA-Z]+)\s*(?:\(\s*([^()]*)\))?\s*$/;
  * column definition, not in the type, so the driver reports it there.
  */
 const SRID_ATTRIBUTE = /\s+SRID\s+(\d+)\s*$/i;
+
+/**
+ * The marker a spatial column carries when its reference system could not be
+ * read: `point SRID unknown`.
+ *
+ * The marker is not a MySQL declaration, so it can never be written back as
+ * one.
+ */
+const SRID_UNKNOWN_ATTRIBUTE = /\s+SRID\s+unknown\s*$/i;
 
 /** A type that names a reference system but does not carry a number. */
 const SRID_ATTRIBUTE_KEYWORD = /\s+SRID\b/i;
@@ -541,12 +557,15 @@ function readSpatialType(declared: string, postgresDialect: boolean): SpatialCol
     // declaration is spatial at all: an ENUM member may name a reference
     // system too.
     const attribute = SRID_ATTRIBUTE.exec(trimmed);
-    const keyword = attribute ? null : SRID_ATTRIBUTE_KEYWORD.exec(trimmed);
+    const unknownAttribute = attribute ? null : SRID_UNKNOWN_ATTRIBUTE.exec(trimmed);
+    const keyword = attribute || unknownAttribute ? null : SRID_ATTRIBUTE_KEYWORD.exec(trimmed);
     const declaration = attribute
         ? trimmed.slice(0, attribute.index).trim()
-        : keyword
-          ? trimmed.slice(0, keyword.index).trim()
-          : trimmed;
+        : unknownAttribute
+          ? trimmed.slice(0, unknownAttribute.index).trim()
+          : keyword
+            ? trimmed.slice(0, keyword.index).trim()
+            : trimmed;
     const base = declaration.split('(')[0].trim().toUpperCase();
     const isSpatialBase =
         base === 'GEOMETRY' ||
@@ -570,14 +589,18 @@ function readSpatialType(declared: string, postgresDialect: boolean): SpatialCol
         }
         // The base type is the shape: MySQL reports `point` for a point
         // column, with the reference system in a separate attribute.
-        return {base: 'GEOMETRY', subtype: base, srid};
+        return {base: 'GEOMETRY', subtype: base, srid, unknownSrid: !!unknownAttribute};
     }
     const match = SPATIAL_TYPE.exec(declaration);
     if (!match) {
         // The name says spatial, but the type does not read: fail closed.
         return {base: base as 'GEOMETRY' | 'GEOGRAPHY', malformed: true};
     }
-    const type: SpatialColumnType = {base: base as 'GEOMETRY' | 'GEOGRAPHY', srid};
+    const type: SpatialColumnType = {
+        base: base as 'GEOMETRY' | 'GEOGRAPHY',
+        srid,
+        unknownSrid: !!unknownAttribute,
+    };
     const modifiers = (match[2] ?? '')
         .split(',')
         .map((part) => part.trim())
@@ -601,6 +624,17 @@ function readSpatialType(declared: string, postgresDialect: boolean): SpatialCol
         type.malformed = true;
     });
     return type;
+}
+
+/**
+ * Whether the type carries the marker that says the reference system of a
+ * spatial column could not be read.
+ *
+ * The marker belongs to the type in front of it, so a type that only says the
+ * words in a member (`enum('SRID unknown','none')`) does not carry it.
+ */
+export function hasUnknownSrid(fullType: string): boolean {
+    return SRID_UNKNOWN_ATTRIBUTE.test(fullType);
 }
 
 /**
@@ -650,6 +684,11 @@ export function geometryColumnConstraint(
     if (declared.malformed) {
         // The type does not read: fail closed.
         return {kind: 'refused', reason: 'unknown'};
+    }
+    if (declared.unknownSrid) {
+        // The reference system of the column could not be read: it may carry
+        // one that this path cannot name, so nothing is written into it blind.
+        return {kind: 'refused', reason: 'unknownSrid'};
     }
     if (declared.badSrid) {
         // The reference system is not a number: the type does not read.

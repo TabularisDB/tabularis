@@ -2656,7 +2656,8 @@
     "noChanges": "Keine Änderungen erkannt",
     "unsupported": "Nicht unterstützter Treiber",
     "pkNotSupported": "Dieser Treiber unterstützt Primärschlüssel nur beim Erstellen einer Tabelle",
-    "requiresExtension": "Erfordert Erweiterung: {{ext}}"
+    "requiresExtension": "Erfordert Erweiterung: {{ext}}",
+    "unknownSrid": "Das Referenzsystem (SRID) dieser Spalte konnte nicht gelesen werden, daher kann ihr Typ nicht geändert werden."
   },
   "createIndex": {
     "title": "Index erstellen",

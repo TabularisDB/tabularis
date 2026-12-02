@@ -593,6 +593,16 @@ describe('bulkCellEdit', () => {
             ).toEqual({ok: true, value: 'POINT(1 2)'});
         });
 
+        it('refuses a spatial column whose reference system could not be read', () => {
+            expect(
+                coerceTypedValue(
+                    'POINT(1 2)',
+                    {colType: 'point', fullType: 'point SRID unknown'},
+                    null,
+                ),
+            ).toEqual({ok: false});
+        });
+
         it('refuses a native PostgreSQL type that is not a geometry', () => {
             // PostgreSQL's native `point` column takes `(1,2)`, not WKT.
             expect(

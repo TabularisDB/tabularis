@@ -1241,6 +1241,49 @@ describe('DataGrid type to edit a geometry column (#1692)', () => {
         ]);
     });
 
+    it('refuses a spatial column whose reference system could not be read', () => {
+        // The marker says the column may carry a reference system that the
+        // app could not read: nothing is written into it blind.
+        databaseControl.driver = 'mysql';
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({
+            onPendingChange,
+            columns: ['id', 'p'],
+            data: [
+                [1, '0x0101000000'],
+                [2, '0x0101000000'],
+            ],
+            columnMetadata: [
+                METADATA[0],
+                {
+                    name: 'p',
+                    data_type: 'point',
+                    full_type: 'point SRID unknown',
+                    is_pk: false,
+                    is_nullable: true,
+                    is_auto_increment: false,
+                },
+            ],
+        });
+
+        fireEvent.click(cell(0, 1));
+        fireEvent.click(cell(1, 1), {shiftKey: true});
+        fireEvent.keyDown(grid, {key: 'P'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        fireEvent.change(input!, {target: {value: 'POINT(5 5)'}});
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(bulkEditor()).not.toBeNull();
+        expect(document.activeElement).toBe(bulkEditor());
+        expect(showToastMock).toHaveBeenCalledWith(
+            expect.stringContaining('dataGrid.typedEditSridColumn'),
+            {kind: 'error'},
+        );
+    });
+
     it('refuses a MySQL geometry column that declares a reference system', () => {
         // The generic geometry type carries the attribute too.
         databaseControl.driver = 'mysql';

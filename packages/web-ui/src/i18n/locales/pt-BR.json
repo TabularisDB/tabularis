@@ -2727,7 +2727,8 @@
     "noChanges": "Nenhuma alteração detectada",
     "unsupported": "Driver não suportado",
     "pkNotSupported": "Este driver só suporta chaves primárias no momento da criação da tabela",
-    "requiresExtension": "Requer extensão: {{ext}}"
+    "requiresExtension": "Requer extensão: {{ext}}",
+    "unknownSrid": "O sistema de referência (SRID) desta coluna não pôde ser lido, portanto seu tipo não pode ser alterado."
   },
   "createIndex": {
     "title": "Criar Índice",

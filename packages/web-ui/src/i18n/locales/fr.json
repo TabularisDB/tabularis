@@ -2694,7 +2694,8 @@
     "noChanges": "Aucun changement détecté",
     "unsupported": "Pilote non pris en charge",
     "pkNotSupported": "Ce pilote ne prend en charge les clés primaires qu’à la création de la table",
-    "requiresExtension": "Extension requise : {{ext}}"
+    "requiresExtension": "Extension requise : {{ext}}",
+    "unknownSrid": "Le système de référence (SRID) de cette colonne n'a pas pu être lu, son type ne peut donc pas être modifié."
   },
   "createIndex": {
     "title": "Créer un index",
