@@ -153,6 +153,32 @@ describe('tableLayout', () => {
             expect(getTableLayout(after, 'c1', sNew)).not.toBeNull();
             expect(getTableLayout(after, 'c1', sOld)).toBeNull();
         });
+
+        it('rejects a single oversized layout without evicting existing entries', () => {
+            const sExisting = tableLayoutScope('db', 'public', 'users');
+            const sHuge = tableLayoutScope('db', 'public', 'huge');
+            const stored = setTableLayout({}, 'c1', sExisting, {
+                sortClause: 'id ASC',
+                updatedAt: 10,
+            });
+
+            const after = setTableLayout(
+                stored,
+                'c1',
+                sHuge,
+                {
+                    structuredFilters: [
+                        {id: 'f1', column: 'body', operator: '=', value: 'x'.repeat(500)},
+                    ],
+                    updatedAt: 20,
+                },
+                200,
+            );
+
+            expect(after).toBe(stored);
+            expect(getTableLayout(after, 'c1', sExisting)?.sortClause).toBe('id ASC');
+            expect(getTableLayout(after, 'c1', sHuge)).toBeNull();
+        });
     });
 
     describe('resolveLayoutHiddenColumns & hiddenIndicesToNames', () => {

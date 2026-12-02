@@ -188,6 +188,9 @@ export function setTableLayout(
     maxBytes = MAX_TABLE_LAYOUTS_BYTES,
 ): StoredTableLayouts {
     const cleaned = layout ? sanitizeLayout(layout) : null;
+    if (cleaned && byteLength({[connectionId]: {[scope]: cleaned}}) > maxBytes) {
+        return stored;
+    }
     const nextTables: Record<string, TableLayout> = {...stored[connectionId]};
     if (cleaned) {
         nextTables[scope] = cleaned;
