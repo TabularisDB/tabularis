@@ -109,6 +109,8 @@ import {
     summarizeSelection,
     countSelectionSummaryCandidateCells,
     MAX_SELECTION_SUMMARY_CELLS,
+    estimateIdentityValueLength,
+    MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH,
 } from '@/utils/dataGrid';
 import {isTypingTarget} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
@@ -216,15 +218,8 @@ import {
 /** Horizontal padding of a grid cell (px-4 on both sides) plus its 1px border. */
 const FIT_COLUMN_PADDING = 33;
 
-/** Cap an identity field before JSON serialization, including keyless text columns. */
-const MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH = 4_096;
-
 /** Enough for 10,000 ordinary single-column row keys while bounding serialization work. */
 const MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS = 250_000;
-
-/** Bound recursion and traversal for comparable array identity values. */
-const MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS = 10_000;
-const MAX_SELECTION_SUMMARY_IDENTITY_DEPTH = 64;
 
 /** Bound pending row records and changed-column entries inspected for the summary. */
 const MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS = 10_000;
@@ -1217,142 +1212,6 @@ export const DataGrid = React.memo(function DataGrid({
 
         let identityCharacters = 0;
         let identityWorkExceeded = false;
-        const estimateIdentityValueLength = (
-            value: unknown,
-            remaining: number,
-            ancestors: Set<object>,
-            depth = 0,
-        ): number | null => {
-            if (value === null) return remaining >= 4 ? 4 : null;
-            if (typeof value === 'string') {
-                if (value.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) return null;
-                const length = value.length * 6 + 2;
-                return length <= remaining ? length : null;
-            }
-            if (typeof value === 'number') {
-                const length = Number.isFinite(value) ? String(value).length : 4;
-                return length <= remaining ? length : null;
-            }
-            if (typeof value === 'boolean') {
-                const length = value ? 4 : 5;
-                return length <= remaining ? length : null;
-            }
-            if (typeof value === 'bigint') {
-                // serializePkKey uses JSON.stringify without a BigInt replacer.
-                return null;
-            }
-            if (
-                typeof value === 'undefined' ||
-                typeof value === 'function' ||
-                typeof value === 'symbol'
-            ) {
-                return remaining >= 4 ? 4 : null;
-            }
-            if (value instanceof Date) {
-                if (
-                    Object.getPrototypeOf(value) !== Date.prototype ||
-                    Object.prototype.hasOwnProperty.call(value, 'toJSON')
-                ) {
-                    return null;
-                }
-                const length = Number.isNaN(Date.prototype.getTime.call(value)) ? 4 : 26;
-                return length <= remaining ? length : null;
-            }
-            if (!Array.isArray(value)) {
-                const prototype = Object.getPrototypeOf(value);
-                if (
-                    // Custom prototypes and serialization hooks cannot be preflighted safely.
-                    (prototype !== Object.prototype && prototype !== null) ||
-                    Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
-                    (prototype === Object.prototype &&
-                        Object.prototype.hasOwnProperty.call(Object.prototype, 'toJSON')) ||
-                    ancestors.has(value) ||
-                    depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH
-                ) {
-                    return null;
-                }
-
-                ancestors.add(value);
-                let length = 2;
-                let itemCount = 0;
-                for (const key in value) {
-                    if (!Object.prototype.hasOwnProperty.call(value, key)) {
-                        ancestors.delete(value);
-                        return null;
-                    }
-                    if (itemCount >= MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS) {
-                        ancestors.delete(value);
-                        return null;
-                    }
-                    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-                    if (!descriptor || !descriptor.enumerable) continue;
-                    if (!('value' in descriptor)) {
-                        ancestors.delete(value);
-                        return null;
-                    }
-
-                    const separatorLength = itemCount === 0 ? 0 : 1;
-                    const keyLength = key.length * 6 + 2;
-                    if (key.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) {
-                        ancestors.delete(value);
-                        return null;
-                    }
-                    const valueLength = estimateIdentityValueLength(
-                        descriptor.value,
-                        remaining - length - separatorLength - keyLength - 1,
-                        ancestors,
-                        depth + 1,
-                    );
-                    if (valueLength === null) {
-                        ancestors.delete(value);
-                        return null;
-                    }
-                    length += separatorLength + keyLength + 1 + valueLength;
-                    if (length > remaining) {
-                        ancestors.delete(value);
-                        return null;
-                    }
-                    itemCount++;
-                }
-                ancestors.delete(value);
-                return length <= remaining ? length : null;
-            }
-            if (
-                depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH ||
-                value.length > MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS ||
-                Object.getPrototypeOf(value) !== Array.prototype ||
-                Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
-                Object.prototype.hasOwnProperty.call(Array.prototype, 'toJSON') ||
-                ancestors.has(value)
-            ) {
-                return null;
-            }
-
-            ancestors.add(value);
-            let length = 2;
-            for (let index = 0; index < value.length; index++) {
-                const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-                if ((descriptor && !('value' in descriptor)) || (!descriptor && index in value)) {
-                    ancestors.delete(value);
-                    return null;
-                }
-                const separatorLength = index === 0 ? 0 : 1;
-                const item = descriptor?.value ?? null;
-                const itemLength = estimateIdentityValueLength(
-                    item,
-                    remaining - length - separatorLength,
-                    ancestors,
-                    depth + 1,
-                );
-                if (itemLength === null) {
-                    ancestors.delete(value);
-                    return null;
-                }
-                length += separatorLength + itemLength;
-            }
-            ancestors.delete(value);
-            return length <= remaining ? length : null;
-        };
         const estimateRowIdentityLength = (rowData: unknown[]): number | null => {
             if (!pkColumns) return null;
             const remaining = MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS - identityCharacters;
@@ -1367,7 +1226,6 @@ export const DataGrid = React.memo(function DataGrid({
                 const valueLength = estimateIdentityValueLength(
                     rowData[pkIndexMaps[index]],
                     valueBudget,
-                    new Set(),
                 );
                 if (valueLength === null) return null;
                 length += separatorLength + keyLength + 1 + valueLength;
