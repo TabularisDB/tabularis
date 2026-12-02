@@ -3,8 +3,8 @@ import type {QueryResult} from '@/types/editor';
 /** Which presentation a result panel shows. */
 export type ResultView = 'grid' | 'chart';
 
-/** Chart types offered for ordinary query results (first milestone). */
-export const RESULT_CHART_TYPES = ['bar', 'line'] as const;
+/** Chart types offered for ordinary query results. */
+export const RESULT_CHART_TYPES = ['bar', 'line', 'area', 'scatter', 'pie'] as const;
 export type ResultChartType = (typeof RESULT_CHART_TYPES)[number];
 
 /**
@@ -157,6 +157,67 @@ export function getChartUnavailableReason(result: QueryResult): ChartUnavailable
 }
 
 /**
+ * Most slices a pie shows. Past this the angles get too close to compare, and
+ * every slice needs a colour of its own for the legend to name it.
+ */
+export const MAX_PIE_SLICES = 8;
+
+/**
+ * Why one chart type can't draw the current config, while others can:
+ * - `scatterNoNumericX`: a scatter plot needs a numeric X column, not the row
+ *   number, text or dates;
+ * - `scatterNoPairs`: no row has a value on X and on a Y column, so there is
+ *   no point to draw;
+ * - `pieSeveralValues`: a pie shows a single value column;
+ * - `pieNotPositive`: slices are shares of a total, so no value can be
+ *   negative and at least one must be above zero;
+ * - `pieTooManySlices`: more slices than the pie can show.
+ */
+export type ChartTypeUnavailableReason =
+    | 'scatterNoNumericX'
+    | 'scatterNoPairs'
+    | 'pieSeveralValues'
+    | 'pieNotPositive'
+    | 'pieTooManySlices';
+
+/**
+ * Why `type` can't draw `config` over `result`, or null when it can. Bar, line
+ * and area charts draw any config of a chartable result.
+ */
+export function getChartTypeUnavailableReason(
+    type: ResultChartType,
+    config: ResultChartConfig,
+    result: QueryResult,
+    maxSlices = MAX_PIE_SLICES,
+): ChartTypeUnavailableReason | null {
+    if (type === 'scatter') {
+        const numericX =
+            config.labelIndex !== ROW_NUMBER &&
+            classifyResultColumns(result)[config.labelIndex] === 'numeric';
+        if (!numericX) return 'scatterNoNumericX';
+        const data = shapeResultChartData(result, config);
+        const paired = config.valueIndices.some((i) =>
+            data.some((point) => isScatterPoint(point, chartSeriesKey(i))),
+        );
+        return paired ? null : 'scatterNoPairs';
+    }
+    if (type === 'pie') {
+        if (config.valueIndices.length > 1) return 'pieSeveralValues';
+        const key = chartSeriesKey(config.valueIndices[0]);
+        const data = shapeResultChartData(result, config);
+        const negative = data.some((point) => {
+            const value = point[key];
+            return typeof value === 'number' && value < 0;
+        });
+        if (negative) return 'pieNotPositive';
+        const slices = shapePieSlices(data, key).length;
+        if (slices === 0) return 'pieNotPositive';
+        if (slices > maxSlices) return 'pieTooManySlices';
+    }
+    return null;
+}
+
+/**
  * The column that must stay on Y because it is the only numeric one, or null.
  * Putting it on X would leave nothing to plot.
  */
@@ -273,13 +334,18 @@ export function reconcileResultChartConfig(
 
 /**
  * Adds or removes a Y column, never leaving the chart without one and never
- * going past `maxSeries`.
+ * going past `maxSeries`. A pie shows one column, so there picking a column
+ * replaces the selection.
  */
 export function toggleChartValueColumn(
     config: ResultChartConfig,
     index: number,
     maxSeries = MAX_CHART_SERIES,
 ): ResultChartConfig {
+    if (config.type === 'pie') {
+        const only = config.valueIndices.length === 1 && config.valueIndices[0] === index;
+        return only ? config : {...config, valueIndices: [index]};
+    }
     const selected = config.valueIndices.includes(index);
     if (selected) {
         if (config.valueIndices.length === 1) return config;
@@ -370,6 +436,54 @@ export function shapeResultChartData(
     });
 }
 
+/** A chart point whose X label is a number, parsed into `xValue` for a scatter plot. */
+export interface ResultScatterPoint extends ResultChartPoint {
+    xValue: number;
+}
+
+/** A row with a numeric X and a value under `key`: one a scatter plot can draw. */
+function isScatterPoint(point: ResultChartPoint, key: string): boolean {
+    return typeof point[key] === 'number' && isNumericValue(point.label);
+}
+
+/**
+ * The points of the scatter series under `key`: rows with a numeric X label
+ * and a value. A NULL on either axis has no position, so its row is left out
+ * rather than drawn at 0.
+ */
+export function toScatterPoints(data: ResultChartPoint[], key: string): ResultScatterPoint[] {
+    const points: ResultScatterPoint[] = [];
+    for (const point of data) {
+        if (!isScatterPoint(point, key)) continue;
+        points.push({...point, xValue: Number(point.label)});
+    }
+    return points;
+}
+
+/** One slice of a pie: its label, value and share of the total (0 to 1). */
+export interface ResultPieSlice {
+    label: string;
+    value: number;
+    share: number;
+}
+
+/**
+ * The slices of a pie over the values under `key`, in row order. A NULL or a
+ * zero has no slice; negative values are left out (a pie can't show them, see
+ * `getChartTypeUnavailableReason`).
+ */
+export function shapePieSlices(data: ResultChartPoint[], key: string): ResultPieSlice[] {
+    const slices: ResultPieSlice[] = [];
+    let total = 0;
+    for (const point of data) {
+        const value = point[key];
+        if (typeof value !== 'number' || value <= 0) continue;
+        slices.push({label: point.label, value, share: 0});
+        total += value;
+    }
+    return slices.map((slice) => ({...slice, share: slice.value / total}));
+}
+
 /**
  * Indexes of points with a value under `key` but none on either side. A line
  * can't draw them, so they need a marker to stay visible.
@@ -390,6 +504,26 @@ const SERIES_DASHES = [undefined, '6 3', '2 3', '8 3 2 3', '1 3', '10 4'];
 export function getSeriesDash(rank: number): string | undefined {
     return SERIES_DASHES[rank % SERIES_DASHES.length];
 }
+
+/** Marker shapes of scatter series. */
+export type ChartSeriesShape = 'circle' | 'square' | 'triangle' | 'diamond' | 'cross';
+
+/** Marker shapes that tell scatter series apart without relying on colour. */
+const SERIES_SHAPES: readonly ChartSeriesShape[] = [
+    'circle',
+    'square',
+    'triangle',
+    'diamond',
+    'cross',
+];
+
+/** Marker shape for the n-th visible scatter series; the first one is a circle. */
+export function getSeriesShape(rank: number): ChartSeriesShape {
+    return SERIES_SHAPES[rank % SERIES_SHAPES.length];
+}
+
+/** Opacity of the fill under an area series; its outline is drawn at full strength. */
+export const AREA_FILL_OPACITY = 0.3;
 
 /**
  * Most series a chart shows at once. Every built-in theme has at least this
@@ -428,6 +562,11 @@ export function formatChartCount(count: number, locale: string): string {
 export function formatChartValue(value: unknown, locale: string): string {
     if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
     return safeNumberFormat(locale, {maximumFractionDigits: 4}).format(value);
+}
+
+/** A pie slice's share of the total: a percentage with at most one decimal. */
+export function formatChartShare(share: number, locale: string): string {
+    return safeNumberFormat(locale, {style: 'percent', maximumFractionDigits: 1}).format(share);
 }
 
 /** An axis tick: compact (1.2K, 3.4M) so long numbers never crowd the axis. */
