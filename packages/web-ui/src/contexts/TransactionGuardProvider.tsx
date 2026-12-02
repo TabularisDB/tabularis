@@ -36,20 +36,43 @@ interface GuardRequest {
     recheck: () => Promise<TabRef[]>;
     /** Tabs an earlier answer to the same close already settled. */
     settled?: TabRef[];
+    /**
+     * Asked because the check after an answer failed: answering it goes
+     * ahead even if the next check fails too.
+     */
+    unchecked?: boolean;
 }
 
 type PendingRequest = Omit<GuardRequest, 'id'>;
 
-/** Tabs that hold changes now but were not in the question the user answered. */
-async function newlyPending(request: PendingRequest): Promise<TabRef[]> {
+/** A question that follows an answer, and why it is asked. */
+interface FollowUp {
+    next: PendingRequest;
+    reason: string | null;
+}
+
+/**
+ * What follows an answer, read from the backend once it is applied: nothing,
+ * so the tabs can go, or a question about tabs whose changes appeared while
+ * the user was answering. A failed read is no proof that none did, so the
+ * user is asked once more, with the reason.
+ */
+async function followUp(
+    answered: PendingRequest,
+    checkFailed: (reason: unknown) => string,
+): Promise<FollowUp | null> {
+    const settled = [...(answered.settled ?? []), ...answered.tabs];
+    let pending: TabRef[];
     try {
-        const pending = await request.recheck();
-        const seen = [...request.tabs, ...(request.settled ?? [])];
-        return pending.filter((tab) => !seen.some((known) => known.tabId === tab.tabId));
-    } catch {
-        // The user already answered for every tab that could be known.
-        return [];
+        pending = await answered.recheck();
+    } catch (reason) {
+        if (answered.unchecked) return null;
+        const next = {...answered, tabs: [], settled, canCommit: false, unchecked: true};
+        return {next, reason: checkFailed(reason)};
     }
+    const missed = pending.filter((tab) => !settled.some((known) => known.tabId === tab.tabId));
+    if (missed.length === 0) return null;
+    return {next: {...answered, tabs: missed, settled, unchecked: false}, reason: null};
 }
 
 /** Every console may run in Manual commit: the backend tells which hold changes. */
@@ -107,8 +130,8 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
     // A question that comes back with tabs the answer did not cover: the
     // answered one is settled, not cancelled.
     const askAgain = useCallback(
-        (next: PendingRequest) => {
-            setError(null);
+        (next: PendingRequest, reason: string | null) => {
+            setError(reason);
             lastRequestId.current += 1;
             show({...next, id: lastRequestId.current});
         },
@@ -137,15 +160,14 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
             } else {
                 // A remembered commit that fails falls back to asking.
                 commitTabTransactions(client, next.tabs)
-                    .then(() => newlyPending(next))
+                    .then(() => followUp(next, checkFailed))
                     .then(
-                        (missed) =>
-                            missed.length > 0 ? ask({...next, tabs: missed}, null) : next.proceed(),
+                        (follow) => (follow ? ask(follow.next, follow.reason) : next.proceed()),
                         (reason) => ask(next, commitFailed(reason)),
                     );
             }
         },
-        [ask, client, commitFailed, settings.manualCommitCloseAction],
+        [ask, checkFailed, client, commitFailed, settings.manualCommitCloseAction],
     );
 
     const guardTabs = useCallback(
@@ -163,7 +185,10 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                 (pending) => decide({tabs: pending, proceed, cancel, recheck}, null),
                 // Unknown state: every console may hold changes.
                 (reason) =>
-                    decide({tabs: candidates, proceed, cancel, recheck}, checkFailed(reason)),
+                    decide(
+                        {tabs: candidates, proceed, cancel, recheck, unchecked: true},
+                        checkFailed(reason),
+                    ),
             );
         },
         [checkFailed, client, decide],
@@ -178,7 +203,14 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                 (pending) => decide({tabs: pending, proceed, cancel, recheck}, null),
                 (reason) =>
                     decide(
-                        {tabs: known(), proceed, cancel, recheck, canCommit: false},
+                        {
+                            tabs: known(),
+                            proceed,
+                            cancel,
+                            recheck,
+                            canCommit: false,
+                            unchecked: true,
+                        },
                         checkFailed(reason),
                     ),
             );
@@ -202,18 +234,17 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                 setBusy(false);
                 return;
             }
-            const missed = await newlyPending(answered);
+            const follow = await followUp(answered, checkFailed);
             setBusy(false);
             if (!stillAsked()) return;
-            if (missed.length > 0) {
-                const settled = [...(answered.settled ?? []), ...answered.tabs];
-                askAgain({...answered, tabs: missed, settled});
+            if (follow) {
+                askAgain(follow.next, follow.reason);
                 return;
             }
             show(null);
             answered.proceed();
         },
-        [askAgain, client, commitFailed, show, updateSetting],
+        [askAgain, checkFailed, client, commitFailed, show, updateSetting],
     );
 
     const close = useCallback(() => {

@@ -43,6 +43,38 @@ fn run(
     register(owner, connection_id, tab_id, driver, manual_commit).unwrap()
 }
 
+/// Start a run while another of the same tab is in flight. The session
+/// refuses that for Manual commit runs; these tests check how late reports
+/// are recorded whatever the order they arrive in.
+fn overlapping(earlier: &SessionOperation, manual_commit: bool) -> SessionOperation {
+    let mut sessions = sessions().lock().unwrap();
+    let session = sessions.get_mut(earlier.key()).unwrap();
+    operation::start_overlapping(earlier.key(), session, manual_commit)
+}
+
+/// Remove the sessions a test left, without releasing them.
+fn forget_where(matches: impl Fn(&Session) -> bool) {
+    sessions()
+        .lock()
+        .unwrap()
+        .retain(|_, session| !matches(session));
+}
+
+fn forget(owner: Option<Uuid>) {
+    forget_where(|session| session.owner == owner);
+}
+
+/// Wait until the background release of `key` removed its session.
+async fn released(key: &str) {
+    for _ in 0..100 {
+        if !sessions().lock().unwrap().contains_key(key) {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("the session was not released");
+}
+
 #[tokio::test]
 async fn owner_cleanup_preserves_other_browsers_and_desktop() {
     let first = Uuid::new_v4();
@@ -62,9 +94,9 @@ async fn owner_cleanup_preserves_other_browsers_and_desktop() {
     }
     let own_key = own.key().to_string();
     drop(own);
-    assert!(!sessions().lock().unwrap().contains_key(&own_key));
-    take_matching(Some(second), None);
-    take_matching(None, Some("isolation-test-db"));
+    released(&own_key).await;
+    forget(Some(second));
+    forget_where(|session| session.connection_id == "isolation-test-db");
 }
 
 #[test]
@@ -84,7 +116,8 @@ fn overlapping_read_completion_keeps_later_transaction_registered() {
         1,
         "tab close must still find the pinned transaction"
     );
-    assert_eq!(released[0].key, key);
+    assert_eq!(released[0].tab_id, "tab");
+    forget(owner);
 }
 
 #[test]
@@ -93,7 +126,7 @@ fn a_late_report_never_overwrites_a_later_one() {
     let runtime = noop_runtime(&root);
     let owner = Some(Uuid::new_v4());
     let commit = run(owner, "db", "tab", sqlite(), true);
-    let update = run(owner, "db", "tab", sqlite(), true);
+    let update = overlapping(&commit, true);
     let key = commit.key().to_string();
 
     // The UPDATE opened a new transaction and reported first.
@@ -108,7 +141,7 @@ fn a_late_report_never_overwrites_a_later_one() {
         assert_eq!(session.pending_statements, 1);
         assert_eq!(session.active_runs, 0);
     }
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -117,7 +150,7 @@ fn a_write_that_reports_late_still_waits_in_the_open_transaction() {
     let runtime = noop_runtime(&root);
     let owner = Some(Uuid::new_v4());
     let update = run(owner, "db", "tab", sqlite(), true);
-    let select = run(owner, "db", "tab", sqlite(), true);
+    let select = overlapping(&update, true);
     let key = update.key().to_string();
 
     // The SELECT reports first; the UPDATE's report arrives after it.
@@ -129,7 +162,7 @@ fn a_write_that_reports_late_still_waits_in_the_open_transaction() {
         1,
         "the UPDATE still waits for a commit"
     );
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -141,7 +174,7 @@ fn a_late_commit_then_update_batch_keeps_the_update_pending() {
     let key = opened.key().to_string();
     report(&runtime, opened, Some(true), PendingChange::default());
     let batch = run(owner, "db", "tab", sqlite(), true);
-    let select = run(owner, "db", "tab", sqlite(), true);
+    let select = overlapping(&batch, true);
 
     // The SELECT after `COMMIT; UPDATE` reports first, then the batch.
     report(&runtime, select, Some(true), PendingChange::default());
@@ -163,7 +196,7 @@ fn a_late_commit_then_update_batch_keeps_the_update_pending() {
     );
 
     assert_eq!(sessions().lock().unwrap()[&key].pending_statements, 1);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -175,7 +208,7 @@ fn a_late_report_from_an_ended_transaction_adds_nothing() {
     let key = opened.key().to_string();
     report(&runtime, opened, Some(true), pending_writes(1));
     let late_update = run(owner, "db", "tab", sqlite(), true);
-    let commit = run(owner, "db", "tab", sqlite(), true);
+    let commit = overlapping(&late_update, true);
 
     report(&runtime, commit, Some(false), PendingChange::default());
     report(&runtime, late_update, Some(true), pending_writes(1));
@@ -184,7 +217,7 @@ fn a_late_report_from_an_ended_transaction_adds_nothing() {
     assert!(!sessions[&key].in_transaction);
     assert_eq!(sessions[&key].pending_statements, 0);
     drop(sessions);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -209,7 +242,7 @@ fn an_unknown_state_after_a_failed_manual_run_is_taken_as_open() {
     let auto_key = auto.key().to_string();
     report(&runtime, auto, None, pending_writes(1));
     assert!(!sessions().lock().unwrap().contains_key(&auto_key));
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -230,7 +263,7 @@ fn an_abandoned_run_ends_without_changing_the_state() {
         assert_eq!(session.active_runs, 0, "the idle sweep can see it again");
         assert!(session.in_transaction);
     }
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -250,7 +283,7 @@ fn a_run_that_joins_an_open_transaction_keeps_its_mode() {
         sessions().lock().unwrap()[&key].manual_commit,
         "the idle sweep still watches it"
     );
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -283,7 +316,7 @@ fn an_idle_rollback_refuses_runs_until_it_ends() {
     let after = register(owner, "db", "tab", sqlite(), true);
     assert!(after.is_ok(), "the session takes runs again");
     drop(after);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -308,7 +341,7 @@ fn open_transactions_lists_the_connections_tabs_holding_one() {
         }]
     );
     assert!(open_transactions(Some(Uuid::new_v4()), "listed-db").is_empty());
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[tokio::test]
@@ -330,6 +363,7 @@ async fn release_connection_counts_only_that_connections_sessions() {
         0
     );
     assert_eq!(take_matching(owner, None).len(), 1);
+    forget(owner);
 }
 
 #[derive(Default)]
@@ -440,7 +474,7 @@ async fn reports_carry_the_pending_count_until_the_transaction_ends() {
         .map(|payload| payload["pending_statements"].as_u64().unwrap())
         .collect();
     assert_eq!(pending, [2, 0]);
-    take_matching(owner, None);
+    forget(owner);
 }
 
 #[tokio::test]
@@ -461,7 +495,7 @@ async fn committing_ends_the_transaction_and_tells_the_editor() {
     let last = state_events(&events).pop().unwrap();
     assert_eq!(last["in_transaction"], false);
     assert_eq!(last["pending_statements"], 0);
-    take_matching(owner, None);
+    forget(owner);
 }
 
 #[tokio::test]
@@ -486,7 +520,7 @@ async fn a_failed_commit_reports_the_state_the_driver_still_holds() {
     let last = state_events(&events).pop().unwrap();
     assert_eq!(last["in_transaction"], true);
     assert_eq!(last["pending_statements"], 3, "nothing was committed");
-    take_matching(owner, None);
+    forget(owner);
 }
 
 #[tokio::test]
@@ -558,7 +592,7 @@ async fn idle_manual_commit_transactions_are_rolled_back_and_reported() {
             .is_empty(),
         "a rolled back transaction is not rolled back twice"
     );
-    take_matching(owner, None);
+    forget(owner);
 }
 
 fn ended_events(events: &RecordingEvents) -> usize {
@@ -602,7 +636,7 @@ async fn an_unconfirmed_idle_rollback_keeps_the_transaction_and_tries_again() {
         .filter(|method| *method == "rollback_session")
         .count();
     assert_eq!(rollbacks, 2, "the next sweep tries again");
-    take_matching(owner, None);
+    forget(owner);
 }
 
 #[test]
@@ -620,7 +654,7 @@ fn an_aborted_manual_commit_run_leaves_the_tab_open() {
         assert!(session.in_transaction, "closing the tab asks first");
         assert_eq!(session.pending_statements, 1);
     }
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -655,20 +689,23 @@ async fn an_operation_never_touches_a_session_created_again_under_its_key() {
     }
     assert!(state_events(&events).is_empty(), "nothing is published");
     drop(new);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
 fn manual_commit_sticks_while_a_run_may_open_the_transaction() {
     let owner = Some(Uuid::new_v4());
     let first = run(owner, "db", "tab", sqlite(), true);
-    let key = first.key().to_string();
-    // A page fetch starts before the first Manual commit run reported.
-    let fetch = run(owner, "db", "tab", sqlite(), false);
-    assert!(sessions().lock().unwrap()[&key].manual_commit);
-    drop(fetch);
+    // A page fetch sent before the first Manual commit run reported joins it
+    // as Manual commit, so it waits for it like any Manual commit run.
+    assert_eq!(
+        register(owner, "db", "tab", sqlite(), false)
+            .err()
+            .as_deref(),
+        Some(STATEMENT_RUNNING)
+    );
     drop(first);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -681,7 +718,7 @@ fn open_transactions_counts_a_first_manual_commit_run_in_flight() {
     assert_eq!(open.len(), 1, "closing the tab now must ask");
     assert_eq!(open[0].pending_statements, 1);
     drop(first);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[tokio::test]
@@ -702,7 +739,7 @@ async fn ending_a_transaction_waits_for_the_running_statement() {
     assert_eq!(error, STATEMENT_RUNNING);
     assert!(calls.lock().unwrap().is_empty());
     drop(running);
-    take_matching(owner, None);
+    forget(owner);
 }
 
 #[test]
@@ -729,7 +766,7 @@ fn a_count_in_the_tab_holds_off_the_idle_rollback() {
     assert!(!session_is_idle);
     assert!(hold_for_read(owner, "db", "no-session").unwrap().is_none());
     drop(count);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -744,7 +781,7 @@ fn open_transactions_keeps_a_read_only_transaction_at_nothing_pending() {
 
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].pending_statements, 0, "closing it does not ask");
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[tokio::test]
@@ -773,13 +810,8 @@ async fn a_tab_closed_during_a_run_is_released_when_the_run_ends() {
     );
 
     report(&runtime, running, Some(true), pending_writes(1));
-    assert!(!sessions().lock().unwrap().contains_key(&key));
-    for _ in 0..100 {
-        if !calls.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
+    // Kept, refusing new runs, until the driver released it.
+    released(&key).await;
     assert_eq!(*calls.lock().unwrap(), ["release_session"]);
 }
 
@@ -792,14 +824,14 @@ fn an_aborted_run_in_the_open_transaction_still_counts() {
     let key = opened.key().to_string();
     report(&runtime, opened, Some(true), PendingChange::default());
     let write = run(owner, "db", "tab", sqlite(), true);
-    let select = run(owner, "db", "tab", sqlite(), true);
+    let select = overlapping(&write, true);
 
     // The later SELECT reports first, then the write is dropped.
     report(&runtime, select, Some(true), PendingChange::default());
     drop(write);
 
     assert_eq!(sessions().lock().unwrap()[&key].pending_statements, 1);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -832,7 +864,7 @@ fn a_count_that_returns_counts_as_activity() {
         )
     };
     assert!(!session_is_idle);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[tokio::test]
@@ -862,7 +894,7 @@ async fn no_operation_starts_while_the_transaction_ends() {
     );
     drop(ending);
     assert!(register(owner, "db", "tab", sqlite(), true).is_ok());
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -883,7 +915,7 @@ fn a_count_in_a_committed_tab_is_not_a_pending_change() {
 
     assert!(open_transactions(owner, "count-db").is_empty());
     drop(count);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -901,7 +933,7 @@ fn a_run_joining_a_manual_commit_transaction_runs_in_manual_commit() {
         "its statements are classified and counted as Manual commit"
     );
     drop(unflagged);
-    drop(take_matching(owner, None));
+    forget(owner);
 }
 
 #[test]
@@ -930,5 +962,22 @@ fn a_long_run_dropped_without_a_report_counts_as_activity() {
         )
     };
     assert!(!session_is_idle, "its changes are not rolled back at once");
-    drop(take_matching(owner, None));
+    forget(owner);
+}
+
+#[test]
+fn a_second_manual_commit_run_waits_for_the_first() {
+    let owner = Some(Uuid::new_v4());
+    let first = run(owner, "db", "tab", sqlite(), true);
+
+    assert_eq!(
+        register(owner, "db", "tab", sqlite(), true)
+            .err()
+            .as_deref(),
+        Some(STATEMENT_RUNNING),
+        "the two could reach the driver in either order"
+    );
+    drop(first);
+    assert!(register(owner, "db", "tab", sqlite(), true).is_ok());
+    forget(owner);
 }

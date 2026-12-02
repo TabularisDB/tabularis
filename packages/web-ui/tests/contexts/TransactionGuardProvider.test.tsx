@@ -328,4 +328,23 @@ describe('TransactionGuardProvider', () => {
 
         await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     });
+
+    it('keeps the tabs open when the check after the answer fails', async () => {
+        holdTransaction('b', 1);
+        const {onClose} = renderGuard([manualTab('a'), manualTab('b')]);
+        await screen.findByRole('dialog');
+        state.checkError = new Error('backend unreachable');
+
+        fireEvent.click(screen.getByText('editor.transaction.commit'));
+
+        expect(await screen.findByRole('alert')).toBeTruthy();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(state.commit).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText('editor.transaction.commit')).toBeNull();
+
+        // Rolling back now goes ahead, without committing B a second time.
+        fireEvent.click(screen.getByText('editor.transaction.rollback'));
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        expect(state.commit).toHaveBeenCalledTimes(1);
+    });
 });

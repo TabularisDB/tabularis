@@ -680,8 +680,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const isTableTab = activeTab?.type === 'table';
     // Grid edits commit on a pooled connection, outside the tab's transaction,
     // and could wait on its own row locks. Until they join the transaction,
-    // a Manual commit console shows its results read-only.
-    const gridEditsOutsideTransaction = !!activeTab && isManualCommit(activeTab);
+    // a Manual commit console, or one that holds a transaction whatever its
+    // switch shows, keeps its results read-only.
+    const gridEditsOutsideTransaction =
+        !!activeTab &&
+        (isManualCommit(activeTab) ||
+            (manualCommitSupport === 'supported' && tabTransactions.has(activeTab.id)));
     const isNotebookTab = activeTab?.type === 'notebook';
     // Users tabs render full-height like notebooks: no SQL toolbar, no results panel.
     const isUsersTab = activeTab?.type === 'users';

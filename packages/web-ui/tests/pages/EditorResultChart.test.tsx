@@ -5,6 +5,7 @@ import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
+import {recordTabTransactionState, resetTabTransactions} from '@/hooks/useTabTransactions';
 import type {Tab, QueryResult} from '@/types/editor';
 
 const mocks = vi.hoisted(() => ({
@@ -391,6 +392,20 @@ describe('Editor grid edits in a Manual commit tab', () => {
 
         expect(mocks.client.call).not.toHaveBeenCalledWith('update_record', expect.anything());
         mocks.noop.mockReset();
+    });
+
+    it('offers no Submit in an auto-commit tab that holds a transaction', () => {
+        // A rerun closed while it ran opened it after the switch went to Auto.
+        recordTabTransactionState({
+            session_id: 'console-1',
+            connection_id: 'connection-1',
+            in_transaction: true,
+            pending_statements: 1,
+        });
+        render(<Harness initialTabs={[consoleTab()]} />);
+
+        expect(screen.queryByTitle('editor.submitChanges')).not.toBeInTheDocument();
+        act(() => resetTabTransactions());
     });
 
     it('keeps Submit in an auto-commit tab', () => {

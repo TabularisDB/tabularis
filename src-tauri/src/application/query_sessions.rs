@@ -342,12 +342,12 @@ pub async fn release(
     tab_id: &str,
 ) -> Result<(), String> {
     let key = key(owner, connection_id, tab_id);
-    let session = detach(
+    let release = detach(
         &mut sessions().lock().unwrap_or_else(|e| e.into_inner()),
         &key,
     );
-    if let Some(session) = session {
-        session.driver.release_session(&key).await;
+    if let Some(release) = release {
+        release.run().await;
     }
     emit_state(runtime, owner, TabState::closed(connection_id, tab_id));
     Ok(())
@@ -356,9 +356,39 @@ pub async fn release(
 /// A tab session taken away from its tab: released now, or marked to be
 /// released when the operation still using it ends.
 struct Detached {
-    key: String,
     tab_id: String,
-    session: Option<Session>,
+    release: Option<Release>,
+}
+
+/// Releasing a session whose tab went away. The session stays in the table,
+/// refusing new operations, until the driver released it: a new session
+/// under the same key could otherwise reach the driver first and have its
+/// transaction ended by this release.
+struct Release {
+    key: String,
+    instance: u64,
+    driver: Arc<dyn DatabaseDriver>,
+}
+
+impl Release {
+    fn of(key: &str, session: &Session) -> Self {
+        Self {
+            key: key.to_string(),
+            instance: session.instance,
+            driver: session.driver.clone(),
+        }
+    }
+
+    async fn run(self) {
+        self.driver.release_session(&self.key).await;
+        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+        if sessions
+            .get(&self.key)
+            .is_some_and(|session| session.instance == self.instance)
+        {
+            sessions.remove(&self.key);
+        }
+    }
 }
 
 fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<Detached> {
@@ -374,30 +404,28 @@ fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<Detach
         .collect();
     keys.into_iter()
         .map(|(key, tab_id)| Detached {
-            session: detach(&mut sessions, &key),
-            key,
+            release: detach(&mut sessions, &key),
             tab_id,
         })
         .collect()
 }
 
-/// Take a session whose tab goes away, to release it now. A session an
-/// operation still uses is marked instead, and released when it ends.
-fn detach(sessions: &mut HashMap<String, Session>, key: &str) -> Option<Session> {
+/// Mark a session whose tab goes away, and return its release when it can
+/// run now. A session an operation still uses is released when the last one
+/// ends; one already marked is being released.
+fn detach(sessions: &mut HashMap<String, Session>, key: &str) -> Option<Release> {
     let session = sessions.get_mut(key)?;
-    if session.active_runs > 0 {
-        session.release_when_idle = true;
+    if session.release_when_idle {
         return None;
     }
-    sessions.remove(key)
+    session.release_when_idle = true;
+    (session.active_runs == 0).then(|| Release::of(key, session))
 }
 
 impl Detached {
     fn release_in_background(self) {
-        if let Some(session) = self.session {
-            tokio::spawn(async move {
-                session.driver.release_session(&self.key).await;
-            });
+        if let Some(release) = self.release {
+            tokio::spawn(release.run());
         }
     }
 }

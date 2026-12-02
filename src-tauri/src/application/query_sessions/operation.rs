@@ -116,7 +116,27 @@ pub(super) fn start(
         // committed although it started after the user pressed Commit.
         return Err(TRANSACTION_ENDING.to_string());
     }
+    let manual_run = kind
+        == OperationKind::Run {
+            manual_commit: true,
+        };
+    if manual_run && session.manual_runs > 0 {
+        // Two Manual commit runs of one tab could reach the driver in either
+        // order, and the state recorded would follow the wrong one.
+        return Err(super::STATEMENT_RUNNING.to_string());
+    }
     Ok(begin(key, session, kind))
+}
+
+/// Start a run that overlaps another without the checks of [`start`]: the
+/// order of reports is what the tests look at, not how runs got there.
+#[cfg(test)]
+pub(super) fn start_overlapping(
+    key: &str,
+    session: &mut Session,
+    manual_commit: bool,
+) -> SessionOperation {
+    begin(key, session, OperationKind::Run { manual_commit })
 }
 
 /// Start an idle rollback, which holds the session until it ends.
@@ -226,18 +246,17 @@ fn end(session: &mut Session, operation: &SessionOperation) {
 /// the last one ended: releasing it earlier could reach the driver before a
 /// run pins its connection, leaving a transaction nobody tracks.
 fn release_if_idle(sessions: &mut std::collections::HashMap<String, Session>, key: &str) {
-    if sessions
-        .get(key)
-        .is_none_or(|session| session.active_runs > 0)
-    {
-        return;
-    }
-    let Some(session) = sessions.remove(key) else {
+    let Some(session) = sessions.get(key).filter(|session| session.active_runs == 0) else {
         return;
     };
-    let key = key.to_string();
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        handle.spawn(async move { session.driver.release_session(&key).await });
+    let release = super::Release::of(key, session);
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            handle.spawn(release.run());
+        }
+        Err(_) => {
+            sessions.remove(key);
+        }
     }
 }
 
