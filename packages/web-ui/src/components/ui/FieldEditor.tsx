@@ -146,6 +146,7 @@ export const FieldEditor = ({
             <GeometryInput
                 value={displayValue}
                 dataType={type}
+                disabled={disabled}
                 onChange={(newValue) => onChange(newValue)}
                 placeholder={defaultPlaceholder}
                 className="w-full bg-transparent text-primary border-none outline-none p-0 m-0 font-mono"
@@ -155,6 +156,7 @@ export const FieldEditor = ({
         <JsonInput
             value={value}
             originalValue={originalValue}
+            readOnly={disabled}
             onChange={(newValue) => onChange(newValue)}
             placeholder={defaultPlaceholder}
             className={className}
@@ -180,6 +182,7 @@ export const FieldEditor = ({
         <TextInput
             value={value}
             originalValue={originalValue}
+            readOnly={disabled}
             onChange={(newValue) => onChange(newValue)}
             placeholder={defaultPlaceholder}
             className={className}

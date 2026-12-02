@@ -580,6 +580,7 @@ export const DataGrid = React.memo(function DataGrid({
         colIndex: number;
         colName: string;
         compact?: boolean;
+        trigger?: HTMLButtonElement;
         mergedRow?: {
             type: 'existing' | 'insertion';
             rowData: unknown[];
@@ -3817,6 +3818,39 @@ export const DataGrid = React.memo(function DataGrid({
                 return;
             }
 
+            if (
+                target === e.currentTarget &&
+                focusedCell &&
+                !e.defaultPrevented &&
+                !e.altKey &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))
+            ) {
+                // The scroll host owns DOM focus, not the individual cells. Open
+                // the menu for the logical cell in either layout, then suppress
+                // the browser's contextmenu for the scroll host itself.
+                const {rowIndex, colIndex} = focusedCell;
+                const mergedRow = mergedRows[rowIndex];
+                if (!mergedRow || !visibleColIndices.includes(colIndex)) return;
+                const cell = e.currentTarget.querySelector(
+                    `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
+                );
+                const {left, bottom} = (cell ?? e.currentTarget).getBoundingClientRect();
+                e.preventDefault();
+                e.stopPropagation();
+                setContextMenu({
+                    x: left,
+                    y: bottom,
+                    row: mergedRow.rowData,
+                    rowIndex,
+                    colIndex,
+                    colName: columns[colIndex],
+                    mergedRow,
+                });
+                return;
+            }
+
             const totalRows = mergedRows.length;
             if (totalRows === 0) return;
             // Movement skips hidden columns (#1299).
@@ -4604,7 +4638,7 @@ export const DataGrid = React.memo(function DataGrid({
                                 className={actionButtonClass}
                                 aria-expanded={!!contextMenu?.compact}
                                 onMouseDown={(event) => event.stopPropagation()}
-                                onClick={() =>
+                                onClick={(event) =>
                                     setContextMenu(
                                         contextMenu
                                             ? null
@@ -4612,6 +4646,7 @@ export const DataGrid = React.memo(function DataGrid({
                                                   x: 0,
                                                   y: 0,
                                                   compact: true,
+                                                  trigger: event.currentTarget,
                                                   rowIndex: cellAction.rowIndex,
                                                   colIndex: cellAction.colIndex,
                                                   row: cellAction.row.rowData,
@@ -5699,6 +5734,12 @@ export const DataGrid = React.memo(function DataGrid({
                                 y={contextMenu.y}
                                 compact={contextMenu.compact}
                                 onClose={() => setContextMenu(null)}
+                                onEscape={() => {
+                                    const trigger = contextMenu.trigger;
+                                    (trigger?.isConnected ? trigger : parentRef.current)?.focus({
+                                        preventScroll: true,
+                                    });
+                                }}
                                 items={menuItems}
                             >
                                 <SlotAnchor

@@ -1,4 +1,4 @@
-import React, {useEffect, useLayoutEffect, useRef, useState, useMemo} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo} from 'react';
 import {ChevronRight} from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {
@@ -39,6 +39,8 @@ interface ContextMenuProps {
     boundaryRight?: number;
     /** Inline submenus in a bounded sheet, for narrow/touch grids. */
     compact?: boolean;
+    /** In a compact sheet, restore focus to the opener after keyboard dismissal. */
+    onEscape?: () => void;
 }
 
 /** Renders a single interactive/label/separator row (no submenu handling). */
@@ -342,6 +344,7 @@ export const ContextMenu = ({
     children,
     boundaryRight,
     compact = false,
+    onEscape,
 }: ContextMenuProps) => {
     const menuRef = useRef<HTMLDivElement>(null);
     const [menuSize, setMenuSize] = useState<{width: number; height: number} | null>(null);
@@ -381,15 +384,25 @@ export const ContextMenu = ({
         return position.left + width + 200 > window.innerWidth;
     }, [position.left, menuSize]);
 
+    const handleEscape = useCallback(
+        (event: KeyboardEvent | React.KeyboardEvent) => {
+            if (event.key !== 'Escape') return;
+            if (compact) {
+                if (event.defaultPrevented) return;
+                event.preventDefault();
+                event.stopPropagation();
+            }
+            onClose();
+            if (compact) onEscape?.();
+        },
+        [compact, onClose, onEscape],
+    );
+
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
             if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
                 onClose();
             }
-        };
-
-        const handleEscape = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') onClose();
         };
 
         document.addEventListener('mousedown', handleClickOutside);
@@ -399,7 +412,7 @@ export const ContextMenu = ({
             document.removeEventListener('mousedown', handleClickOutside);
             document.removeEventListener('keydown', handleEscape);
         };
-    }, [onClose]);
+    }, [handleEscape, onClose]);
 
     // Adjust position to keep within viewport
     const style: React.CSSProperties = {
@@ -411,6 +424,9 @@ export const ContextMenu = ({
         <div
             ref={menuRef}
             tabIndex={compact ? -1 : undefined}
+            // Inline submenus are part of the sheet. Handle Escape before it
+            // can reach the grid or global handlers.
+            onKeyDownCapture={compact ? handleEscape : undefined}
             style={compact ? undefined : style}
             className={`fixed z-50 bg-surface-secondary border border-strong rounded-lg shadow-xl py-1 ${compact ? 'inset-x-2 bottom-2 mx-auto max-w-lg max-h-[65dvh] overflow-y-auto overscroll-contain [&_button]:min-h-11' : 'min-w-[160px] animate-in fade-in zoom-in-95 duration-100'}`}
         >

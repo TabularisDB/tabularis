@@ -2,13 +2,14 @@ import {useCallback, useRef, useState, type MouseEvent, type PointerEvent} from 
 import {useMediaQuery} from './useMediaQuery';
 
 const TAP_SLOP = 8;
+const TOUCH_CONTEXT_MENU_WINDOW_MS = 500;
 
 type TouchGesture = {
     id: number;
     x: number;
     y: number;
     moved: boolean;
-    ended: boolean;
+    endedAt: number | null;
 };
 
 export function useGridTouch(width: number) {
@@ -24,15 +25,17 @@ export function useGridTouch(width: number) {
 
     const trackMovement = (event: PointerEvent) => {
         const gesture = touch.current;
-        if (!gesture || gesture.id !== event.pointerId || gesture.ended) return;
+        if (!gesture || gesture.id !== event.pointerId || gesture.endedAt !== null) return;
         if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > TAP_SLOP) {
             gesture.moved = true;
         }
     };
 
+    const hasTouchPointer = (event: MouseEvent) =>
+        'pointerType' in event.nativeEvent && event.nativeEvent.pointerType === 'touch';
+
     const isTouchClick = (event: MouseEvent) =>
-        ('pointerType' in event.nativeEvent && event.nativeEvent.pointerType === 'touch') ||
-        (event.detail > 0 && touch.current !== null);
+        hasTouchPointer(event) || (event.detail > 0 && touch.current !== null);
 
     const suppress = (event: MouseEvent) => {
         event.preventDefault();
@@ -46,7 +49,7 @@ export function useGridTouch(width: number) {
             onPointerDownCapture(event: PointerEvent) {
                 if (event.pointerType !== 'touch') {
                     touch.current = null;
-                } else if (touch.current && !touch.current.ended) {
+                } else if (touch.current?.endedAt === null) {
                     // A second finger is a gesture, not a new tap.
                     touch.current.moved = true;
                 } else {
@@ -55,19 +58,19 @@ export function useGridTouch(width: number) {
                         x: event.clientX,
                         y: event.clientY,
                         moved: false,
-                        ended: false,
+                        endedAt: null,
                     };
                 }
             },
             onPointerMoveCapture: trackMovement,
             onPointerUpCapture(event: PointerEvent) {
                 trackMovement(event);
-                if (touch.current?.id === event.pointerId) touch.current.ended = true;
+                if (touch.current?.id === event.pointerId) touch.current.endedAt = event.timeStamp;
             },
             onPointerCancelCapture(event: PointerEvent) {
                 if (touch.current?.id === event.pointerId) {
                     touch.current.moved = true;
-                    touch.current.ended = true;
+                    touch.current.endedAt = event.timeStamp;
                 }
             },
             onClickCapture(event: MouseEvent) {
@@ -84,8 +87,16 @@ export function useGridTouch(width: number) {
                 if (isTouchClick(event)) suppress(event);
             },
             onContextMenuCapture(event: MouseEvent) {
-                // Use the explicit actions button instead of touch long-press.
-                if (touch.current || isTouchClick(event)) suppress(event);
+                // Touch uses the explicit actions button. After pointerup, a
+                // keyboard contextmenu has no touch pointer or click count.
+                const endedAt = touch.current?.endedAt;
+                const compatibilityEvent =
+                    endedAt != null &&
+                    event.detail > 0 &&
+                    event.timeStamp - endedAt <= TOUCH_CONTEXT_MENU_WINDOW_MS;
+                if (endedAt === null || hasTouchPointer(event) || compatibilityEvent) {
+                    suppress(event);
+                }
             },
         },
     };

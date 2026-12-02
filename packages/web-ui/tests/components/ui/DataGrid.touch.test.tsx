@@ -90,6 +90,102 @@ afterEach(() => {
 });
 
 describe('DataGrid touch interactions and row editor', () => {
+    it('returns focus from the compact actions sheet to its trigger on Escape', () => {
+        viewport(true, true, 360);
+        const outerKeyDown = vi.fn();
+        const {container} = render(
+            <div onKeyDown={outerKeyDown} role="presentation">
+                <DataGrid {...rowProps} data={[[7, 'Before', 'comment']]} />
+            </div>,
+            {wrapper: RightSidebarProvider},
+        );
+        tap(cell(container, 0, 1));
+        const actions = screen.getByRole('button', {name: 'dataGrid.touch.actions'});
+        actions.focus();
+        fireEvent.click(actions);
+
+        const menuItem = screen.getByRole('button', {name: 'contextMenu.openSidebar'});
+        const sheet = menuItem.closest<HTMLElement>('[tabindex="-1"]')!;
+        expect(document.body).toBe(sheet.parentElement);
+        expect(sheet).toHaveFocus();
+        fireEvent.keyDown(sheet, {key: 'Escape'});
+        expect(sheet).not.toBeInTheDocument();
+        expect(actions).toHaveFocus();
+        expect(outerKeyDown).not.toHaveBeenCalled();
+    });
+
+    it('leaves focus in the editor opened from the compact actions sheet', async () => {
+        viewport(true, true, 360);
+        const {container} = render(
+            <RightSidebarProvider>
+                <DataGrid {...rowProps} data={[[7, 'Before', 'comment']]} />
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        tap(cell(container, 0, 1));
+        const actions = screen.getByRole('button', {name: 'dataGrid.touch.actions'});
+        actions.focus();
+        fireEvent.click(actions);
+        const menuItem = screen.getByRole('button', {name: 'contextMenu.openSidebar'});
+        menuItem.focus();
+        fireEvent.click(menuItem);
+
+        const panel = await screen.findByRole('complementary');
+        expect(await within(panel).findByDisplayValue('Before')).toBeVisible();
+        expect(panel).toContainElement(document.activeElement as HTMLElement);
+        expect(menuItem).not.toBeInTheDocument();
+    });
+
+    it.each([
+        {key: 'ContextMenu', shiftKey: false, transposed: false},
+        {key: 'F10', shiftKey: true, transposed: true},
+    ])(
+        'opens the selected cell menu with $key after a tap (transposed=$transposed)',
+        ({key, shiftKey, transposed}) => {
+            viewport(false, false, 1024);
+            const {container} = render(
+                <DataGrid
+                    {...rowProps}
+                    data={[[7, 'Before', 'comment']]}
+                    transposed={transposed}
+                />,
+                {wrapper: RightSidebarProvider},
+            );
+            const target = cell(container, 0, 1);
+            tap(target);
+            const grid = target.closest<HTMLElement>('[tabindex="0"]')!;
+            expect(grid).toHaveFocus();
+
+            fireEvent.keyDown(grid, {key, shiftKey});
+            expect(screen.getByRole('button', {name: 'contextMenu.openSidebar'})).toBeVisible();
+        },
+    );
+
+    it('filters a touch long press without swallowing the next keyboard contextmenu event', () => {
+        viewport(true, true, 360);
+        const {container} = render(<DataGrid {...rowProps} data={[[7, 'Before', 'comment']]} />, {
+            wrapper: RightSidebarProvider,
+        });
+        const target = cell(container, 0, 1);
+        const editorAction = () => screen.queryByRole('button', {name: 'contextMenu.openSidebar'});
+
+        fireEvent.pointerDown(target, ptr);
+        fireEvent.contextMenu(target);
+        expect(editorAction()).not.toBeInTheDocument();
+        fireEvent.pointerUp(target, ptr);
+        fireEvent.click(target, {detail: 1});
+        fireEvent(
+            target,
+            new PointerEvent('contextmenu', {...ptr, bubbles: true, cancelable: true}),
+        );
+        expect(editorAction()).not.toBeInTheDocument();
+        fireEvent.contextMenu(target, {detail: 1, button: 2});
+        expect(editorAction()).not.toBeInTheDocument();
+
+        fireEvent.contextMenu(target, {detail: 0, button: 0});
+        expect(editorAction()).toBeVisible();
+    });
+
     it.each([false, true])(
         'lets a cancelled header swipe pass but selects a later tap (transposed=%s)',
         (transposed) => {

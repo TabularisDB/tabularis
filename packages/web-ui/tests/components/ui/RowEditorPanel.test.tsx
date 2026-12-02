@@ -1,5 +1,6 @@
 import {registerActivePlatformCapabilities} from '../../../src/platform/activeCapabilities';
 import type {PlatformCapabilities} from '../../../src/platform/capabilities';
+import type {EditorProps} from '@monaco-editor/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {RowEditorPanel} from '@/components/ui/RowEditorPanel';
@@ -30,6 +31,28 @@ registerActivePlatformCapabilities({
 } as unknown as PlatformCapabilities);
 
 vi.mock('../../../src/hooks/useDatabase', () => ({useDatabase: vi.fn()}));
+vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => ({})}));
+vi.mock('@/hooks/useEditorTheme', () => ({useEditorTheme: () => ({id: 'tabularis-dark'})}));
+
+// Monaco is not a native form control; the containing fieldset does not disable it.
+vi.mock('@/components/ui/LazyMonaco', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/components/ui/LazyMonaco')>()),
+    MonacoEditor: ({options, onChange, value}: EditorProps) => (
+        <div
+            role="textbox"
+            contentEditable={!options?.readOnly}
+            aria-readonly={!!options?.readOnly}
+            suppressContentEditableWarning
+            onInput={(event) => {
+                const {data} = event.nativeEvent as InputEvent;
+                if (!options?.readOnly && data !== null)
+                    onChange?.(data, {} as Parameters<NonNullable<EditorProps['onChange']>>[1]);
+            }}
+        >
+            {value}
+        </div>
+    ),
+}));
 
 const row = {id: 7};
 const props = {
@@ -127,6 +150,79 @@ describe('RowEditorPanel compact form', () => {
         fireEvent.click(screen.getByRole('button', {name: 'dataGrid.setDefault'}));
         fireEvent.click(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
         expect(props.onChange.mock.calls).toEqual([['label', null]]);
+    });
+
+    it.each([
+        ['generated', true, false],
+        ['read-only', false, true],
+        ['editable', false, false],
+    ])('honors %s JSON and long text fields in Monaco', async (_label, isGenerated, readOnly) => {
+        const initial = {payload: '{"value":1}', note: 'line one\nline two'};
+        const updated = {payload: '{"value":2}', note: 'line three\nline four'};
+        await renderWithSlotProbe(
+            <RowEditorPanel
+                {...props}
+                compact
+                readOnly={readOnly}
+                columns={[
+                    {name: 'payload', type: 'json', isGenerated},
+                    {name: 'note', type: 'text', isGenerated},
+                ]}
+                rowData={initial}
+            />,
+            [],
+        );
+
+        const locked = readOnly || isGenerated;
+        for (const [name, type] of [
+            ['payload', 'json'],
+            ['note', 'text'],
+        ] as const) {
+            const field = within(screen.getByRole('group', {name: `${name}(${type})`}));
+            const editor = field.getByRole('textbox');
+            expect.soft(editor).toHaveAttribute('contenteditable', String(!locked));
+            expect.soft(editor).toHaveAttribute('aria-readonly', String(locked));
+            fireEvent.input(editor, {data: updated[name], inputType: 'insertText'});
+            if (name === 'payload') {
+                expect
+                    .soft(JSON.parse(editor.textContent ?? ''))
+                    .toEqual(JSON.parse(locked ? initial[name] : updated[name]));
+            } else {
+                expect.soft(editor.textContent).toBe(locked ? initial[name] : updated[name]);
+            }
+        }
+        expect(props.onChange).not.toHaveBeenCalled();
+        const stage = screen.queryByRole('button', {name: 'rowEditor.stageChanges'});
+        if (readOnly) expect(stage).not.toBeInTheDocument();
+        else if (isGenerated) expect(stage).toBeDisabled();
+        else {
+            expect(stage).toBeEnabled();
+            fireEvent.click(stage!);
+            expect(props.onChange.mock.calls).toEqual([
+                ['payload', {value: 2}],
+                ['note', updated.note],
+            ]);
+        }
+    });
+
+    it('dismisses an open SET picker when the field becomes read-only', async () => {
+        const panel = (
+            <RowEditorPanel
+                {...props}
+                columns={[{name: 'tags', type: "set('news','tech')"}]}
+                rowData={{tags: 'news'}}
+            />
+        );
+        const {rerender} = await renderWithSlotProbe(panel, []);
+        fireEvent.click(screen.getByRole('button', {name: 'news'}));
+        expect(screen.getByRole('button', {name: 'tech'})).toBeVisible();
+
+        rerender(<RowEditorPanel {...panel.props} readOnly />);
+        expect(screen.getByRole('button', {name: 'news'})).toBeDisabled();
+        expect(screen.queryByRole('button', {name: 'tech'})).not.toBeInTheDocument();
+        rerender(panel);
+        expect(screen.queryByRole('button', {name: 'tech'})).not.toBeInTheDocument();
+        expect(props.onChange).not.toHaveBeenCalled();
     });
 
     it('shows all fields but disables edits and staging for a read-only result', async () => {

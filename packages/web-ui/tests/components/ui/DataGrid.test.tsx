@@ -4947,7 +4947,10 @@ describe('DataGrid touch actions (#1587)', () => {
             tap(target);
             tap(target);
             fireEvent.doubleClick(target, {detail: 2});
-            fireEvent.contextMenu(target);
+            fireEvent(
+                target,
+                new PointerEvent('contextmenu', {...up, bubbles: true, cancelable: true}),
+            );
             expect(target).toHaveClass('ring-2');
             expect(screen.queryByRole('textbox')).toBeNull();
             expect(screen.queryByText('dataGrid.selectAllN')).toBeNull();
