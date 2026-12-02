@@ -5,6 +5,8 @@ import type {
     RestorePlanStatus,
     SaveHistoryStatus,
 } from '@/types/saveHistory';
+import type {Tab} from '@/types/editor';
+import {tableRefreshIdentity} from './autoRefresh';
 import {serializePkKey} from './dataGrid';
 
 export interface PendingCellUpdate {
@@ -120,4 +122,38 @@ export function canApplyRestore(status: RestorePlanStatus | null | undefined): b
 /** The save went through but its record could not be written. */
 export function recordingFailed(response: RecordedSaveResponse): boolean {
     return response.skippedReason === 'storage_error';
+}
+
+/** The read a history modal was opened from. */
+export interface SaveHistoryOrigin {
+    tabId: string;
+    identity: string;
+    lastQuery: string | undefined;
+    result: Tab['result'];
+}
+
+export function captureSaveHistoryOrigin(
+    tab: Tab,
+    lastQuery: string | undefined,
+): SaveHistoryOrigin {
+    return {tabId: tab.id, identity: tableRefreshIdentity(tab), lastQuery, result: tab.result};
+}
+
+/**
+ * A refresh after a restore re-runs what the tab shows. That is only safe
+ * while the tab still shows the read the history was opened from; once
+ * another statement has run, or the table, page, filter or sort has changed,
+ * the refresh would run something the user did not ask to repeat.
+ */
+export function isSaveHistoryOriginCurrent(
+    origin: SaveHistoryOrigin,
+    tab: Tab,
+    lastQuery: string | undefined,
+): boolean {
+    return (
+        tab.id === origin.tabId &&
+        tab.result === origin.result &&
+        lastQuery === origin.lastQuery &&
+        tableRefreshIdentity(tab) === origin.identity
+    );
 }

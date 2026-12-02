@@ -147,7 +147,14 @@ import {ExplainSelectionModal} from '@/components/modals/ExplainSelectionModal';
 import {DmlPreviewModal} from '@/components/modals/DmlPreviewModal';
 import {SaveHistoryModal} from '@/components/modals/SaveHistoryModal';
 import {useSaveHistorySupport} from '@/hooks/useSaveHistorySupport';
-import {groupUpdatesByRow, recordingFailed, shouldRecordSaves} from '@/utils/saveHistory';
+import {
+    captureSaveHistoryOrigin,
+    groupUpdatesByRow,
+    isSaveHistoryOriginCurrent,
+    recordingFailed,
+    shouldRecordSaves,
+    type SaveHistoryOrigin,
+} from '@/utils/saveHistory';
 import {useTabSwitcher} from '@/hooks/useTabSwitcher';
 import {TabSwitcherModal} from '@/components/modals/TabSwitcherModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -657,9 +664,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         {query: string; index: number}[]
     >([]);
     const [isSaveHistoryOpen, setIsSaveHistoryOpen] = useState(false);
-    // The tab the history was opened from; a restore may finish after the
-    // user has moved to another tab.
-    const saveHistoryTabIdRef = useRef<string | null>(null);
+    // The read the history was opened from; a restore may finish after the
+    // user has moved to another tab or run another statement.
+    const [saveHistoryOrigin, setSaveHistoryOrigin] = useState<SaveHistoryOrigin | null>(null);
     const [isDmlPreviewOpen, setIsDmlPreviewOpen] = useState(false);
     const [dmlPreview, setDmlPreview] = useState<DmlPreview | null>(null);
     const [dmlPreviewError, setDmlPreviewError] = useState<string | null>(null);
@@ -4624,19 +4631,23 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         guardProductionWrite,
     ]);
 
-    // Reload the grid after a restore, keeping whatever is still staged.
-    const handleSaveHistoryRestored = useCallback(() => {
-        const originId = saveHistoryTabIdRef.current;
-        const tab = originId
-            ? tabsRef.current.find((candidate) => candidate.id === originId)
-            : null;
-        if (!tab) return;
-        void runQuery(undefined, tab.page, tab.id, undefined, undefined, undefined, undefined, {
-            pendingChanges: tab.pendingChanges,
-            pendingDeletions: tab.pendingDeletions,
-            pendingInsertions: tab.pendingInsertions,
-        });
-    }, [runQuery]);
+    // Reload the grid after a restore, keeping whatever is still staged. It is
+    // skipped once the tab no longer shows the read the history was opened
+    // from, so a statement run in the meantime is never executed again.
+    const refreshAfterSaveRestore = useCallback(
+        (origin: SaveHistoryOrigin | null) => {
+            if (!origin) return;
+            const tab = tabsRef.current.find((candidate) => candidate.id === origin.tabId);
+            if (!tab) return;
+            if (!isSaveHistoryOriginCurrent(origin, tab, lastRunQueryRef.current[tab.id])) return;
+            void runQuery(undefined, tab.page, tab.id, undefined, undefined, undefined, undefined, {
+                pendingChanges: tab.pendingChanges,
+                pendingDeletions: tab.pendingDeletions,
+                pendingInsertions: tab.pendingInsertions,
+            });
+        },
+        [runQuery],
+    );
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
     useEffect(() => {
@@ -6953,8 +6964,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                     <button
                                                         type="button"
                                                         onClick={() => {
-                                                            saveHistoryTabIdRef.current =
-                                                                activeTab?.id ?? null;
+                                                            setSaveHistoryOrigin(
+                                                                captureSaveHistoryOrigin(
+                                                                    activeTab,
+                                                                    lastRunQueryRef.current[
+                                                                        activeTab.id
+                                                                    ],
+                                                                ),
+                                                            );
                                                             setIsSaveHistoryOpen(true);
                                                         }}
                                                         className="flex items-center justify-center w-7 h-7 text-secondary hover:text-primary hover:bg-surface-secondary rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
@@ -7405,7 +7422,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     table={activeTab.activeTable}
                     schema={saveHistoryScope.schema}
                     database={saveHistoryScope.database}
-                    onRestored={handleSaveHistoryRestored}
+                    onRestored={() => refreshAfterSaveRestore(saveHistoryOrigin)}
                 />
             )}
             <DmlPreviewModal

@@ -1,14 +1,17 @@
 import {describe, expect, it} from 'vitest';
 import {
     canApplyRestore,
+    captureSaveHistoryOrigin,
     describeCellImage,
     formatRecordKey,
     groupUpdatesByRow,
+    isSaveHistoryOriginCurrent,
     nonRestorableReasonKey,
     planStatusKey,
     recordingFailed,
     shouldRecordSaves,
 } from '@/utils/saveHistory';
+import type {Tab} from '@/types/editor';
 import type {RestorePlanStatus} from '@/types/saveHistory';
 
 const labels = {nullLabel: 'NULL', omittedLabel: 'not captured', missingLabel: '—'};
@@ -138,5 +141,43 @@ describe('saveHistory', () => {
             expect(recordingFailed({...response, skippedReason: 'unchanged'})).toBe(false);
             expect(recordingFailed({...response, skippedReason: null})).toBe(false);
         });
+    });
+});
+
+describe('save history origin', () => {
+    const tab = {
+        id: 't1',
+        connectionId: 'c1',
+        title: 'orders',
+        type: 'console',
+        query: 'SELECT * FROM orders',
+        result: {columns: ['id'], rows: [[1]], affected_rows: 0},
+        error: '',
+        executionTime: 1,
+        page: 1,
+        activeTable: 'orders',
+        pkColumns: ['id'],
+        isEditorOpen: false,
+    } as Tab;
+
+    it('stays current while the tab shows the same read', () => {
+        const origin = captureSaveHistoryOrigin(tab, 'SELECT * FROM orders');
+        expect(isSaveHistoryOriginCurrent(origin, {...tab}, 'SELECT * FROM orders')).toBe(true);
+    });
+
+    it.each([
+        ['another statement ran', {query: 'DELETE FROM audit'}, 'SELECT * FROM orders'],
+        [
+            'the result was replaced',
+            {result: {columns: [], rows: [], affected_rows: 0}},
+            'SELECT * FROM orders',
+        ],
+        ['the page changed', {page: 2}, 'SELECT * FROM orders'],
+        ['the last statement changed', {}, 'DELETE FROM audit'],
+    ])('is stale once %s', (_name, change, lastQuery) => {
+        const origin = captureSaveHistoryOrigin(tab, 'SELECT * FROM orders');
+        expect(isSaveHistoryOriginCurrent(origin, {...tab, ...change} as Tab, lastQuery)).toBe(
+            false,
+        );
     });
 });
