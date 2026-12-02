@@ -211,3 +211,40 @@ async fn an_unflagged_write_joining_a_manual_commit_transaction_counts_as_pendin
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn an_abandoned_run_holds_its_session_until_its_task_stops() {
+    let driver: Arc<dyn DatabaseDriver> =
+        Arc::new(crate::plugins::driver::test_manual_commit_driver(|_| {
+            Ok(serde_json::json!({"in_transaction": true}))
+        }));
+    let owner = Some(Uuid::new_v4());
+    let register =
+        || super::super::query_sessions::register(owner, "db", "tab", driver.clone(), true);
+    let first = register().unwrap();
+    let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+    let task = spawn_in_session(Some(first), async move {
+        // The driver call is still on its way.
+        let _ = finished.await;
+    });
+
+    // The request that started it is gone, but the task keeps running.
+    drop(task);
+    assert_eq!(
+        register().err().as_deref(),
+        Some(super::super::query_sessions::STATEMENT_RUNNING),
+        "a Rollback or a new run could overtake the call still in flight"
+    );
+
+    finish.send(()).unwrap();
+    let mut freed = false;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+        if let Ok(next) = register() {
+            drop(next);
+            freed = true;
+            break;
+        }
+    }
+    assert!(freed, "the session is free once the task stopped");
+}
