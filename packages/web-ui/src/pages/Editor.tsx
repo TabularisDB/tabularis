@@ -413,11 +413,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         fileName: string;
         errorMessage?: string;
         warningMessage?: string;
+        /** Whether `cancel_export` can stop this export. */
+        cancellable: boolean;
     }>({
         isOpen: false,
         status: 'exporting',
         rowsProcessed: 0,
         fileName: '',
+        cancellable: false,
     });
 
     const [activeFkQuery, setActiveFkQuery] = useState<{
@@ -5214,6 +5217,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fileName,
                 errorMessage: undefined,
                 warningMessage,
+                cancellable: true,
             });
             setExportMenuOpen(false);
 
@@ -5269,6 +5273,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 : null;
             if (usesNativeSaveTarget && !target) return;
 
+            // The backend writes the loaded rows in one blocking task that
+            // `cancel_export` cannot stop, so the dialog offers no Cancel.
             setExportState({
                 isOpen: true,
                 status: 'exporting',
@@ -5276,6 +5282,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fileName,
                 errorMessage: undefined,
                 warningMessage,
+                cancellable: false,
             });
             setExportMenuOpen(false);
 
@@ -5359,6 +5366,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fileName,
                 errorMessage: undefined,
                 warningMessage: undefined,
+                cancellable: true,
             });
             setExportMenuOpen(false);
 
@@ -7563,7 +7571,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fileName={exportState.fileName}
                 errorMessage={exportState.errorMessage}
                 warningMessage={exportState.warningMessage}
-                onCancel={cancelExport}
+                onCancel={exportState.cancellable ? cancelExport : undefined}
                 onClose={closeExportModal}
             />
             <LinkedFileConflictModal
