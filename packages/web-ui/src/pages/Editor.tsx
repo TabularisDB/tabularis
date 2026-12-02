@@ -906,7 +906,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         isTableTab ? (activeTab?.activeTable ?? null) : null,
         {enabled: rememberTableLayout},
     );
-    const [layoutResetVersion, setLayoutResetVersion] = useState(0);
+    const [layoutResetVersionByTab, setLayoutResetVersionByTab] = useState<Record<string, number>>(
+        {},
+    );
+    const bumpTabLayoutVersion = useCallback((tabId: string) => {
+        setLayoutResetVersionByTab((prev) => ({...prev, [tabId]: (prev[tabId] ?? 0) + 1}));
+    }, []);
+    const activeTabLayoutVersion = activeTab ? (layoutResetVersionByTab[activeTab.id] ?? 0) : 0;
     const layoutRestoreGenerationRef = useRef<Record<string, number>>({});
 
     const activeHiddenColumns = useMemo(() => {
@@ -2314,7 +2320,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             ...(effectiveDatabase ? {database: effectiveDatabase} : {}),
                         })
                         .then((cols) => {
-                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) return;
+                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                updateTab(tabId, {columnMetadata: cols});
+                                return;
+                            }
                             const colNames = cols.map((c) => c.name);
                             const reconciled = reconcileStructuredFilters(
                                 saved.structuredFilters ?? [],
@@ -2354,7 +2363,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 filterCombinator: combinator,
                                 columnMetadata: cols,
                             });
-                            setLayoutResetVersion((v) => v + 1);
+                            bumpTabLayoutVersion(tabId);
                             setTimeout(() => {
                                 if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
                                     return;
@@ -2395,6 +2404,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeDriver,
             activeSchema,
             addTab,
+            bumpTabLayoutVersion,
             client,
             isMultiDb,
             rememberTableLayout,
@@ -3523,6 +3533,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         [updateTab, isTableTab, activeTab?.activeTable, rememberTableLayout, activeTableLayout],
     );
 
+    const handleToolbarDraftEdit = useCallback(() => {
+        const tabId = activeTabIdRef.current;
+        if (!tabId) return;
+        layoutRestoreGenerationRef.current[tabId] =
+            (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+    }, []);
+
     const handleResetTableLayout = useCallback(() => {
         const tabId = activeTabIdRef.current;
         if (!tabId) return;
@@ -3531,7 +3548,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
         activeTableLayout.resetLayout();
         resultHiddenColumns.setHidden(NO_HIDDEN_COLUMNS);
-        setLayoutResetVersion((v) => v + 1);
+        bumpTabLayoutVersion(tabId);
         const hadQueryClauses = Boolean(currentTab?.filterClause || currentTab?.sortClause);
         updateTab(tabId, {
             filterClause: '',
@@ -3542,7 +3559,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (hadQueryClauses || (!currentTab?.result && !currentTab?.isLoading)) {
             void runQuery(undefined, 1, tabId, undefined, '', '', currentTab?.limitClause);
         }
-    }, [activeTableLayout, resultHiddenColumns, updateTab, runQuery]);
+    }, [activeTableLayout, bumpTabLayoutVersion, resultHiddenColumns, updateTab, runQuery]);
 
     // Read-only helper for the filter value picker (issue #869) and the column
     // statistics popover (issues #1001, #1137): runs `task` for the active table
@@ -6633,7 +6650,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 <>
                     {isTableTab ? (
                         <TableToolbar
-                            key={`${activeTab?.id}-${layoutResetVersion}`}
+                            key={`${activeTab?.id}-${activeTabLayoutVersion}`}
                             initialFilter={activeTab?.filterClause}
                             initialSort={activeTab?.sortClause}
                             initialLimit={activeTab?.limitClause}
@@ -6670,6 +6687,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialStructuredFilters={activeTab.structuredFilters}
                             initialCombinator={activeTab.filterCombinator}
                             onStructuredFiltersPersist={handleStructuredFiltersPersist}
+                            onDraftEdit={handleToolbarDraftEdit}
                             onResetLayout={handleResetTableLayout}
                             hasCustomLayout={
                                 activeTableLayout.hasLayout ||
@@ -7465,7 +7483,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 onResetLayout={
                                                     isTableTab ? handleResetTableLayout : undefined
                                                 }
-                                                layoutResetVersion={layoutResetVersion}
+                                                layoutResetVersion={activeTabLayoutVersion}
                                             />
                                         </div>
                                     )}

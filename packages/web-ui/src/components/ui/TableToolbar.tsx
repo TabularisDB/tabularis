@@ -64,6 +64,7 @@ interface TableToolbarProps {
         filters: StructuredFilter[],
         combinator: FilterCombinator,
     ) => void;
+    onDraftEdit?: () => void;
     onResetLayout?: () => void;
     hasCustomLayout?: boolean;
 }
@@ -112,6 +113,7 @@ const TableToolbarInternal = ({
     tableSchema,
     onRunQuery,
     onStructuredFiltersPersist,
+    onDraftEdit,
     onResetLayout,
     hasCustomLayout = false,
 }: TableToolbarInternalProps) => {
@@ -184,6 +186,7 @@ const TableToolbarInternal = ({
     // ── panel helpers ─────────────────────────────────────────────────────────────
 
     const openPanel = () => {
+        onDraftEdit?.();
         if (structuredFilters.length === 0 && hasColumns) {
             onStructuredFiltersChange([createEmptyFilter(columns)]);
         }
@@ -390,6 +393,7 @@ const TableToolbarInternal = ({
 
     const handleWhereChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value;
+        onDraftEdit?.();
         setFilterInput(value);
 
         if (!hasColumns) return;
@@ -465,6 +469,7 @@ const TableToolbarInternal = ({
 
     const handleSortChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value;
+        onDraftEdit?.();
         setSortInput(value);
         if (!hasColumns) return;
         const cursorPos = e.target.selectionStart ?? value.length;
@@ -791,7 +796,10 @@ const TableToolbarInternal = ({
                         spellCheck={false}
                         type="number"
                         value={limitInput}
-                        onChange={(e) => setLimitInput(e.target.value)}
+                        onChange={(e) => {
+                            onDraftEdit?.();
+                            setLimitInput(e.target.value);
+                        }}
                         onBlur={handleLimitBlur}
                         onKeyDown={handleSortLimitKeyDown}
                         className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
