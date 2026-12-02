@@ -106,6 +106,9 @@ import {
     type RangeExtendKey,
     getFrozenFirstColumnLayout,
     FROZEN_HEADER_CELL_CLASS,
+    summarizeSelection,
+    countSelectionSummaryCandidateCells,
+    MAX_SELECTION_SUMMARY_CELLS,
 } from '@/utils/dataGrid';
 import {isTypingTarget} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
@@ -212,6 +215,20 @@ import {
 
 /** Horizontal padding of a grid cell (px-4 on both sides) plus its 1px border. */
 const FIT_COLUMN_PADDING = 33;
+
+/** Cap an identity field before JSON serialization, including keyless text columns. */
+const MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH = 4_096;
+
+/** Enough for 10,000 ordinary single-column row keys while bounding serialization work. */
+const MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS = 250_000;
+
+/** Bound recursion and traversal for comparable array identity values. */
+const MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS = 10_000;
+const MAX_SELECTION_SUMMARY_IDENTITY_DEPTH = 64;
+
+/** Bound pending row records and changed-column entries inspected for the summary. */
+const MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS = 10_000;
+
 export interface DataGridCommandTarget {
     getResultCommands: () => ResultCommands;
     isEditing: () => boolean;
@@ -1095,6 +1112,375 @@ export const DataGrid = React.memo(function DataGrid({
         [columns, pkIndexMaps, pkColumns, pendingChanges],
     );
 
+    const pendingChangeColumnIndex = useMemo(() => {
+        const columnNames = new Set<string>();
+        let isComplete = true;
+        let inspectedEntries = 0;
+
+        if (pendingChanges) {
+            for (const pendingKey in pendingChanges) {
+                if (!Object.prototype.hasOwnProperty.call(pendingChanges, pendingKey)) continue;
+                if (inspectedEntries >= MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS) {
+                    isComplete = false;
+                    break;
+                }
+                inspectedEntries++;
+
+                const changes = pendingChanges[pendingKey]?.changes;
+                if (!changes) continue;
+                for (const columnName in changes) {
+                    if (!Object.prototype.hasOwnProperty.call(changes, columnName)) continue;
+                    if (inspectedEntries >= MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS) {
+                        isComplete = false;
+                        break;
+                    }
+                    inspectedEntries++;
+                    if (changes[columnName] !== undefined) columnNames.add(columnName);
+                }
+                if (!isComplete) break;
+            }
+        }
+
+        return {columnNames, isComplete};
+    }, [pendingChanges]);
+
+    const selectionSummary = useMemo(() => {
+        const range =
+            cellRange &&
+            cellRange.minRow >= 0 &&
+            cellRange.maxRow < mergedRows.length &&
+            cellRange.minCol >= 0 &&
+            cellRange.maxCol < columns.length
+                ? cellRange
+                : null;
+        if (!range && selectedRowIndices.size === 0 && selectedColIndices.size === 0) return null;
+        const candidateCellCount = countSelectionSummaryCandidateCells({
+            rowCount: mergedRows.length,
+            columnCount: columns.length,
+            visibleColumnIndices: visibleColIndices,
+            hiddenColumnIndices: hiddenColIndices,
+            selectedRowIndices,
+            selectedColumnIndices: selectedColIndices,
+            cellRange: range,
+        });
+        if (candidateCellCount < 2 || candidateCellCount > MAX_SELECTION_SUMMARY_CELLS) {
+            return null;
+        }
+
+        const values: unknown[] = [];
+        const columnTypes: (string | undefined)[] = [];
+        const rowPkValues: (string | null | undefined)[] = [];
+        const selectedRows = Array.from(selectedRowIndices).filter(
+            (rowIndex) => rowIndex >= 0 && rowIndex < mergedRows.length,
+        );
+        const selectedColumns = Array.from(selectedColIndices).filter(
+            (colIndex) =>
+                colIndex >= 0 && colIndex < columns.length && !hiddenColIndices.has(colIndex),
+        );
+        const visibleColumnLowerBound = (target: number) => {
+            let low = 0;
+            let high = visibleColIndices.length;
+            while (low < high) {
+                const middle = Math.floor((low + high) / 2);
+                if (visibleColIndices[middle] < target) low = middle + 1;
+                else high = middle;
+            }
+            return low;
+        };
+        const rangeStart = range ? visibleColumnLowerBound(range.minCol) : 0;
+        const rangeEnd = range ? visibleColumnLowerBound(range.maxCol + 1) : 0;
+        const rangeVisibleColumns = range ? visibleColIndices.slice(rangeStart, rangeEnd) : [];
+        const selectedColumnNames = new Set<string>();
+        if (selectedRows.length > 0) {
+            for (const colIndex of visibleColIndices) {
+                const columnName = columns[colIndex];
+                if (columnName !== undefined) selectedColumnNames.add(columnName);
+            }
+        }
+        for (const colIndex of selectedColumns) {
+            const columnName = columns[colIndex];
+            if (columnName !== undefined) selectedColumnNames.add(columnName);
+        }
+        for (const colIndex of rangeVisibleColumns) {
+            const columnName = columns[colIndex];
+            if (columnName !== undefined) selectedColumnNames.add(columnName);
+        }
+
+        const pendingIdentityColumnNames = new Set<string>();
+        for (const columnName of selectedColumnNames) {
+            if (pendingChangeColumnIndex.columnNames.has(columnName)) {
+                pendingIdentityColumnNames.add(columnName);
+            } else if (!pendingChangeColumnIndex.isComplete) {
+                return null;
+            }
+        }
+
+        let identityCharacters = 0;
+        let identityWorkExceeded = false;
+        const estimateIdentityValueLength = (
+            value: unknown,
+            remaining: number,
+            ancestors: Set<object>,
+            depth = 0,
+        ): number | null => {
+            if (value === null) return remaining >= 4 ? 4 : null;
+            if (typeof value === 'string') {
+                if (value.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) return null;
+                const length = value.length * 6 + 2;
+                return length <= remaining ? length : null;
+            }
+            if (typeof value === 'number') {
+                const length = Number.isFinite(value) ? String(value).length : 4;
+                return length <= remaining ? length : null;
+            }
+            if (typeof value === 'boolean') {
+                const length = value ? 4 : 5;
+                return length <= remaining ? length : null;
+            }
+            if (typeof value === 'bigint') {
+                // serializePkKey uses JSON.stringify without a BigInt replacer.
+                return null;
+            }
+            if (
+                typeof value === 'undefined' ||
+                typeof value === 'function' ||
+                typeof value === 'symbol'
+            ) {
+                return remaining >= 4 ? 4 : null;
+            }
+            if (value instanceof Date) {
+                if (
+                    Object.getPrototypeOf(value) !== Date.prototype ||
+                    Object.prototype.hasOwnProperty.call(value, 'toJSON')
+                ) {
+                    return null;
+                }
+                const length = Number.isNaN(Date.prototype.getTime.call(value)) ? 4 : 26;
+                return length <= remaining ? length : null;
+            }
+            if (!Array.isArray(value)) {
+                const prototype = Object.getPrototypeOf(value);
+                if (
+                    // Custom prototypes and serialization hooks cannot be preflighted safely.
+                    (prototype !== Object.prototype && prototype !== null) ||
+                    Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
+                    (prototype === Object.prototype &&
+                        Object.prototype.hasOwnProperty.call(Object.prototype, 'toJSON')) ||
+                    ancestors.has(value) ||
+                    depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH
+                ) {
+                    return null;
+                }
+
+                ancestors.add(value);
+                let length = 2;
+                let itemCount = 0;
+                for (const key in value) {
+                    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    if (itemCount >= MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+                    if (!descriptor || !descriptor.enumerable) continue;
+                    if (!('value' in descriptor)) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+
+                    const separatorLength = itemCount === 0 ? 0 : 1;
+                    const keyLength = key.length * 6 + 2;
+                    if (key.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    const valueLength = estimateIdentityValueLength(
+                        descriptor.value,
+                        remaining - length - separatorLength - keyLength - 1,
+                        ancestors,
+                        depth + 1,
+                    );
+                    if (valueLength === null) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    length += separatorLength + keyLength + 1 + valueLength;
+                    if (length > remaining) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    itemCount++;
+                }
+                ancestors.delete(value);
+                return length <= remaining ? length : null;
+            }
+            if (
+                depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH ||
+                value.length > MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS ||
+                Object.getPrototypeOf(value) !== Array.prototype ||
+                Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
+                Object.prototype.hasOwnProperty.call(Array.prototype, 'toJSON') ||
+                ancestors.has(value)
+            ) {
+                return null;
+            }
+
+            ancestors.add(value);
+            let length = 2;
+            for (let index = 0; index < value.length; index++) {
+                const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+                if ((descriptor && !('value' in descriptor)) || (!descriptor && index in value)) {
+                    ancestors.delete(value);
+                    return null;
+                }
+                const separatorLength = index === 0 ? 0 : 1;
+                const item = descriptor?.value ?? null;
+                const itemLength = estimateIdentityValueLength(
+                    item,
+                    remaining - length - separatorLength,
+                    ancestors,
+                    depth + 1,
+                );
+                if (itemLength === null) {
+                    ancestors.delete(value);
+                    return null;
+                }
+                length += separatorLength + itemLength;
+            }
+            ancestors.delete(value);
+            return length <= remaining ? length : null;
+        };
+        const estimateRowIdentityLength = (rowData: unknown[]): number | null => {
+            if (!pkColumns) return null;
+            const remaining = MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS - identityCharacters;
+            let length = 2;
+            for (let index = 0; index < pkColumns.length; index++) {
+                const columnName = pkColumns[index];
+                if (columnName.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) return null;
+                const keyLength = columnName.length * 6 + 2;
+                const separatorLength = index === 0 ? 0 : 1;
+                const valueBudget = remaining - length - separatorLength - keyLength - 1;
+                if (valueBudget < 0) return null;
+                const valueLength = estimateIdentityValueLength(
+                    rowData[pkIndexMaps[index]],
+                    valueBudget,
+                    new Set(),
+                );
+                if (valueLength === null) return null;
+                length += separatorLength + keyLength + 1 + valueLength;
+                if (length > remaining) return null;
+            }
+            return length;
+        };
+        const addCell = (rowIndex: number, colIndex: number) => {
+            if (identityWorkExceeded) return;
+            if (hiddenColIndices.has(colIndex) || isCellMasked(rowIndex, colIndex)) return;
+            const mergedRow = mergedRows[rowIndex];
+            const columnName = columns[colIndex];
+            if (!mergedRow || columnName === undefined) return;
+
+            let value = mergedRow.rowData[colIndex];
+            if (
+                mergedRow.type === 'existing' &&
+                pendingIdentityColumnNames.has(columnName) &&
+                pkColumns &&
+                pkIndexMaps.length > 0
+            ) {
+                let pkVal = rowPkValues[rowIndex];
+                if (pkVal === undefined) {
+                    const identityLength = estimateRowIdentityLength(mergedRow.rowData);
+                    if (identityLength === null) {
+                        identityWorkExceeded = true;
+                        return;
+                    }
+                    identityCharacters += identityLength;
+                    pkVal = serializePkKey(buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps));
+                    rowPkValues[rowIndex] = pkVal;
+                }
+                if (pkVal) {
+                    value = resolveExistingCellDisplay(value, pkVal, pkColumns, pendingChanges, {
+                        colName: columnName,
+                        autoIncrementColumns,
+                        defaultValueColumns,
+                        nullableColumns,
+                    }).displayValue;
+                }
+            }
+
+            values.push(value);
+            columnTypes.push(columnTypeMap?.get(columnName));
+        };
+
+        const hasSelectedRowInRange =
+            range &&
+            selectedRows.some((rowIndex) => rowIndex >= range.minRow && rowIndex <= range.maxRow);
+        const visibleColumnsOutsideRange = !range
+            ? visibleColIndices
+            : hasSelectedRowInRange
+              ? [...visibleColIndices.slice(0, rangeStart), ...visibleColIndices.slice(rangeEnd)]
+              : [];
+
+        if (range) {
+            for (let rowIndex = range.minRow; rowIndex <= range.maxRow; rowIndex++) {
+                for (const colIndex of rangeVisibleColumns) {
+                    addCell(rowIndex, colIndex);
+                }
+            }
+        }
+        for (const rowIndex of selectedRows) {
+            const columnsToVisit =
+                range && rowIndex >= range.minRow && rowIndex <= range.maxRow
+                    ? visibleColumnsOutsideRange
+                    : visibleColIndices;
+            for (const colIndex of columnsToVisit) {
+                addCell(rowIndex, colIndex);
+            }
+        }
+        if (selectedColumns.length > 0) {
+            const unselectedRows: number[] = [];
+            const unselectedRowsOutsideRange: number[] = [];
+            for (let rowIndex = 0; rowIndex < mergedRows.length; rowIndex++) {
+                if (selectedRowIndices.has(rowIndex)) continue;
+                unselectedRows.push(rowIndex);
+                if (!range || rowIndex < range.minRow || rowIndex > range.maxRow) {
+                    unselectedRowsOutsideRange.push(rowIndex);
+                }
+            }
+            for (const colIndex of selectedColumns) {
+                const rowsToVisit =
+                    range && colIndex >= range.minCol && colIndex <= range.maxCol
+                        ? unselectedRowsOutsideRange
+                        : unselectedRows;
+                for (const rowIndex of rowsToVisit) {
+                    addCell(rowIndex, colIndex);
+                }
+            }
+        }
+
+        if (identityWorkExceeded) return null;
+        return values.length >= 2 ? summarizeSelection(values, columnTypes) : null;
+    }, [
+        cellRange,
+        selectedRowIndices,
+        selectedColIndices,
+        mergedRows,
+        columns,
+        visibleColIndices,
+        hiddenColIndices,
+        isCellMasked,
+        columnTypeMap,
+        pkIndexMaps,
+        pkColumns,
+        pendingChanges,
+        autoIncrementColumns,
+        defaultValueColumns,
+        nullableColumns,
+        pendingChangeColumnIndex,
+    ]);
+
     // Keep the sidebar's onChangeRef always pointing at the latest logic.
     // This avoids storing stale closures in context state.
     useEffect(() => {
@@ -1748,6 +2134,8 @@ export const DataGrid = React.memo(function DataGrid({
     );
 
     const parentRef = useRef<HTMLDivElement>(null);
+    const gridActivityRef = useRef<HTMLDivElement>(null);
+    const isActiveGridPasteRef = useRef(false);
     // Tracks whether this grid was the last one interacted with, so
     // document-level shortcuts (Cmd/Ctrl+A) only act on the active grid when
     // several grids are mounted (e.g. multi-result panels).
@@ -2964,6 +3352,8 @@ export const DataGrid = React.memo(function DataGrid({
     const pasteFromClipboard = useCallback(
         async (anchorOverride?: {rowIndex: number; colIndex: number}) => {
             if (readonlyProp) return;
+            const pasteOwner = gridActivityRef.current;
+            if (!pasteOwner) return;
             const rowSelectionAnchor =
                 selectedRowIndices.size > 0
                     ? {rowIndex: Math.min(...selectedRowIndices), colIndex: 0}
@@ -2981,6 +3371,7 @@ export const DataGrid = React.memo(function DataGrid({
                 showToast(t('dataGrid.pasteReadFailed'), {kind: 'error'});
                 return;
             }
+            if (gridActivityRef.current !== pasteOwner) return;
             if (!text) return;
 
             // The pasted cells are laid out over the visible columns only, so a
@@ -3109,7 +3500,10 @@ export const DataGrid = React.memo(function DataGrid({
     // every mounted grid at once.
     useEffect(() => {
         const handleMouseDown = (e: MouseEvent) => {
-            isActiveGridRef.current = !!parentRef.current?.contains(e.target as Node);
+            const target = e.target as Node;
+            const findBar = target instanceof Element && !!target.closest('[role="search"]');
+            isActiveGridRef.current = !!gridActivityRef.current?.contains(target) && !findBar;
+            isActiveGridPasteRef.current = !!parentRef.current?.contains(target);
         };
         document.addEventListener('mousedown', handleMouseDown);
         return () => document.removeEventListener('mousedown', handleMouseDown);
@@ -3662,7 +4056,7 @@ export const DataGrid = React.memo(function DataGrid({
                     !editingCell &&
                     !isEditableTarget &&
                     !readonlyProp &&
-                    isActiveGridRef.current &&
+                    isActiveGridPasteRef.current &&
                     (cellRange || focusedCell || selectedRowIndices.size > 0)
                 ) {
                     e.preventDefault();
@@ -4046,7 +4440,7 @@ export const DataGrid = React.memo(function DataGrid({
             : 0;
 
     return (
-        <div className="h-full flex flex-col">
+        <div ref={gridActivityRef} className="h-full min-h-0 flex flex-col">
             {jumpToColumnOpen && (
                 <JumpToColumnModal
                     isOpen
@@ -4104,7 +4498,7 @@ export const DataGrid = React.memo(function DataGrid({
                 tabIndex={0}
                 onKeyDown={handleGridKeyDown}
                 onScroll={handleScroll}
-                className="h-full overflow-auto border border-default rounded bg-elevated relative focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                className="flex-1 min-h-0 overflow-auto border border-default rounded bg-elevated relative focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                 style={
                     transposed
                         ? {
@@ -5027,17 +5421,26 @@ export const DataGrid = React.memo(function DataGrid({
                                     {
                                         label: t('dataGrid.upperCase'),
                                         icon: CaseUpper,
-                                        action: runBulkEdit({kind: 'changeCase', mode: 'upper'}),
+                                        action: runBulkEdit({
+                                            kind: 'changeCase',
+                                            mode: 'upper',
+                                        }),
                                     },
                                     {
                                         label: t('dataGrid.lowerCase'),
                                         icon: CaseLower,
-                                        action: runBulkEdit({kind: 'changeCase', mode: 'lower'}),
+                                        action: runBulkEdit({
+                                            kind: 'changeCase',
+                                            mode: 'lower',
+                                        }),
                                     },
                                     {
                                         label: t('dataGrid.titleCase'),
                                         icon: CaseSensitive,
-                                        action: runBulkEdit({kind: 'changeCase', mode: 'title'}),
+                                        action: runBulkEdit({
+                                            kind: 'changeCase',
+                                            mode: 'title',
+                                        }),
                                     },
                                 ],
                             });
@@ -5305,6 +5708,62 @@ export const DataGrid = React.memo(function DataGrid({
 
                 {/* Row Editor Sidebar is now rendered in the RightSidebar layout component */}
             </div>
+            {selectionSummary && (
+                <div
+                    className="shrink-0 min-h-8 border-t border-default bg-elevated px-2 py-1 flex items-center gap-1 overflow-x-auto text-xs text-secondary"
+                    role="group"
+                    aria-label={t('dataGrid.selectionSummary')}
+                >
+                    <button
+                        type="button"
+                        onClick={() =>
+                            void copyToClipboard(
+                                String(selectionSummary.count),
+                                t('dataGrid.copied'),
+                            )
+                        }
+                        aria-label={t('dataGrid.selectionCopy', {
+                            label: t('dataGrid.selectionCount'),
+                            value: String(selectionSummary.count),
+                        })}
+                        className="inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <span>{t('dataGrid.selectionCount')}</span>
+                        <span className="font-mono text-primary">{selectionSummary.count}</span>
+                    </button>
+                    {selectionSummary.sum !== null && (
+                        <>
+                            {[
+                                ['selectionSum', selectionSummary.sum],
+                                ['selectionAverage', selectionSummary.average],
+                                ['selectionMinimum', selectionSummary.minimum],
+                                ['selectionMaximum', selectionSummary.maximum],
+                            ].map(([key, value]) =>
+                                value ? (
+                                    <button
+                                        key={key}
+                                        type="button"
+                                        onClick={() =>
+                                            void copyToClipboard(
+                                                String(value),
+                                                t('dataGrid.copied'),
+                                            )
+                                        }
+                                        aria-label={t('dataGrid.selectionCopy', {
+                                            label: t(`dataGrid.${key}`),
+                                            value,
+                                        })}
+                                        className="inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                    >
+                                        <span>{t(`dataGrid.${key}`)}</span>
+                                        <span className="font-mono text-primary">{value}</span>
+                                    </button>
+                                ) : null,
+                            )}
+                        </>
+                    )}
+                </div>
+            )}
         </div>
     );
 });
