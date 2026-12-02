@@ -9,12 +9,47 @@ import {isJsonColumn} from './json';
 import type {ResultCommands} from '@/types/commands';
 import {escapeRegExp} from './escape';
 import type {FormatTone} from './conditionalFormatting';
+import {DEFAULT_FONT_SIZE} from './settings';
+import type {ResultGridDensity} from '@/contexts/SettingsContext';
+import {isTextColumn} from './text';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
 export const USE_DEFAULT_SENTINEL = '__USE_DEFAULT__';
 
-/** Fixed height of a grid row, shared by the row markup and the virtualizer. */
+/**
+ * Fixed height of a comfortable grid row, shared by the row markup and the
+ * virtualizer. The transposed layout's record header row keeps it at every density.
+ */
 export const DATA_GRID_ROW_HEIGHT = 35;
+
+/**
+ * Compact rows are 1.75rem: the text line (1.25rem), `py-0.5` (0.25rem) and room
+ * for the cell border. In rem, so they still fit their content at any font size.
+ */
+const COMPACT_ROW_HEIGHT_REM = 1.75;
+
+/**
+ * Height in px of a grid row for the row density setting. Comfortable (the
+ * default, and any value other than "compact") keeps the fixed 35 px; compact
+ * follows the app font size, which sets the root font size.
+ */
+export function getDataGridRowHeight(
+    density: ResultGridDensity | undefined,
+    fontSize: number | undefined,
+): number {
+    if (density !== 'compact') return DATA_GRID_ROW_HEIGHT;
+    return Math.round((fontSize || DEFAULT_FONT_SIZE) * COMPACT_ROW_HEIGHT_REM);
+}
+
+/**
+ * Classes of the grid's body cells for the row density setting: the vertical
+ * padding, and for compact rows top-aligned inline-flex content (the Boolean
+ * checkbox, FK and blob buttons), which on the text baseline would make the
+ * line, and so the row, taller than the compact height.
+ */
+export function getDataGridCellDensityClass(density: ResultGridDensity | undefined): string {
+    return density === 'compact' ? 'py-0.5 [&_.inline-flex]:align-top' : 'py-1.5';
+}
 
 /** Narrowest a data column can be resized to: its padding plus a few characters. */
 export const DATA_GRID_MIN_COLUMN_WIDTH = 48;
@@ -27,6 +62,207 @@ export const TRANSPOSED_RECORD_WIDTH = 220;
 
 /** Transposed layout (#561): width of the sticky field-name column. */
 export const TRANSPOSED_FIELD_LABEL_WIDTH = 220;
+
+export interface SelectionSummary {
+    count: number;
+    sum: string | null;
+    average: string | null;
+    minimum: string | null;
+    maximum: string | null;
+}
+
+/** Maximum logical cells scanned during one synchronous selection summary. */
+export const MAX_SELECTION_SUMMARY_CELLS = 10_000;
+
+/**
+ * Maximum characters in one numeric input. This keeps individual BigInt
+ * conversions bounded while allowing several thousand integer digits in
+ * addition to the existing 1,000-place decimal scale.
+ */
+export const MAX_SELECTION_SUMMARY_VALUE_LENGTH = 4_096;
+
+/**
+ * Maximum numeric input characters inspected for one summary. At the maximum
+ * 10,000-cell selection this allows an average of 100 characters per cell,
+ * comfortably covering common DECIMAL precision while bounding regex and
+ * BigInt work across the selection.
+ */
+export const MAX_SELECTION_SUMMARY_PARSE_CHARACTERS = 1_000_000;
+
+interface ExactDecimal {
+    coefficient: bigint;
+    scale: number;
+}
+
+const NUMERIC_SELECTION_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+// Covers database decimals while bounding the scale shared by every selected value.
+const MAX_SELECTION_EXPONENT_ABSOLUTE = 1_000;
+const MAX_SELECTION_DECIMAL_PLACES = 1_000;
+const MAX_SELECTION_SUMMARY_BIGINT = 10n ** BigInt(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+const MIN_SELECTION_SUMMARY_BIGINT = -MAX_SELECTION_SUMMARY_BIGINT;
+
+function parseExactDecimal(value: string): ExactDecimal | null {
+    const text = value.trim();
+    if (!text || !NUMERIC_SELECTION_STRING.test(text)) return null;
+
+    const exponentMatch = text.match(/^(.*?)[eE]([+-]?\d+)$/);
+    let mantissa = exponentMatch?.[1] ?? text;
+    const exponent = exponentMatch ? Number(exponentMatch[2]) : 0;
+    if (!Number.isSafeInteger(exponent)) return null;
+    if (Math.abs(exponent) > MAX_SELECTION_EXPONENT_ABSOLUTE) return null;
+
+    let sign = '';
+    if (mantissa.startsWith('+') || mantissa.startsWith('-')) {
+        sign = mantissa[0] === '-' ? '-' : '';
+        mantissa = mantissa.slice(1);
+    }
+
+    const parts = mantissa.split('.');
+    const whole = parts[0] || '0';
+    const fraction = parts[1] ?? '';
+    const digits = `${whole}${fraction}`.replace(/^0+(?=\d)/, '') || '0';
+    const scale = fraction.length - exponent;
+    if (scale > MAX_SELECTION_DECIMAL_PLACES || -scale > MAX_SELECTION_EXPONENT_ABSOLUTE) {
+        return null;
+    }
+    let coefficient = BigInt(`${sign}${digits}`);
+
+    if (scale < 0) {
+        coefficient *= 10n ** BigInt(-scale);
+        return {coefficient, scale: 0};
+    }
+
+    return {coefficient, scale};
+}
+
+function alignDecimals(values: ExactDecimal[]): ExactDecimal[] {
+    const scale = values.reduce((maximum, value) => Math.max(maximum, value.scale), 0);
+    return values.map((value) => ({
+        coefficient: value.coefficient * 10n ** BigInt(scale - value.scale),
+        scale,
+    }));
+}
+
+function formatExactDecimal(coefficient: bigint, scale: number): string {
+    if (scale === 0) return coefficient.toString();
+
+    const negative = coefficient < 0n;
+    const digits = (negative ? -coefficient : coefficient).toString().padStart(scale + 1, '0');
+    const split = digits.length - scale;
+    let text = `${digits.slice(0, split)}.${digits.slice(split)}`;
+    text = text.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+    return `${negative ? '-' : ''}${text}`;
+}
+
+function formatAverage(sum: ExactDecimal, count: number): string {
+    const scaleFactor = 10n ** BigInt(sum.scale);
+    const denominator = BigInt(count) * scaleFactor;
+    const negative = sum.coefficient < 0n;
+    const absoluteNumerator = negative ? -sum.coefficient : sum.coefficient;
+    const twelveDecimalPlaces = 10n ** 12n;
+    let scaled = (absoluteNumerator * twelveDecimalPlaces) / denominator;
+    const remainder = (absoluteNumerator * twelveDecimalPlaces) % denominator;
+    if (remainder * 2n >= denominator) {
+        scaled += 1n;
+    }
+    if (scaled === 0n) return '0';
+
+    const integerPart = scaled / twelveDecimalPlaces;
+    let fraction = (scaled % twelveDecimalPlaces).toString().padStart(12, '0');
+    fraction = fraction.replace(/0+$/, '');
+    const integerText = integerPart.toString();
+    const result = fraction ? `${integerText}.${fraction}` : integerText;
+    return `${negative ? '-' : ''}${result}`;
+}
+
+export function summarizeSelection(
+    values: readonly unknown[],
+    columnTypes?: readonly (string | undefined)[],
+): SelectionSummary | null {
+    const inputs: (string | bigint | null)[] = [];
+    let inspectedCharacters = 0;
+
+    for (let index = 0; index < values.length; index++) {
+        const value = values[index];
+        if (typeof value === 'string' && isTextColumn(columnTypes?.[index])) {
+            inputs.push(null);
+            continue;
+        }
+
+        if (typeof value === 'bigint') {
+            if (value >= MAX_SELECTION_SUMMARY_BIGINT || value <= MIN_SELECTION_SUMMARY_BIGINT) {
+                return null;
+            }
+            const textLength = value.toString().length;
+            if (textLength > MAX_SELECTION_SUMMARY_VALUE_LENGTH) return null;
+            inspectedCharacters += textLength;
+            if (inspectedCharacters > MAX_SELECTION_SUMMARY_PARSE_CHARACTERS) return null;
+            inputs.push(value);
+            continue;
+        }
+
+        let text: string;
+        if (typeof value === 'string') {
+            if (value.length > MAX_SELECTION_SUMMARY_VALUE_LENGTH) return null;
+            text = value;
+        } else if (typeof value === 'number') {
+            if (!Number.isFinite(value)) {
+                inputs.push(null);
+                continue;
+            }
+            text = String(value);
+        } else {
+            inputs.push(null);
+            continue;
+        }
+
+        if (text.length > MAX_SELECTION_SUMMARY_VALUE_LENGTH) return null;
+        inspectedCharacters += text.length;
+        if (inspectedCharacters > MAX_SELECTION_SUMMARY_PARSE_CHARACTERS) return null;
+        inputs.push(text);
+    }
+
+    const numericValues = inputs
+        .map((value) =>
+            typeof value === 'bigint'
+                ? {coefficient: value, scale: 0}
+                : value === null
+                  ? null
+                  : parseExactDecimal(value),
+        )
+        .filter((value): value is ExactDecimal => value !== null);
+
+    if (numericValues.length === 0) {
+        return {
+            count: values.length,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        };
+    }
+
+    const aligned = alignDecimals(numericValues);
+    const scale = aligned[0].scale;
+    let sumCoefficient = 0n;
+    let minimum = aligned[0];
+    let maximum = aligned[0];
+
+    for (const value of aligned) {
+        sumCoefficient += value.coefficient;
+        if (value.coefficient < minimum.coefficient) minimum = value;
+        if (value.coefficient > maximum.coefficient) maximum = value;
+    }
+
+    const sum = {coefficient: sumCoefficient, scale};
+    return {
+        count: values.length,
+        sum: formatExactDecimal(sumCoefficient, scale),
+        average: formatAverage(sum, numericValues.length),
+        minimum: formatExactDecimal(minimum.coefficient, minimum.scale),
+        maximum: formatExactDecimal(maximum.coefficient, maximum.scale),
+    };
+}
 
 /** Whether a database column stores UUID values supported by the grid. */
 export function isUuidColumnType(dataType: string): boolean {
@@ -222,6 +458,113 @@ export interface CellRangeRect {
     maxRow: number;
     minCol: number;
     maxCol: number;
+}
+
+interface SelectionSummaryCandidateCountInput {
+    rowCount: number;
+    columnCount: number;
+    /** Sorted result-column indices, as returned by getVisibleColumnIndices. */
+    visibleColumnIndices: readonly number[];
+    hiddenColumnIndices: ReadonlySet<number>;
+    selectedRowIndices: ReadonlySet<number>;
+    selectedColumnIndices: ReadonlySet<number>;
+    cellRange: CellRangeRect | null;
+}
+
+/**
+ * Counts the unique visible cells a summary would visit, saturating above the
+ * synchronous work budget so callers can skip an oversized selection early.
+ */
+export function countSelectionSummaryCandidateCells({
+    rowCount,
+    columnCount,
+    visibleColumnIndices,
+    hiddenColumnIndices,
+    selectedRowIndices,
+    selectedColumnIndices,
+    cellRange,
+}: SelectionSummaryCandidateCountInput): number {
+    if (rowCount <= 0 || columnCount <= 0 || visibleColumnIndices.length === 0) return 0;
+
+    const range =
+        cellRange &&
+        cellRange.minRow >= 0 &&
+        cellRange.maxRow < rowCount &&
+        cellRange.minCol >= 0 &&
+        cellRange.maxCol < columnCount &&
+        cellRange.maxRow >= cellRange.minRow &&
+        cellRange.maxCol >= cellRange.minCol
+            ? cellRange
+            : null;
+    const rangeRowCount = range ? range.maxRow - range.minRow + 1 : 0;
+    const visibleColumnLowerBound = (target: number) => {
+        let low = 0;
+        let high = visibleColumnIndices.length;
+        while (low < high) {
+            const middle = Math.floor((low + high) / 2);
+            if (visibleColumnIndices[middle] < target) low = middle + 1;
+            else high = middle;
+        }
+        return low;
+    };
+    const rangeVisibleColumnCount = range
+        ? visibleColumnLowerBound(range.maxCol + 1) - visibleColumnLowerBound(range.minCol)
+        : 0;
+
+    const rangeCellCount = rangeRowCount * rangeVisibleColumnCount;
+    if (rangeCellCount > MAX_SELECTION_SUMMARY_CELLS) {
+        return MAX_SELECTION_SUMMARY_CELLS + 1;
+    }
+
+    // Bound selection metadata inspection as well as cell visitation.
+    if (
+        selectedRowIndices.size > MAX_SELECTION_SUMMARY_CELLS ||
+        selectedColumnIndices.size > MAX_SELECTION_SUMMARY_CELLS
+    ) {
+        return MAX_SELECTION_SUMMARY_CELLS + 1;
+    }
+
+    let validSelectedRowCount = 0;
+    let selectedRowsInRange = 0;
+    for (const rowIndex of selectedRowIndices) {
+        if (rowIndex < 0 || rowIndex >= rowCount) continue;
+        validSelectedRowCount++;
+        if (range && rowIndex >= range.minRow && rowIndex <= range.maxRow) {
+            selectedRowsInRange++;
+        }
+    }
+
+    let validSelectedColumnCount = 0;
+    let selectedColumnsInRange = 0;
+    for (const columnIndex of selectedColumnIndices) {
+        if (columnIndex < 0 || columnIndex >= columnCount || hiddenColumnIndices.has(columnIndex)) {
+            continue;
+        }
+        validSelectedColumnCount++;
+        if (range && columnIndex >= range.minCol && columnIndex <= range.maxCol) {
+            selectedColumnsInRange++;
+        }
+    }
+
+    // Count the range first, then add row/column cells only where those
+    // selections do not overlap an already-counted selection.
+    const selectedRowsOutsideRange = validSelectedRowCount - selectedRowsInRange;
+    const visibleColumnsOutsideRange = visibleColumnIndices.length - rangeVisibleColumnCount;
+    const rowSelectionCellCount =
+        selectedRowsOutsideRange * visibleColumnIndices.length +
+        selectedRowsInRange * visibleColumnsOutsideRange;
+
+    const unselectedRowCount = rowCount - validSelectedRowCount;
+    const unselectedRowsOutsideRange = unselectedRowCount - (rangeRowCount - selectedRowsInRange);
+    const selectedColumnsOutsideRange = validSelectedColumnCount - selectedColumnsInRange;
+    const columnSelectionCellCount =
+        selectedColumnsOutsideRange * unselectedRowCount +
+        selectedColumnsInRange * unselectedRowsOutsideRange;
+
+    return Math.min(
+        rangeCellCount + rowSelectionCellCount + columnSelectionCellCount,
+        MAX_SELECTION_SUMMARY_CELLS + 1,
+    );
 }
 
 export interface CellPosition {

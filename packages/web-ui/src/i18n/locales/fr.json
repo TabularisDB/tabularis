@@ -869,9 +869,18 @@
       "horizontal": "Horizontale",
       "vertical": "Verticale"
     },
+    "connectionColor": {
+      "title": "Couleur de la connexion",
+      "bottomBar": "Barre de couleur en bas",
+      "bottomBarDesc": "Affiche une barre épaisse de la couleur de la connexion en bas de la fenêtre pour mieux distinguer les connexions."
+    },
     "dataGrid": {
       "zebraStripes": "Arrière-plan alterné des lignes",
       "zebraStripesDesc": "Ombrage une ligne sur deux pour suivre plus facilement une ligne dans les tableaux larges.",
+      "rowDensity": "Densité des lignes",
+      "rowDensityDesc": "Compacte utilise des lignes moins hautes avec moins de marge, pour afficher plus de lignes à l’écran.",
+      "rowDensityComfortable": "Confortable",
+      "rowDensityCompact": "Compacte",
       "defaultSortDirection": "Direction de tri par défaut",
       "defaultSortDirectionDesc": "Ordre de tri initial lors du premier clic sur l'en-tête d'une colonne.",
       "sortAscending": "Croissant",
@@ -1167,6 +1176,9 @@
       "openFolder": "Ouvrir le dossier des plugins",
       "legacyGoogleSheetsOAuthHint": "Mettez à jour le plugin Google Sheets pour rétablir la connexion Google dans cette version de Tabularis.",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "Enregistrer un fichier d’un plugin",
+      "saveFileMessage": "« {{plugin}} » veut télécharger « {{fileName}} » ({{size}}).",
+      "saveFileConfirm": "Télécharger",
       "installError": {
         "title": "Échec de l’installation",
         "subtitle": "Une erreur s’est produite lors de l’installation du plugin. Voir les détails ci-dessous.",
@@ -1245,6 +1257,7 @@
       "title": "Raccourcis clavier",
       "searchPlaceholder": "Rechercher une action ou un raccourci",
       "noMatches": "Aucun raccourci ne correspond à la recherche.",
+      "customized": "personnalisé",
       "categories": {
         "editor": "Éditeur",
         "navigation": "Navigation",
@@ -1293,7 +1306,10 @@
       "findInGrid": "Rechercher dans les résultats",
       "extendCellRangeToEdge": "Étendre la plage jusqu'au bord",
       "selectRow": "Sélectionner la ligne",
-      "selectColumn": "Sélectionner la colonne"
+      "selectColumn": "Sélectionner la colonne",
+      "showShortcuts": "Afficher les raccourcis clavier",
+      "overlaySubtitle": "Appuyez sur ? en dehors d’un champ de texte pour ouvrir cette liste",
+      "editInSettings": "Modifier dans les paramètres"
     },
     "aiActivity": "Activité IA",
     "storage": {
@@ -1487,6 +1503,9 @@
     "configError": "Veuillez configurer un fournisseur IA dans les paramètres et saisir un prompt."
   },
   "newConnection": {
+    "mcpApprovalMode": "Approbation des requêtes MCP",
+    "mcpApprovalInherit": "Hériter du réglage global ({{mode}})",
+    "mcpApprovalReadOnly": "Cette connexion en lecture seule bloque les écritures dans tous les modes d’approbation.",
     "ssmForwardHint": "Se résout en {{document}} : transfère vers {{host}}:{{port}} via le nœud géré. Modifiez l'adresse cible dans l'onglet Général ; un hôte de bouclage désigne le nœud lui-même.",
     "ssmIamHint": "Nécessite ssm:StartSession sur la cible et sur le document résolu.",
     "ssmNotAvailable": "AWS SSM n'est pas disponible pour ce pilote.",
@@ -1580,6 +1599,8 @@
     "save": "Enregistrer",
     "failSave": "Échec de l’enregistrement de la connexion",
     "selectSshConnection": "Sélectionner une connexion SSH",
+    "sshUserOverride": "Utilisateur SSH personnalisé (optionnel)",
+    "sshUserOverrideHint": "Laissez vide pour utiliser l’utilisateur par défaut de la connexion SSH sélectionnée.",
     "useSshConnection": "Utiliser une connexion SSH existante",
     "createInlineSsh": "Configurer SSH en ligne",
     "manageSshConnections": "Gérer les connexions SSH",
@@ -1747,7 +1768,19 @@
       "noResults": "Aucun résultat",
       "loadedRowsOnly": "Lignes chargées uniquement ({{loaded}})",
       "loadedRowsOfTotal": "Lignes chargées uniquement ({{loaded}} sur {{total}})",
-      "loadedRowsHint": "La recherche ne porte que sur les lignes déjà chargées dans la grille. Filtrez la table ou affinez la requête pour rechercher dans toutes les lignes."
+      "loadedRowsHint": "La recherche ne porte que sur les lignes déjà chargées dans la grille. Filtrez la table ou affinez la requête pour rechercher dans toutes les lignes.",
+      "wholeCell": "Cellule entière",
+      "regex": "Utiliser une expression régulière",
+      "invalidRegex": "Expression régulière invalide",
+      "scope": "Rechercher dans",
+      "allColumns": "Toutes les colonnes",
+      "selectedColumns": "Colonnes sélectionnées",
+      "replaceOptions": "Remplacer…",
+      "replacement": "Remplacer par",
+      "replaceCurrent": "Remplacer",
+      "replaceAll": "Tout remplacer",
+      "replaceSummary": "Cellules modifiées : {{replaced}} · Ignorées : {{skipped}}",
+      "replaceLoadedRowsHint": "Seules les lignes chargées peuvent être modifiées. Les modifications restent en attente jusqu’à leur enregistrement."
     },
     "noRowIdentity": "Impossible de modifier les lignes : \"{{table}}\" n'a pas de clé primaire, la modification nécessite donc que le résultat inclue toutes les colonnes de la table. Sélectionnez toutes les colonnes (p. ex. SELECT *) ou ajoutez une clé primaire.",
     "resizeRelatedPanel": "Faites glisser pour redimensionner le panneau",
@@ -1755,6 +1788,13 @@
     "keylessDeleteNotFound": "Aucune ligne ne correspond aux valeurs d'origine lors de la suppression. La table n'a pas de clé primaire et les données ont peut-être changé : actualisez puis réessayez.",
     "newRow": "NOUVELLE",
     "noData": "Aucune donnée à afficher",
+    "selectionSummary": "Résumé de la sélection",
+    "selectionCount": "Nombre",
+    "selectionSum": "Somme",
+    "selectionAverage": "Moyenne",
+    "selectionMinimum": "Minimum",
+    "selectionMaximum": "Maximum",
+    "selectionCopy": "Copier {{label}} : {{value}}",
     "editRow": "Modifier la ligne",
     "deleteRow": "Supprimer la ligne",
     "deleteRows": "Supprimer {{count}} lignes",
@@ -2340,8 +2380,23 @@
       "addCell": "Ajouter",
       "resizeResult": "Redimensionner le résultat",
       "runAll": "Tout exécuter",
-      "runAllTooltip": "Exécuter toutes les cellules SQL de haut en bas",
+      "runAllTooltip": "Exécuter les cellules SQL activées dans l’ordre des dépendances",
       "runCell": "Exécuter la cellule",
+      "execution": {
+        "runAffected": "Exécuter les cellules affectées",
+        "busy": "Une exécution du notebook est déjà en cours.",
+        "complete": "Exécution du notebook terminée",
+        "preflightFailed": "Exécution du notebook arrêtée avant toute requête SQL",
+        "cell": "Cellule n° {{number}}",
+        "self": "{{cell}} se référence elle-même.",
+        "cycle": "Dépendance circulaire : {{path}}.",
+        "missing": "{{cell}} référence {{reference}}, qui doit pointer vers une cellule SQL non vide.",
+        "disabled": "{{cell}} dépend de {{reference}}, qui est désactivée. Activez-la et réessayez.",
+        "guardDenied": "La requête n’a pas été approuvée.",
+        "unconfirmedWrite": "Le résultat de l’écriture n’a pas pu être confirmé. Vérifiez la base de données avant de relancer cette cellule.",
+        "blockedBy": "est bloquée par",
+        "changed": "a été ignorée car elle a été modifiée, désactivée ou supprimée."
+      },
       "deleteCell": "Supprimer la cellule",
       "copySource": "Copier la source",
       "copiedSource": "Source copiée dans le presse-papiers",
@@ -2364,7 +2419,7 @@
       "runningAll": "Exécution de toutes les cellules...",
       "cellResult": "{{count}} lignes · {{time}} ms",
       "stopOnError": "Arrêter en cas d’erreur",
-      "stopOnErrorTooltip": "Arrêter l’exécution lorsqu’une cellule échoue",
+      "stopOnErrorTooltip": "En cas d’échec, ignorer les cellules restantes sur cette base de données",
       "runAllComplete": "Exécution complète",
       "succeeded": "réussies",
       "failed": "échouées",
@@ -2402,7 +2457,8 @@
           "number": "Nombre",
           "boolean": "Booléen",
           "date": "Date",
-          "select": "Liste"
+          "select": "Liste",
+          "unknown": "Inconnu"
         },
         "issues": {
           "invalidNumber": "Saisissez un nombre tel que 42 ou -0.5",
@@ -2412,7 +2468,7 @@
           "noOptions": "Ajoutez au moins une option",
           "required": "Une valeur est requise",
           "emptyNeedsNull": "Saisissez une valeur ou cochez NULL",
-          "cellReference": "Une valeur typée ne peut pas contenir de référence à une cellule"
+          "unknownType": "Cette version de Tabularis ne connaît pas ce type"
         },
         "errors": {
           "invalid": "Le paramètre @{{name}} ne peut pas être envoyé : {{reason}}",
@@ -2420,7 +2476,7 @@
           "unsupported": "Le paramètre @{{name}} a un type et les paramètres typés ne sont pas disponibles sur cette connexion. Remettez-le sur Brut pour l'utiliser ici."
         }
       },
-      "parallelExecution": "Exécution parallèle (Tout exécuter)",
+      "parallelExecution": "Autoriser les lectures parallèles sur des bases de données distinctes",
       "disableCell": "Désactiver la cellule",
       "enableCell": "Activer la cellule",
       "cellDisabled": "Désactivée",
@@ -2547,6 +2603,9 @@
       "chartType": "Type de graphique",
       "typeBar": "Barres",
       "typeLine": "Lignes",
+      "typeArea": "Aires",
+      "typeScatter": "Nuage de points",
+      "typePie": "Secteurs",
       "xAxis": "Axe X",
       "yAxis": "Axe Y",
       "rowNumber": "Numéro de ligne",
@@ -2559,6 +2618,16 @@
       "emptyNoNumericHint": "Un graphique a besoin d'au moins une colonne numérique. La grille affiche toujours toutes les valeurs.",
       "emptySingleValueTitle": "Une seule valeur à tracer",
       "emptySingleValueHint": "Ajoutez une deuxième colonne pour l'axe X, ou renvoyez plus de lignes pour les tracer dans l'ordre. La grille affiche la valeur.",
+      "emptyScatterNoNumericXTitle": "Un nuage de points nécessite un axe X numérique",
+      "emptyScatterNoNumericXHint": "Choisissez une colonne numérique pour l'axe X. Un nuage de points compare deux colonnes numériques : le résultat doit donc en contenir au moins deux.",
+      "emptyScatterNoPairsTitle": "Aucune ligne n'a de valeur sur les deux axes",
+      "emptyScatterNoPairsHint": "Chaque ligne a NULL sur l'axe X ou sur l'axe Y. Choisissez d'autres colonnes ou filtrez les NULL.",
+      "emptyPieSeveralValuesTitle": "Un graphique en secteurs affiche une seule colonne de valeurs",
+      "emptyPieSeveralValuesHint": "Choisissez une seule colonne sur l'axe Y.",
+      "emptyPieNotPositiveTitle": "Un graphique en secteurs nécessite des valeurs positives",
+      "emptyPieNotPositiveHint": "Chaque secteur est une part du total : les valeurs ne peuvent pas être négatives et au moins une doit être supérieure à zéro. Un graphique en barres peut afficher ces valeurs.",
+      "emptyPieTooManySlicesTitle": "Trop de secteurs pour un graphique en secteurs",
+      "emptyPieTooManySlicesHint": "Un graphique en secteurs affiche jusqu'à {{max}} secteurs. Filtrez ou regroupez les lignes, ou utilisez un graphique en barres.",
       "showGrid": "Afficher la grille",
       "loadFailed": "Impossible de charger le graphique",
       "retry": "Réessayer",
@@ -2732,6 +2801,8 @@
     "exportSuccess": "Diagramme exporté",
     "exportDbml": "Exporter en DBML",
     "exportMarkdown": "Exporter en Markdown",
+    "exportDot": "Exporter en Graphviz (DOT)",
+    "exportHtml": "Exporter en HTML",
     "export": "Exporter",
     "legend": "Légende",
     "primaryKey": "Clé primaire",
@@ -3880,5 +3951,19 @@
     "saveBeforeExport": "Enregistrez vos modifications avant d'exporter.",
     "discardTitle": "Abandonner les notes non enregistrées ?",
     "discardMessage": "Vos modifications des notes n'ont pas été enregistrées. Fermer maintenant les supprimera."
+  },
+  "appMenu": {
+    "checkForUpdates": "Rechercher des mises à jour…",
+    "settings": "Réglages…",
+    "website": "Site web de Tabularis",
+    "reportIssue": "Signaler un problème…",
+    "discord": "Communauté Discord",
+    "newConnection": "Nouvelle connexion…",
+    "openConnections": "Ouvrir les connexions",
+    "commandPalette": "Palette de commandes",
+    "quickNavigator": "Navigateur rapide",
+    "searchActions": "Rechercher des actions",
+    "toggleSidebar": "Afficher/masquer la barre latérale",
+    "toggleRightSidebar": "Basculer la barre latérale droite"
   }
 }

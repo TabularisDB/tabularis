@@ -7,10 +7,15 @@ import {sanitizeKpiConfig} from './notebookKpi';
  * A well-formed param from an untrusted notebook file, or null. The name must
  * be a valid identifier (`\w+`) and the value a string. An entry without a
  * `type` is a raw parameter, as every parameter was before types existed, and
- * is kept as found. A typed entry must name a known type and carry booleans
- * and string options where it has them; it is stored in normalized form. Its
+ * is kept as found. A typed entry of a known type must carry booleans and
+ * string options where it has them; it is stored in normalized form. Its
  * value is not validated here: a typed parameter with an invalid value is kept,
  * so the panel can show what is wrong and the cell does not run with it.
+ *
+ * A type named by a non-empty string this build does not know (a later build
+ * may have added it) is kept as found too. Dropping the entry would leave its
+ * `@name` in the SQL for the engine to read, and the next save would remove it
+ * from the file; kept, it is shown as invalid and stops the cells that use it.
  */
 function sanitizeParam(raw: unknown): NotebookParam | null {
     if (typeof raw !== 'object' || raw === null) return null;
@@ -19,7 +24,9 @@ function sanitizeParam(raw: unknown): NotebookParam | null {
         return null;
     }
     if (type === undefined) return raw as NotebookParam;
-    if (!isParamType(type)) return null;
+    if (!isParamType(type)) {
+        return typeof type === 'string' && type !== '' ? (raw as NotebookParam) : null;
+    }
     if (isNull !== undefined && typeof isNull !== 'boolean') return null;
     if (required !== undefined && typeof required !== 'boolean') return null;
     const optionList = options ?? [];
@@ -44,12 +51,18 @@ function sanitizeParams(raw: unknown): NotebookParam[] | undefined {
     return params.length > 0 ? params : undefined;
 }
 
+interface NotebookFileOptions {
+    /** Carry local identity across save/eviction, never across import/export. */
+    preserveCellIds?: boolean;
+}
+
 export function serializeNotebook(
     title: string,
     cells: NotebookCell[],
     params?: NotebookParam[],
     stopOnError?: boolean,
     connectionId?: string,
+    {preserveCellIds = false}: NotebookFileOptions = {},
 ): NotebookFile {
     return {
         version: 2,
@@ -57,6 +70,7 @@ export function serializeNotebook(
         createdAt: new Date().toISOString(),
         ...(connectionId ? {connectionId} : {}),
         cells: cells.map((c) => ({
+            ...(preserveCellIds ? {id: c.id} : {}),
             type: c.type,
             content: c.content,
             ...(c.name ? {name: c.name} : {}),
@@ -95,7 +109,10 @@ export function validateNotebookFile(data: unknown): data is NotebookFile {
     );
 }
 
-export function deserializeNotebook(json: string): {
+export function deserializeNotebook(
+    json: string,
+    {preserveCellIds = false}: NotebookFileOptions = {},
+): {
     title: string;
     cells: NotebookCell[];
     params?: NotebookParam[];
@@ -113,12 +130,26 @@ export function deserializeNotebook(json: string): {
     }
 
     const raw = data as unknown as Record<string, unknown>;
+    const storedIds = new Set<string>();
+    const assignedIds = new Set<string>();
+    if (preserveCellIds) {
+        for (const {id} of data.cells) {
+            if (typeof id === 'string' && id.trim()) storedIds.add(id);
+        }
+    }
     return {
         title: data.title,
         cells: data.cells.map((c) => {
             const cellRaw = c as Record<string, unknown>;
+            let id = c.id;
+            if (typeof id !== 'string' || !storedIds.has(id) || assignedIds.has(id)) {
+                do {
+                    id = generateCellId();
+                } while (storedIds.has(id) || assignedIds.has(id));
+            }
+            assignedIds.add(id);
             return {
-                id: generateCellId(),
+                id,
                 type: c.type,
                 content: c.content,
                 name: cellRaw.name as string | undefined,

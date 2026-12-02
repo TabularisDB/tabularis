@@ -3,6 +3,11 @@
 // reports real dead code.
 #![cfg_attr(not(feature = "desktop"), allow(unused_imports, dead_code))]
 
+// Must stay first: its `eprintln!` replaces the panicking std macro in every
+// module declared below.
+#[macro_use]
+mod stderr;
+
 pub mod ai;
 pub mod ai_assistants;
 pub mod ai_activity;

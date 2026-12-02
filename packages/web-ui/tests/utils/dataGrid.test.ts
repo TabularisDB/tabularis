@@ -5,6 +5,8 @@ import {
     calculateSelectionRange,
     toggleSetValue,
     isZebraStripedRow,
+    getDataGridRowHeight,
+    getDataGridCellDensityClass,
     USE_DEFAULT_SENTINEL,
     resolveInsertionCellDisplay,
     resolveExistingCellDisplay,
@@ -31,6 +33,11 @@ import {
     isOriginalCellValue,
     navigateCell,
     toLogicalArrowKey,
+    summarizeSelection,
+    countSelectionSummaryCandidateCells,
+    MAX_SELECTION_SUMMARY_CELLS,
+    MAX_SELECTION_SUMMARY_VALUE_LENGTH,
+    MAX_SELECTION_SUMMARY_PARSE_CHARACTERS,
 } from '@/utils/dataGrid';
 import {rowsToCSV, rowsToCSVWithHeaders} from '@/utils/clipboard';
 
@@ -853,6 +860,10 @@ describe('dataGrid utils', () => {
         it('handles string pk values', () => {
             expect(serializePkKey({slug: 'hello-world'})).toBe('{"slug":"hello-world"}');
         });
+
+        it('rejects BigInt values because JSON.stringify cannot serialize them', () => {
+            expect(() => serializePkKey({id: BigInt(42)})).toThrow(TypeError);
+        });
     });
 
     describe('parsePasteMatrix', () => {
@@ -1328,6 +1339,40 @@ describe('dataGrid utils', () => {
             expect(isZebraStripedRow(3, false)).toBe(false);
         });
     });
+
+    describe('getDataGridRowHeight (#339)', () => {
+        it('keeps 35 px comfortable rows at every font size', () => {
+            for (const fontSize of [10, 14, 20]) {
+                expect(getDataGridRowHeight('comfortable', fontSize)).toBe(35);
+            }
+        });
+
+        it('scales compact rows with the font size, 1.75rem rounded to whole px', () => {
+            expect(getDataGridRowHeight('compact', 10)).toBe(18);
+            expect(getDataGridRowHeight('compact', 14)).toBe(25);
+            expect(getDataGridRowHeight('compact', 20)).toBe(35);
+        });
+
+        it('uses the default 14 px font size when none is set', () => {
+            expect(getDataGridRowHeight('compact', undefined)).toBe(25);
+            expect(getDataGridRowHeight('compact', 0)).toBe(25);
+        });
+
+        it('treats a missing or unknown density as comfortable', () => {
+            expect(getDataGridRowHeight(undefined, 14)).toBe(35);
+            expect(getDataGridRowHeight('spacious' as unknown as 'comfortable', 14)).toBe(35);
+        });
+    });
+
+    describe('getDataGridCellDensityClass (#339)', () => {
+        it('tightens the vertical padding and top-aligns inline content only for compact rows', () => {
+            expect(getDataGridCellDensityClass('compact')).toBe(
+                'py-0.5 [&_.inline-flex]:align-top',
+            );
+            expect(getDataGridCellDensityClass('comfortable')).toBe('py-1.5');
+            expect(getDataGridCellDensityClass(undefined)).toBe('py-1.5');
+        });
+    });
 });
 
 describe('getColumnLayoutKey', () => {
@@ -1615,5 +1660,287 @@ describe('navigateCell', () => {
     it('ignores keys that do not navigate', () => {
         expect(nav('Enter')).toBeNull();
         expect(nav('a', true)).toBeNull();
+    });
+});
+
+describe('summarizeSelection', () => {
+    it('returns the count for an empty selection', () => {
+        expect(summarizeSelection([])).toEqual({
+            count: 0,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+    });
+
+    it('summarizes one numeric cell', () => {
+        expect(summarizeSelection([42])).toEqual({
+            count: 1,
+            sum: '42',
+            average: '42',
+            minimum: '42',
+            maximum: '42',
+        });
+    });
+
+    it('handles integers, decimals, negative values, and numeric strings', () => {
+        expect(summarizeSelection([1, 2, 3])).toMatchObject({
+            sum: '6',
+            average: '2',
+            minimum: '1',
+            maximum: '3',
+        });
+        expect(summarizeSelection([1.25, 2.75])).toMatchObject({
+            sum: '4',
+            average: '2',
+            minimum: '1.25',
+            maximum: '2.75',
+        });
+        expect(summarizeSelection([-10, -2, 5])).toMatchObject({
+            sum: '-7',
+            average: '-2.333333333333',
+            minimum: '-10',
+            maximum: '5',
+        });
+        expect(summarizeSelection(['10', '20.5'])).toMatchObject({
+            sum: '30.5',
+            average: '15.25',
+            minimum: '10',
+            maximum: '20.5',
+        });
+    });
+
+    it('uses text metadata to exclude numeric-looking strings without losing DECIMAL precision', () => {
+        expect(
+            summarizeSelection(
+                ['00123', '90210', '9007199254740993.25', '0.75', 2n],
+                ['TEXT', 'VARCHAR(10)', 'DECIMAL(30,2)', 'NUMERIC', 'BIGINT'],
+            ),
+        ).toEqual({
+            count: 5,
+            sum: '9007199254740996',
+            average: '3002399751580332',
+            minimum: '0.75',
+            maximum: '9007199254740993.25',
+        });
+        expect(summarizeSelection(['00123', '90210'])?.sum).toBe('90333');
+    });
+
+    it('excludes null, undefined, blank, text, boolean, and unsupported values', () => {
+        expect(
+            summarizeSelection([null, undefined, '', '   ', 'abc', true, false, {}, 4]),
+        ).toMatchObject({
+            count: 9,
+            sum: '4',
+            average: '4',
+            minimum: '4',
+            maximum: '4',
+        });
+        expect(summarizeSelection([null, undefined, 'text', true])).toEqual({
+            count: 4,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+    });
+
+    it('supports BigInt and integers beyond Number.MAX_SAFE_INTEGER exactly', () => {
+        expect(summarizeSelection([9007199254740992n, 9007199254740993n])).toMatchObject({
+            sum: '18014398509481985',
+            average: '9007199254740992.5',
+            minimum: '9007199254740992',
+            maximum: '9007199254740993',
+        });
+        expect(summarizeSelection(['9007199254740992', '9007199254740994'])?.sum).toBe(
+            '18014398509481986',
+        );
+    });
+
+    it('suppresses overlong numeric strings with missing or numeric metadata', () => {
+        const overlong = '9'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH + 1);
+        expect(summarizeSelection([overlong, '1'])).toBeNull();
+        expect(summarizeSelection([overlong, '1'], ['NUMERIC', 'INTEGER'])).toBeNull();
+    });
+
+    it('suppresses a BigInt whose decimal representation exceeds the per-value limit', () => {
+        const overlong = 10n ** BigInt(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        expect(summarizeSelection([overlong, 1])).toBeNull();
+    });
+
+    it('preserves exact aggregation for a large numeric string within the per-value limit', () => {
+        const large = '9'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        const summary = summarizeSelection([large, '1']);
+        expect(summary?.sum).toBe((BigInt(large) + 1n).toString());
+    });
+
+    it('suppresses the entire summary when cumulative numeric input exceeds its budget', () => {
+        const supportedValue = '7'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        const values = Array.from(
+            {
+                length:
+                    Math.floor(MAX_SELECTION_SUMMARY_PARSE_CHARACTERS / supportedValue.length) + 1,
+            },
+            () => supportedValue,
+        );
+
+        expect(values.every((value) => value.length <= MAX_SELECTION_SUMMARY_VALUE_LENGTH)).toBe(
+            true,
+        );
+        expect(summarizeSelection(values)).toBeNull();
+    });
+
+    it('does not charge known text columns against the numeric parsing budget', () => {
+        const longText = 'x'.repeat(MAX_SELECTION_SUMMARY_PARSE_CHARACTERS + 1);
+        expect(summarizeSelection([longText, '2'], ['TEXT', 'INTEGER'])).toMatchObject({
+            count: 2,
+            sum: '2',
+            average: '2',
+            minimum: '2',
+            maximum: '2',
+        });
+    });
+
+    it('mixes BigInt, decimal, and exponent values without precision loss', () => {
+        expect(summarizeSelection([9007199254740993n, 0.125, '1.25e2', '1e-2'])).toEqual({
+            count: 4,
+            sum: '9007199254741118.135',
+            average: '2251799813685279.53375',
+            minimum: '0.01',
+            maximum: '9007199254740993',
+        });
+    });
+
+    it('handles large negative integers and decimal scaling', () => {
+        expect(summarizeSelection([-9007199254740993n, '-9007199254740994', 1.5])).toEqual({
+            count: 3,
+            sum: '-18014398509481985.5',
+            average: '-6004799503160661.833333333333',
+            minimum: '-9007199254740994',
+            maximum: '1.5',
+        });
+    });
+
+    it('rounds negative averages away from zero and normalizes negative zero', () => {
+        expect(summarizeSelection([-0.0000000000005])).toMatchObject({
+            average: '-0.000000000001',
+        });
+        expect(summarizeSelection([-0.0000000000004])).toMatchObject({
+            average: '0',
+        });
+    });
+
+    it('supports common exponent notation and rejects impractical exponents', () => {
+        expect(summarizeSelection(['1.25e2', '5e-1', '2e3'])).toMatchObject({
+            sum: '2125.5',
+            average: '708.5',
+            minimum: '0.5',
+            maximum: '2000',
+        });
+        expect(summarizeSelection(['1e10001', 1])).toMatchObject({
+            count: 2,
+            sum: '1',
+            average: '1',
+            minimum: '1',
+            maximum: '1',
+        });
+    });
+
+    it('bounds exponent and ordinary fractional scales at 1000 places', () => {
+        const smallest = `0.${'0'.repeat(999)}1`;
+        const tooSmall = `0.${'0'.repeat(1000)}1`;
+        expect(summarizeSelection(['1e-1000', 0])).toMatchObject({
+            count: 2,
+            sum: smallest,
+            minimum: '0',
+            maximum: smallest,
+        });
+        expect(summarizeSelection([smallest, 0])?.sum).toBe(smallest);
+        expect(summarizeSelection(['1e-1001', tooSmall, 2])).toMatchObject({
+            count: 3,
+            sum: '2',
+            average: '2',
+            minimum: '2',
+            maximum: '2',
+        });
+        expect(summarizeSelection(['1e1000'])?.sum).toBe(`1${'0'.repeat(1000)}`);
+        expect(summarizeSelection(['1e1001', 3])?.sum).toBe('3');
+    });
+
+    it('rejects NaN and infinite numbers', () => {
+        expect(summarizeSelection([NaN, Infinity, -Infinity, 1])).toMatchObject({
+            count: 4,
+            sum: '1',
+            average: '1',
+            minimum: '1',
+            maximum: '1',
+        });
+    });
+
+    it('formats decimal averages consistently', () => {
+        expect(summarizeSelection([1, 2])).toMatchObject({average: '1.5'});
+        expect(summarizeSelection([1, 1, 1, 2])).toMatchObject({average: '1.25'});
+        expect(summarizeSelection([1, 2, 3, 4, 5, 6])).toMatchObject({
+            average: '3.5',
+        });
+    });
+
+    it('does not mutate the input array', () => {
+        const values: unknown[] = [3, 1, 2];
+        const copy = [...values];
+        summarizeSelection(values);
+        expect(values).toEqual(copy);
+    });
+});
+
+describe('countSelectionSummaryCandidateCells', () => {
+    it('counts overlapping ranges, rows, and columns once', () => {
+        expect(
+            countSelectionSummaryCandidateCells({
+                rowCount: 4,
+                columnCount: 3,
+                visibleColumnIndices: [0, 1, 2],
+                hiddenColumnIndices: new Set(),
+                selectedRowIndices: new Set([1, 3]),
+                selectedColumnIndices: new Set([1, 2]),
+                cellRange: {minRow: 1, maxRow: 2, minCol: 0, maxCol: 1},
+            }),
+        ).toBe(11);
+    });
+
+    it('excludes hidden columns and saturates at the summary work budget', () => {
+        const hiddenColumnRangeCount = countSelectionSummaryCandidateCells({
+            rowCount: 2,
+            columnCount: 3,
+            visibleColumnIndices: [0, 2],
+            hiddenColumnIndices: new Set([1]),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([1]),
+            cellRange: {minRow: 0, maxRow: 1, minCol: 0, maxCol: 2},
+        });
+        expect(hiddenColumnRangeCount).toBe(4);
+
+        const underBudget = countSelectionSummaryCandidateCells({
+            rowCount: MAX_SELECTION_SUMMARY_CELLS,
+            columnCount: 1,
+            visibleColumnIndices: [0],
+            hiddenColumnIndices: new Set(),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([0]),
+            cellRange: null,
+        });
+        const overBudget = countSelectionSummaryCandidateCells({
+            rowCount: MAX_SELECTION_SUMMARY_CELLS + 1,
+            columnCount: 1,
+            visibleColumnIndices: [0],
+            hiddenColumnIndices: new Set(),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([0]),
+            cellRange: null,
+        });
+
+        expect(underBudget).toBe(MAX_SELECTION_SUMMARY_CELLS);
+        expect(overBudget).toBe(MAX_SELECTION_SUMMARY_CELLS + 1);
     });
 });

@@ -866,9 +866,18 @@
       "horizontal": "Horizontal",
       "vertical": "Vertical"
     },
+    "connectionColor": {
+      "title": "Color de la conexión",
+      "bottomBar": "Barra de color en la parte inferior",
+      "bottomBarDesc": "Muestra una barra gruesa con el color de la conexión en la parte inferior de la ventana para distinguir mejor las conexiones."
+    },
     "dataGrid": {
       "zebraStripes": "Fondo de filas alternas",
       "zebraStripesDesc": "Sombrea una fila de cada dos para seguir más fácilmente una fila en tablas anchas.",
+      "rowDensity": "Densidad de filas",
+      "rowDensityDesc": "Compacta usa filas más bajas con menos relleno, para que quepan más filas en pantalla.",
+      "rowDensityComfortable": "Cómoda",
+      "rowDensityCompact": "Compacta",
       "defaultSortDirection": "Dirección de orden predeterminada",
       "defaultSortDirectionDesc": "Orden inicial al hacer clic en el encabezado de una columna por primera vez.",
       "sortAscending": "Ascendente",
@@ -1161,6 +1170,9 @@
       "openFolder": "Abrir carpeta de plugins",
       "legacyGoogleSheetsOAuthHint": "Actualiza el plugin de Google Sheets para restaurar el inicio de sesión de Google en esta versión de Tabularis.",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "Guardar un archivo de un plugin",
+      "saveFileMessage": "«{{plugin}}» quiere descargar «{{fileName}}» ({{size}}).",
+      "saveFileConfirm": "Descargar",
       "installError": {
         "title": "Instalación fallida",
         "subtitle": "Ocurrió un error al instalar el plugin. Consulta los detalles a continuación.",
@@ -1239,6 +1251,7 @@
       "title": "Atajos de teclado",
       "searchPlaceholder": "Buscar acciones o atajos",
       "noMatches": "Ningún atajo coincide con la búsqueda.",
+      "customized": "personalizado",
       "categories": {
         "editor": "Editor",
         "navigation": "Navegación",
@@ -1286,7 +1299,10 @@
       "findInGrid": "Buscar en los resultados",
       "extendCellRangeToEdge": "Extender rango hasta el borde",
       "selectRow": "Seleccionar fila",
-      "selectColumn": "Seleccionar columna"
+      "selectColumn": "Seleccionar columna",
+      "showShortcuts": "Mostrar atajos de teclado",
+      "overlaySubtitle": "Pulsa ? fuera de un campo de texto para abrir esta lista",
+      "editInSettings": "Editar en la configuración"
     },
     "aiActivity": "Actividad IA",
     "storage": {
@@ -1480,6 +1496,9 @@
     "configError": "Configura el proveedor de IA en Configuración e ingresa un prompt."
   },
   "newConnection": {
+    "mcpApprovalMode": "Aprobación de consultas MCP",
+    "mcpApprovalInherit": "Heredar la configuración global ({{mode}})",
+    "mcpApprovalReadOnly": "Esta conexión de solo lectura bloquea las escrituras en todos los modos de aprobación.",
     "ssmForwardHint": "Se resuelve a {{document}}: reenvía a {{host}}:{{port}} a través del nodo administrado. Cambia la dirección de destino en la pestaña General; un host de bucle invertido significa el propio nodo.",
     "ssmIamHint": "Requiere ssm:StartSession sobre el destino y sobre el documento resuelto.",
     "ssmNotAvailable": "AWS SSM no está disponible para este controlador.",
@@ -1573,6 +1592,8 @@
     "save": "Guardar",
     "failSave": "Error al guardar la conexión",
     "selectSshConnection": "Seleccionar Conexión SSH",
+    "sshUserOverride": "Usuario SSH alternativo (opcional)",
+    "sshUserOverrideHint": "Déjalo vacío para usar el usuario predeterminado de la conexión SSH seleccionada.",
     "useSshConnection": "Usar Conexión SSH Existente",
     "createInlineSsh": "Configurar SSH en Línea",
     "manageSshConnections": "Gestionar Conexiones SSH",
@@ -1740,7 +1761,19 @@
       "noResults": "Sin resultados",
       "loadedRowsOnly": "Solo filas cargadas ({{loaded}})",
       "loadedRowsOfTotal": "Solo filas cargadas ({{loaded}} de {{total}})",
-      "loadedRowsHint": "La búsqueda solo recorre las filas ya cargadas en la cuadrícula. Filtra la tabla o ajusta la consulta para buscar en todas las filas."
+      "loadedRowsHint": "La búsqueda solo recorre las filas ya cargadas en la cuadrícula. Filtra la tabla o ajusta la consulta para buscar en todas las filas.",
+      "wholeCell": "Coincidir con toda la celda",
+      "regex": "Usar expresión regular",
+      "invalidRegex": "Expresión regular no válida",
+      "scope": "Buscar en",
+      "allColumns": "Todas las columnas",
+      "selectedColumns": "Columnas seleccionadas",
+      "replaceOptions": "Reemplazar…",
+      "replacement": "Reemplazar por",
+      "replaceCurrent": "Reemplazar",
+      "replaceAll": "Reemplazar todo",
+      "replaceSummary": "Celdas reemplazadas: {{replaced}} · Omitidas: {{skipped}}",
+      "replaceLoadedRowsHint": "Solo se pueden modificar las filas cargadas. Los cambios quedan pendientes hasta que los guardes."
     },
     "noRowIdentity": "No se pueden editar las filas: \"{{table}}\" no tiene clave primaria, por lo que la edición requiere que el resultado incluya todas las columnas de la tabla. Selecciona todas las columnas (p. ej. SELECT *) o añade una clave primaria.",
     "resizeRelatedPanel": "Arrastra para redimensionar el panel",
@@ -1748,6 +1781,13 @@
     "keylessDeleteNotFound": "Ninguna fila coincidió con los valores originales al eliminar. La tabla no tiene clave primaria y los datos pueden haber cambiado: actualiza y vuelve a intentarlo.",
     "newRow": "NUEVA",
     "noData": "No hay datos para mostrar",
+    "selectionSummary": "Resumen de la selección",
+    "selectionCount": "Cantidad",
+    "selectionSum": "Suma",
+    "selectionAverage": "Promedio",
+    "selectionMinimum": "Mínimo",
+    "selectionMaximum": "Máximo",
+    "selectionCopy": "Copiar {{label}}: {{value}}",
     "editRow": "Editar Fila",
     "deleteRow": "Eliminar Fila",
     "deleteRows": "Eliminar {{count}} filas",
@@ -2277,8 +2317,23 @@
       "addCell": "Añadir",
       "resizeResult": "Redimensionar resultado",
       "runAll": "Ejecutar Todo",
-      "runAllTooltip": "Ejecutar todas las celdas SQL de arriba a abajo",
+      "runAllTooltip": "Ejecutar todas las celdas SQL activadas en orden de dependencia",
       "runCell": "Ejecutar Celda",
+      "execution": {
+        "runAffected": "Ejecutar celdas afectadas",
+        "busy": "El cuaderno ya se está ejecutando.",
+        "complete": "Ejecución del cuaderno completada",
+        "preflightFailed": "Se detuvo la ejecución del cuaderno antes de ejecutar SQL",
+        "cell": "Celda n.º {{number}}",
+        "self": "{{cell}} se referencia a sí misma.",
+        "cycle": "Dependencia circular: {{path}}.",
+        "missing": "{{cell}} hace referencia a {{reference}}, que debe apuntar a una celda SQL no vacía.",
+        "disabled": "{{cell}} necesita {{reference}}, que está desactivada. Actívala y vuelve a intentarlo.",
+        "guardDenied": "La consulta no se aprobó.",
+        "unconfirmedWrite": "No se pudo confirmar el resultado de la escritura. Revisa la base de datos antes de volver a ejecutar esta celda.",
+        "blockedBy": "se bloqueó por",
+        "changed": "se omitió porque se editó, desactivó o eliminó."
+      },
       "deleteCell": "Eliminar Celda",
       "copySource": "Copiar código fuente",
       "copiedSource": "Código copiado al portapapeles",
@@ -2301,7 +2356,7 @@
       "runningAll": "Ejecutando todas las celdas...",
       "cellResult": "{{count}} filas · {{time}}ms",
       "stopOnError": "Detener en Error",
-      "stopOnErrorTooltip": "Detener la ejecución cuando una celda falla",
+      "stopOnErrorTooltip": "Tras un error, omitir las celdas restantes de esa base de datos",
       "runAllComplete": "Ejecución Completada",
       "succeeded": "exitosas",
       "failed": "fallidas",
@@ -2339,7 +2394,8 @@
           "number": "Número",
           "boolean": "Booleano",
           "date": "Fecha",
-          "select": "Lista"
+          "select": "Lista",
+          "unknown": "Desconocido"
         },
         "issues": {
           "invalidNumber": "Introduce un número como 42 o -0.5",
@@ -2349,7 +2405,7 @@
           "noOptions": "Añade al menos una opción",
           "required": "Se requiere un valor",
           "emptyNeedsNull": "Introduce un valor o marca NULL",
-          "cellReference": "Un valor con tipo no puede contener una referencia a una celda"
+          "unknownType": "Esta versión de Tabularis no conoce este tipo"
         },
         "errors": {
           "invalid": "El parámetro @{{name}} no se puede enviar: {{reason}}",
@@ -2357,7 +2413,7 @@
           "unsupported": "El parámetro @{{name}} tiene un tipo y los parámetros con tipo no están disponibles en esta conexión. Vuelve a ponerlo en Sin formato para usarlo aquí."
         }
       },
-      "parallelExecution": "Ejecución Paralela (Ejecutar Todo)",
+      "parallelExecution": "Permitir lecturas en paralelo en distintas bases de datos",
       "disableCell": "Desactivar celda",
       "enableCell": "Activar celda",
       "cellDisabled": "Desactivada",
@@ -2484,6 +2540,9 @@
       "chartType": "Tipo de gráfico",
       "typeBar": "Barras",
       "typeLine": "Líneas",
+      "typeArea": "Áreas",
+      "typeScatter": "Dispersión",
+      "typePie": "Sectores",
       "xAxis": "Eje X",
       "yAxis": "Eje Y",
       "rowNumber": "Número de fila",
@@ -2496,6 +2555,16 @@
       "emptyNoNumericHint": "Un gráfico necesita al menos una columna numérica. La cuadrícula sigue mostrando todos los valores.",
       "emptySingleValueTitle": "Solo hay un valor para representar",
       "emptySingleValueHint": "Añade una segunda columna para el eje X o devuelve más filas para representarlas en orden. La cuadrícula muestra el valor.",
+      "emptyScatterNoNumericXTitle": "Un gráfico de dispersión necesita un eje X numérico",
+      "emptyScatterNoNumericXHint": "Elige una columna numérica para el eje X. Un gráfico de dispersión compara dos columnas numéricas, así que el resultado necesita al menos dos.",
+      "emptyScatterNoPairsTitle": "Ninguna fila tiene valores en ambos ejes",
+      "emptyScatterNoPairsHint": "Cada fila tiene NULL en el eje X o en el eje Y. Elige otras columnas o filtra los NULL.",
+      "emptyPieSeveralValuesTitle": "Un gráfico de sectores muestra una sola columna de valores",
+      "emptyPieSeveralValuesHint": "Elige una sola columna en el eje Y.",
+      "emptyPieNotPositiveTitle": "Un gráfico de sectores necesita valores positivos",
+      "emptyPieNotPositiveHint": "Cada sector es una parte del total, así que los valores no pueden ser negativos y al menos uno debe ser mayor que cero. Un gráfico de barras puede mostrar estos valores.",
+      "emptyPieTooManySlicesTitle": "Demasiados sectores para un gráfico de sectores",
+      "emptyPieTooManySlicesHint": "Un gráfico de sectores muestra hasta {{max}} sectores. Filtra o agrupa las filas, o usa un gráfico de barras.",
       "showGrid": "Mostrar cuadrícula",
       "loadFailed": "No se pudo cargar el gráfico",
       "retry": "Reintentar",
@@ -2667,6 +2736,8 @@
     "exportSuccess": "Diagrama exportado",
     "exportDbml": "Exportar como DBML",
     "exportMarkdown": "Exportar como Markdown",
+    "exportDot": "Exportar como Graphviz (DOT)",
+    "exportHtml": "Exportar como HTML",
     "export": "Exportar",
     "legend": "Leyenda",
     "primaryKey": "Clave primaria",
@@ -3638,5 +3709,19 @@
     "saveBeforeExport": "Guarda tus cambios antes de exportar.",
     "discardTitle": "¿Descartar las notas sin guardar?",
     "discardMessage": "Los cambios en las notas no se han guardado. Si cierras ahora, se perderán."
+  },
+  "appMenu": {
+    "checkForUpdates": "Buscar actualizaciones…",
+    "settings": "Ajustes…",
+    "website": "Sitio web de Tabularis",
+    "reportIssue": "Informar de un problema…",
+    "discord": "Comunidad de Discord",
+    "newConnection": "Nueva conexión…",
+    "openConnections": "Abrir conexiones",
+    "commandPalette": "Paleta de comandos",
+    "quickNavigator": "Navegador rápido",
+    "searchActions": "Buscar acciones",
+    "toggleSidebar": "Mostrar/ocultar barra lateral",
+    "toggleRightSidebar": "Alternar barra lateral derecha"
   }
 }

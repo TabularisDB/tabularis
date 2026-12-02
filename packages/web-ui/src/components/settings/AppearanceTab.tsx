@@ -162,6 +162,18 @@ export function AppearanceTab() {
                         </SettingRow>
                     </SettingSection>
 
+                    <SettingSection title={t('settings.connectionColor.title')}>
+                        <SettingRow
+                            label={t('settings.connectionColor.bottomBar')}
+                            description={t('settings.connectionColor.bottomBarDesc')}
+                        >
+                            <SettingToggle
+                                checked={settings.connectionColorBar ?? false}
+                                onChange={(v) => updateSetting('connectionColorBar', v)}
+                            />
+                        </SettingRow>
+                    </SettingSection>
+
                     <SettingSection title={t('settings.dataGrid.title')}>
                         <SettingRow
                             label={t('settings.dataGrid.stickyHeaders')}
@@ -179,6 +191,29 @@ export function AppearanceTab() {
                             <SettingToggle
                                 checked={settings.resultZebraStripes ?? false}
                                 onChange={(v) => updateSetting('resultZebraStripes', v)}
+                            />
+                        </SettingRow>
+                        <SettingRow
+                            label={t('settings.dataGrid.rowDensity')}
+                            description={t('settings.dataGrid.rowDensityDesc')}
+                        >
+                            <SettingButtonGroup
+                                value={
+                                    settings.resultGridDensity === 'compact'
+                                        ? 'compact'
+                                        : 'comfortable'
+                                }
+                                onChange={(v) => updateSetting('resultGridDensity', v)}
+                                options={[
+                                    {
+                                        value: 'comfortable',
+                                        label: t('settings.dataGrid.rowDensityComfortable'),
+                                    },
+                                    {
+                                        value: 'compact',
+                                        label: t('settings.dataGrid.rowDensityCompact'),
+                                    },
+                                ]}
                             />
                         </SettingRow>
                         <SettingRow

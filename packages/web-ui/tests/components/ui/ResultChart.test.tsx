@@ -36,18 +36,21 @@ vi.mock('@/hooks/useChartPalette', () => ({
 interface MockPlotProps {
     type: string;
     data: unknown[];
-    series: {key: string; name: string; color: string; dash?: string}[];
+    series: {key: string; name: string; color: string; dash?: string; shape?: string}[];
     animate: boolean;
+    xName?: string;
 }
 
 vi.mock('@/components/ui/ResultChartPlot', () => ({
-    ResultChartPlot: ({type, data, series, animate}: MockPlotProps) => (
+    ResultChartPlot: ({type, data, series, animate, xName}: MockPlotProps) => (
         <div
             data-testid={`${type}-chart`}
             data-points={data.length}
             data-series={series.map((s) => s.name).join(',')}
             data-colors={series.map((s) => s.color).join(',')}
             data-dashes={series.map((s) => s.dash ?? 'solid').join(',')}
+            data-shapes={series.map((s) => s.shape ?? 'none').join(',')}
+            data-x-name={xName}
             data-animate={String(animate)}
         />
     ),
@@ -360,6 +363,178 @@ describe('ResultChart', () => {
             expect(
                 screen.getByRole('button', {name: 'editor.resultChart.showGrid'}),
             ).toBeInTheDocument();
+        });
+    });
+
+    describe('area, scatter and pie charts', () => {
+        const chartAs = (
+            type: ResultChartConfig['type'],
+            labelIndex: number,
+            valueIndices: number[],
+        ): ResultChartConfig => ({type, labelIndex, valueIndices, columns: sales.columns});
+
+        it('offers every chart type in the picker', () => {
+            render(<ResultChart result={sales} config={null} onConfigChange={vi.fn()} />);
+            const group = screen.getByRole('group', {name: 'editor.resultChart.chartType'});
+            expect(Array.from(group.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
+                'editor.resultChart.typeBar',
+                'editor.resultChart.typeLine',
+                'editor.resultChart.typeArea',
+                'editor.resultChart.typeScatter',
+                'editor.resultChart.typePie',
+            ]);
+        });
+
+        it('draws area series with a dash for each one after the first', () => {
+            render(
+                <ResultChart
+                    result={sales}
+                    config={chartAs('area', 1, [2, 3])}
+                    onConfigChange={vi.fn()}
+                />,
+            );
+            const chart = screen.getByTestId('area-chart');
+            expect(chart).toHaveAttribute('data-series', 'revenue,cost');
+            const dashes = chart.getAttribute('data-dashes')!.split(',');
+            expect(dashes[0]).toBe('solid');
+            expect(dashes[1]).not.toBe('solid');
+        });
+
+        it('plots a scatter against a numeric X with its own marker per series', () => {
+            render(
+                <ResultChart
+                    result={sales}
+                    config={chartAs('scatter', 3, [2, 0])}
+                    onConfigChange={vi.fn()}
+                />,
+            );
+            const chart = screen.getByTestId('scatter-chart');
+            expect(chart).toHaveAttribute('data-series', 'revenue,id');
+            expect(chart).toHaveAttribute('data-shapes', 'circle,square');
+            expect(chart).toHaveAttribute('data-x-name', 'cost');
+            expect(chart).toHaveAttribute('data-colors', 'c0,c1');
+        });
+
+        it('explains why a scatter needs a numeric X instead of drawing it', () => {
+            const onConfigChange = vi.fn();
+            const {rerender} = render(
+                <ResultChart result={sales} config={null} onConfigChange={onConfigChange} />,
+            );
+            // X is the text column "region": the picker says why before it is picked.
+            const scatter = screen.getByRole('button', {name: 'editor.resultChart.typeScatter'});
+            expect(scatter).toHaveAttribute(
+                'title',
+                'editor.resultChart.emptyScatterNoNumericXTitle',
+            );
+            expect(scatter).toBeEnabled();
+            expect(
+                screen.getByRole('button', {name: 'editor.resultChart.typeArea'}),
+            ).not.toHaveAttribute('title');
+            fireEvent.click(scatter);
+            expect(onConfigChange).toHaveBeenCalledWith(chartAs('scatter', 1, [2]));
+
+            rerender(
+                <ResultChart
+                    result={sales}
+                    config={chartAs('scatter', 1, [2])}
+                    onConfigChange={onConfigChange}
+                />,
+            );
+            expect(
+                screen.getByText('editor.resultChart.emptyScatterNoNumericXTitle'),
+            ).toBeInTheDocument();
+            expect(
+                screen.getByText('editor.resultChart.emptyScatterNoNumericXHint'),
+            ).toBeInTheDocument();
+            expect(screen.queryByRole('figure')).not.toBeInTheDocument();
+            // The axis pickers stay, so the X column can be changed right there.
+            expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveDisplayValue('region');
+        });
+
+        it('explains why a pie shows one value column, and one Y click fixes it', () => {
+            const onConfigChange = vi.fn();
+            const several = chartAs('pie', 1, [2, 3]);
+            render(<ResultChart result={sales} config={several} onConfigChange={onConfigChange} />);
+            expect(
+                screen.getByText('editor.resultChart.emptyPieSeveralValuesTitle'),
+            ).toBeInTheDocument();
+            expect(
+                screen.getByText('editor.resultChart.emptyPieSeveralValuesHint'),
+            ).toBeInTheDocument();
+            expect(screen.queryByRole('figure')).not.toBeInTheDocument();
+            fireEvent.click(screen.getByRole('button', {name: 'cost'}));
+            expect(onConfigChange).toHaveBeenCalledWith({...several, valueIndices: [3]});
+        });
+
+        it('draws a pie of one column and swaps that column on a Y click', () => {
+            const onConfigChange = vi.fn();
+            const pie = chartAs('pie', 1, [2]);
+            render(<ResultChart result={sales} config={pie} onConfigChange={onConfigChange} />);
+            expect(screen.getByTestId('pie-chart')).toHaveAttribute('data-series', 'revenue');
+            // Slices take their colours from the rows, so the column has no colour key.
+            const revenue = screen.getByRole('button', {name: 'revenue'});
+            expect(revenue).toHaveAttribute('aria-pressed', 'true');
+            expect(revenue.querySelector('svg')).toBeNull();
+            fireEvent.click(screen.getByRole('button', {name: 'cost'}));
+            expect(onConfigChange).toHaveBeenCalledWith({...pie, valueIndices: [3]});
+        });
+
+        it('limits pie slices to the colours the theme can tell apart', () => {
+            // The mocked theme has six series colours.
+            const regions: QueryResult = {
+                columns: ['region', 'revenue'],
+                rows: Array.from({length: 7}, (_, i) => [`r${i}`, i + 1]),
+                affected_rows: 0,
+            };
+            translations.length = 0;
+            render(
+                <ResultChart
+                    result={regions}
+                    config={{
+                        type: 'pie',
+                        labelIndex: 0,
+                        valueIndices: [1],
+                        columns: regions.columns,
+                    }}
+                    onConfigChange={vi.fn()}
+                />,
+            );
+            expect(
+                screen.getByText('editor.resultChart.emptyPieTooManySlicesTitle'),
+            ).toBeInTheDocument();
+            const hint = translations.find(
+                (c) => c.key === 'editor.resultChart.emptyPieTooManySlicesHint',
+            );
+            expect(hint?.options).toEqual({max: 6});
+        });
+
+        it('explains why a pie cannot show negative values', () => {
+            const balances: QueryResult = {
+                columns: ['account', 'balance'],
+                rows: [
+                    ['a', 10],
+                    ['b', -4],
+                ],
+                affected_rows: 0,
+            };
+            render(
+                <ResultChart
+                    result={balances}
+                    config={{
+                        type: 'pie',
+                        labelIndex: 0,
+                        valueIndices: [1],
+                        columns: balances.columns,
+                    }}
+                    onConfigChange={vi.fn()}
+                />,
+            );
+            expect(
+                screen.getByText('editor.resultChart.emptyPieNotPositiveTitle'),
+            ).toBeInTheDocument();
+            expect(
+                screen.getByRole('button', {name: 'editor.resultChart.typeBar'}),
+            ).not.toHaveAttribute('title');
         });
     });
 

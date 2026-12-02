@@ -837,9 +837,18 @@
       "horizontal": "水平",
       "vertical": "垂直"
     },
+    "connectionColor": {
+      "title": "连接颜色",
+      "bottomBar": "底部颜色栏",
+      "bottomBarDesc": "在窗口底部显示一条使用连接颜色的粗颜色栏，使连接更容易区分。"
+    },
     "dataGrid": {
       "zebraStripes": "交替行背景",
       "zebraStripesDesc": "为每隔一行添加底色，便于在宽表中横向追踪某一行。",
+      "rowDensity": "行密度",
+      "rowDensityDesc": "紧凑模式使用更矮的行和更少的内边距，让屏幕显示更多行。",
+      "rowDensityComfortable": "舒适",
+      "rowDensityCompact": "紧凑",
       "defaultSortDirection": "默认排序方向",
       "defaultSortDirectionDesc": "首次点击列标题时的初始排序顺序。",
       "sortAscending": "升序",
@@ -1089,6 +1098,9 @@
       "openFolder": "打开插件文件夹",
       "legacyGoogleSheetsOAuthHint": "请更新 Google Sheets 插件，以在此 Tabularis 版本中恢复 Google 登录。",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "从插件保存文件",
+      "saveFileMessage": "“{{plugin}}”想要下载“{{fileName}}”({{size}})。",
+      "saveFileConfirm": "下载",
       "installError": {
         "title": "安装失败",
         "subtitle": "安装插件时发生错误。请参阅下面的详细信息。",
@@ -1167,6 +1179,7 @@
       "title": "键盘快捷键",
       "searchPlaceholder": "搜索操作或快捷键",
       "noMatches": "没有匹配的快捷键。",
+      "customized": "已自定义",
       "categories": {
         "editor": "编辑器",
         "navigation": "导航",
@@ -1213,7 +1226,10 @@
       "findInGrid": "在结果中查找",
       "extendCellRangeToEdge": "扩展单元格范围至边缘",
       "selectRow": "选择行",
-      "selectColumn": "选择列"
+      "selectColumn": "选择列",
+      "showShortcuts": "显示键盘快捷键",
+      "overlaySubtitle": "在文本输入框之外按 ? 即可打开此列表",
+      "editInSettings": "在设置中编辑"
     },
     "aiActivity": "AI 活动",
     "storage": {
@@ -1421,6 +1437,9 @@
     "configError": "请在设置中配置 AI 提供商并输入提示词。"
   },
   "newConnection": {
+    "mcpApprovalMode": "MCP 查询审批",
+    "mcpApprovalInherit": "继承全局设置（{{mode}}）",
+    "mcpApprovalReadOnly": "此只读连接在所有审批模式下都会拦截写入。",
     "ssmForwardHint": "解析为 {{document}}：通过托管节点转发到 {{host}}:{{port}}。在“常规”选项卡中修改目标地址；回环地址表示节点自身。",
     "ssmIamHint": "需要对目标和解析出的文档具有 ssm:StartSession 权限。",
     "ssmNotAvailable": "此驱动不支持 AWS SSM。",
@@ -1514,6 +1533,8 @@
     "save": "保存",
     "failSave": "保存连接失败",
     "selectSshConnection": "选择 SSH 连接",
+    "sshUserOverride": "覆盖 SSH 用户名（可选）",
+    "sshUserOverrideHint": "留空则使用所选 SSH 连接的默认用户。",
     "useSshConnection": "使用现有 SSH 连接",
     "createInlineSsh": "配置内联 SSH",
     "manageSshConnections": "管理 SSH 连接",
@@ -1680,7 +1701,19 @@
       "noResults": "无结果",
       "loadedRowsOnly": "仅已加载的行（{{loaded}}）",
       "loadedRowsOfTotal": "仅已加载的行（{{loaded}}/{{total}}）",
-      "loadedRowsHint": "查找只在结果网格中已加载的行内进行。如需搜索所有行，请筛选表格或调整查询。"
+      "loadedRowsHint": "查找只在结果网格中已加载的行内进行。如需搜索所有行，请筛选表格或调整查询。",
+      "wholeCell": "匹配整个单元格",
+      "regex": "使用正则表达式",
+      "invalidRegex": "正则表达式无效",
+      "scope": "查找范围",
+      "allColumns": "所有列",
+      "selectedColumns": "选中的列",
+      "replaceOptions": "替换…",
+      "replacement": "替换为",
+      "replaceCurrent": "替换",
+      "replaceAll": "全部替换",
+      "replaceSummary": "已替换 {{replaced}} 个单元格，跳过 {{skipped}} 个",
+      "replaceLoadedRowsHint": "只能替换已加载行中的内容。更改会在保存后生效。"
     },
     "noRowIdentity": "无法编辑行:\"{{table}}\" 没有主键,因此编辑要求结果包含表的所有列。请选择所有列(例如 SELECT *)或添加主键。",
     "resizeRelatedPanel": "拖动以调整面板大小",
@@ -1688,6 +1721,13 @@
     "keylessDeleteNotFound": "删除时没有行与原始值匹配。该表没有主键,数据可能已更改,请刷新后重试。",
     "newRow": "新建",
     "noData": "无数据显示",
+    "selectionSummary": "选择摘要",
+    "selectionCount": "计数",
+    "selectionSum": "总和",
+    "selectionAverage": "平均值",
+    "selectionMinimum": "最小值",
+    "selectionMaximum": "最大值",
+    "selectionCopy": "复制{{label}}：{{value}}",
     "editRow": "编辑行",
     "deleteRow": "删除行",
     "deleteRows": "删除 {{count}} 行",
@@ -2269,8 +2309,23 @@
       "addCell": "添加",
       "resizeResult": "调整结果大小",
       "runAll": "全部运行",
-      "runAllTooltip": "从上到下执行所有 SQL 单元格",
+      "runAllTooltip": "按依赖顺序运行所有已启用的 SQL 单元格",
       "runCell": "运行单元格",
+      "execution": {
+        "runAffected": "运行受影响的单元格",
+        "busy": "已有笔记本运行正在进行。",
+        "complete": "笔记本运行完成",
+        "preflightFailed": "已在执行 SQL 前停止笔记本运行",
+        "cell": "单元格 #{{number}}",
+        "self": "{{cell}} 引用了自身。",
+        "cycle": "循环依赖：{{path}}。",
+        "missing": "{{cell}} 引用了 {{reference}}，但目标必须是非空的 SQL 单元格。",
+        "disabled": "{{cell}} 依赖的 {{reference}} 已禁用。请启用该单元格后重试。",
+        "guardDenied": "查询未获准执行。",
+        "unconfirmedWrite": "无法确认写入结果。请先检查数据库，再重新运行此单元格。",
+        "blockedBy": "被以下单元格阻止：",
+        "changed": "因被编辑、禁用或移除而跳过。"
+      },
       "deleteCell": "删除单元格",
       "copySource": "复制源代码",
       "copiedSource": "源代码已复制到剪贴板",
@@ -2293,7 +2348,7 @@
       "runningAll": "正在运行所有单元格...",
       "cellResult": "{{count}} 行 · {{time}}毫秒",
       "stopOnError": "出错时停止",
-      "stopOnErrorTooltip": "当单元格失败时停止执行",
+      "stopOnErrorTooltip": "发生错误时，跳过该数据库中的剩余单元格",
       "runAllComplete": "全部运行完成",
       "succeeded": "成功",
       "failed": "失败",
@@ -2331,7 +2386,8 @@
           "number": "数字",
           "boolean": "布尔值",
           "date": "日期",
-          "select": "列表"
+          "select": "列表",
+          "unknown": "未知"
         },
         "issues": {
           "invalidNumber": "请输入数字，例如 42 或 -0.5",
@@ -2341,7 +2397,7 @@
           "noOptions": "请至少添加一个选项",
           "required": "必须提供值",
           "emptyNeedsNull": "请输入值或勾选 NULL",
-          "cellReference": "带类型的值不能包含单元格引用"
+          "unknownType": "此版本的 Tabularis 无法识别该类型"
         },
         "errors": {
           "invalid": "无法发送参数 @{{name}}：{{reason}}",
@@ -2349,7 +2405,7 @@
           "unsupported": "参数 @{{name}} 带有类型，但此连接不支持带类型的参数。请将其改回“原始”后再在此处使用。"
         }
       },
-      "parallelExecution": "并行执行（全部运行）",
+      "parallelExecution": "允许在不同数据库上并行读取",
       "disableCell": "禁用单元格",
       "enableCell": "启用单元格",
       "cellDisabled": "已禁用",
@@ -2467,6 +2523,9 @@
       "chartType": "图表类型",
       "typeBar": "柱状",
       "typeLine": "折线",
+      "typeArea": "面积",
+      "typeScatter": "散点",
+      "typePie": "饼",
       "xAxis": "X 轴",
       "yAxis": "Y 轴",
       "rowNumber": "行号",
@@ -2479,6 +2538,16 @@
       "emptyNoNumericHint": "图表至少需要一个数值列。表格中仍可查看所有值。",
       "emptySingleValueTitle": "只有一个值可绘制",
       "emptySingleValueHint": "请为 X 轴添加第二列，或返回更多行以按顺序绘制。表格中可查看该值。",
+      "emptyScatterNoNumericXTitle": "散点图需要数值 X 轴",
+      "emptyScatterNoNumericXHint": "请为 X 轴选择一个数值列。散点图比较两个数值列，因此结果至少需要两个数值列。",
+      "emptyScatterNoPairsTitle": "没有任何行在两个轴上都有值",
+      "emptyScatterNoPairsHint": "每一行的 X 轴或 Y 轴都是 NULL。请选择其他列，或筛除 NULL 值。",
+      "emptyPieSeveralValuesTitle": "饼图只显示一个数值列",
+      "emptyPieSeveralValuesHint": "请在 Y 轴上只选择一列。",
+      "emptyPieNotPositiveTitle": "饼图需要正值",
+      "emptyPieNotPositiveHint": "每个扇区是总数的一部分，因此值不能为负，且至少有一个值大于零。柱状图可以显示这些值。",
+      "emptyPieTooManySlicesTitle": "扇区太多，无法绘制饼图",
+      "emptyPieTooManySlicesHint": "饼图最多显示 {{max}} 个扇区。请筛选或分组这些行，或改用柱状图。",
       "showGrid": "显示表格",
       "loadFailed": "无法加载图表",
       "retry": "重试",
@@ -2637,6 +2706,8 @@
     "exportSuccess": "图表已导出",
     "exportDbml": "导出为 DBML",
     "exportMarkdown": "导出为 Markdown",
+    "exportDot": "导出为 Graphviz (DOT)",
+    "exportHtml": "导出为 HTML",
     "export": "导出",
     "legend": "图例",
     "primaryKey": "主键",
@@ -3640,5 +3711,19 @@
     "saveBeforeExport": "导出前请先保存更改。",
     "discardTitle": "放弃未保存的备注？",
     "discardMessage": "备注的更改尚未保存。现在关闭将丢失这些更改。"
+  },
+  "appMenu": {
+    "checkForUpdates": "检查更新…",
+    "settings": "设置…",
+    "website": "Tabularis 官网",
+    "reportIssue": "报告问题…",
+    "discord": "Discord 社区",
+    "newConnection": "新建连接…",
+    "openConnections": "打开连接",
+    "commandPalette": "命令面板",
+    "quickNavigator": "快速导航",
+    "searchActions": "搜索操作",
+    "toggleSidebar": "切换侧边栏",
+    "toggleRightSidebar": "切换右侧边栏"
   }
 }
