@@ -90,8 +90,11 @@ pub(crate) const WEBSTORM: JetBrainsProduct = JetBrainsProduct {
     dir_prefix: "WebStorm",
 };
 
-/// Every supported IDE, in the order of the import modal: DataGrip and
-/// IntelliJ IDEA first, then alphabetical.
+/// Picker group of every JetBrains source.
+pub(crate) const GROUP: &str = "jetbrains";
+
+/// Every supported IDE, in the order that `all_importers()` registers them.
+/// The import modal sorts the sources by name.
 pub(crate) const ALL_PRODUCTS: [JetBrainsProduct; 10] = [
     DATAGRIP,
     INTELLIJ_IDEA,
@@ -153,6 +156,9 @@ impl ForeignAppImporter for JetBrainsImporter {
     }
     fn display_name(&self) -> &'static str {
         self.product.display_name
+    }
+    fn group(&self) -> Option<&'static str> {
+        Some(GROUP)
     }
     async fn is_available(&self) -> bool {
         !self.locations().is_empty()

@@ -314,6 +314,22 @@ fn every_jetbrains_product_is_registered() {
         let importer =
             importer_by_id(product.id).unwrap_or_else(|| panic!("{} is registered", product.id));
         assert_eq!(importer.display_name(), product.display_name);
+        assert_eq!(importer.group(), Some(jetbrains::GROUP));
+    }
+}
+
+#[test]
+fn only_jetbrains_sources_have_a_picker_group() {
+    for importer in super::all_importers() {
+        let is_jetbrains = jetbrains::ALL_PRODUCTS
+            .iter()
+            .any(|product| product.id == importer.id());
+        assert_eq!(
+            importer.group().is_some(),
+            is_jetbrains,
+            "{}",
+            importer.id()
+        );
     }
 }
 

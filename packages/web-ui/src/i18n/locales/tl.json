@@ -636,7 +636,14 @@
       "title": "Mag-import mula sa App",
       "subtitle": "Mag-import ng mga koneksyon mula sa ibang naka-install na SQL client",
       "previewSubtitle": "Suriin ang mga koneksyon mula sa {{source}}",
-      "notInstalled": "Hindi naka-install",
+      "searchLabel": "Maghanap ng mga pinagmulan ng import",
+      "searchPlaceholder": "Maghanap ng app…",
+      "noSourcesMatch": "Walang pinagmulang tumutugma sa iyong paghahanap.",
+      "groupSourceCount_one": "{{count}} app",
+      "groupSourceCount_other": "{{count}} na app",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Pumili ng export file na ii-import",
       "chooseConfigPath": "Piliin ang folder ng configuration ng app na ii-import",
       "connectionsFound_one": "1 koneksyon ang nahanap",

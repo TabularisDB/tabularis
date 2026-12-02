@@ -88,6 +88,11 @@ pub trait ForeignAppImporter: Send + Sync {
     fn supports_manual_path(&self) -> bool {
         false
     }
+    /// Id of the group that the picker shows this source in (e.g.
+    /// "jetbrains"). `None` shows the source on its own.
+    fn group(&self) -> Option<&'static str> {
+        None
+    }
     /// True when the source app's data is present on disk.
     async fn is_available(&self) -> bool;
     /// Best-effort count of discoverable connections (0 on any error).
@@ -100,7 +105,7 @@ pub trait ForeignAppImporter: Send + Sync {
     ) -> Result<ImportEnvelope, ForeignImportError>;
 }
 
-/// All known importers, in the order shown to the user.
+/// All known importers, in registration order. The import modal sorts them by name.
 pub fn all_importers() -> Vec<Box<dyn ForeignAppImporter>> {
     let mut importers: Vec<Box<dyn ForeignAppImporter>> = vec![
         Box::new(dbeaver::DBeaverImporter::default()),

@@ -1,4 +1,4 @@
-import {useState, useEffect, useCallback} from 'react';
+import {useState, useEffect, useCallback, useId, useMemo} from 'react';
 import {useTranslation} from 'react-i18next';
 import {
     X,
@@ -13,6 +13,9 @@ import {
     FolderPlus,
     FlaskConical,
     ListChecks,
+    Search,
+    ChevronDown,
+    ChevronRight,
 } from 'lucide-react';
 import clsx from 'clsx';
 import {toErrorMessage} from '@/utils/errors';
@@ -24,6 +27,7 @@ import {PasswordInput} from '@/components/ui/PasswordInput';
 import {BetaBadge} from '@/components/ui/BetaBadge';
 import {GITHUB_ISSUES_URL} from '@/config/links';
 import type {ConnectionImportFile} from '@/api/contract';
+import type {SourcePickerEntry} from '@/utils/importSources';
 import type {
     ImportSourceInfo,
     ImportPreview,
@@ -34,6 +38,13 @@ import type {
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {prepareConnectionImportFile} from '@/utils/connectionFiles';
+import {
+    buildSourcePickerEntries,
+    isSelectableSource,
+    PROJECT_CONFIG_SOURCE_ID,
+    TABULARIS_SOURCE_ID,
+    visibleSourceIds,
+} from '@/utils/importSources';
 
 interface ImportFromAppModalProps {
     isOpen: boolean;
@@ -43,10 +54,6 @@ interface ImportFromAppModalProps {
 }
 
 type Step = 'picker' | 'preview' | 'password';
-
-/** Synthetic source: import from a Tabularis JSON export file (handled
- * directly, without the foreign-app preview pipeline). */
-const TABULARIS_SOURCE_ID = 'tabularis-json';
 
 /** Sentinel `groupChoice` values that aren't a real group id. */
 const GROUP_NONE = '__none__';
@@ -83,6 +90,9 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
     const [bulkGroup, setBulkGroup] = useState<string>(GROUP_KEEP);
     const [bulkNewName, setBulkNewName] = useState('');
     const [bulkNewParent, setBulkNewParent] = useState<string>(GROUP_NONE);
+    // Source picker: the search text, and the groups the user collapsed (groups start expanded).
+    const [query, setQuery] = useState('');
+    const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
     const reset = useCallback(() => {
         setStep('picker');
@@ -100,6 +110,8 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
         setBulkGroup(GROUP_KEEP);
         setBulkNewName('');
         setBulkNewParent(GROUP_NONE);
+        setQuery('');
+        setCollapsedGroups({});
     }, []);
 
     // Load the source list whenever the modal opens.
@@ -121,21 +133,31 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
             .then((list) => {
                 const all = [tabularisSource, ...list];
                 setSources(all);
-                const firstAvailable = all.find(
-                    (s) => s.available || s.needsFile || s.manualPathSupported,
-                );
+                const firstAvailable = all.find(isSelectableSource);
                 setSelectedId(firstAvailable?.id ?? null);
             })
             .catch((e) => setError(toErrorMessage(e)))
             .finally(() => setLoading(false));
     }, [client, isOpen, reset]);
 
+    const entries = useMemo(
+        () =>
+            buildSourcePickerEntries(sources, query, {
+                jetbrains: t('connections.importFromApp.groups.jetbrains'),
+            }),
+        [sources, query, t],
+    );
     const selectedSource = sources.find((s) => s.id === selectedId) ?? null;
+    const changeQuery = (value: string) => {
+        setQuery(value);
+        // A search shows its matches, so it opens every collapsed group.
+        setCollapsedGroups({});
+    };
+    // Continue acts on the selected source only while the picker shows it.
     const canContinueFromPicker =
         !!selectedSource &&
-        (selectedSource.available ||
-            selectedSource.needsFile ||
-            selectedSource.manualPathSupported);
+        isSelectableSource(selectedSource) &&
+        visibleSourceIds(entries, collapsedGroups).has(selectedSource.id);
 
     // Seed the preview step from a returned ImportPreview: import everything,
     // skip duplicates, and default each item's group to its source folder
@@ -172,12 +194,7 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
     };
 
     const handleContinue = async () => {
-        if (
-            !selectedSource ||
-            (!selectedSource.available &&
-                !selectedSource.needsFile &&
-                !selectedSource.manualPathSupported)
-        ) {
+        if (!selectedSource || !canContinueFromPicker) {
             return;
         }
         setError(null);
@@ -217,7 +234,7 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
             } else if (selectedSource.needsFile || (needsManualPath && !canChooseServerPath)) {
                 const picked = await platform.chooseInputFile({
                     filters:
-                        selectedSource.id === 'project_config'
+                        selectedSource.id === PROJECT_CONFIG_SOURCE_ID
                             ? [
                                   {
                                       name: 'Configuration Files',
@@ -449,7 +466,13 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
 
                     {!loading && step === 'picker' && (
                         <SourcePicker
-                            sources={sources}
+                            entries={entries}
+                            query={query}
+                            onQueryChange={changeQuery}
+                            collapsedGroups={collapsedGroups}
+                            onToggleGroup={(id, collapsed) =>
+                                setCollapsedGroups((prev) => ({...prev, [id]: collapsed}))
+                            }
                             selectedId={selectedId}
                             onSelect={setSelectedId}
                             includePasswords={includePasswords}
@@ -570,32 +593,71 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
 // ── Source picker step ─────────────────────────────────────────────────────
 
 interface SourcePickerProps {
-    sources: ImportSourceInfo[];
+    entries: SourcePickerEntry[];
+    query: string;
+    onQueryChange: (query: string) => void;
+    /** Groups the user collapsed; groups start expanded. */
+    collapsedGroups: Record<string, boolean>;
+    onToggleGroup: (id: string, collapsed: boolean) => void;
     selectedId: string | null;
     onSelect: (id: string) => void;
     includePasswords: boolean;
     onTogglePasswords: (value: boolean) => void;
 }
 
+interface SourceButtonProps {
+    source: ImportSourceInfo;
+    subtitle: string;
+    selected: boolean;
+    onSelect: (id: string) => void;
+}
+
+const SourceButton = ({source, subtitle, selected, onSelect}: SourceButtonProps) => (
+    <button
+        type="button"
+        onClick={() => onSelect(source.id)}
+        aria-pressed={selected}
+        className={clsx(
+            'w-full flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+            selected
+                ? 'border-accent-primary/60 bg-accent-primary/10'
+                : 'border-strong bg-base hover:border-accent-primary/40',
+        )}
+    >
+        <div className="p-2 rounded-lg bg-surface-secondary">
+            <Database size={18} className="text-secondary" />
+        </div>
+        <div className="min-w-0">
+            <p className="text-sm font-semibold text-primary">{source.displayName}</p>
+            <p className="text-xs text-muted">{subtitle}</p>
+        </div>
+    </button>
+);
+
 const SourcePicker = ({
-    sources,
+    entries,
+    query,
+    onQueryChange,
+    collapsedGroups,
+    onToggleGroup,
     selectedId,
     onSelect,
     includePasswords,
     onTogglePasswords,
 }: SourcePickerProps) => {
     const {t} = useTranslation();
+    const searchId = useId();
 
     const subtitle = (s: ImportSourceInfo) => {
         if (s.id === TABULARIS_SOURCE_ID) return t('connections.importFromApp.tabularisJsonHint');
-        if (s.id === 'project_config') return t('connections.importFromApp.projectConfigHint');
+        if (s.id === PROJECT_CONFIG_SOURCE_ID)
+            return t('connections.importFromApp.projectConfigHint');
         if (s.needsFile) return t('connections.importFromApp.chooseFile');
         if (!s.available && s.manualPathSupported) {
             return t('connections.importFromApp.chooseConfigPath', {
                 defaultValue: 'Choose the app config folder to import',
             });
         }
-        if (!s.available) return t('connections.importFromApp.notInstalled');
         return t('connections.importFromApp.connectionsFound', {count: s.connectionCount});
     };
 
@@ -603,35 +665,90 @@ const SourcePicker = ({
 
     return (
         <div className="space-y-4">
+            <div className="relative">
+                <label htmlFor={searchId} className="sr-only">
+                    {t('connections.importFromApp.searchLabel')}
+                </label>
+                <Search
+                    size={14}
+                    aria-hidden="true"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                />
+                <input
+                    id={searchId}
+                    type="search"
+                    value={query}
+                    onChange={(e) => onQueryChange(e.target.value)}
+                    placeholder={t('connections.importFromApp.searchPlaceholder')}
+                    className="w-full pl-9 pr-3 py-2 bg-base border border-strong rounded-lg text-sm text-primary focus:border-focus focus:outline-none"
+                />
+            </div>
+
             <div className="space-y-1.5">
-                {sources.map((s) => {
-                    const selected = s.id === selectedId;
+                {entries.length === 0 && (
+                    <p className="py-6 text-center text-sm text-muted">
+                        {t('connections.importFromApp.noSourcesMatch')}
+                    </p>
+                )}
+                {entries.map((entry) => {
+                    if (entry.kind === 'source') {
+                        return (
+                            <SourceButton
+                                key={entry.source.id}
+                                source={entry.source}
+                                subtitle={subtitle(entry.source)}
+                                selected={entry.source.id === selectedId}
+                                onSelect={onSelect}
+                            />
+                        );
+                    }
+                    const expanded = !collapsedGroups[entry.id];
+                    const listId = `${searchId}-${entry.id}`;
                     return (
-                        <button
-                            key={s.id}
-                            disabled={!s.available && !s.needsFile && !s.manualPathSupported}
-                            onClick={() => onSelect(s.id)}
-                            className={clsx(
-                                'w-full flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-all',
-                                selected
-                                    ? 'border-accent-primary/60 bg-accent-primary/10'
-                                    : 'border-strong bg-base hover:border-accent-primary/40',
-                                !s.available &&
-                                    !s.needsFile &&
-                                    !s.manualPathSupported &&
-                                    'opacity-50 cursor-not-allowed hover:border-strong',
-                            )}
-                        >
-                            <div className="p-2 rounded-lg bg-surface-secondary">
-                                <Database size={18} className="text-secondary" />
+                        <div key={entry.id} className="space-y-1.5">
+                            <button
+                                type="button"
+                                aria-expanded={expanded}
+                                aria-controls={listId}
+                                onClick={() => onToggleGroup(entry.id, expanded)}
+                                className="w-full flex items-center gap-3 rounded-xl border border-strong bg-base px-3.5 py-3 text-left transition-all hover:border-accent-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            >
+                                <div className="p-2 rounded-lg bg-surface-secondary">
+                                    {expanded ? (
+                                        <ChevronDown size={18} className="text-secondary" />
+                                    ) : (
+                                        <ChevronRight size={18} className="text-secondary" />
+                                    )}
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="text-sm font-semibold text-primary">
+                                        {entry.label}
+                                    </p>
+                                    <p className="text-xs text-muted">
+                                        {t('connections.importFromApp.groupSourceCount', {
+                                            count: entry.sources.length,
+                                        })}
+                                    </p>
+                                </div>
+                            </button>
+                            <div
+                                id={listId}
+                                role="group"
+                                aria-label={entry.label}
+                                hidden={!expanded}
+                                className="ml-6 space-y-1.5"
+                            >
+                                {entry.sources.map((s) => (
+                                    <SourceButton
+                                        key={s.id}
+                                        source={s}
+                                        subtitle={subtitle(s)}
+                                        selected={s.id === selectedId}
+                                        onSelect={onSelect}
+                                    />
+                                ))}
                             </div>
-                            <div className="min-w-0">
-                                <p className="text-sm font-semibold text-primary">
-                                    {s.displayName}
-                                </p>
-                                <p className="text-xs text-muted">{subtitle(s)}</p>
-                            </div>
-                        </button>
+                        </div>
                     );
                 })}
             </div>
