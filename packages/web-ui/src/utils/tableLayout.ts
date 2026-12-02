@@ -312,25 +312,80 @@ export function reconcileStructuredFilters(
     return {filters: next, changed};
 }
 
-function extractOrderByColumnName(term: string): string | null {
+function splitOrderByTerms(sortClause: string): string[] {
+    const terms: string[] = [];
+    let start = 0;
+    let depth = 0;
+    let quote: '"' | '`' | "'" | '[' | null = null;
+
+    for (let i = 0; i < sortClause.length; i++) {
+        const ch = sortClause[i];
+        if (quote) {
+            const close = quote === '[' ? ']' : quote;
+            if (ch === close) {
+                if (sortClause[i + 1] === close) {
+                    i++;
+                } else {
+                    quote = null;
+                }
+            }
+            continue;
+        }
+        if (ch === '"' || ch === '`' || ch === "'" || ch === '[') {
+            quote = ch;
+        } else if (ch === '(') {
+            depth++;
+        } else if (ch === ')' && depth > 0) {
+            depth--;
+        } else if (ch === ',' && depth === 0) {
+            terms.push(sortClause.slice(start, i).trim());
+            start = i + 1;
+        }
+    }
+    terms.push(sortClause.slice(start).trim());
+    return terms.filter((t) => t.length > 0);
+}
+
+const ORDER_BY_SUFFIX_RE = /^(?:\s+(?:ASC|DESC))?(?:\s+NULLS\s+(?:FIRST|LAST))?$/i;
+
+function parseSimpleOrderByColumn(term: string): {name: string; quoted: boolean} | null {
     const trimmed = term.trim();
     if (!trimmed) return null;
+
+    let name: string | null = null;
+    let quoted = false;
+    let rest = '';
+
     if (trimmed.startsWith('"')) {
-        const match = trimmed.match(/^"((?:""|[^"])+)"/);
-        return match ? match[1].replace(/""/g, '"') : null;
+        const match = trimmed.match(/^"((?:""|[^"])+)"([\s\S]*)$/);
+        if (!match) return null;
+        name = match[1].replace(/""/g, '"');
+        quoted = true;
+        rest = match[2];
+    } else if (trimmed.startsWith('`')) {
+        const match = trimmed.match(/^`((?:``|[^`])+)`([\s\S]*)$/);
+        if (!match) return null;
+        name = match[1].replace(/``/g, '`');
+        quoted = true;
+        rest = match[2];
+    } else if (trimmed.startsWith('[')) {
+        const match = trimmed.match(/^\[((?:\]\]|[^\]])+)\]([\s\S]*)$/);
+        if (!match) return null;
+        name = match[1].replace(/\]\]/g, ']');
+        quoted = true;
+        rest = match[2];
+    } else {
+        const match = trimmed.match(/^([^\s,()"'`[\]+*/=<>|!-]+)([\s\S]*)$/);
+        if (!match) return null;
+        const token = match[1];
+        if (/^\d+$/.test(token)) return null;
+        const parts = token.split('.');
+        name = parts[parts.length - 1] ?? null;
+        rest = match[2];
     }
-    if (trimmed.startsWith('`')) {
-        const match = trimmed.match(/^`((?:``|[^`])+)`/);
-        return match ? match[1].replace(/``/g, '`') : null;
-    }
-    if (trimmed.startsWith('[')) {
-        const match = trimmed.match(/^\[((?:\]\]|[^\]])+)\]/);
-        return match ? match[1].replace(/\]\]/g, ']') : null;
-    }
-    const match = trimmed.match(/^([A-Za-z0-9_$.]+)/);
-    if (!match) return null;
-    const parts = match[1].split('.');
-    return parts[parts.length - 1] ?? null;
+
+    if (!name || !ORDER_BY_SUFFIX_RE.test(rest)) return null;
+    return {name, quoted};
 }
 
 export function sanitizeSortClauseForColumns(
@@ -339,13 +394,12 @@ export function sanitizeSortClauseForColumns(
 ): string {
     if (!sortClause || !sortClause.trim()) return '';
     const valid = new Set(validColumns);
-    const kept = sortClause
-        .split(',')
-        .map((term) => term.trim())
-        .filter((term) => {
-            if (!term) return false;
-            const col = extractOrderByColumnName(term);
-            return col !== null && valid.has(col);
-        });
+    const validLower = new Set(validColumns.map((c) => c.toLowerCase()));
+    const kept = splitOrderByTerms(sortClause).filter((term) => {
+        const col = parseSimpleOrderByColumn(term);
+        if (!col) return true;
+        if (valid.has(col.name)) return true;
+        return !col.quoted && validLower.has(col.name.toLowerCase());
+    });
     return kept.join(', ');
 }

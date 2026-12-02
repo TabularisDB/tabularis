@@ -260,5 +260,16 @@ describe('tableLayout', () => {
         it('returns empty string when every sorted column was removed', () => {
             expect(sanitizeSortClauseForColumns('old_col DESC', ['id', 'name'])).toBe('');
         });
+
+        it('keeps case-insensitive unquoted names, Unicode identifiers, expressions, and positional terms', () => {
+            expect(
+                sanitizeSortClauseForColumns(
+                    'NAME DESC, prénom ASC, 名前 DESC, lower(name) ASC, COALESCE(a, b) DESC, 1 DESC, removed_col ASC',
+                    ['id', 'name', 'prénom', '名前'],
+                ),
+            ).toBe(
+                'NAME DESC, prénom ASC, 名前 DESC, lower(name) ASC, COALESCE(a, b) DESC, 1 DESC',
+            );
+        });
     });
 });
