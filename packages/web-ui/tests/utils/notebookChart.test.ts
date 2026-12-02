@@ -5,7 +5,6 @@ import {
     getLabelColumns,
     buildDefaultChartConfig,
     transformResultToChartData,
-    CHART_CATEGORY_KEY,
 } from '@/utils/notebookChart';
 import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig} from '@/types/notebook';
@@ -142,8 +141,8 @@ describe('notebookChart', () => {
             };
             const data = transformResultToChartData(makeResult(), config);
             expect(data).toHaveLength(3);
-            expect(data[0]).toEqual({[CHART_CATEGORY_KEY]: 'Alice', sales: 100});
-            expect(data[1]).toEqual({[CHART_CATEGORY_KEY]: 'Bob', sales: 200});
+            expect(data[0]).toEqual({category: 'Alice', values: {sales: 100}});
+            expect(data[1]).toEqual({category: 'Bob', values: {sales: 200}});
         });
 
         it('should handle multiple value columns', () => {
@@ -153,7 +152,7 @@ describe('notebookChart', () => {
                 valueColumns: ['sales', 'profit'],
             };
             const data = transformResultToChartData(makeResult(), config);
-            expect(data[0]).toEqual({[CHART_CATEGORY_KEY]: 'Alice', sales: 100, profit: 40});
+            expect(data[0]).toEqual({category: 'Alice', values: {sales: 100, profit: 40}});
         });
 
         it('should return empty array for invalid label column', () => {
@@ -185,7 +184,7 @@ describe('notebookChart', () => {
                 valueColumns: ['value'],
             };
             const data = transformResultToChartData(result, config);
-            expect(data[0].value).toBe(0);
+            expect(data[0].values.value).toBe(0);
         });
 
         it('should keep the category label when a value column is also named label', () => {
@@ -199,7 +198,21 @@ describe('notebookChart', () => {
                 valueColumns: ['label'],
             };
             const data = transformResultToChartData(result, config);
-            expect(data[0]).toEqual({[CHART_CATEGORY_KEY]: 'West', label: 7});
+            expect(data[0]).toEqual({category: 'West', values: {label: 7}});
+        });
+
+        it('should keep the category label when a value column is also named __chartCategory', () => {
+            const result = makeResult({
+                columns: ['region', '__chartCategory'],
+                rows: [['West', 7]],
+            });
+            const config: CellChartConfig = {
+                type: 'bar',
+                labelColumn: 'region',
+                valueColumns: ['__chartCategory'],
+            };
+            const data = transformResultToChartData(result, config);
+            expect(data[0]).toEqual({category: 'West', values: {__chartCategory: 7}});
         });
 
         it('should handle null label values', () => {
@@ -213,7 +226,7 @@ describe('notebookChart', () => {
                 valueColumns: ['value'],
             };
             const data = transformResultToChartData(result, config);
-            expect(data[0][CHART_CATEGORY_KEY]).toBe('');
+            expect(data[0].category).toBe('');
         });
     });
 });

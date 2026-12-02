@@ -2,12 +2,7 @@ import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig, NotebookCell} from '@/types/notebook';
 import {formatCellValue} from './dataGrid';
 import {escapeHtml} from './escape';
-import {
-    canRenderChart,
-    transformResultToChartData,
-    CHART_CATEGORY_KEY,
-    type ChartDataPoint,
-} from './notebookChart';
+import {canRenderChart, transformResultToChartData, type ChartDataPoint} from './notebookChart';
 import {
     formatScalarResolutionText,
     resolveScalarReference,
@@ -241,7 +236,7 @@ function chartBounds(data: ChartDataPoint[], valueColumns: string[]): {min: numb
     let max = 0;
     for (const point of data) {
         for (const column of valueColumns) {
-            const value = chartValue(point[column]);
+            const value = chartValue(point.values[column]);
             min = Math.min(min, value);
             max = Math.max(max, value);
         }
@@ -273,7 +268,7 @@ function renderChartXLabels(data: ChartDataPoint[], bottom: number, groupWidth: 
     data.forEach((point, index) => {
         if (index % step !== 0 && index !== data.length - 1) return;
         const x = CHART_LEFT + (index + 0.5) * groupWidth;
-        svg += `<text x="${chartNumber(x)}" y="${bottom + 16}" text-anchor="middle" fill="#8b949e" font-size="10">${chartText(point[CHART_CATEGORY_KEY], 14)}</text>`;
+        svg += `<text x="${chartNumber(x)}" y="${bottom + 16}" text-anchor="middle" fill="#8b949e" font-size="10">${chartText(point.category, 14)}</text>`;
     });
     return svg;
 }
@@ -322,7 +317,7 @@ function renderCartesianChart(data: ChartDataPoint[], config: CellChartConfig): 
         const zeroY = yFor(0);
         data.forEach((point, row) => {
             config.valueColumns.forEach((column, series) => {
-                const value = chartValue(point[column]);
+                const value = chartValue(point.values[column]);
                 if (value === 0) return;
                 const y = yFor(value);
                 const x =
@@ -341,14 +336,14 @@ function renderCartesianChart(data: ChartDataPoint[], config: CellChartConfig): 
             const points = data
                 .map(
                     (point, row) =>
-                        `${chartNumber(xFor(row))},${chartNumber(yFor(chartValue(point[column])))}`,
+                        `${chartNumber(xFor(row))},${chartNumber(yFor(chartValue(point.values[column])))}`,
                 )
                 .join(' ');
             svg += `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" />`;
             data.forEach((point, row) => {
                 if (row % dotStep !== 0 && row !== data.length - 1) return;
                 svg += `<circle cx="${chartNumber(xFor(row))}" cy="${chartNumber(
-                    yFor(chartValue(point[column])),
+                    yFor(chartValue(point.values[column])),
                 )}" r="2.5" fill="${color}" />`;
             });
         });
@@ -360,7 +355,7 @@ function renderCartesianChart(data: ChartDataPoint[], config: CellChartConfig): 
 
 function renderPieChart(data: ChartDataPoint[], config: CellChartConfig): string {
     const column = config.valueColumns[0];
-    const values = data.map((point) => Math.max(0, chartValue(point[column])));
+    const values = data.map((point) => Math.max(0, chartValue(point.values[column])));
     const total = values.reduce((sum, value) => sum + value, 0);
     if (total <= 0) return '';
 
@@ -408,7 +403,7 @@ function renderPieChart(data: ChartDataPoint[], config: CellChartConfig): string
         const legendY = 24 + legendRow * 18;
         legendRow += 1;
         svg += `<rect x="320" y="${legendY - 9}" width="9" height="9" rx="2" fill="${color}" /><text x="334" y="${legendY}" fill="#c9d1d9" font-size="10">${chartText(
-            point[CHART_CATEGORY_KEY],
+            point.category,
             28,
         )} · ${Math.round(share * 100)}%</text>`;
     });
