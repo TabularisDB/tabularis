@@ -7,9 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::beekeeper::BeekeeperImporter;
-use super::datagrip::DataGripImporter;
 use super::dbeaver::DBeaverImporter;
 use super::heidisql::HeidiSqlImporter;
+use super::jetbrains::JetBrainsImporter;
 use super::mysql_workbench::MySqlWorkbenchImporter;
 use super::navicat::NavicatImporter;
 use super::sequelace::SequelAceImporter;
@@ -148,7 +148,7 @@ async fn datagrip_parses_xml() {
 </project>"#,
     );
 
-    let importer = DataGripImporter::with_root(tmp.path().to_path_buf());
+    let importer = JetBrainsImporter::with_root(tmp.path().to_path_buf());
     assert!(importer.is_available().await);
 
     let env = importer.import(false, None).await.unwrap();
@@ -184,7 +184,7 @@ async fn datagrip_normalizes_raw_ssl_mode() {
 </project>"#,
     );
 
-    let importer = DataGripImporter::with_root(tmp.path().to_path_buf());
+    let importer = JetBrainsImporter::with_root(tmp.path().to_path_buf());
     let env = importer.import(false, None).await.unwrap();
     let ssl = env.connections[0].ssl.as_ref().expect("ssl parsed");
     assert_eq!(ssl.mode, "verify-ca");

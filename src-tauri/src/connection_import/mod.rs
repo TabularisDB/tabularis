@@ -16,9 +16,9 @@ pub mod tabularis;
 pub mod types;
 
 mod beekeeper;
-mod datagrip;
 mod dbeaver;
 mod heidisql;
+mod jetbrains;
 mod mysql_workbench;
 mod navicat;
 pub mod project_config;
@@ -106,7 +106,7 @@ pub fn all_importers() -> Vec<Box<dyn ForeignAppImporter>> {
         Box::new(dbeaver::DBeaverImporter::default()),
         Box::new(beekeeper::BeekeeperImporter::default()),
         Box::new(tableplus::TablePlusImporter::default()),
-        Box::new(datagrip::DataGripImporter::default()),
+        Box::new(jetbrains::JetBrainsImporter::default()),
         Box::new(sequelace::SequelAceImporter::default()),
         Box::new(heidisql::HeidiSqlImporter::default()),
         Box::new(mysql_workbench::MySqlWorkbenchImporter::default()),

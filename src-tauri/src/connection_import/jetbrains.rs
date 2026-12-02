@@ -16,11 +16,11 @@ use super::{driver_map, resolve_key_path, ForeignAppImporter, ForeignImportError
 
 mod jdbc;
 
-pub struct DataGripImporter {
+pub struct JetBrainsImporter {
     jetbrains_root: PathBuf,
 }
 
-impl Default for DataGripImporter {
+impl Default for JetBrainsImporter {
     fn default() -> Self {
         Self {
             jetbrains_root: default_jetbrains_root(),
@@ -60,7 +60,7 @@ struct Location {
 }
 
 #[async_trait::async_trait]
-impl ForeignAppImporter for DataGripImporter {
+impl ForeignAppImporter for JetBrainsImporter {
     fn id(&self) -> &'static str {
         "datagrip"
     }
@@ -129,7 +129,7 @@ impl ForeignAppImporter for DataGripImporter {
     }
 }
 
-impl DataGripImporter {
+impl JetBrainsImporter {
     #[cfg(test)]
     pub(crate) fn with_root(jetbrains_root: PathBuf) -> Self {
         Self { jetbrains_root }
