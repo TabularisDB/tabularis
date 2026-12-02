@@ -36,6 +36,8 @@ import {
     summarizeSelection,
     countSelectionSummaryCandidateCells,
     MAX_SELECTION_SUMMARY_CELLS,
+    MAX_SELECTION_SUMMARY_VALUE_LENGTH,
+    MAX_SELECTION_SUMMARY_PARSE_CHARACTERS,
 } from '@/utils/dataGrid';
 import {rowsToCSV, rowsToCSVWithHeaders} from '@/utils/clipboard';
 
@@ -1718,7 +1720,7 @@ describe('summarizeSelection', () => {
             minimum: '0.75',
             maximum: '9007199254740993.25',
         });
-        expect(summarizeSelection(['00123', '90210']).sum).toBe('90333');
+        expect(summarizeSelection(['00123', '90210'])?.sum).toBe('90333');
     });
 
     it('excludes null, undefined, blank, text, boolean, and unsupported values', () => {
@@ -1747,9 +1749,53 @@ describe('summarizeSelection', () => {
             minimum: '9007199254740992',
             maximum: '9007199254740993',
         });
-        expect(summarizeSelection(['9007199254740992', '9007199254740994']).sum).toBe(
+        expect(summarizeSelection(['9007199254740992', '9007199254740994'])?.sum).toBe(
             '18014398509481986',
         );
+    });
+
+    it('suppresses overlong numeric strings with missing or numeric metadata', () => {
+        const overlong = '9'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH + 1);
+        expect(summarizeSelection([overlong, '1'])).toBeNull();
+        expect(summarizeSelection([overlong, '1'], ['NUMERIC', 'INTEGER'])).toBeNull();
+    });
+
+    it('suppresses a BigInt whose decimal representation exceeds the per-value limit', () => {
+        const overlong = 10n ** BigInt(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        expect(summarizeSelection([overlong, 1])).toBeNull();
+    });
+
+    it('preserves exact aggregation for a large numeric string within the per-value limit', () => {
+        const large = '9'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        const summary = summarizeSelection([large, '1']);
+        expect(summary?.sum).toBe((BigInt(large) + 1n).toString());
+    });
+
+    it('suppresses the entire summary when cumulative numeric input exceeds its budget', () => {
+        const supportedValue = '7'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        const values = Array.from(
+            {
+                length:
+                    Math.floor(MAX_SELECTION_SUMMARY_PARSE_CHARACTERS / supportedValue.length) + 1,
+            },
+            () => supportedValue,
+        );
+
+        expect(values.every((value) => value.length <= MAX_SELECTION_SUMMARY_VALUE_LENGTH)).toBe(
+            true,
+        );
+        expect(summarizeSelection(values)).toBeNull();
+    });
+
+    it('does not charge known text columns against the numeric parsing budget', () => {
+        const longText = 'x'.repeat(MAX_SELECTION_SUMMARY_PARSE_CHARACTERS + 1);
+        expect(summarizeSelection([longText, '2'], ['TEXT', 'INTEGER'])).toMatchObject({
+            count: 2,
+            sum: '2',
+            average: '2',
+            minimum: '2',
+            maximum: '2',
+        });
     });
 
     it('mixes BigInt, decimal, and exponent values without precision loss', () => {
@@ -1806,7 +1852,7 @@ describe('summarizeSelection', () => {
             minimum: '0',
             maximum: smallest,
         });
-        expect(summarizeSelection([smallest, 0]).sum).toBe(smallest);
+        expect(summarizeSelection([smallest, 0])?.sum).toBe(smallest);
         expect(summarizeSelection(['1e-1001', tooSmall, 2])).toMatchObject({
             count: 3,
             sum: '2',
@@ -1814,8 +1860,8 @@ describe('summarizeSelection', () => {
             minimum: '2',
             maximum: '2',
         });
-        expect(summarizeSelection(['1e1000']).sum).toBe(`1${'0'.repeat(1000)}`);
-        expect(summarizeSelection(['1e1001', 3]).sum).toBe('3');
+        expect(summarizeSelection(['1e1000'])?.sum).toBe(`1${'0'.repeat(1000)}`);
+        expect(summarizeSelection(['1e1001', 3])?.sum).toBe('3');
     });
 
     it('rejects NaN and infinite numbers', () => {

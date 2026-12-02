@@ -74,6 +74,21 @@ export interface SelectionSummary {
 /** Maximum logical cells scanned during one synchronous selection summary. */
 export const MAX_SELECTION_SUMMARY_CELLS = 10_000;
 
+/**
+ * Maximum characters in one numeric input. This keeps individual BigInt
+ * conversions bounded while allowing several thousand integer digits in
+ * addition to the existing 1,000-place decimal scale.
+ */
+export const MAX_SELECTION_SUMMARY_VALUE_LENGTH = 4_096;
+
+/**
+ * Maximum numeric input characters inspected for one summary. At the maximum
+ * 10,000-cell selection this allows an average of 100 characters per cell,
+ * comfortably covering common DECIMAL precision while bounding regex and
+ * BigInt work across the selection.
+ */
+export const MAX_SELECTION_SUMMARY_PARSE_CHARACTERS = 1_000_000;
+
 interface ExactDecimal {
     coefficient: bigint;
     scale: number;
@@ -83,20 +98,12 @@ const NUMERIC_SELECTION_STRING = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?
 // Covers database decimals while bounding the scale shared by every selected value.
 const MAX_SELECTION_EXPONENT_ABSOLUTE = 1_000;
 const MAX_SELECTION_DECIMAL_PLACES = 1_000;
+const MAX_SELECTION_SUMMARY_BIGINT = 10n ** BigInt(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+const MIN_SELECTION_SUMMARY_BIGINT = -MAX_SELECTION_SUMMARY_BIGINT;
 
-function parseExactDecimal(value: unknown): ExactDecimal | null {
-    let text: string;
-    if (typeof value === 'bigint') {
-        text = value.toString();
-    } else if (typeof value === 'number') {
-        if (!Number.isFinite(value)) return null;
-        text = String(value);
-    } else if (typeof value === 'string') {
-        text = value.trim();
-        if (!text || !NUMERIC_SELECTION_STRING.test(text)) return null;
-    } else {
-        return null;
-    }
+function parseExactDecimal(value: string): ExactDecimal | null {
+    const text = value.trim();
+    if (!text || !NUMERIC_SELECTION_STRING.test(text)) return null;
 
     const exponentMatch = text.match(/^(.*?)[eE]([+-]?\d+)$/);
     let mantissa = exponentMatch?.[1] ?? text;
@@ -171,12 +178,57 @@ function formatAverage(sum: ExactDecimal, count: number): string {
 export function summarizeSelection(
     values: readonly unknown[],
     columnTypes?: readonly (string | undefined)[],
-): SelectionSummary {
-    const numericValues = values
-        .map((value, index) =>
-            typeof value === 'string' && isTextColumn(columnTypes?.[index])
-                ? null
-                : parseExactDecimal(value),
+): SelectionSummary | null {
+    const inputs: (string | bigint | null)[] = [];
+    let inspectedCharacters = 0;
+
+    for (let index = 0; index < values.length; index++) {
+        const value = values[index];
+        if (typeof value === 'string' && isTextColumn(columnTypes?.[index])) {
+            inputs.push(null);
+            continue;
+        }
+
+        if (typeof value === 'bigint') {
+            if (value >= MAX_SELECTION_SUMMARY_BIGINT || value <= MIN_SELECTION_SUMMARY_BIGINT) {
+                return null;
+            }
+            const textLength = value.toString().length;
+            if (textLength > MAX_SELECTION_SUMMARY_VALUE_LENGTH) return null;
+            inspectedCharacters += textLength;
+            if (inspectedCharacters > MAX_SELECTION_SUMMARY_PARSE_CHARACTERS) return null;
+            inputs.push(value);
+            continue;
+        }
+
+        let text: string;
+        if (typeof value === 'string') {
+            if (value.length > MAX_SELECTION_SUMMARY_VALUE_LENGTH) return null;
+            text = value;
+        } else if (typeof value === 'number') {
+            if (!Number.isFinite(value)) {
+                inputs.push(null);
+                continue;
+            }
+            text = String(value);
+        } else {
+            inputs.push(null);
+            continue;
+        }
+
+        if (text.length > MAX_SELECTION_SUMMARY_VALUE_LENGTH) return null;
+        inspectedCharacters += text.length;
+        if (inspectedCharacters > MAX_SELECTION_SUMMARY_PARSE_CHARACTERS) return null;
+        inputs.push(text);
+    }
+
+    const numericValues = inputs
+        .map((value) =>
+            typeof value === 'bigint'
+                ? {coefficient: value, scale: 0}
+                : value === null
+                  ? null
+                  : parseExactDecimal(value),
         )
         .filter((value): value is ExactDecimal => value !== null);
 

@@ -1882,6 +1882,7 @@ export const DataGrid = React.memo(function DataGrid({
 
     const parentRef = useRef<HTMLDivElement>(null);
     const gridActivityRef = useRef<HTMLDivElement>(null);
+    const isActiveGridPasteRef = useRef(false);
     // Tracks whether this grid was the last one interacted with, so
     // document-level shortcuts (Cmd/Ctrl+A) only act on the active grid when
     // several grids are mounted (e.g. multi-result panels).
@@ -3096,6 +3097,8 @@ export const DataGrid = React.memo(function DataGrid({
     const pasteFromClipboard = useCallback(
         async (anchorOverride?: {rowIndex: number; colIndex: number}) => {
             if (readonlyProp) return;
+            const pasteOwner = gridActivityRef.current;
+            if (!pasteOwner) return;
             const rowSelectionAnchor =
                 selectedRowIndices.size > 0
                     ? {rowIndex: Math.min(...selectedRowIndices), colIndex: 0}
@@ -3113,6 +3116,7 @@ export const DataGrid = React.memo(function DataGrid({
                 showToast(t('dataGrid.pasteReadFailed'), {kind: 'error'});
                 return;
             }
+            if (gridActivityRef.current !== pasteOwner) return;
             if (!text) return;
 
             // The pasted cells are laid out over the visible columns only, so a
@@ -3241,7 +3245,10 @@ export const DataGrid = React.memo(function DataGrid({
     // every mounted grid at once.
     useEffect(() => {
         const handleMouseDown = (e: MouseEvent) => {
-            isActiveGridRef.current = !!gridActivityRef.current?.contains(e.target as Node);
+            const target = e.target as Node;
+            const findBar = target instanceof Element && !!target.closest('[role="search"]');
+            isActiveGridRef.current = !!gridActivityRef.current?.contains(target) && !findBar;
+            isActiveGridPasteRef.current = !!parentRef.current?.contains(target);
         };
         document.addEventListener('mousedown', handleMouseDown);
         return () => document.removeEventListener('mousedown', handleMouseDown);
@@ -3730,7 +3737,7 @@ export const DataGrid = React.memo(function DataGrid({
                     !editingCell &&
                     !isEditableTarget &&
                     !readonlyProp &&
-                    isActiveGridRef.current &&
+                    isActiveGridPasteRef.current &&
                     (cellRange || focusedCell || selectedRowIndices.size > 0)
                 ) {
                     e.preventDefault();
@@ -5093,17 +5100,26 @@ export const DataGrid = React.memo(function DataGrid({
                                     {
                                         label: t('dataGrid.upperCase'),
                                         icon: CaseUpper,
-                                        action: runBulkEdit({kind: 'changeCase', mode: 'upper'}),
+                                        action: runBulkEdit({
+                                            kind: 'changeCase',
+                                            mode: 'upper',
+                                        }),
                                     },
                                     {
                                         label: t('dataGrid.lowerCase'),
                                         icon: CaseLower,
-                                        action: runBulkEdit({kind: 'changeCase', mode: 'lower'}),
+                                        action: runBulkEdit({
+                                            kind: 'changeCase',
+                                            mode: 'lower',
+                                        }),
                                     },
                                     {
                                         label: t('dataGrid.titleCase'),
                                         icon: CaseSensitive,
-                                        action: runBulkEdit({kind: 'changeCase', mode: 'title'}),
+                                        action: runBulkEdit({
+                                            kind: 'changeCase',
+                                            mode: 'title',
+                                        }),
                                     },
                                 ],
                             });

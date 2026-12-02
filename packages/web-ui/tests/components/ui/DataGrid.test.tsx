@@ -2100,6 +2100,82 @@ describe('DataGrid cell range selection', () => {
         expect(onSelectionChange).toHaveBeenCalledTimes(1);
     });
 
+    it('does not activate grid paste shortcuts from the find bar', () => {
+        readClipboardMock.mockReset();
+        readClipboardMock.mockResolvedValue(null);
+        const {container} = render(
+            <KeybindingsContext.Provider
+                value={{
+                    shortcuts: [],
+                    matchesShortcut: (event, id) =>
+                        id === 'find_in_grid' && event.ctrlKey && event.key.toLowerCase() === 'f',
+                    saveOverride: async () => {},
+                    resetOverride: async () => {},
+                    overrides: {},
+                    isMac: false,
+                }}
+            >
+                <DataGrid columns={['value']} data={[[42]]} />
+            </KeybindingsContext.Provider>,
+        );
+        const cell = container.querySelector('tr[data-row-index="0"] td')!;
+        fireEvent.click(cell);
+        fireEvent.keyDown(container.querySelector('div[tabindex="0"]')!, {
+            key: 'f',
+            ctrlKey: true,
+        });
+
+        const findInput = screen.getByRole('searchbox', {name: 'dataGrid.find.label'});
+        fireEvent.mouseDown(findInput);
+        fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+
+        expect(readClipboardMock).not.toHaveBeenCalled();
+    });
+
+    it('does not stage a pending clipboard paste into a newly active grid', async () => {
+        let resolveClipboard!: (text: string | null) => void;
+        const activeTabStaging = vi.fn();
+        let activeTabId = 'first-tab';
+        readClipboardMock.mockReset();
+        readClipboardMock.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveClipboard = resolve;
+                }),
+        );
+        const {container, rerender} = render(
+            <DataGrid
+                key={activeTabId}
+                columns={['id', 'value']}
+                data={[[1, 'first']]}
+                tableName="records"
+                pkColumns={['id']}
+                onPendingChange={() => activeTabStaging(activeTabId)}
+            />,
+        );
+
+        const cell = container.querySelector('tr[data-row-index="0"] td[data-col-index="1"]')!;
+        fireEvent.mouseDown(cell);
+        fireEvent.click(cell);
+        fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        await waitFor(() => expect(readClipboardMock).toHaveBeenCalledOnce());
+
+        activeTabId = 'second-tab';
+        rerender(
+            <DataGrid
+                key={activeTabId}
+                columns={['id', 'value']}
+                data={[[2, 'second']]}
+                tableName="records"
+                pkColumns={['id']}
+                onPendingChange={() => activeTabStaging(activeTabId)}
+            />,
+        );
+        await act(async () => resolveClipboard('stale paste'));
+
+        expect(activeTabStaging).not.toHaveBeenCalled();
+    });
+
     it('counts overlapping row and column selections only once', () => {
         render(
             <DataGrid
@@ -3729,7 +3805,8 @@ describe('DataGrid Edit selection context menu (#1000)', () => {
         expect(onRedo).not.toHaveBeenCalled();
     });
 
-    it('keeps paste and undo shortcuts active after clicking a selection-summary value', async () => {
+    it('keeps paste scoped to the scroll host and undo active from the selection summary', async () => {
+        readClipboardMock.mockReset();
         readClipboardMock.mockResolvedValue(null);
         const onUndo = vi.fn();
         const Harness = () => {
@@ -3750,13 +3827,17 @@ describe('DataGrid Edit selection context menu (#1000)', () => {
         };
         const {container} = render(<Harness />);
 
-        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+        const firstCell = container.querySelector('tr[data-row-index="0"] td')!;
+        fireEvent.mouseDown(firstCell);
+        fireEvent.click(firstCell);
+        fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        await waitFor(() => expect(readClipboardMock).toHaveBeenCalledOnce());
+
         const summaryValue = screen.getByText('dataGrid.selectionCount').closest('button')!;
         fireEvent.mouseDown(summaryValue);
         fireEvent.click(summaryValue);
         fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
-
-        await waitFor(() => expect(readClipboardMock).toHaveBeenCalledOnce());
+        expect(readClipboardMock).toHaveBeenCalledOnce();
 
         fireEvent.keyDown(document, {key: 'z', ctrlKey: true});
         expect(onUndo).toHaveBeenCalledOnce();
