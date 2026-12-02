@@ -6626,7 +6626,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     </div>
                                 )}
                                 {activeTab.result && (
-                                    <div className="@container p-2 bg-elevated text-xs text-secondary border-b border-default flex justify-between items-center gap-2 shrink-0">
+                                    <div className="@container min-w-0 p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
                                         <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                                             <span className="truncate whitespace-nowrap">
                                                 {t('editor.rowsRetrieved', {
@@ -6698,7 +6698,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         ? t('dataGrid.untranspose')
                                                         : t('dataGrid.transpose')
                                                 }
-                                                className={`ml-auto flex items-center justify-center w-6 h-6 rounded shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                                                className={`ml-auto flex items-center justify-center w-6 h-6 @max-[480px]:size-9 pointer-coarse:size-10 rounded shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                                                     activeTab.transposed
                                                         ? 'text-accent bg-accent-primary/15'
                                                         : 'text-secondary hover:text-primary hover:bg-surface-secondary'
@@ -6719,7 +6719,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         {/* Pagination Controls */}
                                         {(activeTab.result.pagination ||
                                             activeTab.pageSize === 0) && (
-                                            <div className="flex items-center gap-1 bg-surface-secondary rounded border border-strong shrink-0">
+                                            <div className="flex max-w-full flex-wrap items-center gap-1 bg-surface-secondary rounded border border-strong shrink-0 @max-[480px]:[&_button]:min-h-9 @max-[480px]:[&_button]:min-w-8 pointer-coarse:[&_button]:min-h-10 pointer-coarse:[&_button]:min-w-9">
                                                 <PageSizeSelector
                                                     value={
                                                         activeTab.result.pagination?.page_size ?? 0
@@ -6741,7 +6741,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     1 || activeTab.isLoading
                                                             }
                                                             onClick={() => runQuery(undefined, 1)}
-                                                            className="hidden @[420px]:block p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.firstPage')}
                                                             aria-label={t('pagination.firstPage')}
                                                         >
@@ -6847,7 +6847,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     ),
                                                                 )
                                                             }
-                                                            className="hidden @[420px]:block p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.lastPage')}
                                                             aria-label={t('pagination.lastPage')}
                                                         >
@@ -6964,7 +6964,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         )}
 
                                         {showPendingChangesBar && (
-                                            <div className="ml-auto flex items-center my-1 bg-surface-secondary/30 border border-default rounded-xl overflow-hidden cursor-pointer">
+                                            <div className="ml-auto flex max-w-full flex-wrap items-center my-1 bg-surface-secondary/30 border border-default rounded-xl @max-[480px]:[&_button]:min-h-10 pointer-coarse:[&_button]:min-h-11">
                                                 {hasPendingChanges && (
                                                     <>
                                                         <label className="flex items-center gap-2 px-2.5 @[560px]:px-4 py-2 cursor-pointer select-none group hover:bg-surface-secondary transition-colors">
@@ -6987,6 +6987,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                 !applyToAll && !selectionHasPending
                                                             }
                                                             className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-accent-success hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                                                            aria-label={t('editor.submitChanges')}
                                                             title={t('editor.submitChanges')}
                                                         >
                                                             <Check size={15} />
@@ -7001,6 +7002,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                 !applyToAll && !selectionHasPending
                                                             }
                                                             className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                                                            aria-label={t('editor.rollbackChanges')}
                                                             title={t('editor.rollbackChanges')}
                                                         >
                                                             <ArrowLeftToLine size={15} />

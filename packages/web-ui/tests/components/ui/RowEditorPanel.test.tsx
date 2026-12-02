@@ -1,8 +1,9 @@
 import {registerActivePlatformCapabilities} from '../../../src/platform/activeCapabilities';
 import type {PlatformCapabilities} from '../../../src/platform/capabilities';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {screen, waitFor} from '@testing-library/react';
-import {RowEditorPanel} from '../../../src/components/ui/RowEditorPanel';
+import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {RowEditorPanel} from '@/components/ui/RowEditorPanel';
+import {USE_DEFAULT_SENTINEL} from '@/utils/dataGrid';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
 import {
@@ -52,6 +53,102 @@ function setDatabase(activeDriver: string, includeTarget = true) {
         connectionDataMap: includeTarget ? {'pg-pane': {driver: 'postgres'}} : {},
     } as ReturnType<typeof useDatabase>);
 }
+
+describe('RowEditorPanel compact form', () => {
+    const columns = [{name: 'label'}, {name: 'comment'}, {name: 'generated', isGenerated: true}];
+    const rowData = {label: 'before', comment: 'a note', generated: 'server value'};
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        setDatabase('sqlite');
+    });
+
+    it('stages only changed fields and preserves NULL and DEFAULT for an existing record', async () => {
+        await renderWithSlotProbe(
+            <RowEditorPanel
+                {...props}
+                compact
+                columns={columns}
+                rowData={rowData}
+                defaultValueColumns={['label']}
+                nullableColumns={['comment']}
+            />,
+            [],
+        );
+        const stage = screen.getByRole('button', {name: 'rowEditor.stageChanges'});
+        expect(stage).toBeDisabled();
+        expect(
+            within(screen.getByRole('group', {name: 'generated'})).getByRole('textbox'),
+        ).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.setDefault'}));
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.setNull'}));
+        expect(props.onChange).not.toHaveBeenCalled();
+        fireEvent.click(stage);
+        expect(props.onChange.mock.calls).toEqual([
+            ['label', USE_DEFAULT_SENTINEL],
+            ['comment', null],
+        ]);
+        expect(props.onClose).toHaveBeenCalledOnce();
+    });
+
+    it('uses the insertion default, preserves a draft on widening, and allows resetting or cancelling it', async () => {
+        const panel = (
+            <RowEditorPanel
+                {...props}
+                compact
+                isInsertion
+                columns={columns}
+                rowData={rowData}
+                defaultValueColumns={['label']}
+            />
+        );
+        const {rerender} = await renderWithSlotProbe(panel, []);
+        const label = within(screen.getByRole('group', {name: 'label'})).getByRole('textbox');
+        fireEvent.change(label, {target: {value: 'a draft'}});
+        rerender(
+            <RowEditorPanel
+                {...props}
+                isInsertion
+                columns={columns}
+                rowData={rowData}
+                defaultValueColumns={['label']}
+            />,
+        );
+        expect(label).toHaveValue('a draft');
+        expect(props.onChange).not.toHaveBeenCalled();
+        rerender(panel);
+        fireEvent.click(screen.getByRole('button', {name: 'rowEditor.resetDraft'}));
+        expect(label).toHaveValue('before');
+        fireEvent.change(label, {target: {value: 'discard this'}});
+        fireEvent.click(screen.getByRole('button', {name: 'rowEditor.cancel'}));
+        expect(props.onChange).not.toHaveBeenCalled();
+        expect(props.onClose).toHaveBeenCalledOnce();
+
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.setDefault'}));
+        fireEvent.click(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
+        expect(props.onChange.mock.calls).toEqual([['label', null]]);
+    });
+
+    it('shows all fields but disables edits and staging for a read-only result', async () => {
+        await renderWithSlotProbe(
+            <RowEditorPanel
+                {...props}
+                compact
+                readOnly
+                columns={columns}
+                rowData={rowData}
+                defaultValueColumns={['label']}
+                nullableColumns={['comment']}
+            />,
+            [],
+        );
+        expect(screen.getAllByRole('textbox')).toHaveLength(3);
+        for (const input of screen.getAllByRole('textbox')) expect(input).toBeDisabled();
+        expect(screen.getByRole('button', {name: 'dataGrid.setNull'})).toBeDisabled();
+        expect(screen.queryByRole('button', {name: 'rowEditor.stageChanges'})).toBeNull();
+        expect(props.onChange).not.toHaveBeenCalled();
+    });
+});
 
 describe('RowEditorPanel plugin context', () => {
     beforeEach(() => {

@@ -3,6 +3,9 @@ import {createContext, type MutableRefObject} from 'react';
 export type RightSidebarPanel = 'row-editor' | null;
 
 export interface RowEditorPanelData {
+    /** Identifies the grid that owns the editor in a multi-result or split view. */
+    owner?: string;
+    readOnly?: boolean;
     rowData: Record<string, unknown>;
     originalRowData?: Record<string, unknown>;
     rowIndex: number;

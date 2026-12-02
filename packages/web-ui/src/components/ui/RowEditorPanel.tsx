@@ -1,5 +1,5 @@
 import {Pin, PinOff, X} from 'lucide-react';
-import {useEffect, useMemo, useRef} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {useRowEditor} from '@/hooks/useRowEditor';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -12,6 +12,8 @@ interface RowEditorPanelProps {
     onClose: () => void;
     rowData: Record<string, unknown>;
     originalRowData?: Record<string, unknown>;
+    compact?: boolean;
+    readOnly?: boolean;
     rowIndex: number;
     isInsertion: boolean;
     columns: Array<{
@@ -42,6 +44,8 @@ export const RowEditorPanel = ({
     onClose,
     rowData,
     originalRowData,
+    compact = false,
+    readOnly = false,
     rowIndex,
     isInsertion,
     columns,
@@ -67,10 +71,37 @@ export const RowEditorPanel = ({
     // The sidebar is outside the pane provider. Its row can belong to a
     // different connection than the globally active one.
     const rowDriver = connectionId ? (connectionDataMap[connectionId]?.driver ?? null) : null;
-    const {editedData, updateField} = useRowEditor({
-        initialData: rowData,
-        onChange: (fieldName, value) => onChange(fieldName, value),
-    });
+    const {editedData, updateField} = useRowEditor({initialData: rowData, onChange});
+    // Compact editing has an explicit apply/cancel step; applying stages changes
+    // in the grid. The result toolbar still owns writing them to the database.
+    const [draft, setDraft] = useState<{
+        base: Record<string, unknown>;
+        values: Record<string, unknown>;
+    } | null>(null);
+    const draftValues = draft?.base === rowData ? draft.values : undefined;
+    const useDraft = compact || !!draftValues;
+    const displayedData = draftValues ? {...editedData, ...draftValues} : editedData;
+    const changeField = (name: string, value: unknown) => {
+        if (readOnly || columns.find((column) => column.name === name)?.isGenerated) return;
+        if (useDraft) {
+            setDraft((previous) => ({
+                base: rowData,
+                values: {...(previous?.base === rowData ? previous.values : {}), [name]: value},
+            }));
+        } else updateField(name, value);
+    };
+    const changedFields = Object.entries(draftValues ?? {}).filter(
+        ([name, value]) => !Object.is(value, editedData[name]),
+    );
+    const applyDraft = () => {
+        if (readOnly) return;
+        for (const [name, value] of changedFields) {
+            if (!columns.find((column) => column.name === name)?.isGenerated)
+                updateField(name, value);
+        }
+        setDraft(null);
+        onClose();
+    };
 
     const pkMap = useMemo(
         () =>
@@ -87,26 +118,28 @@ export const RowEditorPanel = ({
     useEffect(() => {
         if (focusField && fieldRefs.current[focusField]) {
             // Wait for any animation to complete
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 const fieldElement = fieldRefs.current[focusField];
                 if (fieldElement) {
                     // Scroll the field into view
                     fieldElement.scrollIntoView({behavior: 'smooth', block: 'center'});
 
                     // Focus the input inside the field
-                    const input = fieldElement.querySelector('input, textarea') as HTMLElement;
-                    if (input) {
-                        input.focus();
-                    }
+                    fieldElement
+                        .querySelector<HTMLElement>('input:enabled, textarea:enabled')
+                        ?.focus({preventScroll: true});
                 }
             }, 150);
+            return () => clearTimeout(timer);
         }
     }, [focusField, focusTrigger]);
 
     return (
-        <div className="flex flex-col h-full">
+        <div className="flex flex-col h-full min-h-0 min-w-0">
             {/* Header */}
-            <div className="flex items-center justify-between p-4 border-b border-default bg-base">
+            <div
+                className={`flex shrink-0 items-center justify-between border-b border-default bg-base ${compact ? 'px-3 py-1' : 'p-4'}`}
+            >
                 <div>
                     <h2 className="text-lg font-semibold text-primary">{t('rowEditor.title')}</h2>
                     <p className="text-xs text-secondary mt-0.5">
@@ -132,7 +165,8 @@ export const RowEditorPanel = ({
                         <button
                             type="button"
                             onClick={onTogglePin}
-                            className={`transition-colors ${isPinned ? 'text-accent' : 'text-secondary hover:text-primary'}`}
+                            aria-pressed={isPinned}
+                            className={`transition-colors ${compact ? 'flex min-h-10 min-w-10 items-center justify-center' : ''} ${isPinned ? 'text-accent' : 'text-secondary hover:text-primary'}`}
                             title={t(isPinned ? 'rowEditor.unpin' : 'rowEditor.pin', {
                                 defaultValue: isPinned ? 'Unpin from row' : 'Pin to row',
                             })}
@@ -143,7 +177,8 @@ export const RowEditorPanel = ({
                     <button
                         type="button"
                         onClick={onClose}
-                        className="text-secondary hover:text-primary transition-colors"
+                        aria-label={t('common.close')}
+                        className={`text-secondary hover:text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${compact ? 'flex min-h-10 min-w-10 items-center justify-center' : ''}`}
                     >
                         <X size={20} />
                     </button>
@@ -151,58 +186,63 @@ export const RowEditorPanel = ({
             </div>
 
             {/* Content */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div
+                className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${compact ? 'p-3 space-y-4' : 'p-6 space-y-6'}`}
+            >
                 {columns.map((column) => {
-                    const value = editedData[column.name];
-                    const isGenerated = column.isGenerated ?? false;
+                    const value = displayedData[column.name];
+                    const disabled = readOnly || !!column.isGenerated;
 
                     return (
                         <div
                             key={column.name}
-                            className={`space-y-2 ${isGenerated ? 'opacity-60 pointer-events-none' : ''}`}
+                            className="space-y-2 min-w-0"
                             ref={(el) => {
                                 fieldRefs.current[column.name] = el;
                             }}
                         >
-                            <label className="block text-xs font-bold text-muted">
-                                {column.name}
-                                {column.type && (
-                                    <span className="ml-2 normal-case font-normal">
-                                        ({column.type})
-                                    </span>
-                                )}
-                            </label>
+                            <fieldset
+                                disabled={disabled}
+                                className={`min-w-0 space-y-2 ${disabled ? 'opacity-80' : ''}`}
+                            >
+                                <legend className="block text-xs font-bold text-muted wrap-anywhere">
+                                    {column.name}
+                                    {column.type && (
+                                        <span className="ml-2 normal-case font-normal">
+                                            ({column.type})
+                                        </span>
+                                    )}
+                                </legend>
 
-                            <FieldEditor
-                                name={column.name}
-                                disabled={isGenerated}
-                                type={column.type}
-                                booleanType={column.booleanType}
-                                booleanDriver={
-                                    connectionId
-                                        ? (connectionDataMap[connectionId]?.capabilities ??
-                                          rowDriver)
-                                        : rowDriver
-                                }
-                                characterMaximumLength={column.characterMaximumLength}
-                                value={value}
-                                originalValue={originalRowData?.[column.name]}
-                                detectJsonInTextColumns={detectJsonInTextColumns}
-                                onChange={(newValue) => {
-                                    if (!isGenerated) updateField(column.name, newValue);
-                                }}
-                                placeholder={t('rowEditor.enterValue')}
-                                isInsertion={isInsertion}
-                                isAutoIncrement={autoIncrementColumns?.includes(column.name)}
-                                hasDefault={defaultValueColumns?.includes(column.name)}
-                                isNullable={nullableColumns?.includes(column.name)}
-                                nullLabel={nullLabel}
-                                connectionId={connectionId}
-                                tableName={tableName}
-                                pkMap={pkMap}
-                                schema={schema}
-                                database={database}
-                            />
+                                <FieldEditor
+                                    name={column.name}
+                                    disabled={disabled}
+                                    type={column.type}
+                                    booleanType={column.booleanType}
+                                    booleanDriver={
+                                        connectionId
+                                            ? (connectionDataMap[connectionId]?.capabilities ??
+                                              rowDriver)
+                                            : rowDriver
+                                    }
+                                    characterMaximumLength={column.characterMaximumLength}
+                                    value={value}
+                                    originalValue={originalRowData?.[column.name]}
+                                    detectJsonInTextColumns={detectJsonInTextColumns}
+                                    onChange={(newValue) => changeField(column.name, newValue)}
+                                    placeholder={t('rowEditor.enterValue')}
+                                    isInsertion={isInsertion}
+                                    isAutoIncrement={autoIncrementColumns?.includes(column.name)}
+                                    hasDefault={defaultValueColumns?.includes(column.name)}
+                                    isNullable={nullableColumns?.includes(column.name)}
+                                    nullLabel={nullLabel}
+                                    connectionId={connectionId}
+                                    tableName={tableName}
+                                    pkMap={pkMap}
+                                    schema={schema}
+                                    database={database}
+                                />
+                            </fieldset>
                             <SlotAnchor
                                 name="row-editor-sidebar.field.after"
                                 context={{
@@ -212,17 +252,44 @@ export const RowEditorPanel = ({
                                     database: database ?? null,
                                     driver: rowDriver,
                                     columnName: column.name,
-                                    rowData: editedData,
+                                    rowData: displayedData,
                                     rowIndex,
                                     isInsertion,
                                     onFieldChange: (value: unknown) =>
-                                        updateField(column.name, value),
+                                        changeField(column.name, value),
                                 }}
                             />
                         </div>
                     );
                 })}
             </div>
+            {useDraft && !readOnly && (
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-default bg-base px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+                    <button
+                        type="button"
+                        className="min-h-10 rounded px-2 text-sm text-secondary hover:text-primary disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        disabled={!changedFields.length}
+                        onClick={() => setDraft(null)}
+                    >
+                        {t('rowEditor.resetDraft')}
+                    </button>
+                    <button
+                        type="button"
+                        className="min-h-10 rounded px-2 text-sm text-secondary hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        onClick={onClose}
+                    >
+                        {t('rowEditor.cancel')}
+                    </button>
+                    <button
+                        type="button"
+                        className="min-h-10 rounded bg-accent-primary px-3 text-sm text-inverse disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        disabled={!changedFields.length}
+                        onClick={applyDraft}
+                    >
+                        {t('rowEditor.stageChanges')}
+                    </button>
+                </div>
+            )}
         </div>
     );
 };

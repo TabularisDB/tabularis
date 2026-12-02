@@ -1783,6 +1783,10 @@
     "useShownValue": "Use this value"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "Edit cell",
+      "actions": "More actions"
+    },
     "jumpToColumn": "Jump to column",
     "searchColumns": "Search columns",
     "noMatchingColumns": "No matching columns",
@@ -3104,6 +3108,8 @@
     "wrapLines": "Wrap lines"
   },
   "rowEditor": {
+    "resetDraft": "Reset draft",
+    "stageChanges": "Stage changes",
     "title": "Edit Row",
     "subtitle": "Row #{{row}}",
     "save": "Save Changes",

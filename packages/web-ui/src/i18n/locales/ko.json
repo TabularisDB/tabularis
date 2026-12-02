@@ -1676,6 +1676,10 @@
     "useShownValue": "이 값 사용"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "셀 편집",
+      "actions": "추가 작업"
+    },
     "jumpToColumn": "열로 이동",
     "searchColumns": "열 검색",
     "noMatchingColumns": "일치하는 열이 없습니다",
@@ -2990,6 +2994,8 @@
     "wrapLines": "줄 바꿈"
   },
   "rowEditor": {
+    "resetDraft": "초안 초기화",
+    "stageChanges": "변경 사항 준비",
     "title": "행 편집",
     "subtitle": "행 #{{row}}",
     "save": "변경 사항 저장",

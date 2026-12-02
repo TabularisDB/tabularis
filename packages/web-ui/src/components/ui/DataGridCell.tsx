@@ -257,6 +257,15 @@ export function DataGridCell({
         isInsertion,
     });
 
+    const actionTargetClass =
+        'flex shrink-0 items-center justify-center rounded p-0.5 text-muted transition-opacity focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus group-data-[compact=true]/grid:min-h-6 group-data-[compact=true]/grid:min-w-6 group-data-[compact=true]/grid:opacity-100';
+    const isBlobCell =
+        !!colTypeForCell &&
+        (isBlobColumn(colTypeForCell, columnLengthMap?.get(colName)) ||
+            isBlobWireFormat(displayValue));
+    const cellHasInlineAction =
+        (isBlobCell || !!(fkForPreview && onForeignKeyNavigate)) && !hasPendingChange;
+
     // Format once and reuse for both the title tooltip and
     // the rendered content (previously formatted twice).
     const formattedDisplay = formatCellValue(
@@ -293,7 +302,9 @@ export function DataGridCell({
                     onForeignKeyHidePanel?.();
                 }
             }}
-            onDoubleClick={() =>
+            onDoubleClick={(e) =>
+                // A nested control invokes its own action, not cell editing.
+                !(e.target as HTMLElement).closest('button, input, textarea, select') &&
                 // Masked cells must be revealed before they can be edited —
                 // the inline editor would otherwise expose the real value.
                 !isPendingDelete &&
@@ -310,7 +321,7 @@ export function DataGridCell({
                     ? {...style, left: frozenLeft ?? undefined, top: frozenTop ?? undefined}
                     : style
             }
-            className={`px-4 ${cellDensityClass} text-sm border-b border-r border-default last:border-r-0 font-result ${isEditing ? (isFrozen ? '' : 'relative') : `whitespace-nowrap truncate ${widthClassName}`} ${frozenClass} ${fkForPreview ? 'cursor-pointer' : 'cursor-text'} ${formatClass ? '' : stateClass} ${selectedColIndices.has(colIndex) || isInRange ? 'bg-accent-primary/15' : ''} ${focusClass} ${FIND_MATCH_CELL_CLASS} ${formatClass} ${className}`}
+            className={`px-4 ${cellDensityClass} ${cellHasInlineAction ? 'group-data-[compact=true]/grid:py-0' : ''} text-sm border-b border-r border-default last:border-r-0 font-result ${isEditing ? (isFrozen ? '' : 'relative') : `whitespace-nowrap truncate ${widthClassName}`} ${frozenClass} ${fkForPreview ? 'cursor-pointer' : 'cursor-text'} ${formatClass ? '' : stateClass} ${selectedColIndices.has(colIndex) || isInRange ? 'bg-accent-primary/15' : ''} ${focusClass} ${FIND_MATCH_CELL_CLASS} ${formatClass} ${className}`}
             title={
                 // The hover tooltip would leak the real value of a masked cell.
                 !isEditing && !isMasked ? truncateCellPreview(formattedDisplay).text : ''
@@ -593,12 +604,7 @@ export function DataGridCell({
                             return formattedDisplay;
                         }
 
-                        if (
-                            colTypeForCell &&
-                            (isBlobColumn(colTypeForCell, columnLengthMap?.get(colName)) ||
-                                isBlobWireFormat(displayValue)) &&
-                            !isPendingDelete
-                        ) {
+                        if (isBlobCell && !isPendingDelete) {
                             const hasImagePreview = hasCellImagePreview(displayValue);
                             const blobContent = (
                                 <span className="inline-flex items-center gap-1 group/blobcell w-full min-w-0">
@@ -615,7 +621,8 @@ export function DataGridCell({
                                         onClick={() => {
                                             openInSidebar(rowIndex, colName);
                                         }}
-                                        className="opacity-0 group-hover/blobcell:opacity-100 transition-opacity p-0.5 rounded text-muted hover:text-secondary hover:bg-surface-tertiary flex-shrink-0"
+                                        className={`${actionTargetClass} ${isFocused || isSelected ? '' : 'opacity-0 group-hover/blobcell:opacity-100'} hover:text-secondary hover:bg-surface-tertiary`}
+                                        aria-label={t('blobInput.openSidebar')}
                                         title={t('blobInput.openSidebar')}
                                     >
                                         <ExternalLink size={11} />
@@ -653,7 +660,10 @@ export function DataGridCell({
                                             e.stopPropagation();
                                             onForeignKeyNavigate(fkForPreview, rawCellValue);
                                         }}
-                                        className="opacity-0 group-hover/fkcell:opacity-100 transition-opacity p-0.5 rounded text-muted hover:text-accent hover:bg-surface-tertiary flex-shrink-0"
+                                        className={`${actionTargetClass} ${isFocused || isSelected ? '' : 'opacity-0 group-hover/fkcell:opacity-100'} hover:text-accent hover:bg-surface-tertiary`}
+                                        aria-label={t('dataGrid.openReferenced', {
+                                            table: fkForPreview.ref_table,
+                                        })}
                                         title={t('dataGrid.openReferenced', {
                                             table: fkForPreview.ref_table,
                                         })}

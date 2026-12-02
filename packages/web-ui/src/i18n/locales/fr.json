@@ -1750,6 +1750,10 @@
     "useShownValue": "Utiliser cette valeur"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "Modifier la cellule",
+      "actions": "Autres actions"
+    },
     "jumpToColumn": "Aller à la colonne",
     "searchColumns": "Rechercher des colonnes",
     "noMatchingColumns": "Aucune colonne correspondante",
@@ -3068,6 +3072,8 @@
     "wrapLines": "Retour à la ligne"
   },
   "rowEditor": {
+    "resetDraft": "Réinitialiser le brouillon",
+    "stageChanges": "Préparer les modifications",
     "title": "Modifier la ligne",
     "subtitle": "Ligne n°{{row}}",
     "save": "Enregistrer les modifications",

@@ -1,5 +1,6 @@
 import React, {useEffect, useLayoutEffect, useRef, useState, useMemo} from 'react';
 import {ChevronRight} from 'lucide-react';
+import {createPortal} from 'react-dom';
 import {
     calculateContextMenuPosition,
     calculateSubmenuOffsetY,
@@ -36,6 +37,8 @@ interface ContextMenuProps {
     children?: React.ReactNode;
     /** Optional right boundary in px. Menu won't extend past this x coordinate. */
     boundaryRight?: number;
+    /** Inline submenus in a bounded sheet, for narrow/touch grids. */
+    compact?: boolean;
 }
 
 /** Renders a single interactive/label/separator row (no submenu handling). */
@@ -145,10 +148,12 @@ const SubmenuRow = ({
     item,
     onClose,
     openLeft,
+    compact,
 }: {
     item: ContextMenuItem;
     onClose: () => void;
     openLeft: boolean;
+    compact: boolean;
 }) => {
     const [open, setOpen] = useState(false);
     // Vertical shift keeping the flyout inside the viewport when the row is
@@ -203,23 +208,28 @@ const SubmenuRow = ({
         const el = submenuRef.current;
         if (!el) return;
         const rect = el.getBoundingClientRect();
-        setOffsetY(calculateSubmenuOffsetY(rect.top, rect.height, window.innerHeight));
+        if (!compact)
+            setOffsetY(calculateSubmenuOffsetY(rect.top, rect.height, window.innerHeight));
         if (focusFirstOnOpen.current) {
             focusFirstOnOpen.current = false;
             focusFirstItem();
         }
-    }, [open]);
+    }, [open, compact]);
 
     const Icon = item.icon;
     return (
         <div
             ref={rootRef}
             className="relative"
-            onMouseEnter={() => {
-                cancelClose();
-                setOpen(true);
-            }}
-            onMouseLeave={scheduleClose}
+            onMouseEnter={
+                compact
+                    ? undefined
+                    : () => {
+                          cancelClose();
+                          setOpen(true);
+                      }
+            }
+            onMouseLeave={compact ? undefined : scheduleClose}
             onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget as Node)) {
                     pointerFocus.current = false;
@@ -240,9 +250,10 @@ const SubmenuRow = ({
                 aria-expanded={open}
                 onClick={() => {
                     cancelClose();
-                    setOpen(true);
+                    setOpen(compact ? !open : true);
                 }}
                 onFocus={() => {
+                    if (compact) return;
                     if (suppressFocusOpen.current) {
                         suppressFocusOpen.current = false;
                         return;
@@ -281,19 +292,26 @@ const SubmenuRow = ({
                     />
                 )}
                 <span className="truncate flex-1">{item.label}</span>
-                <ChevronRight size={14} className="shrink-0 text-muted" />
+                <ChevronRight
+                    size={14}
+                    className={`shrink-0 text-muted ${compact && open ? 'rotate-90' : ''}`}
+                />
             </button>
 
             {open && !item.disabled && item.submenu && item.submenu.length > 0 && (
                 <div
                     ref={submenuRef}
                     style={{top: offsetY}}
-                    className={`
+                    className={
+                        compact
+                            ? 'border-l border-default ml-4'
+                            : `
             absolute z-50 min-w-[180px] max-h-[60vh] overflow-y-auto
             bg-surface-secondary border border-strong rounded-lg shadow-xl py-1
             animate-in fade-in zoom-in-95 duration-100
             ${openLeft ? 'right-full mr-1 origin-top-right' : 'left-full ml-1 origin-top-left'}
-          `}
+          `
+                    }
                 >
                     {item.submenu.map((sub, i) => {
                         const subKey = sub.separator
@@ -316,16 +334,26 @@ const SubmenuRow = ({
     );
 };
 
-export const ContextMenu = ({x, y, items, onClose, children, boundaryRight}: ContextMenuProps) => {
+export const ContextMenu = ({
+    x,
+    y,
+    items,
+    onClose,
+    children,
+    boundaryRight,
+    compact = false,
+}: ContextMenuProps) => {
     const menuRef = useRef<HTMLDivElement>(null);
     const [menuSize, setMenuSize] = useState<{width: number; height: number} | null>(null);
 
     useEffect(() => {
-        if (menuRef.current) {
+        if (compact) {
+            menuRef.current?.focus({preventScroll: true});
+        } else if (menuRef.current) {
             const menuRect = menuRef.current.getBoundingClientRect();
             setMenuSize({width: menuRect.width, height: menuRect.height});
         }
-    }, []);
+    }, [compact]);
 
     const position = useMemo(() => {
         if (!menuSize) {
@@ -379,11 +407,12 @@ export const ContextMenu = ({x, y, items, onClose, children, boundaryRight}: Con
         left: position.left,
     };
 
-    return (
+    const menu = (
         <div
             ref={menuRef}
-            style={style}
-            className="fixed z-50 min-w-[160px] bg-surface-secondary border border-strong rounded-lg shadow-xl py-1 animate-in fade-in zoom-in-95 duration-100"
+            tabIndex={compact ? -1 : undefined}
+            style={compact ? undefined : style}
+            className={`fixed z-50 bg-surface-secondary border border-strong rounded-lg shadow-xl py-1 ${compact ? 'inset-x-2 bottom-2 mx-auto max-w-lg max-h-[65dvh] overflow-y-auto overscroll-contain [&_button]:min-h-11' : 'min-w-[160px] animate-in fade-in zoom-in-95 duration-100'}`}
         >
             {items.map((item, index) => {
                 const key = item.separator
@@ -397,6 +426,7 @@ export const ContextMenu = ({x, y, items, onClose, children, boundaryRight}: Con
                         item={item}
                         onClose={onClose}
                         openLeft={openSubmenuLeft}
+                        compact={compact}
                     />
                 ) : (
                     <MenuRow key={key} item={item} onClose={onClose} />
@@ -405,4 +435,5 @@ export const ContextMenu = ({x, y, items, onClose, children, boundaryRight}: Con
             {children}
         </div>
     );
+    return compact ? createPortal(menu, document.body) : menu;
 };
