@@ -127,6 +127,40 @@ fn a_write_that_reports_late_still_waits_in_the_open_transaction() {
 }
 
 #[test]
+fn a_late_commit_then_update_batch_keeps_the_update_pending() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let opened = run(owner, "db", "tab", sqlite(), true);
+    let key = opened.key().to_string();
+    report(&runtime, opened, Some(true), PendingChange::default());
+    let batch = run(owner, "db", "tab", sqlite(), true);
+    let select = run(owner, "db", "tab", sqlite(), true);
+
+    // The SELECT after `COMMIT; UPDATE` reports first, then the batch.
+    report(&runtime, select, Some(true), PendingChange::default());
+    let commit = StatementOutcome {
+        effect: crate::drivers::common::TransactionEffect::Closes,
+        is_read: false,
+        succeeded: true,
+    };
+    let update = StatementOutcome {
+        effect: crate::drivers::common::TransactionEffect::None,
+        is_read: false,
+        succeeded: true,
+    };
+    report(
+        &runtime,
+        batch,
+        Some(true),
+        PendingChange::of([commit, update]),
+    );
+
+    assert_eq!(sessions().lock().unwrap()[&key].pending_statements, 1);
+    drop(take_matching(owner, None));
+}
+
+#[test]
 fn a_late_report_from_an_ended_transaction_adds_nothing() {
     let root = tempfile::tempdir().unwrap();
     let runtime = noop_runtime(&root);

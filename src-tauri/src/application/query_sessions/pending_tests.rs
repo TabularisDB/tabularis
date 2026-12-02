@@ -78,3 +78,10 @@ fn a_transaction_the_driver_reports_closed_has_nothing_pending() {
 fn an_empty_run_keeps_the_count() {
     assert_eq!(PendingChange::of([]).apply(2, true), 2);
 }
+
+#[test]
+fn a_late_report_keeps_the_writes_after_its_commit() {
+    let commit = statement(TransactionEffect::Closes, false, true);
+    let change = PendingChange::of([write(), commit, write()]);
+    assert_eq!(change.late(0), 1, "the UPDATE after the COMMIT still waits");
+}

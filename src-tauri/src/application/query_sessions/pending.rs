@@ -59,13 +59,12 @@ impl PendingChange {
 
     /// The count after a run that reported late, once a later operation
     /// recorded the state of the same transaction: the statements it ran
-    /// still wait, unless one of them ended a transaction.
+    /// after its last end of a transaction (`COMMIT; UPDATE`) still wait.
+    /// What came before that end cannot be told apart in `before` any more,
+    /// so it stays counted: the close question may ask once too often, never
+    /// too rarely.
     pub fn late(self, before: usize) -> usize {
-        if self.restarted {
-            before
-        } else {
-            before + self.added
-        }
+        before + self.added
     }
 
     /// The count after the run, from the count before it and the state the

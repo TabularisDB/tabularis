@@ -1,6 +1,6 @@
 import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {useContext, type ReactNode} from 'react';
+import {useContext, useState, type ReactNode} from 'react';
 import {TransactionGuardProvider} from '@/contexts/TransactionGuardProvider';
 import {TransactionGuardContext, type GuardedTab} from '@/contexts/TransactionGuardContext';
 import {resetTabTransactions} from '@/hooks/useTabTransactions';
@@ -229,5 +229,37 @@ describe('TransactionGuardProvider', () => {
         await act(async () => finishCommit());
 
         expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('moves focus to New Console when the answer closed the last tab', async () => {
+        holdTransaction('tab', 1);
+        function LastTab() {
+            const {guardTabs} = useContext(TransactionGuardContext);
+            const [open, setOpen] = useState(true);
+            return open ? (
+                <button
+                    type="button"
+                    onClick={() => guardTabs([manualTab('tab')], () => setOpen(false))}
+                >
+                    Close last tab
+                </button>
+            ) : (
+                <button type="button" data-new-console>
+                    New console
+                </button>
+            );
+        }
+        render(
+            <TransactionGuardProvider>
+                <LastTab />
+            </TransactionGuardProvider>,
+        );
+        const opener = screen.getByText('Close last tab');
+        opener.focus();
+        fireEvent.click(opener);
+
+        fireEvent.click(await screen.findByText('editor.transaction.rollback'));
+
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByText('New console')));
     });
 });

@@ -27,9 +27,13 @@ interface GuardRequest {
 
 type PendingRequest = Omit<GuardRequest, 'id'>;
 
-/** The editor tab that is active once the answered question closed tabs. */
-const activeEditorTab = () =>
-    document.querySelector<HTMLElement>('[data-tab-id][aria-current="true"]');
+/**
+ * Where focus goes once the answered question closed the tab whose button
+ * opened it: the editor tab now active, or New Console when none is left.
+ */
+const focusAfterClose = () =>
+    document.querySelector<HTMLElement>('[data-tab-id][aria-current="true"]') ??
+    document.querySelector<HTMLElement>('[data-new-console]');
 
 /**
  * Asks before a Manual commit transaction with changes goes away, unless
@@ -179,7 +183,7 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                     onChoose={choose}
                     busy={busy}
                     error={error}
-                    fallbackFocus={activeEditorTab}
+                    fallbackFocus={focusAfterClose}
                 />
             )}
         </TransactionGuardContext.Provider>
