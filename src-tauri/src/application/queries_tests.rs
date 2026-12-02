@@ -164,3 +164,50 @@ async fn cancellation_slots_are_isolated_by_session_and_request() {
     task_b.abort();
     let _ = task_b.await;
 }
+
+#[tokio::test]
+async fn an_unflagged_write_joining_a_manual_commit_transaction_counts_as_pending() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    let driver: Arc<dyn DatabaseDriver> =
+        Arc::new(crate::plugins::driver::test_manual_commit_driver(|_| {
+            Ok(serde_json::json!({"in_transaction": false}))
+        }));
+    let owner = Some(Uuid::new_v4());
+    let params = crate::models::ConnectionParams::default();
+    let opened =
+        super::super::query_sessions::register(owner, "db", "tab", driver.clone(), true).unwrap();
+    let nothing = super::super::query_sessions::PendingChange::default();
+    super::super::query_sessions::report(&runtime, opened, Some(true), nothing);
+
+    // A request that did not ask for Manual commit, such as an older client.
+    let queries = ["UPDATE t SET a = 1".to_string()];
+    let run = SessionRun::prepare(driver.as_ref(), &params, &queries, false, true)
+        .await
+        .unwrap();
+    let (session, run) =
+        join_tab_session(owner, "db", Some("tab"), &driver, &params, &queries, run)
+            .await
+            .unwrap();
+
+    assert!(
+        run.manual_commit(),
+        "it is sent with the Manual commit flag"
+    );
+    assert_eq!(
+        run.pending_change([true]).apply(0, true),
+        1,
+        "its write waits for a commit"
+    );
+    drop(session);
+    super::super::query_sessions::release(&runtime, owner, "db", "tab")
+        .await
+        .unwrap();
+}
