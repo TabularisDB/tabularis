@@ -193,3 +193,44 @@ describe('SchemaDiagram Markdown export', () => {
         expect(mocks.showAlert).not.toHaveBeenCalled();
     });
 });
+
+describe('SchemaDiagram Graphviz DOT export', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.getSchema.mockResolvedValue(SCHEMA);
+        mocks.downloadTextFile.mockResolvedValue(true);
+    });
+
+    it('exports all loaded tables and relationships as a Graphviz DOT file', async () => {
+        render(<SchemaDiagram connectionId="conn-1" refreshTrigger={0} schema="public" />);
+
+        await screen.findByTestId('node-audit_log');
+
+        // Focusing users hides audit_log, which has no relationship to it.
+        fireEvent.contextMenu(screen.getByTestId('node-users'));
+        fireEvent.click(screen.getByText('erDiagram.focusOnTable'));
+        await waitFor(() => expect(screen.queryByTestId('node-audit_log')).toBeNull());
+
+        fireEvent.click(screen.getByRole('button', {name: /erDiagram\.export$/}));
+        fireEvent.click(screen.getByText('erDiagram.exportDot'));
+
+        await waitFor(() => expect(mocks.downloadTextFile).toHaveBeenCalledTimes(1));
+        const [, request] = mocks.downloadTextFile.mock.calls[0];
+
+        expect(request.fileName).toMatch(/^schema_\d{4}-\d{2}-\d{2}\.dot$/);
+        expect(request.mimeType).toBe('text/vnd.graphviz');
+        expect(request.filters).toEqual([{name: 'Graphviz DOT', extensions: ['dot']}]);
+
+        const contents = request.contents as string;
+        expect(contents).toContain('digraph schema {');
+        expect(contents).toContain('node [shape=record];');
+        expect(contents).toContain('audit_log [label="{audit_log|<id> id : int (PK)}"];');
+        expect(contents).toContain('orders:user_id -> users:id;');
+
+        await waitFor(() =>
+            expect(mocks.showAlert).toHaveBeenCalledWith('erDiagram.exportSuccess', {
+                kind: 'info',
+            }),
+        );
+    });
+});
