@@ -38,9 +38,8 @@ export function truncateSessionQuery(
     const trimmed = query.trim();
     if (!trimmed) return {preview: '', truncated: false};
     const collapsed = trimmed.replace(/\s+/g, ' ');
-    const multiline = trimmed.includes('\n');
     if (collapsed.length <= maxLength) {
-        return {preview: collapsed, truncated: multiline};
+        return {preview: collapsed, truncated: collapsed !== trimmed};
     }
     return {
         preview: `${collapsed.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`,

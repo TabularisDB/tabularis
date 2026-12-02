@@ -7212,7 +7212,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         )}
                     </div>
                 </>
-            ) : isPluginWorkspaceTab ? null : (
+            ) : isPluginWorkspaceTab || isSessionsTab ? null : (
                 // Show Results Button (when collapsed)
                 <div className="h-10 bg-elevated border-t border-default flex items-center justify-end px-2">
                     <button

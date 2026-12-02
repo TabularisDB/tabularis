@@ -102,6 +102,10 @@ describe('serverSessions', () => {
                 preview: 'SELECT * FROM orders',
                 truncated: true,
             });
+            expect(truncateSessionQuery("SELECT 'a  b'")).toEqual({
+                preview: "SELECT 'a b'",
+                truncated: true,
+            });
             const longSql = `SELECT ${'a'.repeat(150)}`;
             const res = truncateSessionQuery(longSql, 40);
             expect(res.truncated).toBe(true);
