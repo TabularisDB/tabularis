@@ -11,9 +11,9 @@ mod idle;
 mod operation;
 mod pending;
 mod run;
-pub use idle::MANUAL_COMMIT_IDLE_TIMEOUT;
+pub use idle::{start_sweep as watch_idle_transactions, MANUAL_COMMIT_IDLE_TIMEOUT};
 use operation::{OperationKind, Outcome, SessionState};
-pub use operation::{SessionOperation, IDLE_ROLLBACK_IN_PROGRESS};
+pub use operation::{SessionOperation, IDLE_ROLLBACK_IN_PROGRESS, SESSION_CLOSING};
 pub use pending::{PendingChange, StatementOutcome};
 pub use run::{manual_commit_run, SessionRun};
 
@@ -42,6 +42,9 @@ struct Session {
     generation: u64,
     /// An idle rollback holds the session: new operations are refused.
     idle_rollback: bool,
+    /// The tab went away while an operation used the session: it is released
+    /// once the last one ends, and refuses new ones meanwhile.
+    release_when_idle: bool,
 }
 
 /// How the editor ends a tab's transaction.
@@ -126,6 +129,7 @@ impl Session {
             applied: 0,
             generation: 0,
             idle_rollback: false,
+            release_when_idle: false,
         }
     }
 
@@ -310,6 +314,7 @@ pub fn open_transactions(owner: Option<Uuid>, connection_id: &str) -> Vec<OpenTr
         .filter(|session| {
             session.owner == owner
                 && session.connection_id == connection_id
+                && !session.release_when_idle
                 && (session.in_transaction || session.manual_run_in_flight())
         })
         .map(|session| OpenTransaction {
@@ -328,10 +333,10 @@ pub async fn release(
     tab_id: &str,
 ) -> Result<(), String> {
     let key = key(owner, connection_id, tab_id);
-    let session = sessions()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&key);
+    let session = detach(
+        &mut sessions().lock().unwrap_or_else(|e| e.into_inner()),
+        &key,
+    );
     if let Some(session) = session {
         session.driver.release_session(&key).await;
     }
@@ -339,21 +344,57 @@ pub async fn release(
     Ok(())
 }
 
-fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<(String, Session)> {
+/// A tab session taken away from its tab: released now, or marked to be
+/// released when the operation still using it ends.
+struct Detached {
+    key: String,
+    tab_id: String,
+    session: Option<Session>,
+}
+
+fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<Detached> {
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     let keys: Vec<_> = sessions
         .iter()
         .filter(|(_, session)| {
-            session.owner == owner && connection_id.is_none_or(|id| session.connection_id == id)
+            session.owner == owner
+                && connection_id.is_none_or(|id| session.connection_id == id)
+                && !session.release_when_idle
         })
-        .map(|(key, _)| key.clone())
+        .map(|(key, session)| (key.clone(), session.tab_id.clone()))
         .collect();
     keys.into_iter()
-        .filter_map(|key| sessions.remove(&key).map(|session| (key, session)))
+        .map(|(key, tab_id)| Detached {
+            session: detach(&mut sessions, &key),
+            key,
+            tab_id,
+        })
         .collect()
 }
 
-/// Returns how many tab sessions were released.
+/// Take a session whose tab goes away, to release it now. A session an
+/// operation still uses is marked instead, and released when it ends.
+fn detach(sessions: &mut HashMap<String, Session>, key: &str) -> Option<Session> {
+    let session = sessions.get_mut(key)?;
+    if session.active_runs > 0 {
+        session.release_when_idle = true;
+        return None;
+    }
+    sessions.remove(key)
+}
+
+impl Detached {
+    fn release_in_background(self) {
+        if let Some(session) = self.session {
+            tokio::spawn(async move {
+                session.driver.release_session(&self.key).await;
+            });
+        }
+    }
+}
+
+/// Returns how many tab sessions were released, or will be once the
+/// operation still using them ends.
 pub async fn release_connection(
     runtime: &RuntimeContext,
     owner: Option<Uuid>,
@@ -361,24 +402,20 @@ pub async fn release_connection(
 ) -> usize {
     let released = take_matching(owner, Some(connection_id));
     let count = released.len();
-    for (key, session) in released {
+    for detached in released {
         emit_state(
             runtime,
             owner,
-            TabState::closed(connection_id, &session.tab_id),
+            TabState::closed(connection_id, &detached.tab_id),
         );
-        tokio::spawn(async move {
-            session.driver.release_session(&key).await;
-        });
+        detached.release_in_background();
     }
     count
 }
 
 pub fn clear_owner(owner: Uuid) {
-    for (key, session) in take_matching(Some(owner), None) {
-        tokio::spawn(async move {
-            session.driver.release_session(&key).await;
-        });
+    for detached in take_matching(Some(owner), None) {
+        detached.release_in_background();
     }
 }
 

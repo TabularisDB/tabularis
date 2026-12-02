@@ -14,6 +14,7 @@ interface HarnessProps {
     transaction?: TabTransaction;
     hasStagedGridEdits?: boolean;
     support?: ManualCommitSupport;
+    initialMode?: TransactionMode;
 }
 
 /** The toolbar as the editor wires it: the toggle changes the tab's mode. */
@@ -22,8 +23,9 @@ function Harness({
     transaction,
     hasStagedGridEdits = false,
     support = 'supported',
+    initialMode = 'manual',
 }: HarnessProps) {
-    const [mode, setMode] = useState<TransactionMode>('manual');
+    const [mode, setMode] = useState<TransactionMode>(initialMode);
     return (
         <TransactionControls
             mode={mode}
@@ -70,10 +72,16 @@ describe('TransactionControls', () => {
         expect(screen.queryByRole('button', {name: 'editor.transaction.commit'})).toBeNull();
     });
 
-    it('locks the mode while grid edits wait to be submitted', () => {
-        render(<Harness hasStagedGridEdits />);
+    it('keeps a tab with staged grid edits out of Manual commit', () => {
+        render(<Harness initialMode="auto" hasStagedGridEdits />);
         expect(toggle()).toHaveProperty('disabled', true);
         expect(toggle().getAttribute('title')).toBe('editor.transaction.submitGridEditsFirst');
+    });
+
+    it('lets a Manual commit tab with edits restored by Undo go back to auto-commit', () => {
+        render(<Harness hasStagedGridEdits />);
+        fireEvent.click(toggle());
+        expect(toggle().getAttribute('aria-pressed')).toBe('false');
     });
 
     it('explains why a driver without the capability cannot switch', () => {

@@ -24,16 +24,18 @@ const BUTTON =
 /**
  * Why the mode cannot change now, as the i18n key of the reason, or null.
  * A run in flight locks it without a reason of its own: the open transaction
- * it may leave is only known once it ends.
+ * it may leave is only known once it ends. Staged grid edits only keep a tab
+ * out of Manual commit: back in auto-commit they can be submitted.
  */
 function modeLockReason(
+    mode: TransactionMode,
     support: ManualCommitSupport,
     transaction: TabTransaction | undefined,
     hasStagedGridEdits: boolean,
 ): string | null {
     if (support === 'unsupported') return 'editor.transaction.unsupported';
     if (transaction) return 'editor.transaction.endFirst';
-    if (hasStagedGridEdits) return 'editor.transaction.submitGridEditsFirst';
+    if (hasStagedGridEdits && mode === 'auto') return 'editor.transaction.submitGridEditsFirst';
     return null;
 }
 
@@ -55,7 +57,7 @@ export const TransactionControls = ({
     if (support === 'read-only') return null;
 
     const manual = mode === 'manual';
-    const lockReason = modeLockReason(support, transaction, hasStagedGridEdits);
+    const lockReason = modeLockReason(mode, support, transaction, hasStagedGridEdits);
     const canEnd = manual && transaction !== undefined && !busy;
 
     return (

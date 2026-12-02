@@ -21,6 +21,10 @@ use uuid::Uuid;
 pub const IDLE_ROLLBACK_IN_PROGRESS: &str =
     "This tab's transaction is being rolled back after a period of inactivity. Run the statement again.";
 
+/// Why a session refuses new operations once its tab is gone.
+pub const SESSION_CLOSING: &str =
+    "This tab's previous session is still closing. Run the statement again in a moment.";
+
 /// What an operation does to the session, which decides what ending it
 /// without an outcome means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +92,9 @@ pub(super) fn start(
     session: &mut Session,
     kind: OperationKind,
 ) -> Result<SessionOperation, String> {
+    if session.release_when_idle {
+        return Err(SESSION_CLOSING.to_string());
+    }
     if session.idle_rollback {
         return Err(IDLE_ROLLBACK_IN_PROGRESS.to_string());
     }
@@ -135,6 +142,11 @@ pub(super) fn finish(
         return;
     }
     end(session, &operation);
+    if session.release_when_idle {
+        // The tab is gone and was told so: the session only waits to go.
+        release_if_idle(&mut sessions, &operation.key);
+        return;
+    }
     if operation.ticket > session.applied {
         record_latest(session, &operation, outcome);
     } else if operation.generation == session.generation && session.in_transaction {
@@ -169,8 +181,30 @@ fn record_latest(session: &mut Session, operation: &SessionOperation, outcome: O
 
 fn end(session: &mut Session, operation: &SessionOperation) {
     session.active_runs = session.active_runs.saturating_sub(1);
-    if operation.kind == OperationKind::IdleRollback {
-        session.idle_rollback = false;
+    match operation.kind {
+        OperationKind::IdleRollback => session.idle_rollback = false,
+        // A long read is activity until it returns, not only when it starts.
+        OperationKind::Read => session.last_activity = std::time::Instant::now(),
+        OperationKind::Run { .. } | OperationKind::End => {}
+    }
+}
+
+/// Release a session whose tab went away while an operation used it, once
+/// the last one ended: releasing it earlier could reach the driver before a
+/// run pins its connection, leaving a transaction nobody tracks.
+fn release_if_idle(sessions: &mut std::collections::HashMap<String, Session>, key: &str) {
+    if sessions
+        .get(key)
+        .is_none_or(|session| session.active_runs > 0)
+    {
+        return;
+    }
+    let Some(session) = sessions.remove(key) else {
+        return;
+    };
+    let key = key.to_string();
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(async move { session.driver.release_session(&key).await });
     }
 }
 
@@ -198,18 +232,32 @@ impl Drop for SessionOperation {
             return;
         }
         end(session, self);
-        let manual_run = matches!(
+        if session.release_when_idle {
+            release_if_idle(&mut sessions, &self.key);
+            return;
+        }
+        if matches!(
             self.kind,
             OperationKind::Run {
                 manual_commit: true
             }
-        );
-        if manual_run && self.ticket > session.applied {
-            session.applied = self.ticket;
-            session.in_transaction = true;
-            session.saw_transaction = true;
-            session.pending_statements = session.pending_statements.max(1);
+        ) {
+            count_aborted_run(session, self);
         }
         forget_if_unused(&mut sessions, &self.key);
+    }
+}
+
+/// A Manual commit run dropped without a report may have opened the
+/// transaction, or written in it: it counts as one pending statement, so
+/// closing the tab asks.
+fn count_aborted_run(session: &mut Session, run: &SessionOperation) {
+    if run.ticket > session.applied {
+        session.applied = run.ticket;
+        session.in_transaction = true;
+        session.saw_transaction = true;
+        session.pending_statements += 1;
+    } else if run.generation == session.generation && session.in_transaction {
+        session.pending_statements += 1;
     }
 }

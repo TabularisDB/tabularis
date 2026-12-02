@@ -25,7 +25,7 @@ type SweepScope = Option<Option<Uuid>>;
 
 /// Start the periodic check the first time a Manual commit transaction
 /// opens. It lives as long as the process, like the sessions it watches.
-pub(super) fn start_sweep(runtime: &RuntimeContext) {
+pub fn start_sweep(runtime: &RuntimeContext) {
     static STARTED: OnceLock<()> = OnceLock::new();
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return;

@@ -23,6 +23,12 @@ interface GuardRequest {
     tabs: TabRef[];
     proceed: () => void;
     cancel?: () => void;
+    /**
+     * False when `tabs` may miss some: a disconnect whose check failed
+     * knows only the tabs the editor saw. Committing those alone would
+     * leave the others to the rollback, so only Rollback is offered.
+     */
+    canCommit?: boolean;
 }
 
 type PendingRequest = Omit<GuardRequest, 'id'>;
@@ -87,7 +93,7 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
             const nothingPending = next.tabs.length === 0 && !uncheckedReason;
             if (nothingPending || remembered === 'rollback') {
                 next.proceed();
-            } else if (remembered === 'ask') {
+            } else if (remembered === 'ask' || next.canCommit === false) {
                 ask(next, uncheckedReason);
             } else {
                 // A remembered commit that fails falls back to asking.
@@ -135,7 +141,11 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                 connectionTabsWithPendingChanges(getTabTransactions(), connectionId);
             refreshConnectionTransactions(client, connectionId).then(
                 () => decide({tabs: pending(), proceed, cancel}, null),
-                (reason) => decide({tabs: pending(), proceed, cancel}, checkFailed(reason)),
+                (reason) =>
+                    decide(
+                        {tabs: pending(), proceed, cancel, canCommit: false},
+                        checkFailed(reason),
+                    ),
             );
         },
         [checkFailed, client, decide],
@@ -183,6 +193,7 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                     onChoose={choose}
                     busy={busy}
                     error={error}
+                    canCommit={request.canCommit !== false}
                     fallbackFocus={focusAfterClose}
                 />
             )}

@@ -366,6 +366,11 @@ pub async fn execute_query(
             )
         })
         .transpose()?;
+    if run.manual_commit() {
+        // Started here too: a first run dropped before it reports still
+        // leaves a transaction for the idle rollback to watch.
+        super::query_sessions::watch_idle_transactions(runtime);
+    }
     let session_driver = driver.clone();
     let task_session = tab_session
         .as_ref()
@@ -563,6 +568,11 @@ pub async fn execute_query_batch(
             )
         })
         .transpose()?;
+    if run.manual_commit() {
+        // Started here too: a first run dropped before it reports still
+        // leaves a transaction for the idle rollback to watch.
+        super::query_sessions::watch_idle_transactions(runtime);
+    }
     let session_driver = driver.clone();
     let task_session = tab_session
         .as_ref()

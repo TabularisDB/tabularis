@@ -38,6 +38,17 @@ describe('refreshConnectionTransactions', () => {
         expect(getTabTransactions().get('tab')?.pendingStatements).toBe(2);
     });
 
+    it("keeps the reload's other tabs when one tab got an event meanwhile", async () => {
+        const {client, answer} = slowClient();
+        const refreshed = refreshConnectionTransactions(client, 'db');
+        // Tab A's state was missed; tab B gets an event during the reload.
+        recordTabTransactionState(open('b', 1));
+        answer([open('a', 2), open('b', 0)]);
+        await refreshed;
+        expect(getTabTransactions().get('a')?.pendingStatements).toBe(2);
+        expect(getTabTransactions().get('b')?.pendingStatements).toBe(1);
+    });
+
     it('keeps a state event that arrived while the reload ran', async () => {
         const {client, answer} = slowClient();
         const refreshed = refreshConnectionTransactions(client, 'db');

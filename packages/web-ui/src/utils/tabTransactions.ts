@@ -37,17 +37,21 @@ export function applyTransactionState(
 
 /**
  * The transactions once a connection's tabs are replaced by `open`, the
- * backend's list of that connection's open transactions.
+ * backend's list of that connection's open transactions. A tab for which
+ * `isNewer` holds keeps its current state: an event newer than the list.
  */
 export function replaceConnectionTransactions(
     current: TabTransactions,
     connectionId: string,
     open: readonly TabTransactionStateEvent[],
+    isNewer: (tabId: string) => boolean = () => false,
 ): TabTransactions {
     const next = new Map(
-        [...current].filter(([, transaction]) => transaction.connectionId !== connectionId),
+        [...current].filter(
+            ([tabId, transaction]) => transaction.connectionId !== connectionId || isNewer(tabId),
+        ),
     );
-    return open.reduce(applyTransactionState, next);
+    return open.filter((state) => !isNewer(state.session_id)).reduce(applyTransactionState, next);
 }
 
 /** An editor tab and the connection it runs on. */

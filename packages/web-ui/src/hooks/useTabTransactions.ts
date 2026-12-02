@@ -11,9 +11,10 @@ import {
 // closing a tab or disconnecting asks about the changes it holds. Fed by the
 // `session-transaction-state` event (see TabTransactionMonitor).
 let transactions: TabTransactions = new Map();
-// State events received per connection, so a reload that was in flight when
-// one arrived does not overwrite it with an older answer.
-const eventCounts = new Map<string, number>();
+// When each tab last received a state event, so a reload that was in flight
+// when one arrived keeps that tab's newer state.
+let eventCount = 0;
+const lastEvents = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -31,7 +32,8 @@ function update(next: TabTransactions) {
 
 /** Records a state event from the backend. */
 export function recordTabTransactionState(event: TabTransactionStateEvent) {
-    eventCounts.set(event.connection_id, (eventCounts.get(event.connection_id) ?? 0) + 1);
+    eventCount += 1;
+    lastEvents.set(event.session_id, eventCount);
     update(applyTransactionState(transactions, event));
 }
 
@@ -39,16 +41,16 @@ export function recordTabTransactionState(event: TabTransactionStateEvent) {
  * Reloads a connection's open transactions from the backend, for when events
  * may have been missed (a reconnect, a page reload) or before deciding
  * whether closing tabs needs to ask. Rejects when the backend cannot answer.
- * An event received meanwhile is newer than the answer, which is dropped.
+ * A tab that received an event meanwhile keeps that newer state.
  */
 export async function refreshConnectionTransactions(
     client: TypedCommandCaller,
     connectionId: string,
 ): Promise<void> {
-    const eventsBefore = eventCounts.get(connectionId) ?? 0;
+    const asked = eventCount;
     const open = await client.call('get_open_transactions', {connectionId});
-    if ((eventCounts.get(connectionId) ?? 0) !== eventsBefore) return;
-    update(replaceConnectionTransactions(transactions, connectionId, open));
+    const isNewer = (tabId: string) => (lastEvents.get(tabId) ?? 0) > asked;
+    update(replaceConnectionTransactions(transactions, connectionId, open, isNewer));
 }
 
 /** The current transactions, for code outside React (closing tabs). */
@@ -58,7 +60,8 @@ export function getTabTransactions(): TabTransactions {
 
 /** Forgets every transaction. Exposed for tests. */
 export function resetTabTransactions() {
-    eventCounts.clear();
+    eventCount = 0;
+    lastEvents.clear();
     update(new Map());
 }
 

@@ -357,6 +357,20 @@ describe('Editor grid edits in a Manual commit tab', () => {
         expect(screen.getByTitle('editor.rollbackChanges')).toBeInTheDocument();
     });
 
+    it('ignores the save shortcut, which would submit them', async () => {
+        render(<Harness initialTabs={[manualTab()]} />);
+        mocks.client.call.mockClear();
+        mocks.noop.mockImplementation(
+            (_event: unknown, action: unknown) => action === 'save_grid_changes',
+        );
+
+        fireEvent.keyDown(window, {key: 's', ctrlKey: true});
+        await act(async () => {});
+
+        expect(mocks.client.call).not.toHaveBeenCalled();
+        mocks.noop.mockReset();
+    });
+
     it('keeps Submit in an auto-commit tab', () => {
         render(<Harness initialTabs={[consoleTab()]} />);
         expect(screen.getByTitle('editor.submitChanges')).toBeInTheDocument();

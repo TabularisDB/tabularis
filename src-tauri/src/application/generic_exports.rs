@@ -165,11 +165,18 @@ pub async fn export_query(
     let driver_session = query_session_id
         .as_deref()
         .map(|id| super::query_sessions::key(session_id, &connection_id, id));
+    // Held until the export ends, so an idle rollback cannot end the tab's
+    // transaction under it.
+    let session_hold = match query_session_id.as_deref() {
+        Some(id) => super::query_sessions::hold_for_read(session_id, &connection_id, id)?,
+        None => None,
+    };
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
     let task_path = file_path.clone();
     let enforce_browser_limit = download_owner.is_some();
     let task = tokio::spawn(async move {
+        let _session_hold = session_hold;
         let writer = BufWriter::new(create_private_file(&task_path)?);
         let writer = if enforce_browser_limit {
             ExportWriter::Limited(LimitedWriter::new(writer, MAX_FILE_TRANSFER_BYTES))

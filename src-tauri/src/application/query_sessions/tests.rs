@@ -53,10 +53,16 @@ async fn owner_cleanup_preserves_other_browsers_and_desktop() {
     clear_owner(first);
     {
         let sessions = sessions().lock().unwrap();
-        assert!(!sessions.contains_key(own.key()));
-        assert!(sessions.contains_key(other.key()));
-        assert!(sessions.contains_key(desktop.key()));
+        assert!(
+            sessions[own.key()].release_when_idle,
+            "released once its run ends"
+        );
+        assert!(!sessions[other.key()].release_when_idle);
+        assert!(!sessions[desktop.key()].release_when_idle);
     }
+    let own_key = own.key().to_string();
+    drop(own);
+    assert!(!sessions().lock().unwrap().contains_key(&own_key));
     take_matching(Some(second), None);
     take_matching(None, Some("isolation-test-db"));
 }
@@ -78,7 +84,7 @@ fn overlapping_read_completion_keeps_later_transaction_registered() {
         1,
         "tab close must still find the pinned transaction"
     );
-    assert_eq!(released[0].0, key);
+    assert_eq!(released[0].key, key);
 }
 
 #[test]
@@ -622,15 +628,17 @@ fn an_aborted_auto_commit_run_leaves_nothing_behind() {
     assert!(!sessions().lock().unwrap().contains_key(&key));
 }
 
-#[test]
-fn an_operation_never_touches_a_session_created_again_under_its_key() {
+#[tokio::test]
+async fn an_operation_never_touches_a_session_created_again_under_its_key() {
     let root = tempfile::tempdir().unwrap();
     let (runtime, events) = recording_runtime(&root);
     let owner = Some(Uuid::new_v4());
-    let old = run(owner, "db", "tab", sqlite(), true);
-    // The tab is released, then runs again: a new session under the same key.
-    drop(take_matching(owner, None));
-    let new = run(owner, "db", "tab", sqlite(), false);
+    let old = run(owner, "instance-db", "tab", sqlite(), true);
+    // A lifecycle operation releases the session at once, then the tab runs
+    // again: a new session under the same key.
+    release_provisioned_connection(&runtime, "instance-db").await;
+    events.emitted.lock().unwrap().clear();
+    let new = run(owner, "instance-db", "tab", sqlite(), false);
     let key = new.key().to_string();
 
     report(&runtime, old, Some(true), pending_writes(1));
@@ -732,5 +740,93 @@ fn open_transactions_keeps_a_read_only_transaction_at_nothing_pending() {
 
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].pending_statements, 0, "closing it does not ask");
+    drop(take_matching(owner, None));
+}
+
+#[tokio::test]
+async fn a_tab_closed_during_a_run_is_released_when_the_run_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, events) = recording_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let driver = manual_commit_driver(calls.clone(), None, false);
+    let running = run(owner, "db", "tab", driver, true);
+    let key = running.key().to_string();
+
+    release(&runtime, owner, "db", "tab").await.unwrap();
+
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "not before the run pinned"
+    );
+    assert_eq!(state_events(&events).len(), 1, "the editor sees it closed");
+    assert!(open_transactions(owner, "db").is_empty());
+    assert_eq!(
+        register(owner, "db", "tab", sqlite(), true)
+            .err()
+            .as_deref(),
+        Some(SESSION_CLOSING)
+    );
+
+    report(&runtime, running, Some(true), pending_writes(1));
+    assert!(!sessions().lock().unwrap().contains_key(&key));
+    for _ in 0..100 {
+        if !calls.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(*calls.lock().unwrap(), ["release_session"]);
+}
+
+#[test]
+fn an_aborted_run_in_the_open_transaction_still_counts() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let opened = run(owner, "db", "tab", sqlite(), true);
+    let key = opened.key().to_string();
+    report(&runtime, opened, Some(true), PendingChange::default());
+    let write = run(owner, "db", "tab", sqlite(), true);
+    let select = run(owner, "db", "tab", sqlite(), true);
+
+    // The later SELECT reports first, then the write is dropped.
+    report(&runtime, select, Some(true), PendingChange::default());
+    drop(write);
+
+    assert_eq!(sessions().lock().unwrap()[&key].pending_statements, 1);
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn a_count_that_returns_counts_as_activity() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "db", "tab", sqlite(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, Some(true), pending_writes(1));
+    let count = hold_for_read(owner, "db", "tab").unwrap().unwrap();
+    // The count ran for longer than the idle timeout.
+    let long_ago = Instant::now() - MANUAL_COMMIT_IDLE_TIMEOUT;
+    sessions()
+        .lock()
+        .unwrap()
+        .get_mut(&key)
+        .unwrap()
+        .last_activity = long_ago;
+
+    drop(count);
+
+    let session_is_idle = {
+        let sessions = sessions().lock().unwrap();
+        idle::is_idle(
+            &sessions[&key],
+            Instant::now(),
+            MANUAL_COMMIT_IDLE_TIMEOUT,
+            Some(owner),
+        )
+    };
+    assert!(!session_is_idle);
     drop(take_matching(owner, None));
 }

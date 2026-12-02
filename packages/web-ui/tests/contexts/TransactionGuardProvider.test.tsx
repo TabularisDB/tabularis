@@ -262,4 +262,24 @@ describe('TransactionGuardProvider', () => {
 
         await waitFor(() => expect(document.activeElement).toBe(screen.getByText('New console')));
     });
+
+    it('offers only Rollback when a disconnect cannot check every tab', async () => {
+        state.checkError = new Error('backend unreachable');
+        const {onClose} = renderGuard([], 'Disconnect');
+
+        expect(await screen.findByRole('alert')).toBeTruthy();
+        expect(screen.queryByText('editor.transaction.commit')).toBeNull();
+        fireEvent.click(screen.getByText('editor.transaction.rollback'));
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        expect(state.commit).not.toHaveBeenCalled();
+    });
+
+    it('asks instead of a remembered commit when a disconnect cannot check', async () => {
+        state.closeAction = 'commit';
+        state.checkError = new Error('backend unreachable');
+        const {onClose} = renderGuard([], 'Disconnect');
+
+        expect(await screen.findByRole('dialog')).toBeTruthy();
+        expect(onClose).not.toHaveBeenCalled();
+    });
 });

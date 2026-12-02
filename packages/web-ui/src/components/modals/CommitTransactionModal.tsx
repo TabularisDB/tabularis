@@ -16,6 +16,8 @@ interface CommitTransactionModalProps {
     busy: boolean;
     /** Why the question needs care: a failed commit, a failed check. */
     error: string | null;
+    /** False when the tabs are not all known: only Rollback is offered. */
+    canCommit: boolean;
     /** Where focus goes when the control that opened the question is gone. */
     fallbackFocus: () => HTMLElement | null;
 }
@@ -32,6 +34,7 @@ export const CommitTransactionModal = ({
     onChoose,
     busy,
     error,
+    canCommit,
     fallbackFocus,
 }: CommitTransactionModalProps) => {
     const {t} = useTranslation();
@@ -124,21 +127,23 @@ export const CommitTransactionModal = ({
                     >
                         {t('editor.transaction.rollback')}
                     </button>
-                    <button
-                        type="button"
-                        onClick={() => onChoose('commit', remember)}
-                        disabled={busy}
-                        className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-                    >
-                        {busy && (
-                            <Loader2
-                                size={14}
-                                className="inline-block mr-2 animate-spin"
-                                aria-hidden="true"
-                            />
-                        )}
-                        {t('editor.transaction.commit')}
-                    </button>
+                    {canCommit && (
+                        <button
+                            type="button"
+                            onClick={() => onChoose('commit', remember)}
+                            disabled={busy}
+                            className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                        >
+                            {busy && (
+                                <Loader2
+                                    size={14}
+                                    className="inline-block mr-2 animate-spin"
+                                    aria-hidden="true"
+                                />
+                            )}
+                            {t('editor.transaction.commit')}
+                        </button>
+                    )}
                 </div>
             </div>
         </Modal>
