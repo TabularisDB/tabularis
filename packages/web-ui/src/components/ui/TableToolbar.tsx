@@ -111,6 +111,7 @@ const TableToolbarInternal = ({
     autoRefreshPausedReason = 'editing',
     tableSchema,
     onRunQuery,
+    onStructuredFiltersPersist,
     onResetLayout,
     hasCustomLayout = false,
 }: TableToolbarInternalProps) => {
@@ -162,10 +163,22 @@ const TableToolbarInternal = ({
             const sortChanged = (sort || '') !== (initialSort || '');
             const limitChanged = limitVal !== initialLimit;
             if (filterChanged || sortChanged || limitChanged) {
+                if (filterChanged) {
+                    onStructuredFiltersPersist?.([], combinator);
+                }
                 onUpdate(filter, formatSortClause(sort, quotingDriver), limitVal);
             }
         },
-        [getLimitVal, initialFilter, initialSort, initialLimit, onUpdate, quotingDriver],
+        [
+            getLimitVal,
+            initialFilter,
+            initialSort,
+            initialLimit,
+            onUpdate,
+            quotingDriver,
+            onStructuredFiltersPersist,
+            combinator,
+        ],
     );
 
     // ── panel helpers ─────────────────────────────────────────────────────────────
@@ -187,6 +200,7 @@ const TableToolbarInternal = ({
         );
         setFilterInput(clause);
         onPanelOpenChange(false);
+        onStructuredFiltersPersist?.(structuredFilters, combinator);
         onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
     }, [
         structuredFilters,
@@ -196,6 +210,7 @@ const TableToolbarInternal = ({
         getLimitVal,
         onUpdate,
         onPanelOpenChange,
+        onStructuredFiltersPersist,
         quotingDriver,
         columnMetadata,
     ]);
@@ -225,6 +240,7 @@ const TableToolbarInternal = ({
             'auto',
             columnMetadata,
         );
+        onStructuredFiltersPersist?.(structuredFilters, combinator);
         onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
         structuredFilters.forEach((f) => {
             if (f.enabled !== false && isFilterComplete(f)) {
@@ -240,6 +256,7 @@ const TableToolbarInternal = ({
         limitInput,
         getLimitVal,
         onUpdate,
+        onStructuredFiltersPersist,
         onTriggerApplied,
         onResetApplied,
         quotingDriver,
@@ -278,8 +295,16 @@ const TableToolbarInternal = ({
     // Applies only that single row's filter — resets Applied on all others
     const handleApplySingle = useCallback(
         (filter: StructuredFilter) => {
+            const complete = isFilterComplete(filter);
+            onStructuredFiltersPersist?.(
+                structuredFilters.map((f) => ({
+                    ...f,
+                    enabled: f.id === filter.id ? complete : false,
+                })),
+                combinator,
+            );
             onUpdate(
-                isFilterComplete(filter)
+                complete
                     ? buildSingleFilterClause(
                           filter,
                           quotingDriver,
@@ -291,13 +316,16 @@ const TableToolbarInternal = ({
                 getLimitVal(limitInput),
             );
             onResetAllApplied();
-            if (isFilterComplete(filter)) onTriggerApplied(filter.id);
+            if (complete) onTriggerApplied(filter.id);
         },
         [
+            structuredFilters,
+            combinator,
             sortInput,
             limitInput,
             getLimitVal,
             onUpdate,
+            onStructuredFiltersPersist,
             onResetAllApplied,
             onTriggerApplied,
             quotingDriver,
@@ -307,6 +335,7 @@ const TableToolbarInternal = ({
 
     const handleUnset = () => {
         onStructuredFiltersChange([]);
+        onStructuredFiltersPersist?.([], combinator);
         onUpdate('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
     };
 
@@ -990,33 +1019,13 @@ const TableToolbarInternal = ({
 
 export const TableToolbar = (props: TableToolbarProps) => {
     const [panelOpen, setPanelOpen] = useState(false);
-    const [localFilters, setLocalFilters] = useState<StructuredFilter[]>([]);
-    const [localCombinator, setLocalCombinator] = useState<FilterCombinator>('AND');
+    const [structuredFilters, setStructuredFilters] = useState<StructuredFilter[]>(
+        () => props.initialStructuredFilters ?? [],
+    );
+    const [combinator, setCombinator] = useState<FilterCombinator>(
+        () => props.initialCombinator ?? 'AND',
+    );
     const [appliedFilters, setAppliedFilters] = useState<Record<string, boolean>>({});
-    const onStructuredFiltersPersist = props.onStructuredFiltersPersist;
-
-    const structuredFilters = props.initialStructuredFilters ?? localFilters;
-    const combinator = props.initialCombinator ?? localCombinator;
-
-    const handleStructuredFiltersChange = useCallback(
-        (next: StructuredFilter[]) => {
-            if (props.initialStructuredFilters === undefined) {
-                setLocalFilters(next);
-            }
-            onStructuredFiltersPersist?.(next, combinator);
-        },
-        [props.initialStructuredFilters, combinator, onStructuredFiltersPersist],
-    );
-
-    const handleCombinatorChange = useCallback(
-        (next: FilterCombinator) => {
-            if (props.initialCombinator === undefined) {
-                setLocalCombinator(next);
-            }
-            onStructuredFiltersPersist?.(structuredFilters, next);
-        },
-        [props.initialCombinator, structuredFilters, onStructuredFiltersPersist],
-    );
 
     const handleTriggerApplied = useCallback((filterId: string) => {
         setAppliedFilters((prev) => ({...prev, [filterId]: true}));
@@ -1042,9 +1051,9 @@ export const TableToolbar = (props: TableToolbarProps) => {
             panelOpen={panelOpen}
             onPanelOpenChange={setPanelOpen}
             structuredFilters={structuredFilters}
-            onStructuredFiltersChange={handleStructuredFiltersChange}
+            onStructuredFiltersChange={setStructuredFilters}
             combinator={combinator}
-            onCombinatorChange={handleCombinatorChange}
+            onCombinatorChange={setCombinator}
             appliedFilters={appliedFilters}
             onTriggerApplied={handleTriggerApplied}
             onResetApplied={handleResetApplied}

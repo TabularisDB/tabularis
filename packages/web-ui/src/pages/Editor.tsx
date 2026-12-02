@@ -2354,6 +2354,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 filterCombinator: combinator,
                                 columnMetadata: cols,
                             });
+                            setLayoutResetVersion((v) => v + 1);
                             setTimeout(() => {
                                 if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
                                     return;
@@ -6627,7 +6628,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 <>
                     {isTableTab ? (
                         <TableToolbar
-                            key={activeTab?.id}
+                            key={`${activeTab?.id}-${layoutResetVersion}`}
                             initialFilter={activeTab?.filterClause}
                             initialSort={activeTab?.sortClause}
                             initialLimit={activeTab?.limitClause}
