@@ -2630,6 +2630,8 @@
       "emptySingleValueHint": "Adicione uma segunda coluna para o eixo X ou retorne mais linhas para plotá-las em ordem. A grade mostra o valor.",
       "emptyScatterNoNumericXTitle": "Um gráfico de dispersão precisa de um eixo X numérico",
       "emptyScatterNoNumericXHint": "Escolha uma coluna numérica para o eixo X. Um gráfico de dispersão compara duas colunas numéricas, então o resultado precisa de pelo menos duas.",
+      "emptyScatterNoPairsTitle": "Nenhuma linha tem valores nos dois eixos",
+      "emptyScatterNoPairsHint": "Toda linha tem NULL no eixo X ou no eixo Y. Escolha outras colunas ou filtre os NULLs.",
       "emptyPieSeveralValuesTitle": "Um gráfico de pizza mostra uma única coluna de valores",
       "emptyPieSeveralValuesHint": "Escolha uma única coluna no eixo Y.",
       "emptyPieNotPositiveTitle": "Um gráfico de pizza precisa de valores positivos",

@@ -2517,6 +2517,8 @@
       "emptySingleValueHint": "请为 X 轴添加第二列，或返回更多行以按顺序绘制。表格中可查看该值。",
       "emptyScatterNoNumericXTitle": "散点图需要数值 X 轴",
       "emptyScatterNoNumericXHint": "请为 X 轴选择一个数值列。散点图比较两个数值列，因此结果至少需要两个数值列。",
+      "emptyScatterNoPairsTitle": "没有任何行在两个轴上都有值",
+      "emptyScatterNoPairsHint": "每一行的 X 轴或 Y 轴都是 NULL。请选择其他列，或筛除 NULL 值。",
       "emptyPieSeveralValuesTitle": "饼图只显示一个数值列",
       "emptyPieSeveralValuesHint": "请在 Y 轴上只选择一列。",
       "emptyPieNotPositiveTitle": "饼图需要正值",

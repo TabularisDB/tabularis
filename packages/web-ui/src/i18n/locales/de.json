@@ -2559,6 +2559,8 @@
       "emptySingleValueHint": "Füge eine zweite Spalte für die X-Achse hinzu oder gib mehr Zeilen zurück, um sie der Reihe nach darzustellen. Die Tabelle zeigt den Wert.",
       "emptyScatterNoNumericXTitle": "Ein Streudiagramm braucht eine numerische X-Achse",
       "emptyScatterNoNumericXHint": "Wähle eine numerische Spalte für die X-Achse. Ein Streudiagramm vergleicht zwei numerische Spalten, das Ergebnis braucht also mindestens zwei.",
+      "emptyScatterNoPairsTitle": "Keine Zeile hat Werte auf beiden Achsen",
+      "emptyScatterNoPairsHint": "Jede Zeile hat NULL auf der X- oder der Y-Achse. Wähle andere Spalten oder filtere die NULL-Werte heraus.",
       "emptyPieSeveralValuesTitle": "Ein Kreisdiagramm zeigt eine Wertespalte",
       "emptyPieSeveralValuesHint": "Wähle eine einzelne Spalte auf der Y-Achse.",
       "emptyPieNotPositiveTitle": "Ein Kreisdiagramm braucht positive Werte",

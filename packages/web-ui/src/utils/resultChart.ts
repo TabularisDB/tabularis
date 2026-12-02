@@ -166,13 +166,19 @@ export const MAX_PIE_SLICES = 8;
  * Why one chart type can't draw the current config, while others can:
  * - `scatterNoNumericX`: a scatter plot needs a numeric X column, not the row
  *   number, text or dates;
+ * - `scatterNoPairs`: no row has a value on X and on a Y column, so there is
+ *   no point to draw;
  * - `pieSeveralValues`: a pie shows a single value column;
  * - `pieNotPositive`: slices are shares of a total, so no value can be
  *   negative and at least one must be above zero;
  * - `pieTooManySlices`: more slices than the pie can show.
  */
 export type ChartTypeUnavailableReason =
-    'scatterNoNumericX' | 'pieSeveralValues' | 'pieNotPositive' | 'pieTooManySlices';
+    | 'scatterNoNumericX'
+    | 'scatterNoPairs'
+    | 'pieSeveralValues'
+    | 'pieNotPositive'
+    | 'pieTooManySlices';
 
 /**
  * Why `type` can't draw `config` over `result`, or null when it can. Bar, line
@@ -188,7 +194,12 @@ export function getChartTypeUnavailableReason(
         const numericX =
             config.labelIndex !== ROW_NUMBER &&
             classifyResultColumns(result)[config.labelIndex] === 'numeric';
-        return numericX ? null : 'scatterNoNumericX';
+        if (!numericX) return 'scatterNoNumericX';
+        const data = shapeResultChartData(result, config);
+        const paired = config.valueIndices.some((i) =>
+            data.some((point) => isScatterPoint(point, chartSeriesKey(i))),
+        );
+        return paired ? null : 'scatterNoPairs';
     }
     if (type === 'pie') {
         if (config.valueIndices.length > 1) return 'pieSeveralValues';
@@ -430,6 +441,11 @@ export interface ResultScatterPoint extends ResultChartPoint {
     xValue: number;
 }
 
+/** A row with a numeric X and a value under `key`: one a scatter plot can draw. */
+function isScatterPoint(point: ResultChartPoint, key: string): boolean {
+    return typeof point[key] === 'number' && isNumericValue(point.label);
+}
+
 /**
  * The points of the scatter series under `key`: rows with a numeric X label
  * and a value. A NULL on either axis has no position, so its row is left out
@@ -438,7 +454,7 @@ export interface ResultScatterPoint extends ResultChartPoint {
 export function toScatterPoints(data: ResultChartPoint[], key: string): ResultScatterPoint[] {
     const points: ResultScatterPoint[] = [];
     for (const point of data) {
-        if (typeof point[key] !== 'number' || !isNumericValue(point.label)) continue;
+        if (!isScatterPoint(point, key)) continue;
         points.push({...point, xValue: Number(point.label)});
     }
     return points;

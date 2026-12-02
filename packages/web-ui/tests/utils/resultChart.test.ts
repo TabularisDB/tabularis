@@ -305,6 +305,58 @@ describe('resultChart', () => {
                     ),
                 ).toBe('scatterNoNumericX');
             });
+
+            it('needs a row with a value on X and on a Y column', () => {
+                const config: ResultChartConfig = {
+                    type: 'scatter',
+                    labelIndex: 0,
+                    valueIndices: [1],
+                    columns: ['x', 'y'],
+                };
+                const unpaired = makeResult(
+                    ['x', 'y'],
+                    [
+                        [1, null],
+                        [null, 2],
+                    ],
+                );
+                expect(getChartTypeUnavailableReason('scatter', config, unpaired)).toBe(
+                    'scatterNoPairs',
+                );
+                const onePair = makeResult(
+                    ['x', 'y'],
+                    [
+                        [1, null],
+                        [null, 2],
+                        [3, 4],
+                    ],
+                );
+                expect(getChartTypeUnavailableReason('scatter', config, onePair)).toBeNull();
+            });
+
+            it('draws when any one Y column has a pair', () => {
+                const result = makeResult(
+                    ['x', 'a', 'b'],
+                    [
+                        [1, null, 5],
+                        [null, 2, null],
+                    ],
+                );
+                const config: ResultChartConfig = {
+                    type: 'scatter',
+                    labelIndex: 0,
+                    valueIndices: [1, 2],
+                    columns: result.columns,
+                };
+                expect(getChartTypeUnavailableReason('scatter', config, result)).toBeNull();
+                expect(
+                    getChartTypeUnavailableReason(
+                        'scatter',
+                        {...config, valueIndices: [1]},
+                        result,
+                    ),
+                ).toBe('scatterNoPairs');
+            });
         });
 
         describe('pie', () => {

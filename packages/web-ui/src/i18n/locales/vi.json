@@ -2594,6 +2594,8 @@
       "emptyNoNumericHint": "Biểu đồ cần ít nhất một cột số. Lưới vẫn hiển thị mọi giá trị.",
       "emptyScatterNoNumericXTitle": "Biểu đồ phân tán cần trục X là số",
       "emptyScatterNoNumericXHint": "Hãy chọn một cột số cho trục X. Biểu đồ phân tán so sánh hai cột số, nên kết quả cần có ít nhất hai cột số.",
+      "emptyScatterNoPairsTitle": "Không có hàng nào có giá trị trên cả hai trục",
+      "emptyScatterNoPairsHint": "Mỗi hàng đều có NULL trên trục X hoặc trục Y. Hãy chọn cột khác hoặc lọc bỏ các giá trị NULL.",
       "emptyPieSeveralValuesTitle": "Biểu đồ tròn chỉ hiển thị một cột giá trị",
       "emptyPieSeveralValuesHint": "Hãy chọn một cột duy nhất trên trục Y.",
       "emptyPieNotPositiveTitle": "Biểu đồ tròn cần giá trị dương",

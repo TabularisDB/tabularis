@@ -74,6 +74,10 @@ const EMPTY_STATES: Record<
         titleKey: 'editor.resultChart.emptyScatterNoNumericXTitle',
         hintKey: 'editor.resultChart.emptyScatterNoNumericXHint',
     },
+    scatterNoPairs: {
+        titleKey: 'editor.resultChart.emptyScatterNoPairsTitle',
+        hintKey: 'editor.resultChart.emptyScatterNoPairsHint',
+    },
     pieSeveralValues: {
         titleKey: 'editor.resultChart.emptyPieSeveralValuesTitle',
         hintKey: 'editor.resultChart.emptyPieSeveralValuesHint',

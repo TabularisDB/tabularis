@@ -2621,6 +2621,8 @@
       "emptySingleValueHint": "Aggiungi una seconda colonna per l'asse X o restituisci più righe per tracciarle in ordine. La griglia mostra il valore.",
       "emptyScatterNoNumericXTitle": "Un grafico a dispersione richiede un asse X numerico",
       "emptyScatterNoNumericXHint": "Scegli una colonna numerica per l'asse X. Un grafico a dispersione confronta due colonne numeriche, quindi il risultato ne richiede almeno due.",
+      "emptyScatterNoPairsTitle": "Nessuna riga ha valori su entrambi gli assi",
+      "emptyScatterNoPairsHint": "Ogni riga ha NULL sull'asse X o sull'asse Y. Scegli altre colonne o filtra i NULL.",
       "emptyPieSeveralValuesTitle": "Un grafico a torta mostra una sola colonna di valori",
       "emptyPieSeveralValuesHint": "Scegli una sola colonna sull'asse Y.",
       "emptyPieNotPositiveTitle": "Un grafico a torta richiede valori positivi",

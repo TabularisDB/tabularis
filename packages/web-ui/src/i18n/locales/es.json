@@ -2534,6 +2534,8 @@
       "emptySingleValueHint": "Añade una segunda columna para el eje X o devuelve más filas para representarlas en orden. La cuadrícula muestra el valor.",
       "emptyScatterNoNumericXTitle": "Un gráfico de dispersión necesita un eje X numérico",
       "emptyScatterNoNumericXHint": "Elige una columna numérica para el eje X. Un gráfico de dispersión compara dos columnas numéricas, así que el resultado necesita al menos dos.",
+      "emptyScatterNoPairsTitle": "Ninguna fila tiene valores en ambos ejes",
+      "emptyScatterNoPairsHint": "Cada fila tiene NULL en el eje X o en el eje Y. Elige otras columnas o filtra los NULL.",
       "emptyPieSeveralValuesTitle": "Un gráfico de sectores muestra una sola columna de valores",
       "emptyPieSeveralValuesHint": "Elige una sola columna en el eje Y.",
       "emptyPieNotPositiveTitle": "Un gráfico de sectores necesita valores positivos",

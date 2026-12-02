@@ -2597,6 +2597,8 @@
       "emptySingleValueHint": "Ajoutez une deuxième colonne pour l'axe X, ou renvoyez plus de lignes pour les tracer dans l'ordre. La grille affiche la valeur.",
       "emptyScatterNoNumericXTitle": "Un nuage de points nécessite un axe X numérique",
       "emptyScatterNoNumericXHint": "Choisissez une colonne numérique pour l'axe X. Un nuage de points compare deux colonnes numériques : le résultat doit donc en contenir au moins deux.",
+      "emptyScatterNoPairsTitle": "Aucune ligne n'a de valeur sur les deux axes",
+      "emptyScatterNoPairsHint": "Chaque ligne a NULL sur l'axe X ou sur l'axe Y. Choisissez d'autres colonnes ou filtrez les NULL.",
       "emptyPieSeveralValuesTitle": "Un graphique en secteurs affiche une seule colonne de valeurs",
       "emptyPieSeveralValuesHint": "Choisissez une seule colonne sur l'axe Y.",
       "emptyPieNotPositiveTitle": "Un graphique en secteurs nécessite des valeurs positives",
