@@ -874,6 +874,8 @@
       "rowDensityCompact": "Thu gọn",
       "defaultSortDirection": "Chiều sắp xếp mặc định",
       "defaultSortDirectionDesc": "Thứ tự sắp xếp ban đầu khi bấm vào tiêu đề cột lần đầu.",
+      "rememberTableLayout": "Ghi nhớ bố cục bảng",
+      "rememberTableLayoutDesc": "Khôi phục các cột đã ẩn, độ rộng cột, thứ tự sắp xếp và bộ lọc có cấu trúc khi mở lại bảng.",
       "sortAscending": "Tăng dần",
       "sortDescending": "Giảm dần",
       "fontFamily": "Phông chữ kết quả",
@@ -1827,6 +1829,7 @@
     "deselectColumn": "Bỏ chọn cột",
     "freezeFirstColumn": "Cố định cột đầu tiên",
     "unfreezeFirstColumn": "Bỏ cố định cột đầu tiên",
+    "resetLayout": "Đặt lại bố cục",
     "columnVisibility": {
       "hideColumn": "Ẩn cột",
       "hideColumns_one": "Ẩn {{count}} cột",

@@ -1,6 +1,15 @@
 import React, {useState, useRef, useCallback, useId} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Filter, ArrowUpDown, ListFilter, Plus, SlidersHorizontal, X, RefreshCw} from 'lucide-react';
+import {
+    Filter,
+    ArrowUpDown,
+    ListFilter,
+    Plus,
+    SlidersHorizontal,
+    X,
+    RefreshCw,
+    RotateCcw,
+} from 'lucide-react';
 import type {AutoRefreshInterval, TableColumn} from '@/types/editor';
 import {AUTO_REFRESH_INTERVALS, normalizeAutoRefreshInterval} from '@/utils/autoRefresh';
 import {
@@ -49,6 +58,14 @@ interface TableToolbarProps {
      * value picker (issue #869) together with `tableName`.
      */
     onRunQuery?: (sql: string) => Promise<{rows: unknown[][]}>;
+    initialStructuredFilters?: StructuredFilter[];
+    initialCombinator?: FilterCombinator;
+    onStructuredFiltersPersist?: (
+        filters: StructuredFilter[],
+        combinator: FilterCombinator,
+    ) => void;
+    onResetLayout?: () => void;
+    hasCustomLayout?: boolean;
 }
 
 interface TableToolbarInternalProps extends TableToolbarProps {
@@ -94,6 +111,8 @@ const TableToolbarInternal = ({
     autoRefreshPausedReason = 'editing',
     tableSchema,
     onRunQuery,
+    onResetLayout,
+    hasCustomLayout = false,
 }: TableToolbarInternalProps) => {
     const {t} = useTranslation();
     const {activeDriver, activeCapabilities, activeConnectionId, activeSchema} = useDatabase();
@@ -801,6 +820,19 @@ const TableToolbarInternal = ({
                         </span>
                     </div>
                 )}
+                {onResetLayout && hasCustomLayout && (
+                    <button
+                        type="button"
+                        onClick={onResetLayout}
+                        aria-label={t('dataGrid.resetLayout')}
+                        title={t('dataGrid.resetLayout')}
+                        className="flex items-center gap-1 px-2 py-1 rounded text-xs text-muted hover:text-primary hover:bg-surface-secondary border border-default/70 transition-colors shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <RotateCcw size={12} />
+                        <span className="hidden @[960px]:inline">{t('dataGrid.resetLayout')}</span>
+                    </button>
+                )}
+
                 {/* Plugin extension slot */}
                 <SlotAnchor
                     name="data-grid.toolbar.actions"
@@ -958,9 +990,33 @@ const TableToolbarInternal = ({
 
 export const TableToolbar = (props: TableToolbarProps) => {
     const [panelOpen, setPanelOpen] = useState(false);
-    const [structuredFilters, setStructuredFilters] = useState<StructuredFilter[]>([]);
-    const [combinator, setCombinator] = useState<FilterCombinator>('AND');
+    const [localFilters, setLocalFilters] = useState<StructuredFilter[]>([]);
+    const [localCombinator, setLocalCombinator] = useState<FilterCombinator>('AND');
     const [appliedFilters, setAppliedFilters] = useState<Record<string, boolean>>({});
+    const onStructuredFiltersPersist = props.onStructuredFiltersPersist;
+
+    const structuredFilters = props.initialStructuredFilters ?? localFilters;
+    const combinator = props.initialCombinator ?? localCombinator;
+
+    const handleStructuredFiltersChange = useCallback(
+        (next: StructuredFilter[]) => {
+            if (props.initialStructuredFilters === undefined) {
+                setLocalFilters(next);
+            }
+            onStructuredFiltersPersist?.(next, combinator);
+        },
+        [props.initialStructuredFilters, combinator, onStructuredFiltersPersist],
+    );
+
+    const handleCombinatorChange = useCallback(
+        (next: FilterCombinator) => {
+            if (props.initialCombinator === undefined) {
+                setLocalCombinator(next);
+            }
+            onStructuredFiltersPersist?.(structuredFilters, next);
+        },
+        [props.initialCombinator, structuredFilters, onStructuredFiltersPersist],
+    );
 
     const handleTriggerApplied = useCallback((filterId: string) => {
         setAppliedFilters((prev) => ({...prev, [filterId]: true}));
@@ -986,9 +1042,9 @@ export const TableToolbar = (props: TableToolbarProps) => {
             panelOpen={panelOpen}
             onPanelOpenChange={setPanelOpen}
             structuredFilters={structuredFilters}
-            onStructuredFiltersChange={setStructuredFilters}
+            onStructuredFiltersChange={handleStructuredFiltersChange}
             combinator={combinator}
-            onCombinatorChange={setCombinator}
+            onCombinatorChange={handleCombinatorChange}
             appliedFilters={appliedFilters}
             onTriggerApplied={handleTriggerApplied}
             onResetApplied={handleResetApplied}

@@ -79,6 +79,7 @@ export interface Settings {
     connectionColorBar?: boolean;
     /** Default sort direction on the first column header click in the data grid: "asc" (default) or "desc". */
     defaultSortDirection?: DefaultSortDirection;
+    rememberTableLayout?: boolean;
     /** Font used for query result cells. A font name from AVAILABLE_FONTS, a custom family, or RESULT_FONT_INHERIT to follow the interface font. Default: "JetBrains Mono". */
     resultFontFamily?: string;
     aiEnabled: boolean;
@@ -267,6 +268,7 @@ export const DEFAULT_SETTINGS: Settings = {
     tabLayout: 'horizontal',
     connectionColorBar: false,
     defaultSortDirection: 'asc',
+    rememberTableLayout: true,
     resultFontFamily: 'JetBrains Mono',
     aiEnabled: false,
     aiInlineCompletionEnabled: false,
