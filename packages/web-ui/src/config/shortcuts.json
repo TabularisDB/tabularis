@@ -320,6 +320,16 @@
     "overridable": true
   },
   {
+    "id": "show_shortcuts",
+    "category": "navigation",
+    "defaultMac": "?",
+    "defaultWin": "?",
+    "macMatch": {"shiftKey": true, "key": "?"},
+    "winMatch": {"shiftKey": true, "key": "?"},
+    "i18nKey": "settings.shortcuts.showShortcuts",
+    "overridable": false
+  },
+  {
     "id": "trigger_suggestions",
     "category": "editor",
     "defaultMac": "⌘+I",
