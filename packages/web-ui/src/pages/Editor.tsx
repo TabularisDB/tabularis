@@ -537,6 +537,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         pendingTabId?: string;
         mode: 'run' | 'save' | 'explain' | 'preview';
         pendingMultiQueries?: string[];
+        pendingOnAccepted?: () => void;
     }>({
         isOpen: false,
         sql: '',
@@ -958,6 +959,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // its (now wrong-table) column metadata over the newer run's.
     const queryGenerationRef = useRef<Record<string, number>>({});
     const activeQueryRequestIdsRef = useRef<Set<string>>(new Set());
+    // The "Run statement and move to next" press still waiting on a confirmation.
+    const pendingAdvanceRef = useRef<(() => void) | null>(null);
     // Stable refs for functions used inside Monaco actions (which capture closures at mount time)
     const runQueryRef = useRef<typeof runQuery>(null!);
     const runMultipleQueriesRef = useRef<typeof runMultipleQueries>(null!);
@@ -1430,10 +1433,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Skips tab state (which may not have re-rendered yet) when the page
             // size is changed and re-run in the same handler; 0 = no pagination.
             pageSizeOverride?: number,
-            refreshOptions: {background?: boolean; automatic?: boolean} = {},
+            runOptions: {
+                background?: boolean;
+                automatic?: boolean;
+                // Called once the run is certain: guards confirmed and parameters filled in.
+                onAccepted?: () => void;
+            } = {},
         ) => {
-            const backgroundRefresh = refreshOptions.background === true;
-            const automaticRefresh = refreshOptions.automatic === true;
+            const backgroundRefresh = runOptions.background === true;
+            const automaticRefresh = runOptions.automatic === true;
             const targetTabId = tabId || activeTabIdRef.current;
             if (!activeConnectionId || !targetTabId) return;
 
@@ -1523,6 +1531,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 pendingPageNum: pageNum,
                                 pendingTabId: targetTabId,
                                 mode: 'run',
+                                pendingOnAccepted: runOptions.onAccepted,
                             });
                         }
                         return true;
@@ -1578,6 +1587,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     scrollTopByTabIdRef.current.delete(targetTabId);
                     clearEntryScrollTops(targetTabId);
                 }
+                runOptions.onAccepted?.();
 
                 const shouldRecordHistory =
                     targetTab?.type === 'console' || targetTab?.type === 'query_builder';
@@ -2914,13 +2924,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Runs the statement under the cursor through the same runQuery path as
     // Run statement (which applies the query guard and confirmations), then
     // steps the cursor to the next statement so a script can be walked
-    // through from the keyboard. On the last statement the cursor stays put.
+    // through from the keyboard. The cursor stays put on the last statement
+    // and when the run is cancelled.
     const handleRunStatementAndAdvance = useCallback(() => {
         if (!activeTab || !activeConnectionId) return;
         // runQuery lets a second run start while one is in flight, so a quick
         // second press would send the next statement before the previous one
         // returned. Wait for it, as the palette does for its run commands.
         if (activeTab.isLoading) return;
+        // The confirmation leaves focus in the editor, and the cursor has not moved
+        // yet: a second press would queue the same statement and could run it twice.
+        if (pendingAdvanceRef.current) return;
         const editor = editorsRef.current[activeTab.id];
         const model = editor?.getModel();
         const position = editor?.getPosition();
@@ -2931,7 +2945,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const offset = model.getOffsetAt(position);
         const statement = findStatementAtOffset(statements, offset);
         if (!statement) return;
-        runQuery(statement.text, 1);
 
         const nextStart = findNextStatementStart(
             sql,
@@ -2939,10 +2952,29 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             offset,
             optionsFor(activeDialect),
         );
-        if (nextStart === undefined) return;
-        const nextPosition = model.getPositionAt(nextStart);
-        editor.setPosition(nextPosition);
-        editor.revealPositionInCenterIfOutsideViewport(nextPosition);
+        const settle = () => {
+            if (pendingAdvanceRef.current === advance) pendingAdvanceRef.current = null;
+        };
+        const advance = () => {
+            settle();
+            if (nextStart === undefined) return;
+            const nextPosition = model.getPositionAt(nextStart);
+            editor.setPosition(nextPosition);
+            editor.revealPositionInCenterIfOutsideViewport(nextPosition);
+        };
+        pendingAdvanceRef.current = advance;
+        runQuery(
+            statement.text,
+            1,
+            activeTab.id,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            {onAccepted: advance},
+        ).finally(settle);
     }, [activeTab, activeConnectionId, activeDialect, runQuery]);
 
     const getEditorCommands = useCallback<NonNullable<CommandScope['getEditorCommands']>>(() => {
@@ -4734,7 +4766,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleParamsSubmit = useCallback(
         (values: Record<string, string>) => {
-            const {pendingTabId, mode, sql, pendingPageNum, pendingMultiQueries} = queryParamsModal;
+            const {
+                pendingTabId,
+                mode,
+                sql,
+                pendingPageNum,
+                pendingMultiQueries,
+                pendingOnAccepted,
+            } = queryParamsModal;
             if (!pendingTabId) return;
 
             // Update tab with new params (merge with existing)
@@ -4751,7 +4790,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (pendingMultiQueries) {
                     runMultipleQueries(pendingMultiQueries, newParams);
                 } else {
-                    runQuery(sql, pendingPageNum, pendingTabId, newParams);
+                    runQuery(
+                        sql,
+                        pendingPageNum,
+                        pendingTabId,
+                        newParams,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        {onAccepted: pendingOnAccepted},
+                    );
                 }
             } else if (mode === 'explain') {
                 setVisualExplainQuery(interpolateQueryParams(sql, newParams, activeDialect));

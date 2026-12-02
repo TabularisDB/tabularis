@@ -24,6 +24,9 @@ const mocks = vi.hoisted(() => ({
     showToast: vi.fn(),
     onMount: undefined as ((editor: unknown, monaco: unknown) => void) | undefined,
     onRunStatementAndAdvance: undefined as (() => void) | undefined,
+    paramsModal: undefined as
+        | {isOpen: boolean; onClose: () => void; onSubmit: (values: Record<string, string>) => void}
+        | undefined,
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
     capabilities: {schemas: true, sql_dialect: 'postgres', identifier_quote: '"'} as Record<
@@ -95,7 +98,12 @@ vi.mock('@/components/modals/ExplainSelectionModal', () => ({
 }));
 vi.mock('@/components/modals/TabSwitcherModal', () => ({TabSwitcherModal: () => null}));
 vi.mock('@/components/modals/QueryModal', () => ({QueryModal: () => null}));
-vi.mock('@/components/modals/QueryParamsModal', () => ({QueryParamsModal: () => null}));
+vi.mock('@/components/modals/QueryParamsModal', () => ({
+    QueryParamsModal: (props: NonNullable<typeof mocks.paramsModal>) => {
+        mocks.paramsModal = props;
+        return null;
+    },
+}));
 vi.mock('@/components/modals/ErrorModal', () => ({ErrorModal: () => null}));
 vi.mock('@/components/modals/ExportProgressModal', () => ({
     ExportProgressModal: () => null,
@@ -241,6 +249,7 @@ describe('Run statement and move to next', () => {
     beforeEach(() => {
         mocks.onMount = undefined;
         mocks.onRunStatementAndAdvance = undefined;
+        mocks.paramsModal = undefined;
         mocks.guard.mockClear();
         vi.mocked(invoke).mockReset();
         vi.mocked(invoke).mockImplementation((command) =>
@@ -302,15 +311,74 @@ describe('Run statement and move to next', () => {
         expect(editor.setPosition).toHaveBeenCalledOnce();
     });
 
-    it('does not run anything when the guard declines', async () => {
-        mocks.guard.mockResolvedValueOnce(false);
-        mountEditor(sql, {lineNumber: 1, column: 4});
+    describe('when the first statement needs confirmation', () => {
+        const dangerousSql = 'DELETE FROM users;\nSELECT 2';
+
+        /** Presses the shortcut and leaves the confirmation open; returns how to answer it. */
+        async function pressAndAwaitConfirmation() {
+            let answer!: (confirmed: boolean) => void;
+            mocks.guard.mockReturnValueOnce(
+                new Promise<boolean>((resolve) => {
+                    answer = resolve;
+                }),
+            );
+            const editor = mountEditor(dangerousSql, {lineNumber: 1, column: 4});
+            await act(async () => {
+                mocks.onRunStatementAndAdvance?.();
+            });
+            expect(mocks.guard).toHaveBeenCalledWith(['DELETE FROM users']);
+            expect(editor.setPosition).not.toHaveBeenCalled();
+            return {editor, answer};
+        }
+
+        it('runs nothing and keeps the cursor in place when it is cancelled', async () => {
+            const {editor, answer} = await pressAndAwaitConfirmation();
+
+            await act(async () => answer(false));
+
+            expect(executedQueries()).toHaveLength(0);
+            expect(editor.setPosition).not.toHaveBeenCalled();
+            expect(editor.revealPositionInCenterIfOutsideViewport).not.toHaveBeenCalled();
+        });
+
+        it('ignores a second press while the confirmation is open', async () => {
+            const {answer} = await pressAndAwaitConfirmation();
+
+            await act(async () => {
+                mocks.onRunStatementAndAdvance?.();
+            });
+            expect(mocks.guard).toHaveBeenCalledOnce();
+
+            await act(async () => answer(true));
+            expect(executedQueries()).toEqual(['DELETE FROM users']);
+        });
+
+        it('runs it and moves on once it is confirmed', async () => {
+            const {editor, answer} = await pressAndAwaitConfirmation();
+
+            await act(async () => answer(true));
+
+            expect(executedQueries()).toEqual(['DELETE FROM users']);
+            expect(editor.setPosition).toHaveBeenCalledExactlyOnceWith({lineNumber: 2, column: 1});
+        });
+    });
+
+    it('moves on only after missing query parameters are submitted', async () => {
+        const editor = mountEditor('SELECT :id;\nSELECT 2', {lineNumber: 1, column: 4});
 
         await act(async () => {
             mocks.onRunStatementAndAdvance?.();
         });
-
-        await waitFor(() => expect(mocks.guard).toHaveBeenCalled());
+        expect(mocks.paramsModal?.isOpen).toBe(true);
+        await act(async () => mocks.paramsModal?.onClose());
         expect(executedQueries()).toHaveLength(0);
+        expect(editor.setPosition).not.toHaveBeenCalled();
+
+        await act(async () => {
+            mocks.onRunStatementAndAdvance?.();
+        });
+        await act(async () => mocks.paramsModal?.onSubmit({id: '1'}));
+        expect(executedQueries()).toEqual(['SELECT 1']);
+        expect(editor.setPosition).toHaveBeenCalledExactlyOnceWith({lineNumber: 2, column: 1});
     });
 });
