@@ -206,17 +206,19 @@ fn record_latest(session: &mut Session, operation: &SessionOperation, outcome: O
 
 fn end(session: &mut Session, operation: &SessionOperation) {
     session.active_runs = session.active_runs.saturating_sub(1);
+    // A long run or read is activity until it ends, not only when it
+    // starts, even when it ends without a report.
+    let now = std::time::Instant::now();
     match operation.kind {
         OperationKind::IdleRollback => session.idle_rollback = false,
-        // A long read is activity until it returns, not only when it starts.
-        OperationKind::Read => session.last_activity = std::time::Instant::now(),
-        OperationKind::Run {
-            manual_commit: true,
-        } => session.manual_runs = session.manual_runs.saturating_sub(1),
+        OperationKind::Read => session.last_activity = now,
+        OperationKind::Run { manual_commit } => {
+            if manual_commit {
+                session.manual_runs = session.manual_runs.saturating_sub(1);
+            }
+            session.last_activity = now;
+        }
         OperationKind::End => session.ending = false,
-        OperationKind::Run {
-            manual_commit: false,
-        } => {}
     }
 }
 

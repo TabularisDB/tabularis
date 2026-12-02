@@ -7,8 +7,9 @@ export interface TransactionGuardContextType {
     /**
      * Runs `proceed` once the Manual commit transactions of `tabs` that hold
      * changes are settled: committed, or left to the rollback that releasing
-     * a tab session does. Runs it at once when no tab is a Manual commit
-     * console. Runs `cancel` instead when the user keeps them open.
+     * a tab session does. Runs it at once when no tab is a SQL console, the
+     * only tabs that can run in Manual commit. Runs `cancel` instead when
+     * the user keeps them open.
      */
     guardTabs: (tabs: readonly GuardedTab[], proceed: () => void, cancel?: () => void) => void;
     /** The same, for every tab of a connection about to disconnect. */

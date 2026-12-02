@@ -357,17 +357,39 @@ describe('Editor grid edits in a Manual commit tab', () => {
         expect(screen.getByTitle('editor.rollbackChanges')).toBeInTheDocument();
     });
 
-    it('ignores the save shortcut, which would submit them', async () => {
-        render(<Harness initialTabs={[manualTab()]} />);
+    const pressSave = async () => {
         mocks.client.call.mockClear();
-        mocks.noop.mockImplementation(
-            (_event: unknown, action: unknown) => action === 'save_grid_changes',
-        );
-
         fireEvent.keyDown(window, {key: 's', ctrlKey: true});
         await act(async () => {});
+    };
+    const saveShortcut = (_event: unknown, action: unknown) => action === 'save_grid_changes';
+    // Applies to every staged edit, whatever row is selected.
+    const applyToAll = () =>
+        fireEvent.click(screen.getByRole('checkbox', {name: 'editor.applyToAll'}));
 
-        expect(mocks.client.call).not.toHaveBeenCalled();
+    it('submits staged edits with the save shortcut in auto-commit', async () => {
+        mocks.noop.mockImplementation(saveShortcut);
+        render(<Harness initialTabs={[consoleTab()]} />);
+        applyToAll();
+
+        await pressSave();
+
+        expect(mocks.client.call).toHaveBeenCalledWith('update_record', expect.anything());
+        mocks.noop.mockReset();
+    });
+
+    it('does not submit an edit that Undo restored in Manual commit', async () => {
+        mocks.noop.mockImplementation(saveShortcut);
+        render(<Harness initialTabs={[consoleTab()]} />);
+        applyToAll();
+        fireEvent.click(screen.getByTitle('editor.rollbackChanges'));
+        fireEvent.click(screen.getByRole('button', {name: 'editor.transaction.manualCommit'}));
+        fireEvent.click(screen.getByTitle('editor.undoGridEdit'));
+        expect(screen.getByTestId('grid-pending')).toHaveTextContent('revenue');
+
+        await pressSave();
+
+        expect(mocks.client.call).not.toHaveBeenCalledWith('update_record', expect.anything());
         mocks.noop.mockReset();
     });
 

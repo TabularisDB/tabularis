@@ -7,8 +7,8 @@ import {
 } from '@/components/modals/CommitTransactionModal';
 import {getTabTransactions, refreshConnectionTransactions} from '@/hooks/useTabTransactions';
 import {useSettings} from '@/hooks/useSettings';
-import {useTabTransactionMode} from '@/hooks/useTabTransactionMode';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import type {TypedCommandCaller} from '@/api/contract';
 import {toErrorMessage} from '@/utils/errors';
 import {
     commitTabTransactions,
@@ -29,9 +29,36 @@ interface GuardRequest {
      * leave the others to the rollback, so only Rollback is offered.
      */
     canCommit?: boolean;
+    /**
+     * Reads again which of the guarded tabs hold changes, before they go:
+     * a run submitted before the question may register only after it.
+     */
+    recheck: () => Promise<TabRef[]>;
+    /** Tabs an earlier answer to the same close already settled. */
+    settled?: TabRef[];
 }
 
 type PendingRequest = Omit<GuardRequest, 'id'>;
+
+/** Tabs that hold changes now but were not in the question the user answered. */
+async function newlyPending(request: PendingRequest): Promise<TabRef[]> {
+    try {
+        const pending = await request.recheck();
+        const seen = [...request.tabs, ...(request.settled ?? [])];
+        return pending.filter((tab) => !seen.some((known) => known.tabId === tab.tabId));
+    } catch {
+        // The user already answered for every tab that could be known.
+        return [];
+    }
+}
+
+/** Every console may run in Manual commit: the backend tells which hold changes. */
+const toTabRef = (tab: GuardedTab): TabRef => ({tabId: tab.id, connectionId: tab.connectionId});
+
+function refreshAll(client: TypedCommandCaller, tabs: readonly TabRef[]): Promise<void[]> {
+    const connectionIds = new Set(tabs.map((tab) => tab.connectionId));
+    return Promise.all([...connectionIds].map((id) => refreshConnectionTransactions(client, id)));
+}
 
 /**
  * Where focus goes once the answered question closed the tab whose button
@@ -46,14 +73,15 @@ const focusAfterClose = () =>
  * the user chose "Don't ask again". The decision rests on the backend's
  * state, read just before deciding, so a missed event (a reconnect, a page
  * reload) never lets a tab close without asking; when it cannot be read,
- * the question is asked with the reason. Auto-commit tabs never hold a
- * pending count, so they close as they always did.
+ * the question is asked with the reason. The backend knows each console's
+ * mode, so the editor does not guess it (a split view shows tabs of several
+ * connections). Auto-commit tabs never hold a pending count, so they close
+ * as they always did.
  */
 export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
     const {t} = useTranslation();
     const client = useTabularisClient();
     const {settings, updateSetting} = useSettings();
-    const {isManualCommit} = useTabTransactionMode();
     const [request, setRequest] = useState<GuardRequest | null>(null);
     const requestRef = useRef<GuardRequest | null>(null);
     const lastRequestId = useRef(0);
@@ -70,6 +98,17 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
         (next: PendingRequest, reason: string | null) => {
             requestRef.current?.cancel?.();
             setError(reason);
+            lastRequestId.current += 1;
+            show({...next, id: lastRequestId.current});
+        },
+        [show],
+    );
+
+    // A question that comes back with tabs the answer did not cover: the
+    // answered one is settled, not cancelled.
+    const askAgain = useCallback(
+        (next: PendingRequest) => {
+            setError(null);
             lastRequestId.current += 1;
             show({...next, id: lastRequestId.current});
         },
@@ -97,9 +136,13 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                 ask(next, uncheckedReason);
             } else {
                 // A remembered commit that fails falls back to asking.
-                commitTabTransactions(client, next.tabs).then(next.proceed, (reason) =>
-                    ask(next, commitFailed(reason)),
-                );
+                commitTabTransactions(client, next.tabs)
+                    .then(() => newlyPending(next))
+                    .then(
+                        (missed) =>
+                            missed.length > 0 ? ask({...next, tabs: missed}, null) : next.proceed(),
+                        (reason) => ask(next, commitFailed(reason)),
+                    );
             }
         },
         [ask, client, commitFailed, settings.manualCommitCloseAction],
@@ -107,43 +150,35 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
 
     const guardTabs = useCallback(
         (tabs: readonly GuardedTab[], proceed: () => void, cancel?: () => void) => {
-            const candidates = tabs
-                .filter(isManualCommit)
-                .map((tab) => ({tabId: tab.id, connectionId: tab.connectionId}));
+            const candidates = tabs.filter((tab) => tab.type === 'console').map(toTabRef);
             if (candidates.length === 0) {
                 proceed();
                 return;
             }
-            const connectionIds = new Set(candidates.map((tab) => tab.connectionId));
-            const refreshed = [...connectionIds].map((id) =>
-                refreshConnectionTransactions(client, id),
-            );
-            Promise.all(refreshed).then(
-                () =>
-                    decide(
-                        {
-                            tabs: tabsWithPendingChanges(getTabTransactions(), candidates),
-                            proceed,
-                            cancel,
-                        },
-                        null,
-                    ),
-                // Unknown state: every Manual commit tab may hold changes.
-                (reason) => decide({tabs: candidates, proceed, cancel}, checkFailed(reason)),
+            const recheck = () =>
+                refreshAll(client, candidates).then(() =>
+                    tabsWithPendingChanges(getTabTransactions(), candidates),
+                );
+            recheck().then(
+                (pending) => decide({tabs: pending, proceed, cancel, recheck}, null),
+                // Unknown state: every console may hold changes.
+                (reason) =>
+                    decide({tabs: candidates, proceed, cancel, recheck}, checkFailed(reason)),
             );
         },
-        [checkFailed, client, decide, isManualCommit],
+        [checkFailed, client, decide],
     );
 
     const guardConnection = useCallback(
         (connectionId: string, proceed: () => void, cancel?: () => void) => {
-            const pending = () =>
+            const known = () =>
                 connectionTabsWithPendingChanges(getTabTransactions(), connectionId);
-            refreshConnectionTransactions(client, connectionId).then(
-                () => decide({tabs: pending(), proceed, cancel}, null),
+            const recheck = () => refreshConnectionTransactions(client, connectionId).then(known);
+            recheck().then(
+                (pending) => decide({tabs: pending, proceed, cancel, recheck}, null),
                 (reason) =>
                     decide(
-                        {tabs: pending(), proceed, cancel, canCommit: false},
+                        {tabs: known(), proceed, cancel, recheck, canCommit: false},
                         checkFailed(reason),
                     ),
             );
@@ -162,16 +197,23 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
             setBusy(true);
             try {
                 if (choice === 'commit') await commitTabTransactions(client, answered.tabs);
-                if (!stillAsked()) return;
-                show(null);
-                answered.proceed();
             } catch (reason) {
                 if (stillAsked()) setError(commitFailed(reason));
-            } finally {
                 setBusy(false);
+                return;
             }
+            const missed = await newlyPending(answered);
+            setBusy(false);
+            if (!stillAsked()) return;
+            if (missed.length > 0) {
+                const settled = [...(answered.settled ?? []), ...answered.tabs];
+                askAgain({...answered, tabs: missed, settled});
+                return;
+            }
+            show(null);
+            answered.proceed();
         },
-        [client, commitFailed, show, updateSetting],
+        [askAgain, client, commitFailed, show, updateSetting],
     );
 
     const close = useCallback(() => {

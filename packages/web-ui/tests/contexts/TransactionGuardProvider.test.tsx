@@ -35,12 +35,6 @@ vi.mock('@/hooks/useTabularisClient', () => {
     return {useTabularisClient: () => client};
 });
 
-vi.mock('@/hooks/useTabTransactionMode', () => ({
-    useTabTransactionMode: () => ({
-        isManualCommit: (tab: GuardedTab) => tab.transactionMode === 'manual',
-    }),
-}));
-
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({t: (key: string) => key}),
 }));
@@ -113,10 +107,19 @@ describe('TransactionGuardProvider', () => {
         act(() => resetTabTransactions());
     });
 
-    it('closes auto-commit tabs at once, without asking the backend', () => {
-        const autoTab = {...manualTab('auto'), transactionMode: 'auto' as const};
-        const {onClose} = renderGuard([autoTab]);
+    it('closes tabs that are not consoles at once, without asking the backend', () => {
+        const tableTab = {...manualTab('table'), type: 'table' as const};
+        const {onClose} = renderGuard([tableTab]);
         expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets the backend decide for a console, whatever mode this view resolves', async () => {
+        // In a split view the editor may resolve another connection's mode.
+        holdTransaction('tab', 1);
+        const autoLooking = {...manualTab('tab'), transactionMode: 'auto' as const};
+        const {onClose} = renderGuard([autoLooking]);
+        expect(await screen.findByRole('dialog')).toBeTruthy();
+        expect(onClose).not.toHaveBeenCalled();
     });
 
     it('closes a Manual commit tab whose transaction only read', async () => {
@@ -281,5 +284,48 @@ describe('TransactionGuardProvider', () => {
 
         expect(await screen.findByRole('dialog')).toBeTruthy();
         expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('asks again about a tab whose changes appeared after the question', async () => {
+        holdTransaction('b', 1);
+        // Committing a tab ends its transaction in the backend.
+        state.commit.mockImplementation((_command: string, args: {sessionId: string}) => {
+            state.open = state.open.filter((open) => open.session_id !== args.sessionId);
+            return Promise.resolve();
+        });
+        const {onClose} = renderGuard([manualTab('a'), manualTab('b')]);
+        await screen.findByRole('dialog');
+        // A's run registered and wrote while the question was open.
+        holdTransaction('a', 1);
+
+        fireEvent.click(screen.getByText('editor.transaction.commit'));
+
+        await waitFor(() =>
+            expect(state.commit).toHaveBeenCalledWith('commit_query_session', {
+                connectionId: 'db',
+                sessionId: 'b',
+            }),
+        );
+        expect(await screen.findByRole('dialog')).toBeTruthy();
+        expect(onClose).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText('editor.transaction.commit'));
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        expect(state.commit).toHaveBeenCalledWith('commit_query_session', {
+            connectionId: 'db',
+            sessionId: 'a',
+        });
+    });
+
+    it('does not ask again about a tab already answered with Rollback', async () => {
+        holdTransaction('b', 1);
+        const {onClose} = renderGuard([manualTab('a'), manualTab('b')]);
+        await screen.findByRole('dialog');
+        holdTransaction('a', 1);
+
+        fireEvent.click(screen.getByText('editor.transaction.rollback'));
+        await screen.findByRole('dialog');
+        fireEvent.click(screen.getByText('editor.transaction.rollback'));
+
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     });
 });

@@ -903,3 +903,32 @@ fn a_run_joining_a_manual_commit_transaction_runs_in_manual_commit() {
     drop(unflagged);
     drop(take_matching(owner, None));
 }
+
+#[test]
+fn a_long_run_dropped_without_a_report_counts_as_activity() {
+    let owner = Some(Uuid::new_v4());
+    let write = run(owner, "db", "tab", sqlite(), true);
+    let key = write.key().to_string();
+    // The run lasted longer than the idle timeout before its request expired.
+    let long_ago = Instant::now() - MANUAL_COMMIT_IDLE_TIMEOUT;
+    sessions()
+        .lock()
+        .unwrap()
+        .get_mut(&key)
+        .unwrap()
+        .last_activity = long_ago;
+
+    drop(write);
+
+    let session_is_idle = {
+        let sessions = sessions().lock().unwrap();
+        idle::is_idle(
+            &sessions[&key],
+            Instant::now(),
+            MANUAL_COMMIT_IDLE_TIMEOUT,
+            Some(owner),
+        )
+    };
+    assert!(!session_is_idle, "its changes are not rolled back at once");
+    drop(take_matching(owner, None));
+}
