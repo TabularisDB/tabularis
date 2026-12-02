@@ -1,11 +1,9 @@
 import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig, ChartType} from '@/types/notebook';
 
-export const CHART_CATEGORY_KEY = '__chartCategory';
-
 export interface ChartDataPoint {
-    [CHART_CATEGORY_KEY]: string;
-    [key: string]: string | number;
+    category: string;
+    values: Record<string, number>;
 }
 
 export function canRenderChart(result: QueryResult): boolean {
@@ -81,13 +79,14 @@ export function transformResultToChartData(
     if (valueIndices.length === 0) return [];
 
     return result.rows.map((row) => {
-        const point: ChartDataPoint = {
-            [CHART_CATEGORY_KEY]: row[labelIdx] != null ? String(row[labelIdx]) : '',
-        };
+        const values: Record<string, number> = {};
         for (const {name, idx} of valueIndices) {
             const val = row[idx];
-            point[name] = typeof val === 'number' ? val : Number(val) || 0;
+            values[name] = typeof val === 'number' ? val : Number(val) || 0;
         }
-        return point;
+        return {
+            category: row[labelIdx] != null ? String(row[labelIdx]) : '',
+            values,
+        };
     });
 }

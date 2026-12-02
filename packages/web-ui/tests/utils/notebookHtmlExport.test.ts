@@ -183,6 +183,30 @@ describe('notebookHtmlExport', () => {
             expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
         });
 
+        it('should keep the category label when a value column is also named __chartCategory', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {
+                        type: 'bar',
+                        labelColumn: 'region',
+                        valueColumns: ['__chartCategory'],
+                    },
+                    result: {
+                        columns: ['region', '__chartCategory'],
+                        rows: [['West', 7]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('height="250"');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+        });
+
         it('should render a line chart above the result table with the same visibility logic as the report view', () => {
             const html = exportNotebookToHtml('Test', [
                 makeCell({chartConfig, result: chartResult}),
