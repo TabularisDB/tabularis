@@ -102,17 +102,22 @@ pub trait ForeignAppImporter: Send + Sync {
 
 /// All known importers, in the order shown to the user.
 pub fn all_importers() -> Vec<Box<dyn ForeignAppImporter>> {
-    vec![
+    let mut importers: Vec<Box<dyn ForeignAppImporter>> = vec![
         Box::new(dbeaver::DBeaverImporter::default()),
         Box::new(beekeeper::BeekeeperImporter::default()),
         Box::new(tableplus::TablePlusImporter::default()),
-        Box::new(jetbrains::JetBrainsImporter::default()),
-        Box::new(sequelace::SequelAceImporter::default()),
+    ];
+    importers.extend(jetbrains::ALL_PRODUCTS.map(|product| {
+        Box::new(jetbrains::JetBrainsImporter::new(product)) as Box<dyn ForeignAppImporter>
+    }));
+    importers.extend([
+        Box::new(sequelace::SequelAceImporter::default()) as Box<dyn ForeignAppImporter>,
         Box::new(heidisql::HeidiSqlImporter::default()),
         Box::new(mysql_workbench::MySqlWorkbenchImporter::default()),
         Box::new(navicat::NavicatImporter::default()),
         Box::new(project_config::ProjectConfigImporter::default()),
-    ]
+    ]);
+    importers
 }
 
 /// Look up a single importer by id.
