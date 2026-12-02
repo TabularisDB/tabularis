@@ -1027,16 +1027,25 @@ export function getFrozenFieldLayout({
     const offsets = new Map<number, number>();
     let boundaryColIndex = null;
     let scrollPadding = leadingSize;
-    // On a small viewport, leave space for a scrollable cell. A wide prefix
-    // must not cover the only area where the remaining cells can be reached.
+    if (frozenThrough === null) return {offsets, boundaryColIndex, scrollPadding};
+
+    const fieldSizes = visibleColIndices.map((colIndex, position) =>
+        transposed
+            ? (transposedHeights?.fields.get(colIndex) ?? rowHeight)
+            : (columnWidths?.[position + 1] ?? DATA_GRID_MIN_COLUMN_WIDTH),
+    );
+    const remainingSizes = new Array<number>(fieldSizes.length + 1);
+    remainingSizes[fieldSizes.length] = 0;
+    for (let position = fieldSizes.length - 1; position >= 0; position--) {
+        remainingSizes[position] = fieldSizes[position] + remainingSizes[position + 1];
+    }
+
+    // Leave space to scroll, or just enough for the remaining fields if smaller.
     const minScrollableSize = transposed ? rowHeight : DATA_GRID_MIN_COLUMN_WIDTH;
     for (const [position, colIndex] of visibleColIndices.entries()) {
-        if (frozenThrough === null || colIndex > frozenThrough) break;
-        const size = transposed
-            ? (transposedHeights?.fields.get(colIndex) ?? rowHeight)
-            : (columnWidths?.[position + 1] ?? DATA_GRID_MIN_COLUMN_WIDTH);
-        const nextPadding = scrollPadding + size;
-        const reserve = position === visibleColIndices.length - 1 ? 0 : minScrollableSize;
+        if (colIndex > frozenThrough) break;
+        const nextPadding = scrollPadding + fieldSizes[position];
+        const reserve = Math.min(minScrollableSize, remainingSizes[position + 1]);
         if (viewportSize > 0 && nextPadding + reserve > viewportSize) break;
         offsets.set(colIndex, scrollPadding - (transposed ? 0 : DATA_GRID_GUTTER_BORDER_WIDTH));
         boundaryColIndex = colIndex;

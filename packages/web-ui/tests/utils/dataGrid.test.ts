@@ -1479,6 +1479,70 @@ describe('getFrozenFieldLayout', () => {
         });
     });
 
+    const narrowOptions = {
+        ...options,
+        visibleColIndices: [0, 1],
+        frozenThrough: 0,
+        columnWidths: [50, 150, 40],
+        viewportSize: 242,
+    };
+
+    it.each([
+        {visibleColIndices: [0, 1], columnWidths: [50, 150, 40]},
+        {visibleColIndices: [0, 1, 2], columnWidths: [50, 150, 20, 20]},
+    ])('freezes when all the remaining columns fit (%o)', (overrides) => {
+        expect(getFrozenFieldLayout({...narrowOptions, ...overrides})).toEqual({
+            offsets: new Map([[0, 49]]),
+            boundaryColIndex: 0,
+            scrollPadding: 200,
+        });
+    });
+
+    it.each([
+        {columnWidths: [50, 150, 40], viewportSize: 239},
+        {columnWidths: [50, 150, 100], viewportSize: 242},
+    ])('does not freeze without room for the required scrollable area (%o)', (overrides) => {
+        expect(getFrozenFieldLayout({...narrowOptions, ...overrides})).toEqual({
+            offsets: new Map(),
+            boundaryColIndex: null,
+            scrollPadding: 50,
+        });
+    });
+
+    it('freezes the entire requested prefix when it exactly fits the viewport', () => {
+        expect(
+            getFrozenFieldLayout({...narrowOptions, frozenThrough: 1, viewportSize: 240}),
+        ).toEqual({
+            offsets: new Map([
+                [0, 49],
+                [1, 199],
+            ]),
+            boundaryColIndex: 1,
+            scrollPadding: 240,
+        });
+    });
+
+    it('freezes a transposed field when the shorter measured remaining row fits', () => {
+        expect(
+            getFrozenFieldLayout({
+                ...narrowOptions,
+                transposed: true,
+                transposedHeights: {
+                    header: 40,
+                    fields: new Map([
+                        [0, 32],
+                        [1, 20],
+                    ]),
+                },
+                viewportSize: 93,
+            }),
+        ).toEqual({
+            offsets: new Map([[0, 40]]),
+            boundaryColIndex: 0,
+            scrollPadding: 72,
+        });
+    });
+
     it('uses measured field heights and optional record header height in transposed mode', () => {
         const transposed = {
             ...options,
