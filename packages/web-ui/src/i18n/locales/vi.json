@@ -2179,6 +2179,7 @@
       "closeMessage_one": "Một tab có thay đổi chưa commit. Commit hay rollback?",
       "closeMessage_other": "{{count}} tab có thay đổi chưa commit. Commit hay rollback?",
       "commitFailed": "Commit thất bại: {{error}}",
+      "checkFailed": "Không thể kiểm tra trạng thái giao dịch, nên có thể còn thay đổi đang chờ: {{error}}",
       "dontAskAgain": "Không hỏi lại",
       "idleRolledBack": "Một transaction không hoạt động trong {{minutes}} phút đã được rollback.",
       "endFailed": "Không thể kết thúc transaction: {{error}}",

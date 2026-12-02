@@ -1,4 +1,5 @@
 import {useCallback, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useTranslation} from 'react-i18next';
 import {TransactionGuardContext, type GuardedTab} from './TransactionGuardContext';
 import {
     CommitTransactionModal,
@@ -13,12 +14,13 @@ import {
     commitTabTransactions,
     connectionTabsWithPendingChanges,
     tabsWithPendingChanges,
+    type TabRef,
 } from '@/utils/tabTransactions';
 
 /** Tabs about to go away whose transactions hold changes. */
 interface GuardRequest {
     id: number;
-    tabIds: string[];
+    tabs: TabRef[];
     proceed: () => void;
     cancel?: () => void;
 }
@@ -33,10 +35,12 @@ const activeEditorTab = () =>
  * Asks before a Manual commit transaction with changes goes away, unless
  * the user chose "Don't ask again". The decision rests on the backend's
  * state, read just before deciding, so a missed event (a reconnect, a page
- * reload) never lets a tab close without asking. Auto-commit tabs never
- * hold a pending count, so they close as they always did.
+ * reload) never lets a tab close without asking; when it cannot be read,
+ * the question is asked with the reason. Auto-commit tabs never hold a
+ * pending count, so they close as they always did.
  */
 export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
+    const {t} = useTranslation();
     const client = useTabularisClient();
     const {settings, updateSetting} = useSettings();
     const {isManualCommit} = useTabTransactionMode();
@@ -62,78 +66,98 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
         [show],
     );
 
-    const commit = useCallback(
-        (tabIds: readonly string[]) => commitTabTransactions(client, getTabTransactions(), tabIds),
-        [client],
+    const commitFailed = useCallback(
+        (reason: unknown) => t('editor.transaction.commitFailed', {error: toErrorMessage(reason)}),
+        [t],
     );
 
+    const checkFailed = useCallback(
+        (reason: unknown) => t('editor.transaction.checkFailed', {error: toErrorMessage(reason)}),
+        [t],
+    );
+
+    /** Asks about `next`, or proceeds when nothing needs asking. */
     const decide = useCallback(
-        (next: PendingRequest) => {
+        (next: PendingRequest, uncheckedReason: string | null) => {
             const remembered = settings.manualCommitCloseAction ?? 'ask';
-            if (next.tabIds.length === 0 || remembered === 'rollback') {
+            const nothingPending = next.tabs.length === 0 && !uncheckedReason;
+            if (nothingPending || remembered === 'rollback') {
                 next.proceed();
             } else if (remembered === 'ask') {
-                ask(next, null);
+                ask(next, uncheckedReason);
             } else {
                 // A remembered commit that fails falls back to asking.
-                commit(next.tabIds).then(next.proceed, (reason) =>
-                    ask(next, toErrorMessage(reason)),
+                commitTabTransactions(client, next.tabs).then(next.proceed, (reason) =>
+                    ask(next, commitFailed(reason)),
                 );
             }
         },
-        [ask, commit, settings.manualCommitCloseAction],
+        [ask, client, commitFailed, settings.manualCommitCloseAction],
     );
 
     const guardTabs = useCallback(
         (tabs: readonly GuardedTab[], proceed: () => void, cancel?: () => void) => {
-            const manualTabs = tabs.filter(isManualCommit);
-            if (manualTabs.length === 0) {
+            const candidates = tabs
+                .filter(isManualCommit)
+                .map((tab) => ({tabId: tab.id, connectionId: tab.connectionId}));
+            if (candidates.length === 0) {
                 proceed();
                 return;
             }
-            const tabIds = manualTabs.map((tab) => tab.id);
-            void refreshConnectionTransactions(client, manualTabs[0].connectionId).then(() =>
-                decide({
-                    tabIds: tabsWithPendingChanges(getTabTransactions(), tabIds),
-                    proceed,
-                    cancel,
-                }),
+            const connectionIds = new Set(candidates.map((tab) => tab.connectionId));
+            const refreshed = [...connectionIds].map((id) =>
+                refreshConnectionTransactions(client, id),
+            );
+            Promise.all(refreshed).then(
+                () =>
+                    decide(
+                        {
+                            tabs: tabsWithPendingChanges(getTabTransactions(), candidates),
+                            proceed,
+                            cancel,
+                        },
+                        null,
+                    ),
+                // Unknown state: every Manual commit tab may hold changes.
+                (reason) => decide({tabs: candidates, proceed, cancel}, checkFailed(reason)),
             );
         },
-        [client, decide, isManualCommit],
+        [checkFailed, client, decide, isManualCommit],
     );
 
     const guardConnection = useCallback(
         (connectionId: string, proceed: () => void, cancel?: () => void) => {
-            void refreshConnectionTransactions(client, connectionId).then(() =>
-                decide({
-                    tabIds: connectionTabsWithPendingChanges(getTabTransactions(), connectionId),
-                    proceed,
-                    cancel,
-                }),
+            const pending = () =>
+                connectionTabsWithPendingChanges(getTabTransactions(), connectionId);
+            refreshConnectionTransactions(client, connectionId).then(
+                () => decide({tabs: pending(), proceed, cancel}, null),
+                (reason) => decide({tabs: pending(), proceed, cancel}, checkFailed(reason)),
             );
         },
-        [client, decide],
+        [checkFailed, client, decide],
     );
 
     const choose = useCallback(
         async (choice: TransactionChoice, remember: boolean) => {
             const answered = requestRef.current;
             if (!answered) return;
+            // A newer question may replace this one while the commit runs:
+            // that cancelled this one, which must then not proceed.
+            const stillAsked = () => requestRef.current?.id === answered.id;
             if (remember) updateSetting('manualCommitCloseAction', choice);
             setBusy(true);
             try {
-                if (choice === 'commit') await commit(answered.tabIds);
-                // A newer question may have replaced this one meanwhile.
-                if (requestRef.current?.id === answered.id) show(null);
+                if (choice === 'commit') await commitTabTransactions(client, answered.tabs);
+                if (!stillAsked()) return;
+                show(null);
                 answered.proceed();
             } catch (reason) {
-                setError(toErrorMessage(reason));
+                if (stillAsked()) setError(commitFailed(reason));
             } finally {
                 setBusy(false);
             }
         },
-        [commit, show, updateSetting],
+        [client, commitFailed, show, updateSetting],
     );
 
     const close = useCallback(() => {
@@ -151,7 +175,7 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
                     key={request.id}
                     isOpen
                     onClose={close}
-                    tabCount={request.tabIds.length}
+                    tabCount={Math.max(request.tabs.length, 1)}
                     onChoose={choose}
                     busy={busy}
                     error={error}

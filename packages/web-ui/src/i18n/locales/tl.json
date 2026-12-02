@@ -2168,6 +2168,7 @@
       "closeMessage_one": "May {{count}} tab na may mga pagbabagong hindi pa na-commit. I-commit o i-rollback?",
       "closeMessage_other": "May {{count}} tab na may mga pagbabagong hindi pa na-commit. I-commit o i-rollback?",
       "commitFailed": "Nabigo ang commit: {{error}}",
+      "checkFailed": "Hindi masuri ang estado ng transaksyon, kaya maaaring may mga pagbabagong naghihintay: {{error}}",
       "dontAskAgain": "Huwag nang itanong muli",
       "idleRolledBack": "Na-rollback ang transaction na walang aktibidad nang {{minutes}} minuto.",
       "endFailed": "Hindi matapos ang transaction: {{error}}",

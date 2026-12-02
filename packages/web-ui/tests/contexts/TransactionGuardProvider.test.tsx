@@ -10,6 +10,8 @@ import type {ManualCommitCloseAction} from '@/contexts/SettingsContext';
 const state = vi.hoisted(() => ({
     closeAction: 'ask' as ManualCommitCloseAction,
     open: [] as TabTransactionStateEvent[],
+    /** Set to make get_open_transactions fail. */
+    checkError: null as Error | null,
     commit: vi.fn(),
     updateSetting: vi.fn(),
 }));
@@ -25,7 +27,9 @@ vi.mock('@/hooks/useTabularisClient', () => {
     const client = {
         call: (command: string, args: unknown) =>
             command === 'get_open_transactions'
-                ? Promise.resolve(state.open)
+                ? state.checkError
+                    ? Promise.reject(state.checkError)
+                    : Promise.resolve(state.open)
                 : state.commit(command, args),
     };
     return {useTabularisClient: () => client};
@@ -100,6 +104,7 @@ describe('TransactionGuardProvider', () => {
     beforeEach(() => {
         state.closeAction = 'ask';
         state.open = [];
+        state.checkError = null;
         state.commit.mockReset().mockResolvedValue(undefined);
         state.updateSetting.mockReset();
     });
@@ -191,5 +196,38 @@ describe('TransactionGuardProvider', () => {
         const {onClose} = renderGuard([manualTab('tab')]);
         await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
         expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('asks with the reason when the transaction state cannot be checked', async () => {
+        state.checkError = new Error('backend unreachable');
+        const {onClose} = renderGuard([manualTab('tab')]);
+
+        expect(await screen.findByRole('alert')).toBeTruthy();
+        expect(onClose).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByText('editor.transaction.commit'));
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        expect(state.commit).toHaveBeenCalledWith('commit_query_session', {
+            connectionId: 'db',
+            sessionId: 'tab',
+        });
+    });
+
+    it('does not close the tabs of a question replaced while it commits', async () => {
+        holdTransaction('tab', 1);
+        let finishCommit = () => {};
+        state.commit.mockReturnValue(
+            new Promise<void>((resolve) => {
+                finishCommit = resolve;
+            }),
+        );
+        const {onClose, onCancel} = renderGuard([manualTab('tab')]);
+        fireEvent.click(await screen.findByText('editor.transaction.commit'));
+
+        fireEvent.click(screen.getByText('Disconnect'));
+        await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+        await act(async () => finishCommit());
+
+        expect(onClose).not.toHaveBeenCalled();
     });
 });

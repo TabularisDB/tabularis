@@ -50,39 +50,40 @@ export function replaceConnectionTransactions(
     return open.reduce(applyTransactionState, next);
 }
 
+/** An editor tab and the connection it runs on. */
+export interface TabRef {
+    tabId: string;
+    connectionId: string;
+}
+
 /** Tabs whose transaction holds changes, the ones to ask about before they go. */
 export function tabsWithPendingChanges(
     transactions: TabTransactions,
-    tabIds: readonly string[],
-): string[] {
-    return tabIds.filter((id) => (transactions.get(id)?.pendingStatements ?? 0) > 0);
+    tabs: readonly TabRef[],
+): TabRef[] {
+    return tabs.filter(({tabId}) => (transactions.get(tabId)?.pendingStatements ?? 0) > 0);
 }
 
 /** Tabs of a connection whose transaction holds changes. */
 export function connectionTabsWithPendingChanges(
     transactions: TabTransactions,
     connectionId: string,
-): string[] {
+): TabRef[] {
     return [...transactions]
         .filter(([, tx]) => tx.connectionId === connectionId && tx.pendingStatements > 0)
-        .map(([tabId]) => tabId);
+        .map(([tabId]) => ({tabId, connectionId}));
 }
 
 /**
- * Commits the transactions of `tabIds`, one after the other. Stops at the
- * first failure, which it throws, so the remaining tabs keep theirs.
+ * Commits the transactions of `tabs`, one after the other. Stops at the
+ * first failure, which it throws, so the remaining tabs keep theirs. A tab
+ * with no transaction left has nothing to commit, which is not an error.
  */
 export async function commitTabTransactions(
     client: TypedCommandCaller,
-    transactions: TabTransactions,
-    tabIds: readonly string[],
+    tabs: readonly TabRef[],
 ): Promise<void> {
-    for (const tabId of tabIds) {
-        const transaction = transactions.get(tabId);
-        if (!transaction) continue;
-        await client.call('commit_query_session', {
-            connectionId: transaction.connectionId,
-            sessionId: tabId,
-        });
+    for (const {tabId, connectionId} of tabs) {
+        await client.call('commit_query_session', {connectionId, sessionId: tabId});
     }
 }

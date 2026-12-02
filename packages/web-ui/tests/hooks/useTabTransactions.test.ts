@@ -1,0 +1,56 @@
+import {afterEach, describe, expect, it} from 'vitest';
+import type {TypedCommandCaller} from '@/api/contract';
+import type {TabTransactionStateEvent} from '@/api/events';
+import {
+    getTabTransactions,
+    recordTabTransactionState,
+    refreshConnectionTransactions,
+    resetTabTransactions,
+} from '@/hooks/useTabTransactions';
+
+const open = (sessionId: string, pending: number): TabTransactionStateEvent => ({
+    session_id: sessionId,
+    connection_id: 'db',
+    in_transaction: true,
+    pending_statements: pending,
+});
+
+/** A client whose get_open_transactions answers when `answer` is called. */
+function slowClient() {
+    let answer: (open: TabTransactionStateEvent[]) => void = () => {};
+    const client = {
+        call: () =>
+            new Promise<TabTransactionStateEvent[]>((resolve) => {
+                answer = resolve;
+            }),
+    } as unknown as TypedCommandCaller;
+    return {client, answer: (list: TabTransactionStateEvent[]) => answer(list)};
+}
+
+describe('refreshConnectionTransactions', () => {
+    afterEach(() => resetTabTransactions());
+
+    it("replaces the connection's transactions with the backend's list", async () => {
+        const {client, answer} = slowClient();
+        const refreshed = refreshConnectionTransactions(client, 'db');
+        answer([open('tab', 2)]);
+        await refreshed;
+        expect(getTabTransactions().get('tab')?.pendingStatements).toBe(2);
+    });
+
+    it('keeps a state event that arrived while the reload ran', async () => {
+        const {client, answer} = slowClient();
+        const refreshed = refreshConnectionTransactions(client, 'db');
+        recordTabTransactionState(open('tab', 3));
+        answer([]);
+        await refreshed;
+        expect(getTabTransactions().get('tab')?.pendingStatements).toBe(3);
+    });
+
+    it('rejects when the backend cannot answer', async () => {
+        const client = {
+            call: () => Promise.reject(new Error('offline')),
+        } as unknown as TypedCommandCaller;
+        await expect(refreshConnectionTransactions(client, 'db')).rejects.toThrow('offline');
+    });
+});

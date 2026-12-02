@@ -250,17 +250,15 @@ pub async fn execute(
             connection_id,
             query_session_id,
             end,
-        } => {
-            super::query_sessions::end_transaction(
-                runtime,
-                scope.session_id,
-                &connection_id,
-                &query_session_id,
-                end,
-            )
-            .await?;
-            Ok(Value::Null)
-        }
+        } => super::query_sessions::end_transaction(
+            runtime,
+            scope.session_id,
+            &connection_id,
+            &query_session_id,
+            end,
+        )
+        .await
+        .map(|()| Value::Null),
         QueryCommand::OpenTransactions { connection_id } => json(
             super::query_sessions::open_transactions(scope.session_id, &connection_id),
         ),
@@ -720,8 +718,11 @@ pub async fn count_query(
         .await?
     } else {
         match query_session_id.as_deref() {
-            Some(id) => {
-                let id = super::query_sessions::key(session_id, &connection_id, id);
+            Some(tab_id) => {
+                // Held until the count returns, so an idle rollback waits.
+                let _read =
+                    super::query_sessions::hold_for_read(session_id, &connection_id, tab_id)?;
+                let id = super::query_sessions::key(session_id, &connection_id, tab_id);
                 crate::commands::read_in_open_transaction(
                     driver.as_ref(),
                     &params,

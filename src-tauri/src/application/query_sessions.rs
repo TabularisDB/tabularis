@@ -2,6 +2,7 @@
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::runtime::RuntimeContext;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use uuid::Uuid;
@@ -11,12 +12,14 @@ mod operation;
 mod pending;
 mod run;
 pub use idle::MANUAL_COMMIT_IDLE_TIMEOUT;
-use operation::{Outcome, SessionState};
+use operation::{OperationKind, Outcome, SessionState};
 pub use operation::{SessionOperation, IDLE_ROLLBACK_IN_PROGRESS};
 pub use pending::{PendingChange, StatementOutcome};
 pub use run::{manual_commit_run, SessionRun};
 
 struct Session {
+    /// Tells this session apart from one created later under the same key.
+    instance: u64,
     owner: Option<Uuid>,
     connection_id: String,
     tab_id: String,
@@ -24,8 +27,8 @@ struct Session {
     active_runs: usize,
     saw_transaction: bool,
     /// The mode the open transaction runs in, or of the latest run when none
-    /// is open. A run that does not say Manual commit (a page fetch, a count)
-    /// joins an open transaction without changing its mode.
+    /// is open. A run that does not say Manual commit (a page fetch) joins an
+    /// open or starting transaction without changing its mode.
     manual_commit: bool,
     in_transaction: bool,
     /// Statements of the open transaction that wait for a commit.
@@ -68,28 +71,87 @@ pub fn register(
 ) -> Result<SessionOperation, String> {
     let key = key(owner, connection_id, tab_id);
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-    let session = sessions.entry(key.clone()).or_insert_with(|| Session {
-        owner,
-        connection_id: connection_id.to_string(),
-        tab_id: tab_id.to_string(),
-        driver,
-        active_runs: 0,
-        saw_transaction: false,
-        manual_commit,
-        in_transaction: false,
-        pending_statements: 0,
-        last_activity: Instant::now(),
-        issued: 0,
-        applied: 0,
-        generation: 0,
-        idle_rollback: false,
-    });
-    let run = operation::start(&key, session)?;
-    if !session.in_transaction {
-        session.manual_commit = manual_commit;
-    }
+    let session = sessions
+        .entry(key.clone())
+        .or_insert_with(|| Session::new(owner, connection_id, tab_id, driver));
+    let mode = session.mode_for(manual_commit);
+    let kind = OperationKind::Run {
+        manual_commit: mode,
+    };
+    let run = operation::start(&key, session, kind)?;
+    session.manual_commit = mode;
     session.last_activity = Instant::now();
     Ok(run)
+}
+
+/// Hold a tab session for a read that runs inside it (a count), so an idle
+/// rollback cannot end the transaction under it. A tab with no session has
+/// nothing to hold.
+pub fn hold_for_read(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: &str,
+) -> Result<Option<SessionOperation>, String> {
+    let key = key(owner, connection_id, tab_id);
+    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(session) = sessions.get_mut(&key) else {
+        return Ok(None);
+    };
+    let read = operation::start(&key, session, OperationKind::Read)?;
+    session.last_activity = Instant::now();
+    Ok(Some(read))
+}
+
+impl Session {
+    fn new(
+        owner: Option<Uuid>,
+        connection_id: &str,
+        tab_id: &str,
+        driver: Arc<dyn DatabaseDriver>,
+    ) -> Self {
+        static INSTANCES: AtomicU64 = AtomicU64::new(0);
+        Self {
+            instance: INSTANCES.fetch_add(1, Ordering::Relaxed),
+            owner,
+            connection_id: connection_id.to_string(),
+            tab_id: tab_id.to_string(),
+            driver,
+            active_runs: 0,
+            saw_transaction: false,
+            manual_commit: false,
+            in_transaction: false,
+            pending_statements: 0,
+            last_activity: Instant::now(),
+            issued: 0,
+            applied: 0,
+            generation: 0,
+            idle_rollback: false,
+        }
+    }
+
+    /// The mode a new run gives the session. While a transaction is open, or
+    /// may be opening in a run still in flight, Manual commit sticks: a run
+    /// that does not ask for it joins that transaction.
+    fn mode_for(&self, manual_commit: bool) -> bool {
+        let busy = self.in_transaction || self.active_runs > 0;
+        manual_commit || (busy && self.manual_commit)
+    }
+
+    /// A Manual commit run in flight may open a transaction, or write in the
+    /// open one, at any moment.
+    fn manual_run_in_flight(&self) -> bool {
+        self.manual_commit && self.active_runs > 0
+    }
+
+    /// The statements to ask about before the tab goes away: a run in flight
+    /// counts as one until it reports.
+    fn pending_for_close(&self) -> usize {
+        if self.manual_run_in_flight() {
+            self.pending_statements.max(1)
+        } else {
+            self.pending_statements
+        }
+    }
 }
 
 /// End a run with the transaction state the driver reported (`None` when it
@@ -103,6 +165,7 @@ pub fn report(
     let outcome = Outcome {
         in_transaction,
         change,
+        activity: true,
     };
     finish_and_publish(runtime, run, outcome, |state| {
         if state.manual_commit && state.in_transaction {
@@ -177,7 +240,8 @@ fn emit(runtime: &RuntimeContext, owner: Option<Uuid>, event: &str, payload: ser
 ///
 /// After a failure the driver is asked for the real state, which the editor
 /// is told before the error returns: a failed `COMMIT` may have ended the
-/// transaction.
+/// transaction. Refused while a statement runs in the tab: ending the
+/// transaction under it would leave its effect on the wrong side.
 pub async fn end_transaction(
     runtime: &RuntimeContext,
     owner: Option<Uuid>,
@@ -189,7 +253,7 @@ pub async fn end_transaction(
     let started = {
         let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
         match sessions.get_mut(&key) {
-            Some(session) => Some((operation::start(&key, session)?, session.driver.clone())),
+            Some(session) => Some((start_end(&key, session)?, session.driver.clone())),
             None => None,
         }
     };
@@ -208,9 +272,21 @@ pub async fn end_transaction(
     let ended = Outcome {
         in_transaction: in_transaction_after,
         change: PendingChange::default(),
+        activity: true,
     };
     finish_and_publish(runtime, ending, ended, |_| {});
     outcome
+}
+
+/// Why a Commit or a Rollback is refused while the tab runs a statement.
+pub const STATEMENT_RUNNING: &str =
+    "A statement is still running in this tab. Wait for it to finish, then try again.";
+
+fn start_end(key: &str, session: &mut Session) -> Result<SessionOperation, String> {
+    if session.active_runs > 0 && !session.idle_rollback {
+        return Err(STATEMENT_RUNNING.to_string());
+    }
+    operation::start(key, session, OperationKind::End)
 }
 
 /// A tab transaction as the editor shows it, for a client that lost track of
@@ -223,7 +299,10 @@ pub struct OpenTransaction {
     pub pending_statements: usize,
 }
 
-/// The open transactions of `owner`'s tabs on a connection.
+/// The open transactions of `owner`'s tabs on a connection. A tab with a
+/// Manual commit run in flight counts as open with at least one statement
+/// pending, even before its first run reported: closing it must not skip
+/// the question.
 pub fn open_transactions(owner: Option<Uuid>, connection_id: &str) -> Vec<OpenTransaction> {
     let sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     sessions
@@ -231,13 +310,13 @@ pub fn open_transactions(owner: Option<Uuid>, connection_id: &str) -> Vec<OpenTr
         .filter(|session| {
             session.owner == owner
                 && session.connection_id == connection_id
-                && session.in_transaction
+                && (session.in_transaction || session.manual_run_in_flight())
         })
         .map(|session| OpenTransaction {
             session_id: session.tab_id.clone(),
             connection_id: session.connection_id.clone(),
             in_transaction: true,
-            pending_statements: session.pending_statements,
+            pending_statements: session.pending_for_close(),
         })
         .collect()
 }

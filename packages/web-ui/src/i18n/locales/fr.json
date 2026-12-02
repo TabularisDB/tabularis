@@ -2177,6 +2177,7 @@
       "closeMessage_one": "Un onglet contient des modifications non validées. Les valider ou les annuler ?",
       "closeMessage_other": "{{count}} onglets contiennent des modifications non validées. Les valider ou les annuler ?",
       "commitFailed": "La validation a échoué : {{error}}",
+      "checkFailed": "L'état de la transaction n'a pas pu être vérifié, des modifications sont peut-être en attente : {{error}}",
       "dontAskAgain": "Ne plus demander",
       "idleRolledBack": "Une transaction inactive depuis {{minutes}} minutes a été annulée.",
       "endFailed": "La transaction n'a pas pu être terminée : {{error}}",

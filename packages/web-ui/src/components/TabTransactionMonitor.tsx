@@ -18,7 +18,9 @@ export function TabTransactionMonitor() {
 
     useEffect(() => {
         for (const connectionId of openConnectionIds) {
-            void refreshConnectionTransactions(client, connectionId);
+            refreshConnectionTransactions(client, connectionId).catch((error: unknown) =>
+                console.warn('Could not refresh the open transactions:', error),
+            );
         }
     }, [client, openConnectionIds]);
 

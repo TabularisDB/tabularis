@@ -85,7 +85,12 @@ fn claim_idle(
         .collect()
 }
 
-fn is_idle(session: &Session, now: Instant, timeout: Duration, scope: SweepScope) -> bool {
+pub(super) fn is_idle(
+    session: &Session,
+    now: Instant,
+    timeout: Duration,
+    scope: SweepScope,
+) -> bool {
     scope.is_none_or(|owner| session.owner == owner)
         && session.manual_commit
         && session.in_transaction
@@ -94,18 +99,22 @@ fn is_idle(session: &Session, now: Instant, timeout: Duration, scope: SweepScope
         && now.saturating_duration_since(session.last_activity) >= timeout
 }
 
-/// A rollback that fails still ends the session, through `release_session`,
-/// which closes a connection it cannot reset.
+/// A rollback that fails falls back on `release_session`, which closes a
+/// connection it cannot reset. The editor is told the transaction ended only
+/// once the driver confirms it; otherwise the session stays open and the
+/// next sweep tries again.
 async fn roll_back(
     runtime: &RuntimeContext,
     rollback: SessionOperation,
     driver: Arc<dyn DatabaseDriver>,
     timeout: Duration,
 ) {
-    if let Err(error) = driver.rollback_session(rollback.key()).await {
-        log::warn!("Rolling back an idle transaction failed: {error}");
-        driver.release_session(rollback.key()).await;
-    }
+    let closed = end_idle_transaction(driver.as_ref(), rollback.key()).await;
+    let outcome = Outcome {
+        in_transaction: if closed { Some(false) } else { None },
+        change: PendingChange::default(),
+        activity: false,
+    };
     let owner = rollback.owner;
     let ended = serde_json::json!({
         "session_id": rollback.tab_id,
@@ -113,13 +122,25 @@ async fn roll_back(
         "reason": "idle",
         "idle_minutes": timeout.as_secs() / 60,
     });
-    let closed = Outcome {
-        in_transaction: Some(false),
-        change: PendingChange::default(),
-    };
     // Published under the session lock, so a run that starts once the claim
-    // is released reports after this closed state, never before it.
-    finish_and_publish(runtime, rollback, closed, |_| {
-        emit(runtime, owner, "session-transaction-ended", ended);
+    // is released reports after this state, never before it.
+    finish_and_publish(runtime, rollback, outcome, |_| {
+        if closed {
+            emit(runtime, owner, "session-transaction-ended", ended);
+        }
     });
+}
+
+/// Whether the idle transaction is known to be gone.
+async fn end_idle_transaction(driver: &dyn DatabaseDriver, key: &str) -> bool {
+    let Err(error) = driver.rollback_session(key).await else {
+        return true;
+    };
+    log::warn!("Rolling back an idle transaction failed: {error}");
+    driver.release_session(key).await;
+    let closed = driver.session_in_transaction(key).await == Some(false);
+    if !closed {
+        log::warn!("The idle transaction may still be open; the next check tries again");
+    }
+    closed
 }

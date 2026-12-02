@@ -149,7 +149,7 @@ const MANUAL_COMMIT_UNREPORTED: &str = "The plugin did not report the transactio
      Manual commit run, so its statements may have been committed. Update the plugin.";
 
 /// A Manual commit run is only safe when the plugin reports the transaction
-/// it holds. A reply without `in_transaction` comes from a plugin that
+/// it holds, as a boolean. A reply without it comes from a plugin that
 /// ignored `manual_commit`, so each statement may have committed: fail
 /// rather than show the tab as having no transaction.
 fn check_manual_commit_reply(
@@ -157,7 +157,8 @@ fn check_manual_commit_reply(
     session: Option<QuerySession<'_>>,
 ) -> Result<(), String> {
     let manual_commit = session.is_some_and(|s| s.manual_commit);
-    if manual_commit && reply.get("in_transaction").is_none() {
+    let reported = reply.get("in_transaction").is_some_and(Value::is_boolean);
+    if manual_commit && !reported {
         return Err(MANUAL_COMMIT_UNREPORTED.to_string());
     }
     Ok(())
@@ -1583,6 +1584,11 @@ impl DatabaseDriver for RpcDriver {
             Err(_) => {
                 log::warn!("Plugin session state refresh timed out");
             }
+        }
+        // A Manual commit plugin answers get_session_state: when it cannot,
+        // the state is unknown, not the one cached before the last run.
+        if self.manifest.capabilities.manual_commit {
+            return None;
         }
         let states = plugin_session_states()
             .lock()

@@ -206,3 +206,41 @@ async fn a_manual_commit_reply_without_its_transaction_state_is_an_error() {
 
     assert_eq!(error, MANUAL_COMMIT_UNREPORTED);
 }
+
+#[tokio::test]
+async fn a_manual_commit_reply_needs_a_boolean_transaction_state() {
+    let driver =
+        test_driver(|_| json!({"result": {"columns":[],"rows":[]}, "in_transaction": null}));
+    let session = Some(QuerySession {
+        id: "null-state-tab",
+        manual_commit: true,
+    });
+
+    let error = driver
+        .execute_query_in_session(
+            &ConnectionParams::default(),
+            "UPDATE t SET a = 1",
+            None,
+            1,
+            None,
+            session,
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, MANUAL_COMMIT_UNREPORTED);
+}
+
+#[tokio::test]
+async fn a_failed_probe_of_a_manual_commit_plugin_reads_as_unknown() {
+    let driver = test_manual_commit_driver(|_| Err("connection lost".to_string()));
+    remember_session_state(Some("stale-state-tab"), false);
+
+    let state = driver.session_in_transaction("stale-state-tab").await;
+
+    assert_eq!(state, None, "a stale cached state is not the answer");
+    plugin_session_states()
+        .lock()
+        .unwrap()
+        .remove("stale-state-tab");
+}

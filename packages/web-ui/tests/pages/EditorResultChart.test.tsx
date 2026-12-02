@@ -13,7 +13,12 @@ const mocks = vi.hoisted(() => ({
     noop: vi.fn(),
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
-    capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'},
+    capabilities: {
+        schemas: true,
+        sql_dialect: 'postgresql',
+        identifier_quote: '"',
+        manual_commit: true,
+    },
     t: (key: string, options?: Record<string, unknown>) =>
         key === 'toolbar.autoRefresh.failed' ? String(options?.error) : key,
     sqlOnChange: new Map<string, (value: string) => void>(),
@@ -333,5 +338,27 @@ describe('Editor data toolbar in chart view', () => {
         expectGridOnlyActions(false);
         expect(screen.queryByTitle('editor.submitChanges')).not.toBeInTheDocument();
         expect(screen.queryByTitle('editor.undoGridEdit')).not.toBeInTheDocument();
+    });
+});
+
+describe('Editor grid edits in a Manual commit tab', () => {
+    beforeEach(() => {
+        resetResultChartStates();
+    });
+
+    // Staged before the tab went Manual, or restored by Undo since.
+    const manualTab = (): Tab => ({...consoleTab(), transactionMode: 'manual'});
+
+    it('offers no Submit, which would commit outside the transaction', () => {
+        render(<Harness initialTabs={[manualTab()]} />);
+
+        expect(screen.getByText('editor.transaction.gridReadOnly')).toBeInTheDocument();
+        expect(screen.queryByTitle('editor.submitChanges')).not.toBeInTheDocument();
+        expect(screen.getByTitle('editor.rollbackChanges')).toBeInTheDocument();
+    });
+
+    it('keeps Submit in an auto-commit tab', () => {
+        render(<Harness initialTabs={[consoleTab()]} />);
+        expect(screen.getByTitle('editor.submitChanges')).toBeInTheDocument();
     });
 });

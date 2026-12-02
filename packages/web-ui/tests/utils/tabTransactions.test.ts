@@ -52,9 +52,13 @@ describe('tabTransactions', () => {
         transactions = applyTransactionState(transactions, state('writes', true, 3));
         transactions = applyTransactionState(transactions, state('elsewhere', true, 1, 'other'));
 
-        expect(tabsWithPendingChanges(transactions, ['reads-only', 'writes', 'closed'])).toEqual([
-            'writes',
-        ]);
-        expect(connectionTabsWithPendingChanges(transactions, 'db')).toEqual(['writes']);
+        const tabs = ['reads-only', 'writes', 'closed'].map((tabId) => ({
+            tabId,
+            connectionId: 'db',
+        }));
+        const writes = {tabId: 'writes', connectionId: 'db'};
+
+        expect(tabsWithPendingChanges(transactions, tabs)).toEqual([writes]);
+        expect(connectionTabsWithPendingChanges(transactions, 'db')).toEqual([writes]);
     });
 });

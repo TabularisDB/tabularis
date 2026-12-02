@@ -237,6 +237,7 @@ fn an_idle_rollback_refuses_runs_until_it_ends() {
     let closed = operation::Outcome {
         in_transaction: Some(false),
         change: PendingChange::default(),
+        activity: true,
     };
     operation::finish(rollback, closed, |_| {});
     let after = register(owner, "db", "tab", sqlite(), true);
@@ -518,4 +519,184 @@ async fn idle_manual_commit_transactions_are_rolled_back_and_reported() {
         "a rolled back transaction is not rolled back twice"
     );
     take_matching(owner, None);
+}
+
+fn ended_events(events: &RecordingEvents) -> usize {
+    events
+        .emitted
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(event, _)| event == "session-transaction-ended")
+        .count()
+}
+
+#[tokio::test]
+async fn an_unconfirmed_idle_rollback_keeps_the_transaction_and_tries_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, events) = recording_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    // The rollback fails and the probe still sees the transaction.
+    let driver = manual_commit_driver(calls.clone(), Some("rollback_session"), true);
+    let update = run(owner, "db", "tab", driver, true);
+    let key = update.key().to_string();
+    report(&runtime, update, Some(true), pending_writes(1));
+
+    let scope = Some(owner);
+    let later = Instant::now() + MANUAL_COMMIT_IDLE_TIMEOUT;
+    idle::roll_back_idle(&runtime, later, MANUAL_COMMIT_IDLE_TIMEOUT, scope).await;
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["rollback_session", "release_session", "get_session_state"]
+    );
+    assert_eq!(ended_events(&events), 0, "the editor still shows it open");
+    assert!(sessions().lock().unwrap()[&key].in_transaction);
+    assert_eq!(
+        idle::roll_back_idle(&runtime, later, MANUAL_COMMIT_IDLE_TIMEOUT, scope).await,
+        ["tab"],
+        "the next sweep tries again"
+    );
+    take_matching(owner, None);
+}
+
+#[test]
+fn an_aborted_manual_commit_run_leaves_the_tab_open() {
+    let owner = Some(Uuid::new_v4());
+    // A web request that timed out before its first Manual commit run
+    // reported: the run may have opened a transaction.
+    let aborted = run(owner, "db", "tab", sqlite(), true);
+    let key = aborted.key().to_string();
+    drop(aborted);
+
+    {
+        let sessions = sessions().lock().unwrap();
+        let session = &sessions[&key];
+        assert!(session.in_transaction, "closing the tab asks first");
+        assert_eq!(session.pending_statements, 1);
+    }
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn an_aborted_auto_commit_run_leaves_nothing_behind() {
+    let owner = Some(Uuid::new_v4());
+    let aborted = run(owner, "db", "tab", sqlite(), false);
+    let key = aborted.key().to_string();
+    drop(aborted);
+    assert!(!sessions().lock().unwrap().contains_key(&key));
+}
+
+#[test]
+fn an_operation_never_touches_a_session_created_again_under_its_key() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, events) = recording_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let old = run(owner, "db", "tab", sqlite(), true);
+    // The tab is released, then runs again: a new session under the same key.
+    drop(take_matching(owner, None));
+    let new = run(owner, "db", "tab", sqlite(), false);
+    let key = new.key().to_string();
+
+    report(&runtime, old, Some(true), pending_writes(1));
+
+    {
+        let sessions = sessions().lock().unwrap();
+        let session = &sessions[&key];
+        assert!(!session.in_transaction);
+        assert_eq!(session.active_runs, 1, "the new run is still counted");
+    }
+    assert!(state_events(&events).is_empty(), "nothing is published");
+    drop(new);
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn manual_commit_sticks_while_a_run_may_open_the_transaction() {
+    let owner = Some(Uuid::new_v4());
+    let first = run(owner, "db", "tab", sqlite(), true);
+    let key = first.key().to_string();
+    // A page fetch starts before the first Manual commit run reported.
+    let fetch = run(owner, "db", "tab", sqlite(), false);
+    assert!(sessions().lock().unwrap()[&key].manual_commit);
+    drop(fetch);
+    drop(first);
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn open_transactions_counts_a_first_manual_commit_run_in_flight() {
+    let owner = Some(Uuid::new_v4());
+    let first = run(owner, "flight-db", "tab", sqlite(), true);
+
+    let open = open_transactions(owner, "flight-db");
+
+    assert_eq!(open.len(), 1, "closing the tab now must ask");
+    assert_eq!(open[0].pending_statements, 1);
+    drop(first);
+    drop(take_matching(owner, None));
+}
+
+#[tokio::test]
+async fn ending_a_transaction_waits_for_the_running_statement() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _) = recording_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let driver = manual_commit_driver(calls.clone(), None, false);
+    let update = run(owner, "db", "tab", driver.clone(), true);
+    report(&runtime, update, Some(true), pending_writes(1));
+    let running = run(owner, "db", "tab", driver, true);
+
+    let error = end_transaction(&runtime, owner, "db", "tab", TransactionEnd::Rollback)
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, STATEMENT_RUNNING);
+    assert!(calls.lock().unwrap().is_empty());
+    drop(running);
+    take_matching(owner, None);
+}
+
+#[test]
+fn a_count_in_the_tab_holds_off_the_idle_rollback() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "db", "tab", sqlite(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, Some(true), pending_writes(1));
+
+    let count = hold_for_read(owner, "db", "tab").unwrap();
+
+    let later = Instant::now() + MANUAL_COMMIT_IDLE_TIMEOUT;
+    let session_is_idle = {
+        let sessions = sessions().lock().unwrap();
+        idle::is_idle(
+            &sessions[&key],
+            later,
+            MANUAL_COMMIT_IDLE_TIMEOUT,
+            Some(owner),
+        )
+    };
+    assert!(!session_is_idle);
+    assert!(hold_for_read(owner, "db", "no-session").unwrap().is_none());
+    drop(count);
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn open_transactions_keeps_a_read_only_transaction_at_nothing_pending() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let read = run(owner, "read-db", "tab", sqlite(), true);
+    report(&runtime, read, Some(true), PendingChange::default());
+
+    let open = open_transactions(owner, "read-db");
+
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].pending_statements, 0, "closing it does not ask");
+    drop(take_matching(owner, None));
 }

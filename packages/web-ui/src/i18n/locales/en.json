@@ -2213,6 +2213,7 @@
       "closeMessage_one": "A tab holds changes that are not committed. Commit them or roll them back?",
       "closeMessage_other": "{{count}} tabs hold changes that are not committed. Commit them or roll them back?",
       "commitFailed": "Commit failed: {{error}}",
+      "checkFailed": "The transaction state could not be checked, so changes may be pending: {{error}}",
       "dontAskAgain": "Don't ask again",
       "idleRolledBack": "A transaction left idle for {{minutes}} minutes was rolled back.",
       "endFailed": "The transaction could not be ended: {{error}}",

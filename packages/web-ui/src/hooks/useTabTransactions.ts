@@ -11,6 +11,9 @@ import {
 // closing a tab or disconnecting asks about the changes it holds. Fed by the
 // `session-transaction-state` event (see TabTransactionMonitor).
 let transactions: TabTransactions = new Map();
+// State events received per connection, so a reload that was in flight when
+// one arrived does not overwrite it with an older answer.
+const eventCounts = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -28,24 +31,24 @@ function update(next: TabTransactions) {
 
 /** Records a state event from the backend. */
 export function recordTabTransactionState(event: TabTransactionStateEvent) {
+    eventCounts.set(event.connection_id, (eventCounts.get(event.connection_id) ?? 0) + 1);
     update(applyTransactionState(transactions, event));
 }
 
 /**
  * Reloads a connection's open transactions from the backend, for when events
  * may have been missed (a reconnect, a page reload) or before deciding
- * whether closing tabs needs to ask. Keeps the known state if the call fails.
+ * whether closing tabs needs to ask. Rejects when the backend cannot answer.
+ * An event received meanwhile is newer than the answer, which is dropped.
  */
 export async function refreshConnectionTransactions(
     client: TypedCommandCaller,
     connectionId: string,
 ): Promise<void> {
-    try {
-        const open = await client.call('get_open_transactions', {connectionId});
-        update(replaceConnectionTransactions(transactions, connectionId, open));
-    } catch (error) {
-        console.warn('Could not refresh the open transactions:', error);
-    }
+    const eventsBefore = eventCounts.get(connectionId) ?? 0;
+    const open = await client.call('get_open_transactions', {connectionId});
+    if ((eventCounts.get(connectionId) ?? 0) !== eventsBefore) return;
+    update(replaceConnectionTransactions(transactions, connectionId, open));
 }
 
 /** The current transactions, for code outside React (closing tabs). */
@@ -55,6 +58,7 @@ export function getTabTransactions(): TabTransactions {
 
 /** Forgets every transaction. Exposed for tests. */
 export function resetTabTransactions() {
+    eventCounts.clear();
     update(new Map());
 }
 

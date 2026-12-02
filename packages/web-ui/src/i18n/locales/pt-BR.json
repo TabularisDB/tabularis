@@ -2209,6 +2209,7 @@
       "closeMessage_one": "Uma aba tem alterações não confirmadas. Fazer commit ou rollback?",
       "closeMessage_other": "{{count}} abas têm alterações não confirmadas. Fazer commit ou rollback?",
       "commitFailed": "O commit falhou: {{error}}",
+      "checkFailed": "Não foi possível verificar o estado da transação, então pode haver alterações pendentes: {{error}}",
       "dontAskAgain": "Não perguntar novamente",
       "idleRolledBack": "Uma transação inativa por {{minutes}} minutos foi revertida.",
       "endFailed": "Não foi possível encerrar a transação: {{error}}",

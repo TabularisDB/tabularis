@@ -4253,6 +4253,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleSubmitChanges = useCallback(async () => {
         if (!activeTab || !activeTab.activeTable || !activeConnectionId) return;
+        // Grid edits would commit outside the tab's transaction: even ones
+        // restored by Undo stay staged until the tab is back in auto-commit.
+        if (gridEditsOutsideTransaction) return;
 
         const {pendingChanges, pendingDeletions, pendingInsertions, activeTable, selectedRows} =
             activeTab;
@@ -4585,6 +4588,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         showAlert,
         rowIdentity,
         guardProductionWrite,
+        gridEditsOutsideTransaction,
     ]);
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
@@ -7018,20 +7022,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                             </span>
                                                         </label>
                                                         <div className="w-px self-stretch bg-default"></div>
-                                                        <button
-                                                            onClick={handleSubmitChanges}
-                                                            disabled={
-                                                                !applyToAll && !selectionHasPending
-                                                            }
-                                                            className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-accent-success hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
-                                                            title={t('editor.submitChanges')}
-                                                        >
-                                                            <Check size={15} />
-                                                            <span className="hidden @[480px]:inline">
-                                                                {t('editor.submit')}
-                                                            </span>
-                                                        </button>
-                                                        <div className="w-px self-stretch bg-default"></div>
+                                                        {!gridEditsOutsideTransaction && (
+                                                            <>
+                                                                <button
+                                                                    onClick={handleSubmitChanges}
+                                                                    disabled={
+                                                                        !applyToAll &&
+                                                                        !selectionHasPending
+                                                                    }
+                                                                    className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-accent-success hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                                                                    title={t(
+                                                                        'editor.submitChanges',
+                                                                    )}
+                                                                >
+                                                                    <Check size={15} />
+                                                                    <span className="hidden @[480px]:inline">
+                                                                        {t('editor.submit')}
+                                                                    </span>
+                                                                </button>
+                                                                <div className="w-px self-stretch bg-default"></div>
+                                                            </>
+                                                        )}
                                                         <button
                                                             onClick={handleRollbackChanges}
                                                             disabled={

@@ -14,7 +14,7 @@ interface CommitTransactionModalProps {
     /** Called with the choice and whether to remember it. */
     onChoose: (choice: TransactionChoice, remember: boolean) => void;
     busy: boolean;
-    /** Why the last commit failed; the tabs then stay open. */
+    /** Why the question needs care: a failed commit, a failed check. */
     error: string | null;
     /** Where focus goes when the control that opened the question is gone. */
     fallbackFocus: () => HTMLElement | null;
@@ -86,7 +86,7 @@ export const CommitTransactionModal = ({
                     </p>
                     {error && (
                         <p role="alert" className="text-sm text-accent-error">
-                            {t('editor.transaction.commitFailed', {error})}
+                            {error}
                         </p>
                     )}
                     <div className="flex items-center gap-2">

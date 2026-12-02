@@ -1,4 +1,5 @@
-//! Operations on a tab session: runs, commits, rollbacks and idle rollbacks.
+//! Operations on a tab session: runs, reads, commits, rollbacks and idle
+//! rollbacks.
 //!
 //! Each operation takes a ticket when it starts. Its outcome becomes the
 //! session's state only if no later operation already reported one, because
@@ -8,6 +9,10 @@
 //! later one observed, but the statements it ran still count as pending when
 //! they belong to the transaction that is still open: each transaction has a
 //! generation, which changes when it ends.
+//!
+//! An operation belongs to one session instance. A session released and
+//! created again under the same key is a new instance, which the operations
+//! of the old one never touch.
 
 use super::{sessions, PendingChange, Session};
 use uuid::Uuid;
@@ -16,19 +21,36 @@ use uuid::Uuid;
 pub const IDLE_ROLLBACK_IN_PROGRESS: &str =
     "This tab's transaction is being rolled back after a period of inactivity. Run the statement again.";
 
+/// What an operation does to the session, which decides what ending it
+/// without an outcome means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OperationKind {
+    /// A run. One in Manual commit that is dropped without a report (an
+    /// aborted request) may have opened a transaction the host never heard
+    /// of, so the session is then taken as open, with something pending.
+    Run { manual_commit: bool },
+    /// A read inside the session (a count): it keeps the session busy and
+    /// active, and never changes its state.
+    Read,
+    /// A Commit or a Rollback.
+    End,
+    /// An idle rollback, which holds the session until it ends.
+    IdleRollback,
+}
+
 /// An operation in flight on a tab session. Dropping it without
 /// [`finish`] (an aborted request) still ends it, so the session can be
-/// swept again, but records no state.
+/// swept again.
 pub struct SessionOperation {
     pub(super) key: String,
     pub(super) owner: Option<Uuid>,
     pub(super) connection_id: String,
     pub(super) tab_id: String,
+    instance: u64,
     ticket: u64,
     /// The transaction generation the operation started in.
     generation: u64,
-    /// The operation is an idle rollback, which holds the session.
-    idle_rollback: bool,
+    kind: OperationKind,
     finished: bool,
 }
 
@@ -45,6 +67,10 @@ pub(super) struct Outcome {
     pub in_transaction: Option<bool>,
     /// What the operation did to the pending count.
     pub change: PendingChange,
+    /// The operation counts as activity for the idle timeout. An idle
+    /// rollback that could not confirm the end does not, so the next sweep
+    /// retries it.
+    pub activity: bool,
 }
 
 /// The state of a session after an operation ended: what the editor shows.
@@ -55,21 +81,26 @@ pub(super) struct SessionState {
     pub manual_commit: bool,
 }
 
-/// Start an operation on `session`, unless an idle rollback holds it.
-pub(super) fn start(key: &str, session: &mut Session) -> Result<SessionOperation, String> {
+/// Start an operation on `session`, unless an idle rollback holds it. An
+/// idle rollback starts through [`start_idle_rollback`].
+pub(super) fn start(
+    key: &str,
+    session: &mut Session,
+    kind: OperationKind,
+) -> Result<SessionOperation, String> {
     if session.idle_rollback {
         return Err(IDLE_ROLLBACK_IN_PROGRESS.to_string());
     }
-    Ok(begin(key, session, false))
+    Ok(begin(key, session, kind))
 }
 
 /// Start an idle rollback, which holds the session until it ends.
 pub(super) fn start_idle_rollback(key: &str, session: &mut Session) -> SessionOperation {
     session.idle_rollback = true;
-    begin(key, session, true)
+    begin(key, session, OperationKind::IdleRollback)
 }
 
-fn begin(key: &str, session: &mut Session, idle_rollback: bool) -> SessionOperation {
+fn begin(key: &str, session: &mut Session, kind: OperationKind) -> SessionOperation {
     session.active_runs += 1;
     session.issued += 1;
     SessionOperation {
@@ -77,17 +108,18 @@ fn begin(key: &str, session: &mut Session, idle_rollback: bool) -> SessionOperat
         owner: session.owner,
         connection_id: session.connection_id.clone(),
         tab_id: session.tab_id.clone(),
+        instance: session.instance,
         ticket: session.issued,
         generation: session.generation,
-        idle_rollback,
+        kind,
         finished: false,
     }
 }
 
 /// End `operation` and record its `outcome`, then `publish` the session's
-/// state (the closed state when the session is gone). Publishing happens
-/// under the session lock, so the editor receives the states in the order
-/// they were recorded.
+/// state. Publishing happens under the session lock, so the editor receives
+/// the states in the order they were recorded. A released session publishes
+/// the closed state; a session replaced since publishes nothing.
 pub(super) fn finish(
     mut operation: SessionOperation,
     outcome: Outcome,
@@ -99,6 +131,9 @@ pub(super) fn finish(
         publish(SessionState::default());
         return;
     };
+    if session.instance != operation.instance {
+        return;
+    }
     end(session, &operation);
     if operation.ticket > session.applied {
         record_latest(session, &operation, outcome);
@@ -110,10 +145,7 @@ pub(super) fn finish(
         pending_statements: session.pending_statements,
         manual_commit: session.manual_commit,
     });
-    // Retain tabs that used a transaction until explicit tab/session cleanup.
-    if session.active_runs == 0 && !session.saw_transaction {
-        sessions.remove(&operation.key);
-    }
+    forget_if_unused(&mut sessions, &operation.key);
 }
 
 /// Record the outcome of the latest operation as the session's state. A
@@ -130,13 +162,26 @@ fn record_latest(session: &mut Session, operation: &SessionOperation, outcome: O
         .apply(session.pending_statements, in_transaction);
     session.in_transaction = in_transaction;
     session.saw_transaction |= in_transaction;
-    session.last_activity = std::time::Instant::now();
+    if outcome.activity {
+        session.last_activity = std::time::Instant::now();
+    }
 }
 
 fn end(session: &mut Session, operation: &SessionOperation) {
     session.active_runs = session.active_runs.saturating_sub(1);
-    if operation.idle_rollback {
+    if operation.kind == OperationKind::IdleRollback {
         session.idle_rollback = false;
+    }
+}
+
+/// A session that never held a transaction is not kept once no operation
+/// uses it.
+fn forget_if_unused(sessions: &mut std::collections::HashMap<String, Session>, key: &str) {
+    if sessions
+        .get(key)
+        .is_some_and(|session| session.active_runs == 0 && !session.saw_transaction)
+    {
+        sessions.remove(key);
     }
 }
 
@@ -146,8 +191,25 @@ impl Drop for SessionOperation {
             return;
         }
         let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(session) = sessions.get_mut(&self.key) {
-            end(session, self);
+        let Some(session) = sessions.get_mut(&self.key) else {
+            return;
+        };
+        if session.instance != self.instance {
+            return;
         }
+        end(session, self);
+        let manual_run = matches!(
+            self.kind,
+            OperationKind::Run {
+                manual_commit: true
+            }
+        );
+        if manual_run && self.ticket > session.applied {
+            session.applied = self.ticket;
+            session.in_transaction = true;
+            session.saw_transaction = true;
+            session.pending_statements = session.pending_statements.max(1);
+        }
+        forget_if_unused(&mut sessions, &self.key);
     }
 }
