@@ -2798,6 +2798,7 @@
     "exportSuccess": "Diagrama exportado",
     "exportDbml": "Exportar como DBML",
     "exportMarkdown": "Exportar como Markdown",
+    "exportDot": "Exportar como Graphviz (DOT)",
     "exportHtml": "Exportar como HTML",
     "export": "Exportar",
     "legend": "Legenda",

@@ -326,6 +326,168 @@ export const generateMarkdownSchema = (
     return lines.join('\n');
 };
 
+/** DOT keywords that must be double-quoted when used as an identifier. */
+const DOT_KEYWORDS = new Set(['node', 'edge', 'graph', 'digraph', 'subgraph', 'strict']);
+
+/**
+ * Quotes a Graphviz DOT identifier when it is not a plain word or collides
+ * with a DOT keyword. Backslashes and double quotes are escaped while line
+ * breaks are preserved inside quoted DOT strings so distinct table names such
+ * as `"a\nb"` and `"a b"` keep distinct DOT node identities.
+ */
+export const quoteDotId = (name: string): string => {
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !DOT_KEYWORDS.has(name.toLowerCase())) {
+        return name;
+    }
+    return `"${name.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+};
+
+/**
+ * Escapes text placed inside a Graphviz `shape=record` label string.
+ *
+ * Inside double-quoted record labels, backslashes, double quotes, braces,
+ * vertical bars and angle brackets have structural meaning and must be
+ * backslash-escaped. Line breaks are collapsed to spaces so record cells stay
+ * single-line.
+ */
+export const escapeDotRecordLabel = (value: string): string =>
+    value
+        .replace(/\r\n|\r|\n/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/"/g, '\\"')
+        .replace(/[{}|<>]/g, '\\$&');
+
+/**
+ * Allocates a Graphviz-safe record port identifier (usable inside `<port>` and
+ * `node:port`) and ensures uniqueness within a table when distinct column names
+ * collapse to the same sanitized identifier.
+ */
+const allocateDotPortId = (columnName: string, usedPorts: Set<string>): string => {
+    let base = columnName.replace(/[^A-Za-z0-9_]/g, '_');
+    if (base.length === 0 || /^[0-9]/.test(base) || DOT_KEYWORDS.has(base.toLowerCase())) {
+        base = `c_${base}`;
+    }
+
+    let candidate = base;
+    let suffix = 2;
+    while (usedPorts.has(candidate)) {
+        candidate = `${base}_${suffix}`;
+        suffix += 1;
+    }
+    usedPorts.add(candidate);
+    return candidate;
+};
+
+/**
+ * Builds a Graphviz DOT `digraph` from the ER diagram nodes and edges.
+ *
+ * Each table is emitted as a `shape=record` node listing its columns (with
+ * types and PK/FK markers). Primary key, foreign key and edge-referenced
+ * columns receive record ports (`<port>`) so foreign-key edges connect
+ * column-to-column (`child:col -> parent:ref_col`).
+ *
+ * Composite foreign keys produce one edge per column pair (matching the ER
+ * view's one-edge-per-column model), deduplicating exact duplicate edges and
+ * sorting tables and edges deterministically.
+ */
+export const generateGraphvizDot = (nodes: Node[], edges: Edge[]): string => {
+    const tables = [...nodes].sort((a, b) => compareIdentifiers(a.id, b.id));
+    const columnOrder = new Map<string, Map<string, number>>();
+    const referencedColumns = new Map<string, Set<string>>();
+
+    const recordRef = (tableId: string, col: string | null | undefined) => {
+        if (!col) return;
+        let set = referencedColumns.get(tableId);
+        if (!set) {
+            set = new Set<string>();
+            referencedColumns.set(tableId, set);
+        }
+        set.add(col);
+    };
+
+    for (const edge of edges) {
+        recordRef(edge.source, edge.sourceHandle);
+        recordRef(edge.target, edge.targetHandle);
+    }
+
+    const lines: string[] = ['digraph schema {', '  node [shape=record];'];
+    const tablePorts = new Map<string, Map<string, string>>();
+
+    for (const table of tables) {
+        const data = (table.data ?? {}) as SchemaNodeData;
+        const displayName = String(data.label ?? table.id);
+        const columns = data.columns ?? [];
+
+        columnOrder.set(table.id, new Map(columns.map((column, index) => [column.name, index])));
+
+        const usedPorts = new Set<string>();
+        const ports = new Map<string, string>();
+        tablePorts.set(table.id, ports);
+
+        const tableRefs = referencedColumns.get(table.id);
+        const fields: string[] = [escapeDotRecordLabel(displayName)];
+
+        for (const column of columns) {
+            const keys = [column.isPk ? 'PK' : null, column.isFk ? 'FK' : null]
+                .filter(Boolean)
+                .join(', ');
+            const needsPort = Boolean(column.isPk || column.isFk || tableRefs?.has(column.name));
+            let portPrefix = '';
+            if (needsPort) {
+                const portId = allocateDotPortId(column.name, usedPorts);
+                ports.set(column.name, portId);
+                portPrefix = `<${portId}> `;
+            }
+
+            const escapedName = escapeDotRecordLabel(column.name);
+            const trimmedType = column.type?.trim();
+            const typePart = trimmedType ? ` : ${escapeDotRecordLabel(trimmedType)}` : '';
+            const keyPart = keys ? ` (${keys})` : '';
+            fields.push(`${portPrefix}${escapedName}${typePart}${keyPart}`);
+        }
+
+        lines.push(`  ${quoteDotId(table.id)} [label="{${fields.join('|')}}"];`);
+    }
+
+    // One edge is drawn per foreign key column, so a composite foreign key
+    // produces one column-to-column edge per column pair. Sort deterministically
+    // first, then deduplicate on the formatted DOT edge line so edges that
+    // resolve to the same table-level fallback endpoint never emit duplicates.
+    const columnIndex = (table: string, column: string | null | undefined): number =>
+        column == null
+            ? Number.MAX_SAFE_INTEGER
+            : (columnOrder.get(table)?.get(column) ?? Number.MAX_SAFE_INTEGER);
+
+    const relationships = [...edges].sort(
+        (a, b) =>
+            compareIdentifiers(a.source, b.source) ||
+            compareIdentifiers(a.target, b.target) ||
+            columnIndex(a.source, a.sourceHandle) - columnIndex(b.source, b.sourceHandle) ||
+            compareIdentifiers(a.sourceHandle ?? '', b.sourceHandle ?? '') ||
+            compareIdentifiers(a.targetHandle ?? '', b.targetHandle ?? ''),
+    );
+
+    const formatEndpoint = (tableId: string, handle: string | null | undefined): string => {
+        const quotedTable = quoteDotId(tableId);
+        if (!handle) return quotedTable;
+        const port = tablePorts.get(tableId)?.get(handle);
+        return port ? `${quotedTable}:${port}` : quotedTable;
+    };
+
+    const seenEdges = new Set<string>();
+    for (const edge of relationships) {
+        const from = formatEndpoint(edge.source, edge.sourceHandle);
+        const to = formatEndpoint(edge.target, edge.targetHandle);
+        const edgeLine = `  ${from} -> ${to};`;
+        if (seenEdges.has(edgeLine)) continue;
+        seenEdges.add(edgeLine);
+        lines.push(edgeLine);
+    }
+
+    lines.push('}');
+    return lines.join('\n') + '\n';
+};
+
 export interface HtmlSchemaOptions {
     /** Schema (or database) the diagram was loaded from, shown in the title. */
     scope?: string;

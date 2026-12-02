@@ -33,6 +33,7 @@ import {
     generateMermaidErDiagram,
     generateDbml,
     generateMarkdownSchema,
+    generateGraphvizDot,
     generateHtmlSchema,
 } from '@/utils/schemaExport';
 import type {TableSchema} from '@/types/editor';
@@ -56,7 +57,7 @@ const nodeTypes = {
 
 const ANIMATION_THRESHOLD = 50;
 
-type SchemaExportFormat = 'mermaid' | 'dbml' | 'markdown' | 'html';
+type SchemaExportFormat = 'mermaid' | 'dbml' | 'markdown' | 'dot' | 'html';
 
 const EXPORT_FILE_TYPES: Record<
     SchemaExportFormat,
@@ -65,6 +66,7 @@ const EXPORT_FILE_TYPES: Record<
     mermaid: {extension: 'mmd', filterName: 'Mermaid', mimeType: 'text/plain'},
     dbml: {extension: 'dbml', filterName: 'DBML', mimeType: 'text/plain'},
     markdown: {extension: 'md', filterName: 'Markdown', mimeType: 'text/markdown'},
+    dot: {extension: 'dot', filterName: 'Graphviz DOT', mimeType: 'text/vnd.graphviz'},
     html: {extension: 'html', filterName: 'HTML', mimeType: 'text/html'},
 };
 
@@ -226,6 +228,8 @@ const SchemaDiagramContent = ({
                     content = generateMermaidErDiagram(allNodes, allEdges);
                 } else if (format === 'dbml') {
                     content = generateDbml(allNodes, allEdges);
+                } else if (format === 'dot') {
+                    content = generateGraphvizDot(allNodes, allEdges);
                 } else if (format === 'markdown') {
                     const scope = [database, schema].filter(Boolean).join('.');
                     content = generateMarkdownSchema(allNodes, allEdges, {scope});
@@ -614,6 +618,11 @@ const SchemaDiagramContent = ({
                             label: t('erDiagram.exportMarkdown'),
                             icon: Download,
                             action: () => handleExport('markdown'),
+                        },
+                        {
+                            label: t('erDiagram.exportDot'),
+                            icon: Download,
+                            action: () => handleExport('dot'),
                         },
                         {
                             label: t('erDiagram.exportHtml'),
