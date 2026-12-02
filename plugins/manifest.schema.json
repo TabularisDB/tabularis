@@ -471,6 +471,11 @@
           "default": false,
           "description": "Implements execute_read_only_query with database-enforced write protection. Enables optional read-only mode per connection. Errors must never fall back to ordinary execution."
         },
+        "table_copy": {
+          "type": "boolean",
+          "default": false,
+          "description": "Implements the lossless read_rows, insert_records and release_session RPCs, so the host can copy a table row by row to or from this driver. Requires sql_dialect \"postgres\"; the host plans conversions with PostgreSQL type names."
+        },
         "table_export": {
           "type": "boolean",
           "default": true,

@@ -2044,6 +2044,7 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    table_copy: false,
                     table_export: None,
                     table_import: None,
                     triggers: true,
