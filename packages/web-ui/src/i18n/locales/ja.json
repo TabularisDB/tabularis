@@ -2732,6 +2732,8 @@
     "focusedOn": "フォーカス中",
     "focusOnTable": "テーブルにフォーカス",
     "exportMermaid": "Mermaid 図としてエクスポート",
+    "exportSvg": "SVGとしてエクスポート",
+    "exportPng": "PNGとしてエクスポート",
     "exportSuccess": "図をエクスポートしました",
     "exportDbml": "DBML としてエクスポート",
     "exportMarkdown": "Markdown としてエクスポート",
