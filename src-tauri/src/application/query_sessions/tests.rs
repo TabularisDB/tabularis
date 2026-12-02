@@ -672,10 +672,9 @@ async fn an_operation_never_touches_a_session_created_again_under_its_key() {
     let (runtime, events) = recording_runtime(&root);
     let owner = Some(Uuid::new_v4());
     let old = run(owner, "instance-db", "tab", sqlite(), true);
-    // A lifecycle operation releases the session at once, then the tab runs
-    // again: a new session under the same key.
-    release_provisioned_connection(&runtime, "instance-db").await;
-    events.emitted.lock().unwrap().clear();
+    // Releases keep a session until its last operation ends; this one is
+    // removed by hand to check the guard behind that rule.
+    forget(owner);
     let new = run(owner, "instance-db", "tab", sqlite(), false);
     let key = new.key().to_string();
 
@@ -979,5 +978,41 @@ fn a_second_manual_commit_run_waits_for_the_first() {
     );
     drop(first);
     assert!(register(owner, "db", "tab", sqlite(), true).is_ok());
+    forget(owner);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_stays_reserved_until_the_driver_released_it() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(
+        crate::plugins::driver::test_manual_commit_driver(|request| {
+            if request.method == "release_session" {
+                // The driver takes a while to release the connection.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            Ok(serde_json::json!({ "in_transaction": false }))
+        }),
+    );
+    let update = run(owner, "reserved-db", "tab", driver.clone(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, Some(true), pending_writes(1));
+
+    let releasing = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { release_provisioned_connection(&runtime, "reserved-db").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    assert_eq!(
+        register(owner, "reserved-db", "tab", driver.clone(), true)
+            .err()
+            .as_deref(),
+        Some(SESSION_CLOSING),
+        "the old release could end a new transaction"
+    );
+    releasing.await.unwrap();
+    assert!(!sessions().lock().unwrap().contains_key(&key));
     forget(owner);
 }

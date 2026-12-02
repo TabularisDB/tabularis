@@ -356,6 +356,7 @@ pub async fn release(
 /// A tab session taken away from its tab: released now, or marked to be
 /// released when the operation still using it ends.
 struct Detached {
+    owner: Option<Uuid>,
     tab_id: String,
     release: Option<Release>,
 }
@@ -392,19 +393,24 @@ impl Release {
 }
 
 fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<Detached> {
+    detach_where(|session| {
+        session.owner == owner && connection_id.is_none_or(|id| session.connection_id == id)
+    })
+}
+
+/// Detach every session `matches` selects, except those already being
+/// released.
+fn detach_where(matches: impl Fn(&Session) -> bool) -> Vec<Detached> {
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     let keys: Vec<_> = sessions
         .iter()
-        .filter(|(_, session)| {
-            session.owner == owner
-                && connection_id.is_none_or(|id| session.connection_id == id)
-                && !session.release_when_idle
-        })
-        .map(|(key, session)| (key.clone(), session.tab_id.clone()))
+        .filter(|(_, session)| !session.release_when_idle && matches(session))
+        .map(|(key, session)| (key.clone(), session.owner, session.tab_id.clone()))
         .collect();
     keys.into_iter()
-        .map(|(key, tab_id)| Detached {
+        .map(|(key, owner, tab_id)| Detached {
             release: detach(&mut sessions, &key),
+            owner,
             tab_id,
         })
         .collect()
@@ -460,25 +466,19 @@ pub fn clear_owner(owner: Uuid) {
 mod tests;
 
 /// Release all browser and desktop tab sessions before a machine lifecycle
-/// operation returns. Existing database operations may finish first.
+/// operation returns. A session an operation still uses is released when it
+/// ends, like a closing tab, and every session stays reserved until its
+/// release returned.
 pub async fn release_provisioned_connection(runtime: &RuntimeContext, connection_id: &str) {
-    let removed = {
-        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        let keys: Vec<_> = sessions
-            .iter()
-            .filter(|(_, s)| s.connection_id == connection_id)
-            .map(|(k, _)| k.clone())
-            .collect();
-        keys.into_iter()
-            .filter_map(|k| sessions.remove(&k).map(|s| (k, s)))
-            .collect::<Vec<_>>()
-    };
-    for (key, session) in removed {
-        session.driver.release_session(&key).await;
+    let detached = detach_where(|session| session.connection_id == connection_id);
+    for detached in detached {
+        if let Some(release) = detached.release {
+            release.run().await;
+        }
         emit_state(
             runtime,
-            session.owner,
-            TabState::closed(connection_id, &session.tab_id),
+            detached.owner,
+            TabState::closed(connection_id, &detached.tab_id),
         );
     }
 }
