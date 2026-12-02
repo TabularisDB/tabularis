@@ -64,4 +64,16 @@ describe('refreshConnectionTransactions', () => {
         } as unknown as TypedCommandCaller;
         await expect(refreshConnectionTransactions(client, 'db')).rejects.toThrow('offline');
     });
+
+    it('drops an answer older than one already applied', async () => {
+        const older = slowClient();
+        const newer = slowClient();
+        const first = refreshConnectionTransactions(older.client, 'db');
+        const second = refreshConnectionTransactions(newer.client, 'db');
+        newer.answer([open('tab', 1)]);
+        await second;
+        older.answer([]);
+        await first;
+        expect(getTabTransactions().get('tab')?.pendingStatements).toBe(1);
+    });
 });

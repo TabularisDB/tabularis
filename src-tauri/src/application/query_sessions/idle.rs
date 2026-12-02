@@ -42,19 +42,29 @@ pub fn start_sweep(runtime: &RuntimeContext) {
     });
 }
 
+/// How long one idle rollback, fallback included, may take before the sweep
+/// moves on and tries again later, so one stalled plugin cannot hold the
+/// others back.
+const ROLLBACK_LIMIT: Duration = Duration::from_secs(60);
+
 /// Roll back every Manual commit transaction idle past `timeout`. Returns
-/// the tabs rolled back.
+/// the tabs whose rollback the driver confirmed.
 pub(super) async fn roll_back_idle(
     runtime: &RuntimeContext,
     now: Instant,
     timeout: Duration,
     scope: SweepScope,
 ) -> Vec<String> {
-    let claimed = claim_idle(now, timeout, scope);
-    let mut rolled_back = Vec::with_capacity(claimed.len());
-    for (rollback, driver) in claimed {
-        rolled_back.push(rollback.tab_id.clone());
-        roll_back(runtime, rollback, driver, timeout).await;
+    let mut rolled_back = Vec::new();
+    for key in idle_keys(now, timeout, scope) {
+        // Claimed only now, so tabs wait for their own rollback only.
+        let Some((rollback, driver)) = claim(&key, now, timeout, scope) else {
+            continue;
+        };
+        let tab_id = rollback.tab_id.clone();
+        if roll_back(runtime, rollback, driver, timeout).await {
+            rolled_back.push(tab_id);
+        }
     }
     if !rolled_back.is_empty() {
         log::info!(
@@ -66,23 +76,31 @@ pub(super) async fn roll_back_idle(
     rolled_back
 }
 
-/// Claim the idle transactions under the session lock: each claim holds its
-/// session, so a run that starts before the rollback ends is refused instead
-/// of being rolled back with it.
-fn claim_idle(
+fn idle_keys(now: Instant, timeout: Duration, scope: SweepScope) -> Vec<String> {
+    let sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    sessions
+        .iter()
+        .filter(|(_, session)| is_idle(session, now, timeout, scope))
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// Claim an idle transaction under the session lock, if it is still idle:
+/// the claim holds the session, so a run that starts before the rollback
+/// ends is refused instead of being rolled back with it.
+fn claim(
+    key: &str,
     now: Instant,
     timeout: Duration,
     scope: SweepScope,
-) -> Vec<(SessionOperation, Arc<dyn DatabaseDriver>)> {
+) -> Option<(SessionOperation, Arc<dyn DatabaseDriver>)> {
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-    sessions
-        .iter_mut()
-        .filter(|(_, session)| is_idle(session, now, timeout, scope))
-        .map(|(key, session)| {
-            let driver = session.driver.clone();
-            (operation::start_idle_rollback(key, session), driver)
-        })
-        .collect()
+    let session = sessions.get_mut(key)?;
+    if !is_idle(session, now, timeout, scope) {
+        return None;
+    }
+    let driver = session.driver.clone();
+    Some((operation::start_idle_rollback(key, session), driver))
 }
 
 pub(super) fn is_idle(
@@ -108,8 +126,14 @@ async fn roll_back(
     rollback: SessionOperation,
     driver: Arc<dyn DatabaseDriver>,
     timeout: Duration,
-) {
-    let closed = end_idle_transaction(driver.as_ref(), rollback.key()).await;
+) -> bool {
+    let ending = end_idle_transaction(driver.as_ref(), rollback.key());
+    let closed = tokio::time::timeout(ROLLBACK_LIMIT, ending)
+        .await
+        .unwrap_or_else(|_| {
+            log::warn!("Rolling back an idle transaction timed out; the next check tries again");
+            false
+        });
     let outcome = Outcome {
         in_transaction: if closed { Some(false) } else { None },
         change: PendingChange::default(),
@@ -129,6 +153,7 @@ async fn roll_back(
             emit(runtime, owner, "session-transaction-ended", ended);
         }
     });
+    closed
 }
 
 /// Whether the idle transaction is known to be gone.

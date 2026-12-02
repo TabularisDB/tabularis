@@ -13,7 +13,9 @@ mod pending;
 mod run;
 pub use idle::{start_sweep as watch_idle_transactions, MANUAL_COMMIT_IDLE_TIMEOUT};
 use operation::{OperationKind, Outcome, SessionState};
-pub use operation::{SessionOperation, IDLE_ROLLBACK_IN_PROGRESS, SESSION_CLOSING};
+pub use operation::{
+    SessionOperation, IDLE_ROLLBACK_IN_PROGRESS, SESSION_CLOSING, TRANSACTION_ENDING,
+};
 pub use pending::{PendingChange, StatementOutcome};
 pub use run::{manual_commit_run, SessionRun};
 
@@ -40,6 +42,11 @@ struct Session {
     applied: u64,
     /// Changes each time a transaction of this session ends.
     generation: u64,
+    /// Manual commit runs in flight, which may open a transaction or write in
+    /// it at any moment. Reads and auto-commit runs are not counted.
+    manual_runs: usize,
+    /// A Commit or a Rollback runs: new operations are refused.
+    ending: bool,
     /// An idle rollback holds the session: new operations are refused.
     idle_rollback: bool,
     /// The tab went away while an operation used the session: it is released
@@ -128,6 +135,8 @@ impl Session {
             issued: 0,
             applied: 0,
             generation: 0,
+            manual_runs: 0,
+            ending: false,
             idle_rollback: false,
             release_when_idle: false,
         }
@@ -144,7 +153,7 @@ impl Session {
     /// A Manual commit run in flight may open a transaction, or write in the
     /// open one, at any moment.
     fn manual_run_in_flight(&self) -> bool {
-        self.manual_commit && self.active_runs > 0
+        self.manual_runs > 0
     }
 
     /// The statements to ask about before the tab goes away: a run in flight

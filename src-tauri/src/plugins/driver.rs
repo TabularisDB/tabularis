@@ -124,6 +124,17 @@ fn plugin_session_states() -> &'static Mutex<HashMap<String, bool>> {
     STATES.get_or_init(Default::default)
 }
 
+/// Forget a session's cached state before a call that will report a new
+/// one, so a call that gets no reply never falls back on an older state.
+fn forget_session_state(session_id: Option<&str>) {
+    if let Some(id) = session_id {
+        plugin_session_states()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+}
+
 fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
     if let Some(id) = session_id {
         let mut states = plugin_session_states()
@@ -149,15 +160,18 @@ const MANUAL_COMMIT_UNREPORTED: &str = "The plugin did not report the transactio
      Manual commit run, so its statements may have been committed. Update the plugin.";
 
 /// A Manual commit run is only safe when the plugin reports the transaction
-/// it holds, as a boolean. A reply without it comes from a plugin that
-/// ignored `manual_commit`, so each statement may have committed: fail
-/// rather than show the tab as having no transaction.
+/// it holds, as a boolean, in the session-aware reply: `envelope` around the
+/// result (`result`, `results`), or an `error`. Any other reply comes from a
+/// plugin that ignored `manual_commit`, so each statement may have
+/// committed: fail rather than show the tab as having no transaction.
 fn check_manual_commit_reply(
     reply: &Value,
     session: Option<QuerySession<'_>>,
+    envelope: &str,
 ) -> Result<(), String> {
     let manual_commit = session.is_some_and(|s| s.manual_commit);
-    let reported = reply.get("in_transaction").is_some_and(Value::is_boolean);
+    let reported = reply.get("in_transaction").is_some_and(Value::is_boolean)
+        && (reply.get(envelope).is_some() || reply.get("error").is_some_and(Value::is_string));
     if manual_commit && !reported {
         return Err(MANUAL_COMMIT_UNREPORTED.to_string());
     }
@@ -1494,8 +1508,9 @@ impl DatabaseDriver for RpcDriver {
             "session_id": session_id
         });
         add_manual_commit(&mut request, session);
+        forget_session_state(session_id);
         let res = self.process.call("execute_query", request).await?;
-        check_manual_commit_reply(&res, session)?;
+        check_manual_commit_reply(&res, session, "result")?;
         if let Some((error, in_transaction)) = parse_session_error(&res) {
             remember_session_state(session_id, in_transaction);
             return Err(error);
@@ -1525,6 +1540,7 @@ impl DatabaseDriver for RpcDriver {
             "session_id": session_id
         });
         add_manual_commit(&mut request, session);
+        forget_session_state(session_id);
         let res = self
             .process
             .call_detailed("execute_query_batch", request)
@@ -1532,7 +1548,7 @@ impl DatabaseDriver for RpcDriver {
 
         match res {
             Ok(value) => {
-                check_manual_commit_reply(&value, session)?;
+                check_manual_commit_reply(&value, session, "results")?;
                 let (results, in_transaction) = parse_batch_response(value)?;
                 remember_session_state(session_id, in_transaction);
                 if let Some(cb) = on_progress {
@@ -1585,11 +1601,8 @@ impl DatabaseDriver for RpcDriver {
                 log::warn!("Plugin session state refresh timed out");
             }
         }
-        // A Manual commit plugin answers get_session_state: when it cannot,
-        // the state is unknown, not the one cached before the last run.
-        if self.manifest.capabilities.manual_commit {
-            return None;
-        }
+        // The state the last call reported, if it got a reply: the cache is
+        // cleared before each session call.
         let states = plugin_session_states()
             .lock()
             .unwrap_or_else(|e| e.into_inner());

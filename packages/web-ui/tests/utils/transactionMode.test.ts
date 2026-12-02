@@ -1,10 +1,12 @@
 import {describe, expect, it} from 'vitest';
 import type {DriverCapabilities} from '@/types/plugins';
+import type {QueryResultEntry} from '@/types/editor';
 import {
     defaultTransactionMode,
     manualCommitSupport,
     resolveTransactionMode,
     runsInManualCommit,
+    tabIsRunning,
 } from '@/utils/transactionMode';
 
 const capabilities = (overrides: Partial<DriverCapabilities>): DriverCapabilities => ({
@@ -53,5 +55,12 @@ describe('transactionMode', () => {
             expect(runsInManualCommit('console', 'manual', 'read-only')).toBe(false);
             expect(runsInManualCommit('console', 'auto', 'supported')).toBe(false);
         });
+    });
+
+    it('counts a result entry rerun as a run in flight', () => {
+        expect(tabIsRunning({isLoading: false, results: []})).toBe(false);
+        const rerun = {isLoading: true} as QueryResultEntry;
+        expect(tabIsRunning({isLoading: false, results: [rerun]})).toBe(true);
+        expect(tabIsRunning({isLoading: true})).toBe(true);
     });
 });

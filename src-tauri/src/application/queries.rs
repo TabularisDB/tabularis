@@ -354,18 +354,16 @@ pub async fn execute_query(
     .await?;
 
     let effective_limit = response_limit(policy, limit);
-    let mut tab_session = query_session_id
-        .as_deref()
-        .map(|id| {
-            super::query_sessions::register(
-                scope.session_id,
-                &connection_id,
-                id,
-                driver.clone(),
-                run.manual_commit(),
-            )
-        })
-        .transpose()?;
+    let (mut tab_session, run) = join_tab_session(
+        scope.session_id,
+        &connection_id,
+        query_session_id.as_deref(),
+        &driver,
+        &params,
+        std::slice::from_ref(&sanitized_query),
+        run,
+    )
+    .await?;
     if run.manual_commit() {
         // Started here too: a first run dropped before it reports still
         // leaves a transaction for the idle rollback to watch.
@@ -556,18 +554,16 @@ pub async fn execute_query_batch(
         }) as Arc<BatchProgressFn>
     });
     let effective_limit = response_limit(policy, limit);
-    let mut tab_session = query_session_id
-        .as_deref()
-        .map(|id| {
-            super::query_sessions::register(
-                scope.session_id,
-                &connection_id,
-                id,
-                driver.clone(),
-                run.manual_commit(),
-            )
-        })
-        .transpose()?;
+    let (mut tab_session, run) = join_tab_session(
+        scope.session_id,
+        &connection_id,
+        query_session_id.as_deref(),
+        &driver,
+        &params,
+        &sanitized_queries,
+        run,
+    )
+    .await?;
     if run.manual_commit() {
         // Started here too: a first run dropped before it reports still
         // leaves a transaction for the idle rollback to watch.
@@ -899,6 +895,36 @@ pub(super) async fn driver_and_params(
     }
     let driver = crate::drivers::registry::get_connection_driver(&params).await?;
     Ok((driver, params))
+}
+
+/// Register a run in its tab session, if it has one. A run that joins an
+/// open or starting Manual commit transaction runs and counts as Manual
+/// commit, even when its request did not ask for it.
+async fn join_tab_session(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    driver: &Arc<dyn DatabaseDriver>,
+    params: &crate::models::ConnectionParams,
+    queries: &[String],
+    run: SessionRun,
+) -> Result<(Option<super::query_sessions::SessionOperation>, SessionRun), String> {
+    let Some(tab_id) = tab_id else {
+        return Ok((None, run));
+    };
+    let session = super::query_sessions::register(
+        owner,
+        connection_id,
+        tab_id,
+        driver.clone(),
+        run.manual_commit(),
+    )?;
+    let run = if session.manual_commit() && !run.manual_commit() {
+        SessionRun::prepare(driver.as_ref(), params, queries, true, true).await?
+    } else {
+        run
+    };
+    Ok((Some(session), run))
 }
 
 /// End a tab-session run that returned no state (a failure, a cancellation)

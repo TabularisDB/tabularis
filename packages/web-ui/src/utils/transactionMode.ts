@@ -1,5 +1,6 @@
 /** How an editor tab commits its statements (#1745). */
 import type {DriverCapabilities} from '@/types/plugins';
+import type {Tab} from '@/types/editor';
 import type {ConnectionEnvironment} from './environment';
 
 export type TransactionMode = 'auto' | 'manual';
@@ -45,4 +46,12 @@ export function runsInManualCommit(
     support: ManualCommitSupport,
 ): boolean {
     return tabType === 'console' && support === 'supported' && mode === 'manual';
+}
+
+/**
+ * Whether a statement of the tab is in flight, which locks its mode: the
+ * tab's own run, or the rerun of one of its result entries.
+ */
+export function tabIsRunning(tab: Pick<Tab, 'isLoading' | 'results'>): boolean {
+    return !!tab.isLoading || !!tab.results?.some((entry) => entry.isLoading);
 }

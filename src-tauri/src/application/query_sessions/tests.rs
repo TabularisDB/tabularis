@@ -585,7 +585,8 @@ async fn an_unconfirmed_idle_rollback_keeps_the_transaction_and_tries_again() {
 
     let scope = Some(owner);
     let later = Instant::now() + MANUAL_COMMIT_IDLE_TIMEOUT;
-    idle::roll_back_idle(&runtime, later, MANUAL_COMMIT_IDLE_TIMEOUT, scope).await;
+    let sweep = || idle::roll_back_idle(&runtime, later, MANUAL_COMMIT_IDLE_TIMEOUT, scope);
+    assert!(sweep().await.is_empty(), "not reported as rolled back");
 
     assert_eq!(
         *calls.lock().unwrap(),
@@ -593,11 +594,14 @@ async fn an_unconfirmed_idle_rollback_keeps_the_transaction_and_tries_again() {
     );
     assert_eq!(ended_events(&events), 0, "the editor still shows it open");
     assert!(sessions().lock().unwrap()[&key].in_transaction);
-    assert_eq!(
-        idle::roll_back_idle(&runtime, later, MANUAL_COMMIT_IDLE_TIMEOUT, scope).await,
-        ["tab"],
-        "the next sweep tries again"
-    );
+    sweep().await;
+    let rollbacks = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|method| *method == "rollback_session")
+        .count();
+    assert_eq!(rollbacks, 2, "the next sweep tries again");
     take_matching(owner, None);
 }
 
@@ -828,5 +832,74 @@ fn a_count_that_returns_counts_as_activity() {
         )
     };
     assert!(!session_is_idle);
+    drop(take_matching(owner, None));
+}
+
+#[tokio::test]
+async fn no_operation_starts_while_the_transaction_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "db", "tab", sqlite(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, Some(true), pending_writes(1));
+
+    let ending = {
+        let mut sessions = sessions().lock().unwrap();
+        start_end(&key, sessions.get_mut(&key).unwrap()).unwrap()
+    };
+
+    assert_eq!(
+        register(owner, "db", "tab", sqlite(), true)
+            .err()
+            .as_deref(),
+        Some(TRANSACTION_ENDING),
+        "a statement now could be committed with the transaction"
+    );
+    assert_eq!(
+        hold_for_read(owner, "db", "tab").err().as_deref(),
+        Some(TRANSACTION_ENDING)
+    );
+    drop(ending);
+    assert!(register(owner, "db", "tab", sqlite(), true).is_ok());
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn a_count_in_a_committed_tab_is_not_a_pending_change() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "count-db", "tab", sqlite(), true);
+    report(&runtime, update, Some(true), pending_writes(1));
+    let commit = run(owner, "count-db", "tab", sqlite(), true);
+    report(&runtime, commit, Some(false), PendingChange::default());
+
+    let count = hold_for_read(owner, "count-db", "tab").unwrap();
+    assert!(
+        count.is_some(),
+        "the session that held a transaction is kept"
+    );
+
+    assert!(open_transactions(owner, "count-db").is_empty());
+    drop(count);
+    drop(take_matching(owner, None));
+}
+
+#[test]
+fn a_run_joining_a_manual_commit_transaction_runs_in_manual_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let update = run(owner, "db", "tab", sqlite(), true);
+    report(&runtime, update, Some(true), pending_writes(1));
+
+    let unflagged = run(owner, "db", "tab", sqlite(), false);
+
+    assert!(
+        unflagged.manual_commit(),
+        "its statements are classified and counted as Manual commit"
+    );
+    drop(unflagged);
     drop(take_matching(owner, None));
 }

@@ -21,6 +21,10 @@ use uuid::Uuid;
 pub const IDLE_ROLLBACK_IN_PROGRESS: &str =
     "This tab's transaction is being rolled back after a period of inactivity. Run the statement again.";
 
+/// Why a session refuses new operations while a Commit or a Rollback runs.
+pub const TRANSACTION_ENDING: &str =
+    "This tab's transaction is being committed or rolled back. Run the statement again.";
+
 /// Why a session refuses new operations once its tab is gone.
 pub const SESSION_CLOSING: &str =
     "This tab's previous session is still closing. Run the statement again in a moment.";
@@ -62,6 +66,15 @@ impl SessionOperation {
     pub fn key(&self) -> &str {
         &self.key
     }
+
+    /// Whether the session runs this operation in Manual commit: a run that
+    /// joins an open or starting Manual commit transaction does, flag or not.
+    pub fn manual_commit(&self) -> bool {
+        self.kind
+            == OperationKind::Run {
+                manual_commit: true,
+            }
+    }
 }
 
 /// What an operation observed.
@@ -98,6 +111,11 @@ pub(super) fn start(
     if session.idle_rollback {
         return Err(IDLE_ROLLBACK_IN_PROGRESS.to_string());
     }
+    if session.ending {
+        // A statement that reached the driver before the COMMIT would be
+        // committed although it started after the user pressed Commit.
+        return Err(TRANSACTION_ENDING.to_string());
+    }
     Ok(begin(key, session, kind))
 }
 
@@ -110,6 +128,13 @@ pub(super) fn start_idle_rollback(key: &str, session: &mut Session) -> SessionOp
 fn begin(key: &str, session: &mut Session, kind: OperationKind) -> SessionOperation {
     session.active_runs += 1;
     session.issued += 1;
+    match kind {
+        OperationKind::Run {
+            manual_commit: true,
+        } => session.manual_runs += 1,
+        OperationKind::End => session.ending = true,
+        _ => {}
+    }
     SessionOperation {
         key: key.to_string(),
         owner: session.owner,
@@ -185,7 +210,13 @@ fn end(session: &mut Session, operation: &SessionOperation) {
         OperationKind::IdleRollback => session.idle_rollback = false,
         // A long read is activity until it returns, not only when it starts.
         OperationKind::Read => session.last_activity = std::time::Instant::now(),
-        OperationKind::Run { .. } | OperationKind::End => {}
+        OperationKind::Run {
+            manual_commit: true,
+        } => session.manual_runs = session.manual_runs.saturating_sub(1),
+        OperationKind::End => session.ending = false,
+        OperationKind::Run {
+            manual_commit: false,
+        } => {}
     }
 }
 

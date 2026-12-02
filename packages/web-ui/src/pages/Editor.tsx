@@ -1,4 +1,5 @@
 import {toErrorMessage} from '@/utils/errors';
+import {tabIsRunning} from '@/utils/transactionMode';
 import {useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId} from 'react';
 import {useAutoRefresh} from '@/hooks/useAutoRefresh';
 import {hasPendingTableEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
@@ -5938,7 +5939,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             mode={modeOf(activeTab)}
                             support={manualCommitSupport}
                             transaction={tabTransactions.get(activeTab.id)}
-                            busy={!!activeTab.isLoading}
+                            busy={tabIsRunning(activeTab)}
                             hasStagedGridEdits={!!hasPendingChanges}
                             onModeChange={(transactionMode) =>
                                 updateTab(activeTab.id, {transactionMode})

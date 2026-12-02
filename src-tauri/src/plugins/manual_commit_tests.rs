@@ -231,16 +231,71 @@ async fn a_manual_commit_reply_needs_a_boolean_transaction_state() {
     assert_eq!(error, MANUAL_COMMIT_UNREPORTED);
 }
 
+fn manual_update(id: &str) -> Option<QuerySession<'_>> {
+    Some(QuerySession {
+        id,
+        manual_commit: true,
+    })
+}
+
+async fn run_update(driver: &RpcDriver, session: Option<QuerySession<'_>>) -> Result<(), String> {
+    driver
+        .execute_query_in_session(
+            &ConnectionParams::default(),
+            "UPDATE t SET a = 1",
+            None,
+            1,
+            None,
+            session,
+        )
+        .await
+        .map(|_| ())
+}
+
 #[tokio::test]
-async fn a_failed_probe_of_a_manual_commit_plugin_reads_as_unknown() {
+async fn a_run_without_a_reply_leaves_no_older_state_for_a_failed_probe() {
     let driver = test_manual_commit_driver(|_| Err("connection lost".to_string()));
     remember_session_state(Some("stale-state-tab"), false);
 
+    assert!(run_update(&driver, manual_update("stale-state-tab"))
+        .await
+        .is_err());
     let state = driver.session_in_transaction("stale-state-tab").await;
 
-    assert_eq!(state, None, "a stale cached state is not the answer");
+    assert_eq!(
+        state, None,
+        "the state cached before the run is not the answer"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_probe_falls_back_on_the_state_of_the_failed_statement() {
+    let driver = test_manual_commit_driver(|rpc| match rpc.method.as_str() {
+        "execute_query" => Ok(json!({"error": "duplicate key", "in_transaction": true})),
+        _ => Err("connection lost".to_string()),
+    });
+    let session = Some(QuerySession::auto_commit("error-state-tab"));
+
+    assert!(run_update(&driver, session).await.is_err());
+    let state = driver.session_in_transaction("error-state-tab").await;
+
+    assert_eq!(state, Some(true));
     plugin_session_states()
         .lock()
         .unwrap()
-        .remove("stale-state-tab");
+        .remove("error-state-tab");
+}
+
+#[tokio::test]
+async fn a_manual_commit_reply_needs_the_session_aware_envelope() {
+    // A flat result that happens to carry the field is still a plugin that
+    // ignored `manual_commit`.
+    let driver =
+        test_driver(|_| json!({"columns":[],"rows":[],"affected_rows":1,"in_transaction":true}));
+
+    let error = run_update(&driver, manual_update("flat-reply-tab"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, MANUAL_COMMIT_UNREPORTED);
 }

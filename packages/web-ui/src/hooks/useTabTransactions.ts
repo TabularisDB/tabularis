@@ -15,6 +15,10 @@ let transactions: TabTransactions = new Map();
 // when one arrived keeps that tab's newer state.
 let eventCount = 0;
 const lastEvents = new Map<string, number>();
+// Reloads are numbered, and an answer older than one already applied for
+// its connection is dropped: replies may arrive out of order.
+let refreshCount = 0;
+const appliedRefreshes = new Map<string, number>();
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -48,7 +52,10 @@ export async function refreshConnectionTransactions(
     connectionId: string,
 ): Promise<void> {
     const asked = eventCount;
+    const refresh = ++refreshCount;
     const open = await client.call('get_open_transactions', {connectionId});
+    if ((appliedRefreshes.get(connectionId) ?? 0) > refresh) return;
+    appliedRefreshes.set(connectionId, refresh);
     const isNewer = (tabId: string) => (lastEvents.get(tabId) ?? 0) > asked;
     update(replaceConnectionTransactions(transactions, connectionId, open, isNewer));
 }
@@ -62,6 +69,8 @@ export function getTabTransactions(): TabTransactions {
 export function resetTabTransactions() {
     eventCount = 0;
     lastEvents.clear();
+    refreshCount = 0;
+    appliedRefreshes.clear();
     update(new Map());
 }
 
