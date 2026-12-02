@@ -2,10 +2,13 @@ import {describe, it, expect} from 'vitest';
 import type {Node, Edge} from '@xyflow/react';
 import {
     describeMarkdownScope,
+    escapeDotRecordLabel,
     escapeMarkdownInline,
     generateDbml,
+    generateGraphvizDot,
     generateMarkdownSchema,
     generateMermaidErDiagram,
+    quoteDotId,
     sanitizeMermaidId,
 } from '@/utils/schemaExport';
 
@@ -429,5 +432,183 @@ describe('generateMarkdownSchema', () => {
         expect(forward.indexOf('| a | b_id | b | id |')).toBeLessThan(
             forward.indexOf('| c | a_id | a | id |'),
         );
+    });
+});
+
+describe('quoteDotId', () => {
+    it('leaves plain DOT identifiers unquoted', () => {
+        expect(quoteDotId('users')).toBe('users');
+        expect(quoteDotId('order_items_2')).toBe('order_items_2');
+    });
+
+    it('quotes schema-qualified names, spaces, punctuation, line breaks and DOT keywords', () => {
+        expect(quoteDotId('public.users')).toBe('"public.users"');
+        expect(quoteDotId('order details')).toBe('"order details"');
+        expect(quoteDotId('node')).toBe('"node"');
+        expect(quoteDotId('Edge')).toBe('"Edge"');
+        expect(quoteDotId('a"b\\c')).toBe('"a\\"b\\\\c"');
+        expect(quoteDotId('a{b}|<c>')).toBe('"a{b}|<c>"');
+        expect(quoteDotId('a\nb')).toBe('"a\nb"');
+        expect(quoteDotId('a\nb')).not.toBe(quoteDotId('a b'));
+    });
+});
+
+describe('escapeDotRecordLabel', () => {
+    it('escapes quotes, braces, vertical bars, angle brackets and backslashes', () => {
+        expect(escapeDotRecordLabel('a"b{c}d|e<f>g\\h')).toBe('a\\"b\\{c\\}d\\|e\\<f\\>g\\\\h');
+    });
+
+    it('collapses line breaks to spaces', () => {
+        expect(escapeDotRecordLabel('line1\nline2\r\nline3')).toBe('line1 line2 line3');
+    });
+});
+
+describe('generateGraphvizDot', () => {
+    it('emits record-shaped nodes with column ports and foreign-key edges', () => {
+        const result = generateGraphvizDot(
+            [
+                node('users', [
+                    {name: 'id', type: 'int', isPk: true},
+                    {name: 'name', type: 'text'},
+                ]),
+                node('orders', [
+                    {name: 'id', type: 'int', isPk: true},
+                    {name: 'user_id', type: 'int', isFk: true},
+                ]),
+            ],
+            [edge('orders', 'users', 'user_id', 'id')],
+        );
+
+        expect(result).toBe(
+            [
+                'digraph schema {',
+                '  node [shape=record];',
+                '  orders [label="{orders|<id> id : int (PK)|<user_id> user_id : int (FK)}"];',
+                '  users [label="{users|<id> id : int (PK)|name : text}"];',
+                '  orders:user_id -> users:id;',
+                '}',
+                '',
+            ].join('\n'),
+        );
+    });
+
+    it('emits one column-to-column edge per column pair for a composite foreign key', () => {
+        const result = generateGraphvizDot(
+            [
+                node('tenants_orders', [
+                    {name: 'tenant_id', type: 'int', isPk: true},
+                    {name: 'order_id', type: 'int', isPk: true},
+                ]),
+                node('order_items', [
+                    {name: 'tenant_id', type: 'int', isPk: true, isFk: true},
+                    {name: 'order_id', type: 'int', isPk: true, isFk: true},
+                    {name: 'sku', type: 'text'},
+                ]),
+            ],
+            [
+                edge('order_items', 'tenants_orders', 'order_id', 'order_id'),
+                edge('order_items', 'tenants_orders', 'tenant_id', 'tenant_id'),
+                // Duplicate edge should be collapsed
+                edge('order_items', 'tenants_orders', 'tenant_id', 'tenant_id'),
+            ],
+        );
+
+        expect(result).toContain(
+            '  order_items [label="{order_items|<tenant_id> tenant_id : int (PK, FK)|<order_id> order_id : int (PK, FK)|sku : text}"];',
+        );
+        const edgeLines = result.split('\n').filter((line) => line.includes(' -> '));
+        expect(edgeLines).toEqual([
+            '  order_items:tenant_id -> tenants_orders:tenant_id;',
+            '  order_items:order_id -> tenants_orders:order_id;',
+        ]);
+    });
+
+    it('escapes schema, table, column and type names with special DOT characters', () => {
+        const result = generateGraphvizDot(
+            [
+                node('public.a"b{c}|<d>', [
+                    {name: 'col|1<x>', type: 'map<text, int>', isPk: true},
+                    {name: 'col-1-x-', type: 'text', isPk: true},
+                ]),
+                node('node', [
+                    {name: 'ref{1}', type: 'varchar(64)', isFk: true},
+                    {name: 'plain_note'},
+                ]),
+            ],
+            [edge('node', 'public.a"b{c}|<d>', 'ref{1}', 'col|1<x>')],
+        );
+
+        expect(result).toContain(
+            '  "node" [label="{node|<ref_1_> ref\\{1\\} : varchar(64) (FK)|plain_note}"];',
+        );
+        expect(result).toContain(
+            '  "public.a\\"b{c}|<d>" [label="{public.a\\"b\\{c\\}\\|\\<d\\>|<col_1_x_> col\\|1\\<x\\> : map\\<text, int\\> (PK)|<col_1_x__2> col-1-x- : text (PK)}"];',
+        );
+        expect(result).toContain('  "node":ref_1_ -> "public.a\\"b{c}|<d>":col_1_x_;');
+    });
+
+    it('allocates a port for a non-PK column referenced by a foreign key', () => {
+        const result = generateGraphvizDot(
+            [
+                node('users', [
+                    {name: 'id', type: 'int', isPk: true},
+                    {name: 'email', type: 'text'},
+                ]),
+                node('invites', [{name: 'user_email', type: 'text', isFk: true}]),
+            ],
+            [edge('invites', 'users', 'user_email', 'email')],
+        );
+
+        expect(result).toContain('<email> email : text');
+        expect(result).toContain('  invites:user_email -> users:email;');
+    });
+
+    it('handles empty tables, empty diagrams and deterministic ordering', () => {
+        expect(generateGraphvizDot([], [])).toBe('digraph schema {\n  node [shape=record];\n}\n');
+
+        const nodes = [node('zebra', []), node('alpha', [])];
+        const forward = generateGraphvizDot(nodes, []);
+        const reversed = generateGraphvizDot([...nodes].reverse(), []);
+        expect(forward).toBe(reversed);
+        expect(forward).toContain('  alpha [label="{alpha}"];');
+        expect(forward).toContain('  zebra [label="{zebra}"];');
+    });
+
+    it('prefixes digit-leading and DOT-keyword column ports and falls back to table endpoints without handles', () => {
+        const result = generateGraphvizDot(
+            [
+                node('tokens', [
+                    {name: '2fa_code', type: 'text', isPk: true},
+                    {name: 'node', type: 'int', isFk: true},
+                ]),
+                node('targets', [{name: 'id', type: 'int', isPk: true}]),
+            ],
+            [
+                edge('tokens', 'targets', 'node', 'id'),
+                {id: 'e-table-level', source: 'tokens', target: 'targets'} as Edge,
+                // Missing column handle falls back to the same table-level endpoint and is deduplicated
+                edge('tokens', 'targets', 'missing_col', 'missing_ref'),
+            ],
+        );
+
+        expect(result).toContain('<c_2fa_code> 2fa_code : text (PK)');
+        expect(result).toContain('<c_node> node : int (FK)');
+        expect(result).toContain('  tokens:c_node -> targets:id;');
+        const tableEdges = result.split('\n').filter((line) => line === '  tokens -> targets;');
+        expect(tableEdges).toHaveLength(1);
+    });
+
+    it('keeps distinct DOT node IDs for table names differing only by line breaks vs spaces', () => {
+        const result = generateGraphvizDot(
+            [
+                node('a\nb', [{name: 'x', type: 'int', isPk: true}]),
+                node('a b', [{name: 'y', type: 'int', isFk: true}]),
+            ],
+            [edge('a b', 'a\nb', 'y', 'x')],
+        );
+
+        expect(result).toContain('  "a\nb" [label="{a b|<x> x : int (PK)}"];');
+        expect(result).toContain('  "a b" [label="{a b|<y> y : int (FK)}"];');
+        expect(result).toContain('  "a b":y -> "a\nb":x;');
     });
 });

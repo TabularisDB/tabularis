@@ -29,7 +29,12 @@ import {
     Lock,
     LockOpen,
 } from 'lucide-react';
-import {generateMermaidErDiagram, generateDbml, generateMarkdownSchema} from '@/utils/schemaExport';
+import {
+    generateMermaidErDiagram,
+    generateDbml,
+    generateMarkdownSchema,
+    generateGraphvizDot,
+} from '@/utils/schemaExport';
 import {formatColumnType} from '@/utils/columnType';
 import {useAlert} from '@/hooks/useAlert';
 import {toErrorMessage} from '@/utils/errors';
@@ -49,7 +54,7 @@ const nodeTypes = {
 
 const ANIMATION_THRESHOLD = 50;
 
-type SchemaExportFormat = 'mermaid' | 'dbml' | 'markdown';
+type SchemaExportFormat = 'mermaid' | 'dbml' | 'markdown' | 'dot';
 
 const EXPORT_FILE_TYPES: Record<
     SchemaExportFormat,
@@ -58,6 +63,7 @@ const EXPORT_FILE_TYPES: Record<
     mermaid: {extension: 'mmd', filterName: 'Mermaid', mimeType: 'text/plain'},
     dbml: {extension: 'dbml', filterName: 'DBML', mimeType: 'text/plain'},
     markdown: {extension: 'md', filterName: 'Markdown', mimeType: 'text/markdown'},
+    dot: {extension: 'dot', filterName: 'Graphviz DOT', mimeType: 'text/vnd.graphviz'},
 };
 
 // The table node grows with its content (min-w-[220px], no max width), so the
@@ -214,6 +220,8 @@ const SchemaDiagramContent = ({
                     content = generateMermaidErDiagram(allNodes, allEdges);
                 } else if (format === 'dbml') {
                     content = generateDbml(allNodes, allEdges);
+                } else if (format === 'dot') {
+                    content = generateGraphvizDot(allNodes, allEdges);
                 } else {
                     const scope = [database, schema].filter(Boolean).join('.');
                     content = generateMarkdownSchema(allNodes, allEdges, {scope});
@@ -559,6 +567,11 @@ const SchemaDiagramContent = ({
                             label: t('erDiagram.exportMarkdown'),
                             icon: Download,
                             action: () => handleExport('markdown'),
+                        },
+                        {
+                            label: t('erDiagram.exportDot'),
+                            icon: Download,
+                            action: () => handleExport('dot'),
                         },
                     ]}
                 />
