@@ -1087,6 +1087,9 @@
   .max-h-\[min\(360px\,calc\(100vh-16px\)\)\] {
     max-height: min(360px, calc(100vh - 16px));
   }
+  .max-h-full {
+    max-height: 100%;
+  }
   .min-h-0 {
     min-height: calc(var(--spacing) * 0);
   }
@@ -1406,6 +1409,9 @@
   }
   .max-w-\[16rem\] {
     max-width: 16rem;
+  }
+  .max-w-\[40\%\] {
+    max-width: 40%;
   }
   .max-w-\[45\%\] {
     max-width: 45%;
