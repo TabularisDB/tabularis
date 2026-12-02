@@ -146,6 +146,10 @@ const SEED: &str = "INSERT INTO {s}.items SELECT i, i % 2 = 0, (i % 100)::smalli
     decode(lpad(to_hex(i), 4, '0'), 'hex') \
     FROM generate_series(1, 30) i";
 
+/// The driver registry is process-wide, so the two tests must not overlap;
+/// each one starts by stopping any plugin the other left registered.
+static REGISTRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Drops the schemas even when an assertion panics.
 struct DropSchemas(Vec<String>);
 
@@ -167,6 +171,9 @@ const DIGEST: &str = "SELECT md5(string_agg(x::text, '|' ORDER BY id)) FROM {s}.
 #[tokio::test]
 #[ignore = "requires TABULARIS_TEST_PG_PLUGIN_DIR and a disposable PostgreSQL"]
 async fn copies_a_table_between_postgres_connections_and_into_sqlite_through_the_plugin() {
+    let _serial = REGISTRY_LOCK.lock().await;
+    // A plugin left registered by the other test belongs to a finished runtime.
+    tabularis_lib::drivers::registry::shutdown_external_drivers().await;
     let dir = tempfile::tempdir().unwrap();
     copy_plugin_into(&dir.path().join("plugins").join("postgresql"));
     let runtime = RuntimeContext::new(
@@ -351,6 +358,9 @@ async fn copies_a_table_between_postgres_connections_and_into_sqlite_through_the
 #[tokio::test]
 #[ignore = "requires TABULARIS_TEST_PG_PLUGIN_DIR and a disposable PostgreSQL"]
 async fn wide_rows_never_arrive_twice() {
+    let _serial = REGISTRY_LOCK.lock().await;
+    // A plugin left registered by the other test belongs to a finished runtime.
+    tabularis_lib::drivers::registry::shutdown_external_drivers().await;
     let dir = tempfile::tempdir().unwrap();
     copy_plugin_into(&dir.path().join("plugins").join("postgresql"));
     let runtime = RuntimeContext::new(
