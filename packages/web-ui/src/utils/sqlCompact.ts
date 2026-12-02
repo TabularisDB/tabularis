@@ -57,6 +57,13 @@ function isExecutableComment(sql: string, position: number, options: DialectOpti
     return options.executableComments && sql.startsWith('/*M!', position);
 }
 
+/** Batch separators that must stand on their own line. */
+const LINE_DELIMITERS: ReadonlySet<TokenKind> = new Set<TokenKind>([
+    'setDelimiter',
+    'goDelimiter',
+    'slashDelimiter',
+]);
+
 /** A part of a document, as offsets from its start (`end` excluded). */
 export interface CompactSqlRange {
     start: number;
@@ -132,9 +139,9 @@ export function compactSql(sql: string, dialect?: DialectInput, range?: CompactS
         const tokenEnd = position + token.length;
 
         if (tokenEnd <= rangeStart) {
-            // Before the range: only a line comment, which stays as written,
-            // makes the range keep the line break that ends it.
-            gap = token.kind === 'lineComment' ? '\n' : '';
+            // Before the range: a line comment, which stays as written, and a
+            // batch separator make the range keep the line break after them.
+            gap = token.kind === 'lineComment' || LINE_DELIMITERS.has(token.kind) ? '\n' : '';
         } else if (position < rangeStart || tokenEnd > rangeEnd) {
             // Cut by an edge of the range: keep the part inside as written.
             emit(sql.slice(Math.max(position, rangeStart), Math.min(tokenEnd, rangeEnd)));
@@ -199,11 +206,13 @@ export function compactSql(sql: string, dialect?: DialectInput, range?: CompactS
     const before = sql[rangeStart - 1];
     const head = keepsSeparator(leading, before) ? leading : '';
     if (endsInToken) return head + out;
-    // A string literal right after the range continues one inside or
-    // before it across the line break.
-    if (lastKind === 'string' && lineBreakSince && rangeEnd < sql.length) {
+    if (rangeEnd < sql.length) {
         const next = scanToken(sql, rangeEnd, options, {...state});
-        if (next?.kind === 'string') owe('\n');
+        // A string literal right after the range continues one inside or
+        // before it across the line break.
+        if (lastKind === 'string' && lineBreakSince && next?.kind === 'string') owe('\n');
+        // A batch separator right after the range must still start its line.
+        if (next !== null && LINE_DELIMITERS.has(next.kind)) owe('\n');
     }
     const after = rangeEnd < sql.length ? sql[rangeEnd] : undefined;
     if (out === '') {

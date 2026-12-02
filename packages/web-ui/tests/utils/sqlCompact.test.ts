@@ -254,6 +254,33 @@ describe('sqlCompact', () => {
                 const start = sql.indexOf('\n');
                 expect(compactSql(sql, 'postgres', {start, end: start + 1})).toBe('\n');
             });
+
+            it('should keep the line break after a batch separator just before the range', () => {
+                const sql = 'SELECT 1\nGO\nSELECT 2';
+                const start = sql.indexOf('GO') + 2;
+                expect(compactSql(sql, 'mssql', {start, end: start + 1})).toBe('\n');
+                expect(compactSql(sql, 'mssql', {start, end: sql.length})).toBe('\nSELECT 2');
+            });
+
+            it('should keep the line break before a batch separator just after the range', () => {
+                const sql = 'SELECT 1\nGO\nSELECT 2';
+                const end = sql.indexOf('GO');
+                expect(compactSql(sql, 'mssql', {start: end - 1, end})).toBe('\n');
+                expect(compactSql(sql, 'mssql', {start: 0, end})).toBe('SELECT 1\n');
+            });
+
+            it('should keep the line break next to the slash and DELIMITER separators', () => {
+                const slash = 'SELECT 1\n/\nSELECT 2';
+                const afterSlash = slash.indexOf('/') + 1;
+                expect(compactSql(slash, 'oracle', {start: afterSlash, end: afterSlash + 1})).toBe(
+                    '\n',
+                );
+                const delimiter = 'SELECT 1;\nDELIMITER //\nSELECT 2//';
+                const afterDelimiter = delimiter.indexOf('//') + 2;
+                expect(
+                    compactSql(delimiter, 'mysql', {start: afterDelimiter, end: afterDelimiter + 1}),
+                ).toBe('\n');
+            });
         });
     });
 });
