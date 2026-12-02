@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useId, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {useNavigate} from 'react-router-dom';
+import {Link} from 'react-router-dom';
 import {Keyboard, Settings, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
 import {ShortcutList, ShortcutSearchField} from '@/components/settings/ShortcutList';
@@ -22,7 +22,6 @@ interface ShortcutsOverlayModalProps {
  */
 export function ShortcutsOverlayModal({isOpen, onClose}: ShortcutsOverlayModalProps) {
     const {t} = useTranslation();
-    const navigate = useNavigate();
     const {shortcuts, overrides, isMac} = useKeybindings();
     const [query, setQuery] = useState('');
     const titleId = useId();
@@ -79,11 +78,6 @@ export function ShortcutsOverlayModal({isOpen, onClose}: ShortcutsOverlayModalPr
         };
     }, [isOpen]);
 
-    const openSettings = () => {
-        onClose();
-        navigate('/settings?tab=shortcuts');
-    };
-
     return (
         <Modal isOpen={isOpen} onClose={onClose} closeOnBackdrop>
             <div
@@ -136,14 +130,14 @@ export function ShortcutsOverlayModal({isOpen, onClose}: ShortcutsOverlayModalPr
 
                 {/* Footer */}
                 <div className="p-4 border-t border-default bg-base/50 flex justify-end gap-3">
-                    <button
-                        type="button"
-                        onClick={openSettings}
+                    <Link
+                        to="/settings?tab=shortcuts"
+                        onClick={onClose}
                         className="flex items-center gap-2 px-4 py-2 text-secondary hover:text-primary transition-colors text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     >
                         <Settings size={14} />
                         {t('settings.shortcuts.editInSettings')}
-                    </button>
+                    </Link>
                 </div>
             </div>
         </Modal>

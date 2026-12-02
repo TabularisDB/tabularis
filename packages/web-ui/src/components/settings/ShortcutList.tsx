@@ -108,7 +108,7 @@ export function ShortcutList({
                                             <span className="text-sm text-primary">{label(s)}</span>
                                             {hasOverride && (
                                                 <span className="ml-2 text-xs text-accent font-medium">
-                                                    customized
+                                                    {t('settings.shortcuts.customized')}
                                                 </span>
                                             )}
                                         </div>

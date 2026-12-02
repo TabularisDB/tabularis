@@ -151,6 +151,16 @@ describe('ShortcutsOverlayGate', () => {
             expect(
                 within(rowOf('settings.shortcuts.showShortcuts')).getByText('?'),
             ).toBeInTheDocument();
+            expect(
+                within(rowOf('settings.shortcuts.toggleSidebar')).getByText(
+                    'settings.shortcuts.customized',
+                ),
+            ).toBeInTheDocument();
+            expect(
+                within(rowOf('settings.shortcuts.newTab')).queryByText(
+                    'settings.shortcuts.customized',
+                ),
+            ).not.toBeInTheDocument();
         });
 
         it('shows the Windows and Linux combinations on other platforms', () => {
@@ -285,7 +295,7 @@ describe('ShortcutsOverlayGate', () => {
             pressQuestionMark();
             const dialog = getDialog();
             const close = within(dialog).getByRole('button', {name: 'common.close'});
-            const settings = within(dialog).getByRole('button', {
+            const settings = within(dialog).getByRole('link', {
                 name: 'settings.shortcuts.editInSettings',
             });
 
@@ -312,11 +322,12 @@ describe('ShortcutsOverlayGate', () => {
             renderGate();
             pressQuestionMark();
 
-            fireEvent.click(
-                within(getDialog()).getByRole('button', {
-                    name: 'settings.shortcuts.editInSettings',
-                }),
-            );
+            const link = within(getDialog()).getByRole('link', {
+                name: 'settings.shortcuts.editInSettings',
+            });
+            expect(link).toHaveAttribute('href', '/settings?tab=shortcuts');
+
+            fireEvent.click(link);
 
             expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
             expect(screen.getByTestId('location')).toHaveTextContent('/settings?tab=shortcuts');

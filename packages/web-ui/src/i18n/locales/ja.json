@@ -1238,6 +1238,7 @@
       "title": "キーボードショートカット",
       "searchPlaceholder": "アクションまたはショートカットを検索",
       "noMatches": "検索に一致するショートカットはありません。",
+      "customized": "カスタマイズ済み",
       "categories": {
         "editor": "エディタ",
         "navigation": "ナビゲーション",

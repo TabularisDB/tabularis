@@ -1255,6 +1255,7 @@
       "title": "Mga Keyboard Shortcut",
       "searchPlaceholder": "Maghanap ng aksyon o shortcut",
       "noMatches": "Walang shortcut na tumutugma sa iyong paghahanap.",
+      "customized": "naka-customize",
       "categories": {
         "editor": "Editor",
         "navigation": "Navigation",

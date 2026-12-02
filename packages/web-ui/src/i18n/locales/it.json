@@ -1287,6 +1287,7 @@
       "title": "Scorciatoie da tastiera",
       "searchPlaceholder": "Cerca azioni o scorciatoie",
       "noMatches": "Nessuna scorciatoia corrisponde alla ricerca.",
+      "customized": "personalizzato",
       "categories": {
         "editor": "Editor",
         "navigation": "Navigazione",

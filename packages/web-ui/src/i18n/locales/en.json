@@ -1289,6 +1289,7 @@
       "title": "Keyboard Shortcuts",
       "searchPlaceholder": "Search actions or shortcuts",
       "noMatches": "No shortcuts match your search.",
+      "customized": "customized",
       "categories": {
         "editor": "Editor",
         "navigation": "Navigation",
