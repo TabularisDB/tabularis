@@ -17,12 +17,7 @@ import {
 } from '@/utils/dataGrid';
 import {isGeometricType} from '@/utils/geometry';
 import {isEnumType, parseEnumValues, isSetType, parseSetValues} from '@/utils/columnTypes';
-import {
-    isBlobColumn,
-    isBlobWireFormat,
-    hasCellImagePreview,
-    extractCellImagePreviewUrl,
-} from '@/utils/blob';
+import {isBlobFieldValue, hasCellImagePreview, extractCellImagePreviewUrl} from '@/utils/blob';
 import {isLongTextCellTarget, truncateCellPreview} from '@/utils/text';
 import {getForeignKeyForPreview} from '@/utils/foreignKeys';
 import {getDateInputMode} from '@/utils/dateInput';
@@ -259,10 +254,11 @@ export function DataGridCell({
 
     const actionTargetClass =
         'flex shrink-0 items-center justify-center rounded p-0.5 text-muted transition-opacity focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus group-data-[compact=true]/grid:min-h-6 group-data-[compact=true]/grid:min-w-6 group-data-[compact=true]/grid:opacity-100';
-    const isBlobCell =
-        !!colTypeForCell &&
-        (isBlobColumn(colTypeForCell, columnLengthMap?.get(colName)) ||
-            isBlobWireFormat(displayValue));
+    const isBlobCell = isBlobFieldValue(
+        displayValue,
+        colTypeForCell,
+        columnLengthMap?.get(colName),
+    );
     const cellHasInlineAction =
         (isBlobCell || !!(fkForPreview && onForeignKeyNavigate)) && !hasPendingChange;
 

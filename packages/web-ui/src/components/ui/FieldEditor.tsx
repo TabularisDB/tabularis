@@ -12,7 +12,7 @@ import {TextInput} from './TextInput';
 import {isGeometricType, formatGeometricValue} from '@/utils/geometry';
 import {isEnumType, parseEnumValues, isSetType, parseSetValues} from '@/utils/columnTypes';
 import {EnumSetInput} from './EnumSetInput';
-import {blobValueToEditableHex, isBlobColumn, isBlobWireFormat} from '@/utils/blob';
+import {blobValueToEditableHex, isBlobFieldValue} from '@/utils/blob';
 import {isJsonColumn, isJsonContent, isHstoreColumn, isStructuredValue} from '@/utils/json';
 import {isLongTextValue, isTextColumn, isVectorColumn, supportsEmptyString} from '@/utils/text';
 import {getDateInputMode} from '@/utils/dateInput';
@@ -73,8 +73,8 @@ export const FieldEditor = ({
 }: FieldEditorProps) => {
     const {t} = useTranslation();
     const isGeometric = type && isGeometricType(type);
-    const isBlob = type && (isBlobColumn(type, characterMaximumLength) || isBlobWireFormat(value));
-    const editableBlobHex = isBlob ? blobValueToEditableHex(value) : null;
+    const isBlob = isBlobFieldValue(value, type, characterMaximumLength);
+    const editableBlobHex = isBlob && !disabled ? blobValueToEditableHex(value) : null;
     const isJsonByType = !!(type && (isJsonColumn(type) || isHstoreColumn(type)));
     const detectedJson =
         !isBlob &&
@@ -128,6 +128,7 @@ export const FieldEditor = ({
             ) : (
                 <BlobInput
                     value={value}
+                    readOnly={disabled}
                     dataType={type}
                     onChange={(newValue) => onChange(newValue)}
                     placeholder={defaultPlaceholder}
@@ -207,16 +208,25 @@ export const FieldEditor = ({
         />
     );
 
+    const fieldInput =
+        disabled && !isBlob ? (
+            <fieldset disabled className="min-w-0 opacity-80">
+                {inputElement}
+            </fieldset>
+        ) : (
+            inputElement
+        );
+
     if (!showQuickActions) {
-        return inputElement;
+        return fieldInput;
     }
 
     return (
         <div className="space-y-2">
-            {inputElement}
+            {fieldInput}
 
             {/* Quick Action Buttons */}
-            <div className="flex gap-2 flex-wrap">
+            <fieldset disabled={disabled} className="flex gap-2 flex-wrap min-w-0">
                 {isAutoIncrement && isInsertion && (
                     <button
                         type="button"
@@ -261,7 +271,7 @@ export const FieldEditor = ({
                         {t('dataGrid.setEmpty')}
                     </button>
                 )}
-            </div>
+            </fieldset>
         </div>
     );
 };

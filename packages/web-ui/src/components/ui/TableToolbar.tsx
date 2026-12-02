@@ -108,6 +108,10 @@ const TableToolbarInternal = ({
         initialLimit && initialLimit > 0 ? String(initialLimit) : '',
     );
 
+    // Keep the last submitted SQL while the parent catches up. A blur may
+    // submit before the Apply click, even when the button never takes focus.
+    const lastSubmittedSql = useRef<Parameters<TableToolbarProps['onUpdate']> | null>(null);
+
     // Autocomplete state — WHERE
     const [autocompleteOpen, setAutocompleteOpen] = useState(false);
     const [autocompleteItems, setAutocompleteItems] = useState<TableColumn[]>([]);
@@ -138,13 +142,21 @@ const TableToolbarInternal = ({
 
     const commitSql = useCallback(
         (filter: string, sort: string, limit: string) => {
+            const formattedSort = formatSortClause(sort, quotingDriver);
             const limitVal = getLimitVal(limit);
-            const filterChanged = (filter || '') !== (initialFilter || '');
-            const sortChanged = (sort || '') !== (initialSort || '');
-            const limitChanged = limitVal !== initialLimit;
-            if (filterChanged || sortChanged || limitChanged) {
-                onUpdate(filter, formatSortClause(sort, quotingDriver), limitVal);
+            const last = lastSubmittedSql.current;
+            if (last) {
+                if (filter === last[0] && formattedSort === last[1] && Object.is(limitVal, last[2]))
+                    return;
+            } else if (
+                filter === (initialFilter || '') &&
+                sort === (initialSort || '') &&
+                limitVal === initialLimit
+            ) {
+                return;
             }
+            lastSubmittedSql.current = [filter, formattedSort, limitVal];
+            onUpdate(filter, formattedSort, limitVal);
         },
         [getLimitVal, initialFilter, initialSort, initialLimit, onUpdate, quotingDriver],
     );
@@ -168,7 +180,10 @@ const TableToolbarInternal = ({
         );
         setFilterInput(clause);
         onPanelOpenChange(false);
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        const sort = formatSortClause(sortInput, quotingDriver);
+        const limit = getLimitVal(limitInput);
+        lastSubmittedSql.current = [clause, sort, limit];
+        onUpdate(clause, sort, limit);
     }, [
         structuredFilters,
         combinator,

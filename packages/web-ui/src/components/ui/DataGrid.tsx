@@ -1160,7 +1160,7 @@ export const DataGrid = React.memo(function DataGrid({
 
     // Unified handler for opening a row in the right sidebar
     const openInSidebar = useCallback(
-        (rowIndex: number, focusField?: string) => {
+        (rowIndex: number, focusField?: string, touchMode?: boolean) => {
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) return;
             const isInsertion = mergedRow.type === 'insertion';
@@ -1185,6 +1185,7 @@ export const DataGrid = React.memo(function DataGrid({
 
             rightSidebar.openRowEditor({
                 owner: rowEditorOwner,
+                touchMode,
                 readOnly: !canEditRecord(mergedRow),
                 rowData,
                 originalRowData,
@@ -1229,6 +1230,7 @@ export const DataGrid = React.memo(function DataGrid({
     useEffect(() => {
         if (!rightSidebar.isOpen || rightSidebar.activePanel !== 'row-editor') return;
         if (rightSidebar.rowEditorData?.owner !== rowEditorOwner || rightSidebar.isPinned) return;
+        if (rightSidebar.rowEditorData.touchMode) return;
         if (settings.rowEditorFollowSelection === false) return;
         if (selectedRowIndices.size !== 1) return;
 
@@ -1264,6 +1266,7 @@ export const DataGrid = React.memo(function DataGrid({
         rightSidebar.isPinned,
         rightSidebar.rowEditorData?.rowIndex,
         rightSidebar.rowEditorData?.owner,
+        rightSidebar.rowEditorData?.touchMode,
         rowEditorOwner,
         canEditRecord,
         rightSidebar.updateRowEditorData,
@@ -3724,6 +3727,13 @@ export const DataGrid = React.memo(function DataGrid({
         setRevealedCells((prev) => toggleSetValue(prev, `${rowIndex}:${colIndex}`));
     }, []);
 
+    // The BLOB action also opens the row editor and can expose write controls.
+    const openCellInSidebar = useCallback(
+        (rowIndex: number, focusField?: string) =>
+            openInSidebar(rowIndex, focusField, !!focusField && gridTouch.compact),
+        [gridTouch.compact, openInSidebar],
+    );
+
     // Stable per-row dependency bundle. Memoizing it lets React.memo on MemoRow
     // skip re-rendering rows that didn't change during scroll.
     const rowCtx: RowCtx = useMemo(
@@ -3760,7 +3770,7 @@ export const DataGrid = React.memo(function DataGrid({
             setFocusedCell,
             setExpandedCell,
             setEditingCell,
-            openInSidebar,
+            openInSidebar: openCellInSidebar,
             handleRowClick,
             handleCellDoubleClick,
             handleContextMenu,
@@ -3814,7 +3824,7 @@ export const DataGrid = React.memo(function DataGrid({
             setFocusedCell,
             setExpandedCell,
             setEditingCell,
-            openInSidebar,
+            openCellInSidebar,
             handleRowClick,
             handleCellDoubleClick,
             handleContextMenu,
@@ -4051,7 +4061,7 @@ export const DataGrid = React.memo(function DataGrid({
             setLastSelectedRowIndex(rowIndex);
             updateSelection(new Set([rowIndex]));
         }
-        openInSidebar(rowIndex, focusField);
+        openInSidebar(rowIndex, focusField, true);
     };
     const actionButtonClass =
         'min-h-10 px-2 py-1 rounded text-xs text-secondary hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';

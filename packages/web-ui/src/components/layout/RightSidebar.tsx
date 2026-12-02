@@ -15,7 +15,8 @@ export const RightSidebar = () => {
     const {isOpen, activePanel, rowEditorData, isPinned, close, togglePin, onChangeRef} =
         useRightSidebar();
     const {width, startResize} = useRightSidebarResize();
-    const compact = useMediaQuery('(max-width: 640px)');
+    const narrowViewport = useMediaQuery('(max-width: 640px)');
+    const compact = narrowViewport || rowEditorData?.touchMode === true;
     const panelRef = useRef<HTMLElement>(null);
     useEscapeKey(isOpen && compact, close);
 

@@ -103,13 +103,13 @@ export const RowEditorPanel = ({
         onClose();
     };
 
-    const pkMap = useMemo(
-        () =>
-            pkColumns && pkColumns.length > 0
-                ? Object.fromEntries(pkColumns.map((col) => [col, rowData[col]]))
-                : undefined,
-        [pkColumns, rowData],
-    );
+    const pkMap = useMemo(() => {
+        const storedRow = originalRowData ?? rowData;
+        if (isInsertion || !pkColumns?.length || pkColumns.some((col) => storedRow[col] == null)) {
+            return undefined;
+        }
+        return Object.fromEntries(pkColumns.map((col) => [col, storedRow[col]]));
+    }, [isInsertion, originalRowData, pkColumns, rowData]);
 
     // Refs to track field containers for scrolling
     const fieldRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -201,10 +201,7 @@ export const RowEditorPanel = ({
                                 fieldRefs.current[column.name] = el;
                             }}
                         >
-                            <fieldset
-                                disabled={disabled}
-                                className={`min-w-0 space-y-2 ${disabled ? 'opacity-80' : ''}`}
-                            >
+                            <fieldset className="min-w-0 space-y-2">
                                 <legend className="block text-xs font-bold text-muted wrap-anywhere">
                                     {column.name}
                                     {column.type && (

@@ -1,0 +1,432 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {DataGrid} from '@/components/ui/DataGrid';
+import {RightSidebar} from '@/components/layout/RightSidebar';
+import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
+import {USE_DEFAULT_SENTINEL} from '@/utils/dataGrid';
+
+const {platform} = vi.hoisted(() => ({
+    platform: {
+        writeClipboardText: vi.fn().mockResolvedValue(undefined),
+        chooseBlob: vi.fn(),
+        previewBlobReference: vi.fn(),
+        fetchBlobReference: vi.fn(),
+        downloadFile: vi.fn().mockResolvedValue(undefined),
+        fetchDatabaseBlob: vi.fn().mockResolvedValue({
+            contents: new Uint8Array([0, 255]),
+            mimeType: 'application/octet-stream',
+        }),
+    },
+}));
+vi.mock('lucide-react', async (importOriginal) => await importOriginal());
+vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => platform}));
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({
+        activeSchema: null,
+        connections: [],
+        getConnectionData: () => undefined,
+        connectionDataMap: {},
+    }),
+}));
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
+vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: vi.fn()})}));
+vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: vi.fn()})}));
+vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => ({call: vi.fn()})}));
+
+const metadata = (name: string, data_type: string, is_pk = false) => ({
+    name,
+    data_type,
+    is_pk,
+    is_nullable: !is_pk,
+    is_auto_increment: false,
+});
+const viewport = (narrow: boolean, coarse: boolean, width: number) => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(width);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400);
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const narrowViewport = Object.assign(new EventTarget(), {matches: narrow});
+    const coarsePointer = Object.assign(new EventTarget(), {matches: coarse});
+    const unmatched = Object.assign(new EventTarget(), {matches: false});
+    vi.stubGlobal('matchMedia', (media: string) => {
+        if (media === '(max-width: 640px)') return narrowViewport;
+        if (media === '(pointer: coarse)') return coarsePointer;
+        return unmatched;
+    });
+    return (nextNarrow: boolean) => {
+        act(() => {
+            narrowViewport.matches = nextNarrow;
+            narrowViewport.dispatchEvent(new Event('change'));
+        });
+    };
+};
+const ptr = {pointerType: 'touch', pointerId: 3, clientX: 90, clientY: 40};
+function tap(el: Element) {
+    fireEvent.pointerDown(el, ptr);
+    fireEvent.pointerUp(el, ptr);
+    fireEvent.click(el, {detail: 1});
+}
+const cell = (host: HTMLElement, record: number, field: number) => {
+    const el = host.querySelector(`td[data-row-index="${record}"][data-col-index="${field}"]`);
+    expect(el).not.toBeNull();
+    return el!;
+};
+const rowProps = {
+    tableName: 'people',
+    pkColumns: ['id'],
+    columns: ['id', 'name', 'comment'],
+    columnMetadata: [
+        metadata('id', 'integer', true),
+        metadata('name', 'text'),
+        metadata('comment', 'text'),
+    ],
+    defaultValueColumns: ['name'],
+    nullableColumns: ['comment'],
+};
+
+beforeEach(() => vi.clearAllMocks());
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
+
+describe('DataGrid touch interactions and row editor', () => {
+    it.each([false, true])(
+        'lets a cancelled header swipe pass but selects a later tap (transposed=%s)',
+        (transposed) => {
+            viewport(true, true, 360);
+            const stage = vi.fn();
+            const {container} = render(
+                <RightSidebarProvider>
+                    <DataGrid
+                        {...rowProps}
+                        transposed={transposed}
+                        data={[
+                            [1, 'First', 'one'],
+                            [2, 'Second', 'two'],
+                        ]}
+                        onPendingChange={stage}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            const target = transposed
+                ? container.querySelector('th[data-record-index="1"]')!
+                : within(container.querySelector('tr[data-row-index="1"]')!).getByText('2', {
+                      selector: 'td:not([data-col-index])',
+                  });
+            expect(target).not.toBeNull();
+            fireEvent.pointerDown(target, ptr);
+            fireEvent.pointerMove(target, {...ptr, clientX: 32});
+            fireEvent.pointerCancel(target, ptr);
+            fireEvent.click(target, {detail: 1});
+            expect(screen.queryByRole('button', {name: 'rowEditor.title'})).not.toBeInTheDocument();
+            tap(target);
+            expect(screen.getByRole('button', {name: 'rowEditor.title'})).toBeVisible();
+            expect(stage).not.toHaveBeenCalled();
+        },
+    );
+
+    it('stages NULL and DEFAULT only to the grid that owns the compact draft, alongside a second mounted grid', async () => {
+        viewport(true, true, 360);
+        const stageA = vi.fn();
+        const stageB = vi.fn();
+        const {getByTestId} = render(
+            <RightSidebarProvider>
+                <div data-testid="a">
+                    <DataGrid {...rowProps} data={[[1, 'Alpha', 'one']]} onPendingChange={stageA} />
+                </div>
+                <div data-testid="b">
+                    <DataGrid {...rowProps} data={[[2, 'Beta', 'two']]} onPendingChange={stageB} />
+                </div>
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        tap(cell(getByTestId('a'), 0, 1));
+        tap(within(getByTestId('a')).getByRole('button', {name: 'dataGrid.touch.editCell'}));
+        tap(await screen.findByRole('button', {name: 'dataGrid.setDefault'}));
+        tap(screen.getByRole('button', {name: 'dataGrid.setNull'}));
+        expect(stageA).not.toHaveBeenCalled();
+        expect(stageB).not.toHaveBeenCalled();
+        tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
+        expect(stageA.mock.calls).toEqual([
+            [{id: 1}, 'name', USE_DEFAULT_SENTINEL],
+            [{id: 1}, 'comment', null],
+        ]);
+        expect(stageB).not.toHaveBeenCalled();
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    });
+
+    it('keeps the compact draft while visual viewport shrinks and Cancel stages nothing', async () => {
+        viewport(true, true, 360);
+        const keyboard = Object.assign(new EventTarget(), {height: 680, offsetTop: 0});
+        vi.stubGlobal('visualViewport', keyboard);
+        const stage = vi.fn();
+        const {container} = render(
+            <RightSidebarProvider>
+                <DataGrid {...rowProps} data={[[7, 'Before', 'comment']]} onPendingChange={stage} />
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        tap(cell(container, 0, 1));
+        tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+        const input = await screen.findByDisplayValue('Before');
+        fireEvent.change(input, {target: {value: 'Not yet accepted'}});
+        act(() => {
+            keyboard.height = 260;
+            keyboard.offsetTop = 85;
+            keyboard.dispatchEvent(new Event('resize'));
+        });
+        const shell = screen.getByRole('complementary');
+        expect(shell.style.getPropertyValue('--row-editor-height')).toBe('260px');
+        expect(shell.style.getPropertyValue('--row-editor-top')).toBe('85px');
+        expect(input).toHaveValue('Not yet accepted');
+        tap(screen.getByRole('button', {name: 'rowEditor.cancel'}));
+        expect(stage).not.toHaveBeenCalled();
+        expect(shell).not.toBeInTheDocument();
+    });
+
+    it.each([
+        ['a landscape tablet', true, 820],
+        ['a desktop split pane', false, 400],
+    ])('keeps an explicit draft when Edit cell opens in %s', async (_label, coarse, width) => {
+        const setNarrow = viewport(false, coarse, width);
+        const stage = vi.fn();
+        const {container} = render(
+            <RightSidebarProvider>
+                <DataGrid {...rowProps} data={[[7, 'Before', 'comment']]} onPendingChange={stage} />
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        fireEvent.click(cell(container, 0, 1));
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+        const input = await screen.findByDisplayValue('Before');
+        const stageChanges = screen.getByRole('button', {name: 'rowEditor.stageChanges'});
+        expect(stageChanges).toBeDisabled();
+        setNarrow(true);
+        setNarrow(false);
+        fireEvent.change(input, {target: {value: 'Not yet accepted'}});
+        setNarrow(true);
+        expect(stage).not.toHaveBeenCalled();
+        expect(input).toHaveValue('Not yet accepted');
+        tap(screen.getByRole('button', {name: 'rowEditor.resetDraft'}));
+        expect(input).toHaveValue('Before');
+        fireEvent.change(input, {target: {value: 'Discarded'}});
+        tap(screen.getByRole('button', {name: 'rowEditor.cancel'}));
+        expect(stage).not.toHaveBeenCalled();
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    });
+
+    it('still stages a desktop sidebar edit immediately', async () => {
+        viewport(false, false, 1024);
+        const stage = vi.fn();
+        const {container} = render(
+            <RightSidebarProvider>
+                <DataGrid {...rowProps} data={[[7, 'Before', 'comment']]} onPendingChange={stage} />
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        const recordHeader = within(container.querySelector('tr[data-row-index="0"]')!).getByText(
+            '1',
+            {
+                selector: 'td:not([data-col-index])',
+            },
+        );
+        fireEvent.click(recordHeader);
+        act(() => window.dispatchEvent(new Event('tabularis:toggle-right-sidebar')));
+        const input = await screen.findByDisplayValue('Before');
+        expect(
+            screen.queryByRole('button', {name: 'rowEditor.stageChanges'}),
+        ).not.toBeInTheDocument();
+        fireEvent.change(input, {target: {value: 'Immediate'}});
+        expect(stage).toHaveBeenCalledExactlyOnceWith({id: 7}, 'name', 'Immediate');
+    });
+
+    it.each([false, true])(
+        'uses a selected logical address for FK navigation (transposed=%s)',
+        (transposed) => {
+            viewport(true, true, 360);
+            const fk = {
+                name: 'author_fk',
+                column_name: 'author_id',
+                ref_table: 'people',
+                ref_column: 'id',
+            };
+            const navigate = vi.fn();
+            const {container} = render(
+                <RightSidebarProvider>
+                    <DataGrid
+                        readonly
+                        transposed={transposed}
+                        columns={['id', 'author_id']}
+                        data={[
+                            [1, 7],
+                            [2, 8],
+                        ]}
+                        foreignKeys={[fk]}
+                        onForeignKeyNavigate={navigate}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            const target = cell(container, 1, 1);
+            tap(target);
+            tap(within(target).getByRole('button', {name: 'dataGrid.openReferenced'}));
+            expect(navigate).toHaveBeenCalledExactlyOnceWith(fk, 8);
+        },
+    );
+
+    it.each([false, true])(
+        'previews an untyped SQL BLOB without editing (transposed=%s)',
+        async (transposed) => {
+            viewport(true, true, 360);
+            const stage = vi.fn();
+            const {container} = render(
+                <RightSidebarProvider>
+                    <DataGrid
+                        readonly
+                        transposed={transposed}
+                        columns={['attachment']}
+                        data={[
+                            ['BLOB:2:application/octet-stream:AP8='],
+                            ['BLOB_UPLOAD_REF:2:application/octet-stream:example'],
+                        ]}
+                        onPendingChange={stage}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            const plainCell = cell(container, 1, 0);
+            tap(plainCell);
+            expect(
+                within(plainCell).queryByRole('button', {name: 'blobInput.openSidebar'}),
+            ).not.toBeInTheDocument();
+            const blobCell = cell(container, 0, 0);
+            tap(blobCell);
+            expect(
+                screen.queryByRole('button', {name: 'dataGrid.touch.editCell'}),
+            ).not.toBeInTheDocument();
+            tap(within(blobCell).getByRole('button', {name: 'blobInput.openSidebar'}));
+            const panel = within(await screen.findByRole('complementary'));
+            expect(await panel.findByText('application/octet-stream')).toBeVisible();
+            expect(panel.getByText('2 B')).toBeVisible();
+            expect(panel.getByRole('button', {name: 'blobInput.uploadFile'})).toBeDisabled();
+            expect(panel.getByRole('button', {name: 'blobInput.delete'})).toBeDisabled();
+            expect(
+                panel.queryByRole('button', {name: 'rowEditor.stageChanges'}),
+            ).not.toBeInTheDocument();
+            tap(panel.getByRole('button', {name: 'blobInput.download'}));
+            await waitFor(() => expect(platform.downloadFile).toHaveBeenCalledOnce());
+            expect(platform.downloadFile).toHaveBeenCalledWith(
+                expect.objectContaining({contents: new Uint8Array([0, 255])}),
+            );
+            expect(platform.fetchDatabaseBlob).not.toHaveBeenCalled();
+            expect(stage).not.toHaveBeenCalled();
+        },
+    );
+
+    it('stages writes from the BLOB action only after confirmation on a wide touch viewport', async () => {
+        viewport(false, true, 820);
+        const stage = vi.fn();
+        const {container} = render(
+            <RightSidebarProvider>
+                <DataGrid
+                    tableName="files"
+                    pkColumns={['id']}
+                    columns={['id', 'attachment']}
+                    data={[[5, 'BLOB:2:application/octet-stream:AA==']]}
+                    columnMetadata={[
+                        metadata('id', 'integer', true),
+                        metadata('attachment', 'blob'),
+                    ]}
+                    onPendingChange={stage}
+                />
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        tap(cell(container, 0, 1));
+        tap(screen.getByRole('button', {name: 'blobInput.openSidebar'}));
+        tap(await screen.findByRole('button', {name: 'blobInput.delete'}));
+        expect(stage).not.toHaveBeenCalled();
+        tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
+        expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, 'attachment', null);
+    });
+
+    it('allows downloading an existing read-only BLOB while leaving upload and delete disabled', async () => {
+        viewport(true, true, 360);
+        const {container} = render(
+            <RightSidebarProvider>
+                <DataGrid
+                    readonly
+                    tableName="files"
+                    pkColumns={['id']}
+                    connectionId="local"
+                    columns={['id', 'attachment']}
+                    data={[[5, 'BLOB:2:application/octet-stream:AA==']]}
+                    columnMetadata={[
+                        metadata('id', 'integer', true),
+                        metadata('attachment', 'blob'),
+                    ]}
+                />
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        tap(cell(container, 0, 1));
+        tap(screen.getByRole('button', {name: 'blobInput.openSidebar'}));
+        const download = await screen.findByRole('button', {name: 'blobInput.download'});
+        const upload = screen.getByRole('button', {name: 'blobInput.uploadFile'});
+        const remove = screen.getByRole('button', {name: 'blobInput.delete'});
+        expect(upload).toBeDisabled();
+        expect(remove).toBeDisabled();
+        tap(upload);
+        tap(remove);
+        expect(platform.chooseBlob).not.toHaveBeenCalled();
+        expect(download).toBeEnabled();
+        tap(download);
+        await waitFor(() => expect(platform.downloadFile).toHaveBeenCalledOnce());
+        expect(platform.fetchDatabaseBlob).toHaveBeenCalledExactlyOnceWith({
+            connectionId: 'local',
+            table: 'files',
+            colName: 'attachment',
+            pkMap: {id: 5},
+        });
+        expect(platform.downloadFile).toHaveBeenCalledWith(
+            expect.objectContaining({
+                contents: new Uint8Array([0, 255]),
+            }),
+        );
+    });
+
+    it.each([
+        ['missing key', undefined, 'BLOB:2:application/octet-stream:AA=='],
+        ['null key', null, 'BLOB:2:application/octet-stream:AA=='],
+        ['stored text resembling an editor reference', 5, 'BLOB_FILE_REF:2:image/png:example.png'],
+    ])('does not download a read-only BLOB with %s', async (_label, key, value) => {
+        viewport(true, true, 360);
+        const {container} = render(
+            <RightSidebarProvider>
+                <DataGrid
+                    readonly
+                    tableName="files"
+                    connectionId="local"
+                    pkColumns={['id']}
+                    columns={['id', 'attachment']}
+                    data={[[key, value]]}
+                    columnMetadata={[
+                        metadata('id', 'integer', true),
+                        metadata('attachment', 'blob'),
+                    ]}
+                />
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        tap(cell(container, 0, 1));
+        tap(screen.getByRole('button', {name: 'blobInput.openSidebar'}));
+        const download = await screen.findByRole('button', {name: /blobInput\.download/});
+        expect(download).toBeDisabled();
+        tap(download);
+        expect(platform.fetchDatabaseBlob).not.toHaveBeenCalled();
+        expect(platform.previewBlobReference).not.toHaveBeenCalled();
+        expect(platform.fetchBlobReference).not.toHaveBeenCalled();
+        expect(platform.downloadFile).not.toHaveBeenCalled();
+    });
+});
