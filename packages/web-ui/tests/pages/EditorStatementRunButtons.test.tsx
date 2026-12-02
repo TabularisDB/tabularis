@@ -57,6 +57,8 @@ const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
     guard: vi.fn().mockResolvedValue(true),
     noop: vi.fn(),
+    addHistory: vi.fn(),
+    batchEvents: [] as Array<(payload: unknown) => void>,
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
     capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'} as Record<
@@ -105,7 +107,7 @@ vi.mock('@/hooks/useSavedQueries', () => ({
     useSavedQueries: () => ({saveQuery: mocks.noop}),
 }));
 vi.mock('@/hooks/useQueryHistory', () => ({
-    useQueryHistory: () => ({addEntry: mocks.noop}),
+    useQueryHistory: () => ({addEntry: mocks.addHistory}),
 }));
 vi.mock('@/hooks/useKeybindings', () => ({
     useKeybindings: () => ({matchesShortcut: mocks.noop, isMac: false}),
@@ -260,7 +262,10 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
 }));
 const client = {
     call: (command: string, args: Record<string, unknown>) => invoke(command, args),
-    subscribe: vi.fn().mockResolvedValue(() => {}),
+    subscribe: vi.fn(async (event: string, listener: (payload: unknown) => void) => {
+        if (event === 'batch-statement-complete') mocks.batchEvents.push(listener);
+        return () => {};
+    }),
 };
 const platform = {
     negotiation: {environment: 'browser'},
@@ -334,7 +339,19 @@ function Harness({initialTabs}: {initialTabs: Tab[]}) {
         closeTabsToLeft: mocks.noop,
         closeTabsToRight: mocks.noop,
         reorderTab: mocks.noop,
-        updateResultEntry: mocks.noop,
+        updateResultEntry: (tabId, entryId, partial) =>
+            setTabs((tabs) =>
+                tabs.map((tab) =>
+                    tab.id === tabId && tab.results
+                        ? {
+                              ...tab,
+                              results: tab.results.map((entry) =>
+                                  entry.id === entryId ? {...entry, ...partial} : entry,
+                              ),
+                          }
+                        : tab,
+                ),
+            ),
         getSchema: mocks.noop,
         reopenClosedTab: mocks.noop,
         canReopenClosedTab: false,
@@ -355,14 +372,26 @@ function Harness({initialTabs}: {initialTabs: Tab[]}) {
  * so a test decides which one finishes first.
  */
 function deferQueries({deferCounts = false} = {}) {
-    const pending: Array<{query: string; resolve: (result: QueryResult) => void}> = [];
+    const pending: Array<{
+        query: string;
+        resolve: (result: QueryResult) => void;
+        reject?: (error: unknown) => void;
+    }> = [];
     vi.mocked(invoke).mockImplementation((command, args) => {
         if (command === 'execute_query') {
             return new Promise((resolve) => {
                 pending.push({query: (args as {query: string}).query, resolve});
             });
         }
-        if (command === 'execute_query_batch') return new Promise(() => {});
+        if (command === 'execute_query_batch') {
+            return new Promise((resolve, reject) => {
+                pending.push({
+                    query: 'BATCH',
+                    resolve: resolve as unknown as (result: QueryResult) => void,
+                    reject,
+                });
+            });
+        }
         if (command === 'count_query') {
             if (!deferCounts) return Promise.resolve(42);
             return new Promise((resolve) => {
@@ -408,6 +437,8 @@ describe('statement run buttons in the editor', () => {
         editorState.text = '';
         editorState.offset = 0;
         latestTabs = [];
+        mocks.addHistory.mockClear();
+        mocks.batchEvents.length = 0;
         vi.mocked(invoke).mockReset();
     });
 
@@ -475,6 +506,73 @@ describe('statement run buttons in the editor', () => {
 
         expect(latestTabs[0].results?.map((entry) => entry.query)).toEqual(batch);
         expect(latestTabs[0].isLoading).toBe(true);
+    });
+
+    describe('a Run All batch that finishes after a newer run', () => {
+        const twoSets = {
+            ...pageResult('first', false),
+            additional_results: [pageResult('second', false)],
+        } as QueryResult;
+        const batchResults = [
+            {result: pageResult('a', false), execution_time_ms: 1},
+            {result: pageResult('b', false), execution_time_ms: 1},
+        ];
+
+        async function startBatchThenNewerRun(pending: ReturnType<typeof deferQueries>) {
+            render(<Harness initialTabs={[consoleTab()]} />);
+            editorState.text = SCRIPT;
+            await act(async () => {
+                capturedRunAll?.();
+            });
+            await runStatement('CALL two_sets()');
+            await answer(pending, 'CALL two_sets()', twoSets);
+            const shown = latestTabs[0].results;
+            expect(shown?.map((entry) => entry.result?.columns)).toEqual([['first'], ['second']]);
+            return shown;
+        }
+
+        it('keeps the newer results when the batch returns', async () => {
+            const pending = deferQueries();
+            const shown = await startBatchThenNewerRun(pending);
+
+            await answer(pending, 'BATCH', batchResults as unknown as QueryResult);
+
+            expect(latestTabs[0].results).toEqual(shown);
+            expect(latestTabs[0].activeResultId).toBe(shown?.[0].id);
+            // Every batch statement still lands in the history.
+            expect(mocks.addHistory.mock.calls.map(([query]) => query)).toEqual(
+                expect.arrayContaining(['SELECT 1 AS a', 'SELECT 2 AS b']),
+            );
+        });
+
+        it('ignores live statement events from the batch', async () => {
+            const pending = deferQueries();
+            const shown = await startBatchThenNewerRun(pending);
+            const batchId = (calls('execute_query_batch')[0][1] as {batchId: string}).batchId;
+
+            await act(async () => {
+                mocks.batchEvents.forEach((listener) =>
+                    listener({batch_id: batchId, index: 0, statement: batchResults[0]}),
+                );
+            });
+
+            expect(latestTabs[0].results).toEqual(shown);
+            expect(mocks.addHistory.mock.calls.map(([query]) => query)).toContain('SELECT 1 AS a');
+        });
+
+        it('keeps the newer results when the batch fails', async () => {
+            const pending = deferQueries();
+            const shown = await startBatchThenNewerRun(pending);
+
+            const index = pending.findIndex((call) => call.query === 'BATCH');
+            const [batch] = pending.splice(index, 1);
+            await act(async () => {
+                batch.reject?.(new Error('connection lost'));
+            });
+
+            expect(latestTabs[0].results).toEqual(shown);
+            expect(latestTabs[0].results?.every((entry) => !entry.error)).toBe(true);
+        });
     });
 
     it('drops a row count that finishes after another statement is shown', async () => {

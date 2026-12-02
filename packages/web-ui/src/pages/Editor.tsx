@@ -1936,9 +1936,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             // Entry ids are reused per tab, so drop offsets from the previous run.
             clearEntryScrollTops(targetTabId);
-            // Single runs still in flight must not publish over this batch.
-            queryGenerationRef.current[targetTabId] =
-                (queryGenerationRef.current[targetTabId] ?? 0) + 1;
+            // Single runs still in flight must not publish over this batch, and a
+            // newer run on this tab must not be overwritten when the batch ends.
+            const generation = (queryGenerationRef.current[targetTabId] ?? 0) + 1;
+            queryGenerationRef.current[targetTabId] = generation;
+            const isCurrentRun = () => queryGenerationRef.current[targetTabId] === generation;
             const entries = createResultEntries(targetTabId, queries);
 
             setIsResultsCollapsed(false);
@@ -1974,11 +1976,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             historyDb,
                         );
                     }
-                    patchResultEntry(targetTabId, entry.id, {
-                        error: item.error,
-                        executionTime: execTime,
-                        isLoading: false,
-                    });
+                    if (isCurrentRun()) {
+                        patchResultEntry(targetTabId, entry.id, {
+                            error: item.error,
+                            executionTime: execTime,
+                            isLoading: false,
+                        });
+                    }
                     return;
                 }
                 const res = item?.result ?? null;
@@ -1994,6 +1998,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         historyDb,
                     );
                 }
+                if (!isCurrentRun()) return;
                 const snapshot = pageSize && isSnapshotResult(res) ? res : undefined;
                 patchResultEntry(targetTabId, entry.id, {
                     result: snapshot && pageSize ? snapshotPage(snapshot, 1, pageSize) : res,
@@ -2072,13 +2077,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             historyDb,
                         );
                     }
-                    patchResultEntry(targetTabId, entry.id, {
-                        error: message,
-                        executionTime: fallbackElapsed,
-                        isLoading: false,
-                    });
+                    if (isCurrentRun()) {
+                        patchResultEntry(targetTabId, entry.id, {
+                            error: message,
+                            executionTime: fallbackElapsed,
+                            isLoading: false,
+                        });
+                    }
                 });
-                updateTab(targetTabId, {isLoading: false});
+                if (isCurrentRun()) updateTab(targetTabId, {isLoading: false});
                 return;
             } finally {
                 activeQueryRequestIdsRef.current.delete(queryRequestId);
@@ -2096,10 +2103,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const firstResultEntry = batchResults.findIndex(
                 (item) => (item.result?.rows.length ?? 0) > 0,
             );
-            updateTab(targetTabId, {
-                isLoading: false,
-                ...(firstResultEntry >= 0 ? {activeResultId: entries[firstResultEntry].id} : {}),
-            });
+            if (isCurrentRun()) {
+                updateTab(targetTabId, {
+                    isLoading: false,
+                    ...(firstResultEntry >= 0
+                        ? {activeResultId: entries[firstResultEntry].id}
+                        : {}),
+                });
+            }
 
             const failed = batchResults.filter((r) => r?.error).length;
             const succeeded = batchResults.length - failed;
