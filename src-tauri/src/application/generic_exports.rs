@@ -283,18 +283,19 @@ pub async fn export_rows_to_xlsx(
     let task_path = file_path.clone();
     let enforce_browser_limit = download_owner.is_some();
     tokio::task::spawn_blocking(move || {
-        let writer = BufWriter::new(create_private_file(&task_path)?);
-        let writer = if enforce_browser_limit {
-            ExportWriter::Limited(LimitedWriter::new(writer, MAX_FILE_TRANSFER_BYTES))
-        } else {
-            ExportWriter::Plain(writer)
-        };
-        crate::export::write_rows_to_xlsx(
-            writer,
-            &columns,
-            &rows,
-            enforce_browser_limit.then_some(MAX_FILE_TRANSFER_BYTES),
-        )
+        write_file_replacing(&task_path, |writer| {
+            let writer = if enforce_browser_limit {
+                ExportWriter::Limited(LimitedWriter::new(writer, MAX_FILE_TRANSFER_BYTES))
+            } else {
+                ExportWriter::Plain(writer)
+            };
+            crate::export::write_rows_to_xlsx(
+                writer,
+                &columns,
+                &rows,
+                enforce_browser_limit.then_some(MAX_FILE_TRANSFER_BYTES),
+            )
+        })
     })
     .await
     .map_err(|error| format!("Export task failed: {error}"))??;
@@ -544,6 +545,38 @@ fn create_private_file(path: &Path) -> Result<File, String> {
     options
         .open(path)
         .map_err(|error| format!("Failed to create export file: {error}"))
+}
+
+/// Writes `path` through a temporary file in the same directory, and moves it
+/// into place only after `write` succeeds and the data is on disk. A failed
+/// export therefore leaves a file that was already at `path` as it was.
+fn write_file_replacing(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<&mut File>) -> Result<(), String>,
+) -> Result<(), String> {
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let mut staged = tempfile::Builder::new()
+        .prefix(".tabularis-export-")
+        .tempfile_in(directory)
+        .map_err(|error| format!("Failed to create export file: {error}"))?;
+    {
+        let mut writer = BufWriter::new(staged.as_file_mut());
+        write(&mut writer)?;
+        writer
+            .flush()
+            .map_err(|error| format!("Failed to write export file: {error}"))?;
+    }
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|error| format!("Failed to write export file: {error}"))?;
+    staged
+        .persist(path)
+        .map_err(|error| format!("Failed to save export file: {}", error.error))?;
+    Ok(())
 }
 
 enum ExportWriter<W> {

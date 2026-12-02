@@ -214,3 +214,54 @@ async fn session_cleanup_aborts_only_the_owners_exports() {
     assert!(!other_task.is_finished());
     other_task.abort();
 }
+
+fn leftover_files(directory: &std::path::Path, keep: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path != keep)
+        .collect()
+}
+
+#[tokio::test]
+async fn failed_loaded_row_xlsx_export_keeps_the_existing_file() {
+    let (_temp, runtime) = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("result.xlsx");
+    let original = b"an existing workbook".to_vec();
+    std::fs::write(&path, &original).unwrap();
+
+    let error = export_rows_to_xlsx(
+        &runtime,
+        vec!["text".to_string()],
+        vec![vec![serde_json::Value::String("x".repeat(32_768))]],
+        ExportDestination::ServerPath(path.clone()),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(!error.is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(leftover_files(directory.path(), &path).is_empty());
+}
+
+#[tokio::test]
+async fn loaded_row_xlsx_export_replaces_the_existing_file() {
+    let (_temp, runtime) = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("result.xlsx");
+    std::fs::write(&path, b"an existing workbook").unwrap();
+
+    let generated = export_rows_to_xlsx(
+        &runtime,
+        vec!["id".to_string()],
+        vec![vec![serde_json::json!(1)]],
+        ExportDestination::ServerPath(path.clone()),
+    )
+    .await
+    .unwrap();
+
+    assert!(generated.is_none());
+    assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
+    assert!(leftover_files(directory.path(), &path).is_empty());
+}
