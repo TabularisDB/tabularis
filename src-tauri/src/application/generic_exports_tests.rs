@@ -265,3 +265,105 @@ async fn loaded_row_xlsx_export_replaces_the_existing_file() {
     assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
     assert!(leftover_files(directory.path(), &path).is_empty());
 }
+
+/// Saves a SQLite connection named `id` whose database lives in the runtime's
+/// data directory, and returns its parameters.
+async fn save_sqlite_connection(
+    runtime: &RuntimeContext,
+    id: &str,
+) -> crate::models::ConnectionParams {
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let database_path = runtime.paths.data_dir().join(format!("{id}.sqlite"));
+    File::create(&database_path).unwrap();
+    let params = crate::models::ConnectionParams {
+        driver: "sqlite".to_string(),
+        database: DatabaseSelection::Single(database_path.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    crate::persistence::save_connections_file(
+        &runtime.paths.connections_file(),
+        &crate::models::ConnectionsFile {
+            connections: vec![crate::models::SavedConnection {
+                id: id.to_string(),
+                name: id.to_string(),
+                params: params.clone(),
+                plugin_secret_keys: Vec::new(),
+                group_id: None,
+                sort_order: None,
+                detect_json_in_text_columns: None,
+                appearance: None,
+                tag_ids: None,
+                environment: None,
+                managed: false,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    params
+}
+
+async fn export_query_to_path(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    query: &str,
+    format: &str,
+    path: &std::path::Path,
+) -> Result<Option<GeneratedFile>, String> {
+    export_query(
+        runtime,
+        &ExportCancellationState::default(),
+        None,
+        connection_id.to_string(),
+        query.to_string(),
+        ExportDestination::ServerPath(path.to_path_buf()),
+        format.to_string(),
+        None,
+        None,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn failed_query_xlsx_export_keeps_the_existing_file() {
+    let (_temp, runtime) = fixture();
+    save_sqlite_connection(&runtime, "failed-export").await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("result.xlsx");
+    let original = b"an existing workbook".to_vec();
+    std::fs::write(&path, &original).unwrap();
+
+    // Excel cells hold at most 32,767 characters, so this row fails mid-export.
+    let error = export_query_to_path(
+        &runtime,
+        "failed-export",
+        "SELECT substr(hex(zeroblob(16384)), 1, 32768) AS text",
+        "xlsx",
+        &path,
+    )
+    .await
+    .unwrap_err();
+
+    assert!(error.contains("an Excel cell can hold"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(leftover_files(directory.path(), &path).is_empty());
+}
+
+#[tokio::test]
+async fn query_export_replaces_the_existing_file() {
+    let (_temp, runtime) = fixture();
+    save_sqlite_connection(&runtime, "replaced-export").await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("result.xlsx");
+    std::fs::write(&path, b"an existing workbook").unwrap();
+
+    let generated =
+        export_query_to_path(&runtime, "replaced-export", "SELECT 1 AS id", "xlsx", &path)
+            .await
+            .unwrap();
+
+    assert!(generated.is_none());
+    assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
+    assert!(leftover_files(directory.path(), &path).is_empty());
+}

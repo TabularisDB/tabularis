@@ -187,7 +187,8 @@ pub async fn export_query(
     let task_path = file_path.clone();
     let enforce_browser_limit = download_owner.is_some();
     let task = tokio::spawn(async move {
-        let writer = BufWriter::new(create_private_file(&task_path)?);
+        let mut staged = stage_file(&task_path)?;
+        let writer = BufWriter::new(staged.as_file_mut());
         let writer = if enforce_browser_limit {
             ExportWriter::Limited(LimitedWriter::new(writer, MAX_FILE_TRANSFER_BYTES))
         } else {
@@ -219,7 +220,8 @@ pub async fn export_query(
                 };
             },
         )
-        .await
+        .await?;
+        replace_with_staged(staged, &task_path)
     });
     let mut registration = ExportRegistration::new(
         state.handles.clone(),
@@ -554,14 +556,7 @@ fn write_file_replacing(
     path: &Path,
     write: impl FnOnce(&mut BufWriter<&mut File>) -> Result<(), String>,
 ) -> Result<(), String> {
-    let directory = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let mut staged = tempfile::Builder::new()
-        .prefix(".tabularis-export-")
-        .tempfile_in(directory)
-        .map_err(|error| format!("Failed to create export file: {error}"))?;
+    let mut staged = stage_file(path)?;
     {
         let mut writer = BufWriter::new(staged.as_file_mut());
         write(&mut writer)?;
@@ -569,6 +564,24 @@ fn write_file_replacing(
             .flush()
             .map_err(|error| format!("Failed to write export file: {error}"))?;
     }
+    replace_with_staged(staged, path)
+}
+
+/// Creates the temporary file that an export to `path` is written into. It is
+/// removed when dropped, so a failed or cancelled export leaves nothing behind.
+fn stage_file(path: &Path) -> Result<tempfile::NamedTempFile, String> {
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    tempfile::Builder::new()
+        .prefix(".tabularis-export-")
+        .tempfile_in(directory)
+        .map_err(|error| format!("Failed to create export file: {error}"))
+}
+
+/// Moves a fully written staged file to `path` once its data is on disk.
+fn replace_with_staged(staged: tempfile::NamedTempFile, path: &Path) -> Result<(), String> {
     staged
         .as_file()
         .sync_all()
