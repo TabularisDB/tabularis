@@ -20,10 +20,14 @@ interface NotebookCellWrapperProps {
     onMoveUp: () => void;
     onMoveDown: () => void;
     onRun: () => void;
+    onRunAffected?: () => void;
+    isRunBusy?: boolean;
     onDuplicate?: () => void;
     canDuplicate?: boolean;
     connectionId: string;
     explainQuery?: ResolvedQuery;
+    /** Why the query plan cannot be requested, such as a parameter that cannot be sent. */
+    explainError?: string;
     activeSchema?: string;
     selectedDatabases?: string[];
     onSchemaChange?: (schema: string) => void;
@@ -44,10 +48,13 @@ export function NotebookCellWrapper({
     onMoveUp,
     onMoveDown,
     onRun,
+    onRunAffected,
+    isRunBusy,
     onDuplicate,
     canDuplicate,
     connectionId,
     explainQuery,
+    explainError,
     activeSchema,
     selectedDatabases,
     onSchemaChange,
@@ -91,6 +98,10 @@ export function NotebookCellWrapper({
                 onDuplicate={onDuplicate}
                 canDuplicate={canDuplicate}
                 onRun={cell.type === 'sql' ? onRun : undefined}
+                onRunAffected={
+                    cell.type === 'sql' && cell.content.trim() ? onRunAffected : undefined
+                }
+                isRunBusy={isRunBusy}
                 onTogglePreview={
                     cell.type === 'markdown'
                         ? () => onUpdate({isPreview: !cell.isPreview})
@@ -158,6 +169,7 @@ export function NotebookCellWrapper({
                     onToggleQueryPlanVisible={toggleQueryPlan}
                     connectionId={connectionId}
                     explainQuery={explainQuery}
+                    explainError={explainError}
                     schema={activeSchema}
                 />
             ) : !cell.isCollapsed ? (

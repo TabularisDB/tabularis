@@ -5,11 +5,25 @@
 use std::time::Duration;
 
 use sqlx::pool::PoolConnection;
-use sqlx::{Connection as _, Executor as _, MySql, MySqlConnection, Pool, Row as _};
+use sqlx::{
+    Column as _, Connection as _, Executor as _, MySql, MySqlConnection, Pool, Row as _, Type,
+};
 
 use crate::models::{ConnectionParams, QueryResult};
 
 use super::{exec_on_mysql_conn, TextProto};
+
+#[cfg(test)]
+mod tests;
+
+fn parse_text_connection_id(value: &str) -> Result<u64, String> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("MySQL connection ID must contain only decimal digits".to_string());
+    }
+    value
+        .parse()
+        .map_err(|_| "MySQL connection ID exceeds the unsigned 64-bit range".to_string())
+}
 
 /// How long a stopped statement gets to end after `KILL QUERY`, and how long
 /// the second connection that sends it may take.
@@ -160,7 +174,19 @@ async fn full_connection_id(conn: &mut MySqlConnection, announced_id: u32) -> Op
          WHERE ID & 4294967295 = {announced_id}"
     );
     let ids: Vec<u64> = match conn.fetch_all(sqlx::raw_sql(&lookup)).await {
-        Ok(rows) => rows.iter().filter_map(|row| row.try_get(0).ok()).collect(),
+        Ok(rows) => {
+            let mut ids = Vec::with_capacity(rows.len());
+            for row in rows {
+                let column = row.try_column(0).ok()?;
+                let id = if <&str as Type<MySql>>::compatible(column.type_info()) {
+                    parse_text_connection_id(row.try_get(0).ok()?).ok()?
+                } else {
+                    row.try_get(0).ok()?
+                };
+                ids.push(id);
+            }
+            ids
+        }
         Err(e) => {
             log::debug!("MySQL: process list unreadable, using the announced id: {e}");
             return Some(u64::from(announced_id));

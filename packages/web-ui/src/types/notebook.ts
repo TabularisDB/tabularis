@@ -21,26 +21,57 @@ export interface CellKpiConfig {
     suffix?: string;
 }
 
+export type NotebookRunMode = 'all' | 'cell' | 'affected';
+
+export interface NotebookCellLocation {
+    cellId: string;
+    cellIndex: number;
+}
+
 export interface RunAllResult {
+    mode: NotebookRunMode;
     total: number;
+    /** Number of queries actually sent, including database errors. */
     executed: number;
     succeeded: number;
     failed: number;
     skipped: number;
-    /** Cells not run because a prerequisite they reference is disabled. */
     blocked: number;
-    errors: Array<{cellId: string; cellIndex: number; error: string}>;
-    /** Each blocked cell with the disabled cells it waits on. */
-    blockedCells: Array<{
-        cellId: string;
-        cellIndex: number;
-        disabledCells: Array<{cellId: string; cellIndex: number}>;
-    }>;
+    preflightErrors: string[];
+    errors: Array<NotebookCellLocation & {error: string}>;
+    blockedCells: Array<NotebookCellLocation & {prerequisite: NotebookCellLocation}>;
+    changedCells: NotebookCellLocation[];
 }
+
+/** How a typed parameter's value is validated and written into SQL. */
+export type NotebookParamType = 'text' | 'number' | 'boolean' | 'date' | 'select';
+
+/**
+ * A type name this build does not know, as the notebook file holds it: a later
+ * build may have written it. Only the file loader produces one.
+ */
+export type UnknownParamType = string & {readonly __unknownParamType: true};
 
 export interface NotebookParam {
     name: string;
+    /**
+     * Raw parameter: the text pasted into the SQL as typed. Typed parameter:
+     * the value as canonical text (`true` / `false`, `YYYY-MM-DD`, a number as
+     * its digits), never a JavaScript number.
+     */
     value: string;
+    /**
+     * Absent: raw mode, as every parameter was before types existed. A type
+     * this build does not know is kept, so the file does not lose it, but
+     * such a parameter cannot be sent.
+     */
+    type?: NotebookParamType | UnknownParamType;
+    /** Typed only: send NULL instead of the value. */
+    isNull?: boolean;
+    /** Typed only: NULL and an empty text are rejected. */
+    required?: boolean;
+    /** `select` only: the values the parameter can take. */
+    options?: string[];
 }
 
 export interface CellExecutionEntry {
@@ -64,7 +95,7 @@ export interface NotebookCell {
     isPreview?: boolean; // Markdown only: true = rendered, false = editing
     chartConfig?: CellChartConfig | null; // SQL only: inline chart configuration
     resultHeight?: number; // SQL only: custom result panel height in pixels
-    isParallel?: boolean; // SQL only: can run in parallel during Run All
+    isParallel?: boolean; // SQL only: permits parallel reads on independent database lanes
     isDisabled?: boolean; // SQL only: excluded from every execution path until re-enabled (absent = enabled)
     isCollapsed?: boolean; // Whole cell body hidden when collapsed
     isQueryCollapsed?: boolean; // SQL only: query editor section hidden when collapsed
@@ -90,6 +121,8 @@ export interface NotebookFile {
     createdAt: string;
     connectionId?: string;
     cells: Array<{
+        /** Stored for saved notebooks; portable exports omit it. */
+        id?: string;
         type: NotebookCellType;
         content: string;
         name?: string;
