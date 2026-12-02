@@ -663,6 +663,73 @@ async fn if_function_accepts_multiple_branches() {
     }
 }
 
+#[tokio::test]
+async fn pages_a_query_whose_limit_or_offset_is_an_expression() {
+    // SQLite takes any scalar expression as the LIMIT count or the OFFSET. The
+    // page clause used to be appended after such a clause, and two LIMITs are
+    // a syntax error.
+    let (params, _file) = setup_test_db().await;
+    const NUMBERS: &str = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n";
+    for (clause, rows) in [
+        // A plain number, which the page clause replaces.
+        ("LIMIT 5", &[1, 2, 3, 4, 5][..]),
+        ("LIMIT 2+3", &[1, 2, 3, 4, 5]),
+        ("LIMIT 5 OFFSET 1+1", &[3, 4, 5, 6, 7]),
+        ("LIMIT (SELECT count(*) + 1 FROM users)", &[1, 2, 3]),
+        // The offset is a number and the count is not.
+        ("LIMIT 2*2 OFFSET 1", &[2, 3, 4, 5]),
+    ] {
+        let sql = format!("{NUMBERS} {clause}");
+        for page in 1..=3u32 {
+            let result = super::execute_query(&params, &sql, Some(2), page)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}, page {page}: {e}"));
+            let start = ((page - 1) * 2) as usize;
+            let expected: Vec<_> = rows
+                .iter()
+                .skip(start)
+                .take(2)
+                .map(|n| serde_json::json!(n))
+                .collect();
+            let got: Vec<_> = result.rows.iter().map(|row| row[0].clone()).collect();
+            assert_eq!(got, expected, "{sql}, page {page}");
+            let pagination = result.pagination.expect("a paged result");
+            assert_eq!(
+                pagination.has_more,
+                rows.len() > start + 2,
+                "{sql}, page {page}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_expression_limit_keeps_the_column_names_of_the_query() {
+    // The query runs as written: SQLite names `ID` and `u.Name` after the
+    // table's columns and leaves the repeated one alone.
+    let (params, _file) = setup_test_db().await;
+    let plain = "SELECT ID, u.Name, id FROM users u ORDER BY id LIMIT 2";
+    let computed = "SELECT ID, u.Name, id FROM users u ORDER BY id LIMIT 1+1";
+    let expected = super::execute_query(&params, plain, Some(5), 1)
+        .await
+        .expect("a plain LIMIT");
+    let result = super::execute_query(&params, computed, Some(5), 1)
+        .await
+        .unwrap_or_else(|e| panic!("{computed} failed: {e}"));
+    assert_eq!(result.columns, ["id", "name", "id"]);
+    assert_eq!(result.columns, expected.columns);
+    assert_eq!(result.rows, expected.rows);
+}
+
+#[tokio::test]
+async fn an_expression_limit_keeps_the_error_sqlite_gives_it() {
+    let (params, _file) = setup_test_db().await;
+    let err = super::execute_query(&params, "SELECT id FROM users LIMIT 'two'", Some(5), 1)
+        .await
+        .expect_err("a LIMIT that is not an integer");
+    assert!(err.contains("datatype mismatch"), "{err}");
+}
+
 mod query_timeout {
     use super::setup_test_db;
     use std::time::{Duration, Instant};
