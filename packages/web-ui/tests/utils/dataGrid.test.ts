@@ -860,6 +860,10 @@ describe('dataGrid utils', () => {
         it('handles string pk values', () => {
             expect(serializePkKey({slug: 'hello-world'})).toBe('{"slug":"hello-world"}');
         });
+
+        it('rejects BigInt values because JSON.stringify cannot serialize them', () => {
+            expect(() => serializePkKey({id: BigInt(42)})).toThrow(TypeError);
+        });
     });
 
     describe('parsePasteMatrix', () => {

@@ -18,6 +18,16 @@ vi.mock('@/components/ui/CellCodeEditor', () => ({
     ),
 }));
 
+function trackStringifyCalls() {
+    const calls: {value: unknown; stack: string}[] = [];
+    const originalStringify = JSON.stringify;
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation((...args) => {
+        calls.push({value: args[0], stack: new Error().stack ?? ''});
+        return originalStringify.apply(JSON, args);
+    });
+    return {calls, restore: () => spy.mockRestore()};
+}
+
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => databaseMock(),
 }));
@@ -2005,6 +2015,207 @@ describe('DataGrid cell range selection', () => {
         );
     });
 
+    it('does not serialize keyless row identities when no selected cells have pending edits', () => {
+        const largeIdentityValue = 'x'.repeat(100_000);
+        const stringifyCalls = trackStringifyCalls();
+        try {
+            render(
+                <DataGrid
+                    columns={['id', 'payload', 'amount']}
+                    data={[
+                        [1, largeIdentityValue, 10],
+                        [2, largeIdentityValue, 20],
+                    ]}
+                    pkColumns={['id', 'payload', 'amount']}
+                    hiddenColumns={new Set([1])}
+                    pendingChanges={{}}
+                    readonly
+                />,
+            );
+
+            stringifyCalls.calls.length = 0;
+            fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+            expect(
+                screen.getByText('dataGrid.selectionCount').nextElementSibling,
+            ).toHaveTextContent('2');
+            expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+                '30',
+            );
+            expect(
+                stringifyCalls.calls.filter(
+                    ({value, stack}) =>
+                        value !== null &&
+                        typeof value === 'object' &&
+                        'payload' in value &&
+                        value.payload === largeIdentityValue &&
+                        stack.includes('addCell'),
+                ),
+            ).toHaveLength(0);
+        } finally {
+            stringifyCalls.restore();
+        }
+    });
+
+    it('does not resolve identities for pending changes on unselected columns', () => {
+        const largeIdentityValue = 'x'.repeat(100_000);
+        const stringifyCalls = trackStringifyCalls();
+        try {
+            render(
+                <DataGrid
+                    columns={['id', 'payload', 'amount']}
+                    data={[
+                        [1, largeIdentityValue, 10],
+                        [2, largeIdentityValue, 20],
+                    ]}
+                    pkColumns={['id', 'payload', 'amount']}
+                    hiddenColumns={new Set([1])}
+                    pendingChanges={{
+                        unrelated: {
+                            pkOriginalValue: {},
+                            changes: {payload: 'updated'},
+                        },
+                    }}
+                    readonly
+                />,
+            );
+
+            stringifyCalls.calls.length = 0;
+            fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+            expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+                '30',
+            );
+            expect(
+                stringifyCalls.calls.filter(
+                    ({value, stack}) =>
+                        value !== null &&
+                        typeof value === 'object' &&
+                        'payload' in value &&
+                        value.payload === largeIdentityValue &&
+                        stack.includes('addCell'),
+                ),
+            ).toHaveLength(0);
+        } finally {
+            stringifyCalls.restore();
+        }
+    });
+
+    it('bounds and memoizes pending-change inspection and suppresses summaries when edits may be beyond the limit', () => {
+        const pendingChanges: Record<
+            string,
+            {pkOriginalValue: unknown; changes: Record<string, unknown>}
+        > = {};
+        let unrelatedEntryReads = 0;
+        for (let index = 0; index < 20_000; index++) {
+            pendingChanges[`unrelated-${index}`] = {
+                pkOriginalValue: {},
+                changes: {payload: 'ignored'},
+            };
+        }
+        pendingChanges[serializePkKey({id: 2})] = {
+            pkOriginalValue: {id: 2},
+            changes: {amount: 50},
+        };
+        const trackedPendingChanges = new Proxy(pendingChanges, {
+            get(target, property, receiver) {
+                if (typeof property === 'string' && property.startsWith('unrelated-')) {
+                    unrelatedEntryReads++;
+                }
+                return Reflect.get(target, property, receiver);
+            },
+        });
+
+        render(
+            <DataGrid
+                columns={['id', 'amount']}
+                data={[
+                    [1, 10],
+                    [2, 20],
+                ]}
+                pkColumns={['id']}
+                pendingChanges={trackedPendingChanges}
+                readonly
+            />,
+        );
+
+        const readsAfterInitialRender = unrelatedEntryReads;
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+        expect(readsAfterInitialRender).toBeLessThanOrEqual(10_000);
+        expect(unrelatedEntryReads).toBe(readsAfterInitialRender);
+        expect(screen.queryByLabelText('dataGrid.selectionSummary')).not.toBeInTheDocument();
+    });
+
+    it('serializes a selected row identity only once when resolving a pending override', () => {
+        const pkKey = serializePkKey({id: 1});
+        const stringifyCalls = trackStringifyCalls();
+        try {
+            const {container} = render(
+                <DataGrid
+                    columns={['id', 'amount']}
+                    data={[[1, 10]]}
+                    pkColumns={['id']}
+                    pendingChanges={{
+                        [pkKey]: {
+                            pkOriginalValue: {id: 1},
+                            changes: {amount: 20},
+                        },
+                    }}
+                    readonly
+                />,
+            );
+            stringifyCalls.calls.length = 0;
+
+            fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+
+            expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+                '21',
+            );
+            expect(
+                stringifyCalls.calls.filter(
+                    ({value, stack}) =>
+                        value !== null &&
+                        typeof value === 'object' &&
+                        'id' in value &&
+                        Object.keys(value).length === 1 &&
+                        value.id === 1 &&
+                        stack.includes('addCell'),
+                ),
+            ).toHaveLength(1);
+        } finally {
+            stringifyCalls.restore();
+        }
+    });
+
+    it('resolves pending edits for JSON-compatible object identity values', () => {
+        const firstId = {region: 'west', sequence: 1};
+        const secondId = {region: 'east', sequence: 2};
+        render(
+            <DataGrid
+                columns={['id', 'amount']}
+                data={[
+                    [firstId, 10],
+                    [secondId, 20],
+                ]}
+                pkColumns={['id']}
+                pendingChanges={{
+                    [serializePkKey({id: firstId})]: {
+                        pkOriginalValue: {id: firstId},
+                        changes: {amount: 15},
+                    },
+                }}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '35',
+        );
+    });
+
     it('summarizes an entire selected row', () => {
         const {container} = render(
             <DataGrid
@@ -2032,6 +2243,32 @@ describe('DataGrid cell range selection', () => {
         expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
             '20',
         );
+    });
+
+    it('suppresses the entire summary when pending resolution exceeds the keyless identity budget', () => {
+        const largeIdentityValue = 'x'.repeat(5_000);
+        render(
+            <DataGrid
+                columns={['id', 'payload', 'amount']}
+                data={[
+                    [1, largeIdentityValue, 10],
+                    [2, largeIdentityValue, 20],
+                ]}
+                pkColumns={['id', 'payload', 'amount']}
+                hiddenColumns={new Set([1])}
+                pendingChanges={{
+                    unrelated: {
+                        pkOriginalValue: {},
+                        changes: {amount: 30},
+                    },
+                }}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+        expect(screen.queryByLabelText('dataGrid.selectionSummary')).not.toBeInTheDocument();
     });
 
     it('keeps grid shortcuts active after clicking a selection-summary value', () => {

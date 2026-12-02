@@ -209,6 +209,20 @@ import {getFindRowTexts, getRevealScrollDelta} from '@/utils/gridFind';
 
 /** Horizontal padding of a grid cell (px-4 on both sides) plus its 1px border. */
 const FIT_COLUMN_PADDING = 33;
+
+/** Cap an identity field before JSON serialization, including keyless text columns. */
+const MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH = 4_096;
+
+/** Enough for 10,000 ordinary single-column row keys while bounding serialization work. */
+const MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS = 250_000;
+
+/** Bound recursion and traversal for comparable array identity values. */
+const MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS = 10_000;
+const MAX_SELECTION_SUMMARY_IDENTITY_DEPTH = 64;
+
+/** Bound pending row records and changed-column entries inspected for the summary. */
+const MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS = 10_000;
+
 export interface DataGridCommandTarget {
     getResultCommands: () => ResultCommands;
     isEditing: () => boolean;
@@ -1089,6 +1103,38 @@ export const DataGrid = React.memo(function DataGrid({
         [columns, pkIndexMaps, pkColumns, pendingChanges],
     );
 
+    const pendingChangeColumnIndex = useMemo(() => {
+        const columnNames = new Set<string>();
+        let isComplete = true;
+        let inspectedEntries = 0;
+
+        if (pendingChanges) {
+            for (const pendingKey in pendingChanges) {
+                if (!Object.prototype.hasOwnProperty.call(pendingChanges, pendingKey)) continue;
+                if (inspectedEntries >= MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS) {
+                    isComplete = false;
+                    break;
+                }
+                inspectedEntries++;
+
+                const changes = pendingChanges[pendingKey]?.changes;
+                if (!changes) continue;
+                for (const columnName in changes) {
+                    if (!Object.prototype.hasOwnProperty.call(changes, columnName)) continue;
+                    if (inspectedEntries >= MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS) {
+                        isComplete = false;
+                        break;
+                    }
+                    inspectedEntries++;
+                    if (changes[columnName] !== undefined) columnNames.add(columnName);
+                }
+                if (!isComplete) break;
+            }
+        }
+
+        return {columnNames, isComplete};
+    }, [pendingChanges]);
+
     const selectionSummary = useMemo(() => {
         const range =
             cellRange &&
@@ -1115,34 +1161,6 @@ export const DataGrid = React.memo(function DataGrid({
         const values: unknown[] = [];
         const columnTypes: (string | undefined)[] = [];
         const rowPkValues: (string | null | undefined)[] = [];
-        const addCell = (rowIndex: number, colIndex: number) => {
-            if (hiddenColIndices.has(colIndex) || isCellMasked(rowIndex, colIndex)) return;
-            const mergedRow = mergedRows[rowIndex];
-            const columnName = columns[colIndex];
-            if (!mergedRow || columnName === undefined) return;
-
-            let value = mergedRow.rowData[colIndex];
-            if (mergedRow.type === 'existing') {
-                let pkVal = rowPkValues[rowIndex];
-                if (pkVal === undefined) {
-                    pkVal =
-                        pkIndexMaps.length > 0 && pkColumns
-                            ? serializePkKey(buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps))
-                            : null;
-                    rowPkValues[rowIndex] = pkVal;
-                }
-                value = resolveExistingCellDisplay(value, pkVal, pkColumns, pendingChanges, {
-                    colName: columnName,
-                    autoIncrementColumns,
-                    defaultValueColumns,
-                    nullableColumns,
-                }).displayValue;
-            }
-
-            values.push(value);
-            columnTypes.push(columnTypeMap?.get(columnName));
-        };
-
         const selectedRows = Array.from(selectedRowIndices).filter(
             (rowIndex) => rowIndex >= 0 && rowIndex < mergedRows.length,
         );
@@ -1163,6 +1181,230 @@ export const DataGrid = React.memo(function DataGrid({
         const rangeStart = range ? visibleColumnLowerBound(range.minCol) : 0;
         const rangeEnd = range ? visibleColumnLowerBound(range.maxCol + 1) : 0;
         const rangeVisibleColumns = range ? visibleColIndices.slice(rangeStart, rangeEnd) : [];
+        const selectedColumnNames = new Set<string>();
+        if (selectedRows.length > 0) {
+            for (const colIndex of visibleColIndices) {
+                const columnName = columns[colIndex];
+                if (columnName !== undefined) selectedColumnNames.add(columnName);
+            }
+        }
+        for (const colIndex of selectedColumns) {
+            const columnName = columns[colIndex];
+            if (columnName !== undefined) selectedColumnNames.add(columnName);
+        }
+        for (const colIndex of rangeVisibleColumns) {
+            const columnName = columns[colIndex];
+            if (columnName !== undefined) selectedColumnNames.add(columnName);
+        }
+
+        const pendingIdentityColumnNames = new Set<string>();
+        for (const columnName of selectedColumnNames) {
+            if (pendingChangeColumnIndex.columnNames.has(columnName)) {
+                pendingIdentityColumnNames.add(columnName);
+            } else if (!pendingChangeColumnIndex.isComplete) {
+                return null;
+            }
+        }
+
+        let identityCharacters = 0;
+        let identityWorkExceeded = false;
+        const estimateIdentityValueLength = (
+            value: unknown,
+            remaining: number,
+            ancestors: Set<object>,
+            depth = 0,
+        ): number | null => {
+            if (value === null) return remaining >= 4 ? 4 : null;
+            if (typeof value === 'string') {
+                if (value.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) return null;
+                const length = value.length * 6 + 2;
+                return length <= remaining ? length : null;
+            }
+            if (typeof value === 'number') {
+                const length = Number.isFinite(value) ? String(value).length : 4;
+                return length <= remaining ? length : null;
+            }
+            if (typeof value === 'boolean') {
+                const length = value ? 4 : 5;
+                return length <= remaining ? length : null;
+            }
+            if (typeof value === 'bigint') {
+                // serializePkKey uses JSON.stringify without a BigInt replacer.
+                return null;
+            }
+            if (
+                typeof value === 'undefined' ||
+                typeof value === 'function' ||
+                typeof value === 'symbol'
+            ) {
+                return remaining >= 4 ? 4 : null;
+            }
+            if (value instanceof Date) {
+                if (
+                    Object.getPrototypeOf(value) !== Date.prototype ||
+                    Object.prototype.hasOwnProperty.call(value, 'toJSON')
+                ) {
+                    return null;
+                }
+                const length = Number.isNaN(Date.prototype.getTime.call(value)) ? 4 : 26;
+                return length <= remaining ? length : null;
+            }
+            if (!Array.isArray(value)) {
+                const prototype = Object.getPrototypeOf(value);
+                if (
+                    // Custom prototypes and serialization hooks cannot be preflighted safely.
+                    (prototype !== Object.prototype && prototype !== null) ||
+                    Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
+                    (prototype === Object.prototype &&
+                        Object.prototype.hasOwnProperty.call(Object.prototype, 'toJSON')) ||
+                    ancestors.has(value) ||
+                    depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH
+                ) {
+                    return null;
+                }
+
+                ancestors.add(value);
+                let length = 2;
+                let itemCount = 0;
+                for (const key in value) {
+                    if (!Object.prototype.hasOwnProperty.call(value, key)) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    if (itemCount >= MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+                    if (!descriptor || !descriptor.enumerable) continue;
+                    if (!('value' in descriptor)) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+
+                    const separatorLength = itemCount === 0 ? 0 : 1;
+                    const keyLength = key.length * 6 + 2;
+                    if (key.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    const valueLength = estimateIdentityValueLength(
+                        descriptor.value,
+                        remaining - length - separatorLength - keyLength - 1,
+                        ancestors,
+                        depth + 1,
+                    );
+                    if (valueLength === null) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    length += separatorLength + keyLength + 1 + valueLength;
+                    if (length > remaining) {
+                        ancestors.delete(value);
+                        return null;
+                    }
+                    itemCount++;
+                }
+                ancestors.delete(value);
+                return length <= remaining ? length : null;
+            }
+            if (
+                depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH ||
+                value.length > MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS ||
+                Object.getPrototypeOf(value) !== Array.prototype ||
+                Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
+                Object.prototype.hasOwnProperty.call(Array.prototype, 'toJSON') ||
+                ancestors.has(value)
+            ) {
+                return null;
+            }
+
+            ancestors.add(value);
+            let length = 2;
+            for (let index = 0; index < value.length; index++) {
+                const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+                if ((descriptor && !('value' in descriptor)) || (!descriptor && index in value)) {
+                    ancestors.delete(value);
+                    return null;
+                }
+                const separatorLength = index === 0 ? 0 : 1;
+                const item = descriptor?.value ?? null;
+                const itemLength = estimateIdentityValueLength(
+                    item,
+                    remaining - length - separatorLength,
+                    ancestors,
+                    depth + 1,
+                );
+                if (itemLength === null) {
+                    ancestors.delete(value);
+                    return null;
+                }
+                length += separatorLength + itemLength;
+            }
+            ancestors.delete(value);
+            return length <= remaining ? length : null;
+        };
+        const estimateRowIdentityLength = (rowData: unknown[]): number | null => {
+            if (!pkColumns) return null;
+            const remaining = MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS - identityCharacters;
+            let length = 2;
+            for (let index = 0; index < pkColumns.length; index++) {
+                const columnName = pkColumns[index];
+                if (columnName.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) return null;
+                const keyLength = columnName.length * 6 + 2;
+                const separatorLength = index === 0 ? 0 : 1;
+                const valueBudget = remaining - length - separatorLength - keyLength - 1;
+                if (valueBudget < 0) return null;
+                const valueLength = estimateIdentityValueLength(
+                    rowData[pkIndexMaps[index]],
+                    valueBudget,
+                    new Set(),
+                );
+                if (valueLength === null) return null;
+                length += separatorLength + keyLength + 1 + valueLength;
+                if (length > remaining) return null;
+            }
+            return length;
+        };
+        const addCell = (rowIndex: number, colIndex: number) => {
+            if (identityWorkExceeded) return;
+            if (hiddenColIndices.has(colIndex) || isCellMasked(rowIndex, colIndex)) return;
+            const mergedRow = mergedRows[rowIndex];
+            const columnName = columns[colIndex];
+            if (!mergedRow || columnName === undefined) return;
+
+            let value = mergedRow.rowData[colIndex];
+            if (
+                mergedRow.type === 'existing' &&
+                pendingIdentityColumnNames.has(columnName) &&
+                pkColumns &&
+                pkIndexMaps.length > 0
+            ) {
+                let pkVal = rowPkValues[rowIndex];
+                if (pkVal === undefined) {
+                    const identityLength = estimateRowIdentityLength(mergedRow.rowData);
+                    if (identityLength === null) {
+                        identityWorkExceeded = true;
+                        return;
+                    }
+                    identityCharacters += identityLength;
+                    pkVal = serializePkKey(buildPkMap(pkColumns, mergedRow.rowData, pkIndexMaps));
+                    rowPkValues[rowIndex] = pkVal;
+                }
+                if (pkVal) {
+                    value = resolveExistingCellDisplay(value, pkVal, pkColumns, pendingChanges, {
+                        colName: columnName,
+                        autoIncrementColumns,
+                        defaultValueColumns,
+                        nullableColumns,
+                    }).displayValue;
+                }
+            }
+
+            values.push(value);
+            columnTypes.push(columnTypeMap?.get(columnName));
+        };
+
         const hasSelectedRowInRange =
             range &&
             selectedRows.some((rowIndex) => rowIndex >= range.minRow && rowIndex <= range.maxRow);
@@ -1209,6 +1451,7 @@ export const DataGrid = React.memo(function DataGrid({
             }
         }
 
+        if (identityWorkExceeded) return null;
         return values.length >= 2 ? summarizeSelection(values, columnTypes) : null;
     }, [
         cellRange,
@@ -1226,6 +1469,7 @@ export const DataGrid = React.memo(function DataGrid({
         autoIncrementColumns,
         defaultValueColumns,
         nullableColumns,
+        pendingChangeColumnIndex,
     ]);
 
     // Keep the sidebar's onChangeRef always pointing at the latest logic.
