@@ -123,7 +123,8 @@ fn number_cell(n: &Number) -> XlsxCell {
 /// at most 1,048,575 data rows (Excel's 1,048,576-row limit minus the
 /// header); the export then continues on a new sheet (`Sheet2`, `Sheet3`, ...)
 /// that repeats the header. An empty stream yields a workbook with one empty
-/// sheet, since no column names are known without a row.
+/// sheet, since no column names are known without a row, unless they were
+/// passed to `start_with_headers` first.
 ///
 /// The workbook is only zipped into the writer on `finish`, so a writer that
 /// caps the output size cannot stop a large export early: the rows pile up in
@@ -175,6 +176,15 @@ impl<W: Write + Send> XlsxSink<W> {
     pub fn with_byte_limit(mut self, limit: Option<u64>) -> Self {
         self.byte_limit = limit;
         self
+    }
+
+    /// Starts the first sheet with `headers` when the column names are known
+    /// up front, so that a result with no rows still gets its header row.
+    pub fn start_with_headers(&mut self, headers: &[String]) -> Result<(), String> {
+        if self.sheet.is_none() {
+            self.start_sheet(headers)?;
+        }
+        Ok(())
     }
 
     /// Upper bound of the worksheet XML written so far.

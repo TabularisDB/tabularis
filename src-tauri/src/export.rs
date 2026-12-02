@@ -53,6 +53,7 @@ pub fn write_rows_to_xlsx<W: Write + Send>(
     byte_limit: Option<u64>,
 ) -> Result<(), String> {
     let mut sink = XlsxSink::new(writer).with_byte_limit(byte_limit);
+    sink.start_with_headers(columns)?;
     for row in rows {
         sink.write_row(columns, row)?;
     }

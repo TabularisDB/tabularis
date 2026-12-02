@@ -267,6 +267,40 @@ fn write_rows_to_xlsx_matches_the_streaming_sink() {
 }
 
 #[test]
+fn write_rows_to_xlsx_keeps_the_header_without_rows() {
+    let mut out = Vec::new();
+    write_rows_to_xlsx(&mut out, &names(&["id", "name"]), &[], None).unwrap();
+    let xml = sheet(&out, 1).unwrap();
+
+    assert!(
+        xml.contains(r#"<c r="A1" s="1" t="inlineStr"><is><t>id</t></is></c>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<c r="B1" s="1" t="inlineStr"><is><t>name</t></is></c>"#),
+        "{xml}"
+    );
+    assert!(!xml.contains(r#"<row r="2""#), "{xml}");
+    assert!(sheet(&out, 2).is_none());
+}
+
+#[test]
+fn start_with_headers_does_not_repeat_the_header() {
+    let headers = names(&["id"]);
+    let mut out = Vec::new();
+    {
+        let mut sink = XlsxSink::new(&mut out);
+        sink.start_with_headers(&headers).unwrap();
+        sink.write_row(&headers, &[json!(7)]).unwrap();
+        sink.finish().unwrap();
+    }
+    let xml = sheet(&out, 1).unwrap();
+
+    assert_eq!(xml.matches("<t>id</t>").count(), 1, "{xml}");
+    assert!(xml.contains(r#"<c r="A2"><v>7</v></c>"#), "{xml}");
+}
+
+#[test]
 fn byte_limit_bounds_the_worksheet_xml_actually_written() {
     // Cells whose XML is much larger than their value: long cell references,
     // escaped text, control characters, `_x` sequences and a 300-digit float.
