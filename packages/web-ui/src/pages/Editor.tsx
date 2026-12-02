@@ -3476,10 +3476,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleToolbarUpdate = useCallback(
         (filter: string, sort: string, limit: number | undefined) => {
-            if (!activeTabIdRef.current) return;
+            const tabId = activeTabIdRef.current;
+            if (!tabId) return;
+            layoutRestoreGenerationRef.current[tabId] =
+                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
 
-            const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
-            updateTab(activeTabIdRef.current, {
+            const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+            updateTab(tabId, {
                 filterClause: filter,
                 sortClause: sort,
                 limitClause: limit,
@@ -3504,6 +3507,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         (filters: StructuredFilter[], combinator: FilterCombinator) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
+            layoutRestoreGenerationRef.current[tabId] =
+                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
             updateTab(tabId, {
                 structuredFilters: filters,
                 filterCombinator: combinator,
