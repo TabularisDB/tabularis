@@ -3346,13 +3346,16 @@ async fn rejects_rpc_body_delayed_until_after_session_cleanup() {
     .await
     .expect("session cleanup did not run");
 
-    // Expiry may already have closed the socket; otherwise submit the late body.
-    let _ = stream.get_mut().write_all(body.as_bytes()).await;
+    // Expiry answers 401 and closes the socket. Read that response before the late
+    // write: writing to the closed socket first makes the peer reset the
+    // connection, which can discard the 401 still waiting in the receive buffer.
     let mut response = String::new();
     tokio::time::timeout(Duration::from_secs(2), stream.read_to_string(&mut response))
         .await
         .unwrap()
         .unwrap();
+    // The body arrives after the response and cleanup; the write may fail on the closed socket.
+    let _ = stream.get_mut().write_all(body.as_bytes()).await;
     assert!(
         !application_state
             .web_active_connections
