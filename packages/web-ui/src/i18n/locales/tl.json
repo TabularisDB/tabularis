@@ -142,6 +142,7 @@
     "charactersHint": "Mga Unicode code point, hindi grapheme cluster"
   },
   "common": {
+    "clear": "I-clear",
     "save": "I-save",
     "close": "Isara",
     "resizeColumn": "Baguhin ang laki ng column",
@@ -923,6 +924,8 @@
     "queryExecution": "Pagpapatakbo ng Query",
     "runStatementUnderCursor": "Patakbuhin ang statement sa ilalim ng cursor",
     "runStatementUnderCursorDesc": "Kapag maraming statement ang isang script, patakbuhin ang nasa ilalim ng cursor sa halip na ipakita ang query picker. Pumili ng teksto para patakbuhin ang isang partikular na saklaw.",
+    "editorStatementRunButtons": "Mga run button sa tabi ng mga statement",
+    "editorStatementRunButtonsDesc": "Magpakita ng run button sa gilid ng SQL editor sa unang linya ng bawat statement. Ang pag-click dito ay magpapatakbo sa statement na iyon.",
     "safetyConfirmationDelay": "Iantala ang mga kumpirmasyon sa kaligtasan",
     "safetyConfirmationDelayDesc": "I-disable ang mga confirmation button nang limang segundo para sa mapanirang query at production writes.",
     "notifyLongQueries": "I-abiso kapag natapos ang mahahabang query",
@@ -2168,6 +2171,8 @@
     "queryParameters": "Mga Parameter ng Query",
     "formatSql": "I-format ang SQL",
     "selectCurrentStatement": "Piliin ang kasalukuyang statement",
+    "runStatementOnLine": "Patakbuhin ang statement sa linya {{line}}",
+    "runStatementGutterTooltip": "Patakbuhin ang statement na ito",
     "convertSelectionToSqlList": "I-convert ang napili sa listahan ng SQL",
     "transformToUppercase": "Gawing malalaking titik",
     "transformToLowercase": "Gawing maliliit na titik",
@@ -2577,7 +2582,29 @@
       "excludedFromReport": "Nakabukod sa ulat",
       "reportOutdated": "Luma na",
       "reportNoOutput": "Wala pang output. Patakbuhin ang notebook upang mag-load ng mga resulta.",
-      "reportEmpty": "Walang mga cell na kasama sa ulat na ito."
+      "reportEmpty": "Walang mga cell na kasama sa ulat na ito.",
+      "scalarRef": {
+          "syntaxHint": "I-type ang {{ para maglagay ng SQL scalar: {{value:cell_1.column}} o {{value:alias.column}}",
+          "helpLabel": "Tulong",
+          "helpToggle": "I-toggle ang tulong sa syntax ng scalar reference",
+          "helpDescription": "Mag-reference ng single-row SQL cell value sa Markdown. Gamitin ang cell_N.column o natatanging cell alias.",
+          "helpExample": "Halimbawa: {{value:cell_1.total}} o {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Mga suhestiyon sa scalar reference",
+          "outdatedShort": "luma na",
+          "outdatedTooltip": "Nagbago ang query ng naka-reference na SQL cell mula noong huling pagtakbo",
+          "notRun": "[{{target}}: hindi pa tumakbo]",
+          "loading": "[{{target}}: tumatakbo…]",
+          "error": "[{{target}}: error]",
+          "noRows": "[{{target}}: walang row]",
+          "multipleRows": "[{{target}}: {{count}} row (1 lang ang inaasahan)]",
+          "missingColumn": "[{{target}}: nawawalang column \"{{column}}\"]",
+          "ambiguousColumn": "[{{target}}: malabong column \"{{column}}\"]",
+          "missingCell": "[{{target}}: hindi mahanap]",
+          "ambiguousCell": "[{{target}}: malabong pangalan ng cell]",
+          "notSqlCell": "[{{target}}: hindi SQL cell]",
+          "invalid": "[maling reference: {{raw}}]",
+          "cellLabel": "Cell {{number}}"
+      }
     },
     "querySelection": {
       "title": "Pumili ng Query na Isasakatuparan",
@@ -3782,6 +3809,28 @@
     "diff": "Mga pagkakaiba ng nasuring file",
     "choose": "Pumili ng script at suriin ang mga pagkakaiba bago ito isama.",
     "message": "Mensahe ng commit"
+  },
+  "linkedFolderSearch": {
+    "title": "Maghanap sa {{name}}",
+    "buttonLabel": "Maghanap sa folder",
+    "inputPlaceholder": "Maghanap sa mga SQL file…",
+    "clearInput": "I-clear ang paghahanap",
+    "matchCase": "Itugma ang case",
+    "matchesSummary": "{{matches}} sa {{files}}",
+    "matchesCount_one": "{{count}} tugma",
+    "matchesCount_other": "{{count}} tugma",
+    "filesCount_one": "{{count}} file",
+    "filesCount_other": "{{count}} mga file",
+    "skippedFiles": "{{count}} nilaktawan",
+    "truncatedWarning": "Pinutol ang mga resulta (naabot ang limitasyon)",
+    "typeToSearch": "Mag-type para maghanap sa mga SQL file sa folder na ito",
+    "noMatchesTitle": "Walang nahanap na tugma",
+    "noMatchesMessage": "Walang natagpuang \"{{query}}\" sa folder na ito.",
+    "resultsListLabel": "Mga resulta ng paghahanap",
+    "openInEditor": "Buksan sa Editor",
+    "selectToPreview": "Pumili ng tugma sa listahan upang i-preview",
+
+    "linesOmitted": "... {{count}} linya ang nilaktawan ..."
   },
   "aiInline": {
     "title": "AI inline completion",

@@ -146,6 +146,7 @@
     "charactersHint": "Punti di codice Unicode, non cluster di grafemi"
   },
   "common": {
+    "clear": "Cancella",
     "save": "Salva",
     "close": "Chiudi",
     "resizeColumn": "Ridimensiona colonna",
@@ -934,6 +935,8 @@
     "queryExecution": "Esecuzione query",
     "runStatementUnderCursor": "Esegui l'istruzione sotto il cursore",
     "runStatementUnderCursorDesc": "Quando uno script contiene più istruzioni, esegue quella sotto il cursore invece di mostrare il selettore di query. Seleziona il testo per eseguire un intervallo specifico.",
+    "editorStatementRunButtons": "Pulsanti di esecuzione accanto alle istruzioni",
+    "editorStatementRunButtonsDesc": "Mostra un pulsante di esecuzione nel margine dell'editor SQL sulla prima riga di ogni istruzione. Cliccandolo si esegue quell'istruzione.",
     "safetyConfirmationDelay": "Ritarda le conferme di sicurezza",
     "safetyConfirmationDelayDesc": "Disabilita i pulsanti di conferma per cinque secondi per le query distruttive e le scritture in produzione.",
     "notifyLongQueries": "Notifica al termine delle query lunghe",
@@ -2200,6 +2203,8 @@
     "queryParameters": "Parametri Query",
     "formatSql": "Formatta SQL",
     "selectCurrentStatement": "Seleziona istruzione corrente",
+    "runStatementOnLine": "Esegui l'istruzione alla riga {{line}}",
+    "runStatementGutterTooltip": "Esegui questa istruzione",
     "convertSelectionToSqlList": "Converti selezione in lista SQL",
     "transformToUppercase": "Converti in maiuscolo",
     "transformToLowercase": "Converti in minuscolo",
@@ -2611,7 +2616,29 @@
       "excludedFromReport": "Escluso dal report",
       "reportOutdated": "Obsoleto",
       "reportNoOutput": "Nessun risultato ancora. Esegui il notebook per caricare i dati.",
-      "reportEmpty": "Nessuna cella è inclusa in questo report."
+      "reportEmpty": "Nessuna cella è inclusa in questo report.",
+      "scalarRef": {
+          "syntaxHint": "Digita {{ per inserire uno scalare SQL: {{value:cell_1.column}} o {{value:alias.column}}",
+          "helpLabel": "Aiuto",
+          "helpToggle": "Mostra o nascondi la guida alla sintassi dei riferimenti scalari",
+          "helpDescription": "Fai riferimento a un valore SQL a riga singola in Markdown. Usa cell_N.colonna o un alias univoco.",
+          "helpExample": "Esempio: {{value:cell_1.total}} o {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Suggerimenti per riferimenti scalari",
+          "outdatedShort": "obsoleto",
+          "outdatedTooltip": "La query della cella SQL è cambiata dall’ultima esecuzione",
+          "notRun": "[{{target}}: non eseguita]",
+          "loading": "[{{target}}: in esecuzione…]",
+          "error": "[{{target}}: errore]",
+          "noRows": "[{{target}}: nessuna riga]",
+          "multipleRows": "[{{target}}: {{count}} righe (attesa 1)]",
+          "missingColumn": "[{{target}}: colonna \"{{column}}\" mancante]",
+          "ambiguousColumn": "[{{target}}: colonna \"{{column}}\" ambigua]",
+          "missingCell": "[{{target}}: non trovata]",
+          "ambiguousCell": "[{{target}}: nome cella ambiguo]",
+          "notSqlCell": "[{{target}}: non è una cella SQL]",
+          "invalid": "[riferimento non valido: {{raw}}]",
+          "cellLabel": "Cella {{number}}"
+      }
     },
     "querySelection": {
       "title": "Seleziona la query da eseguire",
@@ -3697,6 +3724,28 @@
     "diff": "Differenze del file esaminato",
     "choose": "Seleziona uno script per esaminarne le differenze prima di includerlo.",
     "message": "Messaggio del commit"
+  },
+  "linkedFolderSearch": {
+    "title": "Cerca in {{name}}",
+    "buttonLabel": "Cerca nella cartella",
+    "inputPlaceholder": "Cerca nei file SQL…",
+    "clearInput": "Cancella ricerca",
+    "matchCase": "Maiuscole/minuscole",
+    "matchesSummary": "{{matches}} in {{files}}",
+    "matchesCount_one": "{{count}} corrispondenza",
+    "matchesCount_other": "{{count}} corrispondenze",
+    "filesCount_one": "{{count}} file",
+    "filesCount_other": "{{count}} file",
+    "skippedFiles": "{{count}} ignorati",
+    "truncatedWarning": "Risultati troncati (limite raggiunto)",
+    "typeToSearch": "Digita per cercare nei file SQL di questa cartella",
+    "noMatchesTitle": "Nessuna corrispondenza trovata",
+    "noMatchesMessage": "Nessuna occorrenza di \"{{query}}\" trovata in questa cartella.",
+    "resultsListLabel": "Risultati della ricerca",
+    "openInEditor": "Apri nell'editor",
+    "selectToPreview": "Seleziona una corrispondenza per visualizzare l'anteprima",
+
+    "linesOmitted": "... {{count}} righe omesse ..."
   },
   "aiInline": {
     "title": "Completamento IA in linea",

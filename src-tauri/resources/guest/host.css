@@ -646,6 +646,9 @@
   .mx-2 {
     margin-inline: calc(var(--spacing) * 2);
   }
+  .mx-3 {
+    margin-inline: calc(var(--spacing) * 3);
+  }
   .mx-4 {
     margin-inline: calc(var(--spacing) * 4);
   }
@@ -973,6 +976,9 @@
   .h-\[320px\] {
     height: 320px;
   }
+  .h-\[650px\] {
+    height: 650px;
+  }
   .h-\[min\(760px\,90vh\)\] {
     height: min(760px, 90vh);
   }
@@ -1032,6 +1038,9 @@
   }
   .max-h-\[65dvh\] {
     max-height: 65dvh;
+  }
+  .max-h-\[75vh\] {
+    max-height: 75vh;
   }
   .max-h-\[80px\] {
     max-height: 80px;
@@ -1327,6 +1336,9 @@
   .w-\[340px\] {
     width: 340px;
   }
+  .w-\[380px\] {
+    width: 380px;
+  }
   .w-\[420px\] {
     width: 420px;
   }
@@ -1463,6 +1475,9 @@
   }
   .max-w-\[120px\] {
     max-width: 120px;
+  }
+  .max-w-\[140px\] {
+    max-width: 140px;
   }
   .max-w-\[150px\] {
     max-width: 150px;
@@ -2209,6 +2224,9 @@
   .border-\(--accent-secondary\) {
     border-color: var(--accent-secondary);
   }
+  .border-accent {
+    border-color: var(--color-accent);
+  }
   .border-accent-error {
     border-color: var(--color-accent-error);
   }
@@ -2450,6 +2468,12 @@
     border-color: var(--color-default);
     @supports (color: color-mix(in lab, red, red)) {
       border-color: color-mix(in oklab, var(--color-default) 30%, transparent);
+    }
+  }
+  .border-default\/40 {
+    border-color: var(--color-default);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-default) 40%, transparent);
     }
   }
   .border-default\/50 {
@@ -5278,6 +5302,16 @@
       }
     }
   }
+  .hover\:border-default\/50 {
+    &:hover {
+      @media (hover: hover) {
+        border-color: var(--color-default);
+        @supports (color: color-mix(in lab, red, red)) {
+          border-color: color-mix(in oklab, var(--color-default) 50%, transparent);
+        }
+      }
+    }
+  }
   .hover\:border-default\/80 {
     &:hover {
       @media (hover: hover) {
@@ -6023,6 +6057,11 @@
       }
     }
   }
+  .focus\:border-transparent {
+    &:focus {
+      border-color: transparent;
+    }
+  }
   .focus\:bg-base {
     &:focus {
       background-color: var(--color-base);
@@ -6042,6 +6081,12 @@
   .focus\:ring-1 {
     &:focus {
       --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+      box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+    }
+  }
+  .focus\:ring-2 {
+    &:focus {
+      --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
       box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
     }
   }
@@ -8065,6 +8110,22 @@ select option:active {
   @supports (color: color-mix(in lab, red, red)) {
     background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
   }
+}
+.sql-statement-run-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-success);
+  opacity: 0.7;
+  cursor: pointer;
+}
+.sql-statement-run-button:hover {
+  opacity: 1;
 }
 .sql-fold-preview {
   position: fixed;

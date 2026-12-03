@@ -201,6 +201,8 @@ pub struct AppConfig {
     /// Enable Vim keybindings (normal/visual/insert modes) in SQL editors. Default: false.
     pub editor_vim_mode: Option<bool>,
     pub run_statement_under_cursor: Option<bool>,
+    /// Show a run button in the SQL editor's gutter beside each statement. Default: true.
+    pub editor_statement_run_buttons: Option<bool>,
     /// Delay destructive-query and production-write confirmations for five seconds. Default: false.
     pub safety_confirmation_delay_enabled: Option<bool>,
     /// Send a desktop notification when a long-running query finishes while the window is unfocused. Default: true.
