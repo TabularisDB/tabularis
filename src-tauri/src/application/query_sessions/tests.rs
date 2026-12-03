@@ -1113,7 +1113,7 @@ async fn provisioning_waits_for_the_release_of_a_busy_session() {
         let runtime = runtime.clone();
         async move { release_provisioned_connection(&runtime, "busy-db").await }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    marked_for_release(&key).await;
     assert!(
         !releasing.is_finished(),
         "the run still pins the connection"
