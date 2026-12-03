@@ -1,21 +1,33 @@
 import {useCallback, useEffect, useMemo, useRef, useState, type RefObject} from 'react';
 import {
     buildGridFindIndex,
+    compileGridFindPattern,
     findMatchIndexFrom,
     getRevealScrollDelta,
     groupMatchesByRow,
     searchGridFindIndex,
     stepMatchIndex,
     type GridCellPosition,
+    type GridFindOptions,
 } from '@/utils/gridFind';
 
-const NO_MATCHES: GridCellPosition[] = [];
+const NO_MATCHES: readonly GridCellPosition[] = [];
+const NO_COLUMNS: ReadonlySet<number> = new Set();
+
+export type GridFindMode = Required<GridFindOptions> & {selectedColumnsOnly: boolean};
+const DEFAULT_MODE: GridFindMode = {
+    caseSensitive: false,
+    wholeCell: false,
+    regex: false,
+    selectedColumnsOnly: false,
+};
 
 interface UseGridFindOptions {
     /** Rows in the grid's row model (loaded rows plus pending insertions). */
     rowCount: number;
     /** Searchable text of each cell of a row (see getFindRowTexts); a new function re-runs the search. */
     getRowTexts: (rowIndex: number) => ReadonlyArray<string | null>;
+    selectedColumns?: ReadonlySet<number>;
     /** The grid's scroll container. */
     scrollElementRef: RefObject<HTMLElement | null>;
     /** Scrolls a row to the middle of the viewport, which also mounts it in the virtualized body. */
@@ -31,7 +43,10 @@ interface UseGridFindOptions {
 export interface GridFind {
     isOpen: boolean;
     query: string;
-    caseSensitive: boolean;
+    mode: GridFindMode;
+    pattern: RegExp | null;
+    invalidPattern: boolean;
+    matches: readonly GridCellPosition[];
     matchCount: number;
     /** Zero-based position of the current match among all matches, -1 without matches. */
     currentIndex: number;
@@ -44,7 +59,7 @@ export interface GridFind {
     /** Closes the bar and clears the highlight; returns the match it was on. */
     close: () => GridCellPosition | null;
     setQuery: (query: string) => void;
-    toggleCaseSensitive: () => void;
+    setModeOption: (option: keyof GridFindMode, value: boolean) => void;
     goToNext: () => void;
     goToPrevious: () => void;
 }
@@ -114,13 +129,14 @@ function revealCell(
 export function useGridFind({
     rowCount,
     getRowTexts,
+    selectedColumns = NO_COLUMNS,
     scrollElementRef,
     scrollToRow,
     revealMatch,
 }: UseGridFindOptions): GridFind {
     const [isOpen, setIsOpen] = useState(false);
     const [query, setQueryValue] = useState('');
-    const [caseSensitive, setCaseSensitive] = useState(false);
+    const [mode, setMode] = useState(DEFAULT_MODE);
     // Where the search continues from: the focused cell when the bar opened,
     // then the match the user moved to. The current match is the first match
     // at or after it.
@@ -134,12 +150,18 @@ export function useGridFind({
     const inputRef = useRef<HTMLInputElement>(null);
 
     const index = useMemo(
-        () => (isOpen ? buildGridFindIndex(rowCount, getRowTexts, caseSensitive) : null),
-        [isOpen, rowCount, getRowTexts, caseSensitive],
+        () => (isOpen ? buildGridFindIndex(rowCount, getRowTexts) : null),
+        [isOpen, rowCount, getRowTexts],
     );
+    const {caseSensitive, wholeCell, regex, selectedColumnsOnly} = mode;
+    const {pattern, invalid} = useMemo(
+        () => compileGridFindPattern(query, {caseSensitive, wholeCell, regex}),
+        [query, caseSensitive, wholeCell, regex],
+    );
+    const columnScope = selectedColumnsOnly ? selectedColumns : undefined;
     const matches = useMemo(
-        () => (index ? searchGridFindIndex(index, query) : NO_MATCHES),
-        [index, query],
+        () => (index && pattern ? searchGridFindIndex(index, pattern, columnScope) : NO_MATCHES),
+        [index, pattern, columnScope],
     );
     const matchesByRow = useMemo(() => groupMatchesByRow(matches), [matches]);
     const currentIndex = findMatchIndexFrom(matches, cursor);
@@ -182,8 +204,8 @@ export function useGridFind({
         setRevealRequest((request) => request + 1);
     }, []);
 
-    const toggleCaseSensitive = useCallback(() => {
-        setCaseSensitive((value) => !value);
+    const setModeOption = useCallback((option: keyof GridFindMode, value: boolean) => {
+        setMode((previous) => ({...previous, [option]: value}));
         setRevealRequest((request) => request + 1);
     }, []);
 
@@ -202,7 +224,10 @@ export function useGridFind({
     return {
         isOpen,
         query,
-        caseSensitive,
+        mode,
+        pattern,
+        invalidPattern: invalid,
+        matches,
         matchCount: matches.length,
         currentIndex,
         currentMatch,
@@ -211,7 +236,7 @@ export function useGridFind({
         open,
         close,
         setQuery,
-        toggleCaseSensitive,
+        setModeOption,
         goToNext,
         goToPrevious,
     };

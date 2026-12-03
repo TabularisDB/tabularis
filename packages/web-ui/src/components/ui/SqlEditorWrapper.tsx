@@ -31,6 +31,7 @@ import {registerPendingEditorFlush} from '@/utils/pendingEditorChanges';
 import type {RunContext} from '@/utils/runTarget';
 import {registerSqlFoldingProvider, setSqlFoldingDialect} from '@/utils/sqlFolding';
 import {installSqlFoldPreview} from '@/utils/sqlFoldPreview';
+import {installStatementRunButtons} from '@/utils/sqlStatementRunButtons';
 import {
     useSqlDiagnostics,
     type SqlDiagnosticsOptions,
@@ -58,11 +59,11 @@ interface SqlEditorWrapperProps {
     /** Run the whole editor content (Mod+Shift+Enter). */
     onRunAll?: () => void;
     /**
-     * Run the statement under the cursor, then move the cursor to the next
-     * statement (remappable `run_statement_and_advance` shortcut). Editors
-     * that don't pass it leave the key combination to Monaco.
+     * Shows a run button in the gutter beside each statement and calls this
+     * with the statement's SQL when one is clicked. Requires `dialect`; omit
+     * to keep the gutter empty.
      */
-    onRunStatementAndAdvance?: () => void;
+    onRunStatement?: (sql: string) => void;
     /**
      * Notified whenever what Run would execute changes: whether a selection is
      * active and how many statements the buffer holds. Lets the toolbar label
@@ -138,7 +139,7 @@ const SqlEditorInternal = ({
     options,
     dialect,
     onRunAll,
-    onRunStatementAndAdvance,
+    onRunStatement,
     onRunContextChange,
     foldPreview = false,
     cursorStatus = false,
@@ -165,8 +166,9 @@ const SqlEditorInternal = ({
     onRunRef.current = onRun;
     const onRunAllRef = useRef(onRunAll);
     onRunAllRef.current = onRunAll;
-    const onRunStatementAndAdvanceRef = useRef(onRunStatementAndAdvance);
-    onRunStatementAndAdvanceRef.current = onRunStatementAndAdvance;
+    const onRunStatementRef = useRef(onRunStatement);
+    onRunStatementRef.current = onRunStatement;
+    const statementRunButtons = onRunStatement !== undefined && dialect !== undefined;
     const onRunContextChangeRef = useRef(onRunContextChange);
     onRunContextChangeRef.current = onRunContextChange;
     const lastRunContextRef = useRef<RunContext | null>(null);
@@ -182,6 +184,23 @@ const SqlEditorInternal = ({
         dialect: DialectInput;
         statements: Statement[];
     }>({model: null, versionId: -1, dialect: undefined, statements: []});
+    const getStatements = useCallback((model: Monaco.editor.ITextModel): Statement[] => {
+        const versionId = model.getVersionId();
+        const currentDialect = dialectRef.current;
+        if (
+            lastSplitRef.current.model !== model ||
+            lastSplitRef.current.versionId !== versionId ||
+            lastSplitRef.current.dialect !== currentDialect
+        ) {
+            lastSplitRef.current = {
+                model,
+                versionId,
+                dialect: currentDialect,
+                statements: splitBatches(model.getValue(), currentDialect),
+            };
+        }
+        return lastSplitRef.current.statements;
+    }, []);
     const editorTheme = useEditorTheme();
     const {settings, updateSetting} = useSettings();
     const {matchesShortcut} = useKeybindings();
@@ -264,6 +283,21 @@ const SqlEditorInternal = ({
     useEffect(() => {
         setSqlFoldingDialect(editorRef.current?.getModel() ?? null, dialect);
     }, [dialect]);
+
+    // Run buttons beside each statement. Reinstalled when the consumer turns
+    // them on or off, or the language changes their labels.
+    useEffect(() => {
+        const monaco = monacoRef.current;
+        if (!mountedEditor || !monaco || !statementRunButtons) return;
+        const installation = installStatementRunButtons(mountedEditor, monaco, {
+            getStatements,
+            getDialect: () => dialectRef.current,
+            onRun: (sql) => onRunStatementRef.current?.(sql),
+            getLabel: (line) => t('editor.runStatementOnLine', {line}),
+            getTooltip: () => t('editor.runStatementGutterTooltip'),
+        });
+        return () => installation.dispose();
+    }, [mountedEditor, statementRunButtons, getStatements, t]);
 
     // Update Monaco theme when theme changes
     useEffect(() => {
@@ -430,24 +464,6 @@ const SqlEditorInternal = ({
         if (typeof document !== 'undefined' && document.fonts) {
             document.fonts.ready.then(() => monaco.editor.remeasureFonts());
         }
-
-        const getStatements = (model: Monaco.editor.ITextModel): Statement[] => {
-            const versionId = model.getVersionId();
-            const currentDialect = dialectRef.current;
-            if (
-                lastSplitRef.current.model !== model ||
-                lastSplitRef.current.versionId !== versionId ||
-                lastSplitRef.current.dialect !== currentDialect
-            ) {
-                lastSplitRef.current = {
-                    model,
-                    versionId,
-                    dialect: currentDialect,
-                    statements: splitBatches(model.getValue(), currentDialect),
-                };
-            }
-            return lastSplitRef.current.statements;
-        };
 
         editor.addAction({
             id: 'tabularis.selectCurrentStatement',
@@ -889,6 +905,7 @@ const SqlEditorInternal = ({
                 renderControlCharacters: settings.editorHighlightInvisibleCharacters ?? true,
                 renderWhitespace: settings.editorRenderWhitespace ?? 'selection',
                 lineNumbers: (settings.editorShowLineNumbers ?? true) ? 'on' : 'off',
+                glyphMargin: statementRunButtons,
                 folding: true,
                 showFoldingControls: 'always',
                 padding: {top: 16, bottom: 32},
