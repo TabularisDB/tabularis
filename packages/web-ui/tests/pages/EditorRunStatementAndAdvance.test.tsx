@@ -148,8 +148,8 @@ const consoleTab: Tab = {
     isEditorOpen: true,
 };
 
-function Harness() {
-    const [tabs, setTabs] = useState([consoleTab]);
+function Harness({tab}: {tab: Partial<Tab>}) {
+    const [tabs, setTabs] = useState([{...consoleTab, ...tab}]);
     const schedules = useRef(new Map<string, AutoRefreshSchedule>());
     const getAutoRefreshSchedule = useCallback((id: string) => {
         let schedule = schedules.current.get(id);
@@ -212,8 +212,8 @@ function textModel(sql: string) {
 }
 
 /** Renders the Editor and mounts a fake Monaco editor holding `sql`, cursor at `cursor`. */
-function mountEditor(sql: string, cursor: Position) {
-    render(<Harness />);
+function mountEditor(sql: string, cursor: Position, tab: Partial<Tab> = {}) {
+    render(<Harness tab={tab} />);
     const model = textModel(sql);
     let position = cursor;
     const editor = {
@@ -353,6 +353,16 @@ describe('Run statement and move to next', () => {
             expect(executedQueries()).toEqual(['DELETE FROM users']);
         });
 
+        it('keeps the cursor in place when the text changed while it was open', async () => {
+            const {editor, answer} = await pressAndAwaitConfirmation();
+            vi.spyOn(editor.getModel(), 'getValue').mockReturnValue(`-- edited\n${dangerousSql}`);
+
+            await act(async () => answer(true));
+
+            expect(executedQueries()).toEqual(['DELETE FROM users']);
+            expect(editor.setPosition).not.toHaveBeenCalled();
+        });
+
         it('runs it and moves on once it is confirmed', async () => {
             const {editor, answer} = await pressAndAwaitConfirmation();
 
@@ -380,5 +390,48 @@ describe('Run statement and move to next', () => {
         await act(async () => mocks.paramsModal?.onSubmit({id: '1'}));
         expect(executedQueries()).toEqual(['SELECT 1']);
         expect(editor.setPosition).toHaveBeenCalledExactlyOnceWith({lineNumber: 2, column: 1});
+    });
+
+    it('ignores further presses until a run resumed from the parameters dialog is accepted', async () => {
+        const press = () =>
+            act(async () => {
+                mocks.onRunStatementAndAdvance?.();
+            });
+        const editor = mountEditor('DELETE FROM users WHERE id = :id;\nSELECT 2', {
+            lineNumber: 1,
+            column: 4,
+        });
+
+        await press();
+        expect(mocks.paramsModal?.isOpen).toBe(true);
+        await press();
+        expect(mocks.guard).toHaveBeenCalledOnce();
+
+        // The resumed run asks for confirmation again.
+        let answer!: (confirmed: boolean) => void;
+        mocks.guard.mockReturnValueOnce(
+            new Promise<boolean>((resolve) => {
+                answer = resolve;
+            }),
+        );
+        await act(async () => mocks.paramsModal?.onSubmit({id: '1'}));
+        await press();
+        expect(mocks.guard).toHaveBeenCalledTimes(2);
+
+        await act(async () => answer(true));
+        expect(executedQueries()).toEqual(['DELETE FROM users WHERE id = 1']);
+        expect(editor.setPosition).toHaveBeenCalledExactlyOnceWith({lineNumber: 2, column: 1});
+    });
+
+    it('does nothing on a read-only tab, as in the command palette', async () => {
+        const editor = mountEditor(sql, {lineNumber: 1, column: 4}, {readOnly: true});
+
+        await act(async () => {
+            mocks.onRunStatementAndAdvance?.();
+        });
+
+        expect(mocks.guard).not.toHaveBeenCalled();
+        expect(executedQueries()).toHaveLength(0);
+        expect(editor.setPosition).not.toHaveBeenCalled();
     });
 });
