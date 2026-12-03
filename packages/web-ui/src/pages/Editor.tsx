@@ -1346,6 +1346,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 for (const id of tabIds) next.delete(id);
                 return next;
             });
+            setLayoutResetVersionByTab((prev) => {
+                if (!tabIds.some((id) => id in prev)) return prev;
+                const next = {...prev};
+                for (const id of tabIds) delete next[id];
+                return next;
+            });
+            for (const id of tabIds) {
+                delete layoutRestoreGenerationRef.current[id];
+            }
             action();
         };
         if (!hasUnsavedSqlFileTabs(tabsRef.current, tabIds)) {
