@@ -91,7 +91,6 @@ static POSTGRES_POOLS: Lazy<PgPoolMap> = Lazy::new(|| Arc::new(RwLock::new(HashM
 static SQLITE_POOLS: Lazy<PoolMap<Sqlite>> = Lazy::new(|| Arc::new(RwLock::new(HashMap::new())));
 
 const DEFAULT_MYSQL_CONNECT_TIMEOUT_MS: u64 = 60_000;
-const DEFAULT_MYSQL_TIMEZONE: &str = "SYSTEM";
 pub(crate) const DEFAULT_POSTGRES_POOL_MAX_SIZE: usize = 10;
 const MAX_POSTGRES_POOL_MAX_SIZE: usize = 64;
 
@@ -112,11 +111,14 @@ fn mysql_setting_value(key: &str) -> Option<serde_json::Value> {
         .and_then(|plugin| plugin.settings.get(key).cloned())
 }
 
-fn mysql_string_setting(key: &str, default: &str) -> String {
-    mysql_setting_value(key)
+/// The session time zone the user set for MySQL, or `None` to send none and
+/// keep the server's default. Not every server that speaks the MySQL protocol
+/// accepts every value (Apache Doris rejects `SYSTEM`), so nothing is sent
+/// unless the user asked for it.
+pub(crate) fn mysql_timezone_setting() -> Option<String> {
+    mysql_setting_value("timezone")
         .and_then(|value| value.as_str().map(ToOwned::to_owned))
         .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| default.to_string())
 }
 
 fn mysql_numeric_setting(key: &str, default: u64) -> u64 {
@@ -415,7 +417,7 @@ pub(crate) fn build_mysql_options(
     let host = params.host.as_deref().unwrap_or("localhost");
     let port = params.port.unwrap_or(3306);
     let database = override_db.unwrap_or_else(|| params.database.primary());
-    let timezone = mysql_string_setting("timezone", DEFAULT_MYSQL_TIMEZONE);
+    let timezone = mysql_timezone_setting();
     // A local Unix socket replaces host:port (`None` while a tunnel is enabled:
     // the tunnel owns the route then, see `local_unix_socket_path`).
     let local_socket = params.local_unix_socket_path();
@@ -622,7 +624,13 @@ async fn build_and_connect_mysql_pool(
             })??;
     }
 
-    let mut pool_options = sqlx::mysql::MySqlPoolOptions::new().max_connections(10);
+    let mut pool_options = sqlx::mysql::MySqlPoolOptions::new()
+        .max_connections(10)
+        // The pool's own test pings every connection it hands out: a round
+        // trip in front of every statement. `mysql_connection_usable` asks
+        // the socket instead, and pings only a connection that sat idle.
+        .test_before_acquire(false)
+        .before_acquire(|conn, meta| Box::pin(mysql_connection_usable(conn, meta.idle_for)));
     if params.read_only || script.is_some() {
         let read_only = params.read_only;
         let script = script.map(str::to_owned);
@@ -649,6 +657,37 @@ async fn build_and_connect_mysql_pool(
             )
         })?
         .map_err(|e| e.to_string())
+}
+
+/// How long a pooled MySQL connection may sit idle and still be handed out
+/// without a ping. A connection the server closed is found without one (see
+/// [`mysql_connection_usable`]); the ping is for the connection that a
+/// firewall or a network change dropped without a word, which takes idle time.
+pub(crate) const MYSQL_PING_AFTER_IDLE: Duration = Duration::from_secs(30);
+
+/// Whether an idle time calls for a ping before the connection is used.
+pub(crate) fn mysql_idle_needs_ping(idle_for: Duration) -> bool {
+    idle_for >= MYSQL_PING_AFTER_IDLE
+}
+
+/// Decides whether the pool may hand out an idle MySQL connection. `false`
+/// has it closed and another one tried; so does a failed ping.
+///
+/// A server that hung up shows on the socket at once, with no round trip.
+/// A connection used in the last [`MYSQL_PING_AFTER_IDLE`] goes out as it
+/// is: the pool pinged it when it came back.
+async fn mysql_connection_usable(
+    conn: &mut sqlx::MySqlConnection,
+    idle_for: Duration,
+) -> Result<bool, sqlx::Error> {
+    use sqlx::Connection as _;
+    if conn.server_hung_up() {
+        return Ok(false);
+    }
+    if mysql_idle_needs_ping(idle_for) {
+        conn.ping().await?;
+    }
+    Ok(true)
 }
 
 /// Whether a connection error means the server refuses sqlx's forced sql_mode

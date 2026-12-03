@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {serializeNotebook, deserializeNotebook, validateNotebookFile} from '@/utils/notebookFile';
-import type {NotebookCell} from '@/types/notebook';
+import type {NotebookCell, NotebookParam} from '@/types/notebook';
 
 function makeCells(): NotebookCell[] {
     return [
@@ -27,6 +27,34 @@ function makeCells(): NotebookCell[] {
 }
 
 describe('notebookFile utils', () => {
+    it('only restores cell identity for local saves and repairs duplicate or missing IDs', () => {
+        const saved = serializeNotebook(
+            'Saved',
+            [
+                {id: 'write', type: 'sql', content: 'SELECT 1'},
+                {id: 'write', type: 'sql', content: 'SELECT 2'},
+            ],
+            undefined,
+            undefined,
+            'conn',
+            {preserveCellIds: true},
+        );
+        const legacy = {type: 'sql' as const, content: 'SELECT 3'};
+        const json = JSON.stringify({...saved, cells: [...saved.cells, legacy]});
+        const restored = deserializeNotebook(json, {preserveCellIds: true});
+        expect(restored.cells[0].id).toBe('write');
+        expect(new Set(restored.cells.map(({id}) => id)).size).toBe(3);
+        expect(restored.cells.map(({content}) => content)).toEqual([
+            'SELECT 1',
+            'SELECT 2',
+            'SELECT 3',
+        ]);
+        expect(deserializeNotebook(json).cells.map(({id}) => id)).not.toContain('write');
+        expect(
+            serializeNotebook('Export', restored.cells).cells.every(({id}) => id === undefined),
+        ).toBe(true);
+    });
+
     describe('serializeNotebook', () => {
         it('should produce correct structure', () => {
             const result = serializeNotebook('My Notebook', makeCells());
@@ -445,6 +473,31 @@ describe('notebookFile utils', () => {
             expect(result.cells[0].schema).toBe('production_db');
         });
 
+        it('should persist includeInReport when false and default existing cells to included', () => {
+            const cells = makeCells();
+            cells[0].includeInReport = false;
+            cells[1].includeInReport = true;
+
+            const serialized = serializeNotebook('Report', cells);
+            expect(serialized.cells[0].includeInReport).toBe(false);
+            expect(serialized.cells[1]).not.toHaveProperty('includeInReport');
+
+            const restored = deserializeNotebook(JSON.stringify(serialized));
+            expect(restored.cells[0].includeInReport).toBe(false);
+            expect(restored.cells[1].includeInReport).toBeUndefined();
+
+            // Legacy cells without includeInReport default to included
+            const legacy = deserializeNotebook(
+                JSON.stringify({
+                    version: 1,
+                    title: 'Legacy',
+                    createdAt: '2025-01-01',
+                    cells: [{type: 'sql', content: 'SELECT 1'}],
+                }),
+            );
+            expect(legacy.cells[0].includeInReport).toBeUndefined();
+        });
+
         it('should handle notebook without params', () => {
             const serialized = serializeNotebook('Bare', makeCells());
             const json = JSON.stringify(serialized);
@@ -627,5 +680,120 @@ describe('notebookFile disabled SQL cells', () => {
             }),
         );
         expect(restored.cells[0].isDisabled).toBeUndefined();
+    });
+});
+
+describe('notebookFile typed parameters', () => {
+    const typedParams: NotebookParam[] = [
+        {name: 'start', value: '2026-01-01', type: 'date', required: true},
+        {name: 'country', value: 'Brazil', type: 'select', options: ['Brazil', 'Ireland']},
+        {name: 'limit', value: '12345678901234567890.10', type: 'number'},
+        {name: 'active', value: 'false', type: 'boolean'},
+        {name: 'note', value: '', type: 'text', isNull: true},
+        {name: 'tbl', value: 'orders'},
+    ];
+    const load = (params: unknown) =>
+        deserializeNotebook(
+            JSON.stringify({version: 2, title: 'x', createdAt: '2026-01-01', cells: [], params}),
+        ).params;
+
+    it('keeps type, configuration and applied value through serialize and deserialize', () => {
+        const file = serializeNotebook('Report', [], typedParams);
+        expect(file.params).toEqual(typedParams);
+        expect(deserializeNotebook(JSON.stringify(file)).params).toEqual(typedParams);
+    });
+
+    it('does not bump the file version for typed parameters', () => {
+        expect(serializeNotebook('Report', [], typedParams).version).toBe(2);
+    });
+
+    it('loads a legacy parameter without a type as raw, as found', () => {
+        expect(load([{name: 'start', value: "'2026-01-01'"}])).toEqual([
+            {name: 'start', value: "'2026-01-01'"},
+        ]);
+    });
+
+    it('stores a typed parameter in normalized form', () => {
+        expect(
+            load([
+                {name: 'n', value: ' 42 ', type: 'number', isNull: false, required: false},
+                {name: 'c', value: 'a', type: 'select', options: [' a ', '', 'b', 'a']},
+                {name: 't', value: 'x', type: 'text', options: ['ignored']},
+            ]),
+        ).toEqual([
+            {name: 'n', value: '42', type: 'number'},
+            {name: 'c', value: 'a', type: 'select', options: ['a', 'b']},
+            {name: 't', value: 'x', type: 'text'},
+        ]);
+    });
+
+    it('drops a typed parameter that is structurally malformed', () => {
+        expect(
+            load([
+                {name: 'a', value: '1', type: ''},
+                {name: 'b', value: '1', type: null},
+                {name: 'c', value: '1', type: 'number', isNull: 'yes'},
+                {name: 'd', value: '1', type: 'number', required: 1},
+                {name: 'e', value: 'x', type: 'select', options: 'x'},
+                {name: 'f', value: 'x', type: 'select', options: ['x', 1]},
+                {name: 'g', value: 1, type: 'number'},
+                {name: 'ok', value: '1', type: 'number'},
+            ]),
+        ).toEqual([{name: 'ok', value: '1', type: 'number'}]);
+    });
+
+    // A later build can add a type. This build cannot write its value, but
+    // dropping the entry would leave `@since` in the SQL for the engine to read.
+    it('keeps a parameter whose type this build does not know, as found', () => {
+        const since = {
+            name: 'since',
+            value: '2026-01-01 10:00',
+            type: 'datetime',
+            isNull: 'no',
+            timezone: 'UTC',
+        };
+        expect(load([since, {name: 'limit', value: ' 10 ', type: 'number'}])).toEqual([
+            since,
+            {name: 'limit', value: '10', type: 'number'},
+        ]);
+    });
+
+    it('reads any name other than the five it writes as a type it does not know', () => {
+        const entries = ['Number', ' date ', '  ', 'raw'].map((type, index) => ({
+            name: `p${index}`,
+            value: '1',
+            type,
+        }));
+        expect(load(entries)).toEqual(entries);
+    });
+
+    it('writes a parameter of an unknown type back unchanged when the notebook is saved again', () => {
+        const since = {name: 'since', value: '2026-01-01 10:00', type: 'datetime', timezone: 'UTC'};
+        const {title, cells, params} = deserializeNotebook(
+            JSON.stringify({
+                version: 2,
+                title: 'x',
+                createdAt: '2026-01-01',
+                cells: [],
+                params: [since],
+            }),
+        );
+        expect(serializeNotebook(title, cells, params).params).toEqual([since]);
+    });
+
+    it('keeps a well-formed typed parameter whose value is invalid', () => {
+        expect(
+            load([
+                {name: 'since', value: '2025-02-29', type: 'date'},
+                {name: 'n', value: '1e3', type: 'number'},
+                {name: 'c', value: 'gone', type: 'select', options: ['a']},
+                {name: 'empty', value: 'x', type: 'select'},
+            ]),
+        ).toEqual([
+            {name: 'since', value: '2025-02-29', type: 'date'},
+            {name: 'n', value: '1e3', type: 'number'},
+            {name: 'c', value: 'gone', type: 'select', options: ['a']},
+            {name: 'empty', value: 'x', type: 'select', options: []},
+        ]);
     });
 });
