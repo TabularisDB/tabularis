@@ -784,15 +784,22 @@ impl RpcDriver {
 
     /// Run `commit_session` or `rollback_session`. Only a driver that
     /// declares `manual_commit` implements them, so the others fail without
-    /// a round trip. On success the session has no transaction left; on
-    /// failure the caller reads the state with `get_session_state`.
+    /// a round trip. Only a reply of `{ "in_transaction": false }` means the
+    /// session has no transaction left; otherwise the caller reads the state
+    /// with `get_session_state`.
     async fn end_session_transaction(&self, method: &str, session_id: &str) -> Result<(), String> {
         if !self.manifest.capabilities.manual_commit {
             return Err(MANUAL_COMMIT_UNSUPPORTED.to_string());
         }
-        self.process
+        let reply = self
+            .process
             .call(method, json!({ "session_id": session_id }))
             .await?;
+        if reply.get("in_transaction").and_then(Value::as_bool) != Some(false) {
+            return Err(format!(
+                "The driver did not confirm that {method} ended the transaction"
+            ));
+        }
         remember_session_state(Some(session_id), false);
         Ok(())
     }

@@ -138,6 +138,28 @@ async fn a_failed_commit_keeps_the_cached_state_for_the_probe() {
 }
 
 #[tokio::test]
+async fn an_end_the_plugin_does_not_confirm_is_a_failure() {
+    let mut driver = test_driver(|_| json!({}));
+    driver.manifest.capabilities.manual_commit = true;
+    remember_session_state(Some("unconfirmed-tab"), true);
+
+    let error = driver
+        .rollback_session("unconfirmed-tab")
+        .await
+        .unwrap_err();
+
+    assert!(error.contains("did not confirm"), "{error}");
+    assert_eq!(
+        plugin_session_states()
+            .lock()
+            .unwrap()
+            .remove("unconfirmed-tab"),
+        Some(true),
+        "the host asks the plugin for the real state"
+    );
+}
+
+#[tokio::test]
 async fn ending_a_transaction_needs_the_capability() {
     let driver = test_driver(|rpc| panic!("{} must not reach the plugin", rpc.method));
     assert_eq!(
