@@ -1023,6 +1023,30 @@ fn held_release_driver() -> HeldRelease {
     }
 }
 
+impl HeldRelease {
+    async fn release_started(&mut self) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), self.entered.recv())
+            .await
+            .expect("the driver never received release_session");
+    }
+}
+
+/// Wait until something marked the session of `key` to be released.
+async fn marked_for_release(key: &str) {
+    let marked = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !sessions()
+            .lock()
+            .unwrap()
+            .get(key)
+            .is_some_and(|session| session.release_when_idle)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(marked.is_ok(), "the session was never marked for release");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_stays_reserved_until_the_driver_released_it() {
     let root = tempfile::tempdir().unwrap();
@@ -1037,7 +1061,7 @@ async fn a_session_stays_reserved_until_the_driver_released_it() {
         let runtime = runtime.clone();
         async move { release_provisioned_connection(&runtime, "reserved-db").await }
     });
-    held.entered.recv().await.unwrap();
+    held.release_started().await;
 
     assert_eq!(
         register(owner, "reserved-db", "tab", held.driver.clone(), true)
@@ -1067,7 +1091,7 @@ async fn a_release_goes_on_when_its_caller_stops_waiting() {
         let runtime = runtime.clone();
         async move { release(&runtime, owner, "dropped-db", "tab").await }
     });
-    held.entered.recv().await.unwrap();
+    held.release_started().await;
     // A web request past its deadline drops the call.
     closing.abort();
     let _ = closing.await;
@@ -1096,7 +1120,7 @@ async fn provisioning_waits_for_the_release_of_a_busy_session() {
     );
 
     drop(busy);
-    held.entered.recv().await.unwrap();
+    held.release_started().await;
     assert!(
         !releasing.is_finished(),
         "the driver has not released it yet"
@@ -1109,4 +1133,35 @@ async fn provisioning_waits_for_the_release_of_a_busy_session() {
     held.finish.send(()).unwrap();
     releasing.await.unwrap();
     assert!(!sessions().lock().unwrap().contains_key(&key));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn provisioning_waits_for_a_release_a_closed_tab_started() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let mut held = held_release_driver();
+    let update = run(owner, "closing-db", "tab", held.driver.clone(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, Some(true), pending_writes(1));
+    let closing = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { release(&runtime, owner, "closing-db", "tab").await }
+    });
+    held.release_started().await;
+
+    let releasing = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { release_provisioned_connection(&runtime, "closing-db").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(
+        !releasing.is_finished(),
+        "the plugin still holds the old session"
+    );
+
+    held.finish.send(()).unwrap();
+    releasing.await.unwrap();
+    assert!(!sessions().lock().unwrap().contains_key(&key));
+    closing.await.unwrap().unwrap();
 }

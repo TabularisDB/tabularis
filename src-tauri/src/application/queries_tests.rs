@@ -237,16 +237,17 @@ async fn an_abandoned_run_holds_its_session_until_its_task_stops() {
     );
 
     finish.send(()).unwrap();
-    let mut freed = false;
-    for _ in 0..100 {
-        tokio::task::yield_now().await;
-        if let Ok(next) = register() {
-            drop(next);
-            freed = true;
-            break;
+    let freed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Ok(next) = register() {
+                drop(next);
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-    }
-    assert!(freed, "the session is free once the task stopped");
+    })
+    .await;
+    assert!(freed.is_ok(), "the session is free once the task stopped");
 }
 
 #[tokio::test]

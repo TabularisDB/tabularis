@@ -414,25 +414,23 @@ fn released() -> &'static tokio::sync::Notify {
     RELEASED.get_or_init(tokio::sync::Notify::new)
 }
 
-impl Detached {
-    /// Wait until the session left the table, released now or once the
-    /// operation still using it ended.
-    async fn wait_released(&self) {
-        loop {
-            let notified = released().notified();
-            tokio::pin!(notified);
-            // Registered before the check, so a release in between wakes it.
-            notified.as_mut().enable();
-            let gone = !sessions()
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&self.key)
-                .is_some_and(|session| session.instance == self.instance);
-            if gone {
-                return;
-            }
-            notified.await;
+/// Wait until the session `instance` of `key` left the table, released now
+/// or once the operation still using it ended.
+async fn wait_released(key: &str, instance: u64) {
+    loop {
+        let notified = released().notified();
+        tokio::pin!(notified);
+        // Registered before the check, so a release in between wakes it.
+        notified.as_mut().enable();
+        let gone = !sessions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .is_some_and(|session| session.instance == instance);
+        if gone {
+            return;
         }
+        notified.await;
     }
 }
 
@@ -445,7 +443,16 @@ fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<Detach
 /// Detach every session `matches` selects, except those already being
 /// released.
 fn detach_where(matches: impl Fn(&Session) -> bool) -> Vec<Detached> {
-    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    detach_in(
+        &mut sessions().lock().unwrap_or_else(|e| e.into_inner()),
+        matches,
+    )
+}
+
+fn detach_in(
+    sessions: &mut HashMap<String, Session>,
+    matches: impl Fn(&Session) -> bool,
+) -> Vec<Detached> {
     let keys: Vec<_> = sessions
         .iter()
         .filter(|(_, session)| !session.release_when_idle && matches(session))
@@ -460,7 +467,7 @@ fn detach_where(matches: impl Fn(&Session) -> bool) -> Vec<Detached> {
         .collect();
     keys.into_iter()
         .map(|(key, instance, owner, tab_id)| Detached {
-            release: detach(&mut sessions, &key),
+            release: detach(sessions, &key),
             owner,
             tab_id,
             key,
@@ -520,10 +527,22 @@ mod tests;
 
 /// Release all browser and desktop tab sessions before a machine lifecycle
 /// operation returns. A session an operation still uses is released when it
-/// ends, like a closing tab, and this waits for that release too. Every
-/// session stays reserved until its release returned.
+/// ends, like a closing tab, and this waits for that release too, as for a
+/// release a closed tab already started. Every session stays reserved until
+/// its release returned.
 pub async fn release_provisioned_connection(runtime: &RuntimeContext, connection_id: &str) {
-    let mut detached = detach_where(|session| session.connection_id == connection_id);
+    let of_connection = |session: &Session| session.connection_id == connection_id;
+    let (mut detached, closing) = {
+        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+        // Sessions a closing tab already releases are waited for, not
+        // released again.
+        let closing: Vec<_> = sessions
+            .iter()
+            .filter(|(_, session)| session.release_when_idle && of_connection(session))
+            .map(|(key, session)| (key.clone(), session.instance))
+            .collect();
+        (detach_in(&mut sessions, of_connection), closing)
+    };
     for detached in &mut detached {
         emit_state(
             runtime,
@@ -532,7 +551,10 @@ pub async fn release_provisioned_connection(runtime: &RuntimeContext, connection
         );
         detached.release_in_background();
     }
-    for detached in &detached {
-        detached.wait_released().await;
+    let detached = detached
+        .into_iter()
+        .map(|detached| (detached.key, detached.instance));
+    for (key, instance) in closing.into_iter().chain(detached) {
+        wait_released(&key, instance).await;
     }
 }
