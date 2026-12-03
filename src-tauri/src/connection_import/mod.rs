@@ -62,9 +62,11 @@ impl std::fmt::Display for ForeignImportError {
 
 impl std::error::Error for ForeignImportError {}
 
-/// One importable source app. Implementations are stateless: file locations are
-/// computed from the user's home directory each call so tests can override the
-/// home via [`home_dir`]-independent constructors where needed.
+/// One importable source app. File locations are computed from the user's home
+/// directory, so tests can override the home via [`home_dir`]-independent
+/// constructors where needed. An importer may cache its locations for its own
+/// lifetime (the JetBrains importers do), so callers build new importers for
+/// every listing and import instead of keeping them.
 ///
 /// Async because some sources (Beekeeper Studio) read an external SQLite file
 /// through `sqlx`; the file-based sources simply don't await.
