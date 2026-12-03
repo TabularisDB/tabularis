@@ -2337,6 +2337,35 @@
       "copyDetailsFailed": "ノードの詳細をクリップボードにコピーできませんでした",
       "nodeDetails": "ノードの詳細"
     },
+    "deleteImpact": {
+      "title": "{{table}} から削除しますか？",
+      "subtitle": "削除する行: {{rows}}",
+      "loading": "選択範囲を参照している行を確認しています…",
+      "error": "参照を確認できませんでした: {{error}}",
+      "tooManyRows": "選択した行: {{rows}}。参照チェックは最大 {{cap}} 行まで実行されます。",
+      "timedOut": "参照チェックは {{seconds}} 秒で停止しました。他のテーブルの行が削除または変更される可能性があります。",
+      "blocked": "他の行がこの選択範囲を参照しており、外部キーにより削除できません。先にそれらの行を削除または変更してください。",
+      "summary": "アクション別の影響",
+      "colTable": "テーブル",
+      "colReferences": "参照",
+      "colRows": "行数",
+      "colEffect": "影響",
+      "limitReached": "{{depth}} 階層までの参照のみ数えています。それより深いカスケードは表示されません。",
+      "cycle": "↺ は自身または前のテーブルを参照するテーブルです。行数は階層ごとに数えています。",
+      "canDiffer": "件数は現時点のもので、削除までに変わる場合があります。トリガーは含まれません。",
+      "cancel": "キャンセル",
+      "skip": "確認せずに削除",
+      "checkAnyway": "それでも確認",
+      "deleteWithoutCheck": "確認せずに削除",
+      "confirm": "削除",
+      "action": {
+        "cascade": "一緒に削除",
+        "setNull": "NULL に設定",
+        "setDefault": "既定値に設定",
+        "block": "削除を阻止",
+        "unknown": "不明"
+      }
+    },
     "dmlPreview": {
       "action": "変更をプレビュー",
       "title": "変更をプレビュー",

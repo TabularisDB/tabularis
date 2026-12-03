@@ -571,6 +571,34 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                 },
             };
         }
+        if (command === 'preview_delete_impact') {
+            expect(request).toEqual({
+                connectionId: 'query-fixture',
+                table: 'authors',
+                rows: [{id: 1}],
+            });
+            return {
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
+            };
+        }
         if (command === 'contract_serialization_fixture') {
             expect(request).toEqual({fixture: 'complex-query-result'});
             return serializationFixture;

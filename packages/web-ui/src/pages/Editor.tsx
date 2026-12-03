@@ -144,6 +144,8 @@ import {QuerySelectionModal} from '@/components/modals/QuerySelectionModal';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExplainSelectionModal} from '@/components/modals/ExplainSelectionModal';
 import {DmlPreviewModal} from '@/components/modals/DmlPreviewModal';
+import {DeleteImpactModal} from '@/components/modals/DeleteImpactModal';
+import {useDeleteImpactConfirmation} from '@/hooks/useDeleteImpactConfirmation';
 import {useTabSwitcher} from '@/hooks/useTabSwitcher';
 import {TabSwitcherModal} from '@/components/modals/TabSwitcherModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -617,6 +619,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         resolve: resolveDangerousQuery,
     } = useQueryGuards(activeConnectionId);
     const guardProductionWrite = useProductionGuard();
+    const {confirmDeleteImpact, modalProps: deleteImpactModalProps} = useDeleteImpactConfirmation(
+        client,
+        activeConnectionId,
+        activeCapabilities,
+    );
     const tabSwitcher = useTabSwitcher({
         tabs,
         activeTabId,
@@ -4359,6 +4366,19 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         if (updates.length === 0 && deletions.length === 0 && insertions.length === 0) return;
 
+        const dataChangeScope = getTableDataChangeScope(
+            activeCapabilities,
+            isMultiDb ? activeTabQuerySchema : activeTab?.schema,
+            activeSchema,
+            activeTab?.database,
+        );
+        if (
+            deletions.length > 0 &&
+            !(await confirmDeleteImpact(activeTable, deletions, dataChangeScope))
+        ) {
+            return;
+        }
+
         // Production safety: grid edits are writes, confirm before committing.
         if (!(await guardProductionWrite(activeConnectionId))) return;
 
@@ -4366,13 +4386,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         try {
             const promises = [];
-
-            const dataChangeScope = getTableDataChangeScope(
-                activeCapabilities,
-                isMultiDb ? activeTabQuerySchema : activeTab?.schema,
-                activeSchema,
-                activeTab?.database,
-            );
 
             // Deletions
             if (deletions.length > 0) {
@@ -4576,6 +4589,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         showAlert,
         rowIdentity,
         guardProductionWrite,
+        confirmDeleteImpact,
     ]);
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
@@ -7322,6 +7336,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }}
                 onClose={() => setIsExplainSelectionOpen(false)}
             />
+            <DeleteImpactModal {...deleteImpactModalProps} />
             <DmlPreviewModal
                 isOpen={isDmlPreviewOpen}
                 onClose={() => {

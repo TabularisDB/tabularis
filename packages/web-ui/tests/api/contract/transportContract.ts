@@ -612,6 +612,33 @@ export function defineTransportContractSuite(
                 result: QUERY_RESULT,
             });
             await expect(
+                harness.transport.call('preview_delete_impact', {
+                    connectionId: 'query-fixture',
+                    table: 'authors',
+                    rows: [{id: 1}],
+                }),
+            ).resolves.toEqual({
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
+            });
+            await expect(
                 harness.transport.call('cancel_query', {
                     connectionId: 'query-fixture',
                     queryRequestId: 'query-request-1',
@@ -1651,6 +1678,34 @@ async function handleRequest(
                 triggers: 0,
                 rules: 0,
                 result: QUERY_RESULT,
+            },
+        },
+        preview_delete_impact: {
+            request: {
+                connectionId: 'query-fixture',
+                table: 'authors',
+                rows: [{id: 1}],
+            },
+            response: {
+                status: 'checked',
+                entries: [
+                    {
+                        table: 'books',
+                        schema: null,
+                        constraint: 'fk_books_author',
+                        columns: ['author_id'],
+                        via: 'authors',
+                        depth: 1,
+                        action: 'cascade',
+                        rows: 2,
+                        cycle: false,
+                    },
+                ],
+                blocked: false,
+                limitReached: false,
+                maxDepth: 3,
+                rowCap: 1000,
+                timeoutSecs: 15,
             },
         },
         cancel_query: {

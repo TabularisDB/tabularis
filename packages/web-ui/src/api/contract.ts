@@ -369,6 +369,40 @@ export interface DmlPreview {
     result: QueryResult;
 }
 
+export interface PreviewDeleteImpactRequest extends MetadataRequest {
+    table: string;
+    /** The identity of each row to delete, as `delete_record` gets it. */
+    rows: Record<string, unknown>[];
+    /** Check even when there are more rows than `rowCap`. */
+    force?: boolean;
+}
+
+export type DeleteImpactAction = 'cascade' | 'setNull' | 'setDefault' | 'block' | 'unknown';
+
+export interface DeleteImpactEntry {
+    table: string;
+    schema: string | null;
+    constraint: string;
+    columns: string[];
+    /** The table whose deleted rows these rows reference. */
+    via: string;
+    depth: number;
+    action: DeleteImpactAction;
+    rows: number;
+    /** The cascade reached a table already on its path and was not followed further. */
+    cycle: boolean;
+}
+
+export interface DeleteImpact {
+    status: 'checked' | 'unsupported' | 'tooManyRows' | 'timedOut';
+    entries: DeleteImpactEntry[];
+    blocked: boolean;
+    limitReached: boolean;
+    maxDepth: number;
+    rowCap: number;
+    timeoutSecs: number;
+}
+
 export interface CancelQueryRequest extends ConnectionIdRequest {
     queryRequestId?: RequestId;
 }
@@ -1256,6 +1290,7 @@ export interface CommandMap {
     >;
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
+    preview_delete_impact: CommandDefinition<PreviewDeleteImpactRequest, DeleteImpact, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
     get_server_now: CommandDefinition<ConnectionIdRequest, string, 'database'>;
 

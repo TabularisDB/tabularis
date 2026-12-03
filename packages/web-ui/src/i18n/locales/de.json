@@ -2329,6 +2329,35 @@
       "copyDetailsFailed": "Knotendetails konnten nicht in die Zwischenablage kopiert werden",
       "nodeDetails": "Knotendetails"
     },
+    "deleteImpact": {
+      "title": "Aus {{table}} löschen?",
+      "subtitle": "Zu löschende Zeilen: {{rows}}",
+      "loading": "Prüfe, welche Zeilen auf die Auswahl verweisen…",
+      "error": "Verweise konnten nicht geprüft werden: {{error}}",
+      "tooManyRows": "Ausgewählte Zeilen: {{rows}}. Die Verweisprüfung läuft für höchstens {{cap}} Zeilen.",
+      "timedOut": "Die Verweisprüfung wurde nach {{seconds}} s abgebrochen. Zeilen in anderen Tabellen können trotzdem gelöscht oder geändert werden.",
+      "blocked": "Andere Zeilen verweisen auf diese Auswahl und ein Fremdschlüssel verbietet das Löschen. Entferne oder ändere diese Zeilen zuerst.",
+      "summary": "Auswirkung je Aktion",
+      "colTable": "Tabelle",
+      "colReferences": "Verweist",
+      "colRows": "Zeilen",
+      "colEffect": "Auswirkung",
+      "limitReached": "Nur Verweise bis zu {{depth}} Ebenen tief wurden gezählt. Tiefere Kaskaden werden nicht angezeigt.",
+      "cycle": "↺ markiert eine Tabelle, die auf sich selbst oder eine frühere Tabelle verweist. Ihre Zeilen werden je Ebene gezählt.",
+      "canDiffer": "Die Zahlen gelten jetzt und können sich bis zum Löschen ändern. Trigger sind nicht berücksichtigt.",
+      "cancel": "Abbrechen",
+      "skip": "Ohne Prüfung löschen",
+      "checkAnyway": "Trotzdem prüfen",
+      "deleteWithoutCheck": "Ohne Prüfung löschen",
+      "confirm": "Löschen",
+      "action": {
+        "cascade": "Mitgelöscht",
+        "setNull": "Auf NULL gesetzt",
+        "setDefault": "Auf Standardwert gesetzt",
+        "block": "Verhindert Löschen",
+        "unknown": "Nicht gemeldet"
+      }
+    },
     "dmlPreview": {
       "action": "Änderungen vorschauen",
       "title": "Änderungen vorschauen",

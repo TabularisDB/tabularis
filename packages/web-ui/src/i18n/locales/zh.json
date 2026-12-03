@@ -2295,6 +2295,35 @@
       "copyDetailsFailed": "无法将节点详情复制到剪贴板",
       "nodeDetails": "节点详情"
     },
+    "deleteImpact": {
+      "title": "从 {{table}} 删除？",
+      "subtitle": "要删除的行：{{rows}}",
+      "loading": "正在检查哪些行引用了所选内容…",
+      "error": "无法检查引用：{{error}}",
+      "tooManyRows": "已选行数：{{rows}}。引用检查最多针对 {{cap}} 行运行。",
+      "timedOut": "引用检查在 {{seconds}} 秒后停止。其他表中的行仍可能被删除或修改。",
+      "blocked": "其他行引用了所选内容，外键禁止删除。请先删除或修改这些行。",
+      "summary": "按操作统计的影响",
+      "colTable": "表",
+      "colReferences": "引用",
+      "colRows": "行数",
+      "colEffect": "影响",
+      "limitReached": "只统计了 {{depth}} 层以内的引用，更深的级联未显示。",
+      "cycle": "↺ 表示引用自身或前面某个表的表，其行按层分别统计。",
+      "canDiffer": "计数基于当前数据，删除前可能变化。不包括触发器。",
+      "cancel": "取消",
+      "skip": "不检查直接删除",
+      "checkAnyway": "仍要检查",
+      "deleteWithoutCheck": "不检查直接删除",
+      "confirm": "删除",
+      "action": {
+        "cascade": "一并删除",
+        "setNull": "设为 NULL",
+        "setDefault": "设为默认值",
+        "block": "阻止删除",
+        "unknown": "未报告"
+      }
+    },
     "dmlPreview": {
       "action": "预览更改",
       "title": "预览更改",
