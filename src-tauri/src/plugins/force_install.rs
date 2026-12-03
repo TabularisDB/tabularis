@@ -27,10 +27,11 @@ pub const MIGRATABLE_DRIVERS: &[(&str, &str)] = &[("postgres", "postgresql")];
 
 /// Oldest release of a replacement plugin that can stand in for the built-in
 /// driver it replaces. The built-in PostgreSQL driver connected through a Unix
-/// socket and copied tables; an older plugin silently dials TCP instead of the
-/// socket (rc.14 and before) and cannot copy. A plugin below the floor is
-/// updated before connections move to it.
-pub const MINIMUM_PLUGIN_VERSIONS: &[(&str, &str)] = &[("postgresql", "1.0.0-rc.15")];
+/// socket and copied tables. rc.14 and before silently dial TCP instead of the
+/// socket and cannot copy; rc.15 copies but can return a row twice or change a
+/// value on read-back, which rc.16 fixes. A plugin below the floor is updated
+/// before connections move to it.
+pub const MINIMUM_PLUGIN_VERSIONS: &[(&str, &str)] = &[("postgresql", "1.0.0-rc.16")];
 
 /// The floor for `plugin_id`, if it has one.
 pub fn minimum_plugin_version(plugin_id: &str) -> Option<&'static str> {

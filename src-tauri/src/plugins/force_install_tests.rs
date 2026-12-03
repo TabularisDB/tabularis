@@ -355,16 +355,16 @@ fn the_activation_event_payload_matches_what_the_frontend_declares() {
 #[test]
 fn the_minimum_plugin_version_is_semver_not_text() {
     use super::force_install::{meets_minimum, minimum_plugin_version};
-    assert_eq!(minimum_plugin_version("postgresql"), Some("1.0.0-rc.15"));
+    assert_eq!(minimum_plugin_version("postgresql"), Some("1.0.0-rc.16"));
     assert_eq!(minimum_plugin_version("mysql"), None);
-    assert!(meets_minimum("1.0.0-rc.15", "1.0.0-rc.15"));
-    assert!(meets_minimum("1.0.0-rc.16", "1.0.0-rc.15"));
-    // rc.9 sorts after rc.15 as text, and is older as a version.
-    assert!(!meets_minimum("1.0.0-rc.9", "1.0.0-rc.15"));
-    assert!(!meets_minimum("1.0.0-rc.14", "1.0.0-rc.15"));
-    assert!(meets_minimum("1.0.0", "1.0.0-rc.15"));
-    assert!(meets_minimum("2.0.0", "1.0.0-rc.15"));
-    assert!(!meets_minimum("garbage", "1.0.0-rc.15"));
+    assert!(meets_minimum("1.0.0-rc.16", "1.0.0-rc.16"));
+    assert!(meets_minimum("1.0.0-rc.17", "1.0.0-rc.16"));
+    // rc.9 sorts after rc.16 as text, and is older as a version.
+    assert!(!meets_minimum("1.0.0-rc.9", "1.0.0-rc.16"));
+    assert!(!meets_minimum("1.0.0-rc.15", "1.0.0-rc.16"));
+    assert!(meets_minimum("1.0.0", "1.0.0-rc.16"));
+    assert!(meets_minimum("2.0.0", "1.0.0-rc.16"));
+    assert!(!meets_minimum("garbage", "1.0.0-rc.16"));
 }
 
 fn install_fake_plugin(plugins_dir: &std::path::Path, id: &str, version: &str) {
@@ -388,9 +388,9 @@ fn an_installed_plugin_below_its_minimum_is_not_current() {
         !installed_plugin_is_current(&plugins, "postgresql"),
         "not installed"
     );
-    install_fake_plugin(&plugins, "postgresql", "1.0.0-rc.14");
-    assert!(!installed_plugin_is_current(&plugins, "postgresql"));
     install_fake_plugin(&plugins, "postgresql", "1.0.0-rc.15");
+    assert!(!installed_plugin_is_current(&plugins, "postgresql"));
+    install_fake_plugin(&plugins, "postgresql", "1.0.0-rc.16");
     assert!(installed_plugin_is_current(&plugins, "postgresql"));
     install_fake_plugin(&plugins, "other", "0.0.1");
     assert!(
@@ -441,7 +441,7 @@ async fn register_fake_postgresql_driver() {
     let manifest = crate::drivers::driver_trait::PluginManifest {
         id: "postgresql".into(),
         name: "postgresql".into(),
-        version: "1.0.0-rc.15".into(),
+        version: "1.0.0-rc.16".into(),
         description: String::new(),
         default_port: None,
         capabilities: Default::default(),
@@ -471,7 +471,7 @@ async fn connections_stay_on_the_builtin_id_while_the_installed_plugin_is_too_ol
     let dir = tempfile::tempdir().unwrap();
     let runtime = runtime_in(dir.path());
     save_postgres_connection(&runtime);
-    install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.14");
+    install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.15");
     register_fake_postgresql_driver().await;
 
     assert_eq!(
@@ -480,7 +480,7 @@ async fn connections_stay_on_the_builtin_id_while_the_installed_plugin_is_too_ol
     );
     assert_eq!(saved_driver(&runtime), "postgres");
 
-    install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.15");
+    install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.16");
     let outcome = super::force_install::migrate_ready_connections_result(&runtime).await;
     crate::drivers::registry::unregister_driver("postgresql").await;
     assert_eq!(outcome, Ok(true), "{outcome:?}");
