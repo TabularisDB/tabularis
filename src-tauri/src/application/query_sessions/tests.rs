@@ -110,7 +110,7 @@ fn overlapping_read_completion_keeps_later_transaction_registered() {
     report(&runtime, read, Some(false), PendingChange::default());
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
     report(&runtime, begin, Some(true), PendingChange::default());
-    let released = take_matching(owner, Some("db"));
+    let released = take_matching(owner, Some("db"), None);
     assert_eq!(
         released.len(),
         1,
@@ -362,7 +362,7 @@ async fn release_connection_counts_only_that_connections_sessions() {
         release_connection(&runtime, owner, "release-count-db").await,
         0
     );
-    assert_eq!(take_matching(owner, None).len(), 1);
+    assert_eq!(take_matching(owner, None, None).len(), 1);
     forget(owner);
 }
 
@@ -1142,32 +1142,93 @@ async fn provisioning_waits_for_the_release_of_a_busy_session() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn provisioning_waits_for_a_release_a_closed_tab_started() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = noop_runtime(&root);
+    let (runtime, events) = recording_runtime(&root);
     let owner = Some(Uuid::new_v4());
     let mut held = held_release_driver();
     let update = run(owner, "closing-db", "tab", held.driver.clone(), true);
     let key = update.key().to_string();
     report(&runtime, update, Some(true), pending_writes(1));
+    // Another tab of the connection shows when provisioning reached its
+    // wait: it is detached just before, and its release returns at once.
+    let other = run(owner, "closing-db", "other", sqlite(), true);
+    let other_key = other.key().to_string();
+    report(&runtime, other, Some(true), pending_writes(1));
     let closing = tokio::spawn({
         let runtime = runtime.clone();
         async move { release(&runtime, owner, "closing-db", "tab").await }
     });
     held.started().await;
 
-    let releasing = tokio::spawn({
+    let mut releasing = tokio::spawn({
         let runtime = runtime.clone();
         async move { release_provisioned_connection(&runtime, "closing-db").await }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    assert!(
-        !releasing.is_finished(),
-        "the plugin still holds the old session"
-    );
+    released(&other_key).await;
+    let other_closed = state_events(&events)
+        .iter()
+        .any(|event| event["session_id"] == "other" && event["in_transaction"] == false);
+    assert!(other_closed, "provisioning detached the other tab");
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(100), &mut releasing).await;
+    assert!(waited.is_err(), "the plugin still holds the old session");
 
     held.finish.send(()).unwrap();
     releasing.await.unwrap();
     assert!(!sessions().lock().unwrap().contains_key(&key));
     closing.await.unwrap().unwrap();
+}
+
+/// Events that note whether each closed state was published while the
+/// session table was locked.
+#[derive(Default)]
+struct LockWitness {
+    closed_outside_the_lock: Mutex<Vec<serde_json::Value>>,
+}
+
+impl crate::runtime::events::RuntimeEvents for LockWitness {
+    fn emit(&self, event: &str, payload: serde_json::Value) -> Result<(), String> {
+        let closed = event == "session-transaction-state" && payload["in_transaction"] == false;
+        if closed && sessions().try_lock().is_ok() {
+            self.closed_outside_the_lock.lock().unwrap().push(payload);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn closed_states_are_published_while_the_keys_are_reserved() {
+    let root = tempfile::tempdir().unwrap();
+    let witness = Arc::new(LockWitness::default());
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        witness.clone(),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    let owner = Some(Uuid::new_v4());
+    for tab in ["closed", "disconnected", "provisioned"] {
+        let busy = run(owner, "witness-db", tab, sqlite(), true);
+        report(&runtime, busy, Some(true), pending_writes(1));
+    }
+
+    release(&runtime, owner, "witness-db", "closed")
+        .await
+        .unwrap();
+    let detach_one = |tab: &'static str| {
+        move |session: &Session| session.owner == owner && session.tab_id == tab
+    };
+    for mut detached in detach_where(detach_one("disconnected"), Some(&runtime)) {
+        detached.release_in_background();
+    }
+    release_provisioned_connection(&runtime, "witness-db").await;
+
+    assert_eq!(
+        *witness.closed_outside_the_lock.lock().unwrap(),
+        Vec::<serde_json::Value>::new(),
+        "a busy session released in between could free its key for a new one"
+    );
+    forget(owner);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

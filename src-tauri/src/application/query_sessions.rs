@@ -352,13 +352,14 @@ pub async fn release(
     tab_id: &str,
 ) -> Result<(), String> {
     let key = key(owner, connection_id, tab_id);
-    let release = detach(
-        &mut sessions().lock().unwrap_or_else(|e| e.into_inner()),
-        &key,
-    );
-    // Told while the key is still reserved: a session created under it once
-    // the release ends must not be reported closed.
-    emit_state(runtime, owner, TabState::closed(connection_id, tab_id));
+    let release = {
+        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+        let release = detach(&mut sessions, &key);
+        // Told under the lock, while the key is still reserved: a session
+        // created under it once the release ends must not be reported closed.
+        emit_state(runtime, owner, TabState::closed(connection_id, tab_id));
+        release
+    };
     if let Some(release) = release {
         let _ = release.start().await;
     }
@@ -369,6 +370,7 @@ pub async fn release(
 /// released when the operation still using it ends.
 struct Detached {
     owner: Option<Uuid>,
+    connection_id: String,
     tab_id: String,
     key: String,
     instance: u64,
@@ -441,24 +443,41 @@ async fn wait_released(key: &str, instance: u64) {
     }
 }
 
-fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<Detached> {
-    detach_where(|session| {
-        session.owner == owner && connection_id.is_none_or(|id| session.connection_id == id)
-    })
-}
-
-/// Detach every session `matches` selects, except those already being
-/// released.
-fn detach_where(matches: impl Fn(&Session) -> bool) -> Vec<Detached> {
-    detach_in(
-        &mut sessions().lock().unwrap_or_else(|e| e.into_inner()),
-        matches,
+fn take_matching(
+    owner: Option<Uuid>,
+    connection_id: Option<&str>,
+    announce: Option<&RuntimeContext>,
+) -> Vec<Detached> {
+    detach_where(
+        |session| {
+            session.owner == owner && connection_id.is_none_or(|id| session.connection_id == id)
+        },
+        announce,
     )
 }
 
+/// Detach every session `matches` selects, except those already being
+/// released, and tell the editor through `announce` that their tabs are
+/// closed.
+fn detach_where(
+    matches: impl Fn(&Session) -> bool,
+    announce: Option<&RuntimeContext>,
+) -> Vec<Detached> {
+    detach_in(
+        &mut sessions().lock().unwrap_or_else(|e| e.into_inner()),
+        matches,
+        announce,
+    )
+}
+
+/// The closed state is published under the session lock, while each key is
+/// still reserved: once the lock is released, a busy session can end, be
+/// released, and its key be taken by a new session that the event would
+/// then report closed.
 fn detach_in(
     sessions: &mut HashMap<String, Session>,
     matches: impl Fn(&Session) -> bool,
+    announce: Option<&RuntimeContext>,
 ) -> Vec<Detached> {
     let keys: Vec<_> = sessions
         .iter()
@@ -468,17 +487,26 @@ fn detach_in(
                 key.clone(),
                 session.instance,
                 session.owner,
+                session.connection_id.clone(),
                 session.tab_id.clone(),
             )
         })
         .collect();
     keys.into_iter()
-        .map(|(key, instance, owner, tab_id)| Detached {
-            release: detach(sessions, &key),
-            owner,
-            tab_id,
-            key,
-            instance,
+        .map(|(key, instance, owner, connection_id, tab_id)| {
+            let detached = Detached {
+                release: detach(sessions, &key),
+                owner,
+                connection_id,
+                tab_id,
+                key,
+                instance,
+            };
+            if let Some(runtime) = announce {
+                let closed = TabState::closed(&detached.connection_id, &detached.tab_id);
+                emit_state(runtime, detached.owner, closed);
+            }
+            detached
         })
         .collect()
 }
@@ -510,21 +538,16 @@ pub async fn release_connection(
     owner: Option<Uuid>,
     connection_id: &str,
 ) -> usize {
-    let released = take_matching(owner, Some(connection_id));
+    let released = take_matching(owner, Some(connection_id), Some(runtime));
     let count = released.len();
     for mut detached in released {
-        emit_state(
-            runtime,
-            owner,
-            TabState::closed(connection_id, &detached.tab_id),
-        );
         detached.release_in_background();
     }
     count
 }
 
 pub fn clear_owner(owner: Uuid) {
-    for mut detached in take_matching(Some(owner), None) {
+    for mut detached in take_matching(Some(owner), None, None) {
         detached.release_in_background();
     }
 }
@@ -548,14 +571,12 @@ pub async fn release_provisioned_connection(runtime: &RuntimeContext, connection
             .filter(|(_, session)| session.release_when_idle && of_connection(session))
             .map(|(key, session)| (key.clone(), session.instance))
             .collect();
-        (detach_in(&mut sessions, of_connection), closing)
+        (
+            detach_in(&mut sessions, of_connection, Some(runtime)),
+            closing,
+        )
     };
     for detached in &mut detached {
-        emit_state(
-            runtime,
-            detached.owner,
-            TabState::closed(connection_id, &detached.tab_id),
-        );
         detached.release_in_background();
     }
     let detached = detached
