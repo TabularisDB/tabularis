@@ -163,6 +163,49 @@ async fn datagrip_parses_xml() {
 }
 
 #[tokio::test]
+async fn datagrip_reads_group_and_falls_back_to_group_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ds = tmp.path().join("DataGrip2026.3/options/dataSources.xml");
+    write(
+        &ds,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="DataSourceManagerImpl">
+    <data-source name="Current" group="Work" uuid="u-1">
+      <driver-ref>postgresql</driver-ref>
+      <jdbc-url>jdbc:postgresql://current.db:5432/app</jdbc-url>
+    </data-source>
+    <data-source name="Older" group-name="Legacy" uuid="u-2">
+      <driver-ref>postgresql</driver-ref>
+      <jdbc-url>jdbc:postgresql://older.db:5432/app</jdbc-url>
+    </data-source>
+    <data-source name="Ungrouped" group="" uuid="u-3">
+      <driver-ref>postgresql</driver-ref>
+      <jdbc-url>jdbc:postgresql://loose.db:5432/app</jdbc-url>
+    </data-source>
+  </component>
+</project>"#,
+    );
+
+    let importer = DataGripImporter::with_root(tmp.path().to_path_buf());
+    let env = importer.import(false, None).await.unwrap();
+    let group_of = |name: &str| {
+        env.connections
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap()
+            .group_name
+            .as_deref()
+    };
+    assert_eq!(group_of("Current"), Some("Work"));
+    assert_eq!(group_of("Older"), Some("Legacy"));
+    assert_eq!(group_of("Ungrouped"), None);
+    let mut groups = env.group_names.clone();
+    groups.sort_unstable();
+    assert_eq!(groups, ["Legacy", "Work"]);
+}
+
+#[tokio::test]
 async fn datagrip_normalizes_raw_ssl_mode() {
     let tmp = tempfile::tempdir().unwrap();
     let ds = tmp.path().join("DataGrip2024.3/options/dataSources.xml");
