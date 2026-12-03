@@ -1950,6 +1950,12 @@ async fn active_connections(state: &ApplicationState, session_id: Option<Uuid>) 
         .unwrap_or_default()
 }
 
+/// A number no earlier hold of any connection has had.
+fn next_hold_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub async fn register_active_connection(
     runtime: &RuntimeContext,
     state: Option<&ApplicationState>,
@@ -1957,13 +1963,19 @@ pub async fn register_active_connection(
     connection_id: String,
 ) {
     if let (Some(state), Some(session_id)) = (state, session_id) {
-        state
+        let mut sessions = state
             .web_active_connections
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(|error| error.into_inner());
+        sessions
             .entry(session_id)
             .or_default()
             .insert(connection_id.clone());
+        state
+            .web_hold_generations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert((session_id, connection_id.clone()), next_hold_generation());
     }
     crate::health_check::register_connection(connection_id).await;
     emit_active_connections(runtime, state, session_id).await;

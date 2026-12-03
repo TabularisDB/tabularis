@@ -194,20 +194,89 @@ fn owners(state: &ApplicationState, connection_id: &str) -> Vec<Uuid> {
         .collect()
 }
 
-/// Remove `connection_id` from every session and return the sessions that held it.
-fn take_owners(state: &ApplicationState, connection_id: &str) -> Vec<Uuid> {
+/// One session's hold of a connection: the session and the generation its
+/// hold got when it opened the connection (`web_hold_generations`). A later
+/// open by the same session is a different hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Hold {
+    session: Uuid,
+    generation: u64,
+}
+
+/// Remove `connection_id` from every session and return the holds taken.
+fn take_holds(state: &ApplicationState, connection_id: &str) -> Vec<Hold> {
     let mut sessions = state
         .web_active_connections
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let mut owners = Vec::new();
+    let generations = state
+        .web_hold_generations
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let mut holds = Vec::new();
     sessions.retain(|session_id, connections| {
         if connections.remove(connection_id) {
-            owners.push(*session_id);
+            holds.push(Hold {
+                session: *session_id,
+                generation: generations
+                    .get(&(*session_id, connection_id.to_string()))
+                    .copied()
+                    .unwrap_or(0),
+            });
         }
         !connections.is_empty()
     });
-    owners
+    holds
+}
+
+/// Whether `hold` is still the session's latest hold of `connection_id`, that
+/// is, the session has not opened the connection again since the hold was
+/// taken (whether or not it still holds the reopened one).
+fn is_latest_hold(state: &ApplicationState, connection_id: &str, hold: Hold) -> bool {
+    state
+        .web_hold_generations
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(hold.session, connection_id.to_string()))
+        .copied()
+        .unwrap_or(0)
+        == hold.generation
+}
+
+/// What belongs to one lifetime of a connection's pools: the tab sessions and
+/// routine debuggers of the sessions that held it. Taken in the same step as
+/// the pools leave the registry, so anything opened afterwards, which can only
+/// use a new pool, is never part of it.
+struct BoundToPools {
+    tab_sessions: crate::application::query_sessions::TakenTabSessions,
+    debuggers: crate::application::routine_debug::TakenDebuggers,
+}
+
+impl BoundToPools {
+    fn take(sessions: &[Uuid], connection_id: &str) -> Self {
+        let owners: Vec<Option<Uuid>> = sessions.iter().copied().map(Some).collect();
+        let tab_sessions =
+            crate::application::query_sessions::take_connection(&owners, connection_id);
+        let mut debuggers = crate::application::routine_debug::TakenDebuggers::default();
+        for owner in &owners {
+            debuggers.merge(crate::application::routine_debug::take(
+                *owner,
+                Some(connection_id),
+            ));
+        }
+        Self {
+            tab_sessions,
+            debuggers,
+        }
+    }
+
+    /// Release what was taken. Returns how many tab sessions were released.
+    async fn release(self, runtime: &RuntimeContext) -> usize {
+        let released =
+            crate::application::query_sessions::release_taken(runtime, self.tab_sessions);
+        crate::application::routine_debug::release_taken(self.debuggers).await;
+        released
+    }
 }
 
 /// The connection's SSH tunnel lease, taken before resolving, and its resolved
@@ -284,7 +353,7 @@ async fn recover_connection(
     let recovery = async {
         let (_, params) = resolve_off_thread(runtime, state, connection_id).await?;
         let released_sessions = if is_builtin_driver(&params.driver) {
-            close_connection_resources(runtime, &owners(state, connection_id), connection_id).await
+            close_connection_resources(runtime, state, connection_id).await
         } else {
             0
         };
@@ -333,60 +402,74 @@ async fn recover_connection(
 
 /// Take the connection away from every session that holds it, close its
 /// pools, and tell those sessions.
+///
+/// Everything this cleanup acts on is taken in one step, under the pool
+/// registry write lock, as the failed pools leave the registry: the holds
+/// (each with its generation), their tab sessions and their routine debuggers.
+/// No pool can be opened for the connection during that step, so all of it
+/// belongs to the failed pools. After it nothing is looked up again by
+/// connection ID: whatever a session opens during the awaits below (a fresh
+/// pool, a new hold, new tab sessions) is a different object and is never
+/// released. The failure is sent for a hold only if it is still the session's
+/// latest hold when the event goes out, checked with no await in between.
 async fn handle_connection_failure(
     runtime: &RuntimeContext,
     state: &ApplicationState,
     connection_id: &str,
     error: &str,
 ) {
-    // The holders are taken under the pool registry lock, as the pools leave
-    // it. A session that opens the connection afterwards gets a new pool and
-    // keeps its hold, so only the failed connection's sessions are released and
-    // only its pools are closed below. The connection stays registered while
-    // such a session holds it: sessions record their hold before registering.
-    let (retired, failed_owners) =
-        retire_pools_with(runtime, connection_id, || take_owners(state, connection_id)).await;
+    let (retired, (holds, bound)) = retire_pools_with(runtime, connection_id, || {
+        let holds = take_holds(state, connection_id);
+        let sessions: Vec<Uuid> = holds.iter().map(|hold| hold.session).collect();
+        (holds, BoundToPools::take(&sessions, connection_id))
+    })
+    .await;
+    // The connection stays registered while a session that opened it again
+    // holds it: sessions record their hold before registering.
     crate::health_check::unregister_connection_if(connection_id, || {
         owners(state, connection_id).is_empty()
     })
     .await;
-    // A session that held the failed connection can open it again before this
-    // point. Its new hold is on the fresh pool, so it is neither released nor
-    // told the connection failed.
-    let reopened = owners(state, connection_id);
-    let failed_owners: Vec<Uuid> = failed_owners
-        .into_iter()
-        .filter(|owner| !reopened.contains(owner))
-        .collect();
-    release_sessions(runtime, &failed_owners, connection_id).await;
+    bound.release(runtime).await;
     close_retired(retired, connection_id).await;
 
     let payload = serde_json::json!({
         "connectionId": connection_id,
         "error": error,
     });
-    for owner in failed_owners {
-        if let Err(e) =
-            runtime
-                .events
-                .emit_to(owner, CONNECTION_HEALTH_FAILED_EVENT, payload.clone())
-        {
+    for hold in holds {
+        if !is_latest_hold(state, connection_id, hold) {
+            continue;
+        }
+        if let Err(e) = runtime.events.emit_to(
+            hold.session,
+            CONNECTION_HEALTH_FAILED_EVENT,
+            payload.clone(),
+        ) {
             log::error!("Health check: failed to emit {CONNECTION_HEALTH_FAILED_EVENT}: {e}");
         }
-        crate::application::connections::emit_active_connections(runtime, Some(state), Some(owner))
-            .await;
+        crate::application::connections::emit_active_connections(
+            runtime,
+            Some(state),
+            Some(hold.session),
+        )
+        .await;
     }
 }
 
-/// Release the owners' tab sessions and routine debuggers on the connection,
-/// then close its pools. Returns how many tab sessions were released.
+/// Release the tab sessions and routine debuggers of the connection's holders,
+/// taken as its pools leave the registry, then close those pools. Returns how
+/// many tab sessions were released.
 async fn close_connection_resources(
     runtime: &RuntimeContext,
-    owners: &[Uuid],
+    state: &ApplicationState,
     connection_id: &str,
 ) -> usize {
-    let (retired, ()) = retire_pools_with(runtime, connection_id, || ()).await;
-    let released = release_sessions(runtime, owners, connection_id).await;
+    let (retired, bound) = retire_pools_with(runtime, connection_id, || {
+        BoundToPools::take(&owners(state, connection_id), connection_id)
+    })
+    .await;
+    let released = bound.release(runtime).await;
     close_retired(retired, connection_id).await;
     released
 }
@@ -415,22 +498,6 @@ async fn retire_pools_with<T>(
             (None, while_retiring())
         }
     }
-}
-
-/// Release the owners' tab sessions and routine debuggers on the connection.
-/// Returns how many tab sessions were released.
-async fn release_sessions(runtime: &RuntimeContext, owners: &[Uuid], connection_id: &str) -> usize {
-    let mut released = 0;
-    for owner in owners {
-        released += crate::application::query_sessions::release_connection(
-            runtime,
-            Some(*owner),
-            connection_id,
-        )
-        .await;
-        crate::application::routine_debug::release(Some(*owner), Some(connection_id)).await;
-    }
-    released
 }
 
 async fn close_retired(retired: Option<crate::pool_manager::RetiredPools>, connection_id: &str) {
