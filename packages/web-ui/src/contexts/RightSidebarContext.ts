@@ -8,6 +8,7 @@ export interface RowEditorPanelData {
     /** Original serialized primary key, or tempId for a pending insertion. */
     recordKey?: string;
     readOnly?: boolean;
+    extensionsEnabled?: boolean;
     /** Keep the touch form and its explicit draft controls until the editor closes. */
     touchMode?: boolean;
     rowData: Record<string, unknown>;
@@ -47,8 +48,8 @@ export interface RightSidebarContextValue {
     toggle: () => void;
     setActivePanel: (panel: RightSidebarPanel) => void;
     togglePin: () => void;
-    // Ref for the onChange handler — set by DataGrid, called by RowEditorPanel
-    onChangeRef: MutableRefObject<((colName: string, value: unknown) => void) | null>;
+    // Returns whether the owning grid accepted the field into its pending changes.
+    onChangeRef: MutableRefObject<((colName: string, value: unknown) => boolean) | null>;
 }
 
 export const RightSidebarContext = createContext<RightSidebarContextValue | undefined>(undefined);

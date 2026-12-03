@@ -3,6 +3,7 @@ import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/
 import {DataGrid} from '@/components/ui/DataGrid';
 import {RightSidebar} from '@/components/layout/RightSidebar';
 import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
+import {PluginSlotContext} from '@/contexts/PluginSlotContext';
 import {USE_DEFAULT_SENTINEL} from '@/utils/dataGrid';
 
 const {platform} = vi.hoisted(() => ({
@@ -290,17 +291,31 @@ describe('DataGrid touch interactions and row editor', () => {
             tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
             expect(stage.mock.calls).toEqual(present ? [['b', 'name', 'Beta edited']] : []);
             expect(stageExisting).not.toHaveBeenCalled();
+            if (present) {
+                expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+            } else {
+                const panel = within(screen.getByRole('complementary'));
+                expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+                expect(panel.getByDisplayValue('Beta edited')).toBeVisible();
+                tap(panel.getByRole('button', {name: 'rowEditor.cancel'}));
+                expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+            }
         },
     );
 
-    it.each([true, false])(
-        'resolves the original stored PK after refresh (still present=%s)',
-        async (present) => {
+    it.each(['moved', 'removed', 'read-only'])(
+        'stages only to the original stored record after refresh (%s)',
+        async (state) => {
             viewport(false, true, 820);
             const stage = vi.fn();
-            const view = (data: unknown[][]) => (
+            const view = (data: unknown[][], readonly = false) => (
                 <RightSidebarProvider>
-                    <DataGrid {...rowProps} data={data} onPendingChange={stage} />
+                    <DataGrid
+                        {...rowProps}
+                        data={data}
+                        readonly={readonly}
+                        onPendingChange={stage}
+                    />
                     <RightSidebar />
                 </RightSidebarProvider>
             );
@@ -309,11 +324,69 @@ describe('DataGrid touch interactions and row editor', () => {
             tap(cell(container, 0, 1));
             tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
             fireEvent.change(await screen.findByDisplayValue('Before'), {target: {value: 'After'}});
-            rerender(view(present ? [[7, 'Other'], original] : [[7, 'Other']]));
+            rerender(
+                view(
+                    state === 'removed' ? [[7, 'Other']] : [[7, 'Other'], original],
+                    state === 'read-only',
+                ),
+            );
             tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
-            expect(stage.mock.calls).toEqual(present ? [[{id: 5}, 'name', 'After']] : []);
+            expect(stage.mock.calls).toEqual(state === 'moved' ? [[{id: 5}, 'name', 'After']] : []);
+            if (state !== 'moved') {
+                const panel = within(screen.getByRole('complementary'));
+                expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+                expect(panel.getByDisplayValue('After')).toBeVisible();
+                rerender(view([[7, 'Other'], original]));
+                tap(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
+                expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, 'name', 'After');
+            }
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
         },
     );
+
+    it('keeps a rejected field and retries it without restaging accepted fields', async () => {
+        viewport(true, true, 360);
+        const stage = vi.fn();
+        const view = (generated: boolean) => (
+            <RightSidebarProvider>
+                <DataGrid
+                    {...rowProps}
+                    data={[[7, 'Before', 'Comment']]}
+                    columnMetadata={rowProps.columnMetadata.map((column) => ({
+                        ...column,
+                        is_generated: generated && column.name === 'comment',
+                    }))}
+                    onPendingChange={stage}
+                />
+                <RightSidebar />
+            </RightSidebarProvider>
+        );
+        const {container, rerender} = render(view(false));
+        tap(cell(container, 0, 1));
+        tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+        const name = await screen.findByDisplayValue('Before');
+        const comment = screen.getByDisplayValue('Comment');
+        fireEvent.change(name, {target: {value: 'Accepted'}});
+        fireEvent.change(comment, {target: {value: 'Still a draft'}});
+        rerender(view(true));
+
+        const panel = within(screen.getByRole('complementary'));
+        const stageButton = panel.getByRole('button', {name: 'rowEditor.stageChanges'});
+        tap(stageButton);
+        expect(stage).toHaveBeenCalledExactlyOnceWith({id: 7}, 'name', 'Accepted');
+        expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+        expect(comment).toHaveValue('Still a draft');
+        expect(name).toHaveValue('Accepted');
+        expect(stageButton).toBeEnabled();
+
+        rerender(view(false));
+        tap(stageButton);
+        expect(stage.mock.calls).toEqual([
+            [{id: 7}, 'name', 'Accepted'],
+            [{id: 7}, 'comment', 'Still a draft'],
+        ]);
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    });
 
     it.each([true, false])(
         'keeps every composite PK column when a draft target moves or disappears (present=%s)',
@@ -472,24 +545,34 @@ describe('DataGrid touch interactions and row editor', () => {
     );
 
     it.each([false, true])(
-        'previews an untyped SQL BLOB without editing (transposed=%s)',
+        'previews an untyped SQL BLOB without edits or row extension context (transposed=%s)',
         async (transposed) => {
             viewport(true, true, 360);
             const stage = vi.fn();
+            const getSlotContributions = vi.fn(() => []);
             const {container} = render(
-                <RightSidebarProvider>
-                    <DataGrid
-                        readonly
-                        transposed={transposed}
-                        columns={['attachment']}
-                        data={[
-                            ['BLOB:2:application/octet-stream:AP8='],
-                            ['BLOB_UPLOAD_REF:2:application/octet-stream:example'],
-                        ]}
-                        onPendingChange={stage}
-                    />
-                    <RightSidebar />
-                </RightSidebarProvider>,
+                <PluginSlotContext.Provider
+                    value={{
+                        contributions: [],
+                        register: vi.fn(),
+                        registerAll: vi.fn(),
+                        getSlotContributions,
+                    }}
+                >
+                    <RightSidebarProvider>
+                        <DataGrid
+                            readonly
+                            transposed={transposed}
+                            columns={['attachment', 'private_note']}
+                            data={[
+                                ['BLOB:2:application/octet-stream:AP8=', 'unrelated value'],
+                                ['BLOB_UPLOAD_REF:2:application/octet-stream:example'],
+                            ]}
+                            onPendingChange={stage}
+                        />
+                        <RightSidebar />
+                    </RightSidebarProvider>
+                </PluginSlotContext.Provider>,
             );
             const plainCell = cell(container, 1, 0);
             tap(plainCell);
@@ -517,6 +600,14 @@ describe('DataGrid touch interactions and row editor', () => {
             );
             expect(platform.fetchDatabaseBlob).not.toHaveBeenCalled();
             expect(stage).not.toHaveBeenCalled();
+            expect(getSlotContributions).not.toHaveBeenCalledWith(
+                'row-editor-sidebar.header.actions',
+                expect.anything(),
+            );
+            expect(getSlotContributions).not.toHaveBeenCalledWith(
+                'row-editor-sidebar.field.after',
+                expect.anything(),
+            );
         },
     );
 

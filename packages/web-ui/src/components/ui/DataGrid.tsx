@@ -1385,19 +1385,28 @@ export const DataGrid = React.memo(function DataGrid({
         const editorData = rightSidebar.rowEditorData;
         if (!editorData || editorData.owner !== rowEditorOwner) return;
         rightSidebar.onChangeRef.current = (colName: string, value: unknown) => {
-            if (editorData.recordKey === undefined || !canEditRecordField(colName)) return;
+            if (
+                editorData.recordKey === undefined ||
+                !columns.includes(colName) ||
+                !canEditRecordField(colName)
+            )
+                return false;
             const matches = (row: MergedRow) =>
                 (row.type === 'insertion') === editorData.isInsertion &&
                 recordKey(row) === editorData.recordKey;
             // Use the original position only as a fast path: refreshes can move either kind of row.
             const atIndex = mergedRows[editorData.rowIndex];
             const mr = atIndex && matches(atIndex) ? atIndex : mergedRows.find(matches);
-            if (!mr || !canEditRecord(mr)) return;
-            if (mr.type === 'insertion' && mr.tempId) {
-                onPendingInsertionChange?.(mr.tempId, colName, value);
-            } else if (mr.type === 'existing' && pkColumns) {
-                onPendingChange?.(buildPkMap(pkColumns, mr.rowData, pkIndexMaps), colName, value);
+            if (!mr || !canEditRecord(mr)) return false;
+            if (mr.type === 'insertion' && mr.tempId && onPendingInsertionChange) {
+                onPendingInsertionChange(mr.tempId, colName, value);
+                return true;
             }
+            if (mr.type === 'existing' && pkColumns && onPendingChange) {
+                onPendingChange(buildPkMap(pkColumns, mr.rowData, pkIndexMaps), colName, value);
+                return true;
+            }
+            return false;
         };
     });
 
@@ -1443,6 +1452,7 @@ export const DataGrid = React.memo(function DataGrid({
                 recordKey: recordKey(mergedRow),
                 touchMode,
                 readOnly: !canEditRecord(mergedRow),
+                extensionsEnabled: !!columnMetadata?.length,
                 rowData,
                 originalRowData,
                 rowIndex,

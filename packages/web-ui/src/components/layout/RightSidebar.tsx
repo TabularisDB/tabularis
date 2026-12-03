@@ -51,9 +51,7 @@ export const RightSidebar = () => {
 
     // Stable onChange that delegates to the ref (always calls the latest handler)
     const handleChange = useCallback(
-        (colName: string, value: unknown) => {
-            onChangeRef.current?.(colName, value);
-        },
+        (colName: string, value: unknown) => onChangeRef.current?.(colName, value) ?? false,
         [onChangeRef],
     );
 
@@ -95,6 +93,7 @@ export const RightSidebar = () => {
                     <RowEditorPanel
                         compact={compact}
                         readOnly={rowEditorData.readOnly}
+                        extensionsEnabled={rowEditorData.extensionsEnabled}
                         rowData={rowEditorData.rowData}
                         originalRowData={rowEditorData.originalRowData}
                         rowIndex={rowEditorData.rowIndex}

@@ -14,6 +14,7 @@ interface RowEditorPanelProps {
     originalRowData?: Record<string, unknown>;
     compact?: boolean;
     readOnly?: boolean;
+    extensionsEnabled?: boolean;
     rowIndex: number;
     isInsertion: boolean;
     columns: Array<{
@@ -26,7 +27,7 @@ interface RowEditorPanelProps {
     autoIncrementColumns?: string[];
     defaultValueColumns?: string[];
     nullableColumns?: string[];
-    onChange: (colName: string, value: unknown) => void;
+    onChange: (colName: string, value: unknown) => boolean;
     focusField?: string;
     /** Incremented to re-trigger focus even when focusField value is the same */
     focusTrigger?: number;
@@ -46,6 +47,7 @@ export const RowEditorPanel = ({
     originalRowData,
     compact = false,
     readOnly = false,
+    extensionsEnabled = false,
     rowIndex,
     isInsertion,
     columns,
@@ -71,33 +73,50 @@ export const RowEditorPanel = ({
     // The sidebar is outside the pane provider. Its row can belong to a
     // different connection than the globally active one.
     const rowDriver = connectionId ? (connectionDataMap[connectionId]?.driver ?? null) : null;
-    const {editedData, updateField} = useRowEditor({initialData: rowData, onChange});
+    const {editedData, updateField} = useRowEditor({initialData: rowData});
+    const showExtensions = extensionsEnabled && !readOnly;
     // Compact editing has an explicit apply/cancel step; applying stages changes
     // in the grid. The result toolbar still owns writing them to the database.
     const [draft, setDraft] = useState<{
         base: Record<string, unknown>;
         values: Record<string, unknown>;
+        stageRejected?: boolean;
     } | null>(null);
-    const draftValues = draft?.base === rowData ? draft.values : undefined;
-    const useDraft = compact || !!draftValues;
-    const displayedData = draftValues ? {...editedData, ...draftValues} : editedData;
+    const currentDraft = draft?.base === rowData ? draft : null;
+    const useDraft = compact || !!currentDraft;
+    const displayedData = currentDraft ? {...editedData, ...currentDraft.values} : editedData;
     const changeField = (name: string, value: unknown) => {
         if (readOnly || columns.find((column) => column.name === name)?.isGenerated) return;
         if (useDraft) {
-            setDraft((previous) => ({
-                base: rowData,
-                values: {...(previous?.base === rowData ? previous.values : {}), [name]: value},
-            }));
-        } else updateField(name, value);
+            setDraft((previous) => {
+                const current = previous?.base === rowData ? previous : null;
+                return {
+                    ...current,
+                    base: rowData,
+                    values: {...current?.values, [name]: value},
+                };
+            });
+        } else if (onChange(name, value)) {
+            updateField(name, value);
+        }
     };
-    const changedFields = Object.entries(draftValues ?? {}).filter(
+    const changedFields = Object.entries(currentDraft?.values ?? {}).filter(
         ([name, value]) => !Object.is(value, editedData[name]),
     );
     const applyDraft = () => {
         if (readOnly) return;
+        const rejected: [string, unknown][] = [];
         for (const [name, value] of changedFields) {
-            if (!columns.find((column) => column.name === name)?.isGenerated)
+            const column = columns.find((field) => field.name === name);
+            if (column && !column.isGenerated && onChange(name, value)) {
                 updateField(name, value);
+            } else {
+                rejected.push([name, value]);
+            }
+        }
+        if (rejected.length > 0) {
+            setDraft({base: rowData, values: Object.fromEntries(rejected), stageRejected: true});
+            return;
         }
         setDraft(null);
         onClose();
@@ -147,20 +166,22 @@ export const RowEditorPanel = ({
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
-                    <SlotAnchor
-                        name="row-editor-sidebar.header.actions"
-                        context={{
-                            connectionId: connectionId ?? null,
-                            tableName: tableName ?? null,
-                            schema: schema ?? null,
-                            database: database ?? null,
-                            driver: rowDriver,
-                            rowData,
-                            rowIndex,
-                            isInsertion,
-                        }}
-                        className="flex items-center gap-1"
-                    />
+                    {showExtensions && (
+                        <SlotAnchor
+                            name="row-editor-sidebar.header.actions"
+                            context={{
+                                connectionId: connectionId ?? null,
+                                tableName: tableName ?? null,
+                                schema: schema ?? null,
+                                database: database ?? null,
+                                driver: rowDriver,
+                                rowData,
+                                rowIndex,
+                                isInsertion,
+                            }}
+                            className="flex items-center gap-1"
+                        />
+                    )}
                     {onTogglePin && (
                         <button
                             type="button"
@@ -240,28 +261,36 @@ export const RowEditorPanel = ({
                                     database={database}
                                 />
                             </fieldset>
-                            <SlotAnchor
-                                name="row-editor-sidebar.field.after"
-                                context={{
-                                    connectionId: connectionId ?? null,
-                                    tableName: tableName ?? null,
-                                    schema: schema ?? null,
-                                    database: database ?? null,
-                                    driver: rowDriver,
-                                    columnName: column.name,
-                                    rowData: displayedData,
-                                    rowIndex,
-                                    isInsertion,
-                                    onFieldChange: (value: unknown) =>
-                                        changeField(column.name, value),
-                                }}
-                            />
+                            {showExtensions && !disabled && (
+                                <SlotAnchor
+                                    name="row-editor-sidebar.field.after"
+                                    context={{
+                                        connectionId: connectionId ?? null,
+                                        tableName: tableName ?? null,
+                                        schema: schema ?? null,
+                                        database: database ?? null,
+                                        driver: rowDriver,
+                                        columnName: column.name,
+                                        // Unstaged drafts stay in the form, not the guest context.
+                                        rowData: editedData,
+                                        rowIndex,
+                                        isInsertion,
+                                        onFieldChange: (value: unknown) =>
+                                            changeField(column.name, value),
+                                    }}
+                                />
+                            )}
                         </div>
                     );
                 })}
             </div>
             {useDraft && !readOnly && (
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-default bg-base px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+                    {currentDraft?.stageRejected && changedFields.length > 0 && (
+                        <p role="alert" className="w-full text-sm text-accent-error">
+                            {t('dataGrid.pasteNotEditable')}
+                        </p>
+                    )}
                     <button
                         type="button"
                         className="min-h-10 rounded px-2 text-sm text-secondary hover:text-primary disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"

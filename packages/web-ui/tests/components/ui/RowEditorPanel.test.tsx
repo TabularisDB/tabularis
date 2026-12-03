@@ -59,9 +59,10 @@ const props = {
     onClose: vi.fn(),
     rowData: row,
     rowIndex: 0,
+    extensionsEnabled: true,
     isInsertion: false,
     columns: [{name: 'id', type: 'integer'}],
-    onChange: vi.fn(),
+    onChange: vi.fn(() => true),
     connectionId: 'pg-pane',
     tableName: 'users',
     schema: 'tenant',
@@ -281,6 +282,41 @@ describe('RowEditorPanel plugin context', () => {
         expect(frames.every((frame) => frame.getAttribute('sandbox') === 'allow-scripts')).toBe(
             true,
         );
+    });
+
+    it('unmounts both slots when the same record becomes read-only', async () => {
+        const {rerender} = await renderWithSlotProbe(<RowEditorPanel {...props} compact />, [
+            ...slots,
+        ]);
+        await waitFor(() => expect(contextsFor('postgres').length).toBeGreaterThanOrEqual(2));
+        resetPluginSlotProbe();
+
+        rerender(
+            <RowEditorPanel {...props} compact readOnly rowData={{id: 7, secret: 'unrelated'}} />,
+        );
+        expect(getPluginProbeFrames()).toHaveLength(0);
+        expect(pluginSlotProbeContexts).toHaveLength(0);
+    });
+
+    it('sends only staged values to editable slots while a compact draft is open', async () => {
+        const {rerender} = await renderWithSlotProbe(<RowEditorPanel {...props} compact />, [
+            ...slots,
+        ]);
+        await waitFor(() => expect(contextsFor('postgres').length).toBeGreaterThanOrEqual(2));
+        resetPluginSlotProbe();
+
+        fireEvent.change(screen.getByRole('textbox'), {target: {value: 'private draft'}});
+        expect(screen.getByRole('textbox')).toHaveValue('private draft');
+        expect(props.onChange).not.toHaveBeenCalled();
+        // Retain the same row snapshot, but force a guest context update after drafting.
+        rerender(<RowEditorPanel {...props} compact schema="new-schema" />);
+        await waitFor(() => {
+            const current = contextsFor('postgres').filter(
+                (probe) => probe.schema === 'new-schema',
+            );
+            expect(current.length).toBeGreaterThanOrEqual(2);
+            for (const probe of current) expect(probe.rowData).toEqual(row);
+        });
     });
 
     it('keeps the row connection context when global focus changes', async () => {

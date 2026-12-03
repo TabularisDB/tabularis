@@ -211,8 +211,9 @@ export const FieldEditor = ({
         />
     );
 
+    // These editors enforce read-only input themselves and still offer inspection actions.
     const fieldInput =
-        disabled && !isBlob ? (
+        disabled && !isBlob && !isJson && !isLongText ? (
             <fieldset disabled className="min-w-0 opacity-80">
                 {inputElement}
             </fieldset>

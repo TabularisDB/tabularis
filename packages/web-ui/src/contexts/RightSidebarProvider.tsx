@@ -1,6 +1,7 @@
 import {type ReactNode, useCallback, useMemo, useRef, useState} from 'react';
 import {
     RightSidebarContext,
+    type RightSidebarContextValue,
     type RightSidebarPanel,
     type RowEditorPanelData,
 } from './RightSidebarContext';
@@ -13,7 +14,7 @@ export const RightSidebarProvider = ({children}: {children: ReactNode}) => {
 
     // Ref for the onChange handler — set by DataGrid, called by RowEditorPanel.
     // This avoids storing closures in state (which go stale).
-    const onChangeRef = useRef<((colName: string, value: unknown) => void) | null>(null);
+    const onChangeRef = useRef<RightSidebarContextValue['onChangeRef']['current']>(null);
 
     const openRowEditor = useCallback((data: RowEditorPanelData) => {
         setRowEditorData(data);
