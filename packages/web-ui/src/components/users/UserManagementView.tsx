@@ -844,6 +844,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                             type="text"
                                             value={addSchema}
                                             onChange={(e) => setAddSchema(e.target.value)}
+                                            aria-label={t('userManagement.scopeSchemaOption')}
                                             placeholder={t('userManagement.schemaPlaceholder')}
                                             autoFocus
                                             spellCheck={false}

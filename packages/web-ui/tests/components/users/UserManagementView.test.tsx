@@ -188,10 +188,7 @@ describe('UserManagementView', () => {
         // Add a new schema scope via the schema/database switcher
         await user.click(screen.getByRole('button', {name: 'userManagement.addScope'}));
         await user.selectOptions(screen.getByLabelText('userManagement.scopeType'), 'schema');
-        await user.type(
-            screen.getByPlaceholderText('userManagement.schemaPlaceholder'),
-            'analytics',
-        );
+        await user.type(screen.getByLabelText('userManagement.scopeSchemaOption'), 'analytics');
         await user.click(screen.getByRole('button', {name: 'userManagement.add'}));
 
         const schemaCard = screen
