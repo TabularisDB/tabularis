@@ -705,7 +705,6 @@ const SchemaDiagramContent = ({
                             icon: Download,
                             action: () => handleExport('html'),
                         },
-                        },
                     ]}
                 />
             )}
