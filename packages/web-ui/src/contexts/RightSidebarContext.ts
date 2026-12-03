@@ -11,6 +11,7 @@ export interface RowEditorPanelData {
     extensionsEnabled?: boolean;
     /** Keep the touch form and its explicit draft controls until the editor closes. */
     touchMode?: boolean;
+    returnFocusTo?: () => HTMLElement | null;
     rowData: Record<string, unknown>;
     originalRowData?: Record<string, unknown>;
     rowIndex: number;
@@ -41,6 +42,7 @@ export interface RightSidebarContextValue {
     activePanel: RightSidebarPanel;
     rowEditorData: RowEditorPanelData | null;
     isPinned: boolean;
+    hasDraft: boolean;
     // Stable action refs — identity never changes
     openRowEditor: (data: RowEditorPanelData) => void;
     updateRowEditorData: (data: Partial<RowEditorPanelData>) => void;
@@ -48,6 +50,7 @@ export interface RightSidebarContextValue {
     toggle: () => void;
     setActivePanel: (panel: RightSidebarPanel) => void;
     togglePin: () => void;
+    setHasDraft: (hasDraft: boolean) => void;
     // Returns whether the owning grid accepted the field into its pending changes.
     onChangeRef: MutableRefObject<((colName: string, value: unknown) => boolean) | null>;
 }

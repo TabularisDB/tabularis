@@ -1,3 +1,4 @@
+import {DatabaseSync} from 'node:sqlite';
 import {useLayoutEffect, useState, useCallback} from 'react';
 import {act, fireEvent, render, screen, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -6,6 +7,7 @@ import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
 import {RightSidebar} from '@/components/layout/RightSidebar';
 import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
+import {serializePkKey} from '@/utils/dataGrid';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
 import type {Tab, QueryResult} from '@/types/editor';
 
@@ -16,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
     capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'},
+    driver: {id: 'postgres', is_builtin: true},
     t: (key: string, options?: Record<string, unknown>) =>
         key === 'toolbar.autoRefresh.failed' ? String(options?.error) : key,
     sqlOnChange: new Map<string, (value: string) => void>(),
@@ -46,7 +49,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => ({
         activeConnectionId: mocks.connectionId,
-        activeDriver: 'postgres',
+        activeDriver: mocks.driver.id,
         activeSchema: 'public',
         activeCapabilities: mocks.capabilities,
         activeDatabaseName: 'test',
@@ -60,7 +63,7 @@ vi.mock('@/hooks/useDatabase', () => ({
         getConnectionData: () => undefined,
     }),
 }));
-vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({allDrivers: []})}));
+vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({allDrivers: [mocks.driver]})}));
 vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: mocks.settings})}));
 vi.mock('@/hooks/useConnectionLayoutContext', () => ({
     useConnectionLayoutContext: () => ({explorerConnectionId: null}),
@@ -94,7 +97,6 @@ vi.mock('@/components/modals/ExportProgressModal', () => ({ExportProgressModal: 
 vi.mock('@/components/ui/AiDropdownButton', () => ({AiDropdownButton: () => null}));
 vi.mock('@/components/ui/MultiResultPanel', () => ({MultiResultPanel: () => null}));
 vi.mock('@/components/ui/VisualQueryBuilder', () => ({VisualQueryBuilder: () => null}));
-vi.mock('@/components/ui/ContextMenu', () => ({ContextMenu: () => null}));
 vi.mock('@/components/ui/SqlEditorWrapper', () => ({
     SqlEditorWrapper: ({
         editorKey,
@@ -355,6 +357,7 @@ describe('Editor compact row drafts', () => {
     });
 
     beforeEach(() => {
+        mocks.driver = {id: 'postgres', is_builtin: true};
         resetResultChartStates();
         vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(360);
         vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400);
@@ -365,9 +368,221 @@ describe('Editor compact row drafts', () => {
     });
 
     afterEach(() => {
+        mocks.driver = {id: 'postgres', is_builtin: true};
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
+
+    it.each(['moved', 'removed'])(
+        'dismisses compact actions when an existing keyless record is %s',
+        (refresh) => {
+            // Both records have the same WHERE fallback key: REAL is excluded from it.
+            const a = ['N', 100.25];
+            const b = ['N', 200.75];
+            const result = {columns: ['region', 'reading'], rows: [a, b], affected_rows: 0};
+            render(
+                <Harness
+                    initialTabs={[
+                        {
+                            ...recordTab('samples'),
+                            pkColumns: [],
+                            result,
+                            columnMetadata: [
+                                {name: 'region', data_type: 'text'},
+                                {name: 'reading', data_type: 'real'},
+                            ].map((column) => ({
+                                ...column,
+                                is_pk: false,
+                                is_nullable: false,
+                                is_auto_increment: false,
+                            })),
+                        },
+                    ]}
+                />,
+            );
+            const firstReading = () =>
+                screen
+                    .getByRole('table')
+                    .querySelector('td[data-row-index="0"][data-col-index="1"]')!;
+            expect(firstReading()).toHaveTextContent('100.25');
+            fireEvent.click(firstReading());
+            const actions = screen.getByRole('button', {name: 'dataGrid.touch.actions'});
+            fireEvent.click(actions);
+            const duplicate = {name: 'dataGrid.duplicateRow'};
+            expect(screen.getByRole('button', duplicate)).toBeVisible();
+
+            act(() =>
+                updateHarnessTab('samples', {
+                    result: {...result, rows: refresh === 'moved' ? [b, a] : [b]},
+                }),
+            );
+            expect(firstReading()).toHaveTextContent('200.75');
+            const staleDuplicate = screen.queryByRole('button', duplicate);
+            if (staleDuplicate) fireEvent.click(staleDuplicate);
+            expect(
+                Object.values(readTab('samples').pendingInsertions ?? {}).map(({data}) => data),
+            ).toEqual([]);
+            expect(staleDuplicate).toBeNull();
+        },
+    );
+
+    it.each(['moved', 'removed'])(
+        'dismisses compact actions when a SQLite record with a NULL primary key is %s',
+        (refresh) => {
+            mocks.driver = {id: 'sqlite', is_builtin: true};
+            const db = new DatabaseSync(':memory:');
+            let result: QueryResult;
+            let refreshedRows: QueryResult['rows'];
+            try {
+                // A normal SQLite rowid table allows multiple NULLs in a TEXT PRIMARY KEY.
+                db.exec(`
+                    CREATE TABLE ordinary (id TEXT PRIMARY KEY, note TEXT);
+                    INSERT INTO ordinary VALUES (NULL, 'Alpha'), (NULL, 'Beta');
+                `);
+                const queryRows = (sql: string) =>
+                    db
+                        .prepare(sql)
+                        .all()
+                        .map(({id, note}) => [id, note]);
+                result = {
+                    columns: ['id', 'note'],
+                    rows: queryRows('SELECT id, note FROM ordinary ORDER BY rowid'),
+                    affected_rows: 0,
+                };
+                refreshedRows = queryRows(
+                    refresh === 'moved'
+                        ? 'SELECT id, note FROM ordinary ORDER BY rowid DESC'
+                        : 'SELECT id, note FROM ordinary WHERE rowid = 2',
+                );
+            } finally {
+                db.close();
+            }
+            render(
+                <Harness
+                    initialTabs={[
+                        {
+                            ...recordTab('sqlite-null'),
+                            result,
+                            columnMetadata: result.columns.map((name) => ({
+                                name,
+                                data_type: 'TEXT',
+                                is_pk: name === 'id',
+                                is_nullable: true,
+                                is_auto_increment: false,
+                            })),
+                        },
+                    ]}
+                />,
+            );
+            const firstNote = () =>
+                screen
+                    .getByRole('table')
+                    .querySelector('td[data-row-index="0"][data-col-index="1"]')!;
+            expect(firstNote()).toHaveTextContent('Alpha');
+            fireEvent.click(firstNote());
+            fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+            const duplicate = {name: 'dataGrid.duplicateRow'};
+            expect(screen.getByRole('button', duplicate)).toBeVisible();
+
+            act(() => updateHarnessTab('sqlite-null', {result: {...result, rows: refreshedRows}}));
+            expect(firstNote()).toHaveTextContent('Beta');
+            const staleDuplicate = screen.queryByRole('button', duplicate);
+            if (staleDuplicate) fireEvent.click(staleDuplicate);
+            expect(
+                Object.values(readTab('sqlite-null').pendingInsertions ?? {}).map(({data}) => data),
+            ).toEqual([]);
+            expect(staleDuplicate).toBeNull();
+        },
+    );
+
+    it.each([
+        {
+            scenario: 'a replacement PostgreSQL timestamp primary key',
+            type: 'timestamp without time zone',
+            // timestamp(6) keys .123456 and .234567 in separate snapshots.
+            // The PostgreSQL driver formats both to whole seconds.
+            displayedKey: '2026-12-01 08:30:00',
+        },
+        {
+            scenario: 'an ordinary PostgreSQL row with the same text primary key',
+            type: 'text',
+            displayedKey: 'event-7',
+        },
+        {
+            // SELECT * FROM actions_parent WHERE visible returns the parent row,
+            // then the child row after their visibility flips. Each relation has
+            // its own PRIMARY KEY (id); tableoid is not part of the grid result.
+            scenario: 'a PostgreSQL INHERITS child row with the same text primary key',
+            type: 'text',
+            displayedKey: 'event-7',
+            inherited: true,
+        },
+        {
+            scenario: 'a plugin using the PostgreSQL dialect',
+            type: 'text',
+            displayedKey: 'event-7',
+            plugin: true,
+        },
+    ])(
+        'dismisses compact actions after refreshing $scenario',
+        ({type, displayedKey, inherited, plugin}) => {
+            if (plugin) mocks.driver = {id: 'postgres-compatible', is_builtin: false};
+            const result = {
+                columns: inherited ? ['id', 'note', 'visible'] : ['id', 'note'],
+                rows: [inherited ? [displayedKey, 'Alpha', true] : [displayedKey, 'Alpha']],
+                affected_rows: 0,
+            };
+            render(
+                <Harness
+                    initialTabs={[
+                        {
+                            ...recordTab('events'),
+                            activeTable: inherited ? 'actions_parent' : 'events',
+                            query: inherited
+                                ? 'SELECT * FROM actions_parent WHERE visible'
+                                : 'SELECT * FROM events',
+                            result,
+                            columnMetadata: result.columns.map((name) => ({
+                                name,
+                                data_type:
+                                    name === 'id' ? type : name === 'visible' ? 'boolean' : 'text',
+                                is_pk: name === 'id',
+                                is_nullable: false,
+                                is_auto_increment: false,
+                            })),
+                        },
+                    ]}
+                />,
+            );
+            const firstNote = () =>
+                screen
+                    .getByRole('table')
+                    .querySelector('td[data-row-index="0"][data-col-index="1"]')!;
+            expect(firstNote()).toHaveTextContent('Alpha');
+            fireEvent.click(firstNote());
+            fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+            const duplicate = {name: 'dataGrid.duplicateRow'};
+            expect(screen.getByRole('button', duplicate)).toBeVisible();
+            expect(readTab('events').selectedRows ?? []).toHaveLength(0);
+
+            act(() =>
+                updateHarnessTab('events', {
+                    result: {
+                        ...result,
+                        rows: [inherited ? [displayedKey, 'Beta', true] : [displayedKey, 'Beta']],
+                    },
+                }),
+            );
+            expect(firstNote()).toHaveTextContent('Beta');
+            const staleDuplicate = screen.queryByRole('button', duplicate);
+            if (staleDuplicate) fireEvent.click(staleDuplicate);
+            expect(
+                Object.values(readTab('events').pendingInsertions ?? {}).map(({data}) => data.note),
+            ).toEqual([]);
+            expect(staleDuplicate).toBeNull();
+            expect(Object.keys(readTab('events').pendingDeletions ?? {})).toEqual([]);
+        },
+    );
 
     const openDraft = async (rowIndex: number, initialValue: string) => {
         const cell = screen
@@ -381,6 +596,64 @@ describe('Editor compact row drafts', () => {
         });
         return panel;
     };
+
+    it.each([false, true])(
+        'clears a discarded insertion from controlled selection (retaining a stored row: %s)',
+        async (retainStoredRow) => {
+            const b = {tempId: 'b', data: {id: 7, [field]: 'second insertion'}, displayIndex: 2};
+            render(
+                <Harness
+                    initialTabs={[
+                        {
+                            ...recordTab('a'),
+                            pendingChanges: {
+                                [serializePkKey({id: 5})]: {
+                                    pkOriginalValue: {id: 5},
+                                    changes: {[field]: 'staged update'},
+                                },
+                            },
+                            pendingInsertions: {a: insertion, b},
+                        },
+                    ]}
+                />,
+            );
+            const panel = await openDraft(1, 'before insertion');
+            fireEvent.click(panel.getByRole('button', {name: 'rowEditor.cancel'}));
+            expect(readTab('a').selectedRows).toEqual([1]);
+            const table = screen.getByRole('table');
+            if (retainStoredRow) {
+                const storedHeader = table.querySelector('tr[data-row-index="0"] td:first-child')!;
+                fireEvent.click(storedHeader, {ctrlKey: true});
+                const target = table.querySelector('td[data-row-index="1"][data-col-index="1"]')!;
+                fireEvent.contextMenu(target);
+            } else {
+                fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+            }
+            fireEvent.click(screen.getByRole('button', {name: 'dataGrid.revertSelected'}));
+
+            expect(readTab('a').pendingInsertions).toEqual({b});
+            const selectedAfterDiscard = readTab('a').selectedRows;
+            if (retainStoredRow) {
+                fireEvent.click(screen.getByRole('button', {name: 'editor.rollbackChanges'}));
+                expect(readTab('a').pendingChanges).toBeUndefined();
+                expect(readTab('a').pendingInsertions).toEqual({b});
+            }
+            expect(selectedAfterDiscard).toEqual(retainStoredRow ? [0] : []);
+        },
+    );
+
+    it('moves a surviving controlled insertion selection with its tempId', () => {
+        const b = {tempId: 'b', data: {id: 7, [field]: 'second insertion'}, displayIndex: 2};
+        render(
+            <Harness
+                initialTabs={[
+                    {...recordTab('a'), selectedRows: [2], pendingInsertions: {a: insertion, b}},
+                ]}
+            />,
+        );
+        act(() => updateHarnessTab('a', {pendingInsertions: {b}}));
+        expect(readTab('a').selectedRows).toEqual([1]);
+    });
 
     it('keeps a missing insertion draft through a tab refresh and stages it when restored', async () => {
         render(<Harness initialTabs={[{...recordTab('a'), pendingInsertions: {a: insertion}}]} />);

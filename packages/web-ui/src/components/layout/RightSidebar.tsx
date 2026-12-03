@@ -12,8 +12,17 @@ const RowEditorPanel = lazy(() =>
 
 export const RightSidebar = () => {
     const {t} = useTranslation();
-    const {isOpen, activePanel, rowEditorData, isPinned, close, togglePin, onChangeRef} =
-        useRightSidebar();
+    const {
+        isOpen,
+        activePanel,
+        rowEditorData,
+        isPinned,
+        close,
+        togglePin,
+        onChangeRef,
+        setHasDraft,
+    } = useRightSidebar();
+    const returnFocusTo = rowEditorData?.returnFocusTo;
     const {width, startResize} = useRightSidebarResize();
     const narrowViewport = useMediaQuery('(max-width: 640px)');
     const compact = narrowViewport || rowEditorData?.touchMode === true;
@@ -40,14 +49,17 @@ export const RightSidebar = () => {
             viewport?.removeEventListener('scroll', fitViewport);
             panel.style.removeProperty('--row-editor-top');
             panel.style.removeProperty('--row-editor-height');
-            if (
+            const active = document.activeElement;
+            if (!panel.contains(active) && active !== document.body) return;
+            const target =
                 previouslyFocused instanceof HTMLElement &&
-                previouslyFocused.isConnected &&
-                (panel.contains(document.activeElement) || document.activeElement === document.body)
-            )
-                previouslyFocused.focus({preventScroll: true});
+                previouslyFocused !== document.body &&
+                previouslyFocused.isConnected
+                    ? previouslyFocused
+                    : returnFocusTo?.();
+            if (target?.isConnected) target.focus({preventScroll: true});
         };
-    }, [compact, isOpen]);
+    }, [compact, isOpen, returnFocusTo]);
 
     // Stable onChange that delegates to the ref (always calls the latest handler)
     const handleChange = useCallback(
@@ -103,6 +115,7 @@ export const RightSidebar = () => {
                         defaultValueColumns={rowEditorData.defaultValueColumns}
                         nullableColumns={rowEditorData.nullableColumns}
                         onChange={handleChange}
+                        onDraftChange={setHasDraft}
                         focusField={rowEditorData.focusField}
                         focusTrigger={rowEditorData.focusTrigger}
                         detectJsonInTextColumns={rowEditorData.detectJsonInTextColumns}

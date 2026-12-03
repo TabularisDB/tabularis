@@ -567,21 +567,15 @@ export const DataGrid = React.memo(function DataGrid({
         return connections.find((c) => c.id === connectionId)?.detect_json_in_text_columns === true;
     }, [connections, connectionId]);
 
-    const [contextMenu, setContextMenu] = useState<{
+    const [menuTarget, setContextMenu] = useState<{
         x: number;
         y: number;
-        row: unknown[];
         rowIndex: number;
         colIndex: number;
         colName: string;
         compact?: boolean;
         trigger?: HTMLButtonElement;
-        mergedRow?: {
-            type: 'existing' | 'insertion';
-            rowData: unknown[];
-            displayIndex: number;
-            tempId?: string;
-        };
+        mergedRow: MergedRow;
     } | null>(null);
     const [headerContextMenu, setHeaderContextMenu] = useState<{
         x: number;
@@ -910,16 +904,39 @@ export const DataGrid = React.memo(function DataGrid({
 
     const fksByColumn = useMemo(() => pickPrimaryForeignKeyByColumn(foreignKeys), [foreignKeys]);
 
-    // Insertion positions can change without remounting the owning grid. Clear
-    // index-based grid state rather than carrying it over to a different row.
-    const insertionOrder = useMemo(
-        () => JSON.stringify(Object.keys(pendingInsertions ?? {})),
-        [pendingInsertions],
-    );
-    const previousInsertionOrder = useRef(insertionOrder);
+    const insertionOrder = useMemo(() => Object.keys(pendingInsertions ?? {}), [pendingInsertions]);
+    const previousInsertionLayout = useRef({order: insertionOrder, storedCount: data.length});
     useLayoutEffect(() => {
-        if (previousInsertionOrder.current === insertionOrder) return;
-        previousInsertionOrder.current = insertionOrder;
+        const {order, storedCount} = previousInsertionLayout.current;
+        previousInsertionLayout.current = {order: insertionOrder, storedCount: data.length};
+        if (!order.length && !insertionOrder.length) return;
+        if (
+            storedCount === data.length &&
+            (order === insertionOrder ||
+                (order.length === insertionOrder.length &&
+                    order.every((tempId, index) => tempId === insertionOrder[index])))
+        )
+            return;
+
+        // Preserve stored row selections and resolve pending rows by tempId, not by old index.
+        const insertionIndices = new Map(insertionOrder.map((id, i) => [id, data.length + i]));
+        const remapped = new Set<number>();
+        for (const index of selectedRowIndices) {
+            if (index < storedCount) {
+                if (index < data.length) remapped.add(index);
+            } else {
+                const nextIndex = insertionIndices.get(order[index - storedCount]);
+                if (nextIndex !== undefined) remapped.add(nextIndex);
+            }
+        }
+        if (
+            remapped.size !== selectedRowIndices.size ||
+            [...remapped].some((index) => !selectedRowIndices.has(index))
+        ) {
+            updateSelection(remapped);
+        }
+
+        // Other transient UI is index-based and cannot be transferred to another row.
         editingCellRef.current = null;
         setEditingCell(null);
         setExpandedCell(null);
@@ -927,10 +944,9 @@ export const DataGrid = React.memo(function DataGrid({
         setCellRange(null);
         setContextMenu(null);
         setValuePromptSelection(null);
-        setInternalSelectedRowIndices(new Set());
         setLastSelectedRowIndex(null);
         setRevealedCells(new Set());
-    }, [insertionOrder]);
+    }, [data.length, insertionOrder, selectedRowIndices, updateSelection]);
 
     // Merge existing rows with pending insertions
     const mergedRows = useMemo(() => {
@@ -1176,6 +1192,23 @@ export const DataGrid = React.memo(function DataGrid({
                   : undefined,
         [pkColumns, pkIndexMaps],
     );
+
+    const contextMenu = useMemo(() => {
+        if (!menuTarget || columns[menuTarget.colIndex] !== menuTarget.colName) return null;
+        const row = mergedRows[menuTarget.rowIndex];
+        if (!row || row.type !== menuTarget.mergedRow.type) return null;
+        // A refreshed query can return a different record with the same key.
+        const matches =
+            row.type === 'insertion'
+                ? row.tempId !== undefined && row.tempId === menuTarget.mergedRow.tempId
+                : row.rowData === menuTarget.mergedRow.rowData;
+        return matches ? {...menuTarget, row: row.rowData, mergedRow: row} : null;
+    }, [menuTarget, columns, mergedRows]);
+    const currentContextMenu = useRef(contextMenu);
+    useLayoutEffect(() => {
+        currentContextMenu.current = contextMenu;
+        if (menuTarget && !contextMenu) setContextMenu(null);
+    }, [contextMenu, menuTarget]);
 
     const pendingChangeColumnIndex = useMemo(() => {
         const columnNames = new Set<string>();
@@ -1510,7 +1543,7 @@ export const DataGrid = React.memo(function DataGrid({
 
     // Unified handler for opening a row in the right sidebar
     const openInSidebar = useCallback(
-        (rowIndex: number, focusField?: string, touchMode?: boolean) => {
+        (rowIndex: number, focusField?: string, touchMode?: boolean, trigger?: HTMLElement) => {
             const mergedRow = mergedRows[rowIndex];
             if (!mergedRow) return;
             const isInsertion = mergedRow.type === 'insertion';
@@ -1534,6 +1567,7 @@ export const DataGrid = React.memo(function DataGrid({
             rightSidebar.openRowEditor({
                 owner: rowEditorOwner,
                 recordKey: recordKey(mergedRow),
+                returnFocusTo: () => (trigger?.isConnected ? trigger : parentRef.current),
                 touchMode,
                 readOnly,
                 extensionsEnabled: !readOnly && hasRowEditorExtensionMetadata(focusField),
@@ -1583,7 +1617,7 @@ export const DataGrid = React.memo(function DataGrid({
     useEffect(() => {
         if (!rightSidebar.isOpen || rightSidebar.activePanel !== 'row-editor') return;
         if (rightSidebar.rowEditorData?.owner !== rowEditorOwner || rightSidebar.isPinned) return;
-        if (rightSidebar.rowEditorData.touchMode) return;
+        if (rightSidebar.rowEditorData.touchMode || rightSidebar.hasDraft) return;
         if (settings.rowEditorFollowSelection === false) return;
         if (selectedRowIndices.size !== 1) return;
 
@@ -1613,6 +1647,7 @@ export const DataGrid = React.memo(function DataGrid({
         rightSidebar.isOpen,
         rightSidebar.activePanel,
         rightSidebar.isPinned,
+        rightSidebar.hasDraft,
         rightSidebar.rowEditorData?.rowIndex,
         rightSidebar.rowEditorData?.owner,
         rightSidebar.rowEditorData?.touchMode,
@@ -2424,12 +2459,11 @@ export const DataGrid = React.memo(function DataGrid({
             colName: string,
         ) => {
             e.preventDefault();
-            // Find the merged row corresponding to this DOM element
-            const mergedRow = mergedRows.find((mr) => mr.rowData === row);
+            const mergedRow = mergedRows[rowIndex];
+            if (!mergedRow || mergedRow.rowData !== row) return;
             setContextMenu({
                 x: e.clientX,
                 y: e.clientY,
-                row,
                 rowIndex,
                 colIndex,
                 colName,
@@ -3795,7 +3829,6 @@ export const DataGrid = React.memo(function DataGrid({
                 setContextMenu({
                     x: left,
                     y: bottom,
-                    row: mergedRow.rowData,
                     rowIndex,
                     colIndex,
                     colName: columns[colIndex],
@@ -4507,7 +4540,7 @@ export const DataGrid = React.memo(function DataGrid({
         focusedCell &&
         canEditRecordField(columns[focusedCell.colIndex]) &&
         !isCellMasked(focusedCell.rowIndex, focusedCell.colIndex);
-    const openTouchRecord = (rowIndex: number, focusField?: string) => {
+    const openTouchRecord = (rowIndex: number, focusField?: string, trigger?: HTMLElement) => {
         // Submit and Rollback operate on selected records by default. Keep this
         // record selected when returning from the form, and pause auto-refresh
         // while its draft is open.
@@ -4518,7 +4551,7 @@ export const DataGrid = React.memo(function DataGrid({
             setLastSelectedRowIndex(rowIndex);
             updateSelection(new Set([rowIndex]));
         }
-        openInSidebar(rowIndex, focusField, true);
+        openInSidebar(rowIndex, focusField, true, trigger);
     };
     const actionButtonClass =
         'min-h-10 px-2 py-1 rounded text-xs text-secondary hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
@@ -4553,10 +4586,11 @@ export const DataGrid = React.memo(function DataGrid({
                                 <button
                                     type="button"
                                     className={actionButtonClass}
-                                    onClick={() =>
+                                    onClick={(event) =>
                                         openTouchRecord(
                                             focusedCell.rowIndex,
                                             columns[focusedCell.colIndex],
+                                            event.currentTarget,
                                         )
                                     }
                                 >
@@ -4567,7 +4601,13 @@ export const DataGrid = React.memo(function DataGrid({
                                 <button
                                     type="button"
                                     className={actionButtonClass}
-                                    onClick={() => openTouchRecord(cellAction.rowIndex)}
+                                    onClick={(event) =>
+                                        openTouchRecord(
+                                            cellAction.rowIndex,
+                                            undefined,
+                                            event.currentTarget,
+                                        )
+                                    }
                                 >
                                     {t('rowEditor.title')}
                                 </button>
@@ -4602,7 +4642,6 @@ export const DataGrid = React.memo(function DataGrid({
                                                   trigger: event.currentTarget,
                                                   rowIndex: cellAction.rowIndex,
                                                   colIndex: cellAction.colIndex,
-                                                  row: cellAction.row.rowData,
                                                   mergedRow: cellAction.row,
                                                   colName: columns[cellAction.colIndex],
                                               },
@@ -5647,7 +5686,12 @@ export const DataGrid = React.memo(function DataGrid({
                                     label: t('contextMenu.openSidebar'),
                                     icon: Edit,
                                     action: contextMenu.compact
-                                        ? () => openTouchRecord(contextMenu.rowIndex)
+                                        ? () =>
+                                              openTouchRecord(
+                                                  contextMenu.rowIndex,
+                                                  undefined,
+                                                  contextMenu.trigger,
+                                              )
                                         : openSidebarEditor,
                                 },
                                 {
@@ -5673,13 +5717,21 @@ export const DataGrid = React.memo(function DataGrid({
                             );
                         }
 
-                        const contextMergedRow = mergedRows[contextMenu.rowIndex];
-                        const contextMenuRowData = contextMergedRow
-                            ? buildRowDataWithPending(
-                                  contextMergedRow.rowData,
-                                  contextMergedRow.type === 'insertion',
-                              )
-                            : undefined;
+                        const contextMenuRowData = buildRowDataWithPending(
+                            contextMenu.row,
+                            contextMenu.mergedRow.type === 'insertion',
+                        );
+                        // Recheck the committed target at dispatch, including nested actions.
+                        const guardActions = (items: ContextMenuItem[]): ContextMenuItem[] =>
+                            items.map(({action, submenu, ...item}) => ({
+                                ...item,
+                                action:
+                                    action &&
+                                    (() => {
+                                        if (currentContextMenu.current === contextMenu) action();
+                                    }),
+                                submenu: submenu && guardActions(submenu),
+                            }));
 
                         return (
                             <ContextMenu
@@ -5693,7 +5745,7 @@ export const DataGrid = React.memo(function DataGrid({
                                         preventScroll: true,
                                     });
                                 }}
-                                items={menuItems}
+                                items={guardActions(menuItems)}
                             >
                                 <SlotAnchor
                                     name="data-grid.context-menu.items"

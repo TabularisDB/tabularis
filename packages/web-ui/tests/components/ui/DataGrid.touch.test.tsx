@@ -1,10 +1,11 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {DataGrid} from '@/components/ui/DataGrid';
 import {RightSidebar} from '@/components/layout/RightSidebar';
 import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
 import {PluginSlotContext, type PluginSlotRegistryType} from '@/contexts/PluginSlotContext';
-import {USE_DEFAULT_SENTINEL} from '@/utils/dataGrid';
+import {serializePkKey, USE_DEFAULT_SENTINEL} from '@/utils/dataGrid';
 import type {SlotComponentProps} from '@/types/pluginSlots';
 
 const {platform} = vi.hoisted(() => ({
@@ -73,6 +74,7 @@ const cell = (host: HTMLElement, record: number, field: number) => {
     return el!;
 };
 const rowProps = {
+    connectionId: 'people-db',
     tableName: 'people',
     pkColumns: ['id'],
     columns: ['id', 'name', 'comment'],
@@ -161,6 +163,319 @@ describe('DataGrid touch interactions and row editor', () => {
         expect(await within(panel).findByDisplayValue('Before')).toBeVisible();
         expect(panel).toContainElement(document.activeElement as HTMLElement);
         expect(menuItem).not.toBeInTheDocument();
+        fireEvent.keyDown(panel, {key: 'Escape'});
+        expect(panel).not.toBeInTheDocument();
+        expect(actions).toHaveFocus();
+    });
+
+    it.each(['Escape', 'Cancel', 'external focus'])(
+        'restores focus after the keyboard Edit cell trigger unmounts (%s)',
+        async (closeWith) => {
+            viewport(true, true, 360);
+            const user = userEvent.setup();
+            const {container} = render(
+                <RightSidebarProvider>
+                    <input aria-label="Outside the grid" />
+                    <DataGrid
+                        {...rowProps}
+                        data={[[7, 'Before', 'comment']]}
+                        onPendingChange={vi.fn()}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            tap(cell(container, 0, 1));
+            const grid = cell(container, 0, 1).closest<HTMLElement>('[tabindex="0"]')!;
+            const opener = screen.getByRole('button', {name: 'dataGrid.touch.editCell'});
+            opener.focus();
+            await user.keyboard('{Enter}');
+            const panel = await screen.findByRole('complementary');
+            expect(await within(panel).findByDisplayValue('Before')).toBeVisible();
+            expect(opener).not.toBeInTheDocument();
+            const outside = screen.getByRole('textbox', {name: 'Outside the grid'});
+            if (closeWith === 'Cancel') {
+                await user.click(within(panel).getByRole('button', {name: 'rowEditor.cancel'}));
+            } else {
+                if (closeWith === 'external focus') outside.focus();
+                await user.keyboard('{Escape}');
+            }
+            expect(panel).not.toBeInTheDocument();
+            if (closeWith === 'external focus') {
+                expect(outside).toHaveFocus();
+            } else {
+                expect([
+                    grid,
+                    screen.getByRole('button', {name: 'dataGrid.touch.actions'}),
+                ]).toContain(document.activeElement);
+            }
+        },
+    );
+
+    it.each(['moved', 'removed'])(
+        'dismisses compact actions before they can target a replacement row (%s)',
+        (refresh) => {
+            viewport(true, true, 360);
+            const mark = vi.fn();
+            const a = [7, 'Alpha', 'comment'];
+            const b = [8, 'Beta', 'comment'];
+            const view = (data: unknown[][]) => (
+                <DataGrid {...rowProps} data={data} onMarkForDeletion={mark} />
+            );
+            const {container, rerender} = render(view([a, b]), {wrapper: RightSidebarProvider});
+            tap(cell(container, 0, 1));
+            const actions = screen.getByRole('button', {name: 'dataGrid.touch.actions'});
+            fireEvent.click(actions);
+            const menu = screen.getByRole('button', {name: 'dataGrid.deleteRow'});
+            rerender(view(refresh === 'moved' ? [b, a] : [b]));
+            expect(cell(container, 0, 1)).toHaveTextContent('Beta');
+            fireEvent.click(menu);
+            expect(mark).not.toHaveBeenCalled();
+            expect(menu).not.toBeInTheDocument();
+            expect(actions).toHaveAttribute('aria-expanded', 'false');
+        },
+    );
+
+    // Distinct BLOB keys can have the same length and the same 10 KiB wire preview.
+    const blobKeyPreview = `BLOB:10241:application/octet-stream:${btoa('\0'.repeat(10_240))}`;
+    it.each([
+        {
+            scenario: 'a composite key value is missing',
+            pkColumns: ['id', 'comment'],
+            before: [
+                [7, 'Alpha'],
+                [7, 'Beta'],
+            ],
+            after: [
+                [7, 'Beta'],
+                [7, 'Alpha'],
+            ],
+        },
+        {
+            scenario: 'the opening result has a duplicate key',
+            pkColumns: ['id'],
+            before: [
+                [7, 'Alpha', 'a'],
+                [7, 'Beta', 'b'],
+            ],
+            after: [
+                [7, 'Beta', 'b'],
+                [8, 'Other', 'c'],
+            ],
+        },
+        {
+            scenario: 'the refreshed result has a duplicate key',
+            pkColumns: ['id'],
+            before: [
+                [7, 'Alpha', 'a'],
+                [8, 'Other', 'c'],
+            ],
+            after: [
+                [7, 'Beta', 'b'],
+                [7, 'Alpha', 'a'],
+            ],
+        },
+        {
+            scenario: 'the numeric wire values have lost integer precision',
+            pkColumns: ['id'],
+            before: [[Number('9007199254740992'), 'Alpha', 'a']],
+            after: [[Number('9007199254740993'), 'Beta', 'b']],
+        },
+        {
+            scenario: 'different unsupported key values stringify identically',
+            pkColumns: ['id'],
+            before: [[{id: 7, type: undefined}, 'Alpha', 'a']],
+            after: [[{id: 7}, 'Beta', 'b']],
+        },
+        {
+            scenario: 'different binary keys have the same wire preview',
+            pkColumns: ['id'],
+            type: 'bytea',
+            before: [[blobKeyPreview, 'Alpha', 'a']],
+            after: [[blobKeyPreview, 'Beta', 'b']],
+        },
+        {
+            scenario: 'the declared key type is unknown',
+            pkColumns: ['id'],
+            type: 'custom_key',
+            before: [['7', 'Alpha', 'a']],
+            after: [['7', 'Beta', 'b']],
+        },
+        {
+            scenario: 'only a subset of the declared primary key is used',
+            pkColumns: ['id'],
+            schemaKeys: ['id', 'comment'],
+            before: [[7, 'Alpha', 'a']],
+            after: [[7, 'Beta', 'b']],
+        },
+    ])(
+        'dismisses compact actions when $scenario',
+        ({before, after, pkColumns, type, schemaKeys}) => {
+            viewport(true, true, 360);
+            const duplicate = vi.fn();
+            const columnMetadata = rowProps.columnMetadata.map((column) => ({
+                ...column,
+                is_pk: (schemaKeys ?? pkColumns).includes(column.name),
+                data_type: column.name === 'id' ? (type ?? column.data_type) : column.data_type,
+            }));
+            const view = (data: unknown[][]) => (
+                <DataGrid
+                    {...rowProps}
+                    data={data}
+                    pkColumns={pkColumns}
+                    columnMetadata={columnMetadata}
+                    onDuplicateRow={duplicate}
+                />
+            );
+            const {container, rerender} = render(view(before), {wrapper: RightSidebarProvider});
+            tap(cell(container, 0, 1));
+            fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+            const copy = screen.getByRole('button', {name: 'dataGrid.duplicateRow'});
+            expect(copy).toBeVisible();
+
+            rerender(view(after));
+            expect(cell(container, 0, 1)).toHaveTextContent('Beta');
+            fireEvent.click(copy);
+            expect(duplicate.mock.calls.map(([row]) => row.name)).toEqual([]);
+            expect(copy).not.toBeInTheDocument();
+        },
+    );
+
+    it.each([
+        {transposed: false, pkColumns: ['id']},
+        {transposed: true, pkColumns: ['id']},
+        {transposed: false, pkColumns: ['id', 'comment']},
+        {transposed: true, pkColumns: ['id', 'comment']},
+    ])(
+        'dismisses compact actions for a fresh row with the same $pkColumns key (transposed=$transposed)',
+        ({transposed, pkColumns}) => {
+            viewport(true, true, 360);
+            const duplicate = vi.fn();
+            const view = (data: unknown[][]) => (
+                <DataGrid
+                    {...rowProps}
+                    data={data}
+                    pkColumns={pkColumns}
+                    transposed={transposed}
+                    columnMetadata={rowProps.columnMetadata.map((column) => ({
+                        ...column,
+                        is_pk: pkColumns.includes(column.name),
+                    }))}
+                    onDuplicateRow={duplicate}
+                />
+            );
+            const {container, rerender} = render(view([[7, 'Before', 'comment']]), {
+                wrapper: RightSidebarProvider,
+            });
+            tap(cell(container, 0, 1));
+            const actions = screen.getByRole('button', {name: 'dataGrid.touch.actions'});
+            fireEvent.click(actions);
+            const duplicateAction = {name: 'dataGrid.duplicateRow'};
+            expect(screen.getByRole('button', duplicateAction)).toBeVisible();
+
+            rerender(view([[7, 'Updated', 'comment']]));
+            expect(cell(container, 0, 1)).toHaveTextContent('Updated');
+            const staleDuplicate = screen.queryByRole('button', duplicateAction);
+            if (staleDuplicate) fireEvent.click(staleDuplicate);
+            expect(duplicate.mock.calls.map(([row]) => row.name)).toEqual([]);
+            expect(staleDuplicate).toBeNull();
+            expect(actions).toHaveAttribute('aria-expanded', 'false');
+        },
+    );
+
+    it('keeps compact actions on an unchanged row reference with an incomplete key', () => {
+        viewport(true, true, 360);
+        const duplicate = vi.fn();
+        const alpha = [null, 'Alpha', 'a'];
+        const view = (data: unknown[][]) => (
+            <DataGrid {...rowProps} data={data} onDuplicateRow={duplicate} />
+        );
+        const {container, rerender} = render(view([alpha, [null, 'Beta', 'b']]), {
+            wrapper: RightSidebarProvider,
+        });
+        tap(cell(container, 0, 1));
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+
+        rerender(view([alpha, [null, 'Updated', 'b']]));
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.duplicateRow'}));
+        expect(duplicate).toHaveBeenCalledExactlyOnceWith({id: null, name: 'Alpha', comment: 'a'});
+    });
+
+    it('keeps compact actions useful when pending edits leave the original data in place', () => {
+        viewport(true, true, 360);
+        const onPendingChange = vi.fn();
+        const data = [[7, 'Alpha', 'a']];
+        const view = (pendingChanges?: React.ComponentProps<typeof DataGrid>['pendingChanges']) => (
+            <DataGrid
+                {...rowProps}
+                data={data}
+                pendingChanges={pendingChanges}
+                onPendingChange={onPendingChange}
+            />
+        );
+        const {container, rerender} = render(view(), {wrapper: RightSidebarProvider});
+        tap(cell(container, 0, 1));
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+
+        rerender(
+            view({
+                [serializePkKey({id: 7})]: {pkOriginalValue: {id: 7}, changes: {name: 'Edited'}},
+            }),
+        );
+        expect(cell(container, 0, 1)).toHaveTextContent('Edited');
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.revertSelected'}));
+        expect(onPendingChange).toHaveBeenCalledExactlyOnceWith({id: 7}, 'name', undefined);
+    });
+
+    it('uses the latest insertion data for compact actions with the same tempId on a keyless grid', () => {
+        viewport(true, true, 360);
+        const duplicate = vi.fn();
+        const view = (reading: number) => (
+            <DataGrid
+                tableName="samples"
+                isKeyless
+                columns={['region', 'reading']}
+                pkColumns={['region']}
+                data={[]}
+                pendingInsertions={{
+                    a: {tempId: 'a', data: {region: 'N', reading}, displayIndex: 0},
+                }}
+                onDuplicateRow={duplicate}
+            />
+        );
+        const {container, rerender} = render(view(100.25), {wrapper: RightSidebarProvider});
+        tap(cell(container, 0, 1));
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+        expect(screen.getByRole('button', {name: 'dataGrid.duplicateRow'})).toBeVisible();
+
+        rerender(view(200.75));
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.duplicateRow'}));
+        expect(duplicate).toHaveBeenCalledExactlyOnceWith({region: 'N', reading: 200.75});
+    });
+
+    it('dismisses compact actions when an insertion is replaced by a different tempId', () => {
+        viewport(true, true, 360);
+        const discard = vi.fn();
+        const view = (tempId: string) => (
+            <DataGrid
+                {...rowProps}
+                data={[]}
+                pendingInsertions={{
+                    [tempId]: {tempId, data: {id: 7, name: 'Alpha'}, displayIndex: 0},
+                }}
+                onDiscardInsertion={discard}
+            />
+        );
+        const {container, rerender} = render(view('a'), {wrapper: RightSidebarProvider});
+        tap(cell(container, 0, 1));
+        const actions = screen.getByRole('button', {name: 'dataGrid.touch.actions'});
+        fireEvent.click(actions);
+        const revert = screen.getByRole('button', {name: 'dataGrid.revertSelected'});
+
+        rerender(view('b'));
+        fireEvent.click(revert);
+        expect(discard).not.toHaveBeenCalled();
+        expect(revert).not.toBeInTheDocument();
+        expect(actions).toHaveAttribute('aria-expanded', 'false');
     });
 
     it.each([
@@ -597,6 +912,61 @@ describe('DataGrid touch interactions and row editor', () => {
         expect(stage).not.toHaveBeenCalled();
         expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     });
+
+    it.each(['rowEditor.stageChanges', 'rowEditor.cancel', 'rowEditor.resetDraft'])(
+        'pauses desktop selection follow for a narrow viewport draft until %s',
+        async (finishWith) => {
+            const setNarrow = viewport(false, false, 1024);
+            const stage = vi.fn();
+            const {container} = render(
+                <RightSidebarProvider>
+                    <DataGrid
+                        {...rowProps}
+                        data={[
+                            [7, 'Alpha', 'a'],
+                            [8, 'Beta', 'b'],
+                            [9, 'Gamma', 'c'],
+                        ]}
+                        onPendingChange={stage}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            const select = (index: number) =>
+                fireEvent.click(
+                    within(container.querySelector(`tr[data-row-index="${index}"]`)!).getByText(
+                        String(index + 1),
+                        {selector: 'td:not([data-col-index])'},
+                    ),
+                );
+            const toggleEditor = () =>
+                act(() => window.dispatchEvent(new Event('tabularis:toggle-right-sidebar')));
+            select(0);
+            toggleEditor();
+            const input = await screen.findByDisplayValue('Alpha');
+            setNarrow(true);
+            fireEvent.change(input, {target: {value: 'Alpha draft'}});
+            setNarrow(false);
+            select(1);
+            expect(screen.getByDisplayValue('Alpha draft')).toBeVisible();
+            expect(screen.queryByDisplayValue('Beta')).not.toBeInTheDocument();
+            expect(stage).not.toHaveBeenCalled();
+
+            fireEvent.click(screen.getByRole('button', {name: finishWith}));
+            if (finishWith === 'rowEditor.resetDraft') {
+                expect(await screen.findByDisplayValue('Beta')).toBeVisible();
+            } else {
+                expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+                toggleEditor();
+                expect(await screen.findByDisplayValue('Beta')).toBeVisible();
+            }
+            select(2);
+            expect(await screen.findByDisplayValue('Gamma')).toBeVisible();
+            expect(stage.mock.calls).toEqual(
+                finishWith === 'rowEditor.stageChanges' ? [[{id: 7}, 'name', 'Alpha draft']] : [],
+            );
+        },
+    );
 
     it('still stages a desktop sidebar edit immediately', async () => {
         viewport(false, false, 1024);

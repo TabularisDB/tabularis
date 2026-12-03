@@ -1,5 +1,5 @@
 import {Pin, PinOff, X} from 'lucide-react';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {useRowEditor} from '@/hooks/useRowEditor';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -28,6 +28,7 @@ interface RowEditorPanelProps {
     defaultValueColumns?: string[];
     nullableColumns?: string[];
     onChange: (colName: string, value: unknown) => boolean;
+    onDraftChange?: (hasDraft: boolean) => void;
     focusField?: string;
     /** Incremented to re-trigger focus even when focusField value is the same */
     focusTrigger?: number;
@@ -55,6 +56,7 @@ export const RowEditorPanel = ({
     defaultValueColumns,
     nullableColumns,
     onChange,
+    onDraftChange,
     focusField,
     focusTrigger,
     detectJsonInTextColumns = false,
@@ -103,6 +105,12 @@ export const RowEditorPanel = ({
     const changedFields = Object.entries(currentDraft?.values ?? {}).filter(
         ([name, value]) => !Object.is(value, editedData[name]),
     );
+    const hasDraft = changedFields.length > 0 || !!currentDraft?.stageRejected;
+    useLayoutEffect(() => {
+        onDraftChange?.(hasDraft);
+    }, [hasDraft, onDraftChange]);
+    useLayoutEffect(() => () => onDraftChange?.(false), [onDraftChange]);
+
     const applyDraft = () => {
         const rejected: [string, unknown][] = [];
         for (const [name, value] of changedFields) {
