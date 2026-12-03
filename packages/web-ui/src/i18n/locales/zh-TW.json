@@ -630,7 +630,15 @@
             "title": "從應用程式匯入",
             "subtitle": "從其他已安裝的 SQL 用戶端匯入連線",
             "previewSubtitle": "檢查來自 {{source}} 的連線",
-            "notInstalled": "未安裝",
+            "searchLabel": "搜尋匯入來源",
+            "searchPlaceholder": "搜尋應用程式…",
+            "noSourcesMatch": "沒有符合搜尋的來源。",
+            "viewAllSources": "檢視所有支援的匯入來源",
+            "groupSourceCount_one": "{{count}} 個應用程式",
+            "groupSourceCount_other": "{{count}} 個應用程式",
+            "groups": {
+              "jetbrains": "JetBrains IDEs"
+            },
             "chooseFile": "選擇要匯入的匯出檔案",
             "chooseConfigPath": "選擇要匯入的應用程式設定資料夾",
             "connectionsFound_one": "找到 1 個連線",

@@ -7,9 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::beekeeper::BeekeeperImporter;
-use super::datagrip::DataGripImporter;
 use super::dbeaver::DBeaverImporter;
 use super::heidisql::HeidiSqlImporter;
+use super::jetbrains::{self, JetBrainsImporter};
 use super::mysql_workbench::MySqlWorkbenchImporter;
 use super::navicat::NavicatImporter;
 use super::sequelace::SequelAceImporter;
@@ -148,7 +148,8 @@ async fn datagrip_parses_xml() {
 </project>"#,
     );
 
-    let importer = DataGripImporter::with_root(tmp.path().to_path_buf());
+    let importer =
+        JetBrainsImporter::with_product_root(jetbrains::DATAGRIP, tmp.path().to_path_buf());
     assert!(importer.is_available().await);
 
     let env = importer.import(false, None).await.unwrap();
@@ -187,7 +188,8 @@ async fn datagrip_reads_group_and_falls_back_to_group_name() {
 </project>"#,
     );
 
-    let importer = DataGripImporter::with_root(tmp.path().to_path_buf());
+    let importer =
+        JetBrainsImporter::with_product_root(jetbrains::DATAGRIP, tmp.path().to_path_buf());
     let env = importer.import(false, None).await.unwrap();
     let group_of = |name: &str| {
         env.connections
@@ -227,11 +229,152 @@ async fn datagrip_normalizes_raw_ssl_mode() {
 </project>"#,
     );
 
-    let importer = DataGripImporter::with_root(tmp.path().to_path_buf());
+    let importer =
+        JetBrainsImporter::with_product_root(jetbrains::DATAGRIP, tmp.path().to_path_buf());
     let env = importer.import(false, None).await.unwrap();
     let ssl = env.connections[0].ssl.as_ref().expect("ssl parsed");
     assert_eq!(ssl.mode, "verify-ca");
     assert_eq!(ssl.ca_certificate_path.as_deref(), Some("/certs/ca.pem"));
+}
+
+fn single_data_source_xml(name: &str, uuid: &str, jdbc_url: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="DataSourceManagerImpl">
+    <data-source source="LOCAL" name="{name}" uuid="{uuid}">
+      <driver-ref>postgresql</driver-ref>
+      <jdbc-url>{jdbc_url}</jdbc-url>
+    </data-source>
+  </component>
+</project>"#
+    )
+}
+
+#[tokio::test]
+async fn intellij_idea_reads_recent_project_data_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("work/app");
+    write(
+        &tmp.path()
+            .join("IntelliJIdea2026.3/options/recentProjects.xml"),
+        &format!(
+            r#"<application>
+  <component name="RecentProjectsManager">
+    <option name="additionalInfo">
+      <map>
+        <entry key="{}">
+          <value><RecentProjectMetaInfo /></value>
+        </entry>
+      </map>
+    </option>
+  </component>
+</application>"#,
+            project.display()
+        ),
+    );
+    // Same elements as a data source that IntelliJ IDEA 2026.3 writes, with
+    // fake values.
+    write(
+        &project.join(".idea/dataSources.xml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="DataSourceManagerImpl" format="xml" multifile-model="true">
+    <data-source source="LOCAL" name="app@localhost" uuid="u-10">
+      <driver-ref>oracle.19</driver-ref>
+      <synchronize>true</synchronize>
+      <jdbc-driver>oracle.jdbc.OracleDriver</jdbc-driver>
+      <jdbc-url>jdbc:oracle:thin:@//localhost:1521/FREEPDB1</jdbc-url>
+      <working-dir>$ProjectFileDir$</working-dir>
+    </data-source>
+  </component>
+</project>"#,
+    );
+    write(
+        &project.join(".idea/dataSources.local.xml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="dataSourceStorageLocal" created-in="IU-263.7307.353">
+    <data-source name="app@localhost" uuid="u-10">
+      <database-info product="Oracle" dbms="ORACLE" exact-version="23.0.0.0.0" />
+      <secret-storage>master_key</secret-storage>
+      <user-name>app</user-name>
+      <schema-mapping />
+    </data-source>
+  </component>
+</project>"#,
+    );
+
+    let importer =
+        JetBrainsImporter::with_product_root(jetbrains::INTELLIJ_IDEA, tmp.path().to_path_buf());
+    assert!(importer.is_available().await);
+    assert_eq!(importer.connection_count().await, 1);
+
+    let env = importer.import(false, None).await.unwrap();
+    assert_eq!(env.source_name, "IntelliJ IDEA");
+    assert_eq!(env.connections.len(), 1);
+    let c = &env.connections[0];
+    assert_eq!(c.name, "app@localhost");
+    assert_eq!(c.host, "localhost");
+    assert_eq!(c.port, 1521);
+    assert_eq!(c.database, "FREEPDB1");
+    assert_eq!(c.username, "app");
+    assert_eq!(c.driver_label, "Oracle");
+}
+
+#[tokio::test]
+async fn jetbrains_importers_read_only_their_own_config_dirs() {
+    for product in jetbrains::ALL_PRODUCTS {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            &tmp.path().join(format!(
+                "{}2026.3/options/dataSources.xml",
+                product.dir_prefix
+            )),
+            &single_data_source_xml(product.id, "u-20", "jdbc:postgresql://ide.db:5432/app"),
+        );
+
+        for other in jetbrains::ALL_PRODUCTS {
+            let importer = JetBrainsImporter::with_product_root(other, tmp.path().to_path_buf());
+            assert_eq!(
+                importer.is_available().await,
+                other.id == product.id,
+                "{} reading the config dir of {}",
+                other.id,
+                product.id
+            );
+        }
+
+        let importer = JetBrainsImporter::with_product_root(product, tmp.path().to_path_buf());
+        let env = importer.import(false, None).await.unwrap();
+        assert_eq!(env.source_name, product.display_name);
+        assert_eq!(env.connections[0].host, "ide.db");
+    }
+}
+
+#[test]
+fn every_jetbrains_product_is_registered() {
+    for product in jetbrains::ALL_PRODUCTS {
+        let importer =
+            importer_by_id(product.id).unwrap_or_else(|| panic!("{} is registered", product.id));
+        assert_eq!(importer.display_name(), product.display_name);
+        assert_eq!(importer.group(), Some(jetbrains::GROUP));
+    }
+}
+
+#[test]
+fn only_jetbrains_sources_have_a_picker_group() {
+    for importer in super::all_importers() {
+        let is_jetbrains = jetbrains::ALL_PRODUCTS
+            .iter()
+            .any(|product| product.id == importer.id());
+        assert_eq!(
+            importer.group().is_some(),
+            is_jetbrains,
+            "{}",
+            importer.id()
+        );
+    }
 }
 
 #[tokio::test]

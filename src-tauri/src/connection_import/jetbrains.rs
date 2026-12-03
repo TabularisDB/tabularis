@@ -1,13 +1,17 @@
-//! DataGrip importer. Reads `dataSources.xml` (+ `dataSources.local.xml`) and
-//! `sshConfigs.xml` from the JetBrains config dirs, parsing the JDBC URL for
-//! host/port/database.
+//! Importer for the JetBrains IDEs with the database plugin (DataGrip,
+//! IntelliJ IDEA, PyCharm, ...). Reads `dataSources.xml`
+//! (+ `dataSources.local.xml`) and `sshConfigs.xml` from the JetBrains config
+//! dirs, parsing the JDBC URL for host/port/database. The IDEs share the same
+//! database plugin and file format; only the config dir prefix differs.
+//! Rider is not supported: it lists its solutions in `recentSolutions.xml`.
 //!
 //! Cross-platform for connection metadata. Passwords are NOT imported:
-//! DataGrip keeps them in a JetBrains credential store (Keychain or a KeePass
+//! the IDEs keep them in a JetBrains credential store (Keychain or a KeePass
 //! `c.kdbx`) whose format is out of scope for this version.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use roxmltree::{Document, Node};
 
@@ -16,16 +20,95 @@ use super::{driver_map, resolve_key_path, ForeignAppImporter, ForeignImportError
 
 mod jdbc;
 
-pub struct DataGripImporter {
-    jetbrains_root: PathBuf,
+/// A JetBrains IDE whose versioned config dirs hold `dataSources.xml` files.
+#[derive(Clone, Copy)]
+pub(crate) struct JetBrainsProduct {
+    pub(crate) id: &'static str,
+    pub(crate) display_name: &'static str,
+    /// Config dir name without the version, e.g. `DataGrip` for `DataGrip2024.3`.
+    pub(crate) dir_prefix: &'static str,
 }
 
-impl Default for DataGripImporter {
-    fn default() -> Self {
-        Self {
-            jetbrains_root: default_jetbrains_root(),
-        }
-    }
+pub(crate) const CLION: JetBrainsProduct = JetBrainsProduct {
+    id: "clion",
+    display_name: "CLion",
+    dir_prefix: "CLion",
+};
+
+pub(crate) const DATAGRIP: JetBrainsProduct = JetBrainsProduct {
+    id: "datagrip",
+    display_name: "DataGrip",
+    dir_prefix: "DataGrip",
+};
+
+pub(crate) const GOLAND: JetBrainsProduct = JetBrainsProduct {
+    id: "goland",
+    display_name: "GoLand",
+    dir_prefix: "GoLand",
+};
+
+pub(crate) const INTELLIJ_IDEA: JetBrainsProduct = JetBrainsProduct {
+    id: "intellij_idea",
+    display_name: "IntelliJ IDEA",
+    dir_prefix: "IntelliJIdea",
+};
+
+pub(crate) const PHPSTORM: JetBrainsProduct = JetBrainsProduct {
+    id: "phpstorm",
+    display_name: "PhpStorm",
+    dir_prefix: "PhpStorm",
+};
+
+pub(crate) const PYCHARM: JetBrainsProduct = JetBrainsProduct {
+    id: "pycharm",
+    display_name: "PyCharm",
+    dir_prefix: "PyCharm",
+};
+
+pub(crate) const RUBYMINE: JetBrainsProduct = JetBrainsProduct {
+    id: "rubymine",
+    display_name: "RubyMine",
+    dir_prefix: "RubyMine",
+};
+
+pub(crate) const RUSTROVER: JetBrainsProduct = JetBrainsProduct {
+    id: "rustrover",
+    display_name: "RustRover",
+    dir_prefix: "RustRover",
+};
+
+/// WebStorm gets the database plugin only as a paid add-on.
+pub(crate) const WEBSTORM: JetBrainsProduct = JetBrainsProduct {
+    id: "webstorm",
+    display_name: "WebStorm",
+    dir_prefix: "WebStorm",
+};
+
+/// Picker group of every JetBrains source.
+pub(crate) const GROUP: &str = "jetbrains";
+
+/// Every supported IDE, in the order that `all_importers()` registers them.
+/// The import modal sorts the sources by name.
+pub(crate) const ALL_PRODUCTS: [JetBrainsProduct; 9] = [
+    DATAGRIP,
+    INTELLIJ_IDEA,
+    CLION,
+    GOLAND,
+    PHPSTORM,
+    PYCHARM,
+    RUBYMINE,
+    RUSTROVER,
+    WEBSTORM,
+];
+
+/// Imports the data sources of one [`JetBrainsProduct`].
+pub struct JetBrainsImporter {
+    product: JetBrainsProduct,
+    jetbrains_root: PathBuf,
+    /// Filled on first use. Listing the sources calls `is_available` and
+    /// `connection_count` on the same importer, so the recent projects are
+    /// walked once; every listing and import builds new importers.
+    locations: OnceLock<Vec<Location>>,
 }
 
 fn default_jetbrains_root() -> PathBuf {
@@ -60,12 +143,15 @@ struct Location {
 }
 
 #[async_trait::async_trait]
-impl ForeignAppImporter for DataGripImporter {
+impl ForeignAppImporter for JetBrainsImporter {
     fn id(&self) -> &'static str {
-        "datagrip"
+        self.product.id
     }
     fn display_name(&self) -> &'static str {
-        "DataGrip"
+        self.product.display_name
+    }
+    fn group(&self) -> Option<&'static str> {
+        Some(GROUP)
     }
     async fn is_available(&self) -> bool {
         !self.locations().is_empty()
@@ -73,7 +159,7 @@ impl ForeignAppImporter for DataGripImporter {
     async fn connection_count(&self) -> usize {
         let mut seen = std::collections::HashSet::new();
         for loc in self.locations() {
-            for ds in self.data_sources(&loc) {
+            for ds in self.data_sources(loc) {
                 seen.insert(ds.uuid.clone());
             }
         }
@@ -106,7 +192,7 @@ impl ForeignAppImporter for DataGripImporter {
                 .or_insert_with(|| load_ssh_configs(&loc.config_dir))
                 .clone();
 
-            for ds in self.data_sources(&loc) {
+            for ds in self.data_sources(loc) {
                 if !seen.insert(ds.uuid.clone()) {
                     continue;
                 }
@@ -129,13 +215,25 @@ impl ForeignAppImporter for DataGripImporter {
     }
 }
 
-impl DataGripImporter {
-    #[cfg(test)]
-    pub(crate) fn with_root(jetbrains_root: PathBuf) -> Self {
-        Self { jetbrains_root }
+impl JetBrainsImporter {
+    pub(crate) fn new(product: JetBrainsProduct) -> Self {
+        Self {
+            product,
+            jetbrains_root: default_jetbrains_root(),
+            locations: OnceLock::new(),
+        }
     }
 
-    /// All `DataGrip*` config dirs, highest version first.
+    #[cfg(test)]
+    pub(crate) fn with_product_root(product: JetBrainsProduct, jetbrains_root: PathBuf) -> Self {
+        Self {
+            product,
+            jetbrains_root,
+            locations: OnceLock::new(),
+        }
+    }
+
+    /// All config dirs of the product (e.g. `DataGrip*`), highest version first.
     fn config_dirs(&self) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = std::fs::read_dir(&self.jetbrains_root)
             .into_iter()
@@ -146,7 +244,7 @@ impl DataGripImporter {
                 p.is_dir()
                     && p.file_name()
                         .and_then(|n| n.to_str())
-                        .map(|n| n.starts_with("DataGrip"))
+                        .map(|n| n.starts_with(self.product.dir_prefix))
                         .unwrap_or(false)
             })
             .collect();
@@ -154,7 +252,11 @@ impl DataGripImporter {
         dirs
     }
 
-    fn locations(&self) -> Vec<Location> {
+    fn locations(&self) -> &[Location] {
+        self.locations.get_or_init(|| self.find_locations())
+    }
+
+    fn find_locations(&self) -> Vec<Location> {
         let mut result = Vec::new();
         for config_dir in self.config_dirs() {
             push_location(&config_dir.join("options"), &config_dir, &mut result);
