@@ -5,6 +5,13 @@ import {leadingKeyword} from './sqlSplitter/classify';
 export interface ParsedTableRef {
     name: string;
     schema?: string;
+    /**
+     * How the query refers to the table in a column reference: its alias, or
+     * the table name when it has none, exactly as written. `name` and the map
+     * key are normalized (unquoted, lowercased when unquoted); this keeps the
+     * case and the quotes, which is what a generated `qualifier.column` needs.
+     */
+    qualifier?: string;
 }
 
 // Removes wrapping SQL identifier quotes/backticks.
@@ -58,7 +65,7 @@ const collectTargetTables = (sql: string, tableMap: Map<string, ParsedTableRef>)
         const tableName = stripIdentifierQuotes(tableToken);
         const schema = schemaToken ? stripIdentifierQuotes(schemaToken) : undefined;
         const alias = match[3] ? stripIdentifierQuotes(match[3]) : tableName;
-        tableMap.set(alias, {name: tableName, schema});
+        tableMap.set(alias, {name: tableName, schema, qualifier: match[3] ?? tableToken});
     }
 };
 
@@ -88,7 +95,7 @@ export const parseTablesFromQuery = (sql: string): Map<string, ParsedTableRef> |
         const schema = schemaToken ? stripIdentifierQuotes(schemaToken) : undefined;
         const aliasToken = match[3];
         const alias = aliasToken ? stripIdentifierQuotes(aliasToken) : tableName;
-        tableMap.set(alias, {name: tableName, schema});
+        tableMap.set(alias, {name: tableName, schema, qualifier: aliasToken ?? tableToken});
     }
 
     return tableMap.size > 0 ? tableMap : null;

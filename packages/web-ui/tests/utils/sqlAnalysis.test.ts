@@ -140,8 +140,29 @@ describe('sqlAnalysis utils', () => {
 
         it('keeps schema on qualified refs across a JOIN', () => {
             const r = parseTablesFromQuery('SELECT * FROM db1.users JOIN db2.orders ON 1 = 1');
-            expect(r?.get('users')).toEqual({name: 'users', schema: 'db1'});
-            expect(r?.get('orders')).toEqual({name: 'orders', schema: 'db2'});
+            expect(r?.get('users')).toEqual({name: 'users', schema: 'db1', qualifier: 'users'});
+            expect(r?.get('orders')).toEqual({name: 'orders', schema: 'db2', qualifier: 'orders'});
+        });
+
+        it('keeps how the query refers to each table, as written', () => {
+            const r = parseTablesFromQuery(
+                'SELECT * FROM Orders O JOIN shop."Order Details" AS "My D" ON 1 = 1 ' +
+                    'JOIN `line items` ON 1 = 1 JOIN Customers ON ',
+            );
+            // The key and the name are normalized; the qualifier keeps case and quotes.
+            expect(r?.get('o')).toEqual({name: 'orders', schema: undefined, qualifier: 'O'});
+            expect(r?.get('My D')).toEqual({
+                name: 'Order Details',
+                schema: 'shop',
+                qualifier: '"My D"',
+            });
+            expect(r?.get('line items')?.qualifier).toBe('`line items`');
+            expect(r?.get('customers')?.qualifier).toBe('Customers');
+
+            expect(parseTablesFromQuery('UPDATE Users U SET ')?.get('u')?.qualifier).toBe('U');
+            expect(parseTablesFromQuery('INSERT INTO Users (')?.get('users')?.qualifier).toBe(
+                'Users',
+            );
         });
 
         it('should extract PostgreSQL double-quoted table with alias', () => {
