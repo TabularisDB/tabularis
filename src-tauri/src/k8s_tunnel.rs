@@ -419,41 +419,65 @@ pub fn get_k8s_namespaces(
     Ok(namespaces)
 }
 
-/// List resources (services or pods) in a given context and namespace.
+/// Resource types that the port-forward supports; `kubectl port-forward` takes
+/// each of them as `<type>/<name>`.
+pub const RESOURCE_TYPES: [&str; 5] = ["service", "pod", "deployment", "replicaset", "statefulset"];
+
+/// List the resources of one supported type in a given context and namespace.
 pub fn get_k8s_resources(
     context: &str,
     namespace: &str,
     resource_type: &str,
     options: &K8sCommandOptions,
 ) -> Result<Vec<String>, String> {
-    // Validate resource type
-    if resource_type != "service" && resource_type != "pod" {
+    if !RESOURCE_TYPES.contains(&resource_type) {
         return Err(format!(
-            "Unsupported resource type '{}'. Only 'service' and 'pod' are supported.",
-            resource_type
+            "Unsupported resource type '{}'. Supported types: {}.",
+            resource_type,
+            RESOURCE_TYPES.join(", ")
         ));
     }
 
-    let output = command::run_kubectl(
-        &[
-            "--context",
-            context,
-            "--namespace",
-            namespace,
-            "get",
-            resource_type,
-            "-o",
-            "name",
-        ],
-        options,
-        &format!(
-            "Failed to list {} in context '{}' namespace '{}'",
-            resource_type, context, namespace
-        ),
-    )?;
-
-    let prefix = format!("{}/", resource_type);
-    let resources = parse_lines_with_prefix(&String::from_utf8_lossy(&output.stdout), &prefix);
+    let error_context = format!(
+        "Failed to list {} in context '{}' namespace '{}'",
+        resource_type, context, namespace
+    );
+    let resources = if resource_type == "replicaset" {
+        // A Deployment keeps its old ReplicaSets with 0 replicas; they have no
+        // pod to forward to, so only ReplicaSets with replicas are listed.
+        let output = command::run_kubectl(
+            &[
+                "--context",
+                context,
+                "--namespace",
+                namespace,
+                "get",
+                resource_type,
+                "--no-headers",
+                "-o",
+                "custom-columns=NAME:.metadata.name,REPLICAS:.status.replicas",
+            ],
+            options,
+            &error_context,
+        )?;
+        parse_active_replica_sets(&String::from_utf8_lossy(&output.stdout))
+    } else {
+        let output = command::run_kubectl(
+            &[
+                "--context",
+                context,
+                "--namespace",
+                namespace,
+                "get",
+                resource_type,
+                "-o",
+                "name",
+            ],
+            options,
+            &error_context,
+        )?;
+        parse_resource_names(&String::from_utf8_lossy(&output.stdout))
+    };
     eprintln!(
         "[K8s Discovery] Found {} {} in context '{}' namespace '{}'",
         resources.len(),
@@ -520,6 +544,34 @@ fn parse_lines_with_prefix(output: &str, prefix: &str) -> Vec<String> {
         .map(|l| l.trim().strip_prefix(prefix).unwrap_or(l.trim()))
         .filter(|l| !l.is_empty())
         .map(String::from)
+        .collect()
+}
+
+/// Parse `kubectl get <type> -o name` output into resource names. The kind
+/// prefix of a workload carries its API group (`deployment.apps/db`), so
+/// everything up to the first `/` is dropped.
+fn parse_resource_names(output: &str) -> Vec<String> {
+    parse_lines(output)
+        .into_iter()
+        .map(|line| match line.split_once('/') {
+            Some((_, name)) => name.to_string(),
+            None => line,
+        })
+        .collect()
+}
+
+/// Parse `NAME REPLICAS` rows of `kubectl get replicaset -o custom-columns=...`
+/// into the names of the ReplicaSets with at least one replica. kubectl prints
+/// `<none>` when `status.replicas` is not set, which happens at 0 replicas.
+fn parse_active_replica_sets(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let name = columns.next()?;
+            let replicas = columns.next()?.parse::<u32>().ok()?;
+            (replicas > 0).then(|| name.to_string())
+        })
         .collect()
 }
 

@@ -46,6 +46,7 @@ import type {
 } from '@/types/queryHistory';
 import type {SchemaNoteTarget, SchemaNotesState} from '@/types/schemaNotes';
 import type {UserOverrides} from '@/utils/keybindings';
+import type {K8sResourceType} from '@/utils/k8sResourceTypes';
 import type {NotebookMetadata} from '@/types/notebook';
 import type {
     AiActivityEvent,
@@ -259,7 +260,7 @@ export interface K8sConnection {
     name: string;
     context: string;
     namespace: string;
-    resource_type: 'service' | 'pod';
+    resource_type: K8sResourceType;
     resource_name: string;
     port: number;
     kubectl_path?: string;

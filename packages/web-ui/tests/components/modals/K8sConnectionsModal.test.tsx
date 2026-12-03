@@ -195,6 +195,28 @@ describe('K8sConnectionsModal port defaults', () => {
         expect(portInput.value).toBe('5432');
     });
 
+    it('offers every supported resource type and lists the resources of the chosen one', async () => {
+        renderModal(3306);
+
+        fireEvent.click(screen.getByText('k8sConnections.add'));
+        await fillRequiredFields();
+        const typeSelect = screen.getAllByRole('combobox')[2] as HTMLSelectElement;
+        expect(
+            Array.from(typeSelect.options)
+                .map((option) => option.value)
+                .filter(Boolean),
+        ).toEqual(['service', 'pod', 'deployment', 'replicaset', 'statefulset']);
+
+        fireEvent.change(typeSelect, {target: {value: 'statefulset'}});
+        await waitFor(() => {
+            expect(
+                k8sMocks.getK8sResources.mock.calls.some(
+                    ([, , resourceType]) => resourceType === 'statefulset',
+                ),
+            ).toBe(true);
+        });
+    });
+
     it('clearing a manual port falls back to the provided driver default instead of 0', async () => {
         renderModal(15432);
 
