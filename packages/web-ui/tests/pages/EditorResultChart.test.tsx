@@ -1,8 +1,10 @@
 import {useLayoutEffect, useState, useCallback} from 'react';
-import {act, fireEvent, render, screen} from '@testing-library/react';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {act, fireEvent, render, screen, within} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
+import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
+import {RightSidebar} from '@/components/layout/RightSidebar';
 import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
 import type {Tab, QueryResult} from '@/types/editor';
@@ -54,6 +56,8 @@ vi.mock('@/hooks/useDatabase', () => ({
         views: [],
         materializedViews: [],
         selectedDatabases: [],
+        connectionDataMap: {},
+        getConnectionData: () => undefined,
     }),
 }));
 vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({allDrivers: []})}));
@@ -108,20 +112,6 @@ vi.mock('@/components/notebook/NotebookView', () => ({NotebookView: () => null})
 vi.mock('@/components/users/UserManagementView', () => ({UserManagementView: () => null}));
 vi.mock('@/components/layout/CommandPaletteScopeBridge', () => ({
     CommandPaletteScopeBridge: () => null,
-}));
-vi.mock('@/components/ui/DataGrid', () => ({
-    DataGrid: ({
-        selectedRows,
-        pendingChanges,
-    }: {
-        selectedRows: Set<number>;
-        pendingChanges?: Record<string, unknown>;
-    }) => (
-        <div data-testid="grid">
-            <span data-testid="grid-selection">{JSON.stringify([...selectedRows])}</span>
-            <span data-testid="grid-pending">{JSON.stringify(pendingChanges ?? {})}</span>
-        </div>
-    ),
 }));
 vi.mock('@/hooks/useChartPalette', () => ({
     useChartPalette: () => ({
@@ -210,14 +200,21 @@ function Harness({initialTabs}: {initialTabs: Tab[]}) {
     } as EditorContextType;
     useLayoutEffect(() => {
         switchTab = setActiveTabId;
-    });
+        updateHarnessTab = updateTab;
+        readTab = (id) => tabs.find((tab) => tab.id === id)!;
+    }, [tabs, updateTab]);
     return (
         <EditorContext.Provider value={value}>
-            <Editor />
+            <RightSidebarProvider>
+                <Editor />
+                <RightSidebar />
+            </RightSidebarProvider>
         </EditorContext.Provider>
     );
 }
 let switchTab: (id: string) => void = () => {};
+let updateHarnessTab: EditorContextType['updateTab'] = () => {};
+let readTab: (id: string) => Tab;
 
 const cleanTab = (id = 'console-1'): Tab => ({...consoleTab(id), pendingChanges: undefined});
 
@@ -246,16 +243,18 @@ describe('Editor result grid/chart toggle', () => {
     it("switches a query tab's result to a chart and back without losing selection or pending edits", async () => {
         render(<Harness initialTabs={[consoleTab()]} />);
         expect(gridButton()).toHaveAttribute('aria-pressed', 'true');
-        expect(screen.getByTestId('grid-selection')).toHaveTextContent('[1]');
+        expect(screen.getByRole('table')).toBeInTheDocument();
+        expect(readTab('console-1').selectedRows).toEqual([1]);
 
         fireEvent.click(chartButton());
-        expect(screen.queryByTestId('grid')).not.toBeInTheDocument();
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
         expect(await screen.findByTestId('bar-chart')).toBeInTheDocument();
         expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveDisplayValue('region');
 
         fireEvent.click(gridButton());
-        expect(screen.getByTestId('grid-selection')).toHaveTextContent('[1]');
-        expect(screen.getByTestId('grid-pending')).toHaveTextContent('revenue');
+        expect(screen.getByRole('table')).toBeInTheDocument();
+        expect(readTab('console-1').selectedRows).toEqual([1]);
+        expect(readTab('console-1').pendingChanges?.['0'].changes.revenue).toBe(150);
     });
 
     it('keeps the chart choice per tab', async () => {
@@ -264,7 +263,7 @@ describe('Editor result grid/chart toggle', () => {
         expect(await screen.findByTestId('bar-chart')).toBeInTheDocument();
 
         act(() => switchTab('b'));
-        expect(screen.getByTestId('grid')).toBeInTheDocument();
+        expect(screen.getByRole('table')).toBeInTheDocument();
 
         act(() => switchTab('a'));
         expect(await screen.findByTestId('bar-chart')).toBeInTheDocument();
@@ -272,7 +271,7 @@ describe('Editor result grid/chart toggle', () => {
 
     it('does not offer the toggle on table tabs', () => {
         render(<Harness initialTabs={[tableTab()]} />);
-        expect(screen.getByTestId('grid')).toBeInTheDocument();
+        expect(screen.getByRole('table')).toBeInTheDocument();
         expect(
             screen.queryByRole('group', {name: 'editor.resultChart.viewLabel'}),
         ).not.toBeInTheDocument();
@@ -321,7 +320,8 @@ describe('Editor data toolbar in chart view', () => {
         expectGridOnlyActions(false);
 
         fireEvent.click(gridButton());
-        expect(screen.getByTestId('grid-pending')).toHaveTextContent('{}');
+        expect(screen.getByRole('table')).toBeInTheDocument();
+        expect(readTab('console-1').pendingChanges).toBeUndefined();
         expectGridOnlyActions(true);
         expect(screen.getByTitle('editor.undoGridEdit')).toBeEnabled();
     });
@@ -333,5 +333,97 @@ describe('Editor data toolbar in chart view', () => {
         expectGridOnlyActions(false);
         expect(screen.queryByTitle('editor.submitChanges')).not.toBeInTheDocument();
         expect(screen.queryByTitle('editor.undoGridEdit')).not.toBeInTheDocument();
+    });
+});
+
+describe('Editor compact row drafts', () => {
+    const field = '__proto__';
+    const insertion = {tempId: 'a', data: {id: 6, [field]: 'before insertion'}, displayIndex: 1};
+    const recordTab = (id: string): Tab => ({
+        ...tableTab(id),
+        pendingChanges: undefined,
+        selectedRows: [],
+        result: {columns: ['id', field], rows: [[5, 'before update']], affected_rows: 0},
+        pkColumns: ['id'],
+        columnMetadata: ['id', field].map((name) => ({
+            name,
+            data_type: name === 'id' ? 'integer' : 'text',
+            is_pk: name === 'id',
+            is_nullable: name !== 'id',
+            is_auto_increment: false,
+        })),
+    });
+
+    beforeEach(() => {
+        resetResultChartStates();
+        vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(360);
+        vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400);
+        vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
+        vi.stubGlobal('matchMedia', (media: string) =>
+            Object.assign(new EventTarget(), {matches: media === '(max-width: 640px)'}),
+        );
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    const openDraft = async (rowIndex: number, initialValue: string) => {
+        const cell = screen
+            .getByRole('table')
+            .querySelector(`td[data-row-index="${rowIndex}"][data-col-index="1"]`)!;
+        fireEvent.click(cell);
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+        const panel = within(screen.getByRole('complementary'));
+        fireEvent.change(await panel.findByDisplayValue(initialValue), {
+            target: {value: 'keep me'},
+        });
+        return panel;
+    };
+
+    it('keeps a missing insertion draft through a tab refresh and stages it when restored', async () => {
+        render(<Harness initialTabs={[{...recordTab('a'), pendingInsertions: {a: insertion}}]} />);
+        const panel = await openDraft(1, 'before insertion');
+
+        act(() => updateHarnessTab('a', {pendingInsertions: undefined}));
+        expect(panel.getByDisplayValue('keep me')).toBeVisible();
+        fireEvent.click(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
+        expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+        expect(panel.getByDisplayValue('keep me')).toBeVisible();
+        expect(readTab('a').pendingInsertions).toBeUndefined();
+
+        act(() => updateHarnessTab('a', {pendingInsertions: {a: insertion}}));
+        fireEvent.click(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
+        const data = readTab('a').pendingInsertions!.a.data;
+        expect(Object.hasOwn(data, field)).toBe(true);
+        expect(data[field]).toBe('keep me');
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    });
+
+    it('closes a draft on tab switch even when the next tab has the same record identity', async () => {
+        render(<Harness initialTabs={[recordTab('a'), recordTab('b')]} />);
+        await openDraft(0, 'before update');
+
+        act(() => switchTab('b'));
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+        expect(screen.queryByDisplayValue('keep me')).not.toBeInTheDocument();
+        expect(readTab('b').pendingChanges).toBeUndefined();
+        act(() => switchTab('a'));
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+        expect(readTab('a').pendingChanges).toBeUndefined();
+    });
+
+    it('stages a special column name as an own property of the stored row change', async () => {
+        render(<Harness initialTabs={[recordTab('a')]} />);
+        const panel = await openDraft(0, 'before update');
+        fireEvent.click(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
+
+        const entries = Object.values(readTab('a').pendingChanges ?? {});
+        expect(entries).toHaveLength(1);
+        expect(entries[0].pkOriginalValue).toEqual({id: 5});
+        expect(Object.hasOwn(entries[0].changes, field)).toBe(true);
+        expect(entries[0].changes[field]).toBe('keep me');
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     });
 });

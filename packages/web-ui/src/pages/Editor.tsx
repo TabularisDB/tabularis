@@ -585,10 +585,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const scrollTopByTabIdRef = useRef<Map<string, number>>(new Map());
     // Same, for each MultiResultPanel grid, keyed `${tabId}:${entryId}`.
     const scrollTopByEntryKeyRef = useRef<Map<string, number>>(new Map());
-    // Insertion count last seen per tab's DataGrid mount (#823 follow-up).
-    // DataGrid remounts on every pendingInsertions size change, so it can't
-    // detect the transition itself; tracked here so a real new insertion
-    // still auto-scrolls without firing just from switching tabs.
+    // Track insertion counts across tab switches so the grid only scrolls to
+    // an insertion when the count on that tab actually grows (#823 follow-up).
     const prevInsertionCountByTabIdRef = useRef<Map<string, number>>(new Map());
     const [monacoInstance, setMonacoInstance] = useState<Monaco | null>(null);
 
@@ -3652,16 +3650,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     changes: {},
                 };
 
-                // Create new changes object
-                const newChanges = {...rowEntry.changes};
-
-                if (value === undefined) {
-                    // Remove change
-                    delete newChanges[colName];
-                } else {
-                    // Update change
-                    newChanges[colName] = value;
-                }
+                // Computed properties preserve column names such as __proto__.
+                const newChanges = {...rowEntry.changes, [colName]: value};
+                if (value === undefined) delete newChanges[colName];
 
                 const newPending = {...currentPending};
 
@@ -3857,12 +3848,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const insertion = currentPendingInsertions[tempId];
                 if (!insertion) return {};
 
-                const newData = {...insertion.data};
-                if (value === undefined) {
-                    delete newData[colName];
-                } else {
-                    newData[colName] = value;
-                }
+                const newData = {...insertion.data, [colName]: value};
+                if (value === undefined) delete newData[colName];
 
                 const nextPendingInsertions = {
                     ...currentPendingInsertions,
@@ -7080,7 +7067,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <DataGrid
                                                 ref={dataGridCommandTargetRef}
-                                                key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}-${Object.keys(activeTab.pendingInsertions || {}).length}`}
+                                                key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}`}
                                                 columns={activeTab.result?.columns || []}
                                                 data={activeTab.result?.rows || []}
                                                 tableName={activeTab.activeTable}

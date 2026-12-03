@@ -104,11 +104,10 @@ export const RowEditorPanel = ({
         ([name, value]) => !Object.is(value, editedData[name]),
     );
     const applyDraft = () => {
-        if (readOnly) return;
         const rejected: [string, unknown][] = [];
         for (const [name, value] of changedFields) {
             const column = columns.find((field) => field.name === name);
-            if (column && !column.isGenerated && onChange(name, value)) {
+            if (!readOnly && column && !column.isGenerated && onChange(name, value)) {
                 updateField(name, value);
             } else {
                 rejected.push([name, value]);
@@ -131,14 +130,14 @@ export const RowEditorPanel = ({
     }, [isInsertion, originalRowData, pkColumns, rowData]);
 
     // Refs to track field containers for scrolling
-    const fieldRefs = useRef<Record<string, HTMLDivElement | null>>({});
+    const fieldRefs = useRef(new Map<string, HTMLDivElement>());
 
     // Scroll to and focus the specified field when focusField/focusTrigger changes
     useEffect(() => {
-        if (focusField && fieldRefs.current[focusField]) {
+        if (focusField && fieldRefs.current.has(focusField)) {
             // Wait for any animation to complete
             const timer = setTimeout(() => {
-                const fieldElement = fieldRefs.current[focusField];
+                const fieldElement = fieldRefs.current.get(focusField);
                 if (fieldElement) {
                     // Scroll the field into view
                     fieldElement.scrollIntoView({behavior: 'smooth', block: 'center'});
@@ -219,7 +218,8 @@ export const RowEditorPanel = ({
                             key={column.name}
                             className="space-y-2 min-w-0"
                             ref={(el) => {
-                                fieldRefs.current[column.name] = el;
+                                if (el) fieldRefs.current.set(column.name, el);
+                                else fieldRefs.current.delete(column.name);
                             }}
                         >
                             <fieldset className="min-w-0 space-y-2">
@@ -284,7 +284,7 @@ export const RowEditorPanel = ({
                     );
                 })}
             </div>
-            {useDraft && !readOnly && (
+            {useDraft && (!readOnly || changedFields.length > 0) && (
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-default bg-base px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
                     {currentDraft?.stageRejected && changedFields.length > 0 && (
                         <p role="alert" className="w-full text-sm text-accent-error">

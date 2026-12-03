@@ -3695,13 +3695,8 @@ describe('DataGrid vertical scroll position across tab switches (#823)', () => {
         expect(onScrollTopChange).toHaveBeenCalledWith(250);
     });
 
-    // Editor.tsx also remounts this grid when a pending insertion is added,
-    // and separately decides — outside this component's own lifecycle,
-    // because a fresh mount can never observe its own "count changed" —
-    // whether this mount is that kind of insert. It passes that decision in
-    // as scrollToNewInsertion, which must win over any restored offset from
-    // the grid's previous mount: an inserted row should always be scrolled
-    // into view, never left below a stale scroll position.
+    // Editor tracks new insertions across tabs. Bringing one into view takes
+    // precedence over restoring the previous scroll offset.
     it('scrolls to the newly inserted row instead of restoring initialScrollTop when both are set', () => {
         scrollToIndexMock.mockClear();
         scrollToOffsetMock.mockClear();
@@ -3728,6 +3723,68 @@ describe('DataGrid vertical scroll position across tab switches (#823)', () => {
         expect(scrollToOffsetMock).not.toHaveBeenCalled();
         const scrollEl = container.querySelector('.overflow-auto') as HTMLElement;
         expect(scrollEl.scrollTop).toBe(0);
+    });
+
+    it.each([false, true])(
+        'scrolls each new pending insertion into view without remounting (transposed=%s)',
+        (transposed) => {
+            scrollToIndexMock.mockClear();
+            scrollToOffsetMock.mockClear();
+            const data = [[1], [2]];
+            const a = {tempId: 'a', displayIndex: 2, data: {id: 3}};
+            const b = {tempId: 'b', displayIndex: 3, data: {id: 4}};
+            const view = (pendingInsertions?: {a: typeof a; b?: typeof b}, scroll = false) => (
+                <DataGrid
+                    columns={['id']}
+                    data={data}
+                    transposed={transposed}
+                    pendingInsertions={pendingInsertions}
+                    scrollToNewInsertion={scroll}
+                    initialScrollTop={transposed ? undefined : 200}
+                />
+            );
+            const {rerender} = render(view());
+            expect(scrollToIndexMock).not.toHaveBeenCalled();
+            scrollToOffsetMock.mockClear();
+            rerender(view({a}, true));
+            rerender(view({a: {...a, data: {id: 30}}}, true));
+            rerender(view({a, b}, true));
+            rerender(view({a}));
+            rerender(view({a, b}, true));
+            expect(scrollToIndexMock.mock.calls).toEqual([
+                [2, {align: 'end'}],
+                [3, {align: 'end'}],
+                [3, {align: 'end'}],
+            ]);
+            expect(scrollToOffsetMock).not.toHaveBeenCalled();
+        },
+    );
+
+    it('drops an inline edit when another pending insertion takes its row index', () => {
+        const data = [[1, 'Stored']];
+        const a = {tempId: 'a', displayIndex: 1, data: {id: 2, name: 'First'}};
+        const b = {tempId: 'b', displayIndex: 2, data: {id: 3, name: 'Second'}};
+        const stage = vi.fn();
+        const view = (pendingInsertions: {a?: typeof a; b: typeof b}) => (
+            <DataGrid
+                columns={['id', 'name']}
+                data={data}
+                tableName="people"
+                pkColumns={['id']}
+                pendingInsertions={pendingInsertions}
+                onPendingInsertionChange={stage}
+            />
+        );
+        const {container, rerender} = render(view({a, b}));
+        const cell = () => container.querySelector('td[data-row-index="1"][data-col-index="1"]')!;
+        fireEvent.doubleClick(cell());
+        const edit = screen.getByDisplayValue('First');
+        fireEvent.change(edit, {target: {value: 'First edited'}});
+
+        rerender(view({b}));
+        expect(edit).not.toBeInTheDocument();
+        expect(cell()).toHaveTextContent('Second');
+        expect(stage).not.toHaveBeenCalled();
     });
 
     it('restores initialScrollTop when there is no new insertion to scroll to', () => {

@@ -910,6 +910,28 @@ export const DataGrid = React.memo(function DataGrid({
 
     const fksByColumn = useMemo(() => pickPrimaryForeignKeyByColumn(foreignKeys), [foreignKeys]);
 
+    // Insertion positions can change without remounting the owning grid. Clear
+    // index-based grid state rather than carrying it over to a different row.
+    const insertionOrder = useMemo(
+        () => JSON.stringify(Object.keys(pendingInsertions ?? {})),
+        [pendingInsertions],
+    );
+    const previousInsertionOrder = useRef(insertionOrder);
+    useLayoutEffect(() => {
+        if (previousInsertionOrder.current === insertionOrder) return;
+        previousInsertionOrder.current = insertionOrder;
+        editingCellRef.current = null;
+        setEditingCell(null);
+        setExpandedCell(null);
+        setFocusedCell(null);
+        setCellRange(null);
+        setContextMenu(null);
+        setValuePromptSelection(null);
+        setInternalSelectedRowIndices(new Set());
+        setLastSelectedRowIndex(null);
+        setRevealedCells(new Set());
+    }, [insertionOrder]);
+
     // Merge existing rows with pending insertions
     const mergedRows = useMemo(() => {
         const rows: MergedRow[] = [];
@@ -1378,26 +1400,46 @@ export const DataGrid = React.memo(function DataGrid({
         pendingChangeColumnIndex,
     ]);
 
-    // Keep the sidebar's onChangeRef always pointing at the latest logic.
-    // This avoids storing stale closures in context state.
-    useEffect(() => {
+    // Recheck the original record on refresh. Update permissions without replacing
+    // the opening snapshot (the compact form's draft is tied to that snapshot).
+    useLayoutEffect(() => {
         if (!rightSidebar.isOpen || rightSidebar.activePanel !== 'row-editor') return;
         const editorData = rightSidebar.rowEditorData;
         if (!editorData || editorData.owner !== rowEditorOwner) return;
+
+        const matches = (row: MergedRow) =>
+            (row.type === 'insertion') === editorData.isInsertion &&
+            recordKey(row) === editorData.recordKey;
+        // Use the original position only as a fast path: refreshes can move either kind of row.
+        const atIndex = mergedRows[editorData.rowIndex];
+        const mr =
+            editorData.recordKey === undefined
+                ? undefined
+                : atIndex && matches(atIndex)
+                  ? atIndex
+                  : mergedRows.find(matches);
+        const readOnly = !mr || !canEditRecord(mr);
+        const {focusField} = editorData;
+        // An untyped field preview must not acquire extensions mid-session, even
+        // if other fields had metadata at open time or the missing type arrives later.
+        const extensionsEnabled =
+            !readOnly &&
+            !!columnTypeMap?.size &&
+            (!focusField ||
+                (!!columnTypeMap.get(focusField) &&
+                    columns.includes(focusField) &&
+                    editorData.columns.some(({name, type}) => name === focusField && !!type)));
+        if (
+            readOnly !== editorData.readOnly ||
+            extensionsEnabled !== editorData.extensionsEnabled
+        ) {
+            rightSidebar.updateRowEditorData({readOnly, extensionsEnabled});
+        }
+
         rightSidebar.onChangeRef.current = (colName: string, value: unknown) => {
-            if (
-                editorData.recordKey === undefined ||
-                !columns.includes(colName) ||
-                !canEditRecordField(colName)
-            )
+            if (!mr || readOnly || !columns.includes(colName) || !canEditRecordField(colName)) {
                 return false;
-            const matches = (row: MergedRow) =>
-                (row.type === 'insertion') === editorData.isInsertion &&
-                recordKey(row) === editorData.recordKey;
-            // Use the original position only as a fast path: refreshes can move either kind of row.
-            const atIndex = mergedRows[editorData.rowIndex];
-            const mr = atIndex && matches(atIndex) ? atIndex : mergedRows.find(matches);
-            if (!mr || !canEditRecord(mr)) return false;
+            }
             if (mr.type === 'insertion' && mr.tempId && onPendingInsertionChange) {
                 onPendingInsertionChange(mr.tempId, colName, value);
                 return true;
@@ -1408,7 +1450,20 @@ export const DataGrid = React.memo(function DataGrid({
             }
             return false;
         };
-    });
+    }, [
+        rightSidebar,
+        rowEditorOwner,
+        recordKey,
+        mergedRows,
+        canEditRecord,
+        canEditRecordField,
+        columnTypeMap,
+        columns,
+        onPendingInsertionChange,
+        onPendingChange,
+        pkColumns,
+        pkIndexMaps,
+    ]);
 
     // Close sidebar when this DataGrid unmounts (route change, tab switch)
     const rightSidebarRef = useRef(rightSidebar);
@@ -1447,12 +1502,16 @@ export const DataGrid = React.memo(function DataGrid({
                 };
             });
 
+            const readOnly = !canEditRecord(mergedRow);
             rightSidebar.openRowEditor({
                 owner: rowEditorOwner,
                 recordKey: recordKey(mergedRow),
                 touchMode,
-                readOnly: !canEditRecord(mergedRow),
-                extensionsEnabled: !!columnMetadata?.length,
+                readOnly,
+                extensionsEnabled:
+                    !readOnly &&
+                    !!columnTypeMap?.size &&
+                    (!focusField || !!columnTypeMap.get(focusField)),
                 rowData,
                 originalRowData,
                 rowIndex,
@@ -1477,6 +1536,7 @@ export const DataGrid = React.memo(function DataGrid({
             buildRowDataWithPending,
             columns,
             columnMetadata,
+            columnTypeMap,
             autoIncrementColumns,
             defaultValueColumns,
             nullableColumns,
@@ -2128,25 +2188,24 @@ export const DataGrid = React.memo(function DataGrid({
     // The virtualizer that owns the records, i.e. the one to scroll to a row.
     const recordAxisVirtualizer = transposed ? recordVirtualizer : rowVirtualizer;
 
-    // Decide this grid's initial scroll position once, on mount (#823).
-    // scrollToNewInsertion wins outright when set, so a just-inserted row is
-    // always scrolled to instead of a restored offset from before. The ref
-    // guard (rather than an empty dep array) keeps this mount-only while
-    // still declaring its real dependencies. hasRenderedRows holds it off
-    // until the virtualizer has actually rendered rows: on the first commit
-    // it has none, the scroll container's height isn't measured yet, and a
-    // scroll attempted then just clamps to 0.
+    // Restore the initial offset once, after the virtualizer can scroll (#823).
+    // A new insertion takes precedence, including on an already-mounted grid.
     const hasSetInitialScrollRef = useRef(false);
+    const lastInsertionScrollCount = useRef<number | null>(null);
     const hasRenderedRows = recordAxisVirtualizer.getVirtualItems().length > 0;
     useLayoutEffect(() => {
-        if (hasSetInitialScrollRef.current || !hasRenderedRows) return;
-        hasSetInitialScrollRef.current = true;
+        if (!scrollToNewInsertion) lastInsertionScrollCount.current = null;
+        if (!hasRenderedRows) return;
         if (scrollToNewInsertion) {
-            if (tableRows.length > 0) {
+            hasSetInitialScrollRef.current = true;
+            if (lastInsertionScrollCount.current !== tableRows.length && tableRows.length > 0) {
+                lastInsertionScrollCount.current = tableRows.length;
                 recordAxisVirtualizer.scrollToIndex(tableRows.length - 1, {align: 'end'});
             }
             return;
         }
+        if (hasSetInitialScrollRef.current) return;
+        hasSetInitialScrollRef.current = true;
         if (initialScrollTop) {
             // Through the virtualizer, not the DOM node directly. Transposed,
             // the vertical axis isn't virtualized, so the node is scrolled.

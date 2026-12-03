@@ -3,8 +3,9 @@ import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/
 import {DataGrid} from '@/components/ui/DataGrid';
 import {RightSidebar} from '@/components/layout/RightSidebar';
 import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
-import {PluginSlotContext} from '@/contexts/PluginSlotContext';
+import {PluginSlotContext, type PluginSlotRegistryType} from '@/contexts/PluginSlotContext';
 import {USE_DEFAULT_SENTINEL} from '@/utils/dataGrid';
+import type {SlotComponentProps} from '@/types/pluginSlots';
 
 const {platform} = vi.hoisted(() => ({
     platform: {
@@ -82,6 +83,29 @@ const rowProps = {
     ],
     defaultValueColumns: ['name'],
     nullableColumns: ['comment'],
+};
+
+const rowEditorSlots = [
+    'row-editor-sidebar.header.actions',
+    'row-editor-sidebar.field.after',
+] as const;
+const RowSlot = ({context}: SlotComponentProps) => (
+    <span data-testid="row-slot">{JSON.stringify(context.rowData)}</span>
+);
+const rowSlotRegistry = () => {
+    const contributions = rowEditorSlots.map((slot) => ({
+        slot,
+        pluginId: 'test',
+        component: RowSlot,
+    }));
+    return {
+        contributions,
+        register: vi.fn(),
+        registerAll: vi.fn(),
+        getSlotContributions: vi.fn<PluginSlotRegistryType['getSlotContributions']>((name) =>
+            contributions.filter(({slot}) => slot === name),
+        ),
+    };
 };
 
 beforeEach(() => vi.clearAllMocks());
@@ -340,6 +364,66 @@ describe('DataGrid touch interactions and row editor', () => {
                 tap(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
                 expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, 'name', 'After');
             }
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+        },
+    );
+
+    it.each(['read-only', 'no metadata', 'untyped field'] as const)(
+        'withdraws both extension slots from the owning grid (%s), then restores staging',
+        async (restriction) => {
+            viewport(true, true, 360);
+            const stage = vi.fn();
+            const registry = rowSlotRegistry();
+            const data = [[5, 'Before', 'sibling']];
+            const view = (restricted: boolean) => (
+                <PluginSlotContext.Provider value={registry}>
+                    <RightSidebarProvider>
+                        <DataGrid
+                            {...rowProps}
+                            data={data}
+                            readonly={restricted && restriction === 'read-only'}
+                            columnMetadata={
+                                !restricted || restriction === 'read-only'
+                                    ? rowProps.columnMetadata
+                                    : restriction === 'untyped field'
+                                      ? rowProps.columnMetadata.filter(({name}) => name !== 'name')
+                                      : undefined
+                            }
+                            onPendingChange={stage}
+                        />
+                        <RightSidebar />
+                    </RightSidebarProvider>
+                </PluginSlotContext.Provider>
+            );
+            const {container, rerender} = render(view(false));
+            tap(cell(container, 0, 1));
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+            const panel = within(screen.getByRole('complementary'));
+            fireEvent.change(await panel.findByDisplayValue('Before'), {
+                target: {value: 'retained draft'},
+            });
+            expect(panel.getAllByTestId('row-slot')).toHaveLength(4);
+            for (const slot of panel.getAllByTestId('row-slot')) {
+                expect(slot).toHaveTextContent('sibling');
+                expect(slot).not.toHaveTextContent('retained draft');
+            }
+
+            rerender(view(true));
+            expect(panel.queryAllByTestId('row-slot')).toHaveLength(0);
+            const input = panel.getByDisplayValue('retained draft');
+            expect(input).toBeVisible();
+            if (restriction === 'read-only') expect(input).toBeDisabled();
+            if (restriction !== 'no metadata') {
+                tap(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
+                expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+            }
+            expect(stage).not.toHaveBeenCalled();
+
+            rerender(view(false));
+            expect(panel.getAllByTestId('row-slot')).toHaveLength(4);
+            expect(panel.getByDisplayValue('retained draft')).toBeEnabled();
+            tap(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
+            expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, 'name', 'retained draft');
             expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
         },
     );
@@ -608,6 +692,51 @@ describe('DataGrid touch interactions and row editor', () => {
                 'row-editor-sidebar.field.after',
                 expect.anything(),
             );
+        },
+    );
+
+    it.each([false, true])(
+        'does not expose sibling fields when the BLOB alone has no type (transposed=%s)',
+        async (transposed) => {
+            viewport(true, true, 360);
+            const registry = rowSlotRegistry();
+            const {container} = render(
+                <PluginSlotContext.Provider value={registry}>
+                    <RightSidebarProvider>
+                        <DataGrid
+                            tableName="files"
+                            pkColumns={['id']}
+                            transposed={transposed}
+                            columns={['id', 'attachment', 'note']}
+                            data={[[5, 'BLOB:2:application/octet-stream:AP8=', 'sibling']]}
+                            columnMetadata={[
+                                metadata('id', 'integer', true),
+                                metadata('note', 'text'),
+                            ]}
+                            onPendingChange={vi.fn()}
+                        />
+                        <RightSidebar />
+                    </RightSidebarProvider>
+                </PluginSlotContext.Provider>,
+            );
+            const target = cell(container, 0, 1);
+            tap(target);
+            tap(within(target).getByRole('button', {name: 'blobInput.openSidebar'}));
+            const panel = within(screen.getByRole('complementary'));
+            tap(await panel.findByRole('button', {name: 'blobInput.download'}));
+            await waitFor(() =>
+                expect(platform.downloadFile).toHaveBeenCalledWith(
+                    expect.objectContaining({contents: new Uint8Array([0, 255])}),
+                ),
+            );
+            expect(panel.getByRole('button', {name: 'blobInput.uploadFile'})).toBeDisabled();
+            expect(panel.queryAllByTestId('row-slot')).toHaveLength(0);
+            for (const slot of rowEditorSlots) {
+                expect(registry.getSlotContributions).not.toHaveBeenCalledWith(
+                    slot,
+                    expect.anything(),
+                );
+            }
         },
     );
 
