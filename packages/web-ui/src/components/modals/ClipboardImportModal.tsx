@@ -18,6 +18,7 @@ import {
     readDataImportFile,
     isXlsxImportFile,
     prepareXlsxImportSource,
+    callWithXlsxSource,
     xlsxPreviewToParsedData,
     DataImportFileError,
     DATA_IMPORT_EXTENSIONS,
@@ -202,7 +203,7 @@ export function ClipboardImportModal({
             if (isXlsxImportFile(file.name)) {
                 const source = await prepareXlsxImportSource(client, platform, file);
                 if (id !== sourceRequest.current) return;
-                const preview = await client.call('preview_xlsx_import', {...source});
+                const preview = await client.call('preview_xlsx_import', {...source.request});
                 if (id !== sourceRequest.current) return;
                 if (preview.rowCount === 0 && preview.sheets.length <= 1) {
                     throw new NoImportDataError(t('clipboardImport.noData'));
@@ -352,14 +353,16 @@ export function ClipboardImportModal({
             setIsSwitchingSheet(true);
             setError(null);
             try {
-                const preview = await client.call('preview_xlsx_import', {
-                    ...xlsxSource,
-                    sheetName,
-                });
+                const {result: preview, source} = await callWithXlsxSource(
+                    client,
+                    xlsxSource,
+                    (request) => client.call('preview_xlsx_import', {...request, sheetName}),
+                );
                 if (id !== sourceRequest.current) return;
                 const nextParsed = xlsxPreviewToParsedData(preview);
                 const mapped = await toSchemaColumns(nextParsed.inferredColumns);
                 if (id !== sourceRequest.current) return;
+                setXlsxSource(source);
                 setXlsxSheets(preview.sheets);
                 setSelectedSheet(preview.selectedSheet);
                 setParsed(nextParsed);
@@ -383,15 +386,21 @@ export function ClipboardImportModal({
                 setIsSwitchingSheet(true);
                 setError(null);
                 try {
-                    const preview = await client.call('preview_xlsx_import', {
-                        ...xlsxSource,
-                        sheetName: selectedSheet,
-                        hasHeaderRow: hasHeader,
-                    });
+                    const {result: preview, source} = await callWithXlsxSource(
+                        client,
+                        xlsxSource,
+                        (request) =>
+                            client.call('preview_xlsx_import', {
+                                ...request,
+                                sheetName: selectedSheet,
+                                hasHeaderRow: hasHeader,
+                            }),
+                    );
                     if (id !== sourceRequest.current) return;
                     const nextParsed = xlsxPreviewToParsedData(preview);
                     const mapped = await toSchemaColumns(nextParsed.inferredColumns);
                     if (id !== sourceRequest.current) return;
+                    setXlsxSource(source);
                     setParsed(nextParsed);
                     setColumns(mapped);
                 } catch (err) {
@@ -480,40 +489,44 @@ export function ClipboardImportModal({
                           }))
                     : [];
 
-            const result =
-                xlsxSource && selectedSheet
-                    ? await client.call('execute_xlsx_import', {
-                          ...xlsxSource,
-                          req: {
-                              connection_id: activeConnectionId,
-                              table_name: tableName.trim(),
-                              schema: targetSchema ?? null,
-                              sheet_name: selectedSheet,
-                              has_header_row: parsed.hasHeaderRow,
-                              column_indices: activeColumns.map((col) => col.originalIndex),
-                              columns: colDefs,
-                              create_table: importMode === 'create',
-                              if_exists: tableExists ? ifExists : 'fail',
-                              add_columns: addColumns,
-                          },
-                      })
-                    : await client.call('execute_clipboard_import', {
-                          req: {
-                              connection_id: activeConnectionId,
-                              table_name: tableName.trim(),
-                              schema: targetSchema ?? null,
-                              columns: colDefs,
-                              rows: parsed.rows.map((row) =>
-                                  activeColumns.map((col) => {
-                                      const cell = row[col.originalIndex];
-                                      return cell === '' || cell === undefined ? null : cell;
-                                  }),
-                              ),
-                              create_table: importMode === 'create',
-                              if_exists: tableExists ? ifExists : 'fail',
-                              add_columns: addColumns,
-                          },
-                      });
+            let result: ImportResult;
+            if (xlsxSource && selectedSheet) {
+                const req = {
+                    connection_id: activeConnectionId,
+                    table_name: tableName.trim(),
+                    schema: targetSchema ?? null,
+                    sheet_name: selectedSheet,
+                    has_header_row: parsed.hasHeaderRow,
+                    column_indices: activeColumns.map((col) => col.originalIndex),
+                    columns: colDefs,
+                    create_table: importMode === 'create',
+                    if_exists: tableExists ? ifExists : 'fail',
+                    add_columns: addColumns,
+                };
+                const imported = await callWithXlsxSource(client, xlsxSource, (request) =>
+                    client.call('execute_xlsx_import', {...request, req}),
+                );
+                setXlsxSource(imported.source);
+                result = imported.result;
+            } else {
+                result = await client.call('execute_clipboard_import', {
+                    req: {
+                        connection_id: activeConnectionId,
+                        table_name: tableName.trim(),
+                        schema: targetSchema ?? null,
+                        columns: colDefs,
+                        rows: parsed.rows.map((row) =>
+                            activeColumns.map((col) => {
+                                const cell = row[col.originalIndex];
+                                return cell === '' || cell === undefined ? null : cell;
+                            }),
+                        ),
+                        create_table: importMode === 'create',
+                        if_exists: tableExists ? ifExists : 'fail',
+                        add_columns: addColumns,
+                    },
+                });
+            }
 
             setSuccess(result);
             onSuccess();

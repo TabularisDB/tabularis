@@ -388,6 +388,82 @@ describe('ClipboardImportModal target schema', () => {
         );
     });
 
+    it('uploads a browser workbook again when the server dropped it before import', async () => {
+        const blob = new Blob(['xlsx-bytes']);
+        const uploadFile = vi
+            .fn()
+            .mockResolvedValueOnce({token: 'tok-1'})
+            .mockResolvedValueOnce({token: 'tok-2'});
+        Object.assign(client, {uploadFile});
+        Object.assign(platform, {
+            negotiation: {environment: 'browser', capabilities: {}},
+            readInputBlob: vi.fn().mockResolvedValue(blob),
+        });
+        try {
+            vi.mocked(open).mockResolvedValue('/tmp/report.xlsx');
+            let executeCalls = 0;
+            invokeMock.mockImplementation(async (command) => {
+                if (command === 'preview_xlsx_import') {
+                    return {
+                        sheets: ['Sheet1'],
+                        selectedSheet: 'Sheet1',
+                        headers: ['id'],
+                        rows: [['1']],
+                        inferredColumns: [
+                            {
+                                name: 'id',
+                                sqlType: 'INTEGER',
+                                nullable: false,
+                                sampleValues: ['1'],
+                                confidence: 'high',
+                            },
+                        ],
+                        rowCount: 1,
+                        hasHeaderRow: true,
+                        warnings: [],
+                    };
+                }
+                if (command === 'execute_xlsx_import') {
+                    executeCalls += 1;
+                    if (executeCalls === 1) {
+                        throw new Error(
+                            'xlsx_upload_unavailable: File transfer token is missing or expired',
+                        );
+                    }
+                    return {rows_inserted: 1, table_created: true};
+                }
+                return [];
+            });
+
+            renderModal();
+            await screen.findAllByText('Mechanical Keyboard');
+            fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.fileSource'}));
+            await screen.findByText('report.xlsx');
+            expect(invokeMock).toHaveBeenCalledWith('preview_xlsx_import', {uploadToken: 'tok-1'});
+
+            fireEvent.change(screen.getByPlaceholderText('clipboardImport.tableNamePlaceholder'), {
+                target: {value: 'report'},
+            });
+            fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+            await waitFor(() =>
+                expect(invokeMock).toHaveBeenCalledWith('execute_xlsx_import', {
+                    uploadToken: 'tok-2',
+                    req: expect.objectContaining({table_name: 'report', sheet_name: 'Sheet1'}),
+                }),
+            );
+            expect(executeCalls).toBe(2);
+            expect(uploadFile).toHaveBeenLastCalledWith({
+                contents: blob,
+                fileName: 'report.xlsx',
+                purpose: 'data-import',
+            });
+        } finally {
+            Reflect.deleteProperty(client, 'uploadFile');
+            Reflect.deleteProperty(platform, 'negotiation');
+            Reflect.deleteProperty(platform, 'readInputBlob');
+        }
+    });
+
     it('clears retained xlsx preview when reopened with an empty clipboard', async () => {
         vi.mocked(open).mockResolvedValue('/tmp/large.xlsx');
         invokeMock.mockImplementation(async (command) => {

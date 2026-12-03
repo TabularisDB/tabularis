@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use calamine::{DataRef, Reader, Xlsx};
+use calamine::{DataRef, Reader, SheetType, SheetVisible, Xlsx};
 use chrono::{NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
@@ -20,6 +20,13 @@ pub const MAX_XLSX_COLUMNS: u32 = 1_024;
 pub const MAX_XLSX_ROWS: usize = 500_000;
 pub const MAX_XLSX_CELLS: usize = 2_000_000;
 pub const MAX_XLSX_TEXT_BYTES: usize = 64 * 1024 * 1024;
+// Twice MAX_XLSX_TEXT_BYTES, leaving room for the XML markup around the strings.
+pub const MAX_XLSX_PART_BYTES: u64 = 128 * 1024 * 1024;
+// Prefix of the error for a browser upload the server no longer holds; the UI uploads again.
+pub const XLSX_UPLOAD_UNAVAILABLE: &str = "xlsx_upload_unavailable";
+const MAX_REPORTED_FORMULA_ERRORS: usize = 5;
+// Calamine reads these parts whole when it opens a workbook, before any sheet limit applies.
+const WHOLE_READ_PARTS: [&str; 3] = ["sharedstrings.xml", "styles.xml", "workbook.xml"];
 
 #[derive(Debug, Clone)]
 pub enum XlsxImportSource {
@@ -179,6 +186,28 @@ fn reserve_text_bytes(
     Ok(())
 }
 
+/// Format a time of day as `HH:MM:SS`, adding milliseconds only when present.
+fn format_clock(time: NaiveTime) -> String {
+    if time.nanosecond() == 0 {
+        time.format("%H:%M:%S").to_string()
+    } else {
+        time.format("%H:%M:%S%.3f").to_string()
+    }
+}
+
+/// Format elapsed time like Excel's `[h]:mm:ss`, with hours past 24 and an optional sign.
+fn format_duration(duration: chrono::Duration) -> String {
+    let millis = duration.num_milliseconds();
+    let sign = if millis < 0 { "-" } else { "" };
+    let millis = millis.unsigned_abs();
+    let secs = millis / 1000;
+    let clock = format!("{sign}{:02}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60);
+    match millis % 1000 {
+        0 => clock,
+        ms => format!("{clock}.{ms:03}"),
+    }
+}
+
 fn parse_cell_ref(
     sheet_name: &str,
     row: u32,
@@ -230,6 +259,25 @@ fn parse_cell_ref(
             })
         }
         DataRef::DateTime(dt) => {
+            // Durations and times of day carry no date, so keep them as text, not 1899 dates.
+            if dt.is_duration() || (0.0..1.0).contains(&dt.as_f64()) {
+                let value = if dt.is_duration() {
+                    dt.as_duration().map(format_duration)
+                } else {
+                    dt.as_datetime().map(|ndt| format_clock(ndt.time()))
+                };
+                let Some(value) = value else {
+                    return Err(format!(
+                        "Sheet \"{sheet_name}\", cell {}: invalid time value",
+                        cell_ref()
+                    ));
+                };
+                reserve_text_bytes(sheet_name, retained_text_bytes, value.len())?;
+                return Ok(ParsedCell {
+                    kind: CellKind::Text,
+                    value: Some(value),
+                });
+            }
             let Some(ndt) = dt.as_datetime() else {
                 return Err(format!(
                     "Sheet \"{sheet_name}\", cell {}: invalid date value",
@@ -306,18 +354,24 @@ fn parse_cell_ref(
                 })
             }
         }
-        DataRef::Error(err) => Err(format!(
-            "Sheet \"{sheet_name}\", cell {}: formula error {err}",
-            cell_ref()
-        )),
+        // read_sheet_rows reports formula errors before cells get here.
+        DataRef::Error(_) => Ok(ParsedCell::empty()),
     }
+}
+
+struct SheetRows {
+    rows: Vec<Vec<ParsedCell>>,
+    skipped_empty: usize,
+    formula_error_count: usize,
+    // The first MAX_REPORTED_FORMULA_ERRORS of them, as `C3 #DIV/0!`.
+    formula_errors: Vec<String>,
 }
 
 /// Stream cells from `sheet_name` without materializing an unbounded sparse rectangle.
 fn read_sheet_rows(
     workbook: &mut Xlsx<Cursor<Vec<u8>>>,
     sheet_name: &str,
-) -> Result<(Vec<Vec<ParsedCell>>, usize), String> {
+) -> Result<SheetRows, String> {
     let mut cells_reader = workbook
         .worksheet_cells_reader(sheet_name)
         .map_err(|err| format!("Failed to read sheet \"{sheet_name}\": {err}"))?;
@@ -327,12 +381,22 @@ fn read_sheet_rows(
     let mut max_col: Option<u32> = None;
     let mut populated_cells: usize = 0;
     let mut retained_text_bytes: usize = 0;
+    let mut formula_error_count: usize = 0;
+    let mut formula_errors: Vec<String> = Vec::new();
 
     while let Some(cell) = cells_reader
         .next_cell()
         .map_err(|err| format!("Failed to read sheet \"{sheet_name}\": {err}"))?
     {
         let (row, col) = cell.get_position();
+        // A formula error such as #N/A is the cell's computed value: import NULL and report it.
+        if let DataRef::Error(err) = cell.get_value() {
+            formula_error_count += 1;
+            if formula_errors.len() < MAX_REPORTED_FORMULA_ERRORS {
+                formula_errors.push(format!("{} {err}", excel_cell_ref(row, col)));
+            }
+            continue;
+        }
         let parsed = parse_cell_ref(
             sheet_name,
             row,
@@ -371,7 +435,12 @@ fn read_sheet_rows(
     }
 
     let (Some(start_col), Some(end_col)) = (min_col, max_col) else {
-        return Ok((Vec::new(), 0));
+        return Ok(SheetRows {
+            rows: Vec::new(),
+            skipped_empty: 0,
+            formula_error_count,
+            formula_errors,
+        });
     };
 
     let width = (end_col - start_col + 1) as usize;
@@ -396,7 +465,12 @@ fn read_sheet_rows(
         rows.push(dense_row);
     }
 
-    Ok((rows, skipped_empty))
+    Ok(SheetRows {
+        rows,
+        skipped_empty,
+        formula_error_count,
+        formula_errors,
+    })
 }
 
 fn detect_header_row(rows: &[Vec<ParsedCell>]) -> bool {
@@ -463,7 +537,35 @@ fn infer_column(name: String, col_index: usize, data_rows: &[Vec<ParsedCell>]) -
     }
 }
 
+/// Reject a workbook whose whole-read parts inflate past `limit` bytes, counting real output.
+fn ensure_parts_within(bytes: &[u8], limit: u64) -> Result<(), String> {
+    let unreadable = |err: zip::result::ZipError| format!("Failed to read XLSX workbook: {err}");
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(unreadable)?;
+    for index in 0..archive.len() {
+        let Some(name) = archive.name_for_index(index) else {
+            continue;
+        };
+        let lowered = name.to_ascii_lowercase();
+        if !WHOLE_READ_PARTS.iter().any(|part| lowered.ends_with(part)) {
+            continue;
+        }
+        let name = name.to_string();
+        let part = archive.by_index(index).map_err(unreadable)?;
+        let mut bounded = std::io::Read::take(part, limit + 1);
+        let inflated = std::io::copy(&mut bounded, &mut std::io::sink())
+            .map_err(|err| format!("Failed to read XLSX workbook: {err}"))?;
+        if inflated > limit {
+            return Err(format!(
+                "Workbook part \"{name}\" exceeds the maximum supported size ({} MiB)",
+                limit / (1024 * 1024)
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn open_workbook_bytes(bytes: Vec<u8>) -> Result<Xlsx<Cursor<Vec<u8>>>, String> {
+    ensure_parts_within(&bytes, MAX_XLSX_PART_BYTES)?;
     Xlsx::new(Cursor::new(bytes)).map_err(|err| format!("Failed to read XLSX workbook: {err}"))
 }
 
@@ -473,9 +575,16 @@ pub(crate) fn preview_xlsx_bytes(
     has_header_row: Option<bool>,
 ) -> Result<XlsxPreviewResult, String> {
     let mut workbook = open_workbook_bytes(bytes)?;
-    let sheets = workbook.sheet_names().to_vec();
+    // Chart, dialog and macro sheets hold no cells to import.
+    let worksheets: Vec<calamine::Sheet> = workbook
+        .sheets_metadata()
+        .iter()
+        .filter(|sheet| sheet.typ == SheetType::WorkSheet)
+        .cloned()
+        .collect();
+    let sheets: Vec<String> = worksheets.iter().map(|sheet| sheet.name.clone()).collect();
     if sheets.is_empty() {
-        return Err("Workbook contains no sheets".to_string());
+        return Err("Workbook contains no worksheets".to_string());
     }
 
     let selected_sheet = match sheet_name {
@@ -485,13 +594,31 @@ pub(crate) fn preview_xlsx_bytes(
             }
             requested
         }
-        None => sheets[0].clone(),
+        // Open on the first visible worksheet; hidden ones stay in the list.
+        None => worksheets
+            .iter()
+            .find(|sheet| sheet.visible == SheetVisible::Visible)
+            .unwrap_or(&worksheets[0])
+            .name
+            .clone(),
     };
 
-    let (parsed_rows, skipped_empty) = read_sheet_rows(&mut workbook, &selected_sheet)?;
+    let SheetRows {
+        rows: parsed_rows,
+        skipped_empty,
+        formula_error_count,
+        formula_errors,
+    } = read_sheet_rows(&mut workbook, &selected_sheet)?;
     let mut warnings = Vec::new();
     if skipped_empty > 0 {
         warnings.push(format!("{skipped_empty} empty rows skipped"));
+    }
+    if formula_error_count > 0 {
+        let more = if formula_error_count > formula_errors.len() { ", ..." } else { "" };
+        warnings.push(format!(
+            "Sheet \"{selected_sheet}\": {formula_error_count} formula error cells imported as NULL ({}{more})",
+            formula_errors.join(", ")
+        ));
     }
 
     if parsed_rows.is_empty() {
@@ -565,7 +692,7 @@ pub(crate) fn extract_xlsx_import_rows(
     column_indices: &[usize],
 ) -> Result<Vec<Vec<Option<String>>>, String> {
     let mut workbook = open_workbook_bytes(bytes)?;
-    let (parsed_rows, _) = read_sheet_rows(&mut workbook, sheet_name)?;
+    let parsed_rows = read_sheet_rows(&mut workbook, sheet_name)?.rows;
 
     if parsed_rows.is_empty() {
         return Ok(Vec::new());
@@ -628,7 +755,8 @@ async fn load_xlsx_bytes(
         XlsxImportSource::SessionUpload { owner, token } => {
             let reader = FileTransferStore::new(runtime.paths.data_dir())
                 .open_upload(owner, &token, DATA_IMPORT_UPLOAD_PURPOSE)
-                .await?;
+                .await
+                .map_err(|err| format!("{XLSX_UPLOAD_UNAVAILABLE}: {err}"))?;
             if reader.metadata().size > MAX_XLSX_IMPORT_BYTES {
                 return Err("XLSX file exceeds the 20 MiB import limit".to_string());
             }
@@ -658,6 +786,8 @@ pub async fn execute_xlsx_import(
     if req.columns.len() != req.column_indices.len() {
         return Err("Column definitions and column indices length mismatch".to_string());
     }
+    // Refuse a read-only connection before reading and parsing the workbook.
+    crate::application::read_only::ensure_writable(runtime, &req.connection_id)?;
     let bytes = load_xlsx_bytes(runtime, source).await?;
     let sheet_name = req.sheet_name.clone();
     let has_header_row = req.has_header_row;

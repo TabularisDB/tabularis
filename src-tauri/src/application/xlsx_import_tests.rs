@@ -2,18 +2,44 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+use std::sync::Arc;
+
+use uuid::Uuid;
+
 use super::{
-    excel_cell_ref, extract_xlsx_import_rows, preview_xlsx_bytes, XLSX_PREVIEW_ROW_LIMIT,
+    ensure_parts_within, excel_cell_ref, execute_xlsx_import, extract_xlsx_import_rows,
+    format_duration, preview_xlsx_bytes, preview_xlsx_import, ExecuteXlsxImportRequest,
+    XlsxImportSource, MAX_XLSX_PART_BYTES, XLSX_PREVIEW_ROW_LIMIT, XLSX_UPLOAD_UNAVAILABLE,
 };
+use crate::application::read_only::WRITE_BLOCKED;
+use crate::clipboard_import::IfExistsStrategy;
+use crate::models::ConnectionParams;
+use crate::runtime::events::NoopRuntimeEvents;
+use crate::runtime::paths::FixedRuntimePaths;
+use crate::runtime::secrets::RuntimeSecrets;
+use crate::runtime::RuntimeContext;
 
 struct SheetSpec<'a> {
     name: &'a str,
     rows_xml: &'a str,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum SheetKind {
+    Visible,
+    Hidden,
+    Chart,
+}
+
 /// Build a minimal valid `.xlsx` workbook in memory using `zip`.
-/// Style index 0 = General, 1 = built-in date (numFmtId 14), 2 = built-in datetime (numFmtId 22).
+/// Style index 0 = General, 1 = built-in date (numFmtId 14), 2 = built-in datetime (numFmtId 22),
+/// 3 = built-in time of day (numFmtId 21), 4 = built-in duration (numFmtId 46).
 fn build_xlsx(sheets: &[SheetSpec<'_>]) -> Vec<u8> {
+    build_workbook(sheets, &vec![SheetKind::Visible; sheets.len()])
+}
+
+/// Like [`build_xlsx`], with each sheet visible, hidden, or a chart sheet.
+fn build_workbook(sheets: &[SheetSpec<'_>], kinds: &[SheetKind]) -> Vec<u8> {
     let mut buf = Cursor::new(Vec::new());
     {
         let mut zip = ZipWriter::new(&mut buf);
@@ -27,9 +53,13 @@ fn build_xlsx(sheets: &[SheetSpec<'_>]) -> Vec<u8> {
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>"#,
         );
-        for (i, _) in sheets.iter().enumerate() {
+        for (i, kind) in kinds.iter().enumerate() {
+            let (folder, part) = match kind {
+                SheetKind::Chart => ("chartsheets", "chartsheet"),
+                _ => ("worksheets", "worksheet"),
+            };
             content_types.push_str(&format!(
-                r#"<Override PartName="/xl/worksheets/sheet{}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#,
+                r#"<Override PartName="/xl/{folder}/sheet{}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.{part}+xml"/>"#,
                 i + 1
             ));
         }
@@ -57,14 +87,23 @@ fn build_xlsx(sheets: &[SheetSpec<'_>]) -> Vec<u8> {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
         );
-        for (i, sheet) in sheets.iter().enumerate() {
+        for (i, (sheet, kind)) in sheets.iter().zip(kinds).enumerate() {
             let idx = i + 1;
+            let state = if *kind == SheetKind::Hidden {
+                r#" state="hidden""#
+            } else {
+                ""
+            };
             wb_xml.push_str(&format!(
-                r#"<sheet name="{}" sheetId="{idx}" r:id="rId{idx}"/>"#,
+                r#"<sheet name="{}" sheetId="{idx}"{state} r:id="rId{idx}"/>"#,
                 sheet.name
             ));
+            let (folder, part) = match kind {
+                SheetKind::Chart => ("chartsheets", "chartsheet"),
+                _ => ("worksheets", "worksheet"),
+            };
             wb_rels.push_str(&format!(
-                r#"<Relationship Id="rId{idx}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{idx}.xml"/>"#
+                r#"<Relationship Id="rId{idx}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{part}" Target="{folder}/sheet{idx}.xml"/>"#
             ));
         }
         wb_xml.push_str("</sheets></workbook>");
@@ -84,16 +123,30 @@ fn build_xlsx(sheets: &[SheetSpec<'_>]) -> Vec<u8> {
   <fills count="1"><fill/></fills>
   <borders count="1"><border/></borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="3">
+  <cellXfs count="5">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
     <xf numFmtId="22" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+    <xf numFmtId="21" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+    <xf numFmtId="46" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
   </cellXfs>
 </styleSheet>"#,
         )
         .unwrap();
 
-        for (i, sheet) in sheets.iter().enumerate() {
+        for (i, (sheet, kind)) in sheets.iter().zip(kinds).enumerate() {
+            if *kind == SheetKind::Chart {
+                zip.start_file(format!("xl/chartsheets/sheet{}.xml", i + 1), opts)
+                    .unwrap();
+                zip.write_all(
+                    br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews><sheetView workbookViewId="0"/></sheetViews>
+</chartsheet>"#,
+                )
+                .unwrap();
+                continue;
+            }
             let ws_xml = format!(
                 r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
@@ -261,7 +314,7 @@ fn preview_selects_other_sheets_and_toggles_header_row() {
 }
 
 #[test]
-fn formula_error_reports_sheet_name_and_cell_coordinate() {
+fn formula_error_cells_import_as_null_and_warn_with_sheet_and_cell() {
     let broken_rows = r#"
 <row r="2">
   <c r="B2" t="inlineStr"><is><t>Name</t></is></c>
@@ -277,10 +330,224 @@ fn formula_error_reports_sheet_name_and_cell_coordinate() {
         rows_xml: broken_rows,
     }]);
 
-    let err = preview_xlsx_bytes(bytes, None, None).unwrap_err();
-    assert!(err.contains("Broken"), "expected sheet name in: {err}");
-    assert!(err.contains("C3"), "expected cell C3 in: {err}");
-    assert!(err.contains("#DIV/0!"), "expected formula error in: {err}");
+    let preview = preview_xlsx_bytes(bytes.clone(), None, None).unwrap();
+    assert_eq!(preview.headers, vec!["name", "ratio"]);
+    assert_eq!(preview.rows, vec![vec!["Item", ""]]);
+    assert!(preview.inferred_columns[1].nullable);
+    assert_eq!(
+        preview.warnings,
+        vec!["Sheet \"Broken\": 1 formula error cells imported as NULL (C3 #DIV/0!)"]
+    );
+
+    let extracted = extract_xlsx_import_rows(bytes, "Broken", true, &[0, 1]).unwrap();
+    assert_eq!(extracted, vec![vec![Some("Item".to_string()), None]]);
+}
+
+#[test]
+fn formula_error_warning_names_the_first_five_cells() {
+    let mut rows_xml = String::from(
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>lookup</t></is></c></row>"#,
+    );
+    for r in 2..=8 {
+        rows_xml.push_str(&format!(
+            r#"<row r="{r}"><c r="A{r}"><v>{r}</v></c><c r="B{r}" t="e"><v>#N/A</v></c></row>"#
+        ));
+    }
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "Lookups",
+        rows_xml: &rows_xml,
+    }]);
+
+    let preview = preview_xlsx_bytes(bytes, None, None).unwrap();
+    assert_eq!(preview.row_count, 7);
+    assert_eq!(
+        preview.warnings,
+        vec!["Sheet \"Lookups\": 7 formula error cells imported as NULL (B2 #N/A, B3 #N/A, B4 #N/A, B5 #N/A, B6 #N/A, ...)"]
+    );
+}
+
+#[test]
+fn times_of_day_and_durations_import_as_text_instead_of_1899_dates() {
+    // 0.3958333 = 09:30, 1.5 days = 36 h, 0.0208333 = 30 min; 46037.5 = 2026-01-15 12:00
+    let rows = r#"
+<row r="1">
+  <c r="A1" t="inlineStr"><is><t>start</t></is></c>
+  <c r="B1" t="inlineStr"><is><t>worked</t></is></c>
+  <c r="C1" t="inlineStr"><is><t>updated_at</t></is></c>
+</row>
+<row r="2">
+  <c r="A2" s="3"><v>0.395833333333333</v></c>
+  <c r="B2" s="4"><v>1.5</v></c>
+  <c r="C2" s="2"><v>46037.5</v></c>
+</row>
+<row r="3">
+  <c r="A3" s="3"><v>0</v></c>
+  <c r="B3" s="4"><v>0.0208333333333333</v></c>
+  <c r="C3" s="2"><v>46038</v></c>
+</row>"#;
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "Shifts",
+        rows_xml: rows,
+    }]);
+
+    let preview = preview_xlsx_bytes(bytes, None, None).unwrap();
+    assert_eq!(
+        preview.rows,
+        vec![
+            vec!["09:30:00", "36:00:00", "2026-01-15 12:00:00"],
+            vec!["00:00:00", "00:30:00", "2026-01-16"],
+        ]
+    );
+    let types: Vec<&str> = preview
+        .inferred_columns
+        .iter()
+        .map(|c| c.sql_type.as_str())
+        .collect();
+    assert_eq!(types, vec!["TEXT", "TEXT", "DATETIME"]);
+}
+
+#[test]
+fn format_duration_keeps_hours_past_a_day_sign_and_milliseconds() {
+    assert_eq!(format_duration(chrono::Duration::hours(36)), "36:00:00");
+    assert_eq!(format_duration(chrono::Duration::zero()), "00:00:00");
+    assert_eq!(
+        format_duration(chrono::Duration::milliseconds(-5_400_500)),
+        "-01:30:00.500"
+    );
+}
+
+#[test]
+fn lists_only_worksheets_and_opens_the_first_visible_one() {
+    let data_rows = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
+    let bytes = build_workbook(
+        &[
+            SheetSpec {
+                name: "Chart",
+                rows_xml: "",
+            },
+            SheetSpec {
+                name: "Lookup",
+                rows_xml: data_rows,
+            },
+            SheetSpec {
+                name: "Data",
+                rows_xml: data_rows,
+            },
+        ],
+        &[SheetKind::Chart, SheetKind::Hidden, SheetKind::Visible],
+    );
+
+    let preview = preview_xlsx_bytes(bytes.clone(), None, None).unwrap();
+    assert_eq!(preview.sheets, vec!["Lookup", "Data"]);
+    assert_eq!(preview.selected_sheet, "Data");
+    assert_eq!(preview.row_count, 1);
+
+    let hidden = preview_xlsx_bytes(bytes.clone(), Some("Lookup".to_string()), None).unwrap();
+    assert_eq!(hidden.selected_sheet, "Lookup");
+    assert_eq!(hidden.row_count, 1);
+
+    let err = preview_xlsx_bytes(bytes, Some("Chart".to_string()), None).unwrap_err();
+    assert!(err.contains("Chart") && err.contains("not found"), "unexpected err: {err}");
+}
+
+#[test]
+fn rejects_whole_read_parts_that_inflate_past_the_limit() {
+    assert!(ensure_parts_within(&multi_sheet_workbook(), MAX_XLSX_PART_BYTES).is_ok());
+
+    let payload = "a".repeat(2 * 1024 * 1024);
+    let shared_strings = format!(
+        r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1"><si><t>{payload}</t></si></sst>"#
+    );
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut buf);
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("xl/sharedStrings.xml", opts).unwrap();
+        zip.write_all(shared_strings.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+    let bomb = buf.into_inner();
+    assert!(bomb.len() < 64 * 1024, "zipped fixture is {} bytes", bomb.len());
+
+    let err = ensure_parts_within(&bomb, 1024 * 1024).unwrap_err();
+    assert!(err.contains("xl/sharedStrings.xml"), "unexpected err: {err}");
+    assert!(ensure_parts_within(&bomb, 4 * 1024 * 1024).is_ok());
+}
+
+struct NoSecrets;
+
+impl RuntimeSecrets for NoSecrets {
+    fn get(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn set(&self, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn test_runtime(dir: &std::path::Path) -> RuntimeContext {
+    RuntimeContext::new(
+        Arc::new(FixedRuntimePaths::new(dir.into(), dir.into())),
+        Arc::new(NoopRuntimeEvents),
+        Arc::new(NoSecrets),
+    )
+}
+
+#[tokio::test]
+async fn missing_browser_upload_reports_the_reupload_code() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(temp.path());
+    let source = XlsxImportSource::SessionUpload {
+        owner: Uuid::new_v4(),
+        token: "expired-token".to_string(),
+    };
+
+    let err = preview_xlsx_import(&runtime, source, None, None)
+        .await
+        .unwrap_err();
+    assert!(err.starts_with(XLSX_UPLOAD_UNAVAILABLE), "unexpected err: {err}");
+}
+
+#[tokio::test]
+async fn read_only_connection_is_refused_before_the_workbook_is_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(temp.path());
+    let params = ConnectionParams {
+        driver: "sqlite".into(),
+        read_only: true,
+        ..Default::default()
+    };
+    std::fs::write(
+        runtime.paths.connections_file(),
+        serde_json::to_vec(&serde_json::json!([
+            {"id": "ro", "name": "Read only", "params": params}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let req = ExecuteXlsxImportRequest {
+        connection_id: "ro".to_string(),
+        table_name: "imported".to_string(),
+        schema: None,
+        sheet_name: "Sheet1".to_string(),
+        has_header_row: true,
+        column_indices: Vec::new(),
+        columns: Vec::new(),
+        create_table: true,
+        if_exists: IfExistsStrategy::Fail,
+        add_columns: Vec::new(),
+    };
+
+    // The workbook does not exist, so the read-only error proves it was never opened.
+    let missing = XlsxImportSource::FilePath(temp.path().join("missing.xlsx"));
+    let err = execute_xlsx_import(&runtime, None, missing, req)
+        .await
+        .unwrap_err();
+    assert_eq!(err, WRITE_BLOCKED);
 }
 
 #[test]

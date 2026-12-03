@@ -1,11 +1,13 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
+    callWithXlsxSource,
     DATA_IMPORT_EXTENSIONS,
     DATA_IMPORT_FILE_LIMIT,
     DATA_IMPORT_UPLOAD_PURPOSE,
     isXlsxImportFile,
     prepareXlsxImportSource,
     readDataImportFile,
+    XLSX_UPLOAD_UNAVAILABLE,
     xlsxPreviewToParsedData,
 } from '@/utils/dataImportFile';
 
@@ -70,13 +72,14 @@ describe('XLSX import helpers', () => {
             {negotiation: {environment: 'tauri', capabilities: {} as never}},
             {name: 'sales.xlsx', reference: '/tmp/sales.xlsx'},
         );
-        expect(source).toEqual({filePath: '/tmp/sales.xlsx'});
+        expect(source).toEqual({request: {filePath: '/tmp/sales.xlsx'}, upload: null});
         expect(uploadFile).not.toHaveBeenCalled();
     });
 
-    it('uploads once on browser and rejects oversized workbooks', async () => {
+    it('uploads on browser, keeps the file, and rejects oversized workbooks', async () => {
         const uploadFile = vi.fn().mockResolvedValue({token: 'tok-xlsx'});
-        const readInputBlob = vi.fn().mockResolvedValue(new Blob(['xlsx-bytes']));
+        const blob = new Blob(['xlsx-bytes']);
+        const readInputBlob = vi.fn().mockResolvedValue(blob);
         const browserPlatform = {
             negotiation: {environment: 'browser' as const, capabilities: {} as never},
             readInputBlob,
@@ -86,7 +89,10 @@ describe('XLSX import helpers', () => {
             name: 'sales.xlsx',
             reference: 'browser-ref',
         });
-        expect(source).toEqual({uploadToken: 'tok-xlsx'});
+        expect(source).toEqual({
+            request: {uploadToken: 'tok-xlsx'},
+            upload: {contents: blob, fileName: 'sales.xlsx'},
+        });
         expect(uploadFile).toHaveBeenCalledWith({
             contents: expect.any(Blob),
             fileName: 'sales.xlsx',
@@ -100,6 +106,65 @@ describe('XLSX import helpers', () => {
                 reference: 'browser-ref',
             }),
         ).rejects.toMatchObject({code: 'tooLarge'});
+    });
+
+    describe('callWithXlsxSource', () => {
+        const upload = {contents: new Blob(['xlsx-bytes']), fileName: 'sales.xlsx'};
+        const browserSource = {request: {uploadToken: 'tok-old'}, upload};
+        const expired = new Error(
+            `${XLSX_UPLOAD_UNAVAILABLE}: File transfer token is missing or expired`,
+        );
+
+        it('runs the command once with the current source', async () => {
+            const uploadFile = vi.fn();
+            const command = vi.fn().mockResolvedValue('preview');
+
+            const outcome = await callWithXlsxSource({uploadFile}, browserSource, command);
+
+            expect(outcome).toEqual({result: 'preview', source: browserSource});
+            expect(command).toHaveBeenCalledExactlyOnceWith({uploadToken: 'tok-old'});
+            expect(uploadFile).not.toHaveBeenCalled();
+        });
+
+        it('uploads the kept file again once when the server dropped the upload', async () => {
+            const uploadFile = vi.fn().mockResolvedValue({token: 'tok-new'});
+            const command = vi.fn().mockRejectedValueOnce(expired).mockResolvedValue('imported');
+
+            const outcome = await callWithXlsxSource({uploadFile}, browserSource, command);
+
+            expect(uploadFile).toHaveBeenCalledExactlyOnceWith({
+                contents: upload.contents,
+                fileName: 'sales.xlsx',
+                purpose: DATA_IMPORT_UPLOAD_PURPOSE,
+            });
+            expect(command).toHaveBeenLastCalledWith({uploadToken: 'tok-new'});
+            expect(outcome).toEqual({
+                result: 'imported',
+                source: {request: {uploadToken: 'tok-new'}, upload},
+            });
+        });
+
+        it('rethrows other errors without uploading again', async () => {
+            const uploadFile = vi.fn();
+            const command = vi.fn().mockRejectedValue(new Error('Sheet "Big" exceeds the limit'));
+
+            await expect(callWithXlsxSource({uploadFile}, browserSource, command)).rejects.toThrow(
+                'Sheet "Big" exceeds the limit',
+            );
+            expect(command).toHaveBeenCalledOnce();
+            expect(uploadFile).not.toHaveBeenCalled();
+        });
+
+        it('rethrows on desktop, where there is no upload to renew', async () => {
+            const uploadFile = vi.fn();
+            const command = vi.fn().mockRejectedValue(expired);
+            const desktopSource = {request: {filePath: '/tmp/sales.xlsx'}, upload: null};
+
+            await expect(callWithXlsxSource({uploadFile}, desktopSource, command)).rejects.toBe(
+                expired,
+            );
+            expect(uploadFile).not.toHaveBeenCalled();
+        });
     });
 
     it('maps XlsxPreviewResult into ParsedClipboardData', () => {
