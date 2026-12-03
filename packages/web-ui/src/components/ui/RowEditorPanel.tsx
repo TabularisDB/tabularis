@@ -134,7 +134,7 @@ export const RowEditorPanel = ({
 
     // Scroll to and focus the specified field when focusField/focusTrigger changes
     useEffect(() => {
-        if (focusField && fieldRefs.current.has(focusField)) {
+        if (focusField !== undefined && fieldRefs.current.has(focusField)) {
             // Wait for any animation to complete
             const timer = setTimeout(() => {
                 const fieldElement = fieldRefs.current.get(focusField);

@@ -90,7 +90,9 @@ const rowEditorSlots = [
     'row-editor-sidebar.field.after',
 ] as const;
 const RowSlot = ({context}: SlotComponentProps) => (
-    <span data-testid="row-slot">{JSON.stringify(context.rowData)}</span>
+    <span data-testid="row-slot" data-column={context.columnName}>
+        {JSON.stringify(context.rowData)}
+    </span>
 );
 const rowSlotRegistry = () => {
     const contributions = rowEditorSlots.map((slot) => ({
@@ -368,26 +370,32 @@ describe('DataGrid touch interactions and row editor', () => {
         },
     );
 
-    it.each(['read-only', 'no metadata', 'untyped field'] as const)(
+    it.each(['read-only', 'no metadata', 'untyped field', 'untyped empty name'] as const)(
         'withdraws both extension slots from the owning grid (%s), then restores staging',
         async (restriction) => {
             viewport(true, true, 360);
             const stage = vi.fn();
             const registry = rowSlotRegistry();
             const data = [[5, 'Before', 'sibling']];
+            const field = restriction === 'untyped empty name' ? '' : 'name';
+            const columns = ['id', field, 'comment'];
+            const typedColumns = rowProps.columnMetadata.map((column) =>
+                column.name === 'name' ? {...column, name: field} : column,
+            );
             const view = (restricted: boolean) => (
                 <PluginSlotContext.Provider value={registry}>
                     <RightSidebarProvider>
                         <DataGrid
                             {...rowProps}
                             data={data}
+                            columns={columns}
                             readonly={restricted && restriction === 'read-only'}
                             columnMetadata={
                                 !restricted || restriction === 'read-only'
-                                    ? rowProps.columnMetadata
-                                    : restriction === 'untyped field'
-                                      ? rowProps.columnMetadata.filter(({name}) => name !== 'name')
-                                      : undefined
+                                    ? typedColumns
+                                    : restriction === 'no metadata'
+                                      ? undefined
+                                      : typedColumns.filter(({name}) => name !== field)
                             }
                             onPendingChange={stage}
                         />
@@ -412,8 +420,8 @@ describe('DataGrid touch interactions and row editor', () => {
             expect(panel.queryAllByTestId('row-slot')).toHaveLength(0);
             const input = panel.getByDisplayValue('retained draft');
             expect(input).toBeVisible();
-            if (restriction === 'read-only') expect(input).toBeDisabled();
             if (restriction !== 'no metadata') {
+                expect(input).toBeDisabled();
                 tap(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
                 expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
             }
@@ -423,54 +431,75 @@ describe('DataGrid touch interactions and row editor', () => {
             expect(panel.getAllByTestId('row-slot')).toHaveLength(4);
             expect(panel.getByDisplayValue('retained draft')).toBeEnabled();
             tap(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
-            expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, 'name', 'retained draft');
+            expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, field, 'retained draft');
             expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
         },
     );
 
-    it('keeps a rejected field and retries it without restaging accepted fields', async () => {
-        viewport(true, true, 360);
-        const stage = vi.fn();
-        const view = (generated: boolean) => (
-            <RightSidebarProvider>
-                <DataGrid
-                    {...rowProps}
-                    data={[[7, 'Before', 'Comment']]}
-                    columnMetadata={rowProps.columnMetadata.map((column) => ({
-                        ...column,
-                        is_generated: generated && column.name === 'comment',
-                    }))}
-                    onPendingChange={stage}
-                />
-                <RightSidebar />
-            </RightSidebarProvider>
-        );
-        const {container, rerender} = render(view(false));
-        tap(cell(container, 0, 1));
-        tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
-        const name = await screen.findByDisplayValue('Before');
-        const comment = screen.getByDisplayValue('Comment');
-        fireEvent.change(name, {target: {value: 'Accepted'}});
-        fireEvent.change(comment, {target: {value: 'Still a draft'}});
-        rerender(view(true));
+    it.each(['generated', 'removed from results'] as const)(
+        'disables a field that becomes %s and retries its draft without restaging other fields',
+        async (restriction) => {
+            viewport(true, true, 360);
+            const stage = vi.fn();
+            const registry = rowSlotRegistry();
+            const view = (restricted: boolean) => {
+                const removed = restricted && restriction === 'removed from results';
+                return (
+                    <PluginSlotContext.Provider value={registry}>
+                        <RightSidebarProvider>
+                            <DataGrid
+                                {...rowProps}
+                                columns={removed ? ['id', 'name'] : rowProps.columns}
+                                data={removed ? [[7, 'Before']] : [[7, 'Before', 'Comment']]}
+                                columnMetadata={rowProps.columnMetadata.map((column) => ({
+                                    ...column,
+                                    is_generated:
+                                        restricted &&
+                                        restriction === 'generated' &&
+                                        column.name === 'comment',
+                                }))}
+                                onPendingChange={stage}
+                            />
+                            <RightSidebar />
+                        </RightSidebarProvider>
+                    </PluginSlotContext.Provider>
+                );
+            };
+            const {container, rerender} = render(view(false));
+            tap(cell(container, 0, 1));
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+            const panel = within(screen.getByRole('complementary'));
+            const name = await panel.findByDisplayValue('Before');
+            const comment = panel.getByDisplayValue('Comment');
+            const slotColumns = () =>
+                panel.getAllByTestId('row-slot').map((slot) => slot.getAttribute('data-column'));
+            expect(slotColumns()).toEqual([null, 'id', 'name', 'comment']);
+            fireEvent.change(comment, {target: {value: 'Still a draft'}});
+            rerender(view(true));
 
-        const panel = within(screen.getByRole('complementary'));
-        const stageButton = panel.getByRole('button', {name: 'rowEditor.stageChanges'});
-        tap(stageButton);
-        expect(stage).toHaveBeenCalledExactlyOnceWith({id: 7}, 'name', 'Accepted');
-        expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
-        expect(comment).toHaveValue('Still a draft');
-        expect(name).toHaveValue('Accepted');
-        expect(stageButton).toBeEnabled();
+            expect(panel.getByDisplayValue('Still a draft')).toBeDisabled();
+            expect(name).toBeEnabled();
+            expect(slotColumns()).toEqual([null, 'id', 'name']);
+            fireEvent.change(name, {target: {value: 'Accepted'}});
+            const stageButton = panel.getByRole('button', {name: 'rowEditor.stageChanges'});
+            tap(stageButton);
+            expect(stage).toHaveBeenCalledExactlyOnceWith({id: 7}, 'name', 'Accepted');
+            expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+            expect(panel.getByDisplayValue('Still a draft')).toBeVisible();
+            expect(name).toHaveValue('Accepted');
+            expect(stageButton).toBeEnabled();
 
-        rerender(view(false));
-        tap(stageButton);
-        expect(stage.mock.calls).toEqual([
-            [{id: 7}, 'name', 'Accepted'],
-            [{id: 7}, 'comment', 'Still a draft'],
-        ]);
-        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
-    });
+            rerender(view(false));
+            expect(panel.getByDisplayValue('Still a draft')).toBeEnabled();
+            expect(slotColumns()).toEqual([null, 'id', 'name', 'comment']);
+            tap(stageButton);
+            expect(stage.mock.calls).toEqual([
+                [{id: 7}, 'name', 'Accepted'],
+                [{id: 7}, 'comment', 'Still a draft'],
+            ]);
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+        },
+    );
 
     it.each([true, false])(
         'keeps every composite PK column when a draft target moves or disappears (present=%s)',
@@ -573,10 +602,16 @@ describe('DataGrid touch interactions and row editor', () => {
         viewport(false, false, 1024);
         const stage = vi.fn();
         const {container} = render(
-            <RightSidebarProvider>
-                <DataGrid {...rowProps} data={[[7, 'Before', 'comment']]} onPendingChange={stage} />
-                <RightSidebar />
-            </RightSidebarProvider>,
+            <PluginSlotContext.Provider value={rowSlotRegistry()}>
+                <RightSidebarProvider>
+                    <DataGrid
+                        {...rowProps}
+                        data={[[7, 'Before', 'comment']]}
+                        onPendingChange={stage}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>
+            </PluginSlotContext.Provider>,
         );
         const recordHeader = within(container.querySelector('tr[data-row-index="0"]')!).getByText(
             '1',
@@ -587,6 +622,9 @@ describe('DataGrid touch interactions and row editor', () => {
         fireEvent.click(recordHeader);
         act(() => window.dispatchEvent(new Event('tabularis:toggle-right-sidebar')));
         const input = await screen.findByDisplayValue('Before');
+        expect(within(screen.getByRole('complementary')).getAllByTestId('row-slot')).toHaveLength(
+            4,
+        );
         expect(
             screen.queryByRole('button', {name: 'rowEditor.stageChanges'}),
         ).not.toBeInTheDocument();
@@ -695,30 +733,39 @@ describe('DataGrid touch interactions and row editor', () => {
         },
     );
 
-    it.each([false, true])(
-        'does not expose sibling fields when the BLOB alone has no type (transposed=%s)',
-        async (transposed) => {
+    it.each([
+        [false, 'attachment'],
+        [true, 'attachment'],
+        [false, ''],
+        [true, ''],
+    ] as const)(
+        'keeps an untyped BLOB preview native (transposed=%s, field=%j)',
+        async (transposed, field) => {
             viewport(true, true, 360);
             const registry = rowSlotRegistry();
-            const {container} = render(
+            const stage = vi.fn();
+            const columns = ['id', field, 'note'];
+            const data = [[5, 'BLOB:2:application/octet-stream:AP8=', 'sibling']];
+            const siblings = [metadata('id', 'integer', true), metadata('note', 'text')];
+            const view = (typed: boolean) => (
                 <PluginSlotContext.Provider value={registry}>
                     <RightSidebarProvider>
                         <DataGrid
                             tableName="files"
                             pkColumns={['id']}
                             transposed={transposed}
-                            columns={['id', 'attachment', 'note']}
-                            data={[[5, 'BLOB:2:application/octet-stream:AP8=', 'sibling']]}
-                            columnMetadata={[
-                                metadata('id', 'integer', true),
-                                metadata('note', 'text'),
-                            ]}
-                            onPendingChange={vi.fn()}
+                            columns={columns}
+                            data={data}
+                            columnMetadata={
+                                typed ? [...siblings, metadata(field, 'blob')] : siblings
+                            }
+                            onPendingChange={stage}
                         />
                         <RightSidebar />
                     </RightSidebarProvider>
-                </PluginSlotContext.Provider>,
+                </PluginSlotContext.Provider>
             );
+            const {container, rerender} = render(view(false));
             const target = cell(container, 0, 1);
             tap(target);
             tap(within(target).getByRole('button', {name: 'blobInput.openSidebar'}));
@@ -731,6 +778,8 @@ describe('DataGrid touch interactions and row editor', () => {
             );
             expect(panel.getByRole('button', {name: 'blobInput.uploadFile'})).toBeDisabled();
             expect(panel.queryAllByTestId('row-slot')).toHaveLength(0);
+            rerender(view(true));
+            expect(panel.queryAllByTestId('row-slot')).toHaveLength(0);
             for (const slot of rowEditorSlots) {
                 expect(registry.getSlotContributions).not.toHaveBeenCalledWith(
                     slot,
@@ -740,22 +789,20 @@ describe('DataGrid touch interactions and row editor', () => {
         },
     );
 
-    it.each(['coarse', 'hybrid', 'mouse'])(
+    it.each(['coarse', 'hybrid', 'hybrid empty name', 'mouse'])(
         'uses the activating gesture for writable BLOBs (%s)',
         async (device) => {
             viewport(false, device === 'coarse', device === 'coarse' ? 820 : 1024);
+            const field = device === 'hybrid empty name' ? '' : 'attachment';
             const stage = vi.fn();
             const {container} = render(
                 <RightSidebarProvider>
                     <DataGrid
                         tableName="files"
                         pkColumns={['id']}
-                        columns={['id', 'attachment']}
+                        columns={['id', field]}
                         data={[[5, 'BLOB:2:application/octet-stream:AA==']]}
-                        columnMetadata={[
-                            metadata('id', 'integer', true),
-                            metadata('attachment', 'blob'),
-                        ]}
+                        columnMetadata={[metadata('id', 'integer', true), metadata(field, 'blob')]}
                         onPendingChange={stage}
                     />
                     <RightSidebar />
@@ -788,7 +835,7 @@ describe('DataGrid touch interactions and row editor', () => {
                 expect(stage).not.toHaveBeenCalled();
                 tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
             }
-            expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, 'attachment', null);
+            expect(stage).toHaveBeenCalledExactlyOnceWith({id: 5}, field, null);
         },
     );
 

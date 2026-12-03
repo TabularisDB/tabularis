@@ -1151,11 +1151,20 @@ export const DataGrid = React.memo(function DataGrid({
         ],
     );
 
+    const resultColumnNames = useMemo(() => new Set(columns), [columns]);
     const canEditRecordField = useCallback(
         (colName: string) =>
+            resultColumnNames.has(colName) &&
             !generatedColumns?.has(colName.toLowerCase()) &&
             (!columnMetadata?.length || columnTypeMap?.has(colName)),
-        [generatedColumns, columnMetadata, columnTypeMap],
+        [resultColumnNames, generatedColumns, columnMetadata, columnTypeMap],
+    );
+    const hasRowEditorExtensionMetadata = useCallback(
+        (focusField: string | undefined) =>
+            !!columnTypeMap?.size &&
+            (focusField === undefined ||
+                (resultColumnNames.has(focusField) && !!columnTypeMap.get(focusField))),
+        [columnTypeMap, resultColumnNames],
     );
 
     const recordKey = useCallback(
@@ -1424,20 +1433,31 @@ export const DataGrid = React.memo(function DataGrid({
         // if other fields had metadata at open time or the missing type arrives later.
         const extensionsEnabled =
             !readOnly &&
-            !!columnTypeMap?.size &&
-            (!focusField ||
-                (!!columnTypeMap.get(focusField) &&
-                    columns.includes(focusField) &&
-                    editorData.columns.some(({name, type}) => name === focusField && !!type)));
+            hasRowEditorExtensionMetadata(focusField) &&
+            (focusField === undefined ||
+                editorData.columns.some(({name, type}) => name === focusField && !!type));
+        const fieldPermissionsChanged = editorData.columns.some(
+            ({name, isGenerated}) => !!isGenerated !== !canEditRecordField(name),
+        );
         if (
             readOnly !== editorData.readOnly ||
-            extensionsEnabled !== editorData.extensionsEnabled
+            extensionsEnabled !== editorData.extensionsEnabled ||
+            fieldPermissionsChanged
         ) {
-            rightSidebar.updateRowEditorData({readOnly, extensionsEnabled});
+            rightSidebar.updateRowEditorData({
+                readOnly,
+                extensionsEnabled,
+                columns: fieldPermissionsChanged
+                    ? editorData.columns.map((column) => ({
+                          ...column,
+                          isGenerated: !canEditRecordField(column.name),
+                      }))
+                    : editorData.columns,
+            });
         }
 
         rightSidebar.onChangeRef.current = (colName: string, value: unknown) => {
-            if (!mr || readOnly || !columns.includes(colName) || !canEditRecordField(colName)) {
+            if (!mr || readOnly || !canEditRecordField(colName)) {
                 return false;
             }
             if (mr.type === 'insertion' && mr.tempId && onPendingInsertionChange) {
@@ -1457,8 +1477,7 @@ export const DataGrid = React.memo(function DataGrid({
         mergedRows,
         canEditRecord,
         canEditRecordField,
-        columnTypeMap,
-        columns,
+        hasRowEditorExtensionMetadata,
         onPendingInsertionChange,
         onPendingChange,
         pkColumns,
@@ -1498,7 +1517,7 @@ export const DataGrid = React.memo(function DataGrid({
                     type: meta?.data_type,
                     booleanType: meta?.full_type ?? meta?.data_type,
                     characterMaximumLength: meta?.character_maximum_length,
-                    isGenerated: meta?.is_generated || (columnMetadata?.length ? !meta : undefined),
+                    isGenerated: !canEditRecordField(colName),
                 };
             });
 
@@ -1508,15 +1527,12 @@ export const DataGrid = React.memo(function DataGrid({
                 recordKey: recordKey(mergedRow),
                 touchMode,
                 readOnly,
-                extensionsEnabled:
-                    !readOnly &&
-                    !!columnTypeMap?.size &&
-                    (!focusField || !!columnTypeMap.get(focusField)),
+                extensionsEnabled: !readOnly && hasRowEditorExtensionMetadata(focusField),
                 rowData,
                 originalRowData,
                 rowIndex,
                 focusField,
-                focusTrigger: focusField ? ++focusTriggerRef.current : undefined,
+                focusTrigger: focusField === undefined ? undefined : ++focusTriggerRef.current,
                 isInsertion,
                 columns: colsMeta,
                 autoIncrementColumns,
@@ -1536,7 +1552,8 @@ export const DataGrid = React.memo(function DataGrid({
             buildRowDataWithPending,
             columns,
             columnMetadata,
-            columnTypeMap,
+            canEditRecordField,
+            hasRowEditorExtensionMetadata,
             autoIncrementColumns,
             defaultValueColumns,
             nullableColumns,
@@ -4161,7 +4178,7 @@ export const DataGrid = React.memo(function DataGrid({
     const {shouldOpenDraft} = gridTouch;
     const openCellInSidebar = useCallback(
         (rowIndex: number, focusField?: string) =>
-            openInSidebar(rowIndex, focusField, !!focusField && shouldOpenDraft()),
+            openInSidebar(rowIndex, focusField, focusField !== undefined && shouldOpenDraft()),
         [shouldOpenDraft, openInSidebar],
     );
 
