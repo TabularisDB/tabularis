@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use super::types::ImportEnvelope;
+use super::types::{ImportEnvelope, ImportWarning};
 use super::{driver_map, expand_home};
 use crate::models::SavedConnection;
 
@@ -48,7 +48,7 @@ pub enum ImportItemStatus {
         existing_name: String,
     },
     Warnings {
-        warnings: Vec<String>,
+        warnings: Vec<ImportWarning>,
     },
 }
 
@@ -124,13 +124,13 @@ fn collect_warnings(
     driver_installed: bool,
     driver_id: &str,
     file_exists: &dyn Fn(&str) -> bool,
-) -> Vec<String> {
+) -> Vec<ImportWarning> {
     let mut warnings = conn.warnings.clone();
 
     if let Some(ssh) = &conn.ssh {
         if let Some(key) = ssh.private_key_path.as_deref().filter(|s| !s.is_empty()) {
             if !file_exists(&expand_home(key)) {
-                warnings.push(format!("SSH private key not found: {}", key));
+                warnings.push(format!("SSH private key not found: {}", key).into());
             }
         }
     }
@@ -142,16 +142,13 @@ fn collect_warnings(
         ] {
             if let Some(p) = path.as_deref().filter(|s| !s.is_empty()) {
                 if !file_exists(&expand_home(p)) {
-                    warnings.push(format!("{} not found: {}", label, p));
+                    warnings.push(format!("{} not found: {}", label, p).into());
                 }
             }
         }
     }
     if !driver_installed {
-        warnings.push(format!(
-            "Database driver \"{}\" is not installed",
-            driver_id
-        ));
+        warnings.push(format!("Database driver \"{}\" is not installed", driver_id).into());
     }
     warnings
 }
@@ -257,7 +254,7 @@ mod tests {
         let preview = analyze(&env, &[], &["postgres".into()], &|_| true);
         match &preview.items[0].status {
             ImportItemStatus::Warnings { warnings } => {
-                assert!(warnings.iter().any(|w| w.contains("not installed")));
+                assert!(warnings.iter().any(|w| w.message.contains("not installed")));
             }
             other => panic!("expected warnings, got {:?}", other),
         }

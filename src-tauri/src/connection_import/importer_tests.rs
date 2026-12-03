@@ -1230,7 +1230,8 @@ DATABASE_URL="postgres://user:pass@${HOST:-127.0.0.1}:${PORT:-5432}/${A:-default
     assert!(
         conn.warnings
             .iter()
-            .any(|w| w.contains("cycle detected") || w.contains("Variable interpolation cycle")),
+            .any(|w| w.message.contains("cycle detected")
+                || w.message.contains("Variable interpolation cycle")),
         "Warnings must contain cycle detection notice"
     );
 }
@@ -1300,7 +1301,7 @@ services:
         !published
             .warnings
             .iter()
-            .any(|w| w.contains("not published to host")),
+            .any(|w| w.message.contains("not published to host")),
         "Published service should not warn about unpublished endpoint"
     );
 
@@ -1315,7 +1316,7 @@ services:
         unpublished
             .warnings
             .iter()
-            .any(|w| w.contains("not published to host")),
+            .any(|w| w.message.contains("not published to host")),
         "Unpublished service must have an explicit warning"
     );
 }
@@ -1356,7 +1357,7 @@ services:
         mysql_conn
             .warnings
             .iter()
-            .any(|w| w.contains("Multiple published ports")),
+            .any(|w| w.message.contains("Multiple published ports")),
         "Multiple published ports must emit a warning"
     );
 }
@@ -1466,9 +1467,9 @@ async fn project_config_exponential_expansion_bounded() {
     // The expansion must be bounded without exponential memory allocation or stall
     assert!(
         conn.warnings.iter().any(|w| {
-            w.contains("exceeded maximum reference depth")
-                || w.contains("exceeded total work budget")
-                || w.contains("exceeded maximum value size limit")
+            w.message.contains("exceeded maximum reference depth")
+                || w.message.contains("exceeded total work budget")
+                || w.message.contains("exceeded maximum value size limit")
         }),
         "Candidate warnings must report that expansion limits were reached: {:?}",
         conn.warnings
@@ -1567,5 +1568,5 @@ async fn project_config_multibyte_at_size_boundary_does_not_panic() {
     assert!(conn
         .warnings
         .iter()
-        .any(|w| w.contains("maximum value size limit")));
+        .any(|w| w.message.contains("maximum value size limit")));
 }

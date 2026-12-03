@@ -44,7 +44,8 @@ pub fn preview(
                         warnings: vec![format!(
                             "Database driver \"{}\" is not installed",
                             conn.params.driver
-                        )],
+                        )
+                        .into()],
                     }
                 } else {
                     ImportItemStatus::Ready

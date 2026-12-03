@@ -16,10 +16,17 @@ export interface ImportSourceInfo {
     group?: string;
 }
 
+/** A warning about one imported connection; `code` selects a translated text. */
+export interface ImportWarning {
+    message: string;
+    code?: string;
+    params?: Record<string, string>;
+}
+
 export type ImportItemStatus =
     | {kind: 'ready'}
     | {kind: 'duplicate'; existingId: string; existingName: string}
-    | {kind: 'warnings'; warnings: string[]};
+    | {kind: 'warnings'; warnings: ImportWarning[]};
 
 export interface ImportItem {
     index: number;

@@ -39,6 +39,7 @@ import type {
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {prepareConnectionImportFile} from '@/utils/connectionFiles';
+import {importWarningText} from '@/utils/importWarnings';
 import {
     buildSourcePickerEntries,
     isSelectableSource,
@@ -1028,7 +1029,9 @@ const PreviewRow = ({
                     </p>
                     {item.status.kind === 'warnings' && (
                         <p className="mt-0.5 text-xs text-accent-warning">
-                            {item.status.warnings.join(' · ')}
+                            {item.status.warnings
+                                .map((warning) => importWarningText(warning, t))
+                                .join(' · ')}
                         </p>
                     )}
                     {isDuplicate && item.status.kind === 'duplicate' && (

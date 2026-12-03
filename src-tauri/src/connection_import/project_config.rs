@@ -1096,7 +1096,7 @@ fn extract_env_candidates(
                 ssh: None,
                 ssl: None,
                 group_name: Some(group_name.to_string()),
-                warnings,
+                warnings: warnings.into_iter().map(Into::into).collect(),
             };
 
             candidates.push((conn, pass));
@@ -1132,7 +1132,7 @@ fn parse_connection_url(
             ssh: None,
             ssl: None,
             group_name: Some(group_name.to_string()),
-            warnings,
+            warnings: warnings.into_iter().map(Into::into).collect(),
         };
         return Some((conn, None));
     }
@@ -1205,7 +1205,7 @@ fn parse_connection_url(
         ssh: None,
         ssl,
         group_name: Some(group_name.to_string()),
-        warnings,
+        warnings: warnings.into_iter().map(Into::into).collect(),
     };
 
     Some((conn, password))
@@ -1384,7 +1384,7 @@ fn extract_compose_candidates(
             ssh: None,
             ssl: None,
             group_name: Some(group_name.to_string()),
-            warnings,
+            warnings: warnings.into_iter().map(Into::into).collect(),
         };
 
         candidates.push((conn, password));
