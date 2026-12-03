@@ -597,19 +597,6 @@ pub(crate) fn build_mysql_options(
     Ok(options)
 }
 
-pub(crate) async fn init_mysql_connection(
-    conn: &mut sqlx::MySqlConnection,
-    params: &ConnectionParams,
-) -> Result<(), sqlx::Error> {
-    if params.read_only {
-        conn.execute("SET SESSION TRANSACTION READ ONLY").await?;
-    }
-    if let Some(script) = startup_script(params) {
-        conn.execute(script.as_str()).await?;
-    }
-    Ok(())
-}
-
 pub(crate) async fn mysql_pool_session_ids(params: &ConnectionParams) -> HashSet<u64> {
     let sessions = MYSQL_POOL_SESSION_IDS.read().await;
     if let Some(conn_id) = params.connection_id.as_deref() {
@@ -631,6 +618,32 @@ pub(crate) async fn mysql_pool_session_ids(params: &ConnectionParams) -> HashSet
             .filter(|(k, _)| *k == &base_key || k.starts_with(&override_prefix))
             .flat_map(|(_, ids)| ids.iter().copied())
             .collect()
+    }
+}
+
+pub(crate) async fn prune_mysql_pool_session_ids(
+    params: &ConnectionParams,
+    live_ids: &HashSet<u64>,
+) {
+    let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
+    if let Some(conn_id) = params.connection_id.as_deref() {
+        let prefix = connection_pool_prefix("mysql", conn_id);
+        for (k, ids) in sessions.iter_mut() {
+            if k.strip_prefix("read_only:")
+                .unwrap_or(k)
+                .starts_with(&prefix)
+            {
+                ids.retain(|id| live_ids.contains(id));
+            }
+        }
+    } else {
+        let base_key = build_connection_key(params, None);
+        let override_prefix = format!("{base_key}:");
+        for (k, ids) in sessions.iter_mut() {
+            if *k == base_key || k.starts_with(&override_prefix) {
+                ids.retain(|id| live_ids.contains(id));
+            }
+        }
     }
 }
 
@@ -666,17 +679,31 @@ async fn build_and_connect_mysql_pool(
 
     let read_only = params.read_only;
     let script = script.map(str::to_owned);
-    let session_key = pool_key.to_owned();
+    let acquire_session_key = pool_key.to_owned();
+    let connect_session_key = pool_key.to_owned();
     let pool_options = sqlx::mysql::MySqlPoolOptions::new()
         .max_connections(10)
         // The pool's own test pings every connection it hands out: a round
         // trip in front of every statement. `mysql_connection_usable` asks
         // the socket instead, and pings only a connection that sat idle.
         .test_before_acquire(false)
-        .before_acquire(|conn, meta| Box::pin(mysql_connection_usable(conn, meta.idle_for)))
+        .before_acquire(move |conn, meta| {
+            let session_key = acquire_session_key.clone();
+            Box::pin(async move {
+                let conn_id = u64::from(conn.handshake_connection_id());
+                let res = mysql_connection_usable(conn, meta.idle_for).await;
+                if !matches!(res, Ok(true)) {
+                    let mut map = MYSQL_POOL_SESSION_IDS.write().await;
+                    if let Some(ids) = map.get_mut(&session_key) {
+                        ids.remove(&conn_id);
+                    }
+                }
+                res
+            })
+        })
         .after_connect(move |conn, _meta| {
             let script = script.clone();
-            let session_key = session_key.clone();
+            let session_key = connect_session_key.clone();
             Box::pin(async move {
                 if read_only {
                     conn.execute("SET SESSION TRANSACTION READ ONLY").await?;

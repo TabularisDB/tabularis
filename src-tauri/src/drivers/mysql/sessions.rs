@@ -4,7 +4,7 @@ use std::time::Duration;
 use sqlx::{Connection as _, Executor as _, MySqlConnection};
 
 use crate::models::{ConnectionParams, ServerSession};
-use crate::pool_manager::{get_mysql_pool, init_mysql_connection, mysql_pool_session_ids};
+use crate::pool_manager::{get_mysql_pool, mysql_pool_session_ids, prune_mysql_pool_session_ids};
 
 use super::helpers::{mysql_row_str, mysql_row_str_opt};
 
@@ -72,9 +72,11 @@ async fn connect_management(params: &ConnectionParams) -> Result<MySqlConnection
         let mut conn = MySqlConnection::connect_with(&options)
             .await
             .map_err(|e| e.to_string())?;
-        if let Err(e) = init_mysql_connection(&mut conn, params).await {
-            let _ = conn.close().await;
-            return Err(e.to_string());
+        if params.read_only {
+            if let Err(e) = conn.execute("SET SESSION TRANSACTION READ ONLY").await {
+                let _ = conn.close().await;
+                return Err(e.to_string());
+            }
         }
         Ok(conn)
     })
@@ -94,9 +96,8 @@ pub async fn list_server_sessions(params: &ConnectionParams) -> Result<Vec<Serve
     .map_err(|e| e.to_string());
     let _ = conn.close().await;
     let rows = rows?;
-    let own_session_ids = mysql_pool_session_ids(params).await;
 
-    let sessions = rows
+    let sessions: Vec<ServerSession> = rows
         .iter()
         .map(|row| ServerSession {
             id: mysql_row_str(row, 0),
@@ -110,6 +111,13 @@ pub async fn list_server_sessions(params: &ConnectionParams) -> Result<Vec<Serve
             is_current: false,
         })
         .collect();
+
+    let live_ids: HashSet<u64> = sessions
+        .iter()
+        .filter_map(|s| parse_mysql_session_id(&s.id).ok())
+        .collect();
+    prune_mysql_pool_session_ids(params, &live_ids).await;
+    let own_session_ids = mysql_pool_session_ids(params).await;
 
     Ok(finalize_sessions(sessions, observer_id, &own_session_ids))
 }

@@ -1,11 +1,14 @@
 //! Opt-in coverage of `mysql::list_server_sessions` against a real server:
-//! verifies that the dedicated observer connection is excluded and that `is_current`
-//! marks only live Tabularis pooled connections.
+//! verifies that the dedicated observer connection is excluded, that `is_current`
+//! marks only live Tabularis pooled connections, and that polling refreshes do not
+//! replay side-effecting startup scripts.
 
+use futures::FutureExt;
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
 use sqlx::{Connection, Executor, MySqlConnection, Row};
 use std::collections::HashSet;
 use std::net::IpAddr;
+use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 use tabularis_lib::drivers::driver_trait::DatabaseDriver;
 use tabularis_lib::drivers::mysql;
@@ -17,9 +20,11 @@ fn required_env(suffix: &str) -> String {
     std::env::var(&key).unwrap_or_else(|_| panic!("set {key} explicitly for the disposable server"))
 }
 
-#[tokio::test]
-#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
-async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
+fn quoted(identifier: &str) -> String {
+    format!("`{}`", identifier.replace('`', "``"))
+}
+
+fn test_server_config() -> (String, u16, String, String, MySqlConnectOptions) {
     assert_eq!(required_env(""), "1", "set TABULARIS_TEST_MYSQL=1");
     let host = required_env("_HOST");
     assert!(
@@ -40,6 +45,13 @@ async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
     if !password.is_empty() {
         options = options.password(&password);
     }
+    (host, port, username, password, options)
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
+    let (host, port, username, password, options) = test_server_config();
 
     let mut external_conn = tokio::time::timeout(
         Duration::from_secs(10),
@@ -59,7 +71,6 @@ async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
         database: DatabaseSelection::Single("information_schema".into()),
         ssl_mode: Some("required".into()),
         connection_id: Some(format!("test-sessions-{}", uuid::Uuid::new_v4().simple())),
-        startup_script: Some("SET @tabularis_sessions_test = 1".into()),
         ..Default::default()
     };
 
@@ -130,4 +141,98 @@ async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
 
     close_pool(&params).await;
     let _ = external_conn.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn list_sessions_does_not_replay_startup_script_writes_across_refreshes() {
+    let (host, port, username, password, options) = test_server_config();
+
+    let mut admin_conn = tokio::time::timeout(
+        Duration::from_secs(10),
+        MySqlConnection::connect_with(&options),
+    )
+    .await
+    .expect("admin connection timed out")
+    .expect("cannot connect to test server");
+
+    let schema = format!("tabularis_sessions_{}", uuid::Uuid::new_v4().simple());
+    let db = quoted(&schema);
+    admin_conn
+        .execute(sqlx::raw_sql(&format!("CREATE DATABASE {db}")))
+        .await
+        .expect("create temporary database");
+    admin_conn
+        .execute(sqlx::raw_sql(&format!(
+            "CREATE TABLE {db}.startup_hits (id INT AUTO_INCREMENT PRIMARY KEY)"
+        )))
+        .await
+        .expect("create startup_hits table");
+
+    let params = ConnectionParams {
+        driver: "mysql".into(),
+        host: Some(host),
+        port: Some(port),
+        username: Some(username),
+        password: Some(password),
+        database: DatabaseSelection::Single(schema.clone()),
+        ssl_mode: Some("required".into()),
+        connection_id: Some(format!(
+            "test-sessions-startup-{}",
+            uuid::Uuid::new_v4().simple()
+        )),
+        startup_script: Some(format!("INSERT INTO {db}.startup_hits VALUES ()")),
+        ..Default::default()
+    };
+
+    let outcome = AssertUnwindSafe(async {
+        mysql::execute_query(&params, "SELECT 1", None, 1, None)
+            .await
+            .expect("initial pooled query should succeed");
+
+        let count_sql = format!("SELECT COUNT(*) FROM {db}.startup_hits");
+        let count_before: i64 = admin_conn
+            .fetch_one(sqlx::raw_sql(&count_sql))
+            .await
+            .expect("count before refreshes")
+            .try_get(0)
+            .expect("i64 count");
+        assert!(
+            count_before >= 1,
+            "pooled connection should have run the startup script at least once"
+        );
+
+        let driver = mysql::MysqlDriver::new();
+        driver
+            .list_server_sessions(&params)
+            .await
+            .expect("first session refresh should succeed");
+        driver
+            .list_server_sessions(&params)
+            .await
+            .expect("second session refresh should succeed");
+
+        let count_after: i64 = admin_conn
+            .fetch_one(sqlx::raw_sql(&count_sql))
+            .await
+            .expect("count after refreshes")
+            .try_get(0)
+            .expect("i64 count");
+        assert_eq!(
+            count_after, count_before,
+            "session polling refreshes must not replay side-effecting startup scripts"
+        );
+    })
+    .catch_unwind()
+    .await;
+
+    close_pool(&params).await;
+    let _ = admin_conn
+        .execute(sqlx::raw_sql(&format!("DROP DATABASE IF EXISTS {db}")))
+        .await;
+    let _ = admin_conn.close().await;
+
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
 }
