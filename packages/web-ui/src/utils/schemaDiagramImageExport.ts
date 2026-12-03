@@ -68,6 +68,19 @@ function isReactFlowPanel(element: HTMLElement): boolean {
     );
 }
 
+/**
+ * Whether a DOM node must be dropped from the exported image.
+ *
+ * `html-to-image` walks every child node, including text nodes inside node
+ * labels; those have no `classList`, so they are always kept.
+ */
+export function isExcludedFromCapture(node: Node): boolean {
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+        return false;
+    }
+    return isReactFlowPanel(node as HTMLElement);
+}
+
 export interface DiagramImageExportOptions {
     /** The `.react-flow` root element (the capture source). */
     flowElement: HTMLElement;
@@ -137,7 +150,7 @@ export async function exportDiagramImage(options: DiagramImageExportOptions): Pr
             height: bounds.height,
             backgroundColor: background,
             pixelRatio: format === 'png' ? PNG_EXPORT_PIXEL_RATIO : 1,
-            filter: (element: HTMLElement) => !isReactFlowPanel(element),
+            filter: isExcludedFromCapture,
             style: {width: `${bounds.width}px`, height: `${bounds.height}px`},
         };
 
