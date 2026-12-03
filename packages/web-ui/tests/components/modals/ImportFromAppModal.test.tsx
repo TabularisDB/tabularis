@@ -288,9 +288,13 @@ describe('ImportFromAppModal — source list', () => {
     it('opens the wiki list of all import sources', async () => {
         renderModal();
 
-        fireEvent.click(
-            await screen.findByRole('link', {name: 'connections.importFromApp.viewAllSources'}),
+        const link = await screen.findByRole('link', {
+            name: 'connections.importFromApp.viewAllSources',
+        });
+        expect(link.getAttribute('href')).toBe(
+            'https://tabularis.dev/wiki/connections#import-from-other-sql-clients-beta',
         );
+        expect(fireEvent.click(link)).toBe(false);
 
         expect(mocks.openExternalUrl).toHaveBeenCalledWith(
             'https://tabularis.dev/wiki/connections#import-from-other-sql-clients-beta',
