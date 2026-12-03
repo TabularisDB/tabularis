@@ -415,7 +415,7 @@ async fn cascades_stop_at_the_depth_limit_and_say_so() {
 }
 
 #[tokio::test]
-async fn a_self_reference_is_counted_once_and_marked_as_a_cycle() {
+async fn a_self_reference_is_counted_once_marked_as_a_cycle_and_reported_incomplete() {
     let db = Db::new(&[
         "CREATE TABLE staff (id INTEGER PRIMARY KEY, manager_id INTEGER REFERENCES staff(id) ON DELETE CASCADE)",
         "INSERT INTO staff VALUES (1, NULL), (2, 1), (3, 1), (4, 2)",
@@ -426,7 +426,9 @@ async fn a_self_reference_is_counted_once_and_marked_as_a_cycle() {
     let reports = &impact.entries[0];
     assert_eq!((reports.rows, reports.depth), (2, 1));
     assert!(reports.cycle);
-    assert!(!impact.limit_reached);
+    // Row 4 (manager 2) is deleted too, but the cycle is not followed, so the
+    // result says it is incomplete.
+    assert!(impact.limit_reached);
     db.finish().await;
 }
 

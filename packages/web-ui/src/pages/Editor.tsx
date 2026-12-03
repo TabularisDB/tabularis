@@ -146,6 +146,7 @@ import {ExplainSelectionModal} from '@/components/modals/ExplainSelectionModal';
 import {DmlPreviewModal} from '@/components/modals/DmlPreviewModal';
 import {DeleteImpactModal} from '@/components/modals/DeleteImpactModal';
 import {useDeleteImpactConfirmation} from '@/hooks/useDeleteImpactConfirmation';
+import {pendingEditsUnchanged} from '@/utils/deleteImpact';
 import {useTabSwitcher} from '@/hooks/useTabSwitcher';
 import {TabSwitcherModal} from '@/components/modals/TabSwitcherModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -4375,6 +4376,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (
             deletions.length > 0 &&
             !(await confirmDeleteImpact(activeTable, deletions, dataChangeScope))
+        ) {
+            return;
+        }
+        // The impact dialog waits on the user, who can edit, undo or roll back
+        // the grid meanwhile. Submit only the edits the dialog was shown for.
+        if (
+            deletions.length > 0 &&
+            !pendingEditsUnchanged(
+                {pendingChanges, pendingDeletions, pendingInsertions, selectedRows},
+                tabsRef.current.find((t) => t.id === activeTab.id),
+            )
         ) {
             return;
         }

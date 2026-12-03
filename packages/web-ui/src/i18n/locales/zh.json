@@ -2308,7 +2308,7 @@
       "colReferences": "引用",
       "colRows": "行数",
       "colEffect": "影响",
-      "limitReached": "只统计了 {{depth}} 层以内的引用，更深的级联未显示。",
+      "limitReached": "引用检查在追踪完所有引用前就停止了（最多 {{depth}} 层）。其他表中的行仍可能被删除或修改。",
       "cycle": "↺ 表示引用自身或前面某个表的表，其行按层分别统计。",
       "canDiffer": "计数基于当前数据，删除前可能变化。不包括触发器。",
       "cancel": "取消",

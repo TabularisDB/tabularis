@@ -21,8 +21,8 @@ use crate::dump_utils::DumpDialect;
 use crate::models::ConnectionParams;
 use crate::runtime::RuntimeContext;
 
-pub use plan::{parse_action, DeleteAction, RowIdentity};
 use plan::{count_sql, count_value, group_references, incoming, Reference};
+pub use plan::{parse_action, DeleteAction, RowIdentity};
 
 /// How many references deep cascades are followed.
 pub const MAX_DEPTH: u32 = 3;
@@ -80,7 +80,7 @@ pub struct ImpactEntry {
     pub action: DeleteAction,
     pub rows: u64,
     /// The cascade reaches a table already on its path; it was not followed
-    /// further.
+    /// further, and `limit_reached` says rows further down were not counted.
     pub cycle: bool,
 }
 
@@ -91,8 +91,9 @@ pub struct DeleteImpact {
     pub entries: Vec<ImpactEntry>,
     /// A `RESTRICT` or `NO ACTION` reference has rows: the delete will fail.
     pub blocked: bool,
-    /// Cascades went deeper than `max_depth`, or the query budget ran out:
-    /// there can be more rows than `entries` show.
+    /// Cascades went deeper than `max_depth`, reached a table already on
+    /// their path (`cycle`) that is referenced further, or the query budget
+    /// ran out: there can be more rows than `entries` show.
     pub limit_reached: bool,
     pub max_depth: u32,
     pub row_cap: usize,
@@ -238,14 +239,17 @@ async fn count_paths(
                 rows,
                 cycle,
             });
-            if last.action != DeleteAction::Cascade || cycle {
+            if last.action != DeleteAction::Cascade {
                 continue;
             }
             let children = incoming(references, &last.table, last.schema.as_deref());
             if children.is_empty() {
                 continue;
             }
-            if depth >= MAX_DEPTH {
+            // A table already on the path is not followed again, so the rows
+            // its cascade reaches further down are not counted: say so, as
+            // for the depth limit.
+            if cycle || depth >= MAX_DEPTH {
                 impact.limit_reached = true;
                 continue;
             }

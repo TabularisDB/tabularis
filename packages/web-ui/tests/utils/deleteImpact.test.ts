@@ -4,6 +4,7 @@ import type {DriverCapabilities} from '@/types/plugins';
 import {
     impactTableName,
     needsImpactConfirmation,
+    pendingEditsUnchanged,
     sortImpactEntries,
     supportsDeleteImpact,
     totalsByAction,
@@ -69,6 +70,31 @@ describe('needsImpactConfirmation', () => {
         expect(needsImpactConfirmation(impact({entries: [entry({})]}))).toBe(true);
         expect(needsImpactConfirmation(impact({status: 'tooManyRows'}))).toBe(true);
         expect(needsImpactConfirmation(impact({status: 'timedOut'}))).toBe(true);
+    });
+
+    it('stops when the check could not follow every reference, even with no rows found', () => {
+        expect(needsImpactConfirmation(impact({entries: [], limitReached: true}))).toBe(true);
+    });
+});
+
+describe('pendingEditsUnchanged', () => {
+    const edits = {
+        pendingChanges: {},
+        pendingDeletions: {a: {id: 1}},
+        pendingInsertions: undefined,
+        selectedRows: undefined,
+    };
+
+    it('holds while the tab still has the same pending edits', () => {
+        expect(pendingEditsUnchanged(edits, {...edits})).toBe(true);
+    });
+
+    it('fails when the tab is gone or any pending edit was replaced', () => {
+        expect(pendingEditsUnchanged(edits, undefined)).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits, pendingDeletions: {}})).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits, pendingChanges: {}})).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits, pendingInsertions: {}})).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits, selectedRows: new Set([0])})).toBe(false);
     });
 });
 

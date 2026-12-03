@@ -2379,7 +2379,7 @@
       "colReferences": "Référence",
       "colRows": "Lignes",
       "colEffect": "Effet",
-      "limitReached": "Seules les références jusqu’à {{depth}} niveaux ont été comptées. Les cascades plus profondes ne sont pas affichées.",
+      "limitReached": "La vérification des références s’est arrêtée avant de suivre toutes les références (jusqu’à {{depth}} niveaux). Des lignes d’autres tables peuvent quand même être supprimées ou modifiées.",
       "cycle": "↺ indique une table qui se référence elle-même ou une table précédente. Ses lignes sont comptées par niveau.",
       "canDiffer": "Les nombres valent pour maintenant et peuvent changer avant la suppression. Les triggers ne sont pas inclus.",
       "cancel": "Annuler",

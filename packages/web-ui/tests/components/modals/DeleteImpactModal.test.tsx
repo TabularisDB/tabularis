@@ -110,6 +110,49 @@ describe('DeleteImpactModal', () => {
         expect(screen.getByText(/can change before the delete runs/)).toBeTruthy();
     });
 
+    it('notes an incomplete check even when no referencing rows were found', () => {
+        renderModal({impact: impact({entries: [], limitReached: true})});
+        expect(screen.getByText(/stopped before it followed every reference/)).toBeTruthy();
+        expect(screen.getByRole('button', {name: 'Delete'})).not.toBeDisabled();
+    });
+
+    it('gives focus back to the control that opened it when it closes', () => {
+        const opener = document.createElement('button');
+        document.body.appendChild(opener);
+        opener.focus();
+        const {rerender} = renderModal();
+        expect(document.activeElement?.textContent).toBe('Cancel');
+        rerender(
+            <DeleteImpactModal
+                isOpen={false}
+                phase="result"
+                table="authors"
+                rowCount={1}
+                impact={impact({})}
+                error={null}
+                onClose={onClose}
+                onConfirm={onConfirm}
+                onSkip={onSkip}
+                onCheckAnyway={onCheckAnyway}
+            />,
+        );
+        expect(document.activeElement).toBe(opener);
+        opener.remove();
+    });
+
+    it('keeps Tab and Shift+Tab inside the dialog', () => {
+        renderModal();
+        const dialog = screen.getByRole('dialog');
+        const buttons = within(dialog).getAllByRole('button');
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        last.focus();
+        fireEvent.keyDown(last, {key: 'Tab'});
+        expect(document.activeElement).toBe(first);
+        fireEvent.keyDown(first, {key: 'Tab', shiftKey: true});
+        expect(document.activeElement).toBe(last);
+    });
+
     it('offers skipping while the check runs', () => {
         renderModal({phase: 'loading', impact: null});
         expect(screen.getByRole('status').textContent).toMatch(/Checking which rows/);

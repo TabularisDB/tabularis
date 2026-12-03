@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef} from 'react';
+import {useEffect, useId, useRef, type KeyboardEvent} from 'react';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, Loader2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
@@ -59,9 +59,42 @@ export const DeleteImpactModal = ({
     const titleId = useId();
     const cancelRef = useRef<HTMLButtonElement>(null);
 
+    // Give focus back to whatever had it before the dialog opened, once it
+    // closes or unmounts. Declared before the effect that focuses Cancel, so it
+    // reads the opener first, and kept apart from it, since that one runs again
+    // on every phase change.
+    useEffect(() => {
+        if (!isOpen) return;
+        const opener =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        return () => {
+            if (opener?.isConnected) opener.focus();
+        };
+    }, [isOpen]);
+
     useEffect(() => {
         if (isOpen) cancelRef.current?.focus();
     }, [isOpen, phase]);
+
+    // Keep Tab and Shift+Tab inside the dialog while it is open.
+    const keepFocusInside = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Tab') return;
+        const focusable = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>(
+                'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            ),
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    };
 
     const tooManyRows = phase === 'result' && impact?.status === 'tooManyRows';
     const timedOut = phase === 'result' && impact?.status === 'timedOut';
@@ -71,10 +104,12 @@ export const DeleteImpactModal = ({
 
     return (
         <Modal isOpen={isOpen} onClose={onClose}>
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the dialog owns its Tab focus trap; the rule exempts <dialog> but not role="dialog" */}
             <div
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
+                onKeyDown={keepFocusInside}
                 className="bg-elevated border border-strong rounded-xl shadow-2xl w-[min(96vw,48rem)] max-h-[85vh] overflow-hidden flex flex-col"
             >
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base shrink-0">
@@ -133,6 +168,13 @@ export const DeleteImpactModal = ({
                             role="status"
                         >
                             {t('editor.deleteImpact.timedOut', {seconds: impact.timeoutSecs})}
+                        </p>
+                    )}
+                    {phase === 'result' && impact?.limitReached && (
+                        <p className="text-sm text-secondary" role="status">
+                            {t('editor.deleteImpact.limitReached', {
+                                depth: impact.maxDepth,
+                            })}
                         </p>
                     )}
                     {entries.length > 0 && impact && (
@@ -226,13 +268,6 @@ export const DeleteImpactModal = ({
                                     </tbody>
                                 </table>
                             </div>
-                            {impact.limitReached && (
-                                <p className="text-sm text-secondary" role="status">
-                                    {t('editor.deleteImpact.limitReached', {
-                                        depth: impact.maxDepth,
-                                    })}
-                                </p>
-                            )}
                             {hasCycle && (
                                 <p className="text-sm text-secondary">
                                     {t('editor.deleteImpact.cycle')}

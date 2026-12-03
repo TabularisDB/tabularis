@@ -2370,7 +2370,7 @@
       "colReferences": "Tumutukoy",
       "colRows": "Mga row",
       "colEffect": "Epekto",
-      "limitReached": "Mga reference hanggang {{depth}} antas lang ang binilang. Hindi ipinapakita ang mas malalalim na cascade.",
+      "limitReached": "Huminto ang reference check bago nasundan ang lahat ng reference (hanggang {{depth}} antas). Maaaring mabura o mabago pa rin ang mga row sa ibang table.",
       "cycle": "Ang ↺ ay table na tumutukoy sa sarili o sa naunang table. Binibilang ang mga row nito bawat antas.",
       "canDiffer": "Ngayon kinuha ang bilang at maaaring magbago bago ang pagbura. Hindi kasama ang mga trigger.",
       "cancel": "Kanselahin",

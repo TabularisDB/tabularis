@@ -16,15 +16,16 @@ export function supportsDeleteImpact(capabilities?: DriverCapabilities | null): 
 
 /**
  * Whether the delete stops at the impact dialog: something references the
- * rows, or the check could not run to the end. With nothing to report the
- * delete goes on as it did before the check existed.
+ * rows, or the check could not run to the end (including a check that stopped
+ * at a limit before finding any rows). With nothing to report the delete goes
+ * on as it did before the check existed.
  */
 export function needsImpactConfirmation(impact: DeleteImpact): boolean {
     switch (impact.status) {
         case 'unsupported':
             return false;
         case 'checked':
-            return impact.entries.length > 0;
+            return impact.entries.length > 0 || impact.limitReached;
         case 'tooManyRows':
         case 'timedOut':
             return true;
@@ -59,4 +60,31 @@ export function totalsByAction(
 /** `schema.table` when the entry names a schema, else the table. */
 export function impactTableName(entry: Pick<DeleteImpactEntry, 'schema' | 'table'>): string {
     return entry.schema ? `${entry.schema}.${entry.table}` : entry.table;
+}
+
+/** The pending edits of a tab that a grid submit writes. */
+export interface PendingEdits {
+    pendingChanges?: unknown;
+    pendingDeletions?: unknown;
+    pendingInsertions?: unknown;
+    selectedRows?: unknown;
+}
+
+/**
+ * Whether a tab, read again after the impact check, still holds the pending
+ * edits a submit collected before it (each is replaced, never changed in
+ * place, when the user edits, undoes or rolls back). A submit whose tab is
+ * gone or changed meanwhile is dropped rather than write stale edits.
+ */
+export function pendingEditsUnchanged(
+    before: PendingEdits,
+    after: PendingEdits | undefined,
+): boolean {
+    return (
+        !!after &&
+        after.pendingChanges === before.pendingChanges &&
+        after.pendingDeletions === before.pendingDeletions &&
+        after.pendingInsertions === before.pendingInsertions &&
+        after.selectedRows === before.selectedRows
+    );
 }
