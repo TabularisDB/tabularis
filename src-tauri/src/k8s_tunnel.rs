@@ -12,6 +12,11 @@ use std::time::{Duration, Instant};
 
 // Constants for timeouts and configuration
 const K8S_TUNNEL_TIMEOUT_SECS: u64 = 15;
+/// How long kubectl waits for a running pod of the resource. It is shorter than
+/// the tunnel timeout, so kubectl exits with its own error (for example a
+/// workload without pods) before the tunnel gives up with a generic one.
+const K8S_POD_RUNNING_TIMEOUT_SECS: u64 = 10;
+const _: () = assert!(K8S_POD_RUNNING_TIMEOUT_SECS < K8S_TUNNEL_TIMEOUT_SECS);
 const K8S_CONNECT_RETRY_MS: u64 = 200;
 const LOG_BUFFER_INITIAL_CAPACITY: usize = 64;
 const PORT_REUSE_GRACE: Duration = Duration::from_secs(1);
@@ -179,8 +184,10 @@ impl K8sTunnel {
         // Build the kubectl port-forward command
         let port_forward_spec = format!("{}:{}", local_port, remote_port);
         let resource = format!("{}/{}", resource_type, resource_name);
+        let pod_running_timeout = format!("--pod-running-timeout={K8S_POD_RUNNING_TIMEOUT_SECS}s");
         let args = [
             "port-forward",
+            &pod_running_timeout,
             "--context",
             context,
             "--namespace",
