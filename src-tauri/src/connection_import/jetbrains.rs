@@ -41,12 +41,6 @@ pub(crate) const DATAGRIP: JetBrainsProduct = JetBrainsProduct {
     dir_prefix: "DataGrip",
 };
 
-pub(crate) const DATASPELL: JetBrainsProduct = JetBrainsProduct {
-    id: "dataspell",
-    display_name: "DataSpell",
-    dir_prefix: "DataSpell",
-};
-
 pub(crate) const GOLAND: JetBrainsProduct = JetBrainsProduct {
     id: "goland",
     display_name: "GoLand",
@@ -95,11 +89,10 @@ pub(crate) const GROUP: &str = "jetbrains";
 
 /// Every supported IDE, in the order that `all_importers()` registers them.
 /// The import modal sorts the sources by name.
-pub(crate) const ALL_PRODUCTS: [JetBrainsProduct; 10] = [
+pub(crate) const ALL_PRODUCTS: [JetBrainsProduct; 9] = [
     DATAGRIP,
     INTELLIJ_IDEA,
     CLION,
-    DATASPELL,
     GOLAND,
     PHPSTORM,
     PYCHARM,
