@@ -399,11 +399,8 @@ fn an_installed_plugin_below_its_minimum_is_not_current() {
     );
 }
 
-#[tokio::test]
-async fn connections_stay_on_the_builtin_id_while_the_installed_plugin_is_too_old() {
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = runtime_in(dir.path());
-    let connection = crate::models::SavedConnection {
+fn postgres_connection() -> crate::models::SavedConnection {
+    crate::models::SavedConnection {
         id: "c1".into(),
         name: "pg".into(),
         params: crate::models::ConnectionParams {
@@ -418,32 +415,120 @@ async fn connections_stay_on_the_builtin_id_while_the_installed_plugin_is_too_ol
         tag_ids: None,
         environment: None,
         managed: false,
-    };
+    }
+}
+
+fn save_postgres_connection(runtime: &crate::runtime::RuntimeContext) {
     crate::persistence::save_connections_file(
         &runtime.paths.connections_file(),
         &crate::models::ConnectionsFile {
-            connections: vec![connection],
+            connections: vec![postgres_connection()],
             ..Default::default()
         },
     )
     .unwrap();
-    let driver_in_file = || {
-        crate::persistence::load_connections(&runtime.paths.connections_file())
-            .unwrap()
-            .remove(0)
-            .params
-            .driver
+}
+
+fn saved_driver(runtime: &crate::runtime::RuntimeContext) -> String {
+    crate::persistence::load_connections(&runtime.paths.connections_file())
+        .unwrap()
+        .remove(0)
+        .params
+        .driver
+}
+
+async fn register_fake_postgresql_driver() {
+    let manifest = crate::drivers::driver_trait::PluginManifest {
+        id: "postgresql".into(),
+        name: "postgresql".into(),
+        version: "1.0.0-rc.15".into(),
+        description: String::new(),
+        default_port: None,
+        capabilities: Default::default(),
+        is_builtin: false,
+        engine: None,
+        paradigms: Vec::new(),
+        default_username: String::new(),
+        color: String::new(),
+        icon: String::new(),
+        settings: Vec::new(),
+        ui_extensions: None,
+        explain_parsers: None,
+        connection_fields: None,
+        type_mappings: Default::default(),
+        deprecated: None,
     };
+    crate::drivers::registry::register_driver(crate::plugins::driver::test_driver_with_manifest(
+        manifest,
+        |_| Ok(serde_json::Value::Null),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn connections_stay_on_the_builtin_id_while_the_installed_plugin_is_too_old() {
+    let _guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(dir.path());
+    save_postgres_connection(&runtime);
     install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.14");
+    register_fake_postgresql_driver().await;
 
     assert_eq!(
         super::force_install::migrate_ready_connections_result(&runtime).await,
         Ok(false)
     );
-    assert_eq!(driver_in_file(), "postgres");
+    assert_eq!(saved_driver(&runtime), "postgres");
 
     install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.15");
     let outcome = super::force_install::migrate_ready_connections_result(&runtime).await;
+    crate::drivers::registry::unregister_driver("postgresql").await;
     assert_eq!(outcome, Ok(true), "{outcome:?}");
-    assert_eq!(driver_in_file(), "postgresql");
+    assert_eq!(saved_driver(&runtime), "postgresql");
+}
+
+#[tokio::test]
+async fn connections_stay_on_the_builtin_id_when_the_current_plugin_is_installed_but_disabled() {
+    let _guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(dir.path());
+    save_postgres_connection(&runtime);
+    // An explicit active list that leaves the plugin out: the loader skips it,
+    // so nothing is registered under its id.
+    crate::drivers::registry::unregister_driver("postgresql").await;
+    crate::application::persistence::save_config(
+        &runtime,
+        AppConfig {
+            active_external_drivers: Some(vec!["other".to_string()]),
+            ..AppConfig::default()
+        },
+    )
+    .unwrap();
+    install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.16");
+
+    assert_eq!(
+        super::force_install::migrate_ready_connections_result(&runtime).await,
+        Ok(false)
+    );
+    assert_eq!(saved_driver(&runtime), "postgres");
+}
+
+#[tokio::test]
+async fn enabling_the_installed_plugin_lets_the_waiting_connections_move() {
+    let _guard = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(dir.path());
+    save_postgres_connection(&runtime);
+    install_fake_plugin(&dir.path().join("plugins"), "postgresql", "1.0.0-rc.16");
+
+    assert_eq!(
+        super::force_install::migrate_ready_connections_result(&runtime).await,
+        Ok(false),
+        "installed but not registered"
+    );
+    register_fake_postgresql_driver().await;
+    let outcome = super::force_install::migrate_ready_connections_result(&runtime).await;
+    crate::drivers::registry::unregister_driver("postgresql").await;
+    assert_eq!(outcome, Ok(true), "{outcome:?}");
+    assert_eq!(saved_driver(&runtime), "postgresql");
 }

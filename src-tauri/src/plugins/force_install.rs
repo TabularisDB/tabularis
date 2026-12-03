@@ -231,13 +231,31 @@ pub async fn ensure_replacement_plugins(runtime: &RuntimeContext) {
     }
 }
 
+/// Replacement plugin ids that can serve a connection right now: installed at
+/// their minimum version and registered. A plugin that is installed but
+/// disabled (absent from an explicit `active_external_drivers`) is skipped at
+/// load and never registers, so it does not qualify.
+pub async fn usable_replacement_plugins(plugins_dir: &std::path::Path) -> Vec<String> {
+    let mut usable = Vec::new();
+    for (_, plugin_id) in MIGRATABLE_DRIVERS {
+        if installed_plugin_is_current(plugins_dir, plugin_id)
+            && crate::drivers::registry::get_driver(plugin_id)
+                .await
+                .is_some()
+        {
+            usable.push((*plugin_id).to_string());
+        }
+    }
+    usable
+}
+
 /// Moves saved connections off the built-in ids whose replacement plugin is
-/// installed at its minimum version.
+/// usable (see [`usable_replacement_plugins`]).
 pub async fn migrate_ready_connections_result(runtime: &RuntimeContext) -> Result<bool, String> {
-    let plugins_dir = runtime.paths.plugins_dir();
+    let usable = usable_replacement_plugins(&runtime.paths.plugins_dir()).await;
     crate::connection_migrations::migrate_builtin_driver_ids_when(
         &runtime.paths.connections_file(),
-        |plugin_id| installed_plugin_is_current(&plugins_dir, plugin_id),
+        |plugin_id| usable.iter().any(|id| id == plugin_id),
     )
     .await
 }
@@ -275,12 +293,17 @@ pub async fn ensure_plugin_installed(runtime: &RuntimeContext, plugin_id: &str) 
     }
     // `install_plugin` hot-registers for this session but does not persist
     // activation, so without this write the plugin vanishes on relaunch.
-    if let Err(error) = persist_activation(runtime, plugin_id) {
-        log::warn!("{LOG_PREFIX} could not activate {plugin_id}: {error}");
+    let activated = persist_activation(runtime, plugin_id);
+    match &activated {
+        // Connections waited on the built-in id for this plugin; move them
+        // now so the UI reloads them already on the plugin id. Not when the
+        // activation was not saved: the plugin would not load next launch and
+        // the moved connections would point at an unregistered driver.
+        Ok(()) => {
+            migrate_ready_connections(runtime).await;
+        }
+        Err(error) => log::warn!("{LOG_PREFIX} could not activate {plugin_id}: {error}"),
     }
-    // Connections waited on the built-in id for this plugin; move them now so
-    // the UI reloads them already on the plugin id.
-    migrate_ready_connections(runtime).await;
     // Tell an already-open UI the plugin is installed and registered. Emitted
     // even if the activation write failed: the driver is registered for this
     // session either way.

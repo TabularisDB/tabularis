@@ -1072,9 +1072,10 @@ async fn migrate_builtin_driver_ids<R: Runtime>(app: &AppHandle<R>) -> Result<()
         .state::<crate::runtime::RuntimeContext>()
         .paths
         .plugins_dir();
+    let usable = crate::plugins::force_install::usable_replacement_plugins(&plugins_dir).await;
     let migrated =
         crate::connection_migrations::migrate_builtin_driver_ids_when(&conn_path, |plugin_id| {
-            crate::plugins::force_install::installed_plugin_is_current(&plugins_dir, plugin_id)
+            usable.iter().any(|id| id == plugin_id)
         })
         .await?;
     if migrated {
