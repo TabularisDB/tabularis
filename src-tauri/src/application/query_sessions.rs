@@ -277,21 +277,28 @@ pub async fn end_transaction(
         emit_state(runtime, owner, TabState::closed(connection_id, tab_id));
         return Ok(());
     };
-    let outcome = match end {
-        TransactionEnd::Commit => driver.commit_session(&key).await,
-        TransactionEnd::Rollback => driver.rollback_session(&key).await,
-    };
-    let in_transaction_after = match &outcome {
-        Ok(()) => Some(false),
-        Err(_) => driver.session_in_transaction(&key).await,
-    };
-    let ended = Outcome {
-        in_transaction: in_transaction_after,
-        change: PendingChange::default(),
-        activity: true,
-    };
-    finish_and_publish(runtime, ending, ended, |_| {});
-    outcome
+    // Its own task: a caller that stops waiting (a web request past its
+    // deadline) must not leave a commit that reached the driver unrecorded.
+    let runtime = runtime.clone();
+    tokio::spawn(async move {
+        let outcome = match end {
+            TransactionEnd::Commit => driver.commit_session(&key).await,
+            TransactionEnd::Rollback => driver.rollback_session(&key).await,
+        };
+        let in_transaction_after = match &outcome {
+            Ok(()) => Some(false),
+            Err(_) => driver.session_in_transaction(&key).await,
+        };
+        let ended = Outcome {
+            in_transaction: in_transaction_after,
+            change: PendingChange::default(),
+            activity: true,
+        };
+        finish_and_publish(&runtime, ending, ended, |_| {});
+        outcome
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Why a Commit or a Rollback is refused while the tab runs a statement.

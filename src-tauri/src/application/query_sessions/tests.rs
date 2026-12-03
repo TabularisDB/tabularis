@@ -998,36 +998,40 @@ fn a_manual_commit_run_waits_for_an_auto_commit_run_of_the_tab() {
     forget(owner);
 }
 
-/// A plugin driver whose `release_session` says when it starts, then waits
-/// until the test lets it finish.
-struct HeldRelease {
+/// A plugin driver whose `method` says when it starts, then waits until the
+/// test lets it finish.
+struct HeldCall {
     driver: Arc<dyn DatabaseDriver>,
     entered: tokio::sync::mpsc::UnboundedReceiver<()>,
     finish: std::sync::mpsc::Sender<()>,
 }
 
-fn held_release_driver() -> HeldRelease {
+fn held_release_driver() -> HeldCall {
+    held_driver("release_session")
+}
+
+fn held_driver(method: &'static str) -> HeldCall {
     let (entered_tx, entered) = tokio::sync::mpsc::unbounded_channel();
     let (finish, finish_rx) = std::sync::mpsc::channel();
     let driver = crate::plugins::driver::test_manual_commit_driver(move |request| {
-        if request.method == "release_session" {
+        if request.method == method {
             let _ = entered_tx.send(());
             let _ = finish_rx.recv();
         }
         Ok(serde_json::json!({ "in_transaction": false }))
     });
-    HeldRelease {
+    HeldCall {
         driver: Arc::new(driver),
         entered,
         finish,
     }
 }
 
-impl HeldRelease {
-    async fn release_started(&mut self) {
+impl HeldCall {
+    async fn started(&mut self) {
         tokio::time::timeout(std::time::Duration::from_secs(5), self.entered.recv())
             .await
-            .expect("the driver never received release_session");
+            .expect("the driver never received the held call");
     }
 }
 
@@ -1061,7 +1065,7 @@ async fn a_session_stays_reserved_until_the_driver_released_it() {
         let runtime = runtime.clone();
         async move { release_provisioned_connection(&runtime, "reserved-db").await }
     });
-    held.release_started().await;
+    held.started().await;
 
     assert_eq!(
         register(owner, "reserved-db", "tab", held.driver.clone(), true)
@@ -1091,7 +1095,7 @@ async fn a_release_goes_on_when_its_caller_stops_waiting() {
         let runtime = runtime.clone();
         async move { release(&runtime, owner, "dropped-db", "tab").await }
     });
-    held.release_started().await;
+    held.started().await;
     // A web request past its deadline drops the call.
     closing.abort();
     let _ = closing.await;
@@ -1120,7 +1124,7 @@ async fn provisioning_waits_for_the_release_of_a_busy_session() {
     );
 
     drop(busy);
-    held.release_started().await;
+    held.started().await;
     assert!(
         !releasing.is_finished(),
         "the driver has not released it yet"
@@ -1148,7 +1152,7 @@ async fn provisioning_waits_for_a_release_a_closed_tab_started() {
         let runtime = runtime.clone();
         async move { release(&runtime, owner, "closing-db", "tab").await }
     });
-    held.release_started().await;
+    held.started().await;
 
     let releasing = tokio::spawn({
         let runtime = runtime.clone();
@@ -1163,5 +1167,71 @@ async fn provisioning_waits_for_a_release_a_closed_tab_started() {
     held.finish.send(()).unwrap();
     releasing.await.unwrap();
     assert!(!sessions().lock().unwrap().contains_key(&key));
+    closing.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commit_is_recorded_when_its_caller_stops_waiting() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let mut held = held_driver("commit_session");
+    let update = run(owner, "commit-db", "tab", held.driver.clone(), true);
+    report(&runtime, update, Some(true), pending_writes(1));
+
+    let committing = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { end_transaction(&runtime, owner, "commit-db", "tab", TransactionEnd::Commit).await }
+    });
+    held.started().await;
+    // A web request past its deadline drops the call.
+    committing.abort();
+    let _ = committing.await;
+    held.finish.send(()).unwrap();
+
+    let recorded = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !open_transactions(owner, "commit-db").is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(recorded.is_ok(), "the commit's outcome is recorded");
+    assert!(
+        register(owner, "commit-db", "tab", held.driver.clone(), true).is_ok(),
+        "the tab takes new runs once the commit ended"
+    );
+    forget(owner);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_idle_rollback_leaves_a_closing_tab_to_its_release() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let mut held = held_release_driver();
+    let update = run(owner, "idle-closing-db", "tab", held.driver.clone(), true);
+    let key = update.key().to_string();
+    report(&runtime, update, Some(true), pending_writes(1));
+    sessions()
+        .lock()
+        .unwrap()
+        .get_mut(&key)
+        .unwrap()
+        .last_activity = Instant::now() - MANUAL_COMMIT_IDLE_TIMEOUT;
+
+    let closing = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { release(&runtime, owner, "idle-closing-db", "tab").await }
+    });
+    held.started().await;
+
+    let idle = idle::is_idle(
+        &sessions().lock().unwrap()[&key],
+        Instant::now(),
+        MANUAL_COMMIT_IDLE_TIMEOUT,
+        Some(owner),
+    );
+    assert!(!idle, "its release already ends the transaction");
+    held.finish.send(()).unwrap();
     closing.await.unwrap().unwrap();
 }

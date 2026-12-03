@@ -114,6 +114,9 @@ pub(super) fn is_idle(
         && session.in_transaction
         && session.active_runs == 0
         && !session.idle_rollback
+        // A closing tab's release already ends the transaction; a rollback
+        // sent beside it could reach a session created again under the key.
+        && !session.release_when_idle
         && now.saturating_duration_since(session.last_activity) >= timeout
 }
 
