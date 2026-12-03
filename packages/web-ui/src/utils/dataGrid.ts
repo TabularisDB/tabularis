@@ -303,6 +303,144 @@ export function serializePkKey(pkMap: Record<string, unknown>): string {
     return JSON.stringify(Object.fromEntries(entries));
 }
 
+export const MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH = 4_096;
+const MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS = 10_000;
+const MAX_SELECTION_SUMMARY_IDENTITY_DEPTH = 64;
+
+/** Estimate JSON-serialized identity value length without serializing it. */
+export function estimateIdentityValueLength(
+    value: unknown,
+    remaining: number,
+    ancestors: Set<object> = new Set(),
+    depth = 0,
+): number | null {
+    if (value === null) return remaining >= 4 ? 4 : null;
+    if (typeof value === 'string') {
+        if (value.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) return null;
+        const length = value.length * 6 + 2;
+        return length <= remaining ? length : null;
+    }
+    if (typeof value === 'number') {
+        const length = Number.isFinite(value) ? String(value).length : 4;
+        return length <= remaining ? length : null;
+    }
+    if (typeof value === 'boolean') {
+        const length = value ? 4 : 5;
+        return length <= remaining ? length : null;
+    }
+    if (typeof value === 'bigint') {
+        // serializePkKey uses JSON.stringify without a BigInt replacer.
+        return null;
+    }
+    if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') {
+        return remaining >= 4 ? 4 : null;
+    }
+    if (value instanceof Date) {
+        if (
+            Object.getPrototypeOf(value) !== Date.prototype ||
+            Object.prototype.hasOwnProperty.call(value, 'toJSON')
+        ) {
+            return null;
+        }
+        const length = Number.isNaN(Date.prototype.getTime.call(value)) ? 4 : 26;
+        return length <= remaining ? length : null;
+    }
+    if (!Array.isArray(value)) {
+        const prototype = Object.getPrototypeOf(value);
+        if (
+            // Custom prototypes and serialization hooks cannot be preflighted safely.
+            (prototype !== Object.prototype && prototype !== null) ||
+            Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
+            (prototype === Object.prototype &&
+                Object.prototype.hasOwnProperty.call(Object.prototype, 'toJSON')) ||
+            ancestors.has(value) ||
+            depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH
+        ) {
+            return null;
+        }
+
+        ancestors.add(value);
+        let length = 2;
+        let itemCount = 0;
+        for (const key in value) {
+            if (!Object.prototype.hasOwnProperty.call(value, key)) {
+                ancestors.delete(value);
+                return null;
+            }
+            if (itemCount >= MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS) {
+                ancestors.delete(value);
+                return null;
+            }
+            const descriptor = Object.getOwnPropertyDescriptor(value, key);
+            if (!descriptor || !descriptor.enumerable) continue;
+            if (!('value' in descriptor)) {
+                ancestors.delete(value);
+                return null;
+            }
+
+            const separatorLength = itemCount === 0 ? 0 : 1;
+            const keyLength = key.length * 6 + 2;
+            if (key.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) {
+                ancestors.delete(value);
+                return null;
+            }
+            const valueLength = estimateIdentityValueLength(
+                descriptor.value,
+                remaining - length - separatorLength - keyLength - 1,
+                ancestors,
+                depth + 1,
+            );
+            if (valueLength === null) {
+                ancestors.delete(value);
+                return null;
+            }
+            length += separatorLength + keyLength + 1 + valueLength;
+            if (length > remaining) {
+                ancestors.delete(value);
+                return null;
+            }
+            itemCount++;
+        }
+        ancestors.delete(value);
+        return length <= remaining ? length : null;
+    }
+    if (
+        depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH ||
+        value.length > MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS ||
+        Object.getPrototypeOf(value) !== Array.prototype ||
+        Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
+        Object.prototype.hasOwnProperty.call(Array.prototype, 'toJSON') ||
+        ancestors.has(value)
+    ) {
+        return null;
+    }
+
+    ancestors.add(value);
+    let length = 2;
+    for (let index = 0; index < value.length; index++) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if ((descriptor && !('value' in descriptor)) || (!descriptor && index in value)) {
+            ancestors.delete(value);
+            return null;
+        }
+        const separatorLength = index === 0 ? 0 : 1;
+        const item = descriptor?.value ?? null;
+        const itemLength = estimateIdentityValueLength(
+            item,
+            remaining - length - separatorLength,
+            ancestors,
+            depth + 1,
+        );
+        if (itemLength === null) {
+            ancestors.delete(value);
+            return null;
+        }
+        length += separatorLength + itemLength;
+    }
+    ancestors.delete(value);
+    return length <= remaining ? length : null;
+}
+
 function cellValuesEqual(a: unknown, b: unknown): boolean {
     if (a === b) return true;
     if (typeof a === 'object' || typeof b === 'object') {

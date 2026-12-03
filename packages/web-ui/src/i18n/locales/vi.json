@@ -627,7 +627,15 @@
       "title": "Nhập từ ứng dụng khác",
       "subtitle": "Nhập kết nối từ một SQL client khác đã cài trên máy",
       "previewSubtitle": "Xem lại các kết nối từ {{source}}",
-      "notInstalled": "Chưa cài đặt",
+      "searchLabel": "Tìm nguồn nhập",
+      "searchPlaceholder": "Tìm ứng dụng…",
+      "noSourcesMatch": "Không có nguồn nào khớp với tìm kiếm.",
+      "viewAllSources": "Xem tất cả nguồn nhập được hỗ trợ",
+      "groupSourceCount_one": "{{count}} ứng dụng",
+      "groupSourceCount_other": "{{count}} ứng dụng",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Chọn tệp xuất để nhập",
       "chooseConfigPath": "Chọn thư mục cấu hình của ứng dụng để nhập",
       "connectionsFound_one": "Tìm thấy 1 kết nối",
