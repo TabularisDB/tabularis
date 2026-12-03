@@ -2,8 +2,36 @@ import {describe, it, expect} from 'vitest';
 import {
     computeDiagramExportBounds,
     IMAGE_EXPORT_PADDING,
+    isExcludedFromCapture,
     PNG_EXPORT_PIXEL_RATIO,
 } from '@/utils/schemaDiagramImageExport';
+
+describe('isExcludedFromCapture', () => {
+    it('should keep text nodes inside node labels (no classList)', () => {
+        // html-to-image walks child nodes, including the text of a table
+        // label; a text node must not reach the React Flow panel check.
+        const textNode = document.createTextNode('customers');
+        expect(isExcludedFromCapture(textNode)).toBe(false);
+    });
+
+    it('should keep elements that are not React Flow panels', () => {
+        const label = document.createElement('span');
+        label.textContent = 'customers';
+        expect(isExcludedFromCapture(label)).toBe(false);
+    });
+
+    it('should drop minimap, controls and panel elements', () => {
+        for (const className of [
+            'react-flow__minimap',
+            'react-flow__controls',
+            'react-flow__panel',
+        ]) {
+            const panel = document.createElement('div');
+            panel.className = className;
+            expect(isExcludedFromCapture(panel)).toBe(true);
+        }
+    });
+});
 
 describe('schemaDiagramImageExport', () => {
     describe('computeDiagramExportBounds', () => {
