@@ -344,6 +344,35 @@ fn formula_error_cells_import_as_null_and_warn_with_sheet_and_cell() {
 }
 
 #[test]
+fn rows_and_columns_holding_only_formula_errors_keep_their_place() {
+    let rows_xml = r#"
+<row r="1"><c r="A1" t="e"><v>#N/A</v></c><c r="B1"><v>1</v></c></row>
+<row r="2"><c r="A2" t="e"><v>#N/A</v></c><c r="B2" t="e"><v>#REF!</v></c></row>
+<row r="3"><c r="A3" t="e"><v>#DIV/0!</v></c><c r="B3"><v>3</v></c></row>"#;
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "Errors",
+        rows_xml,
+    }]);
+
+    let preview = preview_xlsx_bytes(bytes.clone(), None, Some(false)).unwrap();
+    assert_eq!(preview.rows, vec![vec!["", "1"], vec!["", ""], vec!["", "3"]]);
+    assert_eq!(
+        preview.warnings,
+        vec!["Sheet \"Errors\": 4 formula error cells imported as NULL (A1 #N/A, A2 #N/A, B2 #REF!, A3 #DIV/0!)"]
+    );
+
+    let extracted = extract_xlsx_import_rows(bytes, "Errors", false, &[0, 1]).unwrap();
+    assert_eq!(
+        extracted,
+        vec![
+            vec![None, Some("1".to_string())],
+            vec![None, None],
+            vec![None, Some("3".to_string())],
+        ]
+    );
+}
+
+#[test]
 fn formula_error_warning_names_the_first_five_cells() {
     let mut rows_xml = String::from(
         r#"<row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>lookup</t></is></c></row>"#,

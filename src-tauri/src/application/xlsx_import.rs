@@ -259,7 +259,7 @@ fn parse_cell_ref(
             })
         }
         DataRef::DateTime(dt) => {
-            // Durations and times of day carry no date, so keep them as text, not 1899 dates.
+            // Durations and serials below 1 are times, kept as text; without the number format a 1904-01-01 date reads as midnight.
             if dt.is_duration() || (0.0..1.0).contains(&dt.as_f64()) {
                 let value = if dt.is_duration() {
                     dt.as_duration().map(format_duration)
@@ -389,24 +389,26 @@ fn read_sheet_rows(
         .map_err(|err| format!("Failed to read sheet \"{sheet_name}\": {err}"))?
     {
         let (row, col) = cell.get_position();
-        // A formula error such as #N/A is the cell's computed value: import NULL and report it.
-        if let DataRef::Error(err) = cell.get_value() {
+        // A formula error such as #N/A is the cell's computed value: keep its place as NULL and report it.
+        let parsed = if let DataRef::Error(err) = cell.get_value() {
             formula_error_count += 1;
             if formula_errors.len() < MAX_REPORTED_FORMULA_ERRORS {
                 formula_errors.push(format!("{} {err}", excel_cell_ref(row, col)));
             }
-            continue;
-        }
-        let parsed = parse_cell_ref(
-            sheet_name,
-            row,
-            col,
-            cell.get_value(),
-            &mut retained_text_bytes,
-        )?;
-        if parsed.kind == CellKind::Empty {
-            continue;
-        }
+            ParsedCell::empty()
+        } else {
+            let parsed = parse_cell_ref(
+                sheet_name,
+                row,
+                col,
+                cell.get_value(),
+                &mut retained_text_bytes,
+            )?;
+            if parsed.kind == CellKind::Empty {
+                continue;
+            }
+            parsed
+        };
 
         populated_cells += 1;
         if populated_cells > MAX_XLSX_CELLS {
