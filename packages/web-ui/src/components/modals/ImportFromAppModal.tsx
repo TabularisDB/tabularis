@@ -685,6 +685,7 @@ const SourcePicker = ({
                 <input
                     id={searchId}
                     type="search"
+                    autoFocus
                     value={query}
                     onChange={(e) => onQueryChange(e.target.value)}
                     placeholder={t('connections.importFromApp.searchPlaceholder')}
