@@ -107,6 +107,8 @@ pub struct ImportSourceInfo {
     pub reads_passwords_from_keychain: bool,
     pub needs_file: bool,
     pub manual_path_supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -392,6 +394,7 @@ pub async fn list_import_sources() -> Result<Vec<ImportSourceInfo>, String> {
             reads_passwords_from_keychain: importer.reads_passwords_from_keychain(),
             needs_file: importer.import_file_types().is_some(),
             manual_path_supported: importer.supports_manual_path(),
+            group: importer.group().map(str::to_string),
         });
     }
     Ok(sources)

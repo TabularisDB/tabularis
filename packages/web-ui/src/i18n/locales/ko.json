@@ -573,7 +573,15 @@
       "title": "앱에서 가져오기",
       "subtitle": "설치된 다른 SQL 클라이언트에서 연결을 가져옵니다",
       "previewSubtitle": "{{source}}의 연결 검토",
-      "notInstalled": "설치되지 않음",
+      "searchLabel": "가져오기 소스 검색",
+      "searchPlaceholder": "앱 검색…",
+      "noSourcesMatch": "검색과 일치하는 소스가 없습니다.",
+      "viewAllSources": "지원되는 모든 가져오기 소스 보기",
+      "groupSourceCount_one": "앱 {{count}}개",
+      "groupSourceCount_other": "앱 {{count}}개",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "가져올 내보내기 파일 선택",
       "chooseConfigPath": "가져올 앱 설정 폴더 선택",
       "connectionsFound_one": "연결 1개 발견",

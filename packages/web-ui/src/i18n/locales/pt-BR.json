@@ -629,7 +629,15 @@
       "title": "Importar de Aplicativo",
       "subtitle": "Importe conexões de outro cliente SQL instalado",
       "previewSubtitle": "Revisar conexões de {{source}}",
-      "notInstalled": "Não instalado",
+      "searchLabel": "Pesquisar fontes de importação",
+      "searchPlaceholder": "Pesquisar apps…",
+      "noSourcesMatch": "Nenhuma fonte corresponde à sua pesquisa.",
+      "viewAllSources": "Ver todas as fontes de importação compatíveis",
+      "groupSourceCount_one": "{{count}} app",
+      "groupSourceCount_other": "{{count}} apps",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Escolha um arquivo de exportação para importar",
       "chooseConfigPath": "Escolha a pasta de configuração do app para importar",
       "connectionsFound_one": "1 conexão encontrada",

@@ -13,6 +13,7 @@ import {
     getCellStateClass,
     buildPkMap,
     serializePkKey,
+    estimateIdentityValueLength,
     parsePasteMatrix,
     stripHeaderRow,
     computePasteTargets,
@@ -863,6 +864,73 @@ describe('dataGrid utils', () => {
 
         it('rejects BigInt values because JSON.stringify cannot serialize them', () => {
             expect(() => serializePkKey({id: BigInt(42)})).toThrow(TypeError);
+        });
+    });
+
+    describe('estimateIdentityValueLength', () => {
+        it('estimates scalar values within the available character budget', () => {
+            expect(estimateIdentityValueLength(null, 4)).toBe(4);
+            expect(estimateIdentityValueLength('x', 8)).toBe(8);
+            expect(estimateIdentityValueLength('x', 7)).toBeNull();
+            expect(estimateIdentityValueLength(42, 2)).toBe(2);
+            expect(estimateIdentityValueLength(true, 4)).toBe(4);
+            expect(estimateIdentityValueLength(undefined, 4)).toBe(4);
+        });
+
+        it('rejects strings beyond the per-value bound before estimating them', () => {
+            expect(estimateIdentityValueLength('x'.repeat(4_096), 30_000)).not.toBeNull();
+            expect(estimateIdentityValueLength('x'.repeat(4_097), 30_000)).toBeNull();
+        });
+
+        it('accounts for valid and invalid dates and rejects custom date serialization', () => {
+            expect(estimateIdentityValueLength(new Date(0), 26)).toBe(26);
+            expect(estimateIdentityValueLength(new Date(Number.NaN), 4)).toBe(4);
+
+            const dateWithOwnHook = new Date(0);
+            dateWithOwnHook.toJSON = () => 'custom';
+            expect(estimateIdentityValueLength(dateWithOwnHook, 100)).toBeNull();
+        });
+
+        it('estimates arrays and nested plain objects within the remaining budget', () => {
+            expect(estimateIdentityValueLength([1, 'x'], 12)).toBe(12);
+            expect(estimateIdentityValueLength({a: 1}, 12)).toBe(12);
+            expect(estimateIdentityValueLength({a: {b: 1}}, 23)).toBe(23);
+            expect(estimateIdentityValueLength(new Array(10_001), 100_000)).toBeNull();
+        });
+
+        it('rejects values whose shape cannot be safely preflighted', () => {
+            const cyclic: Record<string, unknown> = {};
+            cyclic.self = cyclic;
+
+            const accessor = Object.defineProperty({}, 'value', {
+                enumerable: true,
+                get: () => {
+                    throw new Error('must not invoke accessors');
+                },
+            });
+            const withHook = {toJSON: () => ({})};
+            const customPrototype = Object.create({inherited: true}) as {value: number};
+            customPrototype.value = 1;
+            const arrayWithHook: unknown[] = [];
+            Object.defineProperty(arrayWithHook, 'toJSON', {value: () => []});
+
+            expect(estimateIdentityValueLength(cyclic, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(accessor, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(withHook, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(customPrototype, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(arrayWithHook, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(42n, 100)).toBeNull();
+        });
+
+        it('respects the maximum nesting depth', () => {
+            const nested = (depth: number): unknown => {
+                let value: unknown = 1;
+                for (let index = 0; index < depth; index++) value = [value];
+                return value;
+            };
+
+            expect(estimateIdentityValueLength(nested(64), 1_000)).not.toBeNull();
+            expect(estimateIdentityValueLength(nested(65), 1_000)).toBeNull();
         });
     });
 
