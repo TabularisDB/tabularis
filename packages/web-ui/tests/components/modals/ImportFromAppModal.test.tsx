@@ -289,7 +289,7 @@ describe('ImportFromAppModal — source list', () => {
         renderModal();
 
         fireEvent.click(
-            await screen.findByRole('button', {name: 'connections.importFromApp.viewAllSources'}),
+            await screen.findByRole('link', {name: 'connections.importFromApp.viewAllSources'}),
         );
 
         expect(mocks.openExternalUrl).toHaveBeenCalledWith(

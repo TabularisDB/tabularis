@@ -762,14 +762,18 @@ const SourcePicker = ({
             </div>
 
             {/* The list shows only the sources found here; the wiki lists all of them. */}
-            <button
-                type="button"
-                onClick={onOpenSupportedSources}
+            <a
+                href={SUPPORTED_SOURCES_URL}
+                onClick={(e) => {
+                    // Open the page in the browser, not in the app window.
+                    e.preventDefault();
+                    onOpenSupportedSources();
+                }}
                 className="inline-flex items-center gap-1.5 text-xs text-accent underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
                 <ExternalLink size={12} aria-hidden="true" />
                 {t('connections.importFromApp.viewAllSources')}
-            </button>
+            </a>
 
             {/* Include passwords toggle */}
             {showPasswordToggle && (
