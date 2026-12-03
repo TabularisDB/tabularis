@@ -407,6 +407,8 @@ enum DatabaseObjectRpcCommand {
     GetDataTypes,
     MapInferredColumnTypes,
     ExecuteClipboardImport,
+    PreviewXlsxImport,
+    ExecuteXlsxImport,
 
     GetViewDefinition,
     CreateView,
@@ -2702,6 +2704,8 @@ impl DatabaseObjectRpcCommand {
             "get_data_types" => Self::GetDataTypes,
             "map_inferred_column_types" => Self::MapInferredColumnTypes,
             "execute_clipboard_import" => Self::ExecuteClipboardImport,
+            "preview_xlsx_import" => Self::PreviewXlsxImport,
+            "execute_xlsx_import" => Self::ExecuteXlsxImport,
             "get_view_definition" => Self::GetViewDefinition,
             "create_view" => Self::CreateView,
             "alter_view" => Self::AlterView,
@@ -3885,6 +3889,21 @@ fn decode_database_object_command(
             let request: ClipboardImportRpcRequest = decode_payload(body)?;
             DatabaseObjectCommand::ExecuteClipboardImport { req: request.req }
         }
+        DatabaseObjectRpcCommand::PreviewXlsxImport => {
+            let request: PreviewXlsxImportRpcRequest = decode_payload(body)?;
+            DatabaseObjectCommand::PreviewXlsxImport {
+                upload_token: request.upload_token,
+                sheet_name: request.sheet_name,
+                has_header_row: request.has_header_row,
+            }
+        }
+        DatabaseObjectRpcCommand::ExecuteXlsxImport => {
+            let request: ExecuteXlsxImportRpcRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ExecuteXlsxImport {
+                upload_token: request.upload_token,
+                req: request.req,
+            }
+        }
         DatabaseObjectRpcCommand::GetViewDefinition
         | DatabaseObjectRpcCommand::DropView
         | DatabaseObjectRpcCommand::RefreshMaterializedView => {
@@ -4931,6 +4950,21 @@ struct MapInferredTypesRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ClipboardImportRpcRequest {
     req: crate::clipboard_import::ClipboardImportRequest,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewXlsxImportRpcRequest {
+    upload_token: String,
+    sheet_name: Option<String>,
+    has_header_row: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExecuteXlsxImportRpcRequest {
+    upload_token: String,
+    req: crate::application::xlsx_import::ExecuteXlsxImportRequest,
 }
 
 #[derive(Debug, Deserialize)]

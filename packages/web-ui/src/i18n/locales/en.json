@@ -3295,9 +3295,9 @@
   "clipboardImport": {
     "fileReadError": "Could not read the file",
     "fileNotFile": "Choose a regular file.",
-    "fileUnsupported": "Choose a CSV, TSV, JSON, or Markdown file.",
+    "fileUnsupported": "Choose a CSV, TSV, JSON, Markdown, or Excel (.xlsx) file.",
     "fileTooLarge": "The file exceeds 20 MiB. Choose a smaller file.",
-    "fileHint": "CSV, TSV, JSON array, or Markdown table. Maximum file size: 20 MiB.",
+    "fileHint": "CSV, TSV, JSON array, Markdown table, or Excel (.xlsx). Maximum file size: 20 MiB.",
     "fileSource": "Choose file...",
     "clipboardSource": "Clipboard",
     "title": "Import data",
@@ -3346,7 +3346,8 @@
     "targetColumnPlaceholder": "Choose target...",
     "skipColumn": "Skip (do not import)",
     "createNewColumn": "Create new column",
-    "typePlaceholder": "Type"
+    "typePlaceholder": "Type",
+    "sheetLabel": "Sheet"
   },
   "aiActivity": {
     "title": "AI Activity",

@@ -3251,9 +3251,9 @@
   "clipboardImport": {
     "fileReadError": "Не удалось прочитать файл",
     "fileNotFile": "Выберите обычный файл.",
-    "fileUnsupported": "Выберите файл CSV, TSV, JSON или Markdown.",
+    "fileUnsupported": "Выберите файл CSV, TSV, JSON, Markdown или Excel (.xlsx).",
     "fileTooLarge": "Файл превышает 20 MiB. Выберите файл меньшего размера.",
-    "fileHint": "CSV, TSV, массив JSON или таблица Markdown. Максимальный размер: 20 MiB.",
+    "fileHint": "CSV, TSV, массив JSON, таблица Markdown или Excel (.xlsx). Максимальный размер: 20 MiB.",
     "fileSource": "Выбрать файл...",
     "clipboardSource": "Буфер обмена",
     "title": "Импорт данных",
@@ -3314,7 +3314,8 @@
     "targetColumnPlaceholder": "Выберите цель...",
     "skipColumn": "Пропустить (не импортировать)",
     "createNewColumn": "Создать новый столбец",
-    "typePlaceholder": "Тип"
+    "typePlaceholder": "Тип",
+    "sheetLabel": "Лист"
   },
   "aiActivity": {
     "title": "Активность AI",

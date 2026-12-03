@@ -16,8 +16,12 @@ import {
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {
     readDataImportFile,
+    isXlsxImportFile,
+    prepareXlsxImportSource,
+    xlsxPreviewToParsedData,
     DataImportFileError,
     DATA_IMPORT_EXTENSIONS,
+    type PreparedXlsxImportSource,
 } from '@/utils/dataImportFile';
 import {toErrorMessage} from '@/utils/errors';
 import {Modal} from '@/components/ui/Modal';
@@ -85,6 +89,10 @@ export function ClipboardImportModal({
     const {dataTypes} = useDataTypes(activeDriver ?? undefined);
 
     const [rawText, setRawText] = useState<string>('');
+    const [xlsxSource, setXlsxSource] = useState<PreparedXlsxImportSource | null>(null);
+    const [xlsxSheets, setXlsxSheets] = useState<string[]>([]);
+    const [selectedSheet, setSelectedSheet] = useState<string | null>(null);
+    const [isSwitchingSheet, setIsSwitchingSheet] = useState(false);
     const [parsed, setParsed] = useState<ParsedClipboardData | null>(null);
     const [columns, setColumns] = useState<SchemaColumn[]>([]);
     const [tableName, setTableName] = useState('');
@@ -150,6 +158,9 @@ export function ClipboardImportModal({
             const mapped = await toSchemaColumns(result.inferredColumns);
             if (id !== sourceRequest.current) return;
             setRawText(text);
+            setXlsxSource(null);
+            setXlsxSheets([]);
+            setSelectedSheet(null);
             setParsed(result);
             setColumns(mapped);
             setFileName(name);
@@ -186,8 +197,30 @@ export function ClipboardImportModal({
             });
             if (id !== sourceRequest.current || !file) return;
             setLastSource('file');
-            const text = await readDataImportFile(file, platform);
-            await applyText(text, id, file.name);
+            if (isXlsxImportFile(file.name)) {
+                const source = await prepareXlsxImportSource(client, platform, file);
+                if (id !== sourceRequest.current) return;
+                const preview = await client.call('preview_xlsx_import', {...source});
+                if (id !== sourceRequest.current) return;
+                if (preview.rowCount === 0 && preview.sheets.length <= 1) {
+                    throw new NoImportDataError(t('clipboardImport.noData'));
+                }
+                const nextParsed = xlsxPreviewToParsedData(preview);
+                const mapped = await toSchemaColumns(nextParsed.inferredColumns);
+                if (id !== sourceRequest.current) return;
+                setRawText('');
+                setXlsxSource(source);
+                setXlsxSheets(preview.sheets);
+                setSelectedSheet(preview.selectedSheet);
+                setParsed(nextParsed);
+                setColumns(mapped);
+                setFileName(file.name);
+                setError(null);
+                setSuccess(null);
+            } else {
+                const text = await readDataImportFile(file, platform);
+                await applyText(text, id, file.name);
+            }
         } catch (err) {
             if (id !== sourceRequest.current) return;
             setError(
@@ -206,7 +239,7 @@ export function ClipboardImportModal({
         } finally {
             if (id === sourceRequest.current) setIsLoadingFile(false);
         }
-    }, [platform, t, applyText]);
+    }, [client, platform, t, applyText, toSchemaColumns]);
 
     const close = useCallback(() => {
         invalidateSource();
@@ -237,6 +270,10 @@ export function ClipboardImportModal({
             setWarningsExpanded(false);
             setMaximizedPane(null);
             setTargetColumns([]);
+            setXlsxSource(null);
+            setXlsxSheets([]);
+            setSelectedSheet(null);
+            setIsSwitchingSheet(false);
             readClipboard();
             loadTables();
         }
@@ -302,16 +339,72 @@ export function ClipboardImportModal({
         return parsed.rows.map((row) => columns.map((c) => row[c.originalIndex] ?? ''));
     }, [parsed, columns]);
 
+    const handleSheetChange = useCallback(
+        async (sheetName: string) => {
+            if (!xlsxSource || sheetName === selectedSheet) return;
+            const id = ++sourceRequest.current;
+            setIsSwitchingSheet(true);
+            setError(null);
+            try {
+                const preview = await client.call('preview_xlsx_import', {
+                    ...xlsxSource,
+                    sheetName,
+                });
+                if (id !== sourceRequest.current) return;
+                const nextParsed = xlsxPreviewToParsedData(preview);
+                const mapped = await toSchemaColumns(nextParsed.inferredColumns);
+                if (id !== sourceRequest.current) return;
+                setXlsxSheets(preview.sheets);
+                setSelectedSheet(preview.selectedSheet);
+                setParsed(nextParsed);
+                setColumns(mapped);
+            } catch (err) {
+                if (id === sourceRequest.current) {
+                    setError(`${t('clipboardImport.fileReadError')}: ${toErrorMessage(err)}`);
+                }
+            } finally {
+                if (id === sourceRequest.current) setIsSwitchingSheet(false);
+            }
+        },
+        [xlsxSource, selectedSheet, client, toSchemaColumns, t],
+    );
+
     const handleHeaderToggle = useCallback(
         async (hasHeader: boolean) => {
-            if (!parsed || !rawText) return;
+            if (!parsed) return;
+            if (xlsxSource && selectedSheet) {
+                const id = ++sourceRequest.current;
+                setIsSwitchingSheet(true);
+                setError(null);
+                try {
+                    const preview = await client.call('preview_xlsx_import', {
+                        ...xlsxSource,
+                        sheetName: selectedSheet,
+                        hasHeaderRow: hasHeader,
+                    });
+                    if (id !== sourceRequest.current) return;
+                    const nextParsed = xlsxPreviewToParsedData(preview);
+                    const mapped = await toSchemaColumns(nextParsed.inferredColumns);
+                    if (id !== sourceRequest.current) return;
+                    setParsed(nextParsed);
+                    setColumns(mapped);
+                } catch (err) {
+                    if (id === sourceRequest.current) {
+                        setError(`${t('clipboardImport.fileReadError')}: ${toErrorMessage(err)}`);
+                    }
+                } finally {
+                    if (id === sourceRequest.current) setIsSwitchingSheet(false);
+                }
+                return;
+            }
+            if (!rawText) return;
             const id = ++sourceRequest.current;
             const reparsed = reParseWithHeaderOption(rawText, hasHeader, parsed);
             setParsed(reparsed);
             const mapped = await toSchemaColumns(reparsed.inferredColumns);
             if (id === sourceRequest.current) setColumns(mapped);
         },
-        [parsed, rawText, toSchemaColumns],
+        [parsed, rawText, xlsxSource, selectedSheet, client, toSchemaColumns, t],
     );
 
     const handleAiSuggest = useCallback(async () => {
@@ -381,25 +474,40 @@ export function ClipboardImportModal({
                           }))
                     : [];
 
-            const rows = parsed.rows.map((row) =>
-                activeColumns.map((col) => {
-                    const cell = row[col.originalIndex];
-                    return cell === '' || cell === undefined ? null : cell;
-                }),
-            );
-
-            const result = await client.call('execute_clipboard_import', {
-                req: {
-                    connection_id: activeConnectionId,
-                    table_name: tableName.trim(),
-                    schema: targetSchema ?? null,
-                    columns: colDefs,
-                    rows,
-                    create_table: importMode === 'create',
-                    if_exists: tableExists ? ifExists : 'fail',
-                    add_columns: addColumns,
-                },
-            });
+            const result =
+                xlsxSource && selectedSheet
+                    ? await client.call('execute_xlsx_import', {
+                          ...xlsxSource,
+                          req: {
+                              connection_id: activeConnectionId,
+                              table_name: tableName.trim(),
+                              schema: targetSchema ?? null,
+                              sheet_name: selectedSheet,
+                              has_header_row: parsed.hasHeaderRow,
+                              column_indices: activeColumns.map((col) => col.originalIndex),
+                              columns: colDefs,
+                              create_table: importMode === 'create',
+                              if_exists: tableExists ? ifExists : 'fail',
+                              add_columns: addColumns,
+                          },
+                      })
+                    : await client.call('execute_clipboard_import', {
+                          req: {
+                              connection_id: activeConnectionId,
+                              table_name: tableName.trim(),
+                              schema: targetSchema ?? null,
+                              columns: colDefs,
+                              rows: parsed.rows.map((row) =>
+                                  activeColumns.map((col) => {
+                                      const cell = row[col.originalIndex];
+                                      return cell === '' || cell === undefined ? null : cell;
+                                  }),
+                              ),
+                              create_table: importMode === 'create',
+                              if_exists: tableExists ? ifExists : 'fail',
+                              add_columns: addColumns,
+                          },
+                      });
 
             setSuccess(result);
             onSuccess();
@@ -418,6 +526,8 @@ export function ClipboardImportModal({
         ifExists,
         tableExists,
         targetSchema,
+        xlsxSource,
+        selectedSheet,
         onSuccess,
     ]);
 
@@ -445,7 +555,8 @@ export function ClipboardImportModal({
         !appendModeBlocked &&
         !isImporting &&
         !isLoadingClipboard &&
-        !isLoadingFile;
+        !isLoadingFile &&
+        !isSwitchingSheet;
 
     return (
         <Modal
@@ -593,6 +704,10 @@ export function ClipboardImportModal({
                                 activeDriver={activeDriver}
                                 hasHeaderRow={parsed.hasHeaderRow}
                                 onToggleHeader={handleHeaderToggle}
+                                sheets={xlsxSource ? xlsxSheets : undefined}
+                                selectedSheet={selectedSheet}
+                                onSelectSheet={handleSheetChange}
+                                isLoadingSheet={isSwitchingSheet}
                             />
 
                             <section className="flex flex-col gap-3 shrink-0 rounded-xl border border-default bg-base/40 p-3 md:p-4">

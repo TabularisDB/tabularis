@@ -36,9 +36,8 @@ export function DataPreview({
                 <div className="flex items-center gap-2 min-w-0">
                     <span className="text-[10px] text-muted truncate">
                         {t('clipboardImport.rowsTotal', {count: rowCount})}
-                        {!isMaximized &&
-                            rowCount > MAX_PREVIEW_ROWS &&
-                            ` (${t('clipboardImport.showingFirst', {count: MAX_PREVIEW_ROWS})})`}
+                        {rowCount > previewRows.length &&
+                            ` (${t('clipboardImport.showingFirst', {count: previewRows.length})})`}
                     </span>
                     {onToggleMaximize && (
                         <button

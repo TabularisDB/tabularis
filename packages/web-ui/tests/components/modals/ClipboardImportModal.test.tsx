@@ -253,4 +253,138 @@ describe('ClipboardImportModal target schema', () => {
         });
         expect(screen.queryByText('Stale File')).not.toBeInTheDocument();
     });
+
+    it('loads an xlsx workbook, switches sheets, toggles header row, and imports via execute_xlsx_import', async () => {
+        vi.mocked(open).mockResolvedValue('/tmp/report.xlsx');
+        const salesPreview = {
+            sheets: ['Sales', 'Metrics'],
+            selectedSheet: 'Sales',
+            headers: ['id', 'active', 'order_date'],
+            rows: [['1', 'true', '2026-01-15']],
+            inferredColumns: [
+                {
+                    name: 'id',
+                    sqlType: 'INTEGER',
+                    nullable: false,
+                    sampleValues: ['1'],
+                    confidence: 'high',
+                },
+                {
+                    name: 'active',
+                    sqlType: 'BOOLEAN',
+                    nullable: false,
+                    sampleValues: ['true'],
+                    confidence: 'high',
+                },
+                {
+                    name: 'order_date',
+                    sqlType: 'DATE',
+                    nullable: false,
+                    sampleValues: ['2026-01-15'],
+                    confidence: 'high',
+                },
+            ],
+            rowCount: 1,
+            hasHeaderRow: true,
+            warnings: [],
+        };
+        const metricsPreview = {
+            sheets: ['Sales', 'Metrics'],
+            selectedSheet: 'Metrics',
+            headers: ['col_1', 'col_2'],
+            rows: [
+                ['10', 'alpha'],
+                ['20', 'beta'],
+            ],
+            inferredColumns: [
+                {
+                    name: 'col_1',
+                    sqlType: 'INTEGER',
+                    nullable: false,
+                    sampleValues: ['10', '20'],
+                    confidence: 'high',
+                },
+                {
+                    name: 'col_2',
+                    sqlType: 'TEXT',
+                    nullable: false,
+                    sampleValues: ['alpha', 'beta'],
+                    confidence: 'high',
+                },
+            ],
+            rowCount: 2,
+            hasHeaderRow: false,
+            warnings: [],
+        };
+        const metricsWithHeader = {
+            ...metricsPreview,
+            headers: ['col_10', 'alpha'],
+            rows: [['20', 'beta']],
+            rowCount: 1,
+            hasHeaderRow: true,
+        };
+
+        invokeMock.mockImplementation(async (command, payload) => {
+            if (command === 'preview_xlsx_import') {
+                const args = payload as {sheetName?: string; hasHeaderRow?: boolean};
+                if (args.sheetName === 'Metrics' && args.hasHeaderRow === true) {
+                    return metricsWithHeader;
+                }
+                if (args.sheetName === 'Metrics') return metricsPreview;
+                return salesPreview;
+            }
+            if (command === 'execute_xlsx_import') {
+                return {rows_inserted: 1, table_created: true};
+            }
+            return [];
+        });
+
+        renderModal();
+        await screen.findAllByText('Mechanical Keyboard');
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.fileSource'}));
+        await screen.findByText('report.xlsx');
+        expect(invokeMock).toHaveBeenCalledWith('preview_xlsx_import', {
+            filePath: '/tmp/report.xlsx',
+        });
+
+        // Switch sheet to Metrics
+        const sheetButton = screen.getByRole('button', {name: 'clipboardImport.sheetLabel'});
+        fireEvent.click(sheetButton);
+        fireEvent.click(await screen.findByRole('button', {name: 'Metrics'}));
+        await screen.findAllByText('alpha');
+        expect(invokeMock).toHaveBeenCalledWith('preview_xlsx_import', {
+            filePath: '/tmp/report.xlsx',
+            sheetName: 'Metrics',
+        });
+
+        // Toggle header row on Metrics
+        const headerCheckbox = screen.getByLabelText('clipboardImport.firstRowHeader');
+        fireEvent.click(headerCheckbox);
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('preview_xlsx_import', {
+                filePath: '/tmp/report.xlsx',
+                sheetName: 'Metrics',
+                hasHeaderRow: true,
+            }),
+        );
+
+        // Set table name and execute import
+        fireEvent.change(screen.getByPlaceholderText('clipboardImport.tableNamePlaceholder'), {
+            target: {value: 'metrics_imported'},
+        });
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith('execute_xlsx_import', {
+                filePath: '/tmp/report.xlsx',
+                req: expect.objectContaining({
+                    connection_id: 'c1',
+                    table_name: 'metrics_imported',
+                    sheet_name: 'Metrics',
+                    has_header_row: true,
+                    column_indices: [0, 1],
+                    create_table: true,
+                }),
+            }),
+        );
+    });
 });

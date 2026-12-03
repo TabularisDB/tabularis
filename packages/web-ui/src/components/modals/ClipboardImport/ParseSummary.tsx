@@ -1,5 +1,6 @@
-import {Database, Rows, Table2} from 'lucide-react';
+import {Database, FileSpreadsheet, Loader2, Rows, Table2} from 'lucide-react';
 import {useTranslation} from 'react-i18next';
+import {Select} from '@/components/ui/Select';
 import {FormatBadge} from './FormatBadge';
 import type {ClipboardFormat} from '@/utils/clipboardParser';
 
@@ -10,6 +11,10 @@ interface ParseSummaryProps {
     activeDriver: string | null;
     hasHeaderRow: boolean;
     onToggleHeader: (hasHeader: boolean) => void;
+    sheets?: string[];
+    selectedSheet?: string | null;
+    onSelectSheet?: (sheet: string) => void;
+    isLoadingSheet?: boolean;
 }
 
 export function ParseSummary({
@@ -19,12 +24,35 @@ export function ParseSummary({
     activeDriver,
     hasHeaderRow,
     onToggleHeader,
+    sheets,
+    selectedSheet,
+    onSelectSheet,
+    isLoadingSheet = false,
 }: ParseSummaryProps) {
     const {t} = useTranslation();
 
     return (
         <div className="flex items-center gap-3 flex-wrap bg-base/60 border border-default rounded-lg px-3 py-2">
             <FormatBadge format={format} />
+            {sheets && sheets.length > 0 && selectedSheet && onSelectSheet && (
+                <div className="flex items-center gap-1.5 text-xs text-secondary">
+                    <FileSpreadsheet size={13} className="text-accent shrink-0" />
+                    <span className="text-muted shrink-0">{t('clipboardImport.sheetLabel')}:</span>
+                    <div className="min-w-32 max-w-52">
+                        <Select
+                            ariaLabel={t('clipboardImport.sheetLabel')}
+                            value={selectedSheet}
+                            options={sheets}
+                            onChange={onSelectSheet}
+                            searchable={sheets.length > 6}
+                            disabled={isLoadingSheet}
+                        />
+                    </div>
+                    {isLoadingSheet && (
+                        <Loader2 size={13} className="animate-spin text-muted shrink-0" />
+                    )}
+                </div>
+            )}
             <div className="flex items-center gap-1.5 text-xs text-secondary">
                 <Table2 size={13} className="text-accent" />
                 <span className="font-semibold text-primary">{columnCount}</span>
@@ -46,6 +74,7 @@ export function ParseSummary({
                     <input
                         type="checkbox"
                         checked={hasHeaderRow}
+                        disabled={isLoadingSheet}
                         onChange={(e) => onToggleHeader(e.target.checked)}
                         className="accent-accent-primary"
                     />
