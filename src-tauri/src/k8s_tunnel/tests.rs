@@ -823,6 +823,25 @@ mod allocate_local_port_tests {
     }
 
     #[test]
+    fn preferred_port_is_bound_once_a_brief_holder_releases_it() {
+        // given
+        let holder = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = holder.local_addr().unwrap().port();
+        assert!(TcpListener::bind(("127.0.0.1", port)).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(holder);
+        });
+
+        // when
+        let bound = bind_preferred_port(port, Duration::from_secs(10));
+
+        // then
+        release.join().unwrap();
+        assert_eq!(bound.unwrap().local_addr().unwrap().port(), port);
+    }
+
+    #[test]
     fn none_allocates_an_ephemeral_port() {
         let port = allocate_local_port(None).unwrap();
         assert!(port > 0);

@@ -1,5 +1,6 @@
 import {createContext} from 'react';
 import type {ProxyOverride} from '@/types/proxy';
+import type {McpApprovalMode} from '@/types/ai';
 import type {ConnectionMetadata, DriverCapabilities} from '@/types/plugins';
 
 export interface TableInfo {
@@ -55,6 +56,7 @@ export interface SavedConnection {
     params: {
         driver: string;
         read_only?: boolean;
+        mcp_approval_mode?: McpApprovalMode | null;
         host?: string;
         database: string | string[];
         default_database?: string;
@@ -64,6 +66,8 @@ export interface SavedConnection {
         unix_socket_path?: string;
         username?: string;
         password?: string;
+        /** Shared credential profile supplying the username and password. */
+        credential_profile_id?: string;
         ssh_enabled?: boolean;
         ssh_connection_id?: string;
         k8s_enabled?: boolean;

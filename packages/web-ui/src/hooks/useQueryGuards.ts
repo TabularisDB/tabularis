@@ -1,14 +1,14 @@
 import {useCallback} from 'react';
 import {useDatabase} from './useDatabase';
-import {useDangerousQueryGuard, type DangerousQueryInfo} from './useDangerousQueryGuard';
+import {useDangerousQueryGuard, type PendingDangerousQuery} from './useDangerousQueryGuard';
 import {useProductionGuard} from './useProductionGuard';
 import {isProductionConnection} from '@/utils/environment';
 import {passQueryGuards} from '@/utils/queryGuard';
 
 interface QueryGuards {
-    pending: DangerousQueryInfo | null;
+    pending: PendingDangerousQuery | null;
     isPending: boolean;
-    guardQuery: (sqlOrQueries: string | string[]) => Promise<boolean>;
+    guardQuery: (sqlOrQueries: string | string[], signal?: AbortSignal) => Promise<boolean>;
     resolve: (confirmed: boolean) => void;
 }
 
@@ -29,14 +29,17 @@ export function useQueryGuards(connectionId: string | null | undefined): QueryGu
     const guardProductionWrite = useProductionGuard();
 
     const guardQuery = useCallback(
-        (sqlOrQueries: string | string[]) => {
+        (sqlOrQueries: string | string[], signal?: AbortSignal) => {
             const productionSql = Array.isArray(sqlOrQueries)
                 ? sqlOrQueries.join(';\n')
                 : sqlOrQueries;
 
             return passQueryGuards({
-                guardProduction: () => guardProductionWrite(connectionId, productionSql),
-                guardDangerousQuery: () => guardDangerousQuery(sqlOrQueries),
+                guardProduction: () =>
+                    signal
+                        ? guardProductionWrite(connectionId, productionSql, signal)
+                        : guardProductionWrite(connectionId, productionSql),
+                guardDangerousQuery: () => guardDangerousQuery(sqlOrQueries, signal),
             });
         },
         [connectionId, guardDangerousQuery, guardProductionWrite],

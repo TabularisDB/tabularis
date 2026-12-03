@@ -116,6 +116,15 @@ impl Default for DatabaseSelection {
     }
 }
 
+/// Reusable database login metadata. Passwords live in the OS keychain under
+/// `{id}:profile:db`, never in this record or in `connections.json`.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+pub struct CredentialProfile {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct SshConnection {
     pub id: String,
@@ -179,6 +188,23 @@ pub struct SshTestParams {
     pub progress_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum McpApprovalMode {
+    All,
+    WritesOnly,
+    Off,
+}
+
+fn deserialize_mcp_approval_mode<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<McpApprovalMode>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq, Eq)]
 pub struct ConnectionParams {
     pub driver: String,
@@ -189,6 +215,14 @@ pub struct ConnectionParams {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub read_only: bool,
+    /// Omit to preserve the current override on update; send null to inherit.
+    /// Persisted connections omit the field when they inherit.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_mcp_approval_mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mcp_approval_mode: Option<Option<McpApprovalMode>>,
     pub host: Option<String>,
     pub port: Option<u16>,
     /// Absolute path of the Unix socket the database listens on, at the
@@ -262,6 +296,10 @@ pub struct ConnectionParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_allow_passphrase_prompt: Option<bool>,
     pub save_in_keychain: Option<bool>,
+    /// When set, `username` (and the DB password in the keychain) are taken
+    /// from this shared [`CredentialProfile`] instead of the inline fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_profile_id: Option<String>,
     // Kubernetes Tunnel (mutually exclusive with SSH)
     #[serde(default)]
     pub k8s_enabled: Option<bool>,
@@ -358,6 +396,14 @@ pub struct ConnectionParams {
 }
 
 impl ConnectionParams {
+    pub(crate) fn strip_host_policy_for_plugin(&mut self) {
+        self.mcp_approval_mode = None;
+    }
+
+    pub(crate) fn normalize_saved_approval(&mut self) {
+        self.mcp_approval_mode = self.mcp_approval_mode.flatten().map(Some);
+    }
+
     /// The configured Unix socket path: trimmed and non-empty. Where it is
     /// dialed from depends on the tunnel state — see `unix_socket_path`.
     pub fn unix_socket_path(&self) -> Option<&str> {
@@ -461,6 +507,8 @@ pub struct ConnectionsFile {
     pub connections: Vec<SavedConnection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<ConnectionTag>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credential_profiles: Vec<CredentialProfile>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -514,6 +562,12 @@ pub struct ExportPayload {
     pub k8s_connections: Vec<K8sConnection>,
     #[serde(default)]
     pub tags: Vec<ConnectionTag>,
+    #[serde(default)]
+    pub credential_profiles: Vec<CredentialProfile>,
+    /// Export-only DB passwords keyed by [`CredentialProfile::id`]. Never written
+    /// to `connections.json` or duplicated on connection records.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub credential_profile_secrets: HashMap<String, String>,
     /// Export-only secret material keyed by connection id and plugin field.
     /// This remains empty for metadata-only exports and never appears in
     /// `connections.json`.

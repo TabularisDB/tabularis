@@ -246,3 +246,130 @@ describe('ImportFromAppModal — Project Configuration import', () => {
         });
     });
 });
+
+describe('ImportFromAppModal — source list', () => {
+    const source = (id: string, displayName: string, extra: Record<string, unknown> = {}) => ({
+        id,
+        displayName,
+        available: true,
+        connectionCount: 1,
+        readsPasswordsFromKeychain: false,
+        needsFile: false,
+        manualPathSupported: false,
+        ...extra,
+    });
+    const SOURCES = [
+        source('dbeaver', 'DBeaver', {available: false, connectionCount: 0}),
+        source('datagrip', 'DataGrip', {available: false, connectionCount: 0, group: 'jetbrains'}),
+        source('pycharm', 'PyCharm', {group: 'jetbrains'}),
+        source('heidisql', 'HeidiSQL', {available: false, connectionCount: 0, needsFile: true}),
+    ];
+    const GROUP_LABEL = 'connections.importFromApp.groups.jetbrains';
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.call.mockImplementation((command: string) => {
+            if (command === 'list_connection_import_sources') return Promise.resolve(SOURCES);
+            return Promise.resolve(undefined);
+        });
+    });
+
+    it('hides sources without data and shows the JetBrains IDEs group expanded', async () => {
+        renderModal();
+
+        const group = await screen.findByRole('button', {name: new RegExp(GROUP_LABEL)});
+        expect(group.getAttribute('aria-expanded')).toBe('true');
+        expect(screen.getByText('PyCharm')).toBeTruthy();
+        expect(screen.getByText('HeidiSQL')).toBeTruthy();
+        expect(screen.queryByText('DBeaver')).toBeNull();
+        expect(screen.queryByText('DataGrip')).toBeNull();
+    });
+
+    it('opens the wiki list of all import sources', async () => {
+        renderModal();
+
+        const link = await screen.findByRole('link', {
+            name: 'connections.importFromApp.viewAllSources',
+        });
+        expect(link.getAttribute('href')).toBe(
+            'https://tabularis.dev/wiki/connections#import-from-other-sql-clients-beta',
+        );
+        expect(fireEvent.click(link)).toBe(false);
+
+        expect(mocks.openExternalUrl).toHaveBeenCalledWith(
+            'https://tabularis.dev/wiki/connections#import-from-other-sql-clients-beta',
+        );
+    });
+
+    it('collapses the group on click', async () => {
+        renderModal();
+
+        const group = await screen.findByRole('button', {name: new RegExp(GROUP_LABEL)});
+        fireEvent.click(group);
+
+        expect(group.getAttribute('aria-expanded')).toBe('false');
+        expect(screen.getByRole('group', {hidden: true}).hidden).toBe(true);
+    });
+
+    it('filters the sources by the search text', async () => {
+        renderModal();
+
+        const search = await screen.findByLabelText('connections.importFromApp.searchLabel');
+        fireEvent.change(search, {target: {value: 'heidi'}});
+
+        expect(screen.getByText('HeidiSQL')).toBeTruthy();
+        expect(screen.queryByText('PyCharm')).toBeNull();
+        expect(screen.queryByText('Tabularis')).toBeNull();
+
+        fireEvent.change(search, {target: {value: 'oracle'}});
+        expect(screen.getByText('connections.importFromApp.noSourcesMatch')).toBeTruthy();
+    });
+
+    it('disables Continue while the search hides the selected source', async () => {
+        renderModal();
+
+        const search = await screen.findByLabelText('connections.importFromApp.searchLabel');
+        fireEvent.change(search, {target: {value: 'heidi'}});
+
+        const continueButton = screen.getByText('common.continue').closest('button');
+        expect(continueButton?.disabled).toBe(true);
+        if (continueButton) fireEvent.click(continueButton);
+        expect(mocks.chooseInputFile).not.toHaveBeenCalled();
+    });
+
+    it('opens a collapsed group when the user searches', async () => {
+        renderModal();
+
+        const group = await screen.findByRole('button', {name: new RegExp(GROUP_LABEL)});
+        fireEvent.click(group);
+        expect(group.getAttribute('aria-expanded')).toBe('false');
+
+        fireEvent.change(screen.getByLabelText('connections.importFromApp.searchLabel'), {
+            target: {value: 'pych'},
+        });
+
+        const expandedGroup = screen.getByRole('button', {name: new RegExp(GROUP_LABEL)});
+        expect(expandedGroup.getAttribute('aria-expanded')).toBe('true');
+        expect(screen.getByRole('group', {hidden: true}).hidden).toBe(false);
+    });
+
+    it('marks the selected source as pressed', async () => {
+        renderModal();
+
+        const pycharm = (await screen.findByText('PyCharm')).closest('button');
+        expect(pycharm?.getAttribute('aria-pressed')).toBe('false');
+        if (pycharm) fireEvent.click(pycharm);
+        expect(pycharm?.getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('disables Continue while a collapsed group hides the selected source', async () => {
+        renderModal();
+
+        fireEvent.click(await screen.findByText('PyCharm'));
+        const continueButton = screen.getByText('common.continue').closest('button');
+        expect(continueButton?.disabled).toBe(false);
+
+        fireEvent.click(screen.getByRole('button', {name: new RegExp(GROUP_LABEL)}));
+        expect(continueButton?.disabled).toBe(true);
+    });
+});
