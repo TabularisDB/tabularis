@@ -424,9 +424,11 @@ fn parse_fragment(el: Node) -> Option<Fragment> {
         driver_ref: child_text(el, "driver-ref"),
         jdbc_url: child_text(el, "jdbc-url"),
         username: child_text(el, "user-name"),
-        group_name: el
-            .attribute("group-name")
-            .filter(|s| !s.is_empty())
+        // Current IDEs write `group`; `group-name` stays as a fallback for older files.
+        group_name: ["group", "group-name"]
+            .into_iter()
+            .filter_map(|attr| el.attribute(attr))
+            .find(|s| !s.is_empty())
             .map(String::from),
         ssh: parse_ssh_reference(el),
         ssl: parse_ssl_properties(el),
