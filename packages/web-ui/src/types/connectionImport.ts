@@ -25,7 +25,7 @@ export interface ImportWarning {
 
 export type ImportItemStatus =
     | {kind: 'ready'}
-    | {kind: 'duplicate'; existingId: string; existingName: string}
+    | {kind: 'duplicate'; existingId: string; existingName: string; warnings?: ImportWarning[]}
     | {kind: 'warnings'; warnings: ImportWarning[]};
 
 export interface ImportItem {

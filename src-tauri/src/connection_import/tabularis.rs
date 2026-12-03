@@ -33,22 +33,26 @@ pub fn preview(
         .map(|(index, conn)| {
             let driver_installed = registered_ids.iter().any(|r| r == &conn.params.driver);
             let key = dup_key_existing(conn);
+            let warnings = if driver_installed {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "Database driver \"{}\" is not installed",
+                    conn.params.driver
+                )
+                .into()]
+            };
             let status =
                 if let Some((_, id, name)) = existing_keys.iter().find(|(k, _, _)| k == &key) {
                     ImportItemStatus::Duplicate {
                         existing_id: id.clone(),
                         existing_name: name.clone(),
+                        warnings,
                     }
-                } else if !driver_installed {
-                    ImportItemStatus::Warnings {
-                        warnings: vec![format!(
-                            "Database driver \"{}\" is not installed",
-                            conn.params.driver
-                        )
-                        .into()],
-                    }
-                } else {
+                } else if warnings.is_empty() {
                     ImportItemStatus::Ready
+                } else {
+                    ImportItemStatus::Warnings { warnings }
                 };
 
             let group_name = conn

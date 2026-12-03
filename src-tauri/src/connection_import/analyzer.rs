@@ -46,6 +46,9 @@ pub enum ImportItemStatus {
     Duplicate {
         existing_id: String,
         existing_name: String,
+        /// Shown next to the duplicate notice, so that a replace does not hide them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<ImportWarning>,
     },
     Warnings {
         warnings: Vec<ImportWarning>,
@@ -79,21 +82,19 @@ pub fn analyze(
                 .unwrap_or(false);
 
             let key = dup_key(&conn.host, conn.port, &conn.database, &conn.username);
-            let status = if let Some((_, id, name)) =
-                existing_keys.iter().find(|(k, _, _)| k == &key)
-            {
-                ImportItemStatus::Duplicate {
-                    existing_id: id.clone(),
-                    existing_name: name.clone(),
-                }
-            } else {
-                let warnings = collect_warnings(conn, driver_installed, &driver_id, file_exists);
-                if warnings.is_empty() {
+            let warnings = collect_warnings(conn, driver_installed, &driver_id, file_exists);
+            let status =
+                if let Some((_, id, name)) = existing_keys.iter().find(|(k, _, _)| k == &key) {
+                    ImportItemStatus::Duplicate {
+                        existing_id: id.clone(),
+                        existing_name: name.clone(),
+                        warnings,
+                    }
+                } else if warnings.is_empty() {
                     ImportItemStatus::Ready
                 } else {
                     ImportItemStatus::Warnings { warnings }
-                }
-            };
+                };
 
             ImportItem {
                 index,
@@ -270,6 +271,28 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_keeps_the_warnings_of_the_item() {
+        let mut imported = conn("A", "Host", 5432, "DB", "User", "MongoDB");
+        imported
+            .warnings
+            .push("Port-forward dropped".to_string().into());
+        let env = envelope(vec![imported]);
+        let existing = vec![saved("x", "Existing Name", "host", 5432, "db", "user")];
+        let preview = analyze(&env, &existing, &["postgres".into()], &|_| true);
+        match &preview.items[0].status {
+            ImportItemStatus::Duplicate { warnings, .. } => {
+                let messages: Vec<_> = warnings.iter().map(|w| w.message.as_str()).collect();
+                assert_eq!(messages.len(), 2, "{messages:?}");
+                assert_eq!(messages[0], "Port-forward dropped");
+                assert!(messages[1].contains("not installed"));
+            }
+            other => panic!("expected duplicate, got {:?}", other),
+        }
+        let json = serde_json::to_value(&preview.items[0].status).unwrap();
+        assert_eq!(json["warnings"][0]["message"], "Port-forward dropped");
+    }
+
+    #[test]
     fn duplicate_status_serializes_camel_case_fields() {
         // The frontend reads `existingId` / `existingName`; a snake_case leak
         // here surfaces as `Duplicate of ""` in the UI (see analyzer note).
@@ -281,5 +304,6 @@ mod tests {
         assert_eq!(json["existingId"], "x");
         assert_eq!(json["existingName"], "Existing Name");
         assert!(json.get("existing_name").is_none());
+        assert!(json.get("warnings").is_none());
     }
 }
