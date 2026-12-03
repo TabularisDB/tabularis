@@ -2,6 +2,9 @@ import {describe, it, expect, vi} from 'vitest';
 import {
     formatCellValue,
     getColumnSortState,
+    getColumnSortPriority,
+    getColumnSortInfo,
+    updateSortClause,
     calculateSelectionRange,
     toggleSetValue,
     isZebraStripedRow,
@@ -356,6 +359,278 @@ describe('dataGrid utils', () => {
             expect(getColumnSortState('Status', '"Status" DESC')).toBe('desc');
             expect(getColumnSortState('Status', '"Status" ASC')).toBe('asc');
             expect(getColumnSortState('UserName', '"Status" ASC, "UserName" DESC')).toBe('desc');
+        });
+
+        it('should parse quoted identifiers containing spaces and commas', () => {
+            expect(getColumnSortState('first, last', '"first, last" DESC, id ASC')).toBe('desc');
+            expect(getColumnSortState('Full Name', '`Full Name` ASC')).toBe('asc');
+        });
+
+        it('should parse escaped quote characters in quoted identifiers', () => {
+            expect(getColumnSortState('say "hi"', '"say ""hi""" DESC')).toBe('desc');
+            expect(getColumnSortState('say `hi`', '`say ``hi``` ASC')).toBe('asc');
+        });
+
+        it('should parse SQL Server bracket identifiers with escaped closing brackets', () => {
+            expect(getColumnSortState('col]name', '[col]]name] DESC')).toBe('desc');
+            expect(getColumnSortState('col, name', '[col, name] DESC, id ASC')).toBe('desc');
+        });
+
+        it('should match quoted qualified identifiers and retain suffix matching', () => {
+            expect(getColumnSortState('users.name', '"users"."name" DESC')).toBe('desc');
+            expect(getColumnSortState('name', '"users"."name" DESC')).toBe('desc');
+        });
+
+        it('does not recognize columns inside unsupported SQL expressions', () => {
+            expect(getColumnSortState('name', "COALESCE(name, '') ASC")).toBeNull();
+            expect(getColumnSortState('id', "CASE WHEN status = 'a,b' THEN id END ASC")).toBeNull();
+        });
+
+        it('recognizes simple columns with COLLATE and NULLS ordering modifiers', () => {
+            expect(getColumnSortState('created_at', 'created_at DESC NULLS LAST')).toBe('desc');
+            expect(getColumnSortState('name', 'name COLLATE NOCASE ASC')).toBe('asc');
+        });
+
+        it('recognizes combined modifiers and omitted direction', () => {
+            expect(getColumnSortState('name', 'name COLLATE NOCASE ASC NULLS FIRST')).toBe('asc');
+            expect(getColumnSortState('name', 'name COLLATE NOCASE NULLS LAST')).toBe('asc');
+        });
+    });
+
+    describe('getColumnSortPriority', () => {
+        it('returns a 1-based position or null when the column is not sorted', () => {
+            const clause = 'name ASC, id DESC, "Full Name" ASC';
+
+            expect(getColumnSortPriority('name', clause)).toBe(1);
+            expect(getColumnSortPriority('ID', clause)).toBe(2);
+            expect(getColumnSortPriority('Full Name', clause)).toBe(3);
+            expect(getColumnSortPriority('age', clause)).toBeNull();
+            expect(getColumnSortPriority('name', '')).toBeNull();
+        });
+
+        it('supports qualified columns and quoted commas', () => {
+            expect(getColumnSortPriority('name', 'users.name ASC, "last, first" DESC')).toBe(1);
+            expect(getColumnSortPriority('last, first', 'users.name ASC, "last, first" DESC')).toBe(
+                2,
+            );
+        });
+
+        it('counts opaque SQL terms in the actual ORDER BY positions', () => {
+            expect(getColumnSortPriority('id', "COALESCE(name, '') ASC, id DESC")).toBe(2);
+            expect(
+                getColumnSortPriority('id', "CASE WHEN status = 'a,b' THEN id END ASC, id DESC"),
+            ).toBe(2);
+        });
+
+        it('uses the first duplicate term deterministically', () => {
+            const clause = 'id DESC, id ASC, name ASC';
+
+            expect(getColumnSortState('id', clause)).toBe('desc');
+            expect(getColumnSortPriority('id', clause)).toBe(1);
+        });
+
+        it('returns actual positions for both COLLATE and NULLS-modified terms', () => {
+            const clause = 'created_at DESC NULLS LAST, name COLLATE NOCASE ASC';
+
+            expect(getColumnSortPriority('created_at', clause)).toBe(1);
+            expect(getColumnSortPriority('name', clause)).toBe(2);
+        });
+    });
+
+    describe('getColumnSortInfo', () => {
+        it('parses once into state and priority for the requested columns', () => {
+            expect(
+                getColumnSortInfo(
+                    ['name', 'id', 'missing'],
+                    'COALESCE(first_name, last_name) ASC, id DESC, name ASC',
+                ),
+            ).toEqual({
+                byColumn: new Map([
+                    ['name', {direction: 'asc', priority: 3}],
+                    ['id', {direction: 'desc', priority: 2}],
+                ]),
+                termCount: 3,
+            });
+        });
+    });
+
+    describe('updateSortClause', () => {
+        it('starts sorting an unsorted column in the configured default direction', () => {
+            expect(updateSortClause('', 'name', false, 'asc')).toBe('name ASC');
+            expect(updateSortClause(undefined, 'name', true, 'desc')).toBe('name DESC');
+        });
+
+        it('appends a Shift-clicked column without changing existing terms', () => {
+            expect(updateSortClause('name ASC', 'id', true, 'asc')).toBe('name ASC, id ASC');
+            expect(updateSortClause('name ASC, id DESC', 'age', true, 'desc')).toBe(
+                'name ASC, id DESC, age DESC',
+            );
+        });
+
+        it('preserves opaque terms and their order when adding or changing sort keys', () => {
+            const nullsLast = 'created_at DESC NULLS LAST';
+            const nullsFirst = 'created_at ASC NULLS FIRST';
+            const collate = 'name COLLATE NOCASE ASC';
+            const nested = 'COALESCE(first_name, last_name) ASC';
+            const nestedFunctions = "COALESCE(first_name, CONCAT(last_name, ', suffix')) ASC";
+            const caseExpression = "CASE WHEN status = 'a,''b,c' THEN id END ASC";
+
+            expect(updateSortClause(nullsLast, 'id', true, 'asc')).toBe(`${nullsLast}, id ASC`);
+            expect(updateSortClause(nullsFirst, 'id', true, 'asc')).toBe(`${nullsFirst}, id ASC`);
+            expect(updateSortClause(collate, 'id', true, 'asc')).toBe(`${collate}, id ASC`);
+            expect(updateSortClause(`${nested}, id DESC`, 'age', true, 'asc')).toBe(
+                `${nested}, id DESC, age ASC`,
+            );
+            expect(updateSortClause(nestedFunctions, 'id', true, 'asc')).toBe(
+                `${nestedFunctions}, id ASC`,
+            );
+            expect(updateSortClause(`${caseExpression}, id DESC`, 'id', true, 'asc')).toBe(
+                caseExpression,
+            );
+            expect(updateSortClause(`${nested}, id DESC`, 'age', false, 'asc')).toBe('age ASC');
+        });
+
+        it('changes only the direction for NULLS and COLLATE-modified columns', () => {
+            expect(
+                updateSortClause('created_at ASC NULLS LAST, id DESC', 'created_at', true, 'asc'),
+            ).toBe('created_at DESC NULLS LAST, id DESC');
+            expect(updateSortClause('name COLLATE NOCASE DESC, id ASC', 'name', true, 'desc')).toBe(
+                'name COLLATE NOCASE ASC, id ASC',
+            );
+        });
+
+        it('inserts a missing direction before NULLS ordering and preserves COLLATE', () => {
+            expect(
+                updateSortClause('name COLLATE NOCASE NULLS LAST, id ASC', 'name', true, 'asc'),
+            ).toBe('name COLLATE NOCASE DESC NULLS LAST, id ASC');
+        });
+
+        it('removes the complete modified term after its sort cycle', () => {
+            expect(
+                updateSortClause('created_at DESC NULLS LAST, id ASC', 'created_at', true, 'asc'),
+            ).toBe('id ASC');
+            expect(
+                updateSortClause(
+                    'name COLLATE NOCASE DESC NULLS FIRST, id DESC',
+                    'name',
+                    true,
+                    'asc',
+                ),
+            ).toBe('id DESC');
+        });
+
+        it('preserves clicked modifiers on a normal click while replacing other keys', () => {
+            expect(updateSortClause('name COLLATE NOCASE ASC, id DESC', 'name', false, 'asc')).toBe(
+                'name COLLATE NOCASE DESC',
+            );
+        });
+
+        it('keeps priorities for multiple modified terms', () => {
+            const clause = 'created_at DESC NULLS LAST, name COLLATE NOCASE ASC';
+            const sortInfo = getColumnSortInfo(['name', 'created_at'], clause);
+
+            expect(sortInfo.byColumn.get('created_at')).toEqual({
+                direction: 'desc',
+                priority: 1,
+            });
+            expect(sortInfo.byColumn.get('name')).toEqual({direction: 'asc', priority: 2});
+            expect(sortInfo.termCount).toBe(2);
+        });
+
+        it('replaces all other sort keys on a normal click', () => {
+            expect(updateSortClause('name ASC, id DESC', 'age', false, 'asc')).toBe('age ASC');
+        });
+
+        it('cycles normal clicks and clears all keys after the second direction', () => {
+            expect(updateSortClause('name ASC, id DESC', 'name', false, 'asc')).toBe('name DESC');
+            expect(updateSortClause('name DESC, id DESC', 'name', false, 'asc')).toBe('');
+            expect(updateSortClause('name DESC, id ASC', 'name', false, 'desc')).toBe('name ASC');
+            expect(updateSortClause('name ASC, id DESC', 'name', false, 'desc')).toBe('');
+        });
+
+        it('cycles ASC to DESC and then removes the key', () => {
+            expect(updateSortClause('name ASC, id DESC', 'name', true, 'asc')).toBe(
+                'name DESC, id DESC',
+            );
+            expect(updateSortClause('name DESC, id DESC', 'name', true, 'asc')).toBe('id DESC');
+        });
+
+        it('cycles DESC to ASC and then removes the key when the default is DESC', () => {
+            expect(updateSortClause('name DESC, id ASC', 'name', true, 'desc')).toBe(
+                'name ASC, id ASC',
+            );
+            expect(updateSortClause('name ASC, id DESC', 'name', true, 'desc')).toBe('id DESC');
+        });
+
+        it('cycles an active secondary key while preserving the priority of other keys', () => {
+            const updated = updateSortClause('name ASC, id ASC, age DESC', 'id', true, 'asc');
+
+            expect(updated).toBe('name ASC, id DESC, age DESC');
+            expect(getColumnSortPriority('name', updated)).toBe(1);
+            expect(getColumnSortPriority('id', updated)).toBe(2);
+            expect(getColumnSortPriority('age', updated)).toBe(3);
+        });
+
+        it('removes a key without disturbing remaining order or directions', () => {
+            const updated = updateSortClause('name ASC, id DESC, age ASC', 'id', true, 'asc');
+
+            expect(updated).toBe('name ASC, age ASC');
+            expect(getColumnSortPriority('name', updated)).toBe(1);
+            expect(getColumnSortPriority('age', updated)).toBe(2);
+        });
+
+        it('recalculates priority after removing a secondary key following an opaque term', () => {
+            const clause = "COALESCE(name, '') ASC, id ASC, age DESC";
+            const cycled = updateSortClause(clause, 'id', true, 'asc');
+
+            expect(cycled).toBe("COALESCE(name, '') ASC, id DESC, age DESC");
+            expect(getColumnSortPriority('id', cycled)).toBe(2);
+
+            const removed = updateSortClause(cycled, 'id', true, 'asc');
+            expect(removed).toBe("COALESCE(name, '') ASC, age DESC");
+            expect(getColumnSortPriority('age', removed)).toBe(2);
+        });
+
+        it('removes every duplicate occurrence of the clicked key deterministically', () => {
+            expect(updateSortClause('id DESC, id ASC, name ASC', 'id', true, 'asc')).toBe(
+                'name ASC',
+            );
+        });
+
+        it('preserves PostgreSQL- and backtick-quoted identifiers while updating them', () => {
+            expect(updateSortClause('"First, Last" ASC, id DESC', 'first, last', true, 'asc')).toBe(
+                '"First, Last" DESC, id DESC',
+            );
+            expect(updateSortClause('`say ``hi``` ASC, id DESC', 'say `hi`', true, 'asc')).toBe(
+                '`say ``hi``` DESC, id DESC',
+            );
+        });
+
+        it('matches column names case-insensitively and recognizes qualified identifiers', () => {
+            expect(updateSortClause('users.name ASC, id DESC', 'NAME', true, 'asc')).toBe(
+                'users.name DESC, id DESC',
+            );
+            expect(updateSortClause('users.name ASC, id DESC', 'users.name', true, 'asc')).toBe(
+                'users.name DESC, id DESC',
+            );
+        });
+
+        it('formats newly added identifiers with the active driver', () => {
+            expect(updateSortClause('', 'First Name', false, 'asc', 'postgres')).toBe(
+                '"First Name" ASC',
+            );
+            expect(updateSortClause('', 'First Name', false, 'asc', 'mysql')).toBe(
+                '`First Name` ASC',
+            );
+            expect(updateSortClause('', 'First Name', false, 'asc', 'mariadb')).toBe(
+                '`First Name` ASC',
+            );
+            expect(updateSortClause('', 'First Name', false, 'asc', 'sqlite')).toBe(
+                '"First Name" ASC',
+            );
+            expect(updateSortClause('', 'First Name', false, 'asc', 'mssql')).toBe(
+                '"First Name" ASC',
+            );
         });
     });
 

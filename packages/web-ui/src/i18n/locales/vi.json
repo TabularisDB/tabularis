@@ -1835,6 +1835,7 @@
     "sortByAsc": "Sắp xếp theo {{col}} tăng dần",
     "sortByDesc": "Sắp xếp theo {{col}} giảm dần",
     "clearSort": "Bỏ sắp xếp",
+    "sortPriority": "Ưu tiên sắp xếp {{priority}}",
     "copyCell": "Sao chép ô",
     "copyRow": "Sao chép dòng",
     "selectAll": "Chọn tất cả",

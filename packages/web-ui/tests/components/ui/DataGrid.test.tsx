@@ -1776,13 +1776,14 @@ describe('DataGrid column selection', () => {
         });
     });
 
-    const renderGrid = (onSort = vi.fn()) => {
+    const renderGrid = (onSort = vi.fn(), sortClause?: string) => {
         const utils = render(
             <DataGrid
                 columns={columns}
                 data={data}
                 selectedRows={new Set()}
                 onSelectionChange={vi.fn()}
+                sortClause={sortClause}
                 onSort={onSort}
                 readonly
             />,
@@ -1815,7 +1816,47 @@ describe('DataGrid column selection', () => {
         expect(container.querySelectorAll('th')[2]).toHaveClass('bg-accent-primary/20');
 
         fireEvent.click(screen.getAllByLabelText('dataGrid.sortByAsc')[0]);
-        expect(onSort).toHaveBeenCalledWith('id');
+        expect(onSort).toHaveBeenCalledWith('id', {additive: false});
+    });
+
+    it('passes Shift+click as an additive sort action', () => {
+        const {onSort} = renderGrid();
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.sortByAsc')[0], {shiftKey: true});
+
+        expect(onSort).toHaveBeenCalledWith('id', {additive: true});
+    });
+
+    it('shows accessible numeric priorities when multiple columns are sorted', () => {
+        const {container} = renderGrid(vi.fn(), 'id ASC, name DESC');
+        const priorityButtons = container.querySelectorAll(
+            'button[aria-label*="dataGrid.sortPriority"]',
+        );
+
+        expect(priorityButtons).toHaveLength(2);
+        expect(priorityButtons[0]).toHaveAttribute(
+            'aria-label',
+            expect.stringContaining('dataGrid.sortPriority'),
+        );
+        expect(priorityButtons[0].querySelector('span[aria-hidden="true"]')).toHaveTextContent('1');
+        expect(priorityButtons[1].querySelector('span[aria-hidden="true"]')).toHaveTextContent('2');
+    });
+
+    it('uses the ORDER BY position for a column after an opaque expression', () => {
+        const {container} = renderGrid(vi.fn(), "COALESCE(name, '') ASC, id DESC");
+        const priorityButtons = container.querySelectorAll(
+            'button[aria-label*="dataGrid.sortPriority"]',
+        );
+
+        expect(priorityButtons).toHaveLength(1);
+        expect(priorityButtons[0].querySelector('span[aria-hidden="true"]')).toHaveTextContent('2');
+    });
+
+    it('does not show a priority badge for a single sort key and keeps its action label', () => {
+        const {container} = renderGrid(vi.fn(), 'id ASC');
+
+        expect(container.querySelectorAll('button > span[aria-hidden="true"]')).toHaveLength(0);
+        expect(screen.getByLabelText('dataGrid.sortByDesc')).toBeInTheDocument();
     });
 
     it('copies only the selected columns with Cmd/Ctrl+C', async () => {

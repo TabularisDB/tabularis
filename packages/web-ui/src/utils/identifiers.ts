@@ -89,44 +89,19 @@ export function isMysqlDialect(
 // PostgreSQL folds unquoted identifiers to lowercase and only needs quotes for
 // reserved words, mixed case, or special characters — mirroring quote_ident().
 const PG_SAFE_IDENTIFIER = /^[a-z_][a-z0-9_$]*$/;
-const PG_RESERVED = new Set([
-    'select',
-    'from',
-    'where',
-    'table',
-    'user',
-    'order',
-    'group',
-    'join',
-    'and',
-    'or',
-    'as',
-    'in',
-    'on',
-    'by',
-    'null',
-    'true',
-    'false',
-    'default',
-    'check',
-    'column',
-    'limit',
-    'offset',
-]);
 
 /**
  * Formats a SQL identifier for WHERE / ORDER BY fragments.
- * Quotes only when required (PostgreSQL); otherwise returns the name unchanged.
+ * Leaves safe identifiers unchanged and uses the driver's configured quote
+ * character when the identifier requires quoting.
  */
 export function formatSqlIdentifier(
     identifier: string,
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
 ): string {
-    if (!shouldQuoteIdentifiers(driver)) return identifier;
-    if (PG_SAFE_IDENTIFIER.test(identifier) && !PG_RESERVED.has(identifier)) {
-        return identifier;
-    }
-    return quoteIdentifier(identifier, driver);
+    return identifierNeedsQuoting(identifier, driver)
+        ? quoteIdentifier(identifier, driver)
+        : identifier;
 }
 
 export function quoteIdentifier(

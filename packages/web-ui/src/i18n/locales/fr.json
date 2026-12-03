@@ -1819,6 +1819,7 @@
     "sortByAsc": "Trier par {{col}} ASC",
     "sortByDesc": "Trier par {{col}} DESC",
     "clearSort": "Effacer le tri",
+    "sortPriority": "Priorité de tri {{priority}}",
     "copyCell": "Copier la cellule",
     "copyRow": "Copier la ligne",
     "selectAll": "Tout sélectionner",
