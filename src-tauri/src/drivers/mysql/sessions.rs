@@ -4,7 +4,7 @@ use std::time::Duration;
 use sqlx::{Connection as _, Executor as _, MySqlConnection};
 
 use crate::models::{ConnectionParams, ServerSession};
-use crate::pool_manager::{get_mysql_pool, mysql_pool_session_ids, prune_mysql_pool_session_ids};
+use crate::pool_manager::{get_mysql_pool, mysql_pool_session_ids, remove_mysql_pool_session_ids};
 
 use super::helpers::{mysql_row_str, mysql_row_str_opt};
 
@@ -84,9 +84,17 @@ async fn connect_management(params: &ConnectionParams) -> Result<MySqlConnection
     .map_err(|_| "Timed out opening MySQL management connection".to_string())?
 }
 
+pub(super) fn stale_session_ids(
+    known_before: &HashSet<u64>,
+    live_ids: &HashSet<u64>,
+) -> HashSet<u64> {
+    known_before.difference(live_ids).copied().collect()
+}
+
 pub async fn list_server_sessions(params: &ConnectionParams) -> Result<Vec<ServerSession>, String> {
     let mut conn = connect_management(params).await?;
     let observer_id = u64::from(conn.handshake_connection_id());
+    let known_before = mysql_pool_session_ids(params).await;
     let rows = tokio::time::timeout(
         SESSION_OP_TIMEOUT,
         conn.fetch_all(sqlx::raw_sql(PROCESSLIST_SQL)),
@@ -116,7 +124,8 @@ pub async fn list_server_sessions(params: &ConnectionParams) -> Result<Vec<Serve
         .iter()
         .filter_map(|s| parse_mysql_session_id(&s.id).ok())
         .collect();
-    prune_mysql_pool_session_ids(params, &live_ids).await;
+    let stale_ids = stale_session_ids(&known_before, &live_ids);
+    remove_mysql_pool_session_ids(params, &stale_ids).await;
     let own_session_ids = mysql_pool_session_ids(params).await;
 
     Ok(finalize_sessions(sessions, observer_id, &own_session_ids))

@@ -6249,6 +6249,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }
 
                 if (tab.type === 'sessions') {
+                    const tabConnectionReadOnly =
+                        connections.find((c) => c.id === tab.connectionId)?.params.read_only ===
+                        true;
                     return (
                         <div
                             key={tab.id}
@@ -6258,7 +6261,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             <ServerSessionsView
                                 connectionId={tab.connectionId}
                                 isActive={isActive}
-                                readOnly={driverReadonly}
+                                readOnly={driverReadonly || tabConnectionReadOnly}
                             />
                         </div>
                     );
@@ -7409,6 +7412,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     'notebook',
                                     'query_builder',
                                     'users',
+                                    'sessions',
                                     'plugin-workspace',
                                 ].includes(contextTab?.type ?? '')
                                     ? [

@@ -74,73 +74,81 @@ async fn list_sessions_excludes_observer_and_marks_live_pool_current() {
         ..Default::default()
     };
 
-    let query_res = mysql::execute_query(
-        &params,
-        "SELECT CAST(CONNECTION_ID() AS CHAR) AS cid",
-        None,
-        1,
-        None,
-    )
-    .await
-    .expect("pooled query should succeed");
-    let pool_session_id = query_res.rows[0][0]
-        .as_str()
-        .expect("CONNECTION_ID() as string")
-        .to_string();
-
-    let sessions = mysql::MysqlDriver::new()
-        .list_server_sessions(&params)
+    let outcome = AssertUnwindSafe(async {
+        let query_res = mysql::execute_query(
+            &params,
+            "SELECT CAST(CONNECTION_ID() AS CHAR) AS cid",
+            None,
+            1,
+            None,
+        )
         .await
-        .expect("list_server_sessions should succeed");
+        .expect("pooled query should succeed");
+        let pool_session_id = query_res.rows[0][0]
+            .as_str()
+            .expect("CONNECTION_ID() as string")
+            .to_string();
 
-    let pool_row = sessions
-        .iter()
-        .find(|s| s.id == pool_session_id)
-        .expect("live Tabularis pooled connection should appear in session list");
-    assert!(
-        pool_row.is_current,
-        "live Tabularis pooled connection must be marked current"
-    );
+        let sessions = mysql::MysqlDriver::new()
+            .list_server_sessions(&params)
+            .await
+            .expect("list_server_sessions should succeed");
 
-    let external_row = sessions
-        .iter()
-        .find(|s| s.id == external_id)
-        .expect("separate external connection should appear in session list");
-    assert!(
-        !external_row.is_current,
-        "separate external connection must not be marked current"
-    );
-
-    assert!(
-        sessions.iter().all(|s| {
-            !s.query
-                .as_deref()
-                .unwrap_or("")
-                .contains("information_schema.PROCESSLIST")
-        }),
-        "observer connection must be excluded from session list"
-    );
-
-    let live_ids: HashSet<String> = external_conn
-        .fetch_all(sqlx::raw_sql(
-            "SELECT CAST(ID AS CHAR) FROM information_schema.PROCESSLIST",
-        ))
-        .await
-        .expect("external PROCESSLIST query")
-        .into_iter()
-        .filter_map(|row| row.try_get::<String, _>(0).ok())
-        .collect();
-
-    for session in sessions.iter().filter(|s| s.is_current) {
+        let pool_row = sessions
+            .iter()
+            .find(|s| s.id == pool_session_id)
+            .expect("live Tabularis pooled connection should appear in session list");
         assert!(
-            live_ids.contains(&session.id),
-            "session {} marked current is no longer alive on the server",
-            session.id
+            pool_row.is_current,
+            "live Tabularis pooled connection must be marked current"
         );
-    }
+
+        let external_row = sessions
+            .iter()
+            .find(|s| s.id == external_id)
+            .expect("separate external connection should appear in session list");
+        assert!(
+            !external_row.is_current,
+            "separate external connection must not be marked current"
+        );
+
+        assert!(
+            sessions.iter().all(|s| {
+                !s.query
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("information_schema.PROCESSLIST")
+            }),
+            "observer connection must be excluded from session list"
+        );
+
+        let live_ids: HashSet<String> = external_conn
+            .fetch_all(sqlx::raw_sql(
+                "SELECT CAST(ID AS CHAR) FROM information_schema.PROCESSLIST",
+            ))
+            .await
+            .expect("external PROCESSLIST query")
+            .into_iter()
+            .filter_map(|row| row.try_get::<String, _>(0).ok())
+            .collect();
+
+        for session in sessions.iter().filter(|s| s.is_current) {
+            assert!(
+                live_ids.contains(&session.id),
+                "session {} marked current is no longer alive on the server",
+                session.id
+            );
+        }
+    })
+    .catch_unwind()
+    .await;
 
     close_pool(&params).await;
     let _ = external_conn.close().await;
+
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
 }
 
 #[tokio::test]

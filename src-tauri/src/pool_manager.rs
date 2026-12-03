@@ -621,10 +621,13 @@ pub(crate) async fn mysql_pool_session_ids(params: &ConnectionParams) -> HashSet
     }
 }
 
-pub(crate) async fn prune_mysql_pool_session_ids(
+pub(crate) async fn remove_mysql_pool_session_ids(
     params: &ConnectionParams,
-    live_ids: &HashSet<u64>,
+    stale_ids: &HashSet<u64>,
 ) {
+    if stale_ids.is_empty() {
+        return;
+    }
     let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
     if let Some(conn_id) = params.connection_id.as_deref() {
         let prefix = connection_pool_prefix("mysql", conn_id);
@@ -633,7 +636,7 @@ pub(crate) async fn prune_mysql_pool_session_ids(
                 .unwrap_or(k)
                 .starts_with(&prefix)
             {
-                ids.retain(|id| live_ids.contains(id));
+                ids.retain(|id| !stale_ids.contains(id));
             }
         }
     } else {
@@ -641,7 +644,7 @@ pub(crate) async fn prune_mysql_pool_session_ids(
         let override_prefix = format!("{base_key}:");
         for (k, ids) in sessions.iter_mut() {
             if *k == base_key || k.starts_with(&override_prefix) {
-                ids.retain(|id| live_ids.contains(id));
+                ids.retain(|id| !stale_ids.contains(id));
             }
         }
     }

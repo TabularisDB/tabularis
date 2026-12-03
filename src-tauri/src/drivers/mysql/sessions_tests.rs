@@ -4,7 +4,7 @@ use crate::models::ServerSession;
 
 use super::{
     finalize_sessions, non_empty_opt, parse_mysql_session_id, seconds_str_to_duration_ms,
-    PROCESSLIST_SQL,
+    stale_session_ids, PROCESSLIST_SQL,
 };
 
 fn sample_session(id: &str) -> ServerSession {
@@ -96,4 +96,17 @@ fn finalize_sessions_excludes_observer_and_marks_live_pool_connection_current() 
         .find(|s| s.id == external_query_id.to_string())
         .expect("external connection present");
     assert!(!external_row.is_current);
+}
+
+#[test]
+fn stale_session_ids_only_prunes_retired_ids_not_concurrently_added_ones() {
+    let known_before = HashSet::from([10, 20]);
+    let live_snapshot = HashSet::from([20, 99]);
+    let stale = stale_session_ids(&known_before, &live_snapshot);
+
+    assert_eq!(stale, HashSet::from([10]));
+
+    let mut registry = HashSet::from([10, 20, 30]);
+    registry.retain(|id| !stale.contains(id));
+    assert_eq!(registry, HashSet::from([20, 30]));
 }
