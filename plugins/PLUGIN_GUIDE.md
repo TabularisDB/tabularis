@@ -1921,6 +1921,8 @@ Return foreign keys for all tables at once.
 
 **Result:** `{ "users": [ /* FKs */ ], "orders": [ /* FKs */ ] }`
 
+> **Delete impact preview:** Before rows are deleted from the data grid, Tabularis calls this method for the table's schema, finds the foreign keys that reference the table, and counts the referencing rows with `SELECT COUNT(*)` queries sent through `execute_read_only_query` (cascades are followed up to 3 levels). This runs only for drivers with a `sql_dialect`, and only when the references carry `on_delete` (`CASCADE`, `SET NULL`, `SET DEFAULT`, `RESTRICT` or `NO ACTION`). If this method returns an error, or no reference reports `on_delete`, the delete goes on without the preview, as before. Identifiers are quoted with `identifier_quote` and values are written as escaped SQL literals.
+
 ---
 
 ### Table Query Templates

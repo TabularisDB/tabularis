@@ -38,6 +38,7 @@ mod column_comments;
 mod column_metadata;
 mod crud;
 mod ddl_generation;
+mod delete_impact;
 mod dml_preview;
 mod explain;
 mod foreign_keys;
