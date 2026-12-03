@@ -69,6 +69,33 @@ fn editor_minimap_survives_partial_updates_and_config_reload() {
 }
 
 #[test]
+fn editor_statement_run_buttons_survives_partial_updates_and_config_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    assert!(load_config(&runtime).editor_statement_run_buttons.is_none());
+
+    for enabled in [false, true] {
+        save_config(
+            &runtime,
+            serde_json::from_value(serde_json::json!({"editorStatementRunButtons": enabled}))
+                .unwrap(),
+        )
+        .unwrap();
+        save_config(
+            &runtime,
+            serde_json::from_value(serde_json::json!({"fontSize": 16})).unwrap(),
+        )
+        .unwrap();
+        let reloaded = load_config(&runtime);
+        assert_eq!(reloaded.editor_statement_run_buttons, Some(enabled));
+        assert_eq!(
+            serde_json::to_value(reloaded).unwrap()["editorStatementRunButtons"],
+            enabled
+        );
+    }
+}
+
+#[test]
 fn editor_vim_mode_survives_partial_updates_and_config_reload() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime(temp.path());

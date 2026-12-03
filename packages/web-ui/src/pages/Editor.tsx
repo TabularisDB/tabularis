@@ -1434,7 +1434,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Skips tab state (which may not have re-rendered yet) when the page
             // size is changed and re-run in the same handler; 0 = no pagination.
             pageSizeOverride?: number,
-            refreshOptions: {background?: boolean; automatic?: boolean} = {},
+            // `fromEditor`: started from the main window's editor (Run, a gutter
+            // button), so it may ask for parameters there even while the tab's
+            // results are shown in a detached window.
+            refreshOptions: {background?: boolean; automatic?: boolean; fromEditor?: boolean} = {},
         ) => {
             const backgroundRefresh = refreshOptions.background === true;
             const automaticRefresh = refreshOptions.automatic === true;
@@ -1519,7 +1522,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     if (missingParams.length > 0) {
                         // The params modal lives in the main window; don't pop it for a run
                         // triggered from a detached window (it would hijack the active tab).
-                        if (!isDetached) {
+                        if (!isDetached || refreshOptions.fromEditor) {
                             setQueryParamsModal({
                                 isOpen: true,
                                 sql: textToRun,
@@ -1652,15 +1655,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             end - start,
                             t('editor.multiResult.resultSetPrefix'),
                         );
-                        updateTab(targetTabId, {
-                            results: entries,
-                            activeResultId: entries[0].id,
-                            result: null,
-                            executionTime: end - start,
-                            isLoading: false,
-                            activeTable: null,
-                            pkColumns: null,
-                        });
+                        // A newer run on this tab owns the displayed result.
+                        if (queryGenerationRef.current[targetTabId] === generation) {
+                            updateTab(targetTabId, {
+                                results: entries,
+                                activeResultId: entries[0].id,
+                                result: null,
+                                executionTime: end - start,
+                                isLoading: false,
+                                activeTable: null,
+                                pkColumns: null,
+                            });
+                        }
                         if (shouldRecordHistory) {
                             addHistoryEntry(
                                 textToRun,
@@ -1713,8 +1719,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         }
                     }
 
+                    // A newer runQuery may have started on this tab while this one was
+                    // in flight (e.g. cursor-driven Run on two different statements back
+                    // to back). Drop this now-stale response instead of clobbering the
+                    // newer one's displayed result/table, and keep pagination, count
+                    // and export on the statement that is shown.
+                    const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
                     const isSameQuery = lastRunQueryRef.current[targetTabId] === textToRun;
-                    lastRunQueryRef.current[targetTabId] = textToRun;
+                    if (!isStaleRun) lastRunQueryRef.current[targetTabId] = textToRun;
                     const resultWithCount =
                         res.pagination &&
                         res.pagination.total_rows === null &&
@@ -1728,12 +1740,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                   },
                               }
                             : res;
-
-                    // A newer runQuery may have started on this tab while this one was
-                    // in flight (e.g. cursor-driven Run on two different statements back
-                    // to back). Drop this now-stale response instead of clobbering the
-                    // newer one's displayed result/table.
-                    const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
 
                     if (!isStaleRun) {
                         updateTab(targetTabId, (tab) =>
@@ -1930,6 +1936,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             // Entry ids are reused per tab, so drop offsets from the previous run.
             clearEntryScrollTops(targetTabId);
+            // Single runs still in flight must not publish over this batch, and a
+            // newer run on this tab must not be overwritten when the batch ends.
+            const generation = (queryGenerationRef.current[targetTabId] ?? 0) + 1;
+            queryGenerationRef.current[targetTabId] = generation;
+            const isCurrentRun = () => queryGenerationRef.current[targetTabId] === generation;
             const entries = createResultEntries(targetTabId, queries);
 
             setIsResultsCollapsed(false);
@@ -1965,11 +1976,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             historyDb,
                         );
                     }
-                    patchResultEntry(targetTabId, entry.id, {
-                        error: item.error,
-                        executionTime: execTime,
-                        isLoading: false,
-                    });
+                    if (isCurrentRun()) {
+                        patchResultEntry(targetTabId, entry.id, {
+                            error: item.error,
+                            executionTime: execTime,
+                            isLoading: false,
+                        });
+                    }
                     return;
                 }
                 const res = item?.result ?? null;
@@ -1985,6 +1998,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         historyDb,
                     );
                 }
+                if (!isCurrentRun()) return;
                 const snapshot = pageSize && isSnapshotResult(res) ? res : undefined;
                 patchResultEntry(targetTabId, entry.id, {
                     result: snapshot && pageSize ? snapshotPage(snapshot, 1, pageSize) : res,
@@ -2063,13 +2077,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             historyDb,
                         );
                     }
-                    patchResultEntry(targetTabId, entry.id, {
-                        error: message,
-                        executionTime: fallbackElapsed,
-                        isLoading: false,
-                    });
+                    if (isCurrentRun()) {
+                        patchResultEntry(targetTabId, entry.id, {
+                            error: message,
+                            executionTime: fallbackElapsed,
+                            isLoading: false,
+                        });
+                    }
                 });
-                updateTab(targetTabId, {isLoading: false});
+                if (isCurrentRun()) updateTab(targetTabId, {isLoading: false});
                 return;
             } finally {
                 activeQueryRequestIdsRef.current.delete(queryRequestId);
@@ -2087,10 +2103,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const firstResultEntry = batchResults.findIndex(
                 (item) => (item.result?.rows.length ?? 0) > 0,
             );
-            updateTab(targetTabId, {
-                isLoading: false,
-                ...(firstResultEntry >= 0 ? {activeResultId: entries[firstResultEntry].id} : {}),
-            });
+            if (isCurrentRun()) {
+                updateTab(targetTabId, {
+                    isLoading: false,
+                    ...(firstResultEntry >= 0
+                        ? {activeResultId: entries[firstResultEntry].id}
+                        : {}),
+                });
+            }
 
             const failed = batchResults.filter((r) => r?.error).length;
             const succeeded = batchResults.length - failed;
@@ -2340,7 +2360,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                           activeCapabilities ?? activeDriver ?? undefined,
                           {sortOverride: null, limitOverride: null},
                       )
-                    : tab.query;
+                    : // The editor buffer can hold several statements; count the one
+                      // whose result is shown.
+                      (lastRunQueryRef.current[tab.id] ?? tab.query);
             // setIsCountLoading drives the spinner in the main window only; skip it for
             // a count triggered from a detached window (its own window owns its spinner).
             const isDetached = detachedTabIdsRef.current.has(tab.id);
@@ -2364,6 +2386,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     });
                     const latest = tabsRef.current.find((t) => t.id === tab.id) ?? tab;
                     if (!latest.result?.pagination) return;
+                    // Another statement may be shown by now; its total is not this one.
+                    if (
+                        tab.type !== 'table' &&
+                        (lastRunQueryRef.current[tab.id] ?? latest.query) !== countTarget
+                    ) {
+                        return;
+                    }
                     updateTab(tab.id, {
                         result: {
                             ...latest.result,
@@ -2826,6 +2855,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ? `${runButtonBase} · ${t('editor.runAll')} (${isMac ? 'Cmd+Shift+Enter' : 'Ctrl+Shift+Enter'})`
             : runButtonBase;
 
+    // A run started in the main window's editor: page 1, and allowed to ask for
+    // parameters even while the tab's results are detached.
+    const runFromEditor = useCallback(
+        (sql: string, tabId?: string) =>
+            runQuery(
+                sql,
+                1,
+                tabId,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    fromEditor: true,
+                },
+            ),
+        [runQuery],
+    );
+
     const handleRunAll = useCallback(() => {
         if (!activeTab || activeTab.type === 'plugin-workspace') return;
         // Prefer the live editor content — activeTab.query lags behind by the
@@ -2894,18 +2944,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (selectedQueries.length > 1) {
                     runMultipleQueries(selectedQueries);
                 } else {
-                    runQuery(selectedQueries[0] || selectedText!, 1);
+                    runFromEditor(selectedQueries[0] || selectedText!);
                 }
                 return;
             }
             case 'whole':
-                runQuery(queries[0] || fullText, 1);
+                runFromEditor(queries[0] || fullText);
                 return;
             case 'statement': {
                 const statement = getStatementAtCursor(editor, activeDialect);
                 // Only undefined without a model/position; the first statement is
                 // what the cursor resolution would have picked then.
-                runQuery(statement?.text ?? queries[0], 1);
+                runFromEditor(statement?.text ?? queries[0]);
                 return;
             }
             case 'pick':
@@ -2913,7 +2963,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 setIsQuerySelectionModalOpen(true);
                 return;
         }
-    }, [activeTab, activeDialect, runQuery, runMultipleQueries, settings.runStatementUnderCursor]);
+    }, [
+        activeTab,
+        activeDialect,
+        runQuery,
+        runFromEditor,
+        runMultipleQueries,
+        settings.runStatementUnderCursor,
+    ]);
 
     const getEditorCommands = useCallback<NonNullable<CommandScope['getEditorCommands']>>(() => {
         if (!activeTab) return null;
@@ -5272,7 +5329,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ? activeResultEntry.query
             : activeTab.type === 'table' && activeTab.activeTable
               ? reconstructTableQuery(tabForQuery, activeCapabilities ?? activeDriver ?? undefined)
-              : activeTab.query;
+              : // The editor buffer can hold several statements; export the one
+                // whose result is shown.
+                (lastRunQueryRef.current[activeTab.id] ?? activeTab.query);
 
         if (!query || !query.trim()) return;
 
@@ -6300,6 +6359,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 }}
                                 onRun={handleRunButton}
                                 onRunAll={handleRunAll}
+                                onRunStatement={
+                                    settings.editorStatementRunButtons !== false && !tab.readOnly
+                                        ? (sql) => runFromEditor(sql, tab.id)
+                                        : undefined
+                                }
                                 onRunContextChange={isActive ? handleRunContextChange : undefined}
                                 onMount={(editor, monaco) =>
                                     handleEditorMount(editor, monaco, tab.id)

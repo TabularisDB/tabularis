@@ -222,6 +222,16 @@ export function GeneralTab() {
                 </SettingRow>
 
                 <SettingRow
+                    label={t('settings.editorStatementRunButtons')}
+                    description={t('settings.editorStatementRunButtonsDesc')}
+                >
+                    <SettingToggle
+                        checked={settings.editorStatementRunButtons !== false}
+                        onChange={(v) => updateSetting('editorStatementRunButtons', v)}
+                    />
+                </SettingRow>
+
+                <SettingRow
                     label={t('settings.safetyConfirmationDelay')}
                     description={t('settings.safetyConfirmationDelayDesc')}
                 >
