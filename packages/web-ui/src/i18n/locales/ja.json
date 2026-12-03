@@ -646,6 +646,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Kubernetes のポートフォワードが不完全なため、インポートされません",
+        "k8sResourceTypeUnsupported": "Kubernetes のリソースタイプ '{{kind}}' はサポートされていないため、ポートフォワードはインポートされません",
+        "k8sContainerPortInvalid": "Kubernetes のポートフォワードに有効なコンテナポートがないため、インポートされません",
+        "k8sDroppedForSsh": "接続で SSH も使用しているため、{{resource}} への Kubernetes ポートフォワードはインポートされません"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",

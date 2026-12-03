@@ -628,6 +628,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Kubernetes 端口转发配置不完整，因此不会导入",
+        "k8sResourceTypeUnsupported": "不支持 Kubernetes 资源类型 '{{kind}}'，因此不会导入端口转发",
+        "k8sContainerPortInvalid": "Kubernetes 端口转发没有有效的容器端口，因此不会导入",
+        "k8sDroppedForSsh": "由于该连接也使用 SSH，因此不会导入到 {{resource}} 的 Kubernetes 端口转发"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",

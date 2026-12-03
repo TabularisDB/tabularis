@@ -442,8 +442,14 @@ pub async fn apply_foreign_import(
         .ok_or_else(|| "No import preview found; run preview first".to_string())?;
     let registered_ids = registered_driver_ids().await;
     let existing_groups = load_file(runtime)?.groups;
-    let payload =
-        convert::build_payload(&envelope, &resolutions, &registered_ids, &existing_groups);
+    let existing_k8s = crate::application::tunnels::get_k8s_connections(runtime)?;
+    let payload = convert::build_payload(
+        &envelope,
+        &resolutions,
+        &registered_ids,
+        &existing_groups,
+        &existing_k8s,
+    );
     // Foreign formats carry no local approval policy to restore.
     apply_export_payload(runtime, connection_cache, credential_cache, payload, false).await
 }
@@ -519,8 +525,14 @@ pub async fn preview_tabularis_payload(
     payload: &ExportPayload,
 ) -> Result<analyzer::ImportPreview, String> {
     let existing = load_file(runtime)?.connections;
+    let existing_k8s = crate::application::tunnels::get_k8s_connections(runtime)?;
     let registered_ids = registered_driver_ids().await;
-    Ok(tabularis::preview(payload, &existing, &registered_ids))
+    Ok(tabularis::preview(
+        payload,
+        &existing,
+        &existing_k8s,
+        &registered_ids,
+    ))
 }
 
 pub async fn apply_export_payload(
@@ -745,11 +757,13 @@ async fn analyze_import(
     envelope: &ImportEnvelope,
 ) -> Result<analyzer::ImportPreview, String> {
     let existing = load_file(runtime)?.connections;
+    let existing_k8s = crate::application::tunnels::get_k8s_connections(runtime)?;
     let registered_ids = registered_driver_ids().await;
     let file_exists = |path: &str| PathBuf::from(expand_home(path)).exists();
     Ok(analyzer::analyze(
         envelope,
         &existing,
+        &existing_k8s,
         &registered_ids,
         &file_exists,
     ))

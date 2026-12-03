@@ -107,6 +107,7 @@ fn parse_connection(node: Node) -> Option<ImportedConnection> {
         driver_label: driver_label.to_string(),
         ssh: parse_ssh(node),
         ssl: None,
+        k8s: None,
         group_name: None,
         warnings: Vec::new(),
     })

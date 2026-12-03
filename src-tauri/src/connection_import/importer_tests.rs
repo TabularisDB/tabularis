@@ -14,6 +14,7 @@ use super::mysql_workbench::MySqlWorkbenchImporter;
 use super::navicat::NavicatImporter;
 use super::sequelace::SequelAceImporter;
 use super::tableplus::TablePlusImporter;
+use super::types::ImportedK8s;
 use super::{
     importer_by_id, ForeignAppImporter, ForeignImportError, ImportEnvelope, ImportedConnection,
 };
@@ -1569,4 +1570,140 @@ async fn project_config_multibyte_at_size_boundary_does_not_panic() {
         .warnings
         .iter()
         .any(|w| w.message.contains("maximum value size limit")));
+}
+
+#[tokio::test]
+async fn jetbrains_imports_the_kubernetes_port_forward() {
+    let tmp = tempfile::tempdir().unwrap();
+    let property = |name: &str, value: Option<&str>| match value {
+        Some(value) => format!(
+            r#"<property name="com.intellij.clouds.kubernetes.db.{name}" value="{value}" />"#
+        ),
+        None => format!(r#"<property name="com.intellij.clouds.kubernetes.db.{name}" />"#),
+    };
+    let data_source = |name: &str, uuid: &str, properties: &[String], extra: &str| {
+        format!(
+            r#"<data-source source="LOCAL" name="{name}" uuid="{uuid}">
+      <driver-ref>oracle.19</driver-ref>
+      <jdbc-url>jdbc:oracle:thin:@//localhost:1522/FREEPDB1</jdbc-url>
+      {extra}
+      <jdbc-additional-properties>{}</jdbc-additional-properties>
+    </data-source>"#,
+            properties.join("")
+        )
+    };
+    let forward = |kind: &str| {
+        vec![
+            property("host.port", Some("1522")),
+            property("enabled", Some("true")),
+            property("resource", Some("oracle-db")),
+            property("context", Some("test-cluster")),
+            property("resource.type", Some(kind)),
+            property("namespace", Some("orders")),
+            property("container.port", Some("1521")),
+        ]
+    };
+    let mut incomplete = forward("Service");
+    incomplete.retain(|p| !p.contains(".context\""));
+    let mut bad_port = forward("Service");
+    bad_port.retain(|p| !p.contains(".container.port\""));
+    bad_port.push(property("container.port", Some("not-a-port")));
+    let disabled = vec![
+        property("host.port", None),
+        property("enabled", Some("false")),
+        property("container.port", None),
+    ];
+    let sources = [
+        data_source("Service", "u-1", &forward("Service"), ""),
+        data_source("Pod", "u-2", &forward("Pod"), ""),
+        data_source("Deployment", "u-3", &forward("Deployment"), ""),
+        data_source("ReplicaSet", "u-8", &forward("ReplicaSet"), ""),
+        data_source("StatefulSet", "u-9", &forward("StatefulSet"), ""),
+        data_source("disabled", "u-10", &disabled, ""),
+        data_source("job", "u-4", &forward("Job"), ""),
+        data_source("incomplete", "u-5", &incomplete, ""),
+        data_source("bad port", "u-6", &bad_port, ""),
+        data_source(
+            "with ssh",
+            "u-7",
+            &forward("Service"),
+            r#"<ssh-properties enabled="true" host="bastion.example" port="22" user="deploy" />"#,
+        ),
+    ];
+    write(
+        &tmp.path().join("DataGrip2026.3/options/dataSources.xml"),
+        &format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="DataSourceManagerImpl" format="xml" multifile-model="true">
+    {}
+  </component>
+</project>"#,
+            sources.join("\n    ")
+        ),
+    );
+
+    let importer =
+        JetBrainsImporter::with_product_root(jetbrains::DATAGRIP, tmp.path().to_path_buf());
+    let env = importer.import(false, None).await.unwrap();
+    let conn = |name: &str| env.connections.iter().find(|c| c.name == name).unwrap();
+
+    // Each JetBrains kind (the data source is named after it) maps to a Tabularis type.
+    for (kind, resource_type) in [
+        ("Service", "service"),
+        ("Pod", "pod"),
+        ("Deployment", "deployment"),
+        ("ReplicaSet", "replicaset"),
+        ("StatefulSet", "statefulset"),
+    ] {
+        let c = conn(kind);
+        assert_eq!(
+            c.k8s,
+            Some(ImportedK8s {
+                context: "test-cluster".into(),
+                namespace: "orders".into(),
+                resource_type: resource_type.into(),
+                resource_name: "oracle-db".into(),
+                port: 1521,
+            }),
+            "{kind}"
+        );
+        assert!(
+            crate::k8s_tunnel::RESOURCE_TYPES.contains(&resource_type),
+            "{kind}"
+        );
+        assert_eq!((c.host.as_str(), c.port), ("localhost", 1522), "{kind}");
+        assert!(c.warnings.is_empty(), "{kind}: {:?}", c.warnings);
+    }
+
+    let disabled = conn("disabled");
+    assert!(disabled.k8s.is_none());
+    assert!(disabled.warnings.is_empty());
+
+    for (name, code, param) in [
+        ("job", "k8sResourceTypeUnsupported", Some(("kind", "Job"))),
+        ("incomplete", "k8sPortForwardIncomplete", None),
+        ("bad port", "k8sContainerPortInvalid", None),
+        (
+            "with ssh",
+            "k8sDroppedForSsh",
+            Some(("resource", "service/oracle-db")),
+        ),
+    ] {
+        let c = conn(name);
+        assert!(c.k8s.is_none(), "{name}");
+        let [warning] = c.warnings.as_slice() else {
+            panic!("{name}: {:?}", c.warnings);
+        };
+        assert_eq!(warning.code.as_deref(), Some(code), "{name}");
+        assert!(!warning.message.is_empty(), "{name}");
+        if let Some((key, value)) = param {
+            assert_eq!(
+                warning.params.get(key).map(String::as_str),
+                Some(value),
+                "{name}"
+            );
+        }
+    }
+    assert!(conn("with ssh").ssh.is_some());
 }

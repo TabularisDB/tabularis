@@ -177,6 +177,7 @@ impl ForeignAppImporter for BeekeeperImporter {
                 driver_label,
                 ssh: build_ssh(row),
                 ssl: build_ssl(row),
+                k8s: None,
                 group_name,
                 warnings: Vec::new(),
             };

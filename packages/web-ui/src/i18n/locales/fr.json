@@ -646,6 +646,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "La redirection de port Kubernetes est incomplète, elle n'est donc pas importée",
+        "k8sResourceTypeUnsupported": "Le type de ressource Kubernetes '{{kind}}' n'est pas pris en charge, la redirection de port n'est donc pas importée",
+        "k8sContainerPortInvalid": "La redirection de port Kubernetes n'a pas de port de conteneur valide, elle n'est donc pas importée",
+        "k8sDroppedForSsh": "La redirection de port Kubernetes vers {{resource}} n'est pas importée, car la connexion utilise aussi SSH"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",

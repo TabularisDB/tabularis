@@ -264,6 +264,7 @@ fn parse_connection(
         driver_label,
         ssh: config.and_then(parse_ssh),
         ssl: config.and_then(parse_ssl),
+        k8s: None,
         group_name,
         warnings: Vec::new(),
     }

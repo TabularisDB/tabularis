@@ -637,6 +637,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Chuyển tiếp cổng Kubernetes chưa đầy đủ nên không được nhập",
+        "k8sResourceTypeUnsupported": "Loại resource Kubernetes '{{kind}}' không được hỗ trợ nên chuyển tiếp cổng không được nhập",
+        "k8sContainerPortInvalid": "Chuyển tiếp cổng Kubernetes không có cổng container hợp lệ nên không được nhập",
+        "k8sDroppedForSsh": "Chuyển tiếp cổng Kubernetes tới {{resource}} không được nhập vì kết nối cũng dùng SSH"
+      },
       "chooseFile": "Chọn tệp xuất để nhập",
       "chooseConfigPath": "Chọn thư mục cấu hình của ứng dụng để nhập",
       "connectionsFound_one": "Tìm thấy 1 kết nối",

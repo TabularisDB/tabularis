@@ -646,6 +646,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Hindi kumpleto ang Kubernetes port-forward, kaya hindi ito ini-import",
+        "k8sResourceTypeUnsupported": "Hindi sinusuportahan ang uri ng Kubernetes resource na '{{kind}}', kaya hindi ini-import ang port-forward",
+        "k8sContainerPortInvalid": "Walang valid na container port ang Kubernetes port-forward, kaya hindi ito ini-import",
+        "k8sDroppedForSsh": "Hindi ini-import ang Kubernetes port-forward papunta sa {{resource}}, dahil gumagamit din ng SSH ang koneksyon"
+      },
       "chooseFile": "Pumili ng export file na ii-import",
       "chooseConfigPath": "Piliin ang folder ng configuration ng app na ii-import",
       "connectionsFound_one": "1 koneksyon ang nahanap",

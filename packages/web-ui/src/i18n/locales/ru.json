@@ -651,6 +651,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Переадресация портов Kubernetes настроена не полностью, поэтому не импортируется",
+        "k8sResourceTypeUnsupported": "Тип ресурса Kubernetes '{{kind}}' не поддерживается, поэтому переадресация портов не импортируется",
+        "k8sContainerPortInvalid": "У переадресации портов Kubernetes нет допустимого порта контейнера, поэтому она не импортируется",
+        "k8sDroppedForSsh": "Переадресация портов Kubernetes к {{resource}} не импортируется, так как подключение также использует SSH"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",

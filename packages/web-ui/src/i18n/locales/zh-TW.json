@@ -640,6 +640,12 @@
             "groups": {
               "jetbrains": "JetBrains IDEs"
             },
+            "warnings": {
+              "k8sPortForwardIncomplete": "Kubernetes 連接埠轉送設定不完整，因此不會匯入",
+              "k8sResourceTypeUnsupported": "不支援 Kubernetes 資源類型 '{{kind}}'，因此不會匯入連接埠轉送",
+              "k8sContainerPortInvalid": "Kubernetes 連接埠轉送沒有有效的容器連接埠，因此不會匯入",
+              "k8sDroppedForSsh": "由於此連線也使用 SSH，因此不會匯入到 {{resource}} 的 Kubernetes 連接埠轉送"
+            },
             "chooseFile": "選擇要匯入的匯出檔案",
             "chooseConfigPath": "選擇要匯入的應用程式設定資料夾",
             "connectionsFound_one": "找到 1 個連線",

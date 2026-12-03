@@ -188,6 +188,7 @@ fn parse_connection(node: Node) -> Option<ImportedConnection> {
         driver_label: "MySQL".to_string(),
         ssh,
         ssl: parse_ssl(&params),
+        k8s: None,
         group_name: None,
         warnings: Vec::new(),
     })

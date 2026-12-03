@@ -629,6 +629,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Die Kubernetes-Portweiterleitung ist unvollständig und wird nicht importiert",
+        "k8sResourceTypeUnsupported": "Der Kubernetes-Ressourcentyp '{{kind}}' wird nicht unterstützt, daher wird die Portweiterleitung nicht importiert",
+        "k8sContainerPortInvalid": "Die Kubernetes-Portweiterleitung hat keinen gültigen Container-Port und wird nicht importiert",
+        "k8sDroppedForSsh": "Die Kubernetes-Portweiterleitung zu {{resource}} wird nicht importiert, weil die Verbindung auch SSH verwendet"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",

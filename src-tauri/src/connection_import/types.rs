@@ -24,6 +24,9 @@ pub struct ImportedConnection {
     pub ssh: Option<ImportedSsh>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssl: Option<ImportedSsl>,
+    /// Kubernetes port-forward to reach the database through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub k8s: Option<ImportedK8s>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -42,6 +45,20 @@ pub struct ImportWarning {
     /// Values for the placeholders of the translated text.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, String>,
+}
+
+impl ImportWarning {
+    /// A warning with a translated text under `connections.importFromApp.warnings.<code>`.
+    pub fn coded(code: &str, message: String, params: &[(&str, &str)]) -> Self {
+        Self {
+            message,
+            code: Some(code.to_string()),
+            params: params
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+        }
+    }
 }
 
 impl From<String> for ImportWarning {
@@ -64,6 +81,18 @@ pub struct ImportedSsh {
     pub auth_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub private_key_path: Option<String>,
+}
+
+/// A Kubernetes port-forward, in Tabularis terms (mirrors `K8sConnection`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ImportedK8s {
+    pub context: String,
+    pub namespace: String,
+    /// One of `k8s_tunnel::RESOURCE_TYPES`.
+    pub resource_type: String,
+    pub resource_name: String,
+    /// Database port inside the cluster.
+    pub port: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
