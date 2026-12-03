@@ -180,4 +180,19 @@ describe('save history origin', () => {
             false,
         );
     });
+
+    it.each([
+        ['no statement was run', undefined],
+        ['the last statement is blank', '  '],
+        ['the last statement writes', 'DELETE FROM audit'],
+    ])('is stale for a query tab when %s', (_name, lastQuery) => {
+        const origin = captureSaveHistoryOrigin(tab, lastQuery);
+        expect(isSaveHistoryOriginCurrent(origin, {...tab}, lastQuery)).toBe(false);
+    });
+
+    it('stays current for a table tab without a recorded statement', () => {
+        const tableTab = {...tab, type: 'table'} as Tab;
+        const origin = captureSaveHistoryOrigin(tableTab, undefined);
+        expect(isSaveHistoryOriginCurrent(origin, {...tableTab}, undefined)).toBe(true);
+    });
 });

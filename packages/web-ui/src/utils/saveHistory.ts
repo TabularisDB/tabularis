@@ -7,6 +7,7 @@ import type {
 } from '@/types/saveHistory';
 import type {Tab} from '@/types/editor';
 import {tableRefreshIdentity} from './autoRefresh';
+import {isReadOnlyQuery} from './sqlAnalysis';
 import {serializePkKey} from './dataGrid';
 
 export interface PendingCellUpdate {
@@ -139,17 +140,26 @@ export function captureSaveHistoryOrigin(
     return {tabId: tab.id, identity: tableRefreshIdentity(tab), lastQuery, result: tab.result};
 }
 
+function isVerifiedRead(query: string | undefined): query is string {
+    return !!query?.trim() && isReadOnlyQuery(query);
+}
+
 /**
  * A refresh after a restore re-runs what the tab shows. That is only safe
  * while the tab still shows the read the history was opened from; once
  * another statement has run, or the table, page, filter or sort has changed,
  * the refresh would run something the user did not ask to repeat.
+ *
+ * A table tab rebuilds its own SELECT. A query tab re-runs its last statement
+ * and falls back to the editor buffer without one, so it needs a verified
+ * read as the last statement.
  */
 export function isSaveHistoryOriginCurrent(
     origin: SaveHistoryOrigin,
     tab: Tab,
     lastQuery: string | undefined,
 ): boolean {
+    if (!(tab.type === 'table' && tab.activeTable) && !isVerifiedRead(lastQuery)) return false;
     return (
         tab.id === origin.tabId &&
         tab.result === origin.result &&

@@ -266,7 +266,8 @@ const executed = () =>
     vi.mocked(invoke).mock.calls.filter(([command]) => command === 'execute_query');
 
 // Opens the history, starts a restore and closes the history while it is pending.
-async function startRestoreAndCloseHistory() {
+// `beforeOpen` runs once the tab is mounted, before the history is opened.
+async function startRestoreAndCloseHistory(beforeOpen?: () => Promise<void> | void) {
     const apply = deferred<RestorePlan>();
     vi.mocked(invoke).mockImplementation((command) => {
         switch (command) {
@@ -285,6 +286,7 @@ async function startRestoreAndCloseHistory() {
         }
     });
     render(<Harness />);
+    await beforeOpen?.();
     fireEvent.click(await screen.findByRole('button', {name: 'saveHistory.openAction'}));
     fireEvent.click(await screen.findByText(/id = 7/));
     await screen.findByText('saveHistory.status.ready');
@@ -304,11 +306,33 @@ describe('refreshing the grid after a restore that finishes later', () => {
         vi.mocked(invoke).mockReset();
     });
 
+    // Runs the tab's own statement so the tab records what produced its result.
+    const runTabStatement = async () => {
+        fireEvent.click(await screen.findByRole('button', {name: /Ctrl\+Enter/}));
+        await waitFor(() => expect(executed()).toHaveLength(1));
+        vi.mocked(invoke).mockClear();
+    };
+
     it('reloads the tab when it still shows the read the history was opened from', async () => {
-        const apply = await startRestoreAndCloseHistory();
+        const apply = await startRestoreAndCloseHistory(runTabStatement);
         await act(async () => apply.resolve(plan('restored')));
         await waitFor(() => expect(executed()).toHaveLength(1));
         expect(String(executed()[0][1]?.query)).toContain('orders');
+    });
+
+    it('does not fall back to the editor buffer when no read was run for the result', async () => {
+        const apply = await startRestoreAndCloseHistory(() =>
+            act(() =>
+                context.updateTab('query-1', {
+                    query: 'DELETE FROM audit_log',
+                }),
+            ),
+        );
+        await act(async () => apply.resolve(plan('restored')));
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(executed()).toHaveLength(0);
     });
 
     it('does not run a statement the user ran after opening the history', async () => {
