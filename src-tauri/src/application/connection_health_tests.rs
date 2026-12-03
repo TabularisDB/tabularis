@@ -25,13 +25,25 @@ impl RuntimeSecrets for NoSecrets {
     }
 }
 
+/// Runs as an event is recorded, with the event's name.
+type EmitHook = Box<dyn Fn(&str) + Send + Sync>;
+
 #[derive(Default)]
 struct RecordingEvents {
     values: Mutex<Vec<(Option<Uuid>, String, Value)>>,
+    on_emit: Mutex<Option<EmitHook>>,
 }
 
 impl RecordingEvents {
     fn record(&self, session_id: Option<Uuid>, event: &str, payload: Value) {
+        if let Some(hook) = self
+            .on_emit
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+        {
+            hook(event);
+        }
         self.values
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -835,6 +847,45 @@ async fn a_session_reopening_while_the_failed_pool_closes_gets_no_stale_failure(
             .sent(CONNECTION_HEALTH_FAILED_EVENT)
             .is_empty(),
         "the reopened session received a stale connection-health-failed"
+    );
+    fixture.finish().await;
+}
+
+/// A session records a new hold under the generations lock
+/// (`register_active_connection`). The failure is checked against the latest
+/// hold and queued under that lock too, so a reopen on another worker cannot
+/// register between the check and the enqueue and then get the old failure.
+#[tokio::test]
+async fn a_failure_is_queued_while_no_session_can_record_a_new_hold() {
+    let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let session = Uuid::new_v4();
+    fixture.open_in(session).await;
+    let reopen_could_register = Arc::new(Mutex::new(Vec::new()));
+    {
+        let state = fixture.state.clone();
+        let seen = reopen_could_register.clone();
+        *fixture.events.on_emit.lock().unwrap() = Some(Box::new(move |event| {
+            if event == CONNECTION_HEALTH_FAILED_EVENT {
+                let free = state.web_hold_generations.try_lock().is_ok();
+                seen.lock().unwrap().push(free);
+            }
+        }));
+    }
+
+    handle_connection_failure(
+        &fixture.runtime,
+        &fixture.state,
+        &fixture.connection_id,
+        "ping failed",
+    )
+    .await;
+
+    *fixture.events.on_emit.lock().unwrap() = None;
+    assert_eq!(
+        *reopen_could_register.lock().unwrap(),
+        vec![false],
+        "the failure was queued while a reopen could record a new hold"
     );
     fixture.finish().await;
 }

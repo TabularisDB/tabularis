@@ -229,14 +229,16 @@ fn take_holds(state: &ApplicationState, connection_id: &str) -> Vec<Hold> {
     holds
 }
 
-/// Whether `hold` is still the session's latest hold of `connection_id`, that
-/// is, the session has not opened the connection again since the hold was
-/// taken (whether or not it still holds the reopened one).
-fn is_latest_hold(state: &ApplicationState, connection_id: &str, hold: Hold) -> bool {
-    state
-        .web_hold_generations
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
+/// Whether `hold` is still the session's latest hold of `connection_id` in
+/// `generations` (`web_hold_generations`), that is, the session has not opened
+/// the connection again since the hold was taken (whether or not it still
+/// holds the reopened one).
+fn is_latest_hold(
+    generations: &std::collections::HashMap<(Uuid, String), u64>,
+    connection_id: &str,
+    hold: Hold,
+) -> bool {
+    generations
         .get(&(hold.session, connection_id.to_string()))
         .copied()
         .unwrap_or(0)
@@ -411,7 +413,7 @@ async fn recover_connection(
 /// connection ID: whatever a session opens during the awaits below (a fresh
 /// pool, a new hold, new tab sessions) is a different object and is never
 /// released. The failure is sent for a hold only if it is still the session's
-/// latest hold when the event goes out, checked with no await in between.
+/// latest hold, checked and queued under the lock that records new holds.
 async fn handle_connection_failure(
     runtime: &RuntimeContext,
     state: &ApplicationState,
@@ -438,15 +440,26 @@ async fn handle_connection_failure(
         "error": error,
     });
     for hold in holds {
-        if !is_latest_hold(state, connection_id, hold) {
-            continue;
-        }
-        if let Err(e) = runtime.events.emit_to(
-            hold.session,
-            CONNECTION_HEALTH_FAILED_EVENT,
-            payload.clone(),
-        ) {
-            log::error!("Health check: failed to emit {CONNECTION_HEALTH_FAILED_EVENT}: {e}");
+        // The check and the enqueue run under the generations lock, which a
+        // session takes to record a new hold (`register_active_connection`).
+        // So a reopen cannot register in between: the failure is either queued
+        // to the session before the reopen registers, and so before the
+        // reopen's `connections:active-changed`, or not sent at all.
+        {
+            let generations = state
+                .web_hold_generations
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if !is_latest_hold(&generations, connection_id, hold) {
+                continue;
+            }
+            if let Err(e) = runtime.events.emit_to(
+                hold.session,
+                CONNECTION_HEALTH_FAILED_EVENT,
+                payload.clone(),
+            ) {
+                log::error!("Health check: failed to emit {CONNECTION_HEALTH_FAILED_EVENT}: {e}");
+            }
         }
         crate::application::connections::emit_active_connections(
             runtime,
