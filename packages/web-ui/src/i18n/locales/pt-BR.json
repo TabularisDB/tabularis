@@ -1852,6 +1852,7 @@
     "sortByAsc": "Ordenar por {{col}} ASC",
     "sortByDesc": "Ordenar por {{col}} DESC",
     "clearSort": "Limpar ordenação",
+    "sortPriority": "Prioridade de ordenação {{priority}}",
     "copyCell": "Copiar Célula",
     "copyRow": "Copiar Linha",
     "selectAll": "Selecionar Tudo",

@@ -1796,6 +1796,7 @@
     "sortByAsc": "{{col}} を昇順で並べ替え",
     "sortByDesc": "{{col}} を降順で並べ替え",
     "clearSort": "並べ替えを解除",
+    "sortPriority": "並べ替え優先順位 {{priority}}",
     "copyCell": "セルをコピー",
     "copyRow": "行をコピー",
     "selectAll": "すべて選択",

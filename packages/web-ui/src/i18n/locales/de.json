@@ -1787,6 +1787,7 @@
     "sortByAsc": "Nach {{col}} ASC sortieren",
     "sortByDesc": "Nach {{col}} DESC sortieren",
     "clearSort": "Sortierung löschen",
+    "sortPriority": "Sortierpriorität {{priority}}",
     "copyCell": "Zelle kopieren",
     "copyRow": "Zeile kopieren",
     "selectAll": "Alle auswählen",
