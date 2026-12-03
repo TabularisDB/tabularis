@@ -253,13 +253,13 @@ fn is_mysql_spatial_type(data_type: &str) -> bool {
 /// which reference system the column holds. The full type carries it, in the
 /// form MySQL itself writes the column definition, so the DDL and the column
 /// editor keep the attribute.
+///
+/// A column that declares no reference system at all is not the same as a
+/// column that declares `SRID 0`: the first takes a value of any reference
+/// system, the second only takes one of SRID 0. The attribute is written when
+/// the column declares it, so `SRID 0` is kept as it is.
 pub(super) fn mysql_spatial_srid_type(data_type: &str, srid: Option<u32>) -> Option<String> {
     let srid = srid?;
-    // SRID 0 is the undefined reference system: the column takes a value of
-    // any reference system, so it needs no attribute.
-    if srid == 0 {
-        return None;
-    }
     if !is_mysql_spatial_type(data_type) {
         return None;
     }

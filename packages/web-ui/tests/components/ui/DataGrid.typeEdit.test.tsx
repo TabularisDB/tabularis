@@ -16,6 +16,7 @@ const {
     scrollToIndexMock,
     virtualizerRenderControl,
     databaseControl,
+    settingsControl,
 } = vi.hoisted(() => ({
     showToastMock: vi.fn(),
     translationMock: vi.fn((key: string, options?: Record<string, unknown>) =>
@@ -27,6 +28,8 @@ const {
     virtualizerRenderControl: {renderedIndexes: null as number[] | null},
     // The driver the grid's connection speaks, when a test needs one.
     databaseControl: {driver: null as string | null},
+    // The grid settings a test needs, when the default is not enough.
+    settingsControl: {resultGridDensity: null as string | null},
 }));
 
 vi.mock('@/hooks/useDatabase', () => ({
@@ -51,7 +54,13 @@ vi.mock('react-i18next', () => ({
     }),
     initReactI18next: {type: '3rdParty', init: vi.fn()},
 }));
-vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: {}})}));
+vi.mock('@/hooks/useSettings', () => ({
+    useSettings: () => ({
+        settings: settingsControl.resultGridDensity
+            ? {resultGridDensity: settingsControl.resultGridDensity}
+            : {},
+    }),
+}));
 vi.mock('@/hooks/useRightSidebar', () => ({
     useRightSidebar: () => ({
         isOpen: false,
@@ -104,6 +113,7 @@ afterEach(() => {
     scrollToIndexMock.mockClear();
     virtualizerRenderControl.renderedIndexes = null;
     databaseControl.driver = null;
+    settingsControl.resultGridDensity = null;
 });
 
 const METADATA = [
@@ -616,6 +626,27 @@ describe('DataGrid type to edit the selection (#1692)', () => {
         expect(screen.getByRole('textbox')).toHaveAccessibleName(
             'dataGrid.typeEditValueSelected {"count":3,"columns":"name"}',
         );
+    });
+
+    it('edits a cell in a compact density row', () => {
+        // A compact row is shorter, so the editor opens in a shorter cell: the
+        // typed edit works the same way there.
+        settingsControl.resultGridDensity = 'compact';
+        const onPendingChange = vi.fn();
+        const {grid, cell, bulkEditor} = renderGrid({onPendingChange});
+
+        // The row follows the density setting.
+        expect(cell(0, 2)).toHaveClass('py-0.5');
+
+        fireEvent.click(cell(0, 2));
+        fireEvent.keyDown(grid, {key: 'X'});
+
+        const input = bulkEditor();
+        expect(input).not.toBeNull();
+        expect(input!.value).toBe('X');
+        fireEvent.keyDown(input!, {key: 'Enter'});
+
+        expect(stagedWrites(onPendingChange)).toEqual([{pk: {id: 1}, column: 'name', value: 'X'}]);
     });
 
     it('names the column in the editor label of a single cell', () => {

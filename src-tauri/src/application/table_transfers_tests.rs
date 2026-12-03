@@ -65,6 +65,22 @@ fn the_fallback_create_table_never_carries_the_unknown_srid_marker() {
     assert_eq!(definitions[0].data_type, "point");
 }
 
+#[test]
+fn the_fallback_create_table_keeps_a_declared_reference_system() {
+    // A column that declares `SRID 0` only takes a value of SRID 0, so the
+    // attribute belongs to the definition the statement writes.
+    let mut restricted = column("p", false, false);
+    restricted.data_type = "point".to_string();
+    restricted.full_type = Some("point SRID 0".into());
+    let mut plain = column("q", false, false);
+    plain.data_type = "point".to_string();
+    plain.full_type = Some("point".into());
+    let definitions = fallback_column_definitions(&[restricted, plain]);
+    assert_eq!(definitions[0].data_type, "point SRID 0");
+    // A column that declares no reference system keeps its plain type.
+    assert_eq!(definitions[1].data_type, "point");
+}
+
 fn dialect(quote: &str, postgres: bool) -> DumpDialect {
     DumpDialect {
         identifier_quote: quote.to_string(),

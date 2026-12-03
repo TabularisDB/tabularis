@@ -1293,12 +1293,42 @@ mod spatial_srid_tests {
 
     #[test]
     fn a_column_without_an_srid_keeps_its_plain_type() {
-        // No attribute, and SRID 0, the undefined reference system.
+        // No attribute: the column takes a value of any reference system.
         assert_eq!(mysql_spatial_srid_type("point", None), None);
-        assert_eq!(mysql_spatial_srid_type("point", Some(0)), None);
         // A column that is not spatial has no reference system.
         assert_eq!(mysql_spatial_srid_type("varchar(255)", Some(4326)), None);
         assert_eq!(mysql_spatial_srid_type("integer", Some(4326)), None);
+    }
+
+    #[test]
+    fn a_column_with_an_explicit_zero_keeps_its_attribute() {
+        // A column that declares `SRID 0` only takes a value of SRID 0, so
+        // the attribute is part of its definition and is written back.
+        assert_eq!(
+            mysql_spatial_srid_type("point", Some(0)),
+            Some("point SRID 0".to_string())
+        );
+        assert_eq!(
+            mysql_spatial_srid_type("geometry", Some(0)),
+            Some("geometry SRID 0".to_string())
+        );
+    }
+
+    #[test]
+    fn both_declarations_survive_the_metadata_path() {
+        // MySQL reports `0` for a column that declares `SRID 0` and no value
+        // at all for a column that declares none, so both declarations reach
+        // the column definition the way the server wrote them.
+        let rows = vec![Ok(("restricted".to_string(), Some(0)))];
+        let found = mysql_spatial_srs_ids(rows).unwrap();
+        let lookup = mysql_spatial_srs_lookup(true, Ok(found));
+        assert_eq!(
+            mysql_spatial_column_type("point", "restricted", &lookup),
+            Some("point SRID 0".to_string())
+        );
+        // The plain column declares no reference system, so it keeps its
+        // plain type.
+        assert_eq!(mysql_spatial_column_type("point", "plain", &lookup), None);
     }
 
     #[test]
