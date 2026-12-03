@@ -272,6 +272,10 @@ export function ClipboardImportModal({
             setWarningsExpanded(false);
             setMaximizedPane(null);
             setTargetColumns([]);
+            setRawText('');
+            setParsed(null);
+            setColumns([]);
+            setFileName(null);
             setXlsxSource(null);
             setXlsxSheets([]);
             setSelectedSheet(null);

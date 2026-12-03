@@ -387,4 +387,61 @@ describe('ClipboardImportModal target schema', () => {
             }),
         );
     });
+
+    it('clears retained xlsx preview when reopened with an empty clipboard', async () => {
+        vi.mocked(open).mockResolvedValue('/tmp/large.xlsx');
+        invokeMock.mockImplementation(async (command) => {
+            if (command === 'preview_xlsx_import') {
+                return {
+                    sheets: ['Data'],
+                    selectedSheet: 'Data',
+                    headers: ['id'],
+                    rows: [['1']],
+                    inferredColumns: [
+                        {
+                            name: 'id',
+                            sqlType: 'INTEGER',
+                            nullable: false,
+                            sampleValues: ['1'],
+                            confidence: 'high',
+                        },
+                    ],
+                    rowCount: 250,
+                    hasHeaderRow: true,
+                    warnings: [],
+                };
+            }
+            return [];
+        });
+
+        const {rerender} = renderModal();
+        await screen.findAllByText('Mechanical Keyboard');
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.fileSource'}));
+        await screen.findByText('large.xlsx');
+
+        // Close modal and clear clipboard before reopening
+        vi.mocked(readText).mockResolvedValue('');
+        rerender(
+            <ClipboardImportModal
+                isOpen={false}
+                onClose={vi.fn()}
+                onSuccess={vi.fn()}
+                schema="analytics"
+            />,
+        );
+        rerender(
+            <ClipboardImportModal
+                isOpen
+                onClose={vi.fn()}
+                onSuccess={vi.fn()}
+                schema="analytics"
+            />,
+        );
+
+        await screen.findByText('clipboardImport.noData');
+        expect(screen.queryByText('large.xlsx')).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', {name: 'clipboardImport.import'}),
+        ).not.toBeInTheDocument();
+    });
 });

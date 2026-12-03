@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use calamine::{Data, Reader, Xlsx};
+use calamine::{DataRef, Reader, Xlsx};
 use chrono::{NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
@@ -16,10 +16,10 @@ use crate::runtime::RuntimeContext;
 pub const DATA_IMPORT_UPLOAD_PURPOSE: &str = "data-import";
 pub const MAX_XLSX_IMPORT_BYTES: u64 = 20 * 1024 * 1024;
 pub const XLSX_PREVIEW_ROW_LIMIT: usize = 100;
-const TYPE_SAMPLE_ROWS: usize = 50;
 pub const MAX_XLSX_COLUMNS: u32 = 1_024;
 pub const MAX_XLSX_ROWS: usize = 500_000;
 pub const MAX_XLSX_CELLS: usize = 2_000_000;
+pub const MAX_XLSX_TEXT_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub enum XlsxImportSource {
@@ -161,15 +161,43 @@ fn deduplicate_names(names: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<ParsedCell, String> {
+fn reserve_text_bytes(
+    sheet_name: &str,
+    retained_text_bytes: &mut usize,
+    bytes: usize,
+) -> Result<(), String> {
+    let next = retained_text_bytes
+        .checked_add(bytes)
+        .filter(|&total| total <= MAX_XLSX_TEXT_BYTES)
+        .ok_or_else(|| {
+            format!(
+                "Sheet \"{sheet_name}\" exceeds the maximum supported text size ({} MiB)",
+                MAX_XLSX_TEXT_BYTES / (1024 * 1024)
+            )
+        })?;
+    *retained_text_bytes = next;
+    Ok(())
+}
+
+fn parse_cell_ref(
+    sheet_name: &str,
+    row: u32,
+    col: u32,
+    cell: &DataRef<'_>,
+    retained_text_bytes: &mut usize,
+) -> Result<ParsedCell, String> {
     let cell_ref = || excel_cell_ref(row, col);
     match cell {
-        Data::Empty => Ok(ParsedCell::empty()),
-        Data::Int(n) => Ok(ParsedCell {
-            kind: CellKind::Integer,
-            value: Some(n.to_string()),
-        }),
-        Data::Float(f) => {
+        DataRef::Empty => Ok(ParsedCell::empty()),
+        DataRef::Int(n) => {
+            let value = n.to_string();
+            reserve_text_bytes(sheet_name, retained_text_bytes, value.len())?;
+            Ok(ParsedCell {
+                kind: CellKind::Integer,
+                value: Some(value),
+            })
+        }
+        DataRef::Float(f) => {
             if !f.is_finite() {
                 return Err(format!(
                     "Sheet \"{sheet_name}\", cell {}: invalid numeric value",
@@ -178,22 +206,30 @@ fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<Parse
             }
             if f.fract() == 0.0 && *f >= (i64::MIN as f64) && *f < (i64::MAX as f64) {
                 let n = if *f == 0.0 { 0i64 } else { *f as i64 };
+                let value = n.to_string();
+                reserve_text_bytes(sheet_name, retained_text_bytes, value.len())?;
                 Ok(ParsedCell {
                     kind: CellKind::Integer,
-                    value: Some(n.to_string()),
+                    value: Some(value),
                 })
             } else {
+                let value = f.to_string();
+                reserve_text_bytes(sheet_name, retained_text_bytes, value.len())?;
                 Ok(ParsedCell {
                     kind: CellKind::Real,
-                    value: Some(f.to_string()),
+                    value: Some(value),
                 })
             }
         }
-        Data::Bool(b) => Ok(ParsedCell {
-            kind: CellKind::Boolean,
-            value: Some(if *b { "true" } else { "false" }.to_string()),
-        }),
-        Data::DateTime(dt) => {
+        DataRef::Bool(b) => {
+            let value = if *b { "true" } else { "false" };
+            reserve_text_bytes(sheet_name, retained_text_bytes, value.len())?;
+            Ok(ParsedCell {
+                kind: CellKind::Boolean,
+                value: Some(value.to_string()),
+            })
+        }
+        DataRef::DateTime(dt) => {
             let Some(ndt) = dt.as_datetime() else {
                 return Err(format!(
                     "Sheet \"{sheet_name}\", cell {}: invalid date value",
@@ -201,9 +237,11 @@ fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<Parse
                 ));
             };
             if ndt.time() == NaiveTime::MIN {
+                let value = ndt.date().format("%Y-%m-%d").to_string();
+                reserve_text_bytes(sheet_name, retained_text_bytes, value.len())?;
                 Ok(ParsedCell {
                     kind: CellKind::Date,
-                    value: Some(ndt.date().format("%Y-%m-%d").to_string()),
+                    value: Some(value),
                 })
             } else {
                 let formatted = if ndt.nanosecond() == 0 {
@@ -211,17 +249,19 @@ fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<Parse
                 } else {
                     ndt.format("%Y-%m-%d %H:%M:%S%.3f").to_string()
                 };
+                reserve_text_bytes(sheet_name, retained_text_bytes, formatted.len())?;
                 Ok(ParsedCell {
                     kind: CellKind::DateTime,
                     value: Some(formatted),
                 })
             }
         }
-        Data::DateTimeIso(s) => {
+        DataRef::DateTimeIso(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
                 return Ok(ParsedCell::empty());
             }
+            reserve_text_bytes(sheet_name, retained_text_bytes, trimmed.len())?;
             let kind = if trimmed.len() == 10 && !trimmed.contains('T') && !trimmed.contains(' ') {
                 CellKind::Date
             } else {
@@ -232,28 +272,41 @@ fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<Parse
                 value: Some(trimmed.to_string()),
             })
         }
-        Data::DurationIso(s) => {
+        DataRef::DurationIso(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
                 Ok(ParsedCell::empty())
             } else {
+                reserve_text_bytes(sheet_name, retained_text_bytes, trimmed.len())?;
                 Ok(ParsedCell {
                     kind: CellKind::Text,
                     value: Some(trimmed.to_string()),
                 })
             }
         }
-        Data::String(s) => {
+        DataRef::SharedString(s) => {
             if s.is_empty() {
                 Ok(ParsedCell::empty())
             } else {
+                reserve_text_bytes(sheet_name, retained_text_bytes, s.len())?;
+                Ok(ParsedCell {
+                    kind: CellKind::Text,
+                    value: Some((*s).to_string()),
+                })
+            }
+        }
+        DataRef::String(s) => {
+            if s.is_empty() {
+                Ok(ParsedCell::empty())
+            } else {
+                reserve_text_bytes(sheet_name, retained_text_bytes, s.len())?;
                 Ok(ParsedCell {
                     kind: CellKind::Text,
                     value: Some(s.clone()),
                 })
             }
         }
-        Data::Error(err) => Err(format!(
+        DataRef::Error(err) => Err(format!(
             "Sheet \"{sheet_name}\", cell {}: formula error {err}",
             cell_ref()
         )),
@@ -273,14 +326,20 @@ fn read_sheet_rows(
     let mut min_col: Option<u32> = None;
     let mut max_col: Option<u32> = None;
     let mut populated_cells: usize = 0;
+    let mut retained_text_bytes: usize = 0;
 
     while let Some(cell) = cells_reader
         .next_cell()
         .map_err(|err| format!("Failed to read sheet \"{sheet_name}\": {err}"))?
     {
         let (row, col) = cell.get_position();
-        let data = Data::from(cell.get_value().clone());
-        let parsed = parse_cell(sheet_name, row, col, &data)?;
+        let parsed = parse_cell_ref(
+            sheet_name,
+            row,
+            col,
+            cell.get_value(),
+            &mut retained_text_bytes,
+        )?;
         if parsed.kind == CellKind::Empty {
             continue;
         }
@@ -357,13 +416,14 @@ fn detect_header_row(rows: &[Vec<ParsedCell>]) -> bool {
 }
 
 fn infer_column(name: String, col_index: usize, data_rows: &[Vec<ParsedCell>]) -> XlsxInferredColumn {
-    let sample_end = data_rows.len().min(TYPE_SAMPLE_ROWS);
     let mut kinds: HashSet<CellKind> = HashSet::new();
     let mut sample_values: Vec<String> = Vec::new();
+    let mut nullable = false;
 
-    for row in &data_rows[..sample_end] {
-        if let Some(cell) = row.get(col_index) {
-            if cell.kind != CellKind::Empty {
+    // Scan all rows so late blanks or late type changes do not fail on full import.
+    for row in data_rows {
+        match row.get(col_index) {
+            Some(cell) if cell.kind != CellKind::Empty => {
                 kinds.insert(cell.kind);
                 if sample_values.len() < 5 {
                     if let Some(value) = &cell.value {
@@ -371,13 +431,9 @@ fn infer_column(name: String, col_index: usize, data_rows: &[Vec<ParsedCell>]) -
                     }
                 }
             }
+            _ => nullable = true,
         }
     }
-
-    // Check nullability across all rows so late blank cells do not violate NOT NULL on import.
-    let nullable = data_rows
-        .iter()
-        .any(|row| row.get(col_index).map_or(true, |c| c.kind == CellKind::Empty));
 
     let (sql_type, confidence) = if kinds.is_empty() {
         ("TEXT", "low")

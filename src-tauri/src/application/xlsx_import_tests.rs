@@ -394,3 +394,107 @@ fn sparse_sheet_avoids_dense_expansion_and_rejects_excessive_width() {
     let err = preview_xlsx_bytes(wide_bytes, None, None).unwrap_err();
     assert!(err.contains("TooWide") && err.contains("columns"), "unexpected err: {err}");
 }
+
+#[test]
+fn widens_inferred_type_when_late_row_changes_kind() {
+    let mut rows_xml = String::from(
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>amount</t></is></c><c r="B1" t="inlineStr"><is><t>code</t></is></c></row>"#,
+    );
+    for i in 1..=60 {
+        if i == 58 {
+            rows_xml.push_str(&format!(
+                r#"<row r="{}"><c r="A{}"><v>12.5</v></c><c r="B{}" t="inlineStr"><is><t>N/A</t></is></c></row>"#,
+                i + 1,
+                i + 1,
+                i + 1
+            ));
+        } else {
+            rows_xml.push_str(&format!(
+                r#"<row r="{}"><c r="A{}"><v>{i}</v></c><c r="B{}"><v>{i}</v></c></row>"#,
+                i + 1,
+                i + 1,
+                i + 1
+            ));
+        }
+    }
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "LateTypes",
+        rows_xml: &rows_xml,
+    }]);
+    let preview = preview_xlsx_bytes(bytes, None, Some(true)).unwrap();
+    assert_eq!(preview.inferred_columns[0].sql_type, "REAL");
+    assert_eq!(preview.inferred_columns[1].sql_type, "TEXT");
+}
+
+#[test]
+fn rejects_shared_string_amplification_exceeding_text_byte_limit() {
+    let payload = "a".repeat(32_767);
+    let shared_strings_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1">
+  <si><t>{payload}</t></si>
+</sst>"#
+    );
+
+    // 2,100 cells * 32,767 bytes ~= 68.8 MB > 64 MiB MAX_XLSX_TEXT_BYTES
+    let mut sheet_rows = String::new();
+    for r in 1..=2_100 {
+        sheet_rows.push_str(&format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#));
+    }
+    let sheet_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>{sheet_rows}</sheetData>
+</worksheet>"#
+    );
+
+    let content_types = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>"#;
+
+    let root_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+
+    let workbook_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="SharedBomb" sheetId="1" r:id="rId1"/></sheets>
+</workbook>"#;
+
+    let workbook_rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>
+</Relationships>"#;
+
+    let mut buf = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in [
+            ("[Content_Types].xml", content_types),
+            ("_rels/.rels", root_rels),
+            ("xl/workbook.xml", workbook_xml),
+            ("xl/_rels/workbook.xml.rels", workbook_rels),
+            ("xl/sharedStrings.xml", shared_strings_xml.as_str()),
+            ("xl/worksheets/sheet1.xml", sheet_xml.as_str()),
+        ] {
+            zip.start_file(name, opts).unwrap();
+            std::io::Write::write_all(&mut zip, data.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    let err = preview_xlsx_bytes(buf, None, None).unwrap_err();
+    assert!(
+        err.contains("SharedBomb") && err.contains("text size"),
+        "unexpected err: {err}"
+    );
+}
