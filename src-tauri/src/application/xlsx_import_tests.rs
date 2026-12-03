@@ -310,3 +310,87 @@ fn large_sheet_caps_preview_rows_while_extracting_all_rows() {
     assert_eq!(extracted[0], vec![Some("1".to_string())]);
     assert_eq!(extracted[149], vec![Some("150".to_string())]);
 }
+
+#[test]
+fn deduplicates_colliding_header_suffixes() {
+    let rows = r#"
+<row r="1">
+  <c r="A1" t="inlineStr"><is><t>id</t></is></c>
+  <c r="B1" t="inlineStr"><is><t>id</t></is></c>
+  <c r="C1" t="inlineStr"><is><t>id_1</t></is></c>
+</row>
+<row r="2">
+  <c r="A2"><v>1</v></c>
+  <c r="B2"><v>2</v></c>
+  <c r="C2"><v>3</v></c>
+</row>"#;
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "Headers",
+        rows_xml: rows,
+    }]);
+    let preview = preview_xlsx_bytes(bytes, None, Some(true)).unwrap();
+    let unique: std::collections::HashSet<&String> = preview.headers.iter().collect();
+    assert_eq!(unique.len(), 3, "headers must be unique: {:?}", preview.headers);
+}
+
+#[test]
+fn marks_column_nullable_when_blank_appears_after_sample_window() {
+    let mut rows_xml = String::from(
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>note</t></is></c></row>"#,
+    );
+    for i in 1..=60 {
+        if i == 58 {
+            rows_xml.push_str(&format!(
+                r#"<row r="{}"><c r="A{}"><v>{i}</v></c></row>"#,
+                i + 1,
+                i + 1
+            ));
+        } else {
+            rows_xml.push_str(&format!(
+                r#"<row r="{}"><c r="A{}"><v>{i}</v></c><c r="B{}" t="inlineStr"><is><t>ok</t></is></c></row>"#,
+                i + 1,
+                i + 1,
+                i + 1
+            ));
+        }
+    }
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "LateNull",
+        rows_xml: &rows_xml,
+    }]);
+    let preview = preview_xlsx_bytes(bytes, None, Some(true)).unwrap();
+    assert!(!preview.inferred_columns[0].nullable);
+    assert!(preview.inferred_columns[1].nullable);
+}
+
+#[test]
+fn sparse_sheet_avoids_dense_expansion_and_rejects_excessive_width() {
+    // Sparse 900,000-row gap between row 1 and row 900,000 must not materialize 90M cells
+    let sparse_rows = r#"
+<row r="1">
+  <c r="A1" t="inlineStr"><is><t>k</t></is></c>
+</row>
+<row r="900000">
+  <c r="CV900000"><v>42</v></c>
+</row>"#;
+    let sparse_bytes = build_xlsx(&[SheetSpec {
+        name: "Sparse",
+        rows_xml: sparse_rows,
+    }]);
+    let preview = preview_xlsx_bytes(sparse_bytes, None, Some(false)).unwrap();
+    assert_eq!(preview.row_count, 2);
+    assert_eq!(preview.headers.len(), 100);
+
+    // Column span > MAX_XLSX_COLUMNS (A1 to XFD1 = 16,384 columns) is rejected immediately
+    let wide_rows = r#"
+<row r="1">
+  <c r="A1"><v>1</v></c>
+  <c r="XFD1"><v>2</v></c>
+</row>"#;
+    let wide_bytes = build_xlsx(&[SheetSpec {
+        name: "TooWide",
+        rows_xml: wide_rows,
+    }]);
+    let err = preview_xlsx_bytes(wide_bytes, None, None).unwrap_err();
+    assert!(err.contains("TooWide") && err.contains("columns"), "unexpected err: {err}");
+}

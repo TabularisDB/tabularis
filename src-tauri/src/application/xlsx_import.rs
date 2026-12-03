@@ -1,8 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use calamine::{Data, Range, Reader, Xlsx};
+use calamine::{Data, Reader, Xlsx};
 use chrono::{NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
@@ -17,6 +17,9 @@ pub const DATA_IMPORT_UPLOAD_PURPOSE: &str = "data-import";
 pub const MAX_XLSX_IMPORT_BYTES: u64 = 20 * 1024 * 1024;
 pub const XLSX_PREVIEW_ROW_LIMIT: usize = 100;
 const TYPE_SAMPLE_ROWS: usize = 50;
+pub const MAX_XLSX_COLUMNS: u32 = 1_024;
+pub const MAX_XLSX_ROWS: usize = 500_000;
+pub const MAX_XLSX_CELLS: usize = 2_000_000;
 
 #[derive(Debug, Clone)]
 pub enum XlsxImportSource {
@@ -92,6 +95,15 @@ struct ParsedCell {
     value: Option<String>,
 }
 
+impl ParsedCell {
+    fn empty() -> Self {
+        Self {
+            kind: CellKind::Empty,
+            value: None,
+        }
+    }
+}
+
 /// Convert 0-based `(row, col)` indices into Excel A1 notation (e.g. `(3, 2)` -> `"C4"`).
 pub(crate) fn excel_cell_ref(row: u32, col: u32) -> String {
     let mut col_idx = col;
@@ -130,17 +142,20 @@ fn sanitize_column_name(raw: &str, index: usize) -> String {
 }
 
 fn deduplicate_names(names: Vec<String>) -> Vec<String> {
-    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut used: HashSet<String> = HashSet::with_capacity(names.len());
     names
         .into_iter()
         .map(|name| {
-            let count = seen.entry(name.clone()).or_insert(0);
-            let current = *count;
-            *count += 1;
-            if current == 0 {
-                name
-            } else {
-                format!("{name}_{current}")
+            if used.insert(name.clone()) {
+                return name;
+            }
+            let mut suffix = 1usize;
+            loop {
+                let candidate = format!("{name}_{suffix}");
+                if used.insert(candidate.clone()) {
+                    return candidate;
+                }
+                suffix += 1;
             }
         })
         .collect()
@@ -149,10 +164,7 @@ fn deduplicate_names(names: Vec<String>) -> Vec<String> {
 fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<ParsedCell, String> {
     let cell_ref = || excel_cell_ref(row, col);
     match cell {
-        Data::Empty => Ok(ParsedCell {
-            kind: CellKind::Empty,
-            value: None,
-        }),
+        Data::Empty => Ok(ParsedCell::empty()),
         Data::Int(n) => Ok(ParsedCell {
             kind: CellKind::Integer,
             value: Some(n.to_string()),
@@ -208,10 +220,7 @@ fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<Parse
         Data::DateTimeIso(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
-                return Ok(ParsedCell {
-                    kind: CellKind::Empty,
-                    value: None,
-                });
+                return Ok(ParsedCell::empty());
             }
             let kind = if trimmed.len() == 10 && !trimmed.contains('T') && !trimmed.contains(' ') {
                 CellKind::Date
@@ -226,10 +235,7 @@ fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<Parse
         Data::DurationIso(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
-                Ok(ParsedCell {
-                    kind: CellKind::Empty,
-                    value: None,
-                })
+                Ok(ParsedCell::empty())
             } else {
                 Ok(ParsedCell {
                     kind: CellKind::Text,
@@ -239,10 +245,7 @@ fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<Parse
         }
         Data::String(s) => {
             if s.is_empty() {
-                Ok(ParsedCell {
-                    kind: CellKind::Empty,
-                    value: None,
-                })
+                Ok(ParsedCell::empty())
             } else {
                 Ok(ParsedCell {
                     kind: CellKind::Text,
@@ -257,32 +260,81 @@ fn parse_cell(sheet_name: &str, row: u32, col: u32, cell: &Data) -> Result<Parse
     }
 }
 
-fn parse_sheet_rows(
+/// Stream cells from `sheet_name` without materializing an unbounded sparse rectangle.
+fn read_sheet_rows(
+    workbook: &mut Xlsx<Cursor<Vec<u8>>>,
     sheet_name: &str,
-    range: &Range<Data>,
 ) -> Result<(Vec<Vec<ParsedCell>>, usize), String> {
-    let (start_row, start_col) = range.start().unwrap_or((0, 0));
-    let mut rows = Vec::new();
-    let mut skipped_empty = 0usize;
+    let mut cells_reader = workbook
+        .worksheet_cells_reader(sheet_name)
+        .map_err(|err| format!("Failed to read sheet \"{sheet_name}\": {err}"))?;
 
-    for (r_idx, raw_row) in range.rows().enumerate() {
-        let excel_row = start_row + r_idx as u32;
-        let mut parsed_row = Vec::with_capacity(raw_row.len());
-        let mut has_non_empty = false;
+    let mut sparse_rows: BTreeMap<u32, Vec<(u32, ParsedCell)>> = BTreeMap::new();
+    let mut min_col: Option<u32> = None;
+    let mut max_col: Option<u32> = None;
+    let mut populated_cells: usize = 0;
 
-        for (c_idx, cell) in raw_row.iter().enumerate() {
-            let parsed = parse_cell(sheet_name, excel_row, start_col + c_idx as u32, cell)?;
-            if parsed.kind != CellKind::Empty {
-                has_non_empty = true;
-            }
-            parsed_row.push(parsed);
+    while let Some(cell) = cells_reader
+        .next_cell()
+        .map_err(|err| format!("Failed to read sheet \"{sheet_name}\": {err}"))?
+    {
+        let (row, col) = cell.get_position();
+        let data = Data::from(cell.get_value().clone());
+        let parsed = parse_cell(sheet_name, row, col, &data)?;
+        if parsed.kind == CellKind::Empty {
+            continue;
         }
 
-        if has_non_empty {
-            rows.push(parsed_row);
-        } else {
-            skipped_empty += 1;
+        populated_cells += 1;
+        if populated_cells > MAX_XLSX_CELLS {
+            return Err(format!(
+                "Sheet \"{sheet_name}\" exceeds the maximum supported size ({MAX_XLSX_CELLS} cells)"
+            ));
         }
+
+        let next_min = min_col.map_or(col, |c| c.min(col));
+        let next_max = max_col.map_or(col, |c| c.max(col));
+        let col_span = u64::from(next_max) - u64::from(next_min) + 1;
+        if col_span > u64::from(MAX_XLSX_COLUMNS) {
+            return Err(format!(
+                "Sheet \"{sheet_name}\" exceeds the maximum supported width ({MAX_XLSX_COLUMNS} columns)"
+            ));
+        }
+        min_col = Some(next_min);
+        max_col = Some(next_max);
+
+        sparse_rows.entry(row).or_default().push((col, parsed));
+        if sparse_rows.len() > MAX_XLSX_ROWS {
+            return Err(format!(
+                "Sheet \"{sheet_name}\" exceeds the maximum supported height ({MAX_XLSX_ROWS} rows)"
+            ));
+        }
+    }
+
+    let (Some(start_col), Some(end_col)) = (min_col, max_col) else {
+        return Ok((Vec::new(), 0));
+    };
+
+    let width = (end_col - start_col + 1) as usize;
+    let dense_cells = (sparse_rows.len() as u64).saturating_mul(width as u64);
+    if dense_cells > MAX_XLSX_CELLS as u64 {
+        return Err(format!(
+            "Sheet \"{sheet_name}\" exceeds the maximum supported size ({MAX_XLSX_CELLS} cells)"
+        ));
+    }
+
+    let min_row = *sparse_rows.keys().next().unwrap();
+    let max_row = *sparse_rows.keys().next_back().unwrap();
+    let total_row_span = usize::try_from(u64::from(max_row) - u64::from(min_row) + 1).unwrap_or(usize::MAX);
+    let skipped_empty = total_row_span.saturating_sub(sparse_rows.len());
+
+    let mut rows = Vec::with_capacity(sparse_rows.len());
+    for (_, cells) in sparse_rows {
+        let mut dense_row = vec![ParsedCell::empty(); width];
+        for (col, parsed) in cells {
+            dense_row[(col - start_col) as usize] = parsed;
+        }
+        rows.push(dense_row);
     }
 
     Ok((rows, skipped_empty))
@@ -304,15 +356,14 @@ fn detect_header_row(rows: &[Vec<ParsedCell>]) -> bool {
     has_text
 }
 
-fn infer_column(name: String, col_index: usize, sample_rows: &[Vec<ParsedCell>]) -> XlsxInferredColumn {
+fn infer_column(name: String, col_index: usize, data_rows: &[Vec<ParsedCell>]) -> XlsxInferredColumn {
+    let sample_end = data_rows.len().min(TYPE_SAMPLE_ROWS);
     let mut kinds: HashSet<CellKind> = HashSet::new();
     let mut sample_values: Vec<String> = Vec::new();
-    let mut non_empty_count = 0usize;
 
-    for row in sample_rows {
+    for row in &data_rows[..sample_end] {
         if let Some(cell) = row.get(col_index) {
             if cell.kind != CellKind::Empty {
-                non_empty_count += 1;
                 kinds.insert(cell.kind);
                 if sample_values.len() < 5 {
                     if let Some(value) = &cell.value {
@@ -323,7 +374,10 @@ fn infer_column(name: String, col_index: usize, sample_rows: &[Vec<ParsedCell>])
         }
     }
 
-    let nullable = !sample_rows.is_empty() && non_empty_count < sample_rows.len();
+    // Check nullability across all rows so late blank cells do not violate NOT NULL on import.
+    let nullable = data_rows
+        .iter()
+        .any(|row| row.get(col_index).map_or(true, |c| c.kind == CellKind::Empty));
 
     let (sql_type, confidence) = if kinds.is_empty() {
         ("TEXT", "low")
@@ -378,11 +432,7 @@ pub(crate) fn preview_xlsx_bytes(
         None => sheets[0].clone(),
     };
 
-    let range = workbook
-        .worksheet_range(&selected_sheet)
-        .map_err(|err| format!("Failed to read sheet \"{selected_sheet}\": {err}"))?;
-
-    let (parsed_rows, skipped_empty) = parse_sheet_rows(&selected_sheet, &range)?;
+    let (parsed_rows, skipped_empty) = read_sheet_rows(&mut workbook, &selected_sheet)?;
     let mut warnings = Vec::new();
     if skipped_empty > 0 {
         warnings.push(format!("{skipped_empty} empty rows skipped"));
@@ -420,11 +470,10 @@ pub(crate) fn preview_xlsx_bytes(
         (generated, &parsed_rows[..])
     };
 
-    let sample_end = data_rows.len().min(TYPE_SAMPLE_ROWS);
     let inferred_columns: Vec<XlsxInferredColumn> = headers
         .iter()
         .enumerate()
-        .map(|(i, name)| infer_column(name.clone(), i, &data_rows[..sample_end]))
+        .map(|(i, name)| infer_column(name.clone(), i, data_rows))
         .collect();
 
     let preview_rows: Vec<Vec<String>> = data_rows
@@ -460,10 +509,7 @@ pub(crate) fn extract_xlsx_import_rows(
     column_indices: &[usize],
 ) -> Result<Vec<Vec<Option<String>>>, String> {
     let mut workbook = open_workbook_bytes(bytes)?;
-    let range = workbook
-        .worksheet_range(sheet_name)
-        .map_err(|err| format!("Failed to read sheet \"{sheet_name}\": {err}"))?;
-    let (parsed_rows, _) = parse_sheet_rows(sheet_name, &range)?;
+    let (parsed_rows, _) = read_sheet_rows(&mut workbook, sheet_name)?;
 
     if parsed_rows.is_empty() {
         return Ok(Vec::new());

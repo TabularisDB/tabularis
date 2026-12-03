@@ -175,6 +175,7 @@ export function ClipboardImportModal({
         setLastSource('clipboard');
         setIsLoadingClipboard(true);
         setIsLoadingFile(false);
+        setIsSwitchingSheet(false);
         setError(null);
         try {
             await applyText((await platform.readClipboard()) ?? '', id, null);
@@ -189,6 +190,7 @@ export function ClipboardImportModal({
         const id = ++sourceRequest.current;
         setIsLoadingFile(true);
         setIsLoadingClipboard(false);
+        setIsSwitchingSheet(false);
         try {
             const file = await platform.chooseInputFile({
                 filters: [
