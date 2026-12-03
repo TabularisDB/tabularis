@@ -295,11 +295,72 @@ describe('Editor table layout restore with deferred get_columns', () => {
         const executeCalls = vi
             .mocked(invoke)
             .mock.calls.filter(([cmd]) => cmd === 'execute_query');
+        expect(executeCalls.length).toBeGreaterThan(0);
         expect(
             executeCalls.some(([, args]) =>
                 String((args as {query?: string} | undefined)?.query ?? '').includes('ORDER BY'),
             ),
         ).toBe(false);
+    });
+
+    it('falls back to plain query and preserves draft when get_columns fails while typing', async () => {
+        const scope = tableLayoutScope('app', 'public', 'orders');
+        uiStateStore.set(
+            UI_STATE_KEYS.tableLayouts.key,
+            updateTableLayout({}, mocks.connectionId, scope, {sortClause: 'id DESC'}, 100),
+        );
+
+        let rejectColumns!: (err: Error) => void;
+        const deferredColumns = new Promise<TableColumn[]>((_, reject) => {
+            rejectColumns = reject;
+        });
+
+        vi.mocked(invoke).mockImplementation(async (cmd) => {
+            if (cmd === 'get_columns') return deferredColumns;
+            if (cmd === 'execute_query') {
+                return {columns: ['id', 'status'], rows: [[1, 'open']], affected_rows: 0};
+            }
+            return [];
+        });
+
+        mocks.location = {
+            state: {
+                kind: 'table',
+                tableName: 'orders',
+                schema: 'public',
+                initialQuery: 'SELECT * FROM "public"."orders"',
+            },
+            pathname: '/editor',
+            key: 'open-orders-error',
+        };
+
+        let container!: HTMLElement;
+        await act(async () => {
+            ({container} = render(<Harness />));
+        });
+
+        const whereInput = container.querySelector<HTMLInputElement>('input[role="combobox"]');
+        expect(whereInput).not.toBeNull();
+
+        act(() => {
+            whereInput!.focus();
+            fireEvent.change(whereInput!, {target: {value: "status = 'pending'"}});
+        });
+
+        await act(async () => {
+            rejectColumns(new Error('metadata timeout'));
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        const whereInputAfter = container.querySelector<HTMLInputElement>('input[role="combobox"]');
+        expect(whereInputAfter).toBe(whereInput);
+        expect(whereInputAfter!.value).toBe("status = 'pending'");
+        expect(document.activeElement).toBe(whereInput);
+        const executeCalls = vi
+            .mocked(invoke)
+            .mock.calls.filter(([cmd]) => cmd === 'execute_query');
+        expect(executeCalls.length).toBeGreaterThan(0);
     });
 
     it('scopes restore completion to its originating tab without remounting another tab toolbar', async () => {

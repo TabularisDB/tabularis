@@ -2339,6 +2339,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     currentTab.connectionId === connId
                                 ) {
                                     updateTab(tabId, {columnMetadata: cols});
+                                    if (!currentTab.result && !currentTab.isLoading) {
+                                        runAutoQuery(sql, 1, tabId);
+                                    }
                                 }
                                 return;
                             }
@@ -2398,7 +2401,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }, 0);
                         })
                         .catch(() => {
-                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) return;
+                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                                if (
+                                    (queryGenerationRef.current[tabId] ?? 0) === startQueryGen &&
+                                    currentTab &&
+                                    currentTab.activeTable === tableName &&
+                                    currentTab.connectionId === connId &&
+                                    !currentTab.result &&
+                                    !currentTab.isLoading
+                                ) {
+                                    runAutoQuery(sql, 1, tabId);
+                                }
+                                return;
+                            }
                             pendingExecutionsRef.current[tabId] = {sql, page: 1};
                             if (tabsRef.current.find((tab) => tab.id === tabId)) {
                                 runAutoQuery(sql, 1, tabId);
