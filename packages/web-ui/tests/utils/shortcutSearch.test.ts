@@ -1,6 +1,13 @@
 import {describe, expect, it} from 'vitest';
 
-import {matchesShortcutSearch, normalizeShortcutText} from '@/utils/shortcutSearch';
+import shortcutDefs from '@/config/shortcuts.json';
+import type {ShortcutDef, UserOverrides} from '@/utils/keybindings';
+import {
+    filterShortcuts,
+    matchesShortcutSearch,
+    normalizeShortcutText,
+    SHORTCUT_CATEGORIES,
+} from '@/utils/shortcutSearch';
 
 describe('normalizeShortcutText', () => {
     it.each([
@@ -50,5 +57,40 @@ describe('matchesShortcutSearch', () => {
 
     it('does not match an unrelated query', () => {
         expect(matchesShortcutSearch(runAll, 'alt+f', true)).toBe(false);
+    });
+});
+
+describe('filterShortcuts', () => {
+    const defs = shortcutDefs as ShortcutDef[];
+    const label = (shortcut: ShortcutDef) => shortcut.id;
+    const ids = (query: string, overrides: UserOverrides = {}, isMac = true) =>
+        filterShortcuts(defs, query, label, overrides, isMac).map((shortcut) => shortcut.id);
+
+    it('keeps every shortcut for an empty query', () => {
+        expect(ids('')).toHaveLength(defs.length);
+    });
+
+    it('filters by label and by the key combination of the platform', () => {
+        expect(ids('toggle_right')).toEqual(['toggle_right_sidebar']);
+        expect(ids('cmd+b')).toContain('toggle_sidebar');
+        expect(ids('ctrl+b', {}, false)).toContain('toggle_sidebar');
+        expect(ids('ctrl+b', {}, true)).not.toContain('toggle_sidebar');
+    });
+
+    it('matches the overridden combination instead of the default', () => {
+        const overrides: UserOverrides = {
+            toggle_sidebar: {
+                mac: {metaKey: true, altKey: true, shiftKey: true, key: 'u'},
+                win: {ctrlKey: true, altKey: true, shiftKey: true, key: 'u'},
+            },
+        };
+        expect(ids('cmd+shift+alt+u', overrides)).toEqual(['toggle_sidebar']);
+        expect(ids('cmd+b', overrides)).not.toContain('toggle_sidebar');
+    });
+
+    it('lists a category for every shortcut', () => {
+        for (const shortcut of defs) {
+            expect(SHORTCUT_CATEGORIES).toContain(shortcut.category);
+        }
     });
 });

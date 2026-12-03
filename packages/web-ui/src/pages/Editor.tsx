@@ -51,6 +51,7 @@ import {
     usesMultiDatabaseLayout,
     resolveHistoryDatabase,
     resolveFlatMultiDbTabDatabase,
+    resolveTabQuerySchema,
     selectFlatMultiDbTabDatabase,
     toFlatMultiDbTabTarget,
 } from '@/utils/database';
@@ -214,6 +215,7 @@ import {useToast} from '@/hooks/useToast';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useDrivers} from '@/hooks/useDrivers';
 import {getConnectionAccent} from '@/utils/driverUI';
+import {resolveTabLayout} from '@/utils/tabLayout';
 import {useSavedQueries} from '@/hooks/useSavedQueries';
 import {useQueryHistory} from '@/hooks/useQueryHistory';
 import {useSettings} from '@/hooks/useSettings';
@@ -369,6 +371,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         reopenClosedTab,
         canReopenClosedTab,
     } = useEditor();
+    const selectedRowIndices = useMemo(
+        () => new Set(activeTab?.selectedRows ?? []),
+        [activeTab?.selectedRows],
+    );
     const location = useLocation();
     const {matchesShortcut, isMac} = useKeybindings();
     const timingLabels = useTimingLabels();
@@ -870,6 +876,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const activeTabFlatDatabase = isMultiDb
         ? resolveFlatMultiDbTabDatabase(activeTab, selectedDatabases)
         : undefined;
+    // Where the active tab's SQL runs: the database the toolbar selector shows
+    // in the flat multi-db layout (#1674).
+    const activeTabQuerySchema = resolveTabQuerySchema(
+        activeTab,
+        isMultiDb,
+        selectedDatabases,
+        activeSchema,
+    );
 
     // Update window title when the active tab changes
     useEffect(() => {
@@ -961,6 +975,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const requestDmlPreviewRef = useRef<(sql: string, tabId?: string) => void>(null!);
     const supportsDmlPreviewRef = useRef(false);
     const tabScrollRef = useRef<HTMLDivElement>(null);
+    // Tabs run along the top by default, or down the left side when set to vertical.
+    const verticalTabs = resolveTabLayout(settings.tabLayout) === 'vertical';
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -1002,11 +1018,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     // Tab reordering via native HTML5 drag-and-drop. `dropPos` is a gap index
     // into `tabs` (0 = before the first tab, tabs.length = after the last);
-    // `dropIndicatorLeft` is its pixel offset within the scroll container, used
+    // `dropIndicatorOffset` is its pixel offset within the scroll container, used
     // to render the insertion line.
     const [dragTabId, setDragTabId] = useState<string | null>(null);
     const [dropPos, setDropPos] = useState<number | null>(null);
-    const [dropIndicatorLeft, setDropIndicatorLeft] = useState<number | null>(null);
+    const [dropIndicatorOffset, setDropIndicatorOffset] = useState<number | null>(null);
     const autoScrollRafRef = useRef<number | null>(null);
     const autoScrollSpeedRef = useRef(0);
 
@@ -1029,11 +1045,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 autoScrollRafRef.current = null;
                 return;
             }
-            el.scrollLeft += speed;
+            if (verticalTabs) el.scrollTop += speed;
+            else el.scrollLeft += speed;
             autoScrollRafRef.current = requestAnimationFrame(tick);
         };
         tick();
-    }, []);
+    }, [verticalTabs]);
 
     useEffect(() => stopTabAutoScroll, [stopTabAutoScroll]);
 
@@ -1047,36 +1064,42 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleTabDragEnd = useCallback(() => {
         setDragTabId(null);
         setDropPos(null);
-        setDropIndicatorLeft(null);
+        setDropIndicatorOffset(null);
         stopTabAutoScroll();
     }, [stopTabAutoScroll]);
 
-    // Pixel offset of the insertion line for a gap: the left edge of the tab after it,
-    // or the right edge of the last tab.
-    const tabGapLeft = useCallback((gap: number): number => {
-        const tabEls = Array.from(
-            tabScrollRef.current?.querySelectorAll<HTMLElement>('[data-tab-id]') ?? [],
-        );
-        const next = tabEls[gap];
-        if (next) return next.offsetLeft;
-        const last = tabEls.at(-1);
-        return last ? last.offsetLeft + last.offsetWidth : 0;
-    }, []);
+    // Pixel offset of the insertion line for a gap: the leading edge (left, or top for
+    // vertical tabs) of the tab after it, or the trailing edge of the last tab.
+    const tabGapOffset = useCallback(
+        (gap: number): number => {
+            const tabEls = Array.from(
+                tabScrollRef.current?.querySelectorAll<HTMLElement>('[data-tab-id]') ?? [],
+            );
+            const start = (el: HTMLElement) => (verticalTabs ? el.offsetTop : el.offsetLeft);
+            const next = tabEls[gap];
+            if (next) return start(next);
+            const last = tabEls.at(-1);
+            return last ? start(last) + (verticalTabs ? last.offsetHeight : last.offsetWidth) : 0;
+        },
+        [verticalTabs],
+    );
 
     const handleTabDragOver = useCallback(
         (index: number) => (e: React.DragEvent<HTMLDivElement>) => {
             if (!dragTabId) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
-            // Left half of the tab drops before it, right half drops after it. Pinned
+            // First half of the tab drops before it, second half drops after it. Pinned
             // tabs stay before unpinned ones, so the gap is kept in the dragged tab's group.
             const rect = e.currentTarget.getBoundingClientRect();
-            const after = e.clientX > rect.left + rect.width / 2;
+            const after = verticalTabs
+                ? e.clientY > rect.top + rect.height / 2
+                : e.clientX > rect.left + rect.width / 2;
             const gap = clampTabGap(tabs, dragTabId, after ? index + 1 : index);
             setDropPos(gap);
-            setDropIndicatorLeft(tabGapLeft(gap));
+            setDropIndicatorOffset(tabGapOffset(gap));
         },
-        [dragTabId, tabs, tabGapLeft],
+        [dragTabId, tabs, tabGapOffset, verticalTabs],
     );
 
     // Drive edge auto-scroll from the scroll container, and fall back to
@@ -1088,10 +1111,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!container) return;
             e.preventDefault();
             const containerRect = container.getBoundingClientRect();
-            const speed = computeAutoScrollSpeed(
-                {top: containerRect.left, bottom: containerRect.right},
-                e.clientX,
-            );
+            const speed = verticalTabs
+                ? computeAutoScrollSpeed(
+                      {top: containerRect.top, bottom: containerRect.bottom},
+                      e.clientY,
+                  )
+                : computeAutoScrollSpeed(
+                      {top: containerRect.left, bottom: containerRect.right},
+                      e.clientX,
+                  );
             autoScrollSpeedRef.current = speed;
             if (speed !== 0 && autoScrollRafRef.current === null) {
                 autoScrollRafRef.current = requestAnimationFrame(stepTabAutoScroll);
@@ -1099,10 +1127,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (e.target === container) {
                 const gap = clampTabGap(tabs, dragTabId, tabs.length);
                 setDropPos(gap);
-                setDropIndicatorLeft(tabGapLeft(gap));
+                setDropIndicatorOffset(tabGapOffset(gap));
             }
         },
-        [dragTabId, tabs, stepTabAutoScroll, tabGapLeft],
+        [dragTabId, tabs, stepTabAutoScroll, tabGapOffset, verticalTabs],
     );
 
     const handleTabsDrop = useCallback(
@@ -1113,7 +1141,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const insertAt = dropPos;
             setDragTabId(null);
             setDropPos(null);
-            setDropIndicatorLeft(null);
+            setDropIndicatorOffset(null);
             if (fromTabId === null || insertAt === null) return;
             reorderTab(fromTabId, insertAt);
         },
@@ -1407,7 +1435,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Skips tab state (which may not have re-rendered yet) when the page
             // size is changed and re-run in the same handler; 0 = no pagination.
             pageSizeOverride?: number,
-            refreshOptions: {background?: boolean; automatic?: boolean} = {},
+            // `fromEditor`: started from the main window's editor (Run, a gutter
+            // button), so it may ask for parameters there even while the tab's
+            // results are shown in a detached window.
+            refreshOptions: {background?: boolean; automatic?: boolean; fromEditor?: boolean} = {},
         ) => {
             const backgroundRefresh = refreshOptions.background === true;
             const automaticRefresh = refreshOptions.automatic === true;
@@ -1492,7 +1523,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     if (missingParams.length > 0) {
                         // The params modal lives in the main window; don't pop it for a run
                         // triggered from a detached window (it would hijack the active tab).
-                        if (!isDetached) {
+                        if (!isDetached || refreshOptions.fromEditor) {
                             setQueryParamsModal({
                                 isOpen: true,
                                 sql: textToRun,
@@ -1559,7 +1590,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const shouldRecordHistory =
                     targetTab?.type === 'console' || targetTab?.type === 'query_builder';
 
-                const schema = targetTab?.schema ?? activeSchema;
+                const schema = resolveTabQuerySchema(
+                    targetTab,
+                    isMultiDb,
+                    selectedDatabases,
+                    activeSchema,
+                );
                 // For history: store the tab's database (not the schema) so replay
                 // reopens the tab scoped to the right database. The schema is NOT the
                 // database — storing it as `database` made replay open the primary
@@ -1571,6 +1607,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     {database: targetTab?.database, schema: targetTab?.schema},
                     isMultiDb,
                     activeDatabaseName,
+                    schema,
                 );
 
                 const start = performance.now();
@@ -1619,15 +1656,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             end - start,
                             t('editor.multiResult.resultSetPrefix'),
                         );
-                        updateTab(targetTabId, {
-                            results: entries,
-                            activeResultId: entries[0].id,
-                            result: null,
-                            executionTime: end - start,
-                            isLoading: false,
-                            activeTable: null,
-                            pkColumns: null,
-                        });
+                        // A newer run on this tab owns the displayed result.
+                        if (queryGenerationRef.current[targetTabId] === generation) {
+                            updateTab(targetTabId, {
+                                results: entries,
+                                activeResultId: entries[0].id,
+                                result: null,
+                                executionTime: end - start,
+                                isLoading: false,
+                                activeTable: null,
+                                pkColumns: null,
+                            });
+                        }
                         if (shouldRecordHistory) {
                             addHistoryEntry(
                                 textToRun,
@@ -1680,8 +1720,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         }
                     }
 
+                    // A newer runQuery may have started on this tab while this one was
+                    // in flight (e.g. cursor-driven Run on two different statements back
+                    // to back). Drop this now-stale response instead of clobbering the
+                    // newer one's displayed result/table, and keep pagination, count
+                    // and export on the statement that is shown.
+                    const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
                     const isSameQuery = lastRunQueryRef.current[targetTabId] === textToRun;
-                    lastRunQueryRef.current[targetTabId] = textToRun;
+                    if (!isStaleRun) lastRunQueryRef.current[targetTabId] = textToRun;
                     const resultWithCount =
                         res.pagination &&
                         res.pagination.total_rows === null &&
@@ -1695,12 +1741,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                   },
                               }
                             : res;
-
-                    // A newer runQuery may have started on this tab while this one was
-                    // in flight (e.g. cursor-driven Run on two different statements back
-                    // to back). Drop this now-stale response instead of clobbering the
-                    // newer one's displayed result/table.
-                    const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
 
                     if (!isStaleRun) {
                         updateTab(targetTabId, (tab) =>
@@ -1725,7 +1765,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 tableName,
                                 generation,
                                 targetTabId,
-                                targetTab?.schema ?? undefined,
+                                schema ?? undefined,
                                 targetTab?.database,
                             );
                         } else if (!tableName) {
@@ -1832,6 +1872,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             views,
             materializedViews,
             isMultiDb,
+            selectedDatabases,
             activeDatabaseName,
             addHistoryEntry,
             guardQueryExecution,
@@ -1881,15 +1922,26 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
 
             const pageSize = resolveTabPageSize(targetTab.pageSize, settings.resultPageSize);
-            const schema = targetTab?.schema ?? activeSchema;
+            const schema = resolveTabQuerySchema(
+                targetTab,
+                isMultiDb,
+                selectedDatabases,
+                activeSchema,
+            );
             const historyDb = resolveHistoryDatabase(
                 {database: targetTab?.database, schema: targetTab?.schema},
                 isMultiDb,
                 activeDatabaseName,
+                schema,
             );
 
             // Entry ids are reused per tab, so drop offsets from the previous run.
             clearEntryScrollTops(targetTabId);
+            // Single runs still in flight must not publish over this batch, and a
+            // newer run on this tab must not be overwritten when the batch ends.
+            const generation = (queryGenerationRef.current[targetTabId] ?? 0) + 1;
+            queryGenerationRef.current[targetTabId] = generation;
+            const isCurrentRun = () => queryGenerationRef.current[targetTabId] === generation;
             const entries = createResultEntries(targetTabId, queries);
 
             setIsResultsCollapsed(false);
@@ -1925,11 +1977,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             historyDb,
                         );
                     }
-                    patchResultEntry(targetTabId, entry.id, {
-                        error: item.error,
-                        executionTime: execTime,
-                        isLoading: false,
-                    });
+                    if (isCurrentRun()) {
+                        patchResultEntry(targetTabId, entry.id, {
+                            error: item.error,
+                            executionTime: execTime,
+                            isLoading: false,
+                        });
+                    }
                     return;
                 }
                 const res = item?.result ?? null;
@@ -1945,6 +1999,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         historyDb,
                     );
                 }
+                if (!isCurrentRun()) return;
                 const snapshot = pageSize && isSnapshotResult(res) ? res : undefined;
                 patchResultEntry(targetTabId, entry.id, {
                     result: snapshot && pageSize ? snapshotPage(snapshot, 1, pageSize) : res,
@@ -2023,13 +2078,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             historyDb,
                         );
                     }
-                    patchResultEntry(targetTabId, entry.id, {
-                        error: message,
-                        executionTime: fallbackElapsed,
-                        isLoading: false,
-                    });
+                    if (isCurrentRun()) {
+                        patchResultEntry(targetTabId, entry.id, {
+                            error: message,
+                            executionTime: fallbackElapsed,
+                            isLoading: false,
+                        });
+                    }
                 });
-                updateTab(targetTabId, {isLoading: false});
+                if (isCurrentRun()) updateTab(targetTabId, {isLoading: false});
                 return;
             } finally {
                 activeQueryRequestIdsRef.current.delete(queryRequestId);
@@ -2047,10 +2104,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const firstResultEntry = batchResults.findIndex(
                 (item) => (item.result?.rows.length ?? 0) > 0,
             );
-            updateTab(targetTabId, {
-                isLoading: false,
-                ...(firstResultEntry >= 0 ? {activeResultId: entries[firstResultEntry].id} : {}),
-            });
+            if (isCurrentRun()) {
+                updateTab(targetTabId, {
+                    isLoading: false,
+                    ...(firstResultEntry >= 0
+                        ? {activeResultId: entries[firstResultEntry].id}
+                        : {}),
+                });
+            }
 
             const failed = batchResults.filter((r) => r?.error).length;
             const succeeded = batchResults.length - failed;
@@ -2086,6 +2147,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeSchema,
             t,
             isMultiDb,
+            selectedDatabases,
             activeDatabaseName,
             addHistoryEntry,
             guardQueryExecution,
@@ -2155,7 +2217,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!entry) return;
 
             const pageSize = resolveTabPageSize(currentTab?.pageSize, settings.resultPageSize);
-            const schema = currentTab?.schema ?? activeSchema;
+            const schema = resolveTabQuerySchema(
+                currentTab,
+                isMultiDb,
+                selectedDatabases,
+                activeSchema,
+            );
 
             scrollTopByEntryKeyRef.current.delete(`${targetTabId}:${entryId}`);
 
@@ -2238,7 +2305,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 activeQueryRequestIdsRef.current.delete(queryRequestId);
             }
         },
-        [client, activeConnectionId, updateTab, settings.resultPageSize, activeSchema],
+        [
+            client,
+            activeConnectionId,
+            updateTab,
+            settings.resultPageSize,
+            activeSchema,
+            isMultiDb,
+            selectedDatabases,
+        ],
     );
 
     const handlePageSizeChange = useCallback(
@@ -2286,7 +2361,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                           activeCapabilities ?? activeDriver ?? undefined,
                           {sortOverride: null, limitOverride: null},
                       )
-                    : tab.query;
+                    : // The editor buffer can hold several statements; count the one
+                      // whose result is shown.
+                      (lastRunQueryRef.current[tab.id] ?? tab.query);
             // setIsCountLoading drives the spinner in the main window only; skip it for
             // a count triggered from a detached window (its own window owns its spinner).
             const isDetached = detachedTabIdsRef.current.has(tab.id);
@@ -2297,13 +2374,26 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     const total = await client.call('count_query', {
                         connectionId: tab.connectionId,
                         query: countTarget,
-                        schema: tab.schema ?? activeSchema ?? undefined,
+                        schema:
+                            resolveTabQuerySchema(
+                                tab,
+                                isMultiDb,
+                                selectedDatabases,
+                                activeSchema,
+                            ) ?? undefined,
                         database: tab.database,
                         // Inside a transaction, count what the tab sees, uncommitted rows included.
                         sessionId: transactionTabIdsRef.current.has(tab.id) ? tab.id : undefined,
                     });
                     const latest = tabsRef.current.find((t) => t.id === tab.id) ?? tab;
                     if (!latest.result?.pagination) return;
+                    // Another statement may be shown by now; its total is not this one.
+                    if (
+                        tab.type !== 'table' &&
+                        (lastRunQueryRef.current[tab.id] ?? latest.query) !== countTarget
+                    ) {
+                        return;
+                    }
                     updateTab(tab.id, {
                         result: {
                             ...latest.result,
@@ -2321,6 +2411,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeTab,
             activeConnectionId,
             activeSchema,
+            isMultiDb,
+            selectedDatabases,
             activeDriver,
             activeCapabilities,
             updateTab,
@@ -2495,7 +2587,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fetchAllRows(
                     query,
                     tab.result,
-                    tab.schema ?? activeSchema,
+                    resolveTabQuerySchema(tab, isMultiDb, selectedDatabases, activeSchema),
                     tab.activeTable,
                     tab.id,
                     tab.database,
@@ -2515,7 +2607,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             });
             return rows ?? null;
         },
-        [activeCapabilities, activeDriver, activeSchema, fetchAllRows, getAutoRefreshSchedule],
+        [
+            activeCapabilities,
+            activeDriver,
+            activeSchema,
+            fetchAllRows,
+            getAutoRefreshSchedule,
+            isMultiDb,
+            selectedDatabases,
+        ],
     );
 
     const fetchEntryAllRows = useCallback(
@@ -2528,14 +2628,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             return fetchAllRows(
                 entry.query,
                 entry.result,
-                tab.schema ?? activeSchema,
+                resolveTabQuerySchema(tab, isMultiDb, selectedDatabases, activeSchema),
                 entry.activeTable,
                 tab.id,
                 tab.database,
                 entry.pkColumns,
             );
         },
-        [activeSchema, fetchAllRows],
+        [activeSchema, fetchAllRows, isMultiDb, selectedDatabases],
     );
 
     const copyAllRows = useCallback(
@@ -2756,6 +2856,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ? `${runButtonBase} · ${t('editor.runAll')} (${isMac ? 'Cmd+Shift+Enter' : 'Ctrl+Shift+Enter'})`
             : runButtonBase;
 
+    // A run started in the main window's editor: page 1, and allowed to ask for
+    // parameters even while the tab's results are detached.
+    const runFromEditor = useCallback(
+        (sql: string, tabId?: string) =>
+            runQuery(
+                sql,
+                1,
+                tabId,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    fromEditor: true,
+                },
+            ),
+        [runQuery],
+    );
+
     const handleRunAll = useCallback(() => {
         if (!activeTab || activeTab.type === 'plugin-workspace') return;
         // Prefer the live editor content — activeTab.query lags behind by the
@@ -2824,18 +2945,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (selectedQueries.length > 1) {
                     runMultipleQueries(selectedQueries);
                 } else {
-                    runQuery(selectedQueries[0] || selectedText!, 1);
+                    runFromEditor(selectedQueries[0] || selectedText!);
                 }
                 return;
             }
             case 'whole':
-                runQuery(queries[0] || fullText, 1);
+                runFromEditor(queries[0] || fullText);
                 return;
             case 'statement': {
                 const statement = getStatementAtCursor(editor, activeDialect);
                 // Only undefined without a model/position; the first statement is
                 // what the cursor resolution would have picked then.
-                runQuery(statement?.text ?? queries[0], 1);
+                runFromEditor(statement?.text ?? queries[0]);
                 return;
             }
             case 'pick':
@@ -2843,7 +2964,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 setIsQuerySelectionModalOpen(true);
                 return;
         }
-    }, [activeTab, activeDialect, runQuery, runMultipleQueries, settings.runStatementUnderCursor]);
+    }, [
+        activeTab,
+        activeDialect,
+        runQuery,
+        runFromEditor,
+        runMultipleQueries,
+        settings.runStatementUnderCursor,
+    ]);
 
     const getEditorCommands = useCallback<NonNullable<CommandScope['getEditorCommands']>>(() => {
         if (!activeTab) return null;
@@ -3210,7 +3338,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 throw new Error('No active connection');
             }
             const connectionId = currentTab.connectionId;
-            const schema = currentTab.schema ?? activeSchema;
+            const schema = resolveTabQuerySchema(
+                currentTab,
+                isMultiDb,
+                selectedDatabases,
+                activeSchema,
+            );
             const table = currentTab.activeTable;
             return getAutoRefreshSchedule(currentTab.id).run(async () => {
                 const targetTab = tabsRef.current.find((tab) => tab.id === currentTab.id);
@@ -3220,7 +3353,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     activeConnectionIdRef.current !== connectionId ||
                     targetTab.connectionId !== connectionId ||
                     targetTab.activeTable !== table ||
-                    (targetTab.schema ?? activeSchema) !== schema
+                    resolveTabQuerySchema(targetTab, isMultiDb, selectedDatabases, activeSchema) !==
+                        schema
                 ) {
                     throw new Error('The table changed before the values query could run');
                 }
@@ -3228,7 +3362,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 return task(currentTab, schema);
             });
         },
-        [activeSchema, getAutoRefreshSchedule],
+        [activeSchema, getAutoRefreshSchedule, isMultiDb, selectedDatabases],
     );
 
     // Runs a read-only query on the tab's own session so it sees the same rows
@@ -3300,9 +3434,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 sourceType,
             );
 
-            const targetSchema = activeCapabilities?.schemas
-                ? getReferencedSchema(fk, currentTab.schema)
-                : undefined;
+            // In the flat multi-database layout (MySQL) the source tab's
+            // database is its schema: keep it, or the new tab would fall back
+            // to the first selected database (#1674).
+            const sourceSchema = isMultiDb
+                ? resolveTabQuerySchema(currentTab, isMultiDb, selectedDatabases, activeSchema)
+                : currentTab.schema;
+            const targetSchema =
+                activeCapabilities?.schemas || isMultiDb
+                    ? getReferencedSchema(fk, sourceSchema)
+                    : undefined;
 
             const newTabId = addTab({
                 type: 'table',
@@ -3335,7 +3476,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 runQuery(undefined, 1, newTabId, undefined, filterClause, '', undefined);
             }, 0);
         },
-        [activeConnectionId, activeDriver, activeCapabilities, addTab, updateTab, runQuery],
+        [
+            activeConnectionId,
+            activeDriver,
+            activeCapabilities,
+            isMultiDb,
+            selectedDatabases,
+            activeSchema,
+            addTab,
+            updateTab,
+            runQuery,
+        ],
     );
 
     // Filtering by a value from the grid (e.g. a top value in the column
@@ -4026,7 +4177,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Fetch table columns. Use the tab's own schema (not the connection-level
             // activeSchema) so a nested multi-db tab on a non-default schema fetches
             // columns from the right one.
-            const tabSchema = activeTab?.schema ?? activeSchema;
+            const tabSchema = activeTabQuerySchema;
             const columns = await client.call('get_columns', {
                 connectionId: activeConnectionId,
                 tableName: activeTab.activeTable,
@@ -4145,7 +4296,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         updateTab,
         t,
         settings.resultPageSize,
-        activeSchema,
+        activeTabQuerySchema,
         showAlert,
     ]);
 
@@ -4209,7 +4360,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 // Fetch columns for validation. Use the tab's own schema (not the
                 // connection-level activeSchema) so a nested multi-db tab on a
                 // non-default schema validates against the right columns.
-                const tabSchema = activeTab?.schema ?? activeSchema;
+                const tabSchema = activeTabQuerySchema;
                 const columns = await client.call('get_columns', {
                     connectionId: activeConnectionId,
                     tableName: activeTable,
@@ -4276,7 +4427,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const dataChangeScope = getTableDataChangeScope(
                 activeCapabilities,
-                activeTab?.schema,
+                isMultiDb ? activeTabQuerySchema : activeTab?.schema,
                 activeSchema,
                 activeTab?.database,
             );
@@ -4477,6 +4628,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         t,
         applyToAll,
         activeSchema,
+        activeTabQuerySchema,
+        isMultiDb,
         activeCapabilities,
         showAlert,
         rowIdentity,
@@ -4517,7 +4670,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const targetTab = tabsRef.current.find((tab) => tab.id === targetTabId);
             const connectionId = targetTab?.connectionId ?? activeConnectionId;
             if (!connectionId || !sql.trim()) return;
-            const schema = targetTab?.schema ?? activeSchema ?? undefined;
+            const schema =
+                resolveTabQuerySchema(targetTab, isMultiDb, selectedDatabases, activeSchema) ??
+                undefined;
             const database = targetTab?.database;
             const generation = ++dmlPreviewGenerationRef.current;
             setDmlPreview(null);
@@ -4541,7 +4696,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
             setDmlPreviewLoading(false);
         },
-        [activeConnectionId, activeSchema, client],
+        [activeConnectionId, activeSchema, client, isMultiDb, selectedDatabases],
     );
 
     const requestDmlPreview = useCallback(
@@ -4937,13 +5092,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     useSqlAutocompleteRegistration(activeConnectionId, {
         monaco: monacoInstance,
-        schema: activeTab?.schema ?? activeSchema,
+        schema: activeTabQuerySchema,
         database: activeTab?.database,
         enabled: !isNotebookTab && !isUsersTab && !isPluginWorkspaceTab,
     });
 
     const sqlDiagnostics = useSqlDiagnosticsOptions(activeConnectionId, {
-        schema: activeTab?.schema ?? activeSchema,
+        schema: activeTabQuerySchema,
         database: activeTab?.database,
         enabled: !isNotebookTab && !isUsersTab,
     });
@@ -4956,7 +5111,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             !activeTab
         )
             return undefined;
-        const schema = activeTab.schema ?? activeSchema;
+        const schema = activeTabQuerySchema;
         const database = activeTab.database ?? activeDatabaseName;
         // Only use already-loaded metadata for this tab's exact namespace.
         const cached = inlineTables(
@@ -4982,6 +5137,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         settings.aiInlineCompletionEnabled,
         activeConnectionId,
         activeTab,
+        activeTabQuerySchema,
         activeSchema,
         activeDatabaseName,
         activeCapabilities,
@@ -5210,7 +5366,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ? activeResultEntry.query
             : activeTab.type === 'table' && activeTab.activeTable
               ? reconstructTableQuery(tabForQuery, activeCapabilities ?? activeDriver ?? undefined)
-              : activeTab.query;
+              : // The editor buffer can hold several statements; export the one
+                // whose result is shown.
+                (lastRunQueryRef.current[activeTab.id] ?? activeTab.query);
 
         if (!query || !query.trim()) return;
 
@@ -5252,7 +5410,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // schema-based multi-db tab (Postgres) carries its own `database`
             // field instead, since `schema` there is a real Postgres schema, not
             // the database name.
-            const targetDatabase = activeTab?.schema ?? activeSchema ?? undefined;
+            const targetDatabase =
+                resolveTabQuerySchema(activeTab, isMultiDb, selectedDatabases, activeSchema) ??
+                undefined;
             const databaseParam = activeTab?.database
                 ? {database: activeTab.database}
                 : isMultiDatabaseCapable(activeCapabilities) && targetDatabase
@@ -5371,42 +5531,61 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const tabTint = (percent: number) => tint(tabAccentColor, percent);
 
     return (
-        <div ref={editorRootRef} className="flex flex-col h-full bg-base">
+        <div
+            ref={editorRootRef}
+            className={clsx('relative flex flex-col h-full bg-base', verticalTabs && 'pl-56')}
+        >
             {commandPaletteScopeBridge}
             {/* Tab Bar — tinted with the active connection's accent color */}
             <div
-                className="flex items-center bg-elevated border-b border-default h-9 shrink-0"
+                className={clsx(
+                    'flex bg-elevated shrink-0',
+                    verticalTabs
+                        ? 'absolute left-0 top-0 bottom-0 z-20 w-56 flex-col border-r border-default'
+                        : 'items-center border-b border-default h-9',
+                )}
                 style={
                     tabBarAccent
                         ? {
-                              // Vertical accent wash (stronger at top) + accent-tinted bottom
+                              // Vertical accent wash (stronger at top) + accent-tinted edge
                               // border so the bar reads as part of the active connection.
                               backgroundImage: `linear-gradient(${tabBarAccent}30, ${tabBarAccent}20)`,
-                              borderBottomColor: `${tabBarAccent}50`,
+                              ...(verticalTabs
+                                  ? {borderRightColor: `${tabBarAccent}50`}
+                                  : {borderBottomColor: `${tabBarAccent}50`}),
                           }
                         : undefined
                 }
             >
-                <button
-                    onClick={() => scrollTabs('left')}
-                    disabled={!canScrollLeft}
-                    className="flex items-center justify-center w-7 h-full text-muted border-r border-default shrink-0 transition-colors disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:text-primary hover:enabled:bg-surface-secondary"
-                >
-                    <ChevronLeft size={14} />
-                </button>
-                <button
-                    onClick={() => scrollTabs('right')}
-                    disabled={!canScrollRight}
-                    className="flex items-center justify-center w-7 h-full text-muted border-r border-default shrink-0 transition-colors disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:text-primary hover:enabled:bg-surface-secondary"
-                >
-                    <ChevronRight size={14} />
-                </button>
+                {!verticalTabs && (
+                    <>
+                        <button
+                            onClick={() => scrollTabs('left')}
+                            disabled={!canScrollLeft}
+                            className="flex items-center justify-center w-7 h-full text-muted border-r border-default shrink-0 transition-colors disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:text-primary hover:enabled:bg-surface-secondary"
+                        >
+                            <ChevronLeft size={14} />
+                        </button>
+                        <button
+                            onClick={() => scrollTabs('right')}
+                            disabled={!canScrollRight}
+                            className="flex items-center justify-center w-7 h-full text-muted border-r border-default shrink-0 transition-colors disabled:opacity-30 disabled:cursor-not-allowed hover:enabled:text-primary hover:enabled:bg-surface-secondary"
+                        >
+                            <ChevronRight size={14} />
+                        </button>
+                    </>
+                )}
                 <div
                     ref={tabScrollRef}
                     onScroll={updateScrollArrows}
                     onDragOver={handleTabsContainerDragOver}
                     onDrop={handleTabsDrop}
-                    className="flex flex-1 overflow-x-auto no-scrollbar h-full relative"
+                    className={clsx(
+                        'flex flex-1 no-scrollbar relative',
+                        verticalTabs
+                            ? 'flex-col overflow-y-auto min-h-0'
+                            : 'overflow-x-auto h-full',
+                    )}
                 >
                     {/* Always mounted, so a screen reader announces when the active tab opens a transaction. */}
                     <span role="status" className="sr-only">
@@ -5448,7 +5627,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 }
                             }}
                             className={clsx(
-                                'flex items-center gap-2 px-3 h-full border-r border-default cursor-pointer min-w-[140px] max-w-[220px] text-xs transition-all duration-150 group relative select-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                                'flex items-center gap-2 px-3 cursor-pointer text-xs transition-all duration-150 group relative select-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                                verticalTabs
+                                    ? 'h-8 w-full shrink-0 border-b border-default'
+                                    : 'h-full border-r border-default min-w-[140px] max-w-[220px]',
                                 activeTabId === tab.id
                                     ? 'bg-base text-primary font-medium'
                                     : 'text-muted hover:bg-[var(--tab-hover)] hover:text-secondary',
@@ -5469,7 +5651,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         >
                             {activeTabId === tab.id && (
                                 <div
-                                    className="absolute top-0 left-0 right-0 h-[2px] rounded-b-sm"
+                                    className={
+                                        verticalTabs
+                                            ? 'absolute top-0 bottom-0 left-0 w-[2px] rounded-r-sm'
+                                            : 'absolute top-0 left-0 right-0 h-[2px] rounded-b-sm'
+                                    }
                                     style={{
                                         backgroundColor: `${tabTint(80)}`,
                                         boxShadow: `0 0 5px ${tabTint(35)}`,
@@ -5611,59 +5797,76 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             )}
                         </div>
                     ))}
-                    {dragTabId && dropIndicatorLeft !== null && (
+                    {dragTabId && dropIndicatorOffset !== null && (
                         <div
-                            className="absolute top-0 bottom-0 w-0.5 pointer-events-none z-10"
-                            style={{left: dropIndicatorLeft, backgroundColor: tabAccentColor}}
+                            className={clsx(
+                                'absolute pointer-events-none z-10',
+                                verticalTabs ? 'left-0 right-0 h-0.5' : 'top-0 bottom-0 w-0.5',
+                            )}
+                            style={{
+                                ...(verticalTabs
+                                    ? {top: dropIndicatorOffset}
+                                    : {left: dropIndicatorOffset}),
+                                backgroundColor: tabAccentColor,
+                            }}
                         />
                     )}
                 </div>
-                <button
-                    onClick={() =>
-                        addTab({
-                            type: 'console',
-                            ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
-                        })
+                {/* Beside the tabs when horizontal, a row above them when vertical. */}
+                <div
+                    className={
+                        verticalTabs
+                            ? 'order-first flex h-9 shrink-0 border-b border-default [&>:first-child]:border-l-0'
+                            : 'contents'
                     }
-                    className="flex items-center justify-center w-9 h-full text-muted hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
-                    title={t('editor.newConsole')}
                 >
-                    <Plus size={16} />
-                </button>
-                <button
-                    onClick={handleOpenSqlFile}
-                    className="flex items-center justify-center w-9 h-full text-accent-info hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
-                    title={t('editor.openSqlFile')}
-                >
-                    <FolderOpen size={16} />
-                </button>
-                <button
-                    onClick={() => addTab({type: 'query_builder'})}
-                    className="flex items-center justify-center w-9 h-full text-accent-secondary hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
-                    title={t('editor.newVisualQuery')}
-                >
-                    <Network size={16} />
-                </button>
-                <button
-                    onClick={async () => {
-                        if (!activeConnectionId) return;
-                        const title = 'Notebook';
-                        const {notebookId} = await createNotebook(
-                            title,
-                            activeConnectionId,
-                            client,
-                        );
-                        addTab({
-                            type: 'notebook',
-                            notebookId,
-                            ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
-                        });
-                    }}
-                    className="flex items-center justify-center w-9 h-full text-accent-warning hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
-                    title={t('editor.newNotebook')}
-                >
-                    <BookOpen size={16} />
-                </button>
+                    <button
+                        onClick={() =>
+                            addTab({
+                                type: 'console',
+                                ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
+                            })
+                        }
+                        className="flex items-center justify-center w-9 h-full text-muted hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
+                        title={t('editor.newConsole')}
+                    >
+                        <Plus size={16} />
+                    </button>
+                    <button
+                        onClick={handleOpenSqlFile}
+                        className="flex items-center justify-center w-9 h-full text-accent-info hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
+                        title={t('editor.openSqlFile')}
+                    >
+                        <FolderOpen size={16} />
+                    </button>
+                    <button
+                        onClick={() => addTab({type: 'query_builder'})}
+                        className="flex items-center justify-center w-9 h-full text-accent-secondary hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
+                        title={t('editor.newVisualQuery')}
+                    >
+                        <Network size={16} />
+                    </button>
+                    <button
+                        onClick={async () => {
+                            if (!activeConnectionId) return;
+                            const title = 'Notebook';
+                            const {notebookId} = await createNotebook(
+                                title,
+                                activeConnectionId,
+                                client,
+                            );
+                            addTab({
+                                type: 'notebook',
+                                notebookId,
+                                ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
+                            });
+                        }}
+                        className="flex items-center justify-center w-9 h-full text-accent-warning hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
+                        title={t('editor.newNotebook')}
+                    >
+                        <BookOpen size={16} />
+                    </button>
+                </div>
             </div>
 
             {/* Toolbar — hidden for full-height workspace, notebook and users tabs. A size container so buttons can
@@ -6193,6 +6396,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 }}
                                 onRun={handleRunButton}
                                 onRunAll={handleRunAll}
+                                onRunStatement={
+                                    settings.editorStatementRunButtons !== false && !tab.readOnly
+                                        ? (sql) => runFromEditor(sql, tab.id)
+                                        : undefined
+                                }
                                 onRunContextChange={isActive ? handleRunContextChange : undefined}
                                 onMount={(editor, monaco) =>
                                     handleEditorMount(editor, monaco, tab.id)
@@ -6976,6 +7184,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 data={activeTab.result?.rows || []}
                                                 tableName={activeTab.activeTable}
                                                 pkColumns={rowIdentity?.columns ?? null}
+                                                isKeyless={rowIdentity?.isKeyless}
                                                 autoIncrementColumns={
                                                     activeTab.autoIncrementColumns
                                                 }
@@ -6997,7 +7206,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         : undefined
                                                 }
                                                 connectionId={activeConnectionId}
-                                                schema={activeTab.schema ?? activeSchema}
+                                                schema={activeTabQuerySchema}
                                                 database={activeTab.database}
                                                 onRefresh={handleRefresh}
                                                 onEditingChange={handleEditingChange}
@@ -7015,7 +7224,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                     handleMarkMultipleForDeletion
                                                 }
                                                 onDuplicateRow={handleDuplicateRow}
-                                                selectedRows={new Set(activeTab.selectedRows || [])}
+                                                selectedRows={selectedRowIndices}
                                                 onSelectionChange={handleSelectionChange}
                                                 copyFormat={copyFormat}
                                                 csvDelimiter={csvDelimiter}
@@ -7061,7 +7270,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             connectionId={activeConnectionId}
                                             driver={activeDriver}
                                             capabilities={activeCapabilities}
-                                            schema={activeTab?.schema ?? activeSchema}
+                                            schema={activeTabQuerySchema}
                                             database={
                                                 activeTab?.database ??
                                                 activeDatabaseName ??
@@ -7121,6 +7330,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 onClose={() => setIsQuerySelectionModalOpen(false)}
             />
             <ConfirmModal
+                key={dangerousQuery?.confirmationId}
                 isOpen={!!dangerousQuery}
                 onClose={() => resolveDangerousQuery(false)}
                 onConfirm={() => resolveDangerousQuery(true)}
@@ -7177,7 +7387,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 isOpen={isAiModalOpen}
                 onClose={() => setIsAiModalOpen(false)}
                 connectionId={activeConnectionId ?? undefined}
-                schema={activeTab?.schema ?? activeSchema ?? undefined}
+                schema={activeTabQuerySchema ?? undefined}
                 database={activeTab?.database}
                 initialPrompt={aiFixPrompt ?? undefined}
                 onInsert={(q) => {
@@ -7201,7 +7411,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }}
                 query={visualExplainQuery ?? activeTab?.query ?? ''}
                 connectionId={activeConnectionId ?? ''}
-                schema={activeTab?.schema ?? activeSchema ?? undefined}
+                schema={activeTabQuerySchema ?? undefined}
                 database={activeTab?.database}
             />
             <ExplainSelectionModal

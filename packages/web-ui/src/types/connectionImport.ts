@@ -12,6 +12,8 @@ export interface ImportSourceInfo {
     readsPasswordsFromKeychain: boolean;
     needsFile: boolean;
     manualPathSupported: boolean;
+    /** Picker group of the source (e.g. "jetbrains"); absent for a source shown on its own. */
+    group?: string;
 }
 
 export type ImportItemStatus =
