@@ -693,7 +693,7 @@ const SourcePicker = ({
             </div>
 
             <div className="space-y-1.5">
-                {entries.length === 0 && (
+                {entries.length === 0 && query.trim() !== '' && (
                     <p className="py-6 text-center text-sm text-muted">
                         {t('connections.importFromApp.noSourcesMatch')}
                     </p>
