@@ -96,11 +96,8 @@ describe('useAppMenu', () => {
         expect(checkForUpdatesMock).not.toHaveBeenCalled();
     });
 
-    it.each([
-        ['a check is running', () => (isChecking = true)],
-        ['an update is downloading', () => (isDownloading = true)],
-    ])('does not start another update check while %s', async (_case, arrange) => {
-        arrange();
+    it('does not start an update check while an update is downloading', async () => {
+        isDownloading = true;
         renderHook(() => useAppMenu());
         await waitFor(() => expect(setAppMenuMock).toHaveBeenCalled());
 
@@ -108,6 +105,16 @@ describe('useAppMenu', () => {
 
         expect(navigateMock).toHaveBeenCalledWith('/settings?tab=info');
         expect(checkForUpdatesMock).not.toHaveBeenCalled();
+    });
+
+    it('still asks for a forced check while another check is running', async () => {
+        isChecking = true;
+        renderHook(() => useAppMenu());
+        await waitFor(() => expect(setAppMenuMock).toHaveBeenCalled());
+
+        clickItem('check_for_updates');
+
+        expect(checkForUpdatesMock).toHaveBeenCalledWith(true);
     });
 
     it('brings the main window to the front for in-app actions only', async () => {

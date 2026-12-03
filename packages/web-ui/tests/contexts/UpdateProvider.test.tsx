@@ -423,6 +423,45 @@ describe('UpdateProvider', () => {
         expect(hook.current.isChecking).toBe(false);
     });
 
+    it('does not send a second request while a manual check is running', async () => {
+        const pending: ((value: UpdateCheckResult) => void)[] = [];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_installation_source') return Promise.resolve(null);
+            if (cmd === 'check_for_updates') {
+                return new Promise((resolve) => pending.push(resolve));
+            }
+            if (cmd === 'get_config') return Promise.resolve({autoCheckUpdatesOnStartup: false});
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(UpdateProvider, null, children);
+        const {result: hook} = renderHook(() => useUpdate(), {wrapper});
+
+        let manual!: Promise<void>;
+        await act(async () => {
+            manual = hook.current.checkForUpdates(true);
+            await hook.current.checkForUpdates(true);
+        });
+        expect(pending).toHaveLength(1);
+
+        await act(async () => {
+            pending[0]({
+                hasUpdate: false,
+                currentVersion: '1.0.0',
+                latestVersion: '1.0.0',
+                releaseNotes: '',
+                releaseUrl: '',
+                publishedAt: '',
+                downloadUrls: [],
+            });
+            await manual;
+        });
+        expect(hook.current.isChecking).toBe(false);
+        expect(hook.current.isUpToDate).toBe(true);
+    });
+
     it('stays checking until the latest of two overlapping checks finishes', async () => {
         const upToDate: UpdateCheckResult = {
             hasUpdate: false,

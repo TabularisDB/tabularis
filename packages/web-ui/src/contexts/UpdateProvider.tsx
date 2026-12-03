@@ -29,10 +29,11 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
     const [isUpToDate, setIsUpToDate] = useState(false);
     const [installationSource, setInstallationSource] = useState<string | null>(null);
     // Checks can overlap (the startup check and a manual one). Only the latest
-    // check may write its result and clear isChecking. A background check never
-    // starts while another check runs, so it cannot replace a manual result.
+    // check may write its result and clear isChecking. A manual check replaces a
+    // running background check, while a background check never starts while
+    // another check runs, so it cannot replace a manual result.
     const latestCheckRef = useRef(0);
-    const checkRunningRef = useRef(false);
+    const runningCheckRef = useRef<'background' | 'manual' | null>(null);
 
     // Native updater events do not exist in browser-hosted sessions.
     useEffect(() => {
@@ -55,11 +56,12 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
     const checkForUpdates = useCallback(
         async (force = false) => {
             if (!nativeUpdater) return;
-            if (!force && checkRunningRef.current) return;
+            const running = runningCheckRef.current;
+            if (running === 'manual' || (running && !force)) return;
 
             const check = ++latestCheckRef.current;
             const isLatest = () => check === latestCheckRef.current;
-            checkRunningRef.current = true;
+            runningCheckRef.current = force ? 'manual' : 'background';
             setIsChecking(true);
             setError(null);
             setIsUpToDate(false);
@@ -100,7 +102,7 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                 setIsUpToDate(false);
             } finally {
                 if (isLatest()) {
-                    checkRunningRef.current = false;
+                    runningCheckRef.current = null;
                     setIsChecking(false);
                 }
             }

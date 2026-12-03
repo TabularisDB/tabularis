@@ -26,8 +26,7 @@ export function useAppMenu() {
     const navigate = useNavigate();
     const {openPalette} = useCommandPaletteDispatch();
     const {isMac} = useKeybindings();
-    const {checkForUpdates, installationSource, isChecking, isDownloading, updaterMode} =
-        useUpdate();
+    const {checkForUpdates, installationSource, isDownloading, updaterMode} = useUpdate();
 
     const enabled = shouldInstallAppMenu({
         environment: platform.negotiation.environment,
@@ -41,7 +40,7 @@ export function useAppMenu() {
                 // The Info tab shows the result of the check.
                 navigate(APP_MENU_SETTINGS_INFO_PATH);
                 const canCheck = updaterMode === 'native' && !installationSource;
-                if (canCheck && !isChecking && !isDownloading) void checkForUpdates(true);
+                if (canCheck && !isDownloading) void checkForUpdates(true);
             },
             open_settings: () => navigate('/settings'),
             new_connection: () => navigate('/connections', {state: {openNew: true}}),
@@ -59,7 +58,6 @@ export function useAppMenu() {
         [
             checkForUpdates,
             installationSource,
-            isChecking,
             isDownloading,
             navigate,
             openPalette,
