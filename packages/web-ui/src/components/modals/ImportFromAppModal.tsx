@@ -765,7 +765,7 @@ const SourcePicker = ({
             <button
                 type="button"
                 onClick={onOpenSupportedSources}
-                className="inline-flex items-center gap-1.5 text-xs text-secondary underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                className="inline-flex items-center gap-1.5 text-xs text-accent underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
             >
                 <ExternalLink size={12} aria-hidden="true" />
                 {t('connections.importFromApp.viewAllSources')}
