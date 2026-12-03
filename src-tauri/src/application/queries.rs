@@ -374,7 +374,7 @@ pub async fn execute_query(
         .as_ref()
         .map(|session| session.key().to_string());
     let manual_commit = run.manual_commit();
-    let task = spawn_in_session(tab_session.take(), async move {
+    let (task, cancel) = spawn_in_session(tab_session.take(), async move {
         if params.read_only {
             if let Some(id) = task_session.as_deref() {
                 driver.release_session(id).await;
@@ -406,7 +406,7 @@ pub async fn execute_query(
     let _registration = QueryTaskRegistration::new(
         cancellation,
         cancellation_slot(scope, &connection_id),
-        Arc::new(task.abort_handle()),
+        Arc::new(cancel),
     );
     let (result, mut tab_session) = split_held(task.await);
     if !matches!(&result, Ok(Ok(_))) {
@@ -574,7 +574,7 @@ pub async fn execute_query_batch(
         .as_ref()
         .map(|session| session.key().to_string());
     let manual_commit = run.manual_commit();
-    let task = spawn_in_session(tab_session.take(), async move {
+    let (task, cancel) = spawn_in_session(tab_session.take(), async move {
         if params.read_only {
             if let Some(id) = task_session.as_deref() {
                 driver.release_session(id).await;
@@ -616,7 +616,7 @@ pub async fn execute_query_batch(
     let _registration = QueryTaskRegistration::new(
         cancellation,
         cancellation_slot(scope, &connection_id),
-        Arc::new(task.abort_handle()),
+        Arc::new(cancel),
     );
     let (result, mut tab_session) = split_held(task.await);
     if !matches!(&result, Ok(Ok(_))) {
@@ -897,31 +897,49 @@ pub(super) async fn driver_and_params(
     Ok((driver, params))
 }
 
-/// Run `work` in a task that holds the run's tab-session operation until the
-/// task itself stops. Aborting a task only stops it at its next await, after
+/// The task of a [`spawn_in_session`] run: the work's outcome and the
+/// operation it handed back.
+type SessionTask<T> = tokio::task::JoinHandle<(
+    Result<T, tokio::task::JoinError>,
+    Option<super::query_sessions::SessionOperation>,
+)>;
+
+/// Run `work` in its own task, and return a task that holds the run's
+/// tab-session operation until the work stopped, with the handle that
+/// cancels the work. Aborting a task only stops it at its next await, after
 /// any call it already sent to the driver, so the operation must not end
 /// before: a Commit or Rollback accepted earlier could reach the driver ahead
-/// of that call.
+/// of that call. A cancelled run still hands its operation back, so the
+/// caller can ask the driver what the run left.
 fn spawn_in_session<T: Send + 'static>(
     session: Option<super::query_sessions::SessionOperation>,
     work: impl std::future::Future<Output = T> + Send + 'static,
-) -> tokio::task::JoinHandle<(T, Option<super::query_sessions::SessionOperation>)> {
-    tokio::spawn(async move {
+) -> (SessionTask<T>, AbortHandle) {
+    let work = tokio::spawn(work);
+    let cancel = work.abort_handle();
+    let task = tokio::spawn(async move {
         let held = session;
         (work.await, held)
-    })
+    });
+    (task, cancel)
 }
 
 /// The outcome of a [`spawn_in_session`] task, and the operation it handed
-/// back. A task that was cancelled or panicked ended its operation itself.
+/// back. A task that panicked ended its operation itself.
 fn split_held<T>(
-    joined: Result<(T, Option<super::query_sessions::SessionOperation>), tokio::task::JoinError>,
+    joined: Result<
+        (
+            Result<T, tokio::task::JoinError>,
+            Option<super::query_sessions::SessionOperation>,
+        ),
+        tokio::task::JoinError,
+    >,
 ) -> (
     Result<T, tokio::task::JoinError>,
     Option<super::query_sessions::SessionOperation>,
 ) {
     match joined {
-        Ok((outcome, session)) => (Ok(outcome), session),
+        Ok((outcome, session)) => (outcome, session),
         Err(error) => (Err(error), None),
     }
 }

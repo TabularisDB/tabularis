@@ -223,7 +223,7 @@ async fn an_abandoned_run_holds_its_session_until_its_task_stops() {
         || super::super::query_sessions::register(owner, "db", "tab", driver.clone(), true);
     let first = register().unwrap();
     let (finish, finished) = tokio::sync::oneshot::channel::<()>();
-    let task = spawn_in_session(Some(first), async move {
+    let (task, _cancel) = spawn_in_session(Some(first), async move {
         // The driver call is still on its way.
         let _ = finished.await;
     });
@@ -247,4 +247,40 @@ async fn an_abandoned_run_holds_its_session_until_its_task_stops() {
         }
     }
     assert!(freed, "the session is free once the task stopped");
+}
+
+#[tokio::test]
+async fn a_cancelled_run_reports_the_state_the_driver_holds() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    // The cancelled statement was a ROLLBACK the driver already ran.
+    let driver: Arc<dyn DatabaseDriver> =
+        Arc::new(crate::plugins::driver::test_manual_commit_driver(|_| {
+            Ok(serde_json::json!({"in_transaction": false}))
+        }));
+    let owner = Some(Uuid::new_v4());
+    let run =
+        super::super::query_sessions::register(owner, "db", "tab", driver.clone(), true).unwrap();
+    let (task, cancel) = spawn_in_session(Some(run), std::future::pending::<()>());
+
+    cancel.abort();
+    let (outcome, held) = split_held(task.await);
+    assert!(outcome.unwrap_err().is_cancelled());
+    let nothing = super::super::query_sessions::PendingChange::default();
+    report_held_state(&runtime, driver.as_ref(), held, nothing).await;
+
+    assert!(
+        super::super::query_sessions::open_transactions(owner, "db").is_empty(),
+        "the driver said no transaction is left"
+    );
+    super::super::query_sessions::release(&runtime, owner, "db", "tab")
+        .await
+        .unwrap();
 }
