@@ -36,7 +36,11 @@ function renderGrid(
 ) {
     const currentColumns = withDateEditor ? dateColumns : columns;
     const currentData = withDateEditor ? dateData : data;
-    const result = (loaded: boolean, hiddenColumns?: ReadonlySet<number>) => (
+    const result = (
+        loaded: boolean,
+        hiddenColumns?: ReadonlySet<number>,
+        isTransposed = transposed,
+    ) => (
         <KeybindingsContext.Provider
             value={{
                 shortcuts: [],
@@ -65,7 +69,7 @@ function renderGrid(
                     data={loaded ? currentData : []}
                     selectedRows={selectedRows}
                     onSelectionChange={onSelectionChange}
-                    transposed={transposed}
+                    transposed={isTransposed}
                     hiddenColumns={hiddenColumns}
                     readonly={!withDateEditor}
                     tableName={withDateEditor ? 'events' : undefined}
@@ -99,6 +103,7 @@ function renderGrid(
         freezeThroughSecond,
         load: (loaded: boolean) => view.rerender(result(loaded)),
         hideColumn: (index: number) => view.rerender(result(true, new Set([index]))),
+        transpose: () => view.rerender(result(true, undefined, true)),
         unmount: view.unmount,
     };
 }
@@ -256,6 +261,104 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
         await nextFrame();
         expectFrame(100, '199px', 1, '300px');
         expect(grid().scrollLeft).toBe(30);
+    });
+
+    it.each(['mouseup', 'Escape'])(
+        'reveals only the latest selection when the resize preview ends via %s',
+        async (end) => {
+            const {grid, header, cell, freezeThroughSecond} = renderGrid(false);
+            await freezeThroughSecond();
+            const handle = within(header(0)).getByRole('separator');
+            const reveal = vi.mocked(Element.prototype.scrollIntoView);
+            fireEvent.click(cell(0));
+            await nextFrame();
+            reveal.mockClear();
+
+            fireEvent.mouseDown(handle, {button: 0, clientX: 200});
+            fireEvent.mouseMove(window, {clientX: 260});
+            await nextFrame();
+            expect(handle).toHaveAttribute('aria-valuenow', '160');
+
+            fireEvent.keyDown(grid(), {key: 'ArrowRight'});
+            fireEvent.keyDown(grid(), {key: 'ArrowRight'});
+            expect(cell(2)).toHaveClass('ring-accent-primary');
+            await nextFrame();
+            expect(reveal).not.toHaveBeenCalled();
+
+            if (end === 'Escape') fireEvent.keyDown(window, {key: 'Escape'});
+            else fireEvent.mouseUp(window);
+            expect(handle).toHaveAttribute('aria-valuenow', end === 'Escape' ? '100' : '160');
+            await nextFrame();
+            expect(reveal.mock.contexts).toEqual([cell(2)]);
+        },
+    );
+
+    it('does not reveal an unchanged selection when a resize preview ends', async () => {
+        const {header, cell, freezeThroughSecond} = renderGrid(false);
+        await freezeThroughSecond();
+        const handle = within(header(0)).getByRole('separator');
+        const reveal = vi.mocked(Element.prototype.scrollIntoView);
+        fireEvent.click(cell(2));
+        await nextFrame();
+        expect(reveal.mock.contexts).toContain(cell(2));
+        reveal.mockClear();
+
+        fireEvent.mouseDown(handle, {button: 0, clientX: 200});
+        fireEvent.mouseMove(window, {clientX: 260});
+        await nextFrame();
+        expect(handle).toHaveAttribute('aria-valuenow', '160');
+        fireEvent.mouseUp(window);
+        await nextFrame();
+        expect(reveal).not.toHaveBeenCalled();
+    });
+
+    it('drops the deferred selection reveal when Find takes focus before the preview ends', async () => {
+        const {grid, header, cell, freezeThroughSecond} = renderGrid(false);
+        await freezeThroughSecond();
+        const handle = within(header(0)).getByRole('separator');
+        const reveal = vi.mocked(Element.prototype.scrollIntoView);
+        fireEvent.click(cell(0));
+        await nextFrame();
+        reveal.mockClear();
+
+        fireEvent.mouseDown(handle, {button: 0, clientX: 200});
+        fireEvent.mouseMove(window, {clientX: 260});
+        await nextFrame();
+        expect(handle).toHaveAttribute('aria-valuenow', '160');
+        fireEvent.keyDown(grid(), {key: 'ArrowRight'});
+        fireEvent.keyDown(grid(), {key: 'f', ctrlKey: true});
+        const input = screen.getByRole('searchbox');
+        expect(input).toHaveFocus();
+        fireEvent.mouseUp(window);
+        await nextFrame();
+        expect(reveal).not.toHaveBeenCalled();
+        expect(input).toHaveFocus();
+    });
+
+    it('reveals the current cell once in the transposed layout when the switch ends the preview', async () => {
+        const {grid, header, cell, freezeThroughSecond, transpose} = renderGrid(false);
+        await freezeThroughSecond();
+        const handle = within(header(0)).getByRole('separator');
+        const reveal = vi.mocked(Element.prototype.scrollIntoView);
+        fireEvent.click(cell(1));
+        await nextFrame();
+        reveal.mockClear();
+
+        fireEvent.mouseDown(handle, {button: 0, clientX: 200});
+        fireEvent.mouseMove(window, {clientX: 260});
+        await nextFrame();
+        expect(handle).toHaveAttribute('aria-valuenow', '160');
+        fireEvent.keyDown(grid(), {key: 'ArrowRight'});
+        await nextFrame();
+        expect(reveal).not.toHaveBeenCalled();
+
+        const normalCell = cell(2);
+        transpose();
+        fireEvent.mouseUp(window);
+        await nextFrame();
+        expect(cell(2)).not.toBe(normalCell);
+        expect(cell(2)).toHaveClass('ring-accent-primary');
+        expect(reveal.mock.contexts).toEqual([cell(2)]);
     });
 
     it.each([false, true])(

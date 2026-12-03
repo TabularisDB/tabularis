@@ -3962,44 +3962,85 @@ export const DataGrid = React.memo(function DataGrid({
 
     // The virtualizer covers the record axis (horizontal in transpose); the
     // cell covers the other. Read the current geometry without reacting to it.
+    const isResizePreviewActive = resizePreview !== null;
     const selectionRevealRef = useRef({
         recordAxisVirtualizer,
         scrollCellIntoView,
-        findInputRef,
-        resizePreview,
+        isResizePreviewActive,
     });
     useLayoutEffect(() => {
         selectionRevealRef.current = {
             recordAxisVirtualizer,
             scrollCellIntoView,
-            findInputRef,
-            resizePreview,
+            isResizePreviewActive,
         };
-    }, [recordAxisVirtualizer, scrollCellIntoView, findInputRef, resizePreview]);
+    }, [recordAxisVirtualizer, scrollCellIntoView, isResizePreviewActive]);
+    const pendingSelectionRevealRef = useRef<{
+        rowIndex: number;
+        colIndex: number;
+        transposed: boolean;
+    } | null>(null);
+    const isFindBarFocused = useCallback(
+        () => findInputRef.current?.closest('[role="search"]')?.contains(document.activeElement),
+        [findInputRef],
+    );
+    const runSelectionReveal = useCallback(
+        (rowIndex: number, colIndex: number) => {
+            const parent = parentRef.current;
+            if (!parent || isFindBarFocused()) return;
+            selectionRevealRef.current.recordAxisVirtualizer.scrollToIndex(rowIndex, {
+                align: 'auto',
+            });
+            // A virtualized row may mount on the next frame (e.g. after PageDown).
+            const frame = requestAnimationFrame(() => {
+                if (
+                    parentRef.current !== parent ||
+                    selectionRevealRef.current.isResizePreviewActive ||
+                    isFindBarFocused()
+                ) {
+                    return;
+                }
+                const cell = parent.querySelector<HTMLTableCellElement>(
+                    `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
+                );
+                if (cell) selectionRevealRef.current.scrollCellIntoView(cell);
+            });
+            return () => cancelAnimationFrame(frame);
+        },
+        [isFindBarFocused],
+    );
     const {rowIndex: revealRow, colIndex: revealCol} = focusedCell
         ? getRangeCursor(focusedCell, cellRange)
         : {};
     useEffect(() => {
-        if (revealRow === undefined || revealCol === undefined) return;
-        const {recordAxisVirtualizer, findInputRef, resizePreview} = selectionRevealRef.current;
-        const parent = parentRef.current;
-        if (!parent || resizePreview) return;
+        pendingSelectionRevealRef.current = null;
         // While using this grid's Find bar, keep its match as the scroll target.
-        if (findInputRef.current?.closest('[role="search"]')?.contains(document.activeElement)) {
+        if (revealRow === undefined || revealCol === undefined || isFindBarFocused()) return;
+        if (selectionRevealRef.current.isResizePreviewActive) {
+            pendingSelectionRevealRef.current = {
+                rowIndex: revealRow,
+                colIndex: revealCol,
+                transposed,
+            };
             return;
         }
-        recordAxisVirtualizer.scrollToIndex(revealRow, {align: 'auto'});
-        // A virtualized row may mount on the next frame (e.g. after PageDown).
-        const frame = requestAnimationFrame(() => {
-            const cell = parent.querySelector<HTMLTableCellElement>(
-                `td[data-row-index="${revealRow}"][data-col-index="${revealCol}"]`,
-            );
-            if (cell && !selectionRevealRef.current.resizePreview) {
-                selectionRevealRef.current.scrollCellIntoView(cell);
-            }
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [revealRow, revealCol, transposed]);
+        return runSelectionReveal(revealRow, revealCol);
+    }, [revealRow, revealCol, transposed, isFindBarFocused, runSelectionReveal]);
+
+    // Ending a preview resumes a deferred selection change, not an old selection.
+    useEffect(() => {
+        if (isResizePreviewActive) return;
+        const pending = pendingSelectionRevealRef.current;
+        pendingSelectionRevealRef.current = null;
+        if (
+            pending &&
+            pending.rowIndex === revealRow &&
+            pending.colIndex === revealCol &&
+            pending.transposed === transposed
+        ) {
+            return runSelectionReveal(pending.rowIndex, pending.colIndex);
+        }
+    }, [isResizePreviewActive, revealRow, revealCol, transposed, runSelectionReveal]);
 
     // Handle keyboard shortcuts
     useEffect(() => {
