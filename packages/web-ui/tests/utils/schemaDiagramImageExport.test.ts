@@ -1,10 +1,17 @@
-import {describe, it, expect} from 'vitest';
+import {describe, it, expect, vi} from 'vitest';
+import {toSvg} from 'html-to-image';
 import {
     computeDiagramExportBounds,
+    exportDiagramImage,
     IMAGE_EXPORT_PADDING,
     isExcludedFromCapture,
     PNG_EXPORT_PIXEL_RATIO,
 } from '@/utils/schemaDiagramImageExport';
+
+vi.mock('html-to-image', () => ({
+    toBlob: vi.fn(),
+    toSvg: vi.fn(),
+}));
 
 describe('isExcludedFromCapture', () => {
     it('should keep text nodes inside node labels (no classList)', () => {
@@ -70,6 +77,43 @@ describe('schemaDiagramImageExport', () => {
     describe('export constants', () => {
         it('should render PNG at 2x for sharp text', () => {
             expect(PNG_EXPORT_PIXEL_RATIO).toBe(2);
+        });
+    });
+
+    describe('exportDiagramImage', () => {
+        it('should pass a filter that keeps the viewport and text nodes but drops panels', async () => {
+            // html-to-image keeps nodes whose filter returns true; passing
+            // the exclusion predicate directly would skip the viewport and
+            // bake the panels into the image.
+            const flow = document.createElement('div');
+            const viewport = document.createElement('div');
+            viewport.className = 'react-flow__viewport';
+            const node = document.createElement('div');
+            node.className = 'react-flow__node';
+            node.textContent = 'customers';
+            const controls = document.createElement('div');
+            controls.className = 'react-flow__controls';
+            viewport.appendChild(node);
+            flow.append(viewport, controls);
+            document.body.appendChild(flow);
+
+            vi.mocked(toSvg).mockResolvedValue(
+                'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns=%22x%22/%3E',
+            );
+
+            const bytes = await exportDiagramImage({
+                flowElement: flow,
+                background: '#ffffff',
+                format: 'svg',
+            });
+            expect(bytes.length).toBeGreaterThan(0);
+            expect(toSvg).toHaveBeenCalled();
+            const captureOptions = vi.mocked(toSvg).mock.calls[0][1] as unknown as {
+                filter: (node: Node) => boolean;
+            };
+            expect(captureOptions.filter(viewport)).toBe(true);
+            expect(captureOptions.filter(node.firstChild!)).toBe(true);
+            expect(captureOptions.filter(controls)).toBe(false);
         });
     });
 });

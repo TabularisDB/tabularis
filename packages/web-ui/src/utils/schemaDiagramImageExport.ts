@@ -150,7 +150,10 @@ export async function exportDiagramImage(options: DiagramImageExportOptions): Pr
             height: bounds.height,
             backgroundColor: background,
             pixelRatio: format === 'png' ? PNG_EXPORT_PIXEL_RATIO : 1,
-            filter: isExcludedFromCapture,
+            // html-to-image drops a node only when the filter returns false,
+            // so the exclusion predicate must be negated here: ordinary
+            // elements, the viewport and text nodes are kept, panels are not.
+            filter: (node: Node): boolean => !isExcludedFromCapture(node),
             style: {width: `${bounds.width}px`, height: `${bounds.height}px`},
         };
 
