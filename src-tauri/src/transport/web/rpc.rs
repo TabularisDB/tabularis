@@ -17,7 +17,7 @@ use crate::application::{
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    ManagedConnectionPolicy, PolicyDenial,
+    ManagedConnectionPolicy, PolicyDenial, RequestLease,
 };
 use crate::models::{
     ColumnDefinition, ConnectionAppearance, ConnectionParams, K8sConnectionInput, RoutineCallArg,
@@ -1716,7 +1716,7 @@ impl RpcDispatcher {
                 )
             }
         };
-        let _concurrency_permit = match self.concurrency.try_acquire(session_id) {
+        let concurrency_permit = match self.concurrency.try_acquire(session_id) {
             Ok(permit) => permit,
             Err(RpcAdmissionError::SessionBusy) => {
                 return failure(
@@ -1757,6 +1757,7 @@ impl RpcDispatcher {
             cancellation_id,
             authorization: granted_authorization,
             session_id,
+            lease: RequestLease::new(concurrency_permit),
         };
         let scrub_context = context.clone();
         let invocation = self.invoke(command, context, &body, granted_authorization);

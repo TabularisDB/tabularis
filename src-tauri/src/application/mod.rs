@@ -40,7 +40,7 @@ pub mod ui_state;
 
 pub use api::{
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    RuntimeApplicationApi,
+    RequestLease, RuntimeApplicationApi,
 };
 pub use managed_policy::{
     ConnectionAction, ConnectionCapabilities, ConnectionPolicyMode, ManagedConnectionPolicy,

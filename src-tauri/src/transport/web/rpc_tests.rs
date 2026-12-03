@@ -113,6 +113,11 @@ impl FixtureApplication {
     }
 
     async fn record(&self, context: ApplicationRequestContext) {
+        // A recorded context must not keep holding the request's admission.
+        let context = ApplicationRequestContext {
+            lease: Default::default(),
+            ..context
+        };
         self.contexts
             .lock()
             .unwrap_or_else(|error| error.into_inner())

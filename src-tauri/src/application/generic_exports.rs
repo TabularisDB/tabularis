@@ -1,5 +1,6 @@
 use super::connection_files::GeneratedFile;
 use super::file_transfers::{FileTransferStore, MAX_FILE_TRANSFER_BYTES};
+use super::RequestLease;
 use crate::ai_activity::{self, EventFilter};
 use crate::ai_notebook_export::{self, NotebookExport};
 use crate::commands::{register_abort_handle, unregister_abort_handle};
@@ -58,6 +59,7 @@ pub async fn execute(
     runtime: &RuntimeContext,
     state: &ExportCancellationState,
     session_id: Option<Uuid>,
+    lease: RequestLease,
     command: GenericExportCommand,
 ) -> Result<serde_json::Value, String> {
     match command {
@@ -116,6 +118,7 @@ pub async fn execute(
                     columns,
                     rows,
                     ExportDestination::SessionDownload(owner),
+                    lease,
                 )
                 .await?
                 .ok_or_else(|| "The browser export did not create a download".to_string())?,
@@ -268,6 +271,32 @@ pub async fn export_rows_to_xlsx(
     columns: Vec<String>,
     rows: Vec<Vec<serde_json::Value>>,
     destination: ExportDestination,
+    lease: RequestLease,
+) -> Result<Option<GeneratedFile>, String> {
+    export_workbook(runtime, destination, lease, move |writer, byte_limit| {
+        crate::export::write_rows_to_xlsx(writer, &columns, &rows, byte_limit)
+    })
+    .await
+}
+
+type WorkbookWriter<'a, 'b> = ExportWriter<&'a mut BufWriter<&'b mut File>>;
+
+/// What a workbook job holds until it ends, even when its request has timed
+/// out. Fields drop in order, so the pending file goes before the admission.
+struct WorkbookJob {
+    _pending: Option<TemporaryFile>,
+    _lease: RequestLease,
+}
+
+/// A timed-out request cannot stop the blocking writer, so the writer owns
+/// the job and hands it back with its result.
+async fn export_workbook(
+    runtime: &RuntimeContext,
+    destination: ExportDestination,
+    lease: RequestLease,
+    write: impl for<'a, 'b> FnOnce(WorkbookWriter<'a, 'b>, Option<u64>) -> Result<(), String>
+        + Send
+        + 'static,
 ) -> Result<Option<GeneratedFile>, String> {
     let format = ExportFormat::Xlsx;
     let extension = format.extension();
@@ -284,23 +313,27 @@ pub async fn export_rows_to_xlsx(
 
     let task_path = file_path.clone();
     let enforce_browser_limit = download_owner.is_some();
-    tokio::task::spawn_blocking(move || {
-        write_file_replacing(&task_path, |writer| {
+    let job = WorkbookJob {
+        _pending: temporary,
+        _lease: lease,
+    };
+    let (job, written) = tokio::task::spawn_blocking(move || {
+        let written = write_file_replacing(&task_path, |writer| {
             let writer = if enforce_browser_limit {
                 ExportWriter::Limited(LimitedWriter::new(writer, MAX_FILE_TRANSFER_BYTES))
             } else {
                 ExportWriter::Plain(writer)
             };
-            crate::export::write_rows_to_xlsx(
+            write(
                 writer,
-                &columns,
-                &rows,
                 enforce_browser_limit.then_some(MAX_FILE_TRANSFER_BYTES),
             )
-        })
+        });
+        (job, written)
     })
     .await
-    .map_err(|error| format!("Export task failed: {error}"))??;
+    .map_err(|error| format!("Export task failed: {error}"))?;
+    written?;
 
     let Some(owner) = download_owner else {
         return Ok(None);
@@ -317,7 +350,7 @@ pub async fn export_rows_to_xlsx(
             ReaderStream::new(file),
         )
         .await?;
-    drop(temporary);
+    drop(job);
     Ok(Some(GeneratedFile::Download {
         file_name: metadata.file_name,
         mime_type: metadata.mime_type,

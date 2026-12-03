@@ -25,6 +25,7 @@ pub async fn export_rows_to_xlsx(
         crate::application::generic_exports::ExportDestination::ServerPath(PathBuf::from(
             file_path,
         )),
+        crate::application::RequestLease::default(),
     )
     .await
 }

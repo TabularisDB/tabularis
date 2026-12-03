@@ -236,6 +236,7 @@ async fn failed_loaded_row_xlsx_export_keeps_the_existing_file() {
         vec!["text".to_string()],
         vec![vec![serde_json::Value::String("x".repeat(32_768))]],
         ExportDestination::ServerPath(path.clone()),
+        RequestLease::default(),
     )
     .await
     .unwrap_err();
@@ -257,6 +258,7 @@ async fn loaded_row_xlsx_export_replaces_the_existing_file() {
         vec!["id".to_string()],
         vec![vec![serde_json::json!(1)]],
         ExportDestination::ServerPath(path.clone()),
+        RequestLease::default(),
     )
     .await
     .unwrap();
@@ -264,6 +266,51 @@ async fn loaded_row_xlsx_export_replaces_the_existing_file() {
     assert!(generated.is_none());
     assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
     assert!(leftover_files(directory.path(), &path).is_empty());
+}
+
+#[tokio::test]
+async fn timed_out_browser_workbook_export_holds_its_admission_until_the_writer_ends() {
+    let (_temp, runtime) = fixture();
+    let admission = Arc::new(tokio::sync::Semaphore::new(1));
+    let permit = admission.clone().try_acquire_owned().unwrap();
+    let (started, writer_started) = std::sync::mpsc::channel();
+    let (finish, writer_may_finish) = std::sync::mpsc::channel::<()>();
+
+    let request = export_workbook(
+        &runtime,
+        ExportDestination::SessionDownload(Uuid::new_v4()),
+        RequestLease::new(permit),
+        move |writer, byte_limit| {
+            started.send(()).unwrap();
+            writer_may_finish.recv().unwrap();
+            crate::export::write_rows_to_xlsx(
+                writer,
+                &["id".to_string()],
+                &[vec![serde_json::json!(1)]],
+                byte_limit,
+            )
+        },
+    );
+    let timed_out = tokio::time::timeout(std::time::Duration::from_millis(50), request).await;
+    assert!(timed_out.is_err());
+    writer_started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+
+    // The request is gone, but its writer still runs, so it still holds the admission.
+    assert_eq!(admission.available_permits(), 0);
+
+    finish.send(()).unwrap();
+    let _released = tokio::time::timeout(std::time::Duration::from_secs(5), admission.acquire())
+        .await
+        .expect("the admission is released when the writer ends")
+        .unwrap();
+    let jobs = runtime.paths.data_dir().join("query-export-jobs");
+    let leftovers: Vec<_> = std::fs::read_dir(&jobs)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
 /// Saves a SQLite connection named `id` whose database lives in the runtime's
