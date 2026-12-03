@@ -120,9 +120,10 @@ pub(super) fn start(
         == OperationKind::Run {
             manual_commit: true,
         };
-    if manual_run && session.manual_runs > 0 {
-        // Two Manual commit runs of one tab could reach the driver in either
-        // order, and the state recorded would follow the wrong one.
+    if manual_run && session.runs > 0 {
+        // Two runs of one tab could reach the driver in either order: the
+        // state recorded would follow the wrong one, and an auto-commit
+        // statement could land in the Manual commit transaction.
         return Err(super::STATEMENT_RUNNING.to_string());
     }
     Ok(begin(key, session, kind))
@@ -149,9 +150,12 @@ fn begin(key: &str, session: &mut Session, kind: OperationKind) -> SessionOperat
     session.active_runs += 1;
     session.issued += 1;
     match kind {
-        OperationKind::Run {
-            manual_commit: true,
-        } => session.manual_runs += 1,
+        OperationKind::Run { manual_commit } => {
+            session.runs += 1;
+            if manual_commit {
+                session.manual_runs += 1;
+            }
+        }
         OperationKind::End => session.ending = true,
         _ => {}
     }
@@ -233,6 +237,7 @@ fn end(session: &mut Session, operation: &SessionOperation) {
         OperationKind::IdleRollback => session.idle_rollback = false,
         OperationKind::Read => session.last_activity = now,
         OperationKind::Run { manual_commit } => {
+            session.runs = session.runs.saturating_sub(1);
             if manual_commit {
                 session.manual_runs = session.manual_runs.saturating_sub(1);
             }

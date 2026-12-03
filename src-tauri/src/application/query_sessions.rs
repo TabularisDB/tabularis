@@ -42,6 +42,8 @@ struct Session {
     applied: u64,
     /// Changes each time a transaction of this session ends.
     generation: u64,
+    /// Runs in flight, in either mode. Reads are not counted.
+    runs: usize,
     /// Manual commit runs in flight, which may open a transaction or write in
     /// it at any moment. Reads and auto-commit runs are not counted.
     manual_runs: usize,
@@ -135,6 +137,7 @@ impl Session {
             issued: 0,
             applied: 0,
             generation: 0,
+            runs: 0,
             manual_runs: 0,
             ending: false,
             idle_rollback: false,
@@ -346,10 +349,12 @@ pub async fn release(
         &mut sessions().lock().unwrap_or_else(|e| e.into_inner()),
         &key,
     );
-    if let Some(release) = release {
-        release.run().await;
-    }
+    // Told while the key is still reserved: a session created under it once
+    // the release ends must not be reported closed.
     emit_state(runtime, owner, TabState::closed(connection_id, tab_id));
+    if let Some(release) = release {
+        let _ = release.start().await;
+    }
     Ok(())
 }
 
@@ -358,6 +363,8 @@ pub async fn release(
 struct Detached {
     owner: Option<Uuid>,
     tab_id: String,
+    key: String,
+    instance: u64,
     release: Option<Release>,
 }
 
@@ -380,6 +387,13 @@ impl Release {
         }
     }
 
+    /// Run the release in its own task: a caller that stops waiting (a web
+    /// request past its deadline) neither cancels it nor leaves the session
+    /// reserved for good.
+    fn start(self) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(self.run())
+    }
+
     async fn run(self) {
         self.driver.release_session(&self.key).await;
         let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
@@ -388,6 +402,36 @@ impl Release {
             .is_some_and(|session| session.instance == self.instance)
         {
             sessions.remove(&self.key);
+        }
+        drop(sessions);
+        released().notify_waiters();
+    }
+}
+
+/// Signalled each time a release removed its session.
+fn released() -> &'static tokio::sync::Notify {
+    static RELEASED: OnceLock<tokio::sync::Notify> = OnceLock::new();
+    RELEASED.get_or_init(tokio::sync::Notify::new)
+}
+
+impl Detached {
+    /// Wait until the session left the table, released now or once the
+    /// operation still using it ended.
+    async fn wait_released(&self) {
+        loop {
+            let notified = released().notified();
+            tokio::pin!(notified);
+            // Registered before the check, so a release in between wakes it.
+            notified.as_mut().enable();
+            let gone = !sessions()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&self.key)
+                .is_some_and(|session| session.instance == self.instance);
+            if gone {
+                return;
+            }
+            notified.await;
         }
     }
 }
@@ -405,13 +449,22 @@ fn detach_where(matches: impl Fn(&Session) -> bool) -> Vec<Detached> {
     let keys: Vec<_> = sessions
         .iter()
         .filter(|(_, session)| !session.release_when_idle && matches(session))
-        .map(|(key, session)| (key.clone(), session.owner, session.tab_id.clone()))
+        .map(|(key, session)| {
+            (
+                key.clone(),
+                session.instance,
+                session.owner,
+                session.tab_id.clone(),
+            )
+        })
         .collect();
     keys.into_iter()
-        .map(|(key, owner, tab_id)| Detached {
+        .map(|(key, instance, owner, tab_id)| Detached {
             release: detach(&mut sessions, &key),
             owner,
             tab_id,
+            key,
+            instance,
         })
         .collect()
 }
@@ -429,9 +482,9 @@ fn detach(sessions: &mut HashMap<String, Session>, key: &str) -> Option<Release>
 }
 
 impl Detached {
-    fn release_in_background(self) {
-        if let Some(release) = self.release {
-            tokio::spawn(release.run());
+    fn release_in_background(&mut self) {
+        if let Some(release) = self.release.take() {
+            release.start();
         }
     }
 }
@@ -445,7 +498,7 @@ pub async fn release_connection(
 ) -> usize {
     let released = take_matching(owner, Some(connection_id));
     let count = released.len();
-    for detached in released {
+    for mut detached in released {
         emit_state(
             runtime,
             owner,
@@ -457,7 +510,7 @@ pub async fn release_connection(
 }
 
 pub fn clear_owner(owner: Uuid) {
-    for detached in take_matching(Some(owner), None) {
+    for mut detached in take_matching(Some(owner), None) {
         detached.release_in_background();
     }
 }
@@ -467,18 +520,19 @@ mod tests;
 
 /// Release all browser and desktop tab sessions before a machine lifecycle
 /// operation returns. A session an operation still uses is released when it
-/// ends, like a closing tab, and every session stays reserved until its
-/// release returned.
+/// ends, like a closing tab, and this waits for that release too. Every
+/// session stays reserved until its release returned.
 pub async fn release_provisioned_connection(runtime: &RuntimeContext, connection_id: &str) {
-    let detached = detach_where(|session| session.connection_id == connection_id);
-    for detached in detached {
-        if let Some(release) = detached.release {
-            release.run().await;
-        }
+    let mut detached = detach_where(|session| session.connection_id == connection_id);
+    for detached in &mut detached {
         emit_state(
             runtime,
             detached.owner,
             TabState::closed(connection_id, &detached.tab_id),
         );
+        detached.release_in_background();
+    }
+    for detached in &detached {
+        detached.wait_released().await;
     }
 }
