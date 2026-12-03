@@ -401,6 +401,90 @@ describe('Editor compact row drafts', () => {
         expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     });
 
+    it.each([
+        {state: 'missing', columnMetadata: undefined},
+        {state: 'empty', columnMetadata: []},
+    ])(
+        'keeps a known generated insertion field disabled with $state metadata',
+        async ({columnMetadata}) => {
+            const tab = recordTab('a');
+            render(
+                <Harness
+                    initialTabs={[
+                        {
+                            ...tab,
+                            result: {
+                                columns: ['id', field, 'comment'],
+                                rows: [[5, 'before update', 'STORED']],
+                                affected_rows: 0,
+                            },
+                            columnMetadata: [
+                                ...tab.columnMetadata!,
+                                {
+                                    name: 'comment',
+                                    data_type: 'text',
+                                    is_pk: false,
+                                    is_nullable: true,
+                                    is_auto_increment: false,
+                                    is_generated: true,
+                                },
+                            ],
+                            pendingInsertions: {
+                                a: {...insertion, data: {...insertion.data, comment: 'SOURCE'}},
+                            },
+                        },
+                    ]}
+                />,
+            );
+            const panel = await openDraft(1, 'before insertion');
+            expect(panel.getByDisplayValue('SOURCE')).toBeDisabled();
+
+            act(() => updateHarnessTab('a', {columnMetadata, pkColumns: null}));
+            expect(panel.getByDisplayValue('SOURCE')).toBeDisabled();
+            expect(panel.getByDisplayValue('keep me')).toBeEnabled();
+            fireEvent.click(panel.getByRole('button', {name: 'rowEditor.stageChanges'}));
+
+            expect(readTab('a').pendingInsertions?.a.data).toEqual({
+                id: 6,
+                [field]: 'keep me',
+                comment: 'SOURCE',
+            });
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+        },
+    );
+
+    it('keeps a rejected insertion draft through metadata failure until the field is writable again', async () => {
+        const tab = recordTab('a');
+        render(<Harness initialTabs={[{...tab, pendingInsertions: {a: insertion}}]} />);
+        const panel = await openDraft(1, 'before insertion');
+        const generatedMetadata = tab.columnMetadata!.map((column) =>
+            column.name === field ? {...column, is_generated: true} : column,
+        );
+        act(() => updateHarnessTab('a', {columnMetadata: generatedMetadata}));
+        const stageButton = panel.getByRole('button', {name: 'rowEditor.stageChanges'});
+        const expectRejectedDraft = () => {
+            expect(readTab('a').pendingInsertions?.a.data[field]).toBe('before insertion');
+            expect(panel.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+            expect(panel.getByDisplayValue('keep me')).toBeDisabled();
+        };
+        fireEvent.click(stageButton);
+        expectRejectedDraft();
+
+        act(() => updateHarnessTab('a', {columnMetadata: [], pkColumns: null}));
+        fireEvent.click(stageButton);
+        expectRejectedDraft();
+
+        act(() => updateHarnessTab('a', {columnMetadata: generatedMetadata}));
+        fireEvent.click(stageButton);
+        expectRejectedDraft();
+
+        act(() => updateHarnessTab('a', {columnMetadata: tab.columnMetadata}));
+        expect(panel.getByDisplayValue('keep me')).toBeEnabled();
+        fireEvent.click(stageButton);
+        expect(readTab('a').pendingInsertions?.a.data[field]).toBe('keep me');
+        expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    });
+
     it('closes a draft on tab switch even when the next tab has the same record identity', async () => {
         render(<Harness initialTabs={[recordTab('a'), recordTab('b')]} />);
         await openDraft(0, 'before update');

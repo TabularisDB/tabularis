@@ -1436,8 +1436,16 @@ export const DataGrid = React.memo(function DataGrid({
             hasRowEditorExtensionMetadata(focusField) &&
             (focusField === undefined ||
                 editorData.columns.some(({name, type}) => name === focusField && !!type));
+        // A metadata refresh can fail without invalidating an insertion's tempId.
+        // Keep known restrictions until current metadata identifies a writable field.
+        const editableFields = new Set<string>();
+        for (const {name, isGenerated} of editorData.columns) {
+            if ((columnMetadata?.length || !isGenerated) && canEditRecordField(name)) {
+                editableFields.add(name);
+            }
+        }
         const fieldPermissionsChanged = editorData.columns.some(
-            ({name, isGenerated}) => !!isGenerated !== !canEditRecordField(name),
+            ({name, isGenerated}) => !!isGenerated !== !editableFields.has(name),
         );
         if (
             readOnly !== editorData.readOnly ||
@@ -1450,14 +1458,14 @@ export const DataGrid = React.memo(function DataGrid({
                 columns: fieldPermissionsChanged
                     ? editorData.columns.map((column) => ({
                           ...column,
-                          isGenerated: !canEditRecordField(column.name),
+                          isGenerated: !editableFields.has(column.name),
                       }))
                     : editorData.columns,
             });
         }
 
         rightSidebar.onChangeRef.current = (colName: string, value: unknown) => {
-            if (!mr || readOnly || !canEditRecordField(colName)) {
+            if (!mr || readOnly || !editableFields.has(colName)) {
                 return false;
             }
             if (mr.type === 'insertion' && mr.tempId && onPendingInsertionChange) {
@@ -1478,6 +1486,7 @@ export const DataGrid = React.memo(function DataGrid({
         canEditRecord,
         canEditRecordField,
         hasRowEditorExtensionMetadata,
+        columnMetadata,
         onPendingInsertionChange,
         onPendingChange,
         pkColumns,
