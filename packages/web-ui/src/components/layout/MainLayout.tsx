@@ -5,6 +5,7 @@ import {LoadingState} from '@/components/ui/LoadingState';
 import {CommandPaletteProvider} from '@/contexts/CommandPaletteProvider';
 import {PluginRegistryProvider} from '@/contexts/PluginRegistryProvider';
 import {PluginUpdateToast} from '@/components/plugins/PluginUpdateToast';
+import {useAppMenu} from '@/hooks/useAppMenu';
 import {useAutoConnectFromUrl} from '@/hooks/useAutoConnectFromUrl';
 import {useConnectionLayoutContext} from '@/hooks/useConnectionLayoutContext';
 import {useConnectionWindowLifecycle} from '@/hooks/useConnectionWindowLifecycle';
@@ -14,6 +15,7 @@ import {resolveRenderedSplitLayout} from '@/utils/connectionLayout';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {CommandPaletteModal} from '@/components/modals/CommandPaletteModal';
 import {DataFileGate} from '@/components/modals/DataFileGate';
+import {ShortcutsOverlayGate} from '@/components/modals/ShortcutsOverlayModal';
 import {CommandPaletteScopeBridge} from './CommandPaletteScopeBridge';
 import {ConnectionColorBar} from './ConnectionColorBar';
 import {ProductionBanner} from './ProductionBanner';
@@ -28,6 +30,7 @@ const MainLayoutContent = () => {
     const {splitView, isSplitVisible} = useConnectionLayoutContext();
     const location = useLocation();
     useGlobalShortcuts();
+    useAppMenu();
     useAutoConnectFromUrl();
     useConnectionWindowLifecycle();
 
@@ -71,6 +74,7 @@ const MainLayoutContent = () => {
                 <RightSidebar />
                 <CommandPaletteModal />
                 <DataFileGate />
+                <ShortcutsOverlayGate />
             </div>
             <ConnectionColorBar />
         </div>
