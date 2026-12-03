@@ -19,9 +19,10 @@ on:
 
 env:
   # The release the host's plugin contract is tested against: Unix sockets and
-  # the table-copy RPCs. Keep in step with MINIMUM_PLUGIN_VERSIONS in
-  # src-tauri/src/plugins/force_install.rs and the web-e2e fixture in ci.yml.
-  PG_PLUGIN_VERSION: v1.0.0-rc.15
+  # the table-copy RPCs. Must be at least MINIMUM_PLUGIN_VERSIONS in
+  # src-tauri/src/plugins/force_install.rs; keep the web-e2e fixture in ci.yml
+  # on the same release.
+  PG_PLUGIN_VERSION: v1.0.0-rc.16
 
 jobs:
   test-postgres-plugin:
