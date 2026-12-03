@@ -622,6 +622,7 @@
       "searchLabel": "Importquellen durchsuchen",
       "searchPlaceholder": "Apps durchsuchen…",
       "noSourcesMatch": "Keine Quelle passt zur Suche.",
+      "viewAllSources": "Alle unterstützten Importquellen anzeigen",
       "groupSourceCount_one": "{{count}} App",
       "groupSourceCount_other": "{{count}} Apps",
       "groups": {

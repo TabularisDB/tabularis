@@ -16,6 +16,7 @@ import {
     Search,
     ChevronDown,
     ChevronRight,
+    ExternalLink,
 } from 'lucide-react';
 import clsx from 'clsx';
 import {toErrorMessage} from '@/utils/errors';
@@ -25,7 +26,7 @@ import {flattenGroupTree} from '@/utils/groupTree';
 import {Select} from '@/components/ui/Select';
 import {PasswordInput} from '@/components/ui/PasswordInput';
 import {BetaBadge} from '@/components/ui/BetaBadge';
-import {GITHUB_ISSUES_URL} from '@/config/links';
+import {GITHUB_ISSUES_URL, WEBSITE_URL} from '@/config/links';
 import type {ConnectionImportFile} from '@/api/contract';
 import type {SourcePickerEntry} from '@/utils/importSources';
 import type {
@@ -62,6 +63,8 @@ const GROUP_NEW = '__new__';
 const GROUP_KEEP = '__keep__';
 /** Bulk-only sentinel: leave each connection's own action untouched. */
 const ACTION_KEEP = '__keep__';
+/** Wiki section that lists every app Tabularis can import connections from. */
+const SUPPORTED_SOURCES_URL = `${WEBSITE_URL}/wiki/connections#import-from-other-sql-clients-beta`;
 
 export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppModalProps) => {
     const {t} = useTranslation();
@@ -477,6 +480,9 @@ export const ImportFromAppModal = ({isOpen, onClose, onImported}: ImportFromAppM
                             onSelect={setSelectedId}
                             includePasswords={includePasswords}
                             onTogglePasswords={setIncludePasswords}
+                            onOpenSupportedSources={() =>
+                                void platform.openExternalUrl(SUPPORTED_SOURCES_URL)
+                            }
                         />
                     )}
 
@@ -603,6 +609,7 @@ interface SourcePickerProps {
     onSelect: (id: string) => void;
     includePasswords: boolean;
     onTogglePasswords: (value: boolean) => void;
+    onOpenSupportedSources: () => void;
 }
 
 interface SourceButtonProps {
@@ -644,6 +651,7 @@ const SourcePicker = ({
     onSelect,
     includePasswords,
     onTogglePasswords,
+    onOpenSupportedSources,
 }: SourcePickerProps) => {
     const {t} = useTranslation();
     const searchId = useId();
@@ -752,6 +760,16 @@ const SourcePicker = ({
                     );
                 })}
             </div>
+
+            {/* The list shows only the sources found here; the wiki lists all of them. */}
+            <button
+                type="button"
+                onClick={onOpenSupportedSources}
+                className="inline-flex items-center gap-1.5 text-xs text-secondary underline underline-offset-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
+                <ExternalLink size={12} aria-hidden="true" />
+                {t('connections.importFromApp.viewAllSources')}
+            </button>
 
             {/* Include passwords toggle */}
             {showPasswordToggle && (

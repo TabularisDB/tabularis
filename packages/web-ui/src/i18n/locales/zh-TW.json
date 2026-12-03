@@ -633,6 +633,7 @@
             "searchLabel": "搜尋匯入來源",
             "searchPlaceholder": "搜尋應用程式…",
             "noSourcesMatch": "沒有符合搜尋的來源。",
+            "viewAllSources": "檢視所有支援的匯入來源",
             "groupSourceCount_one": "{{count}} 個應用程式",
             "groupSourceCount_other": "{{count}} 個應用程式",
             "groups": {

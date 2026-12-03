@@ -621,6 +621,7 @@
       "searchLabel": "搜索导入来源",
       "searchPlaceholder": "搜索应用…",
       "noSourcesMatch": "没有与搜索匹配的来源。",
+      "viewAllSources": "查看所有支持的导入来源",
       "groupSourceCount_one": "{{count}} 个应用",
       "groupSourceCount_other": "{{count}} 个应用",
       "groups": {

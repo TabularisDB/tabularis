@@ -639,6 +639,7 @@
       "searchLabel": "Search import sources",
       "searchPlaceholder": "Search apps…",
       "noSourcesMatch": "No source matches your search.",
+      "viewAllSources": "View all supported import sources",
       "groupSourceCount_one": "{{count}} app",
       "groupSourceCount_other": "{{count}} apps",
       "groups": {

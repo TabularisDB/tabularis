@@ -285,6 +285,18 @@ describe('ImportFromAppModal — source list', () => {
         expect(screen.queryByText('DataGrip')).toBeNull();
     });
 
+    it('opens the wiki list of all import sources', async () => {
+        renderModal();
+
+        fireEvent.click(
+            await screen.findByRole('button', {name: 'connections.importFromApp.viewAllSources'}),
+        );
+
+        expect(mocks.openExternalUrl).toHaveBeenCalledWith(
+            'https://tabularis.dev/wiki/connections#import-from-other-sql-clients-beta',
+        );
+    });
+
     it('collapses the group on click', async () => {
         renderModal();
 

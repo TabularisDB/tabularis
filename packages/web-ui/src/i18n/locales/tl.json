@@ -639,6 +639,7 @@
       "searchLabel": "Maghanap ng mga pinagmulan ng import",
       "searchPlaceholder": "Maghanap ng app…",
       "noSourcesMatch": "Walang pinagmulang tumutugma sa iyong paghahanap.",
+      "viewAllSources": "Tingnan ang lahat ng sinusuportahang pinagmulan ng import",
       "groupSourceCount_one": "{{count}} app",
       "groupSourceCount_other": "{{count}} na app",
       "groups": {

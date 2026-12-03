@@ -576,6 +576,7 @@
       "searchLabel": "가져오기 소스 검색",
       "searchPlaceholder": "앱 검색…",
       "noSourcesMatch": "검색과 일치하는 소스가 없습니다.",
+      "viewAllSources": "지원되는 모든 가져오기 소스 보기",
       "groupSourceCount_one": "앱 {{count}}개",
       "groupSourceCount_other": "앱 {{count}}개",
       "groups": {

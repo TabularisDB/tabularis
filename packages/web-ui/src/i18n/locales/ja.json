@@ -639,6 +639,7 @@
       "searchLabel": "インポート元を検索",
       "searchPlaceholder": "アプリを検索…",
       "noSourcesMatch": "検索に一致するインポート元がありません。",
+      "viewAllSources": "サポートされているすべてのインポート元を表示",
       "groupSourceCount_one": "{{count}} 個のアプリ",
       "groupSourceCount_other": "{{count}} 個のアプリ",
       "groups": {

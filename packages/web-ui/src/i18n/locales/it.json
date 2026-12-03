@@ -656,6 +656,7 @@
       "searchLabel": "Cerca fonti di importazione",
       "searchPlaceholder": "Cerca app…",
       "noSourcesMatch": "Nessuna fonte corrisponde alla ricerca.",
+      "viewAllSources": "Visualizza tutte le origini di importazione supportate",
       "groupSourceCount_one": "{{count}} app",
       "groupSourceCount_other": "{{count}} app",
       "groups": {

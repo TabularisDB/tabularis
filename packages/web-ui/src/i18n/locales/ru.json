@@ -642,6 +642,7 @@
       "searchLabel": "Поиск источников импорта",
       "searchPlaceholder": "Поиск приложений…",
       "noSourcesMatch": "Нет источников, соответствующих поиску.",
+      "viewAllSources": "Показать все поддерживаемые источники импорта",
       "groupSourceCount_one": "{{count}} приложение",
       "groupSourceCount_few": "{{count}} приложения",
       "groupSourceCount_many": "{{count}} приложений",

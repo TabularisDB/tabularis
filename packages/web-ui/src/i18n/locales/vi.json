@@ -630,6 +630,7 @@
       "searchLabel": "Tìm nguồn nhập",
       "searchPlaceholder": "Tìm ứng dụng…",
       "noSourcesMatch": "Không có nguồn nào khớp với tìm kiếm.",
+      "viewAllSources": "Xem tất cả nguồn nhập được hỗ trợ",
       "groupSourceCount_one": "{{count}} ứng dụng",
       "groupSourceCount_other": "{{count}} ứng dụng",
       "groups": {
