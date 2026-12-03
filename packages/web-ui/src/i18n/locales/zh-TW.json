@@ -3999,8 +3999,9 @@
       "restore": "無法還原這些值:",
       "toggle": "無法變更記錄設定:",
       "recordingFailed": "變更已儲存,但因無法寫入歷程檔案,未能記錄。"
+    }
   },
-    "appMenu": {
+  "appMenu": {
         "checkForUpdates": "檢查更新…",
         "settings": "設定…",
         "website": "Tabularis 官方網站",
@@ -4013,6 +4014,5 @@
         "searchActions": "搜尋操作",
         "toggleSidebar": "切換側邊欄",
         "toggleRightSidebar": "切換右側邊欄"
-    }
   }
 }
