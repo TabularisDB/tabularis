@@ -146,4 +146,143 @@ describe('notebookHtmlExport', () => {
         expect(html).toContain('<strong>bold</strong>');
         expect(html).toContain('<em>italic</em>');
     });
+
+    describe('chart cells', () => {
+        const chartResult = {
+            columns: ['hour', 'value', 'lower_limit', 'upper_limit'],
+            rows: [
+                ['00:00', 10, 8, 12],
+                ['01:00', 14, 11, 17],
+                ['02:00', 7, 5, 9],
+            ],
+            affected_rows: 0,
+        };
+        const chartConfig = {
+            type: 'line' as const,
+            labelColumn: 'hour',
+            valueColumns: ['value', 'lower_limit', 'upper_limit'],
+        };
+
+        it('should keep the category label when a value column is also named label', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {type: 'bar', labelColumn: 'region', valueColumns: ['label']},
+                    result: {
+                        columns: ['region', 'label'],
+                        rows: [['West', 7]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('height="250"');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+        });
+
+        it('should keep the category label when a value column is also named __chartCategory', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {
+                        type: 'bar',
+                        labelColumn: 'region',
+                        valueColumns: ['__chartCategory'],
+                    },
+                    result: {
+                        columns: ['region', '__chartCategory'],
+                        rows: [['West', 7]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('height="250"');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+        });
+
+        it('should render a line chart above the result table with the same visibility logic as the report view', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({chartConfig, result: chartResult}),
+            ]);
+            expect(html).toContain('class="cell-chart"');
+            expect(html).toContain(
+                'aria-label="Line chart: hour by value, lower_limit, upper_limit"',
+            );
+            expect(html).toContain('<polyline');
+            expect(html).toContain('<circle');
+            expect(html).toContain('>lower_limit</text>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+            expect(html).toContain('<td>10</td>');
+        });
+
+        it('should render bar charts', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({chartConfig: {...chartConfig, type: 'bar'}, result: chartResult}),
+            ]);
+            expect(html).toContain(
+                'aria-label="Bar chart: hour by value, lower_limit, upper_limit"',
+            );
+            expect(html).toContain('<rect');
+        });
+
+        it('should render pie charts with a legend', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {
+                        type: 'pie',
+                        labelColumn: 'hour',
+                        valueColumns: ['value'],
+                    },
+                    result: chartResult,
+                }),
+            ]);
+            expect(html).toContain('aria-label="Pie chart: hour by value"');
+            expect(html).toContain('<path');
+            expect(html).toContain('>00:00 · 32%</text>');
+        });
+
+        it('should not render a chart when isChartVisible is false', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({chartConfig, result: chartResult, isChartVisible: false}),
+            ]);
+            expect(html).not.toContain('<svg');
+            expect(html).toContain('<table class="result-table">');
+        });
+
+        it('should not render a chart without a result or with an unrenderable result', () => {
+            const withoutResult = exportNotebookToHtml('Test', [makeCell({chartConfig})]);
+            const singleColumn = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig,
+                    result: {columns: ['hour'], rows: [['00:00']], affected_rows: 0},
+                }),
+            ]);
+            expect(withoutResult).not.toContain('<svg');
+            expect(singleColumn).not.toContain('<svg');
+        });
+
+        it('should escape chart labels and keep the file self-contained', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {...chartConfig, valueColumns: ['value']},
+                    result: {
+                        columns: ['hour', 'value', 'lower_limit', 'upper_limit'],
+                        rows: [['<script>alert(1)</script>', 3, 1, 5]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+            expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+            expect(html).not.toContain('alert(1)</script>');
+            expect(html).not.toMatch(/<(script|img|iframe)\b/i);
+            expect(html).not.toMatch(/\b(?:src|href)=/i);
+        });
+    });
 });
