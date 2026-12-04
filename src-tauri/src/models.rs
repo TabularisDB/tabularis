@@ -836,6 +836,10 @@ pub struct TriggerInfo {
     pub definition: Option<String>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// One database account as listed by the server (MySQL/MariaDB:
 /// `mysql.user` rows, identified by the `user`@`host` pair).
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -845,12 +849,18 @@ pub struct DbUserInfo {
     /// Account is locked (`ALTER USER ... ACCOUNT LOCK`); `false` when the
     /// server does not expose the flag.
     pub locked: bool,
+    /// Optional login capability (PostgreSQL `rolcanlogin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_login: Option<bool>,
+    /// Optional superuser flag (PostgreSQL `rolsuper`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_superuser: Option<bool>,
 }
 
 /// The privilege keywords a driver accepts in `apply_db_user_privileges`,
 /// split by scope. Sent to the frontend so the privilege editor renders the
 /// dialect's own catalog instead of hardcoding one.
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DbPrivilegeCatalog {
     /// Privileges valid at the database scope (and also globally).
     pub database: Vec<String>,
@@ -858,14 +868,35 @@ pub struct DbPrivilegeCatalog {
     pub global: Vec<String>,
     /// Privileges valid at the table scope.
     pub table: Vec<String>,
+    /// Privileges valid at the schema scope (PostgreSQL).
+    #[serde(default)]
+    pub schema: Vec<String>,
+    /// Whether accounts are scoped by `@host` (true for MySQL/MariaDB, false for PostgreSQL).
+    #[serde(default = "default_true")]
+    pub supports_host: bool,
+}
+
+impl Default for DbPrivilegeCatalog {
+    fn default() -> Self {
+        Self {
+            database: Vec::new(),
+            global: Vec::new(),
+            table: Vec::new(),
+            schema: Vec::new(),
+            supports_host: true,
+        }
+    }
 }
 
 /// One account's privileges on one scope, parsed from the server's grant
 /// metadata (MySQL: one `SHOW GRANTS` line). `database == None` is the
-/// global scope; `table` is only ever `Some` when `database` is.
+/// global scope (unless `schema` is `Some`); `table` requires `database`
+/// (MySQL) or `schema` (PostgreSQL).
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct DbUserGrantSet {
     pub database: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
     pub table: Option<String>,
     /// Canonical privilege keywords, `GRANT OPTION` included as an entry.
     pub privileges: Vec<String>,

@@ -3424,7 +3424,20 @@
     "addScope": "Añadir base de datos / tabla",
     "databasePlaceholder": "base de datos",
     "tablePlaceholder": "tabla (opcional)",
-    "initialPrivilegesHint": "Opcional: privilegios iniciales concedidos justo después de la creación. Elige una base de datos o déjalo vacío para conceder globalmente."
+    "initialPrivilegesHint": "Opcional: privilegios iniciales concedidos justo después de la creación. Elige una base de datos o déjalo vacío para conceder globalmente.",
+    "roleAttributesScope": "Atributos de rol (Global)",
+    "roleAttributesLabel": "atributos de rol",
+    "databaseScope": "BASE DE DATOS {{database}}",
+    "schemaScope": "ESQUEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Puede iniciar sesión (LOGIN)",
+    "scopePlaceholderRole": "Vacío = atributos de rol",
+    "initialPrivilegesHintRole": "Opcional: privilegios iniciales otorgados tras la creación. Elija una base de datos o déjelo vacío para atributos de rol.",
+    "scopeType": "Tipo de ámbito",
+    "scopeDatabaseOption": "Base de datos",
+    "scopeSchemaOption": "Esquema",
+    "schemaPlaceholder": "esquema"
   },
   "deepLink": {
     "installTitle": "Instalar plugin desde el registro",

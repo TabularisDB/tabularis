@@ -1161,6 +1161,17 @@ struct DbUserTargetRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateDbUserRequest {
+    connection_id: String,
+    user: String,
+    host: String,
+    password: String,
+    #[serde(default)]
+    login: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DbUserPasswordRequest {
     connection_id: String,
     user: String,
@@ -1175,6 +1186,8 @@ struct ApplyDbUserPrivilegesRequest {
     user: String,
     host: String,
     database: Option<String>,
+    #[serde(default)]
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -3042,15 +3055,21 @@ fn decode_database_transfer_command(
         }
         DatabaseTransferRpcCommand::PlanTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::PlanTableTransfer { request: request.request }
+            DatabaseTransferCommand::PlanTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::RunTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::RunTableTransfer { request: request.request }
+            DatabaseTransferCommand::RunTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::CancelTableTransfer => {
             let request: CancelTableTransferRequest = decode_payload(body)?;
-            DatabaseTransferCommand::CancelTableTransfer { transfer_id: request.transfer_id }
+            DatabaseTransferCommand::CancelTableTransfer {
+                transfer_id: request.transfer_id,
+            }
         }
         DatabaseTransferRpcCommand::PreviewTableImport => {
             let request: ReadTableSqlHeaderRequest = decode_payload(body)?;
@@ -4165,22 +4184,23 @@ fn decode_database_object_command(
                 _ => unreachable!(),
             }
         }
-        DatabaseObjectRpcCommand::CreateDbUser | DatabaseObjectRpcCommand::SetDbUserPassword => {
+        DatabaseObjectRpcCommand::CreateDbUser => {
+            let request: CreateDbUserRequest = decode_payload(body)?;
+            DatabaseObjectCommand::CreateDbUser {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
+                login: request.login,
+            }
+        }
+        DatabaseObjectRpcCommand::SetDbUserPassword => {
             let request: DbUserPasswordRequest = decode_payload(body)?;
-            if command == DatabaseObjectRpcCommand::CreateDbUser {
-                DatabaseObjectCommand::CreateDbUser {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
-            } else {
-                DatabaseObjectCommand::SetDbUserPassword {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
+            DatabaseObjectCommand::SetDbUserPassword {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
             }
         }
         DatabaseObjectRpcCommand::ApplyDbUserPrivileges => {
@@ -4190,6 +4210,7 @@ fn decode_database_object_command(
                 user: request.user,
                 host: request.host,
                 database: request.database,
+                schema: request.schema,
                 table: request.table,
                 privileges: request.privileges,
                 grant: request.grant,

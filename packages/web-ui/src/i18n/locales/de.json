@@ -3487,7 +3487,20 @@
     "addScope": "Datenbank / Tabelle hinzufügen",
     "databasePlaceholder": "Datenbank",
     "tablePlaceholder": "Tabelle (optional)",
-    "initialPrivilegesHint": "Optional: Anfangsrechte, die direkt nach der Erstellung gewährt werden. Wähle eine Datenbank oder lasse das Feld leer, um global zu gewähren."
+    "initialPrivilegesHint": "Optional: Anfangsrechte, die direkt nach der Erstellung gewährt werden. Wähle eine Datenbank oder lasse das Feld leer, um global zu gewähren.",
+    "roleAttributesScope": "Rollenattribute (Global)",
+    "roleAttributesLabel": "Rollenattribute",
+    "databaseScope": "DATENBANK {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Anmeldung erlauben (LOGIN)",
+    "scopePlaceholderRole": "Leer = Rollenattribute",
+    "initialPrivilegesHintRole": "Optional: anfängliche Berechtigungen direkt nach der Erstellung. Wählen Sie eine Datenbank oder lassen Sie das Feld für Rollenattribute leer.",
+    "scopeType": "Bereichstyp",
+    "scopeDatabaseOption": "Datenbank",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "Schema"
   },
   "deepLink": {
     "installTitle": "Plugin aus Registry installieren",

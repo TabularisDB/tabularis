@@ -3531,7 +3531,20 @@
         "addScope": "新增資料庫 / 資料表",
         "databasePlaceholder": "資料庫",
         "tablePlaceholder": "資料表（選用）",
-        "initialPrivilegesHint": "選用：建立後立即授予的初始權限。選擇一個資料庫，或留空以全域授予。"
+        "initialPrivilegesHint": "選用：建立後立即授予的初始權限。選擇一個資料庫，或留空以全域授予。",
+        "roleAttributesScope": "角色屬性 (全域)",
+        "roleAttributesLabel": "角色屬性",
+        "databaseScope": "資料庫 {{database}}",
+        "schemaScope": "結構描述 {{schema}}",
+        "noLogin": "NOLOGIN",
+        "superuser": "SUPERUSER",
+        "canLogin": "允許登入 (LOGIN)",
+        "scopePlaceholderRole": "留空 = 角色屬性",
+        "initialPrivilegesHintRole": "選填：建立後立即授予的初始權限。選擇資料庫，或留空以設定角色屬性。",
+        "scopeType": "範圍類型",
+        "scopeDatabaseOption": "資料庫",
+        "scopeSchemaOption": "結構描述",
+        "schemaPlaceholder": "結構描述"
     },
     "deepLink": {
         "installTitle": "從登錄庫安裝外掛",

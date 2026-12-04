@@ -3427,7 +3427,20 @@
     "addScope": "添加数据库 / 表",
     "databasePlaceholder": "数据库",
     "tablePlaceholder": "表（可选）",
-    "initialPrivilegesHint": "可选：创建后立即授予的初始权限。选择一个数据库，或留空以全局授予。"
+    "initialPrivilegesHint": "可选：创建后立即授予的初始权限。选择一个数据库，或留空以全局授予。",
+    "roleAttributesScope": "角色属性 (全局)",
+    "roleAttributesLabel": "角色属性",
+    "databaseScope": "数据库 {{database}}",
+    "schemaScope": "模式 {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "允许登录 (LOGIN)",
+    "scopePlaceholderRole": "留空 = 角色属性",
+    "initialPrivilegesHintRole": "可选：创建后立即授予的初始权限。选择数据库，或留空以配置角色属性。",
+    "scopeType": "作用域类型",
+    "scopeDatabaseOption": "数据库",
+    "scopeSchemaOption": "模式",
+    "schemaPlaceholder": "模式"
   },
   "deepLink": {
     "installTitle": "从注册表安装插件",

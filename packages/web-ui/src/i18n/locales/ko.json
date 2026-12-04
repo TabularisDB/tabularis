@@ -3481,7 +3481,20 @@
     "addScope": "데이터베이스 / 테이블 추가",
     "databasePlaceholder": "데이터베이스",
     "tablePlaceholder": "테이블 (선택 사항)",
-    "initialPrivilegesHint": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나, 비워두면 전역으로 부여됩니다."
+    "initialPrivilegesHint": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나, 비워두면 전역으로 부여됩니다.",
+    "roleAttributesScope": "역할 속성 (전역)",
+    "roleAttributesLabel": "역할 속성",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "로그인 허용 (LOGIN)",
+    "scopePlaceholderRole": "비워 두면 역할 속성",
+    "initialPrivilegesHintRole": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나 비워 두어 역할 속성을 설정하세요.",
+    "scopeType": "범위 유형",
+    "scopeDatabaseOption": "데이터베이스",
+    "scopeSchemaOption": "스키마",
+    "schemaPlaceholder": "스키마"
   },
   "connectionCatalogue": {
     "deprecated": "사용 중단",
