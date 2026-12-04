@@ -2218,6 +2218,7 @@
     "transformToUppercase": "Transform to Uppercase",
     "transformToLowercase": "Transform to Lowercase",
     "removeInvisibleCharacters": "Clean up pasted characters",
+    "compactSql": "Compact SQL",
     "cursorPosition": "Ln {{line}}, Col {{column}}",
     "cursorSelection": "{{length}} selected",
     "cursorSelections": "{{selections}} selections, {{length}} selected",

@@ -9,6 +9,7 @@ const labels = {
     closeTab: 'Close tab',
     aiGenerate: 'AI Assist: Generate SQL',
     aiExplain: 'AI Assist: Explain',
+    compactSql: 'Compact SQL',
 };
 
 const actions = () => ({
@@ -18,6 +19,7 @@ const actions = () => ({
     closeTab: vi.fn(),
     aiGenerate: vi.fn(),
     aiExplain: vi.fn(),
+    compactSql: vi.fn(),
 });
 
 describe('createActiveEditorCommands', () => {
@@ -35,7 +37,13 @@ describe('createActiveEditorCommands', () => {
             actions: actions(),
         });
 
-        expect(Object.keys(commands)).toEqual(['closeTab', 'saveSqlFile', 'run', 'runAll']);
+        expect(Object.keys(commands)).toEqual([
+            'closeTab',
+            'saveSqlFile',
+            'compactSql',
+            'run',
+            'runAll',
+        ]);
         expect(commands.run?.label).toBe('Run statement');
     });
 
@@ -87,7 +95,7 @@ describe('createActiveEditorCommands', () => {
             actions: actions(),
         });
 
-        expect(Object.keys(commands)).toEqual(['closeTab']);
+        expect(Object.keys(commands)).toEqual(['closeTab', 'compactSql']);
     });
 
     it('should offer AI commands in a console when AI is enabled', () => {
@@ -156,4 +164,50 @@ describe('createActiveEditorCommands', () => {
         });
         expect(Object.keys(commands)).toEqual(['closeTab']);
     });
+
+    it('should offer Compact SQL for console text without a connection', async () => {
+        const handlers = actions();
+        const commands = createActiveEditorCommands({
+            tabType: 'console',
+            hasConnection: false,
+            hasRunnableQuery: true,
+            isReadOnly: false,
+            isLoading: false,
+            canSaveSqlFile: false,
+            statementCount: 1,
+            aiEnabled: false,
+            labels,
+            actions: handlers,
+        });
+
+        expect(Object.keys(commands)).toEqual(['closeTab', 'compactSql']);
+        expect(commands.compactSql?.label).toBe('Compact SQL');
+        await commands.compactSql?.execute();
+        expect(handlers.compactSql).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ['an empty console', 'console', false, false],
+        ['a read-only console', 'console', true, true],
+        ['a table tab', 'table', true, false],
+        ['a notebook', 'notebook', true, false],
+    ] as const)(
+        'should not offer Compact SQL in %s',
+        (_name, tabType, hasRunnableQuery, isReadOnly) => {
+            const commands = createActiveEditorCommands({
+                tabType,
+                hasConnection: true,
+                hasRunnableQuery,
+                isReadOnly,
+                isLoading: false,
+                canSaveSqlFile: false,
+                statementCount: 1,
+                aiEnabled: false,
+                labels,
+                actions: actions(),
+            });
+
+            expect(commands.compactSql).toBeUndefined();
+        },
+    );
 });

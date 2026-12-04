@@ -2153,6 +2153,7 @@
     "transformToUppercase": "大文字に変換",
     "transformToLowercase": "小文字に変換",
     "removeInvisibleCharacters": "貼り付けた文字をクリーンアップ",
+    "compactSql": "SQLを1行にまとめる",
     "cursorPosition": "行 {{line}}、列 {{column}}",
     "cursorSelection": "{{length}} 選択",
     "cursorSelections": "{{selections}} 件の選択、{{length}} 選択",

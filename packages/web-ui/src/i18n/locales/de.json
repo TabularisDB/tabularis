@@ -2144,6 +2144,7 @@
     "transformToUppercase": "In Großbuchstaben umwandeln",
     "transformToLowercase": "In Kleinbuchstaben umwandeln",
     "removeInvisibleCharacters": "Eingefügte Zeichen bereinigen",
+    "compactSql": "SQL komprimieren",
     "cursorPosition": "Z {{line}}, Sp {{column}}",
     "cursorSelection": "{{length}} ausgewählt",
     "cursorSelections": "{{selections}} Auswahlen, {{length}} ausgewählt",

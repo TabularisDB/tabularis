@@ -700,6 +700,179 @@ describe('SqlEditorWrapper', () => {
         expect(ed.executeEdits).not.toHaveBeenCalled();
     });
 
+    describe('Compact SQL', () => {
+        interface Position {
+            lineNumber: number;
+            column: number;
+        }
+        interface Range {
+            startLineNumber: number;
+            startColumn: number;
+            endLineNumber: number;
+            endColumn: number;
+        }
+        interface CompactAction {
+            id: string;
+            label: string;
+            contextMenuGroupId: string;
+            precondition: string;
+            run: (ed: unknown) => void;
+        }
+
+        const registerCompactAction = (dialect?: string) => {
+            render(
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect={dialect}
+                />,
+                {wrapper},
+            );
+            const {addAction} = mountCapturedEditor();
+            const action = addAction.mock.calls
+                .map(([descriptor]) => descriptor as CompactAction)
+                .find((descriptor) => descriptor.id === 'tabularis.compactSql');
+            if (!action) throw new Error('compact SQL action was not registered');
+            return action;
+        };
+
+        const compactEditor = (sql: string, cursor: number, selections: Range[] = []) => {
+            const positionAt = (offset: number): Position => {
+                const lines = sql.slice(0, offset).split('\n');
+                return {lineNumber: lines.length, column: lines[lines.length - 1].length + 1};
+            };
+            const offsetAt = ({lineNumber, column}: Position) =>
+                sql
+                    .split('\n')
+                    .slice(0, lineNumber - 1)
+                    .reduce((total, line) => total + line.length + 1, 0) +
+                column -
+                1;
+            const model = {
+                getValue: () => sql,
+                getVersionId: () => 1,
+                getOffsetAt: offsetAt,
+                getPositionAt: positionAt,
+                getValueInRange: (range: Range) =>
+                    sql.slice(
+                        offsetAt({lineNumber: range.startLineNumber, column: range.startColumn}),
+                        offsetAt({lineNumber: range.endLineNumber, column: range.endColumn}),
+                    ),
+            };
+            const steps: string[] = [];
+            const edits: Array<{range: Range; text: string; forceMoveMarkers: boolean}> = [];
+            const ed = {
+                getModel: () => model,
+                getPosition: () => positionAt(cursor),
+                getSelections: () =>
+                    selections.map((range) => ({
+                        ...range,
+                        isEmpty: () =>
+                            range.startLineNumber === range.endLineNumber &&
+                            range.startColumn === range.endColumn,
+                    })),
+                pushUndoStop: vi.fn(() => steps.push('undo-stop')),
+                executeEdits: vi.fn((source: string, next: typeof edits) => {
+                    steps.push(`edit:${source}`);
+                    edits.push(...next);
+                }),
+            };
+            const replaced = () =>
+                edits.map(({range, text}) => [model.getValueInRange(range), text]);
+            return {ed, steps, edits, replaced};
+        };
+
+        it('registers a labelled context menu action that read-only editors disable', () => {
+            expect(registerCompactAction('postgres')).toMatchObject({
+                label: 'editor.compactSql',
+                contextMenuGroupId: '1_modification',
+                precondition: '!editorReadonly',
+            });
+        });
+
+        it('compacts the statement under the cursor in one undoable edit', () => {
+            const action = registerCompactAction('postgres');
+            const sql =
+                "SELECT 1;\nSELECT id,\n  name -- display name\nFROM users\nWHERE note = 'a   b';\nSELECT 3;";
+            const {ed, steps, edits, replaced} = compactEditor(sql, sql.indexOf('name'));
+
+            action.run(ed);
+
+            expect(replaced()).toEqual([
+                [
+                    "SELECT id,\n  name -- display name\nFROM users\nWHERE note = 'a   b'",
+                    "SELECT id, name /* display name */ FROM users WHERE note = 'a   b'",
+                ],
+            ]);
+            expect(edits[0].forceMoveMarkers).toBe(true);
+            expect(steps).toEqual(['undo-stop', 'edit:compactSql', 'undo-stop']);
+        });
+
+        it('finds the statement with the active dialect', () => {
+            const action = registerCompactAction('postgres');
+            const sql = 'SELECT $$a;\n  b$$,\n  2;\nSELECT 3;';
+            const {ed, replaced} = compactEditor(sql, sql.indexOf('2;'));
+
+            action.run(ed);
+
+            expect(replaced()).toEqual([['SELECT $$a;\n  b$$,\n  2', 'SELECT $$a;\n  b$$, 2']]);
+        });
+
+        it('compacts every non-empty selection in a single edit', () => {
+            const action = registerCompactAction('mysql');
+            const sql = 'SELECT `a  b`,\n  1\nFROM t;\nSELECT 2,\n  3;';
+            const {ed, steps, replaced} = compactEditor(sql, 0, [
+                {startLineNumber: 1, startColumn: 1, endLineNumber: 3, endColumn: 7},
+                {startLineNumber: 3, startColumn: 9, endLineNumber: 3, endColumn: 9},
+                {startLineNumber: 4, startColumn: 1, endLineNumber: 5, endColumn: 4},
+            ]);
+
+            action.run(ed);
+
+            expect(replaced()).toEqual([
+                ['SELECT `a  b`,\n  1\nFROM t', 'SELECT `a  b`, 1 FROM t'],
+                ['SELECT 2,\n  3', 'SELECT 2, 3'],
+            ]);
+            expect(ed.executeEdits).toHaveBeenCalledOnce();
+            expect(steps).toEqual(['undo-stop', 'edit:compactSql', 'undo-stop']);
+        });
+
+        it('leaves whitespace inside a selected part of a string literal', () => {
+            const action = registerCompactAction('postgres');
+            const sql = "SELECT 'a   b';";
+            const {ed} = compactEditor(sql, 0, [
+                {startLineNumber: 1, startColumn: 9, endLineNumber: 1, endColumn: 14},
+            ]);
+
+            action.run(ed);
+
+            expect(ed.executeEdits).not.toHaveBeenCalled();
+        });
+
+        it('keeps a separator before unselected code', () => {
+            const action = registerCompactAction('postgres');
+            const sql = 'SELECT\n  id FROM t;';
+            const {ed, replaced} = compactEditor(sql, 0, [
+                {startLineNumber: 1, startColumn: 1, endLineNumber: 2, endColumn: 3},
+            ]);
+
+            action.run(ed);
+
+            expect(replaced()).toEqual([['SELECT\n  ', 'SELECT ']]);
+        });
+
+        it('leaves already compact SQL untouched', () => {
+            const action = registerCompactAction('postgres');
+            const {ed} = compactEditor('SELECT 1 FROM t;', 3);
+
+            action.run(ed);
+
+            expect(ed.executeEdits).not.toHaveBeenCalled();
+            expect(ed.pushUndoStop).not.toHaveBeenCalled();
+        });
+    });
+
     it('renders with initial value', () => {
         render(
             <SqlEditorWrapper

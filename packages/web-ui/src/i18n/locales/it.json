@@ -2205,6 +2205,7 @@
     "transformToUppercase": "Converti in maiuscolo",
     "transformToLowercase": "Converti in minuscolo",
     "removeInvisibleCharacters": "Pulisci i caratteri incollati",
+    "compactSql": "Compatta SQL",
     "cursorPosition": "Ln {{line}}, Col {{column}}",
     "cursorSelection": "{{length}} selezionati",
     "cursorSelections": "{{selections}} selezioni, {{length}} selezionati",

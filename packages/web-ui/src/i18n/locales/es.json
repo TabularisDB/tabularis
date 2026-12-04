@@ -2173,6 +2173,7 @@
     "transformToUppercase": "Convertir a mayúsculas",
     "transformToLowercase": "Convertir a minúsculas",
     "removeInvisibleCharacters": "Limpiar caracteres pegados",
+    "compactSql": "Compactar SQL",
     "cursorPosition": "Ln {{line}}, Col {{column}}",
     "cursorSelection": "{{length}} seleccionados",
     "cursorSelections": "{{selections}} selecciones, {{length}} seleccionados",
