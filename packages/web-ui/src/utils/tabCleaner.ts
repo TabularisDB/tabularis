@@ -33,6 +33,7 @@ export interface CleanedTab {
     sourceFileDirty?: boolean;
     sourceFileLink?: Tab['sourceFileLink'];
     pinned?: boolean;
+    transactionMode?: Tab['transactionMode'];
 }
 
 /**
@@ -85,6 +86,7 @@ export function cleanTabForStorage(tab: Tab): CleanedTab {
         sourceFileDirty: tab.sourceFileDirty,
         sourceFileLink: tab.sourceFileLink,
         pinned: tab.pinned,
+        transactionMode: tab.transactionMode,
     };
 }
 

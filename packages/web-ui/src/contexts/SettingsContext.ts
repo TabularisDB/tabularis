@@ -54,6 +54,8 @@ export interface DriverMigrationRecord {
  * "forced" is a separate, later decision; the default everywhere is "opt-in". */
 export type MigrationMode = 'opt-in' | 'forced';
 
+export type ManualCommitCloseAction = 'ask' | 'commit' | 'rollback';
+
 export interface Settings {
     resultPageSize: number; // Changed from queryLimit to match backend config
     language: AppLanguage;
@@ -145,6 +147,9 @@ export interface Settings {
     notifyLongQueries?: boolean;
     /** Minimum execution time in seconds before a finished query triggers a notification. Default: 20. */
     notifyLongQueriesThresholdSec?: number;
+    /** What closing a tab or disconnecting does with a Manual commit
+     * transaction that holds changes. Default: "ask". */
+    manualCommitCloseAction?: ManualCommitCloseAction;
     // SQL Formatter
     formatterKeywordCase?: 'upper' | 'lower' | 'preserve';
     formatterIndentStyle?: 'standard' | 'tabularLeft' | 'tabularRight';
@@ -304,6 +309,7 @@ export const DEFAULT_SETTINGS: Settings = {
     safetyConfirmationDelayEnabled: false,
     notifyLongQueries: true,
     notifyLongQueriesThresholdSec: 20,
+    manualCommitCloseAction: 'ask',
     formatterKeywordCase: 'upper',
     formatterIndentStyle: 'standard',
     formatterTabWidth: 2,

@@ -28,6 +28,7 @@ import {
     Loader2,
 } from 'lucide-react';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useConfirmDisconnect} from '@/hooks/useConfirmDisconnect';
 import {useDrivers} from '@/hooks/useDrivers';
 import {useSettings} from '@/hooks/useSettings';
 import clsx from 'clsx';
@@ -118,6 +119,7 @@ export const Connections = () => {
         connections: contextConnections,
     } = useDatabase();
     const {drivers, allDrivers, installedPlugins} = useDrivers();
+    const confirmDisconnect = useConfirmDisconnect();
     const {tags, refresh: refreshTags} = useConnectionTags();
     const openConnectionInNewWindow = useOpenConnectionInNewWindow();
     const {createSqliteDatabase, isCreating: isCreatingSqliteDatabase} = useCreateSqliteDatabase();
@@ -642,6 +644,15 @@ export const Connections = () => {
 
     const clearSelection = () => setSelectedIds(new Set());
 
+    // Editing or deleting an open connection disconnects it first, which asks
+    // about its Manual commit transactions. False when the user keeps them.
+    const closeBeforeChange = async (id: string): Promise<boolean> => {
+        if (!isConnectionOpenAnywhere(id)) return true;
+        if (!(await confirmDisconnect(id))) return false;
+        await disconnect(id);
+        return true;
+    };
+
     const handleBulkDelete = () => {
         const ids = [...selectedIds];
         if (ids.length === 0) return;
@@ -652,7 +663,7 @@ export const Connections = () => {
                 setConfirmModal(null);
                 try {
                     for (const id of ids) {
-                        if (isConnectionOpenAnywhere(id)) await disconnect(id);
+                        if (!(await closeBeforeChange(id))) break;
                         await client.call('delete_connection', {id});
                     }
                 } catch (e) {
@@ -752,6 +763,7 @@ export const Connections = () => {
 
     const handleDisconnect = async (connId: string) => {
         setError(null);
+        if (!(await confirmDisconnect(connId))) return;
         try {
             await disconnect(connId);
         } catch (e) {
@@ -766,7 +778,7 @@ export const Connections = () => {
             onConfirm: async () => {
                 setConfirmModal(null);
                 try {
-                    if (isConnectionOpenAnywhere(id)) await disconnect(id);
+                    if (!(await closeBeforeChange(id))) return;
                     await client.call('delete_connection', {id});
                     void loadConnections();
                 } catch (e) {
@@ -823,9 +835,7 @@ export const Connections = () => {
     };
 
     const openEdit = async (conn: SavedConnection) => {
-        if (isConnectionOpenAnywhere(conn.id)) {
-            await disconnect(conn.id);
-        }
+        if (!(await closeBeforeChange(conn.id))) return;
         setEditingConnection(conn);
         setIsModalOpen(true);
     };

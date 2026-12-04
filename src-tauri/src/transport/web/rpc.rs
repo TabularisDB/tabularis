@@ -13,6 +13,7 @@ use crate::application::{
     plugins::PluginCommand,
     productivity::ProductivityCommand,
     queries::QueryCommand,
+    query_sessions::TransactionEnd,
     records::RecordCommand,
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
@@ -379,6 +380,9 @@ enum PersistenceRpcCommand {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum QueryRpcCommand {
     ReleaseSession,
+    CommitSession,
+    RollbackSession,
+    OpenTransactions,
     Execute,
     PluginReadOnly,
     ExecuteBatch,
@@ -1211,6 +1215,8 @@ struct ExecuteQueryRequest {
     page: Option<u32>,
     schema: Option<String>,
     session_id: Option<String>,
+    #[serde(default)]
+    manual_commit: bool,
     database: Option<String>,
 }
 
@@ -1234,6 +1240,8 @@ struct ExecuteQueryBatchRequest {
     schema: Option<String>,
     batch_id: Option<String>,
     session_id: Option<String>,
+    #[serde(default)]
+    manual_commit: bool,
     database: Option<String>,
 }
 
@@ -2666,6 +2674,9 @@ impl QueryRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "release_query_session" => Self::ReleaseSession,
+            "commit_query_session" => Self::CommitSession,
+            "rollback_query_session" => Self::RollbackSession,
+            "get_open_transactions" => Self::OpenTransactions,
             "execute_query" => Self::Execute,
             "execute_plugin_read_only_query" => Self::PluginReadOnly,
             "execute_query_batch" => Self::ExecuteBatch,
@@ -3690,6 +3701,18 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 query_session_id: request.session_id,
             }
         }
+        QueryRpcCommand::CommitSession | QueryRpcCommand::RollbackSession => {
+            let request: ReleaseQuerySessionRequest = decode_payload(body)?;
+            QueryCommand::EndTransaction {
+                connection_id: request.connection_id,
+                query_session_id: request.session_id,
+                end: if command == QueryRpcCommand::CommitSession {
+                    TransactionEnd::Commit
+                } else {
+                    TransactionEnd::Rollback
+                },
+            }
+        }
         QueryRpcCommand::Execute => {
             let request: ExecuteQueryRequest = decode_payload(body)?;
             QueryCommand::Execute {
@@ -3699,6 +3722,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 page: request.page,
                 schema: request.schema,
                 query_session_id: request.session_id,
+                manual_commit: request.manual_commit,
                 database: request.database,
             }
         }
@@ -3719,6 +3743,7 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 page: request.page,
                 schema: request.schema,
                 query_session_id: request.session_id,
+                manual_commit: request.manual_commit,
                 batch_id: request.batch_id,
                 database: request.database,
             }
@@ -3746,6 +3771,12 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
         QueryRpcCommand::GetServerNow => {
             let request: ConnectionIdRequest = decode_payload(body)?;
             QueryCommand::GetServerNow {
+                connection_id: request.connection_id,
+            }
+        }
+        QueryRpcCommand::OpenTransactions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            QueryCommand::OpenTransactions {
                 connection_id: request.connection_id,
             }
         }

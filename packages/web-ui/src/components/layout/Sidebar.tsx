@@ -273,8 +273,8 @@ export const Sidebar = () => {
 
     const handleDisconnectConnection = async (connectionId: string) => {
         const isLast = openConnections.length <= 1;
-        await disconnectConnection(connectionId);
-        if (isLast) {
+        const disconnected = await disconnectConnection(connectionId);
+        if (disconnected && isLast) {
             navigate('/');
         }
     };

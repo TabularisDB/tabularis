@@ -1154,6 +1154,8 @@ impl SqliteDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    // Comes with tab sessions for this driver (#1745).
+                    manual_commit: false,
                     table_export: None,
                     table_import: None,
                     triggers: true,

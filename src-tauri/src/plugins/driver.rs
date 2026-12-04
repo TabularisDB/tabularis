@@ -12,7 +12,8 @@ use tokio::sync::{mpsc, oneshot, OnceCell};
 
 use crate::drivers::driver_trait::{
     BatchProgressFn, DatabaseDriver, DatabaseSqlCapabilities, DatabaseSqlExportOptions,
-    DatabaseSqlExportResult, DatabaseSqlImportResult, PluginManifest,
+    DatabaseSqlExportResult, DatabaseSqlImportResult, PluginManifest, QuerySession,
+    MANUAL_COMMIT_UNSUPPORTED,
 };
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
@@ -123,6 +124,17 @@ fn plugin_session_states() -> &'static Mutex<HashMap<String, bool>> {
     STATES.get_or_init(Default::default)
 }
 
+/// Forget a session's cached state before a call that will report a new
+/// one, so a call that gets no reply never falls back on an older state.
+fn forget_session_state(session_id: Option<&str>) {
+    if let Some(id) = session_id {
+        plugin_session_states()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+}
+
 fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
     if let Some(id) = session_id {
         let mut states = plugin_session_states()
@@ -130,6 +142,40 @@ fn remember_session_state(session_id: Option<&str>, in_transaction: bool) {
             .unwrap_or_else(|e| e.into_inner());
         states.insert(id.to_string(), in_transaction);
     }
+}
+
+/// Ask a session-aware run to keep its statements in the session's
+/// transaction. Only Manual commit runs carry the field, so an auto-commit
+/// request is byte-for-byte what plugins received before the capability.
+fn add_manual_commit(request: &mut Value, session: Option<QuerySession<'_>>) {
+    if session.is_some_and(|s| s.manual_commit) {
+        request["manual_commit"] = Value::Bool(true);
+    }
+}
+
+const MANUAL_COMMIT_NEEDS_BATCH: &str =
+    "This plugin declares manual_commit but does not implement execute_query_batch";
+
+const MANUAL_COMMIT_UNREPORTED: &str = "The plugin did not report the transaction state of a \
+     Manual commit run, so its statements may have been committed. Update the plugin.";
+
+/// A Manual commit run is only safe when the plugin reports the transaction
+/// it holds, as a boolean, in the session-aware reply: `envelope` around the
+/// result (`result`, `results`), or an `error`. Any other reply comes from a
+/// plugin that ignored `manual_commit`, so each statement may have
+/// committed: fail rather than show the tab as having no transaction.
+fn check_manual_commit_reply(
+    reply: &Value,
+    session: Option<QuerySession<'_>>,
+    envelope: &str,
+) -> Result<(), String> {
+    let manual_commit = session.is_some_and(|s| s.manual_commit);
+    let reported = reply.get("in_transaction").is_some_and(Value::is_boolean)
+        && (reply.get(envelope).is_some() || reply.get("error").is_some_and(Value::is_string));
+    if manual_commit && !reported {
+        return Err(MANUAL_COMMIT_UNREPORTED.to_string());
+    }
+    Ok(())
 }
 
 /// Read an `execute_query_batch` response in either supported shape.
@@ -734,6 +780,28 @@ impl RpcDriver {
             Some("postgres" | "postgresql") => "postgres".to_string(),
             _ => String::new(),
         }
+    }
+
+    /// Run `commit_session` or `rollback_session`. Only a driver that
+    /// declares `manual_commit` implements them, so the others fail without
+    /// a round trip. Only a reply of `{ "in_transaction": false }` means the
+    /// session has no transaction left; otherwise the caller reads the state
+    /// with `get_session_state`.
+    async fn end_session_transaction(&self, method: &str, session_id: &str) -> Result<(), String> {
+        if !self.manifest.capabilities.manual_commit {
+            return Err(MANUAL_COMMIT_UNSUPPORTED.to_string());
+        }
+        let reply = self
+            .process
+            .call(method, json!({ "session_id": session_id }))
+            .await?;
+        if reply.get("in_transaction").and_then(Value::as_bool) != Some(false) {
+            return Err(format!(
+                "The driver did not confirm that {method} ended the transaction"
+            ));
+        }
+        remember_session_state(Some(session_id), false);
+        Ok(())
     }
 }
 
@@ -1435,22 +1503,21 @@ impl DatabaseDriver for RpcDriver {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<QuerySession<'_>>,
     ) -> Result<(QueryResult, bool), String> {
-        let res = self
-            .process
-            .call(
-                "execute_query",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "query": query,
-                    "limit": limit,
-                    "page": page,
-                    "schema": schema,
-                    "session_id": session_id
-                }),
-            )
-            .await?;
+        let session_id = session.map(|s| s.id);
+        let mut request = json!({
+            "params": self.with_primary_database(params),
+            "query": query,
+            "limit": limit,
+            "page": page,
+            "schema": schema,
+            "session_id": session_id
+        });
+        add_manual_commit(&mut request, session);
+        forget_session_state(session_id);
+        let res = self.process.call("execute_query", request).await?;
+        check_manual_commit_reply(&res, session, "result")?;
         if let Some((error, in_transaction)) = parse_session_error(&res) {
             remember_session_state(session_id, in_transaction);
             return Err(error);
@@ -1467,26 +1534,28 @@ impl DatabaseDriver for RpcDriver {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<QuerySession<'_>>,
         on_progress: Option<&BatchProgressFn>,
     ) -> Result<(Vec<BatchStatementResult>, bool), String> {
+        let session_id = session.map(|s| s.id);
+        let mut request = json!({
+            "params": self.with_primary_database(params),
+            "queries": queries,
+            "limit": limit,
+            "page": page,
+            "schema": schema,
+            "session_id": session_id
+        });
+        add_manual_commit(&mut request, session);
+        forget_session_state(session_id);
         let res = self
             .process
-            .call_detailed(
-                "execute_query_batch",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "queries": queries,
-                    "limit": limit,
-                    "page": page,
-                    "schema": schema,
-                    "session_id": session_id
-                }),
-            )
+            .call_detailed("execute_query_batch", request)
             .await;
 
         match res {
             Ok(value) => {
+                check_manual_commit_reply(&value, session, "results")?;
                 let (results, in_transaction) = parse_batch_response(value)?;
                 remember_session_state(session_id, in_transaction);
                 if let Some(cb) = on_progress {
@@ -1499,8 +1568,12 @@ impl DatabaseDriver for RpcDriver {
             // A plugin built before session pinning existed ignores
             // `session_id` and answers with a bare array, which
             // `parse_batch_response` already accepts. Only a missing
-            // `execute_query_batch` reaches the per-statement fallback.
+            // `execute_query_batch` reaches the per-statement fallback, which
+            // runs outside the session: never for Manual commit.
             Err(e) if is_method_not_found(&e) => {
+                if session.is_some_and(|s| s.manual_commit) {
+                    return Err(MANUAL_COMMIT_NEEDS_BATCH.to_string());
+                }
                 let results = self
                     .execute_batch(params, queries, limit, page, schema, on_progress)
                     .await?;
@@ -1535,10 +1608,22 @@ impl DatabaseDriver for RpcDriver {
                 log::warn!("Plugin session state refresh timed out");
             }
         }
+        // The state the last call reported, if it got a reply: the cache is
+        // cleared before each session call.
         let states = plugin_session_states()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         states.get(session_id).copied()
+    }
+
+    async fn commit_session(&self, session_id: &str) -> Result<(), String> {
+        self.end_session_transaction("commit_session", session_id)
+            .await
+    }
+
+    async fn rollback_session(&self, session_id: &str) -> Result<(), String> {
+        self.end_session_transaction("rollback_session", session_id)
+            .await
     }
 
     async fn release_session(&self, session_id: &str) {
@@ -2397,6 +2482,17 @@ where
     test_driver_result(move |request| Ok(handle_request(request)))
 }
 
+/// A fake driver, as [`test_driver_result`], declaring `manual_commit`.
+#[cfg(test)]
+pub(crate) fn test_manual_commit_driver<F>(handle_request: F) -> RpcDriver
+where
+    F: FnMut(JsonRpcRequest) -> Result<Value, String> + Send + 'static,
+{
+    let mut driver = test_driver_result(handle_request);
+    driver.manifest.capabilities.manual_commit = true;
+    driver
+}
+
 #[cfg(test)]
 pub(crate) fn test_driver_result<F>(mut handle_request: F) -> RpcDriver
 where
@@ -2739,7 +2835,7 @@ mod tests {
                 None,
                 1,
                 Some("3"),
-                Some("db3-session"),
+                Some(QuerySession::auto_commit("db3-session")),
             )
             .await
             .unwrap();
@@ -2751,7 +2847,7 @@ mod tests {
                 None,
                 1,
                 Some("3"),
-                Some("db3-session"),
+                Some(QuerySession::auto_commit("db3-session")),
                 None,
             )
             .await
@@ -2842,6 +2938,7 @@ mod tests {
         ConnectionParams {
             driver: "test-plugin".to_string(),
             read_only: false,
+            transaction_mode: None,
             mcp_approval_mode: None,
             host: Some("localhost".to_string()),
             port: Some(1234),
@@ -4430,6 +4527,10 @@ mod query_classification_tests;
 #[cfg(test)]
 #[path = "read_only_tests.rs"]
 mod read_only_tests;
+
+#[cfg(test)]
+#[path = "manual_commit_tests.rs"]
+mod manual_commit_tests;
 
 #[cfg(test)]
 #[path = "startup_tests.rs"]

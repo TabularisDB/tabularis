@@ -164,3 +164,124 @@ async fn cancellation_slots_are_isolated_by_session_and_request() {
     task_b.abort();
     let _ = task_b.await;
 }
+
+#[tokio::test]
+async fn an_unflagged_write_joining_a_manual_commit_transaction_counts_as_pending() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    let driver: Arc<dyn DatabaseDriver> =
+        Arc::new(crate::plugins::driver::test_manual_commit_driver(|_| {
+            Ok(serde_json::json!({"in_transaction": false}))
+        }));
+    let owner = Some(Uuid::new_v4());
+    let params = crate::models::ConnectionParams::default();
+    let opened =
+        super::super::query_sessions::register(owner, "db", "tab", driver.clone(), true).unwrap();
+    let nothing = super::super::query_sessions::PendingChange::default();
+    super::super::query_sessions::report(&runtime, opened, Some(true), nothing);
+
+    // A request that did not ask for Manual commit, such as an older client.
+    let queries = ["UPDATE t SET a = 1".to_string()];
+    let run = SessionRun::prepare(driver.as_ref(), &params, &queries, false, true)
+        .await
+        .unwrap();
+    let (session, run) =
+        join_tab_session(owner, "db", Some("tab"), &driver, &params, &queries, run)
+            .await
+            .unwrap();
+
+    assert!(
+        run.manual_commit(),
+        "it is sent with the Manual commit flag"
+    );
+    assert_eq!(
+        run.pending_change([true]).apply(0, true),
+        1,
+        "its write waits for a commit"
+    );
+    drop(session);
+    super::super::query_sessions::release(&runtime, owner, "db", "tab")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_abandoned_run_holds_its_session_until_its_task_stops() {
+    let driver: Arc<dyn DatabaseDriver> =
+        Arc::new(crate::plugins::driver::test_manual_commit_driver(|_| {
+            Ok(serde_json::json!({"in_transaction": true}))
+        }));
+    let owner = Some(Uuid::new_v4());
+    let register =
+        || super::super::query_sessions::register(owner, "db", "tab", driver.clone(), true);
+    let first = register().unwrap();
+    let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+    let (task, _cancel) = spawn_in_session(Some(first), async move {
+        // The driver call is still on its way.
+        let _ = finished.await;
+    });
+
+    // The request that started it is gone, but the task keeps running.
+    drop(task);
+    assert_eq!(
+        register().err().as_deref(),
+        Some(super::super::query_sessions::STATEMENT_RUNNING),
+        "a Rollback or a new run could overtake the call still in flight"
+    );
+
+    finish.send(()).unwrap();
+    let freed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Ok(next) = register() {
+                drop(next);
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(freed.is_ok(), "the session is free once the task stopped");
+}
+
+#[tokio::test]
+async fn a_cancelled_run_reports_the_state_the_driver_holds() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    // The cancelled statement was a ROLLBACK the driver already ran.
+    let driver: Arc<dyn DatabaseDriver> =
+        Arc::new(crate::plugins::driver::test_manual_commit_driver(|_| {
+            Ok(serde_json::json!({"in_transaction": false}))
+        }));
+    let owner = Some(Uuid::new_v4());
+    let run =
+        super::super::query_sessions::register(owner, "db", "tab", driver.clone(), true).unwrap();
+    let (task, cancel) = spawn_in_session(Some(run), std::future::pending::<()>());
+
+    cancel.abort();
+    let (outcome, held) = split_held(task.await);
+    assert!(outcome.unwrap_err().is_cancelled());
+    let nothing = super::super::query_sessions::PendingChange::default();
+    report_held_state(&runtime, driver.as_ref(), held, nothing).await;
+
+    assert!(
+        super::super::query_sessions::open_transactions(owner, "db").is_empty(),
+        "the driver said no transaction is left"
+    );
+    super::super::query_sessions::release(&runtime, owner, "db", "tab")
+        .await
+        .unwrap();
+}

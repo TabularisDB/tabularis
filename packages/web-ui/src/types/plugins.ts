@@ -113,6 +113,10 @@ export interface DriverCapabilities {
     readonly?: boolean;
     /** Implements the protected execute_read_only_query RPC. Defaults to false. */
     read_only_queries?: boolean;
+    /** Supports the editor's Manual commit mode: a tab's statements share one
+     * transaction until Commit or Rollback, and the driver reports when it
+     * ends. Without it the editor stays in auto-commit. Defaults to false. */
+    manual_commit?: boolean;
     /** Offers "Export table to SQL" on table nodes. Defaults to true; non-SQL plugins set false. */
     table_export?: boolean;
     /** Offers "Import table from SQL" on database and schema nodes. Defaults to true; ignored (off) when readonly. */

@@ -209,6 +209,10 @@ pub struct AppConfig {
     pub notify_long_queries: Option<bool>,
     /// Minimum execution time in seconds before a finished query triggers a notification. Default: 20.
     pub notify_long_queries_threshold_sec: Option<u32>,
+    /// What closing a tab or disconnecting does with a Manual commit
+    /// transaction that holds changes: `"ask"`, `"commit"` or `"rollback"`.
+    /// Default: ask.
+    pub manual_commit_close_action: Option<String>,
     // ----- SQL Formatter -----
     pub formatter_keyword_case: Option<String>,
     pub formatter_indent_style: Option<String>,

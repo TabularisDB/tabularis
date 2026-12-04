@@ -171,6 +171,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
         None,
         None,
         None,
+        false,
         None,
     )
     .await
@@ -191,6 +192,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
             None,
             None,
             None,
+            false,
             None
         )
         .await
@@ -208,6 +210,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
         None,
         None,
         None,
+        false,
         None,
         None,
     )
@@ -226,6 +229,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
         None,
         None,
         None,
+        false,
         None,
         None
     )

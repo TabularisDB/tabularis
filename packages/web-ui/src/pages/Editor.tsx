@@ -1,4 +1,5 @@
 import {toErrorMessage} from '@/utils/errors';
+import {tabIsRunning} from '@/utils/transactionMode';
 import {useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId} from 'react';
 import {useAutoRefresh} from '@/hooks/useAutoRefresh';
 import {hasPendingTableEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
@@ -127,6 +128,7 @@ import {
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
 import {TableToolbar} from '@/components/ui/TableToolbar';
+import {TransactionControls} from '@/components/ui/TransactionControls';
 import {DataGrid, type DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
 import {ErrorDisplay} from '@/components/ui/ErrorDisplay';
@@ -219,6 +221,8 @@ import {resolveTabLayout} from '@/utils/tabLayout';
 import {useSavedQueries} from '@/hooks/useSavedQueries';
 import {useQueryHistory} from '@/hooks/useQueryHistory';
 import {useSettings} from '@/hooks/useSettings';
+import {useTabTransactions} from '@/hooks/useTabTransactions';
+import {useTabTransactionMode} from '@/hooks/useTabTransactionMode';
 import {useEditor} from '@/hooks/useEditor';
 import {useConnectionLayoutContext} from '@/hooks/useConnectionLayoutContext';
 import {useKeybindings} from '@/hooks/useKeybindings';
@@ -380,6 +384,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const timingLabels = useTimingLabels();
     const {showAlert} = useAlert();
     const {showToast} = useToast();
+
+    // The toolbar's Commit and Rollback. A failure leaves the state the
+    // backend reports, so the buttons stay right.
+    const endTabTransaction = useCallback(
+        async (tab: Tab, end: 'commit_query_session' | 'rollback_query_session') => {
+            try {
+                await client.call(end, {connectionId: tab.connectionId, sessionId: tab.id});
+            } catch (error) {
+                showAlert(t('editor.transaction.endFailed', {error: toErrorMessage(error)}), {
+                    kind: 'error',
+                });
+            }
+        },
+        [client, showAlert, t],
+    );
     const navigate = useNavigate();
 
     const driverReadonly = isReadonly(activeCapabilities);
@@ -432,30 +451,19 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         setActiveFkQuery(null);
     }, [activeTabId]);
 
-    // Tabs that left an explicit transaction open. Such a tab holds a pooled
-    // connection until it commits, rolls back or closes, so the state is shown
-    // on the tab and the connection is released when it goes away.
-    const [transactionTabIds, setTransactionTabIds] = useState<ReadonlySet<string>>(
-        () => new Set(),
-    );
-    const transactionTabIdsRef = useRef<ReadonlySet<string>>(transactionTabIds);
-    transactionTabIdsRef.current = transactionTabIds;
-
-    useEffect(() => {
-        const unlisten = client.subscribe('session-transaction-state', (event) => {
-            const {session_id: sessionId, in_transaction: inTransaction} = event;
-            setTransactionTabIds((prev) => {
-                if (prev.has(sessionId) === inTransaction) return prev;
-                const next = new Set(prev);
-                if (inTransaction) next.add(sessionId);
-                else next.delete(sessionId);
-                return next;
-            });
-        });
-        return () => {
-            unlisten.then((f) => f());
-        };
-    }, [client]);
+    // Tabs that left a transaction open. Such a tab holds a pooled connection
+    // until it commits, rolls back or closes, so the state is shown on the tab
+    // and the connection is released when it goes away.
+    const tabTransactions = useTabTransactions();
+    const tabTransactionsRef = useRef(tabTransactions);
+    tabTransactionsRef.current = tabTransactions;
+    const {support: manualCommitSupport, modeOf, isManualCommit} = useTabTransactionMode();
+    const transactionHint = (tabId: string) => {
+        const pending = tabTransactions.get(tabId)?.pendingStatements ?? 0;
+        return pending > 0
+            ? t('editor.transaction.pendingHint', {count: pending})
+            : t('editor.transactionOpenHint');
+    };
 
     useEffect(() => {
         let disposed = false;
@@ -671,6 +679,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const activeTabType = activeTab?.type;
     const activeTabQuery = activeTab?.query;
     const isTableTab = activeTab?.type === 'table';
+    // Grid edits commit on a pooled connection, outside the tab's transaction,
+    // and could wait on its own row locks. Until they join the transaction,
+    // a Manual commit console, or one that holds a transaction whatever its
+    // switch shows, keeps its results read-only.
+    const gridEditsOutsideTransaction =
+        !!activeTab &&
+        (isManualCommit(activeTab) ||
+            (manualCommitSupport === 'supported' && tabTransactions.has(activeTab.id)));
     const isNotebookTab = activeTab?.type === 'notebook';
     // Users tabs render full-height like notebooks: no SQL toolbar, no results panel.
     const isUsersTab = activeTab?.type === 'users';
@@ -1230,21 +1246,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [tabs, activeTabId, activeConnectionId, detachedTabIds]);
 
     const requestTabClosure = useCallback((tabIds: string[], action: () => void) => {
-        // EditorProvider releases a closed tab's session once it leaves the list.
-        const close = () => {
-            setTransactionTabIds((prev) => {
-                if (!tabIds.some((id) => prev.has(id))) return prev;
-                const next = new Set(prev);
-                for (const id of tabIds) next.delete(id);
-                return next;
-            });
-            action();
-        };
+        // EditorProvider releases a closed tab's session once it leaves the
+        // list, and the backend then reports its transaction closed.
         if (!hasUnsavedSqlFileTabs(tabsRef.current, tabIds)) {
-            close();
+            action();
             return;
         }
-        pendingTabCloseActionRef.current = close;
+        pendingTabCloseActionRef.current = action;
         setHasPendingSqlFileClose(true);
     }, []);
 
@@ -1633,6 +1641,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             // the changes, a verifying SELECT, COMMIT. Without the session the
                             // run would land on a different pooled connection each time.
                             sessionId: targetTabId,
+                            manualCommit: !!targetTab && isManualCommit(targetTab),
                             ...(schema ? {schema} : {}),
                             ...(targetTab?.database ? {database: targetTab.database} : {}),
                         },
@@ -1878,6 +1887,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             guardQueryExecution,
             activeDialect,
             getAutoRefreshSchedule,
+            isManualCommit,
         ],
     );
 
@@ -2042,6 +2052,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         // The tab is the session: a transaction it leaves open keeps
                         // this tab's connection so the next run continues it.
                         sessionId: targetTabId,
+                        manualCommit: !!targetTab && isManualCommit(targetTab),
                         ...(schema ? {schema} : {}),
                         ...(targetTab?.database ? {database: targetTab.database} : {}),
                     },
@@ -2152,6 +2163,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             addHistoryEntry,
             guardQueryExecution,
             activeDialect,
+            isManualCommit,
         ],
     );
 
@@ -2257,6 +2269,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         connectionId: activeConnectionId,
                         query: entry.query,
                         sessionId: targetTabId,
+                        manualCommit: !!currentTab && isManualCommit(currentTab),
                         limit: pageSize,
                         page: pageNum,
                         ...(schema ? {schema} : {}),
@@ -2313,6 +2326,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeSchema,
             isMultiDb,
             selectedDatabases,
+            isManualCommit,
         ],
     );
 
@@ -2383,7 +2397,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             ) ?? undefined,
                         database: tab.database,
                         // Inside a transaction, count what the tab sees, uncommitted rows included.
-                        sessionId: transactionTabIdsRef.current.has(tab.id) ? tab.id : undefined,
+                        sessionId: tabTransactionsRef.current.has(tab.id) ? tab.id : undefined,
                     });
                     const latest = tabsRef.current.find((t) => t.id === tab.id) ?? tab;
                     if (!latest.result?.pagination) return;
@@ -4302,6 +4316,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleSubmitChanges = useCallback(async () => {
         if (!activeTab || !activeTab.activeTable || !activeConnectionId) return;
+        // Grid edits would commit outside the tab's transaction: even ones
+        // restored by Undo stay staged until the tab is back in auto-commit.
+        if (gridEditsOutsideTransaction) return;
 
         const {pendingChanges, pendingDeletions, pendingInsertions, activeTable, selectedRows} =
             activeTab;
@@ -4634,6 +4651,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         showAlert,
         rowIdentity,
         guardProductionWrite,
+        gridEditsOutsideTransaction,
     ]);
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
@@ -5429,7 +5447,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     csvDelimiter: format === 'csv' ? csvDelimiter : undefined,
                     ...databaseParam,
                     sessionId:
-                        activeTab && transactionTabIds.has(activeTab.id) ? activeTab.id : undefined,
+                        activeTab && tabTransactions.has(activeTab.id) ? activeTab.id : undefined,
                 },
                 {deadlineMs: 6 * 60 * 60 * 1000},
             );
@@ -5505,6 +5523,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             <p className="mb-4">{t('editor.noTabs')}</p>
                             <button
                                 onClick={() => addTab({type: 'console'})}
+                                data-new-console
                                 className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded transition-colors"
                             >
                                 {t('editor.newConsole')}
@@ -5589,7 +5608,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 >
                     {/* Always mounted, so a screen reader announces when the active tab opens a transaction. */}
                     <span role="status" className="sr-only">
-                        {activeTabId && transactionTabIds.has(activeTabId)
+                        {activeTabId && tabTransactions.has(activeTabId)
                             ? t('editor.transactionOpenHint')
                             : ''}
                     </span>
@@ -5609,7 +5628,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 [
                                     tab.pinned ? `${tabStripId}-pinned-${tab.id}` : null,
                                     tab.sourceFileDirty ? `${tabStripId}-dirty-${tab.id}` : null,
-                                    transactionTabIds.has(tab.id)
+                                    tabTransactions.has(tab.id)
                                         ? `${tabStripId}-transaction-${tab.id}`
                                         : null,
                                 ]
@@ -5747,14 +5766,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             )
                                         </span>
                                     )}
-                                    {transactionTabIds.has(tab.id) && (
+                                    {tabTransactions.has(tab.id) && (
                                         // This tab is holding a pooled connection open, and its
                                         // uncommitted changes are invisible to every other tab.
                                         <span
                                             id={`${tabStripId}-transaction-${tab.id}`}
                                             className={`shrink-0 px-1 rounded text-[9px] font-semibold uppercase tracking-wide ${TONE_SOFT_BG_CLASS.warning} ${TONE_TEXT_CLASS.warning}`}
-                                            title={t('editor.transactionOpenHint')}
-                                            aria-label={t('editor.transactionOpenHint')}
+                                            title={transactionHint(tab.id)}
+                                            aria-label={transactionHint(tab.id)}
                                         >
                                             {t('editor.transactionOpen')}
                                         </span>
@@ -5827,6 +5846,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 ...(isMultiDb ? {schema: selectedDatabases[0]} : {}),
                             })
                         }
+                        data-new-console
                         className="flex items-center justify-center w-9 h-full text-muted hover:text-primary hover:bg-surface-secondary border-l border-default transition-colors shrink-0"
                         title={t('editor.newConsole')}
                     >
@@ -6012,6 +6032,23 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 {t('editor.formatSql')}
                             </span>
                         </button>
+                    )}
+
+                    {activeTab.type === 'console' && (
+                        <TransactionControls
+                            mode={modeOf(activeTab)}
+                            support={manualCommitSupport}
+                            transaction={tabTransactions.get(activeTab.id)}
+                            busy={tabIsRunning(activeTab)}
+                            hasStagedGridEdits={!!hasPendingChanges}
+                            onModeChange={(transactionMode) =>
+                                updateTab(activeTab.id, {transactionMode})
+                            }
+                            onCommit={() => endTabTransaction(activeTab, 'commit_query_session')}
+                            onRollback={() =>
+                                endTabTransaction(activeTab, 'rollback_query_session')
+                            }
+                        />
                     )}
 
                     {!isTableTab && driverSupportsDmlPreview && (
@@ -6968,30 +7005,37 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 {/* Data Manipulation Toolbar (Below Header) */}
                                 {showDataToolbar && (
                                     <div className="@container p-1 px-2 bg-elevated border-b border-default flex items-center gap-2 flex-wrap">
-                                        {!showResultChart && !driverReadonly && (
-                                            <div className="flex items-center gap-1">
-                                                <button
-                                                    onClick={handleNewRow}
-                                                    disabled={!!activeTab.materialized}
-                                                    className="flex items-center justify-center w-7 h-7 text-secondary hover:text-accent-success hover:bg-surface-secondary rounded transition-colors disabled:opacity-30"
-                                                    title={t('editor.newRow')}
-                                                >
-                                                    <Plus size={16} />
-                                                </button>
-                                                <button
-                                                    onClick={handleDeleteRows}
-                                                    disabled={
-                                                        !!activeTab.materialized ||
-                                                        !activeTab.selectedRows ||
-                                                        activeTab.selectedRows.length === 0
-                                                    }
-                                                    className="flex items-center justify-center w-7 h-7 text-secondary hover:text-accent-error hover:bg-surface-secondary rounded transition-colors disabled:opacity-30"
-                                                    title={t('dataGrid.deleteRow')}
-                                                >
-                                                    <Minus size={16} />
-                                                </button>
-                                            </div>
+                                        {gridEditsOutsideTransaction && (
+                                            <span className="text-xs text-muted">
+                                                {t('editor.transaction.gridReadOnly')}
+                                            </span>
                                         )}
+                                        {!showResultChart &&
+                                            !driverReadonly &&
+                                            !gridEditsOutsideTransaction && (
+                                                <div className="flex items-center gap-1">
+                                                    <button
+                                                        onClick={handleNewRow}
+                                                        disabled={!!activeTab.materialized}
+                                                        className="flex items-center justify-center w-7 h-7 text-secondary hover:text-accent-success hover:bg-surface-secondary rounded transition-colors disabled:opacity-30"
+                                                        title={t('editor.newRow')}
+                                                    >
+                                                        <Plus size={16} />
+                                                    </button>
+                                                    <button
+                                                        onClick={handleDeleteRows}
+                                                        disabled={
+                                                            !!activeTab.materialized ||
+                                                            !activeTab.selectedRows ||
+                                                            activeTab.selectedRows.length === 0
+                                                        }
+                                                        className="flex items-center justify-center w-7 h-7 text-secondary hover:text-accent-error hover:bg-surface-secondary rounded transition-colors disabled:opacity-30"
+                                                        title={t('dataGrid.deleteRow')}
+                                                    >
+                                                        <Minus size={16} />
+                                                    </button>
+                                                </div>
+                                            )}
 
                                         {!showResultChart && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
@@ -7086,20 +7130,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                             </span>
                                                         </label>
                                                         <div className="w-px self-stretch bg-default"></div>
-                                                        <button
-                                                            onClick={handleSubmitChanges}
-                                                            disabled={
-                                                                !applyToAll && !selectionHasPending
-                                                            }
-                                                            className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-accent-success hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
-                                                            title={t('editor.submitChanges')}
-                                                        >
-                                                            <Check size={15} />
-                                                            <span className="hidden @[480px]:inline">
-                                                                {t('editor.submit')}
-                                                            </span>
-                                                        </button>
-                                                        <div className="w-px self-stretch bg-default"></div>
+                                                        {!gridEditsOutsideTransaction && (
+                                                            <>
+                                                                <button
+                                                                    onClick={handleSubmitChanges}
+                                                                    disabled={
+                                                                        !applyToAll &&
+                                                                        !selectionHasPending
+                                                                    }
+                                                                    className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-accent-success hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                                                                    title={t(
+                                                                        'editor.submitChanges',
+                                                                    )}
+                                                                >
+                                                                    <Check size={15} />
+                                                                    <span className="hidden @[480px]:inline">
+                                                                        {t('editor.submit')}
+                                                                    </span>
+                                                                </button>
+                                                                <div className="w-px self-stretch bg-default"></div>
+                                                            </>
+                                                        )}
                                                         <button
                                                             onClick={handleRollbackChanges}
                                                             disabled={
@@ -7239,7 +7290,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         : undefined
                                                 }
                                                 readonly={
-                                                    driverReadonly || !!activeTab.materialized
+                                                    driverReadonly ||
+                                                    !!activeTab.materialized ||
+                                                    gridEditsOutsideTransaction
                                                 }
                                                 totalRows={activeTab.result?.pagination?.total_rows}
                                                 hasMore={activeTab.result?.pagination?.has_more}

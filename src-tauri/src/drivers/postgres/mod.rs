@@ -2371,6 +2371,8 @@ impl PostgresDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    // Comes with tab sessions for this driver (#1745).
+                    manual_commit: false,
                     table_export: None,
                     table_import: None,
                     triggers: true,
@@ -2801,8 +2803,11 @@ impl DatabaseDriver for PostgresDriver {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
     ) -> Result<(crate::models::QueryResult, bool), String> {
+        // The built-in driver does not declare `manual_commit`, so the host
+        // only sends it auto-commit sessions.
+        let session_id = session.map(|s| s.id);
         execute_query_in_session(params, query, limit, page, schema, session_id).await
     }
 
@@ -2836,7 +2841,7 @@ impl DatabaseDriver for PostgresDriver {
         limit: Option<u32>,
         page: u32,
         schema: Option<&str>,
-        session_id: Option<&str>,
+        session: Option<crate::drivers::driver_trait::QuerySession<'_>>,
         on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
     ) -> Result<(Vec<crate::models::BatchStatementResult>, bool), String> {
         execute_batch_in_session(
@@ -2845,7 +2850,7 @@ impl DatabaseDriver for PostgresDriver {
             limit,
             page,
             schema,
-            session_id,
+            session.map(|s| s.id),
             on_progress,
         )
         .await

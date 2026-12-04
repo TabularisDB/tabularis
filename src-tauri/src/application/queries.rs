@@ -1,4 +1,5 @@
-use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver};
+use super::query_sessions::{SessionRun, TransactionEnd};
+use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver, QuerySession};
 use crate::models::{BatchStatementResult, ExplainQueryOutput, QueryResult};
 use crate::runtime::{state::ApplicationState, RuntimeContext};
 use serde::Serialize;
@@ -25,6 +26,7 @@ pub enum QueryCommand {
         page: Option<u32>,
         schema: Option<String>,
         query_session_id: Option<String>,
+        manual_commit: bool,
         database: Option<String>,
     },
     PluginReadOnly {
@@ -39,6 +41,7 @@ pub enum QueryCommand {
         page: Option<u32>,
         schema: Option<String>,
         query_session_id: Option<String>,
+        manual_commit: bool,
         batch_id: Option<String>,
         database: Option<String>,
     },
@@ -60,7 +63,15 @@ pub enum QueryCommand {
         connection_id: String,
         query_session_id: String,
     },
+    EndTransaction {
+        connection_id: String,
+        query_session_id: String,
+        end: TransactionEnd,
+    },
     GetServerNow {
+        connection_id: String,
+    },
+    OpenTransactions {
         connection_id: String,
     },
     PreviewDml {
@@ -135,6 +146,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             database,
         } => execute_query(
             runtime,
@@ -147,6 +159,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             database,
         )
         .await
@@ -165,6 +178,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             batch_id,
             database,
         } => execute_query_batch(
@@ -178,6 +192,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             batch_id,
             database,
         )
@@ -231,6 +246,22 @@ pub async fn execute(
             .await?;
             Ok(Value::Null)
         }
+        QueryCommand::EndTransaction {
+            connection_id,
+            query_session_id,
+            end,
+        } => super::query_sessions::end_transaction(
+            runtime,
+            scope.session_id,
+            &connection_id,
+            &query_session_id,
+            end,
+        )
+        .await
+        .map(|()| Value::Null),
+        QueryCommand::OpenTransactions { connection_id } => json(
+            super::query_sessions::open_transactions(scope.session_id, &connection_id),
+        ),
         QueryCommand::GetServerNow { connection_id } => {
             get_server_now(runtime, scope.session_id, connection_id)
                 .await
@@ -279,8 +310,10 @@ impl QueryCommand {
             | Self::Count { connection_id, .. }
             | Self::Explain { connection_id, .. }
             | Self::GetServerNow { connection_id }
+            | Self::OpenTransactions { connection_id }
             | Self::PreviewDml { connection_id, .. }
-            | Self::ReleaseSession { connection_id, .. } => connection_id,
+            | Self::ReleaseSession { connection_id, .. }
+            | Self::EndTransaction { connection_id, .. } => connection_id,
         }
     }
 }
@@ -297,6 +330,7 @@ pub async fn execute_query(
     page: Option<u32>,
     schema: Option<String>,
     query_session_id: Option<String>,
+    manual_commit: bool,
     database: Option<String>,
 ) -> Result<QueryResult, String> {
     log::info!(
@@ -310,14 +344,37 @@ pub async fn execute_query(
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
+    let run = SessionRun::prepare(
+        driver.as_ref(),
+        &params,
+        std::slice::from_ref(&sanitized_query),
+        manual_commit,
+        query_session_id.is_some(),
+    )
+    .await?;
 
     let effective_limit = response_limit(policy, limit);
-    let driver_session = query_session_id.as_deref().map(|id| {
-        super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
-    });
+    let (mut tab_session, run) = join_tab_session(
+        scope.session_id,
+        &connection_id,
+        query_session_id.as_deref(),
+        &driver,
+        &params,
+        std::slice::from_ref(&sanitized_query),
+        run,
+    )
+    .await?;
+    if run.manual_commit() {
+        // Started here too: a first run dropped before it reports still
+        // leaves a transaction for the idle rollback to watch.
+        super::query_sessions::watch_idle_transactions(runtime);
+    }
     let session_driver = driver.clone();
-    let task_session = driver_session.clone();
-    let task = tokio::spawn(async move {
+    let task_session = tab_session
+        .as_ref()
+        .map(|session| session.key().to_string());
+    let manual_commit = run.manual_commit();
+    let (task, cancel) = spawn_in_session(tab_session.take(), async move {
         if params.read_only {
             if let Some(id) = task_session.as_deref() {
                 driver.release_session(id).await;
@@ -340,41 +397,29 @@ pub async fn execute_query(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                task_session.as_deref(),
+                task_session
+                    .as_deref()
+                    .map(|id| QuerySession { id, manual_commit }),
             )
             .await
     });
     let _registration = QueryTaskRegistration::new(
         cancellation,
         cancellation_slot(scope, &connection_id),
-        Arc::new(task.abort_handle()),
+        Arc::new(cancel),
     );
-    let result = task.await;
+    let (result, mut tab_session) = split_held(task.await);
     if !matches!(&result, Ok(Ok(_))) {
-        if let Some(id) = driver_session.as_deref() {
-            let in_transaction = session_driver
-                .session_in_transaction(id)
-                .await
-                .unwrap_or(false);
-            super::query_sessions::report(
-                runtime,
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                in_transaction,
-            );
-        }
+        let change = run.pending_change_unknown();
+        report_held_state(runtime, session_driver.as_ref(), tab_session.take(), change).await;
     }
 
     match result {
         Ok(Ok((query_result, in_transaction))) => {
-            super::query_sessions::report(
-                runtime,
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                in_transaction,
-            );
+            if let Some(session) = tab_session.take() {
+                let change = run.pending_change([true]);
+                super::query_sessions::report(runtime, session, Some(in_transaction), change);
+            }
             enforce_response_size(policy, &query_result)?;
             log::info!(
                 "Query executed successfully, returned {} rows",
@@ -460,6 +505,7 @@ pub async fn execute_query_batch(
     page: Option<u32>,
     schema: Option<String>,
     query_session_id: Option<String>,
+    manual_commit: bool,
     batch_id: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<BatchStatementResult>, String> {
@@ -483,6 +529,14 @@ pub async fn execute_query_batch(
     for query in &sanitized_queries {
         super::read_only::validate_query(driver.as_ref(), &params, query).await?;
     }
+    let run = SessionRun::prepare(
+        driver.as_ref(),
+        &params,
+        &sanitized_queries,
+        manual_commit,
+        query_session_id.is_some(),
+    )
+    .await?;
 
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
@@ -500,12 +554,27 @@ pub async fn execute_query_batch(
         }) as Arc<BatchProgressFn>
     });
     let effective_limit = response_limit(policy, limit);
-    let driver_session = query_session_id.as_deref().map(|id| {
-        super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
-    });
+    let (mut tab_session, run) = join_tab_session(
+        scope.session_id,
+        &connection_id,
+        query_session_id.as_deref(),
+        &driver,
+        &params,
+        &sanitized_queries,
+        run,
+    )
+    .await?;
+    if run.manual_commit() {
+        // Started here too: a first run dropped before it reports still
+        // leaves a transaction for the idle rollback to watch.
+        super::query_sessions::watch_idle_transactions(runtime);
+    }
     let session_driver = driver.clone();
-    let task_session = driver_session.clone();
-    let task = tokio::spawn(async move {
+    let task_session = tab_session
+        .as_ref()
+        .map(|session| session.key().to_string());
+    let manual_commit = run.manual_commit();
+    let (task, cancel) = spawn_in_session(tab_session.take(), async move {
         if params.read_only {
             if let Some(id) = task_session.as_deref() {
                 driver.release_session(id).await;
@@ -537,7 +606,9 @@ pub async fn execute_query_batch(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                task_session.as_deref(),
+                task_session
+                    .as_deref()
+                    .map(|id| QuerySession { id, manual_commit }),
                 progress.as_deref(),
             )
             .await
@@ -545,34 +616,20 @@ pub async fn execute_query_batch(
     let _registration = QueryTaskRegistration::new(
         cancellation,
         cancellation_slot(scope, &connection_id),
-        Arc::new(task.abort_handle()),
+        Arc::new(cancel),
     );
-    let result = task.await;
+    let (result, mut tab_session) = split_held(task.await);
     if !matches!(&result, Ok(Ok(_))) {
-        if let Some(id) = driver_session.as_deref() {
-            let in_transaction = session_driver
-                .session_in_transaction(id)
-                .await
-                .unwrap_or(false);
-            super::query_sessions::report(
-                runtime,
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                in_transaction,
-            );
-        }
+        let change = run.pending_change_unknown();
+        report_held_state(runtime, session_driver.as_ref(), tab_session.take(), change).await;
     }
 
     match result {
         Ok(Ok((batch_results, in_transaction))) => {
-            super::query_sessions::report(
-                runtime,
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                in_transaction,
-            );
+            if let Some(session) = tab_session.take() {
+                let change = run.pending_change(batch_results.iter().map(|r| r.error.is_none()));
+                super::query_sessions::report(runtime, session, Some(in_transaction), change);
+            }
             enforce_response_size(policy, &batch_results)?;
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
                 if let Some(database) = dropped {
@@ -667,8 +724,11 @@ pub async fn count_query(
         .await?
     } else {
         match query_session_id.as_deref() {
-            Some(id) => {
-                let id = super::query_sessions::key(session_id, &connection_id, id);
+            Some(tab_id) => {
+                // Held until the count returns, so an idle rollback waits.
+                let _read =
+                    super::query_sessions::hold_for_read(session_id, &connection_id, tab_id)?;
+                let id = super::query_sessions::key(session_id, &connection_id, tab_id);
                 crate::commands::read_in_open_transaction(
                     driver.as_ref(),
                     &params,
@@ -835,6 +895,98 @@ pub(super) async fn driver_and_params(
     }
     let driver = crate::drivers::registry::get_connection_driver(&params).await?;
     Ok((driver, params))
+}
+
+/// The task of a [`spawn_in_session`] run: the work's outcome and the
+/// operation it handed back.
+type SessionTask<T> = tokio::task::JoinHandle<(
+    Result<T, tokio::task::JoinError>,
+    Option<super::query_sessions::SessionOperation>,
+)>;
+
+/// Run `work` in its own task, and return a task that holds the run's
+/// tab-session operation until the work stopped, with the handle that
+/// cancels the work. Aborting a task only stops it at its next await, after
+/// any call it already sent to the driver, so the operation must not end
+/// before: a Commit or Rollback accepted earlier could reach the driver ahead
+/// of that call. A cancelled run still hands its operation back, so the
+/// caller can ask the driver what the run left.
+fn spawn_in_session<T: Send + 'static>(
+    session: Option<super::query_sessions::SessionOperation>,
+    work: impl std::future::Future<Output = T> + Send + 'static,
+) -> (SessionTask<T>, AbortHandle) {
+    let work = tokio::spawn(work);
+    let cancel = work.abort_handle();
+    let task = tokio::spawn(async move {
+        let held = session;
+        (work.await, held)
+    });
+    (task, cancel)
+}
+
+/// The outcome of a [`spawn_in_session`] task, and the operation it handed
+/// back. A task that panicked ended its operation itself.
+fn split_held<T>(
+    joined: Result<
+        (
+            Result<T, tokio::task::JoinError>,
+            Option<super::query_sessions::SessionOperation>,
+        ),
+        tokio::task::JoinError,
+    >,
+) -> (
+    Result<T, tokio::task::JoinError>,
+    Option<super::query_sessions::SessionOperation>,
+) {
+    match joined {
+        Ok((outcome, session)) => (outcome, session),
+        Err(error) => (Err(error), None),
+    }
+}
+
+/// Register a run in its tab session, if it has one. A run that joins an
+/// open or starting Manual commit transaction runs and counts as Manual
+/// commit, even when its request did not ask for it.
+async fn join_tab_session(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    driver: &Arc<dyn DatabaseDriver>,
+    params: &crate::models::ConnectionParams,
+    queries: &[String],
+    run: SessionRun,
+) -> Result<(Option<super::query_sessions::SessionOperation>, SessionRun), String> {
+    let Some(tab_id) = tab_id else {
+        return Ok((None, run));
+    };
+    let session = super::query_sessions::register(
+        owner,
+        connection_id,
+        tab_id,
+        driver.clone(),
+        run.manual_commit(),
+    )?;
+    let run = if session.manual_commit() && !run.manual_commit() {
+        SessionRun::prepare(driver.as_ref(), params, queries, true, true).await?
+    } else {
+        run
+    };
+    Ok((Some(session), run))
+}
+
+/// End a tab-session run that returned no state (a failure, a cancellation)
+/// with the state the driver still holds, or none when it cannot tell.
+async fn report_held_state(
+    runtime: &RuntimeContext,
+    driver: &dyn DatabaseDriver,
+    tab_session: Option<super::query_sessions::SessionOperation>,
+    change: super::query_sessions::PendingChange,
+) {
+    let Some(tab_session) = tab_session else {
+        return;
+    };
+    let in_transaction = driver.session_in_transaction(tab_session.key()).await;
+    super::query_sessions::report(runtime, tab_session, in_transaction, change);
 }
 
 fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> String {

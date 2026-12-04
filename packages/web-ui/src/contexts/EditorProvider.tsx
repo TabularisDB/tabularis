@@ -26,7 +26,12 @@ import {
     createSchemaCacheEntry,
 } from '@/utils/editor';
 import {moveTab} from '@/utils/tabDnd';
-import {getBulkClosedTabIds, keepPinnedTabsFirst, setTabPinned} from '@/utils/tabPins';
+import {
+    getBulkClosedTabIds,
+    keepPinnedTabsFirst,
+    setTabPinned,
+    type BulkTabCloseAction,
+} from '@/utils/tabPins';
 import {getRecentTabIds as orderRecentTabs} from '@/utils/tabScroll';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
 import {
@@ -37,10 +42,12 @@ import {
 } from '@/utils/closedTabs';
 import {createNotebookFromState, evictFromCache, flushAllPendingSaves} from '@/utils/notebookStore';
 import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
+import {useTransactionGuard} from '@/hooks/useTransactionGuard';
 
 export const EditorProvider = ({children}: {children: ReactNode}) => {
     const client = useTabularisClient();
     const {activeConnectionId} = useDatabase();
+    const {guardTabs} = useTransactionGuard();
     const [tabs, setTabs] = useState<Tab[]>([]);
     const [activeTabIds, setActiveTabIds] = useState<Record<string, string>>({});
     const [isLoading, setIsLoading] = useState(true);
@@ -472,40 +479,40 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         [activeConnectionId, activeTabId, rememberClosedTabs],
     );
 
-    const closeAllTabs = useCallback(() => {
-        if (!activeConnectionId) return;
-        rememberClosedTabs(
-            getBulkClosedTabIds(
-                tabsRef.current.filter((t) => t.connectionId === activeConnectionId),
-                'all',
-            ),
-        );
-        setTabs((prev) => {
-            const {newTabs, newActiveTabId} = closeAllTabsForConnection(
-                prev,
-                activeConnectionId,
-                activeTabId,
-            );
-            setActiveTabIds((prevIds) => ({
-                ...prevIds,
-                [activeConnectionId]: newActiveTabId || '',
-            }));
-            return newTabs;
-        });
-    }, [activeConnectionId, activeTabId, rememberClosedTabs]);
+    // The bulk closes take the tabs to close, computed once before the
+    // transaction guard checked them, so a tab opened meanwhile stays open.
+    const closeAllTabs = useCallback(
+        (closedIds: string[]) => {
+            if (!activeConnectionId) return;
+            rememberClosedTabs(closedIds);
+            setTabs((prev) => {
+                const {newTabs, newActiveTabId} = closeAllTabsForConnection(
+                    prev,
+                    activeConnectionId,
+                    activeTabId,
+                    closedIds,
+                );
+                setActiveTabIds((prevIds) => ({
+                    ...prevIds,
+                    [activeConnectionId]: newActiveTabId || '',
+                }));
+                return newTabs;
+            });
+        },
+        [activeConnectionId, activeTabId, rememberClosedTabs],
+    );
 
     const closeOtherTabs = useCallback(
-        (id: string) => {
+        (id: string, closedIds: string[]) => {
             if (!activeConnectionId) return;
-            rememberClosedTabs(
-                getBulkClosedTabIds(
-                    tabsRef.current.filter((t) => t.connectionId === activeConnectionId),
-                    'others',
-                    id,
-                ),
-            );
+            rememberClosedTabs(closedIds);
             setTabs((prev) => {
-                const newTabs = closeOtherTabsForConnection(prev, activeConnectionId, id);
+                const newTabs = closeOtherTabsForConnection(
+                    prev,
+                    activeConnectionId,
+                    id,
+                    closedIds,
+                );
                 setActiveTabIds((prevIds) => ({
                     ...prevIds,
                     [activeConnectionId]: id,
@@ -517,16 +524,16 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     );
 
     const closeTabsToLeftInternal = useCallback(
-        (id: string) => {
+        (id: string, closedIds: string[]) => {
             if (!activeConnectionId) return;
-            const connTabs = tabsRef.current.filter((t) => t.connectionId === activeConnectionId);
-            rememberClosedTabs(getBulkClosedTabIds(connTabs, 'left', id));
+            rememberClosedTabs(closedIds);
             setTabs((prev) => {
                 const {newTabs, newActiveTabId} = closeTabsToLeft(
                     prev,
                     activeConnectionId,
                     id,
                     activeTabId,
+                    closedIds,
                 );
                 if (newActiveTabId && newActiveTabId !== activeTabId) {
                     setActiveTabIds((prevIds) => ({
@@ -541,16 +548,16 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     );
 
     const closeTabsToRightInternal = useCallback(
-        (id: string) => {
+        (id: string, closedIds: string[]) => {
             if (!activeConnectionId) return;
-            const connTabs = tabsRef.current.filter((t) => t.connectionId === activeConnectionId);
-            rememberClosedTabs(getBulkClosedTabIds(connTabs, 'right', id));
+            rememberClosedTabs(closedIds);
             setTabs((prev) => {
                 const {newTabs, newActiveTabId} = closeTabsToRight(
                     prev,
                     activeConnectionId,
                     id,
                     activeTabId,
+                    closedIds,
                 );
                 if (newActiveTabId && newActiveTabId !== activeTabId) {
                     setActiveTabIds((prevIds) => ({
@@ -659,6 +666,45 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     const canReopenClosedTab =
         !!activeConnectionId && (closedTabs[activeConnectionId]?.length ?? 0) > 0;
 
+    // Closing a Manual commit console whose transaction holds changes asks
+    // first (see TransactionGuardProvider). Other tabs close at once.
+    const closingTabIds = useCallback(
+        (action: BulkTabCloseAction, tabId?: string) =>
+            getBulkClosedTabIds(
+                tabsRef.current.filter((tab) => tab.connectionId === activeConnectionId),
+                action,
+                tabId,
+            ),
+        [activeConnectionId],
+    );
+    const guardedClose = useMemo(() => {
+        const guard = (closedIds: string[], close: () => void) =>
+            guardTabs(
+                tabsRef.current.filter((tab) => closedIds.includes(tab.id)),
+                close,
+            );
+        const guardBulk = (closedIds: string[], close: (ids: string[]) => void) =>
+            guard(closedIds, () => close(closedIds));
+        return {
+            closeTab: (id: string) => guard([id], () => closeTab(id)),
+            closeAllTabs: () => guardBulk(closingTabIds('all'), closeAllTabs),
+            closeOtherTabs: (id: string) =>
+                guardBulk(closingTabIds('others', id), (ids) => closeOtherTabs(id, ids)),
+            closeTabsToLeft: (id: string) =>
+                guardBulk(closingTabIds('left', id), (ids) => closeTabsToLeftInternal(id, ids)),
+            closeTabsToRight: (id: string) =>
+                guardBulk(closingTabIds('right', id), (ids) => closeTabsToRightInternal(id, ids)),
+        };
+    }, [
+        guardTabs,
+        closingTabIds,
+        closeTab,
+        closeAllTabs,
+        closeOtherTabs,
+        closeTabsToLeftInternal,
+        closeTabsToRightInternal,
+    ]);
+
     const contextValue = useMemo(
         () => ({
             tabs: connectionTabs,
@@ -666,17 +712,13 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             activeTab,
             addTab,
             openNotebook,
-            closeTab,
+            ...guardedClose,
             updateTab,
             reorderTab,
             setTabPinned: pinTab,
             updateResultEntry,
             setActiveTabId,
             getRecentTabIds,
-            closeAllTabs,
-            closeOtherTabs,
-            closeTabsToLeft: closeTabsToLeftInternal,
-            closeTabsToRight: closeTabsToRightInternal,
             reopenClosedTab,
             canReopenClosedTab,
             getSchema,
@@ -688,17 +730,13 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             activeTab,
             addTab,
             openNotebook,
-            closeTab,
+            guardedClose,
             updateTab,
             reorderTab,
             pinTab,
             updateResultEntry,
             setActiveTabId,
             getRecentTabIds,
-            closeAllTabs,
-            closeOtherTabs,
-            closeTabsToLeftInternal,
-            closeTabsToRightInternal,
             reopenClosedTab,
             canReopenClosedTab,
             getSchema,
