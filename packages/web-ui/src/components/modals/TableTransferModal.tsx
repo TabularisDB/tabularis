@@ -329,6 +329,7 @@ export const TableTransferModal = ({
                                 </label>
                                 <Select
                                     id={`${idPrefix}-target-connection`}
+                                    ariaLabel={t('tableRowTransfer.targetConnection')}
                                     variant="form"
                                     value={targetConnectionId}
                                     disabled={busy}
@@ -357,6 +358,7 @@ export const TableTransferModal = ({
                                     </label>
                                     <Select
                                         id={`${idPrefix}-target-database`}
+                                        ariaLabel={t('tableRowTransfer.targetDatabase')}
                                         variant="form"
                                         value={targetDatabase}
                                         disabled={busy}
@@ -375,6 +377,7 @@ export const TableTransferModal = ({
                                     </label>
                                     <Select
                                         id={`${idPrefix}-target-schema`}
+                                        ariaLabel={t('tableRowTransfer.targetSchema')}
                                         variant="form"
                                         value={targetSchema}
                                         disabled={busy}
@@ -393,6 +396,7 @@ export const TableTransferModal = ({
                                     </label>
                                     <Select
                                         id={`${idPrefix}-target-table`}
+                                        ariaLabel={t('tableRowTransfer.targetTable')}
                                         variant="form"
                                         value={targetTable}
                                         disabled={busy}

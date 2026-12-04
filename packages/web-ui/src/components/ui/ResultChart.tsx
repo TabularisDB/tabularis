@@ -287,6 +287,7 @@ export function ResultChart({
                     </label>
                     <Select
                         id={xSelectId}
+                        ariaLabel={t('editor.resultChart.xAxis')}
                         variant="micro"
                         value={String(effective.labelIndex)}
                         onChange={(value) =>

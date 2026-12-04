@@ -245,18 +245,21 @@ export const NewRowModal = ({isOpen, onClose, tableName, onSaveSuccess}: NewRowM
             : loadingFk[col.name]
               ? t('newRow.loading')
               : t('newRow.selectValue');
-        const labels: Record<string, string> = {'': emptyLabel};
+        // A Map, not an object: a referenced key named `__proto__` must stay an
+        // ordinary option.
+        const labelMap = new Map<string, string>([['', emptyLabel]]);
         const rows = fkOptions[col.name] ?? [];
-        for (const opt of rows) labels[String(opt.value)] = opt.label;
-        const values = ['', ...Object.keys(labels).filter((value) => value !== '')];
+        for (const opt of rows) labelMap.set(String(opt.value), opt.label);
         let disabledOptions: string[] = [];
         if (rows.length === 0 && !loadingFk[col.name]) {
-            labels[NO_FK_OPTIONS] = fkErrors[col.name]
-                ? `Error: ${fkErrors[col.name]}`
-                : t('newRow.noOptions');
-            values.push(NO_FK_OPTIONS);
+            labelMap.set(
+                NO_FK_OPTIONS,
+                fkErrors[col.name] ? `Error: ${fkErrors[col.name]}` : t('newRow.noOptions'),
+            );
             disabledOptions = [NO_FK_OPTIONS];
         }
+        const values = ['', ...[...labelMap.keys()].filter((value) => value !== '')];
+        const labels = Object.fromEntries(labelMap);
         return (
             <Select
                 variant="form"

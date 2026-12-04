@@ -279,6 +279,7 @@ export const DumpDatabaseModal = ({
                             </label>
                             <Select
                                 id={formatSelectId}
+                                ariaLabel={t('dump.format', 'Backup format')}
                                 value={format}
                                 disabled={isExporting}
                                 onChange={setFormat}

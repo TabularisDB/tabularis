@@ -258,6 +258,7 @@ export function GridFindBar({
                     <label htmlFor={`${scopeId}-columns`}>{t('dataGrid.find.scope')}</label>
                     <Select
                         id={`${scopeId}-columns`}
+                        ariaLabel={t('dataGrid.find.scope')}
                         variant="toolbar"
                         value={mode.selectedColumnsOnly ? 'selected' : 'all'}
                         onChange={(value) =>

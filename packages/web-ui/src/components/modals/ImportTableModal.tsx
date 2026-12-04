@@ -309,6 +309,7 @@ export const ImportTableModal = ({
                                 </label>
                                 <Select
                                     id="import-table-if-exists"
+                                    ariaLabel={t('tableTransfer.ifExists')}
                                     variant="form"
                                     value={ifExists}
                                     onChange={(value) => setIfExists(value as IfTableExists)}

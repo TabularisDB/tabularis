@@ -178,6 +178,56 @@ describe('Select', () => {
             expect(document.body.querySelector('[data-themed-select-menu] [title]')).toBeNull();
         });
 
+        it('exposes the invalid state on the trigger only while there is an error', () => {
+            const {rerender} = render(<Harness hasError />);
+            expect(trigger()).toHaveAttribute('aria-invalid', 'true');
+            rerender(<Harness />);
+            expect(trigger()).not.toHaveAttribute('aria-invalid');
+        });
+
+        it('names the opened listbox after the label of the trigger when there is no ariaLabel', () => {
+            render(
+                <>
+                    <label htmlFor="scope">Search scope</label>
+                    <Select id="scope" value="a" options={['a', 'b']} onChange={vi.fn()} />
+                </>,
+            );
+            openSelect(screen.getByRole('button', {name: /Search scope/}));
+            expect(screen.getByRole('listbox', {name: 'Search scope'})).toBeInTheDocument();
+        });
+
+        it('lets a long option label wrap instead of truncating it', () => {
+            render(<Harness options={['a-very-long-label-that-shares-a-prefix', 'short']} />);
+            openSelect(trigger());
+            for (const option of screen.getAllByRole('option')) {
+                const label = option.querySelector('span.flex-1') as HTMLElement;
+                expect(label).toHaveClass('break-words', 'line-clamp-2');
+                expect(label).not.toHaveClass('truncate');
+            }
+        });
+
+        it('keeps values named like Object.prototype members as plain options', () => {
+            render(
+                <Harness
+                    initial="__proto__"
+                    options={['__proto__', 'constructor', 'toString']}
+                    labels={{toString: 'Own label'}}
+                />,
+            );
+            expect(trigger()).toHaveTextContent('__proto__');
+            openSelect(trigger());
+            expect(optionLabels()).toEqual(['__proto__', 'constructor', 'Own label']);
+        });
+
+        it('searches a long list that contains such values without throwing', async () => {
+            const user = userEvent.setup();
+            const options = ['__proto__', ...Array.from({length: 10}, (_, i) => `t${i}`)];
+            render(<Harness options={options} labels={{}} searchable />);
+            openSelect(trigger());
+            await user.keyboard('proto');
+            expect(optionLabels()).toEqual(['__proto__']);
+        });
+
         it('flags an error with the error border and ties the hint to the trigger', () => {
             render(<Harness hasError ariaDescribedBy="hint" />);
             expect(trigger()).toHaveClass('border-accent-error');
@@ -377,6 +427,25 @@ describe('Select', () => {
             expect(onKeyDown).not.toHaveBeenCalled();
         });
 
+        it('keeps Escape on the menu when the modal re-renders with a new onClose', () => {
+            const first = vi.fn();
+            const second = vi.fn();
+            const {rerender} = render(<ModalWithSelect onClose={first} />);
+            openSelect(trigger());
+
+            // A parent re-render hands the modal a fresh callback while the menu is open.
+            rerender(<ModalWithSelect onClose={second} />);
+
+            fireEvent.keyDown(window, {key: 'Escape'});
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+            expect(first).not.toHaveBeenCalled();
+            expect(second).not.toHaveBeenCalled();
+
+            fireEvent.keyDown(window, {key: 'Escape'});
+            expect(second).toHaveBeenCalledOnce();
+            expect(first).not.toHaveBeenCalled();
+        });
+
         it('keeps Enter inside the menu instead of passing it to the dialog', () => {
             const onKeyDown = vi.fn();
             render(
@@ -404,6 +473,59 @@ describe('Select', () => {
             fireEvent.click(screen.getByRole('option', {name: 'cherry'}));
             expect(onClose).not.toHaveBeenCalled();
             expect(trigger()).toHaveTextContent('cherry');
+        });
+    });
+
+    describe('position', () => {
+        const rects = (menuWidth: number) =>
+            vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+                this: HTMLElement,
+            ) {
+                const isMenu = this.hasAttribute('data-themed-select-menu');
+                const width = isMenu ? menuWidth : 100;
+                const left = isMenu ? 0 : 1100;
+                return {
+                    x: left,
+                    y: 0,
+                    top: 0,
+                    bottom: 30,
+                    left,
+                    right: left + width,
+                    width,
+                    height: 30,
+                    toJSON: () => ({}),
+                };
+            });
+
+        it('keeps the right edge of a wide menu inside the viewport', () => {
+            const original = window.innerWidth;
+            window.innerWidth = 1280;
+            const spy = rects(320);
+            try {
+                render(<Harness />);
+                openSelect(trigger());
+                const menu = screen.getByRole('listbox').parentElement as HTMLElement;
+                // 1280 - 320 (rendered width) - 8 (margin), not 1100.
+                expect(menu.style.left).toBe('952px');
+            } finally {
+                spy.mockRestore();
+                window.innerWidth = original;
+            }
+        });
+
+        it('leaves a short menu where the trigger is', () => {
+            const original = window.innerWidth;
+            window.innerWidth = 1280;
+            const spy = rects(100);
+            try {
+                render(<Harness />);
+                openSelect(trigger());
+                const menu = screen.getByRole('listbox').parentElement as HTMLElement;
+                expect(menu.style.left).toBe('1100px');
+            } finally {
+                spy.mockRestore();
+                window.innerWidth = original;
+            }
         });
     });
 
@@ -469,6 +591,47 @@ describe('Select', () => {
             await user.keyboard('zzz');
             expect(screen.getByText('Nothing here')).toBeInTheDocument();
             expect(screen.queryByRole('option')).not.toBeInTheDocument();
+        });
+
+        it('selects nothing on Enter or Space after a search without matches', async () => {
+            const user = userEvent.setup();
+            const onChange = vi.fn();
+            render(<Select ariaLabel="Many" value={null} options={MANY} onChange={onChange} />);
+            openSelect(screen.getByRole('button', {name: 'Many'}));
+            await user.keyboard('zzz{Enter}');
+            expect(onChange).not.toHaveBeenCalled();
+            expect(screen.getByRole('listbox')).toBeInTheDocument();
+
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: ' '});
+            expect(onChange).not.toHaveBeenCalled();
+            expect(screen.getByRole('listbox')).toBeInTheDocument();
+        });
+
+        it('still picks a real empty-string option with Enter', () => {
+            const onChange = vi.fn();
+            render(
+                <Select
+                    ariaLabel="Level"
+                    value="WARN"
+                    options={['', 'WARN']}
+                    labels={{'': 'All levels'}}
+                    searchable={false}
+                    onChange={onChange}
+                />,
+            );
+            fireEvent.keyDown(screen.getByRole('button', {name: 'Level'}), {key: 'Enter'});
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'ArrowUp'});
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Enter'});
+            expect(onChange).toHaveBeenCalledExactlyOnceWith('');
+        });
+
+        it('labels the search box and the empty state from the translations by default', async () => {
+            const user = userEvent.setup();
+            render(<Select ariaLabel="Many" value={null} options={MANY} onChange={vi.fn()} />);
+            openSelect(screen.getByRole('button', {name: 'Many'}));
+            expect(screen.getByRole('combobox', {name: 'common.search'})).toBeInTheDocument();
+            await user.keyboard('zzz');
+            expect(screen.getByText('common.noResults')).toBeInTheDocument();
         });
 
         it('closes on Escape from the search box', async () => {

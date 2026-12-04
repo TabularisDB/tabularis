@@ -4,16 +4,18 @@ import {
     useEffect,
     useCallback,
     useId,
+    useLayoutEffect,
     useMemo,
     type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {createPortal} from 'react-dom';
 import {Check, Search, ChevronDown, X} from 'lucide-react';
 import clsx from 'clsx';
+import {useTranslation} from 'react-i18next';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {
     DROPDOWN_MAX_HEIGHT,
-    VIEWPORT_MARGIN,
+    clampMenuLeft,
     computeDropdownPosition,
     dropdownPositionStyle,
 } from '@/utils/dropdownPosition';
@@ -174,8 +176,8 @@ export const Select = ({
     options,
     onChange,
     placeholder = 'Select option',
-    searchPlaceholder = 'Search...',
-    noResultsLabel = 'No results found',
+    searchPlaceholder,
+    noResultsLabel,
     disabled = false,
     className,
     hasError = false,
@@ -190,6 +192,9 @@ export const Select = ({
     triggerClassName,
     onTriggerKeyDown,
 }: SelectProps) => {
+    const {t} = useTranslation();
+    const searchLabel = searchPlaceholder ?? t('common.search');
+    const emptyLabel = noResultsLabel ?? t('common.noResults');
     const style = VARIANTS[variant];
     const showSearch = searchable ?? options.length > AUTO_SEARCH_THRESHOLD;
     const baseId = useId();
@@ -202,6 +207,12 @@ export const Select = ({
     // Keyboard navigation shows a focus ring on the active option; the pointer
     // only highlights it.
     const [keyboardNav, setKeyboardNav] = useState(false);
+    // Name for the opened listbox when the caller gave no `ariaLabel`: the text
+    // of the `<label>` that names the trigger.
+    const [triggerLabel, setTriggerLabel] = useState<string | undefined>(undefined);
+    // Real width of the open menu (it is as wide as its longest label), so the
+    // right edge can be kept inside the viewport.
+    const [renderedWidth, setRenderedWidth] = useState(0);
     const [dropdownPosition, setDropdownPosition] = useState({
         top: 0,
         left: 0,
@@ -216,7 +227,12 @@ export const Select = ({
     const dropdownRef = useRef<HTMLDivElement>(null);
     const typeaheadRef = useRef({buffer: '', timer: 0});
 
-    const getLabel = useCallback((val: string) => labels?.[val] ?? val, [labels]);
+    // Own properties only: a value named `__proto__` or `constructor` must not
+    // resolve to something inherited from Object.prototype.
+    const getLabel = useCallback(
+        (val: string) => (labels && Object.hasOwn(labels, val) ? labels[val] : val),
+        [labels],
+    );
 
     const filteredOptions = useMemo(
         () =>
@@ -257,6 +273,11 @@ export const Select = ({
                 setActiveIndex(firstEnabledIndex(flags));
             }
             setSearchQuery('');
+            const labelText = Array.from(buttonRef.current?.labels ?? [])
+                .map((label) => label.textContent?.trim() ?? '')
+                .filter(Boolean)
+                .join(' ');
+            setTriggerLabel(labelText || undefined);
             updatePosition();
             setIsOpen(true);
         },
@@ -304,6 +325,13 @@ export const Select = ({
         target?.focus({preventScroll: true});
     }, [isOpen, showSearch]);
 
+    useLayoutEffect(() => {
+        if (!isOpen || !dropdownRef.current) return;
+        const width = dropdownRef.current.getBoundingClientRect().width;
+        setRenderedWidth((current) => (current === width ? current : width));
+        // Width follows the visible options and the variant's text size.
+    }, [isOpen, filteredOptions, getLabel, mono, style, searchQuery]);
+
     useEffect(() => {
         if (!isOpen || activeIndex < 0) return;
         document.getElementById(optionId(activeIndex))?.scrollIntoView?.({block: 'nearest'});
@@ -315,6 +343,13 @@ export const Select = ({
         const typeahead = typeaheadRef.current;
         return () => window.clearTimeout(typeahead.timer);
     }, []);
+
+    // The option under the cursor, only when it exists and can be picked: a
+    // search without matches leaves the index behind with nothing to select.
+    const pickableActiveOption = (): string | undefined =>
+        activeIndex >= 0 && activeIndex < filteredOptions.length && !optionDisabled[activeIndex]
+            ? filteredOptions[activeIndex]
+            : undefined;
 
     const handleSelect = (option: string) => {
         if (option !== value) onChange(option);
@@ -404,8 +439,9 @@ export const Select = ({
                 return;
             case 'Enter':
                 event.preventDefault();
-                if (activeIndex >= 0 && !optionDisabled[activeIndex]) {
-                    handleSelect(filteredOptions[activeIndex]);
+                {
+                    const option = pickableActiveOption();
+                    if (option !== undefined) handleSelect(option);
                 }
                 return;
             case 'Tab':
@@ -420,8 +456,9 @@ export const Select = ({
             event.preventDefault();
             if (typeaheadRef.current.buffer !== '') {
                 runTypeahead(' ');
-            } else if (activeIndex >= 0 && !optionDisabled[activeIndex]) {
-                handleSelect(filteredOptions[activeIndex]);
+            } else {
+                const option = pickableActiveOption();
+                if (option !== undefined) handleSelect(option);
             }
             return;
         }
@@ -441,10 +478,7 @@ export const Select = ({
         width: 'max-content',
         minWidth: menuWidth,
         maxWidth: 'min(28rem, calc(100vw - 16px))',
-        left: Math.max(
-            VIEWPORT_MARGIN,
-            Math.min(dropdownPosition.left, window.innerWidth - menuWidth - VIEWPORT_MARGIN),
-        ),
+        left: clampMenuLeft(dropdownPosition.left, Math.max(menuWidth, renderedWidth)),
     };
 
     const dropdown = isOpen && !disabled && (
@@ -476,7 +510,7 @@ export const Select = ({
                             ref={searchInputRef}
                             type="text"
                             role="combobox"
-                            aria-label={searchPlaceholder}
+                            aria-label={searchLabel}
                             aria-expanded
                             aria-controls={listboxId}
                             aria-autocomplete="list"
@@ -485,7 +519,7 @@ export const Select = ({
                                     ? optionId(activeIndex)
                                     : undefined
                             }
-                            placeholder={searchPlaceholder}
+                            placeholder={searchLabel}
                             value={searchQuery}
                             onChange={(e) => {
                                 setSearchQuery(e.target.value);
@@ -514,7 +548,7 @@ export const Select = ({
                 id={listboxId}
                 role="listbox"
                 tabIndex={-1}
-                aria-label={ariaLabel}
+                aria-label={ariaLabel ?? triggerLabel}
                 aria-activedescendant={
                     !showSearch && activeIndex >= 0 && activeIndex < filteredOptions.length
                         ? optionId(activeIndex)
@@ -523,12 +557,11 @@ export const Select = ({
                 className="overflow-y-auto flex-1 p-1 focus:outline-none scrollbar-thin scrollbar-thumb-surface-tertiary scrollbar-track-transparent"
             >
                 {filteredOptions.length === 0 ? (
-                    <div className="p-3 text-sm text-muted text-center italic">
-                        {noResultsLabel}
-                    </div>
+                    <div className="p-3 text-sm text-muted text-center italic">{emptyLabel}</div>
                 ) : (
                     filteredOptions.map((option, index) => {
-                        const depth = indents?.[option] ?? 0;
+                        const depth =
+                            indents && Object.hasOwn(indents, option) ? indents[option] : 0;
                         const isSelected = value === option;
                         const isActive = index === activeIndex;
                         const isDisabled = optionDisabled[index];
@@ -586,7 +619,10 @@ export const Select = ({
                                         ))}
                                     </span>
                                 )}
-                                <span className="flex-1 truncate">{getLabel(option)}</span>
+                                {/* No native tooltip: a long label wraps (two lines at most) instead. */}
+                                <span className="min-w-0 flex-1 break-words line-clamp-2">
+                                    {getLabel(option)}
+                                </span>
                                 {isSelected && (
                                     <Check
                                         size={style.dense ? 12 : 14}
@@ -610,6 +646,10 @@ export const Select = ({
                 id={id}
                 aria-label={ariaLabel}
                 aria-describedby={ariaDescribedBy}
+                // Spread so the invalid state reaches assistive tech: the native
+                // select this replaced exposed it, and jsx-a11y does not list
+                // aria-invalid for a button role.
+                {...(hasError && !disabled ? {'aria-invalid': true} : {})}
                 data-active={active || undefined}
                 aria-haspopup="listbox"
                 aria-expanded={isOpen && !disabled}

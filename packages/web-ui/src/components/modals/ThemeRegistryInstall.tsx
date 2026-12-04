@@ -275,6 +275,7 @@ export function ThemeRegistryInstall({
                 </label>
                 <Select
                     id="theme-package-version"
+                    ariaLabel={t('themePackages.version')}
                     variant="form"
                     value={version}
                     disabled={busy || committed || !detail}

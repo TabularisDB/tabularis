@@ -1688,7 +1688,9 @@
     "waiting": "보안 키를 기다리는 중 — 터치하여 확인하세요."
   },
   "dateInput": {
-    "useShownValue": "이 값 사용"
+    "useShownValue": "이 값 사용",
+    "day": "일",
+    "month": "월"
   },
   "dataGrid": {
     "jumpToColumn": "열로 이동",

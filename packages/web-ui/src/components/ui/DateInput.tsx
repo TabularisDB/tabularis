@@ -105,6 +105,7 @@ const Spinner = ({value, min, max, onChange, width = 'w-12'}: SpinnerProps) => {
 };
 
 interface SelectDropdownProps {
+    ariaLabel: string;
     value: number; // 1-based for day/month, actual for year
     options: {label: string; value: number}[];
     onChange: (v: number) => void;
@@ -112,10 +113,17 @@ interface SelectDropdownProps {
 }
 
 /** Day and month picker: the themed select, sized to the date editor. */
-const SelectDropdown = ({value, options, onChange, width = 'w-28'}: SelectDropdownProps) => {
+const SelectDropdown = ({
+    ariaLabel,
+    value,
+    options,
+    onChange,
+    width = 'w-28',
+}: SelectDropdownProps) => {
     const labels = Object.fromEntries(options.map((opt) => [String(opt.value), opt.label]));
     return (
         <Select
+            ariaLabel={ariaLabel}
             variant="compact"
             mono
             className={width}
@@ -251,6 +259,7 @@ export const DateInput = ({
                 <div className="flex items-center gap-1.5">
                     {/* Day dropdown */}
                     <SelectDropdown
+                        ariaLabel={t('dateInput.day')}
                         value={dt.day}
                         options={dayOptions}
                         onChange={(v) => update({day: v})}
@@ -259,6 +268,7 @@ export const DateInput = ({
 
                     {/* Month dropdown */}
                     <SelectDropdown
+                        ariaLabel={t('dateInput.month')}
                         value={dt.month}
                         options={monthOptions}
                         onChange={(v) => update({month: v})}
