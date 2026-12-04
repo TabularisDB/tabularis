@@ -64,7 +64,6 @@ const {
     downloadFileMock,
     readClipboardMock,
     databaseMock,
-    readClipboardMock,
 } = vi.hoisted(() => ({
     openJsonViewerMock: vi.fn(),
     showToastMock: vi.fn(),
@@ -81,11 +80,7 @@ const {
     sidebarState: {isOpen: false, activePanel: null as string | null},
     writeHtmlMock: vi.fn(),
     downloadFileMock: vi.fn(),
-<<<<<<< HEAD
-    readClipboardMock: vi.fn(),
-=======
     readClipboardMock: vi.fn().mockResolvedValue(null),
->>>>>>> upstream/main
     databaseMock: vi.fn((): Record<string, unknown> => ({
         activeSchema: null,
         connections: [],

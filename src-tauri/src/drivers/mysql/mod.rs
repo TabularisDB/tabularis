@@ -116,7 +116,6 @@ async fn server_no_backslash_escapes(pool: &sqlx::MySqlPool) -> Result<bool, Str
         .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES")))
 }
 
-<<<<<<< HEAD
 /// The SRID attribute of the spatial columns of a table.
 ///
 /// MySQL 8 keeps the reference system of a spatial column in
@@ -173,14 +172,14 @@ fn mysql_spatial_srs_rows(
             }
         })
         .collect()
-=======
+}
+
 /// Whether an introspection statement goes over the text protocol: always
 /// behind a bastion, and otherwise when it has nothing to bind and is
 /// provably one statement. Preparing such a statement costs a round trip of
 /// its own the first time a connection runs it, and gives nothing back.
 fn sends_as_text(text: TextProto, sql: &str, binds: &[&str]) -> bool {
     text.enabled || (binds.is_empty() && is_single_statement(sql))
->>>>>>> upstream/main
 }
 
 /// Runs a `SELECT` and returns all rows, choosing the wire protocol from

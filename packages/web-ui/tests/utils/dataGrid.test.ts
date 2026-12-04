@@ -1733,7 +1733,6 @@ describe('navigateCell', () => {
     });
 });
 
-<<<<<<< HEAD
 describe('canSelectEditorText', () => {
     it('accepts a textarea and a text input', () => {
         expect(canSelectEditorText(document.createElement('textarea'))).toBe(true);
@@ -1849,7 +1848,9 @@ describe('focusEditorInput', () => {
         expect(() => focusEditorInput(() => input, {selection: 'all'})).not.toThrow();
         expect(document.activeElement).toBe(input);
         input.remove();
-=======
+    });
+});
+
 describe('summarizeSelection', () => {
     it('returns the count for an empty selection', () => {
         expect(summarizeSelection([])).toEqual({
@@ -2129,6 +2130,5 @@ describe('countSelectionSummaryCandidateCells', () => {
 
         expect(underBudget).toBe(MAX_SELECTION_SUMMARY_CELLS);
         expect(overBudget).toBe(MAX_SELECTION_SUMMARY_CELLS + 1);
->>>>>>> upstream/main
     });
 });

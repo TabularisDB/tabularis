@@ -106,15 +106,12 @@ import {
     type RangeExtendKey,
     getFrozenFirstColumnLayout,
     FROZEN_HEADER_CELL_CLASS,
-<<<<<<< HEAD
     focusEditorInput,
-=======
     summarizeSelection,
     countSelectionSummaryCandidateCells,
     MAX_SELECTION_SUMMARY_CELLS,
     estimateIdentityValueLength,
     MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH,
->>>>>>> upstream/main
 } from '@/utils/dataGrid';
 import {isTypingTarget, isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
@@ -3285,7 +3282,6 @@ export const DataGrid = React.memo(function DataGrid({
         setContextMenu(null);
     }, [contextMenu, copyCellValue]);
 
-<<<<<<< HEAD
     // A result without a usable row identity can't be staged, exactly as the
     // context menu reports it.
     const canStageExistingRows = !!onPendingChange && !!pkColumns && pkIndexMaps.length > 0;
@@ -3301,14 +3297,10 @@ export const DataGrid = React.memo(function DataGrid({
         [canStageExistingRows, mergedRows],
     );
 
-    // Stages cell writes from a paste or an "Edit selection" action and
-    // returns how many were staged. Existing rows can only be staged when the
-    // grid can identify them: without a usable key (raw query results,
-    // keyless tables) only pending-insertion rows take a value.
-=======
-    // Stages writes from paste, "Edit selection", or Find and Replace, and
-    // returns how many were staged. Existing rows require a usable identity.
->>>>>>> upstream/main
+    // Stages writes from a paste, an "Edit selection" action, or Find and
+    // Replace, and returns how many were staged. Existing rows can only be
+    // staged when the grid can identify them: without a usable key (raw query
+    // results, keyless tables) only pending-insertion rows take a value.
     const stageCellWrites = useCallback(
         (writes: CellWrite[], source: 'paste-or-bulk' | 'replace' = 'paste-or-bulk'): number => {
             if (writes.length === 0) return 0;
