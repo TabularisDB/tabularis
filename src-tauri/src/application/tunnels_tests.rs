@@ -119,13 +119,53 @@ fn saved_tunnel_profiles_expand_without_exposing_secrets() {
             driver: "postgres".to_string(),
             database: DatabaseSelection::Single("app".to_string()),
             ssh_enabled: Some(true),
-            ssh_connection_id: Some(ssh.id),
+            ssh_connection_id: Some(ssh.id.clone()),
             ..ConnectionParams::default()
         },
     )
     .unwrap();
     assert_eq!(ssh_params.ssh_host.as_deref(), Some("bastion.example.com"));
+    assert_eq!(ssh_params.ssh_user.as_deref(), Some(ssh.user.as_str()));
     assert_eq!(ssh_params.ssh_password.as_deref(), Some("stored-password"));
+
+    let ssh_override = expand_connection_params(
+        &runtime,
+        &ConnectionParams {
+            driver: "postgres".to_string(),
+            database: DatabaseSelection::Single("app".to_string()),
+            ssh_enabled: Some(true),
+            ssh_connection_id: Some(ssh.id.clone()),
+            ssh_user: Some("  custom-user  ".to_string()),
+            ..ConnectionParams::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(ssh_override.ssh_user.as_deref(), Some("custom-user"));
+    assert_eq!(
+        ssh_override.ssh_host.as_deref(),
+        Some("bastion.example.com")
+    );
+    assert_eq!(
+        ssh_override.ssh_password.as_deref(),
+        Some("stored-password")
+    );
+
+    let ssh_blank_override = expand_connection_params(
+        &runtime,
+        &ConnectionParams {
+            driver: "postgres".to_string(),
+            database: DatabaseSelection::Single("app".to_string()),
+            ssh_enabled: Some(true),
+            ssh_connection_id: Some(ssh.id),
+            ssh_user: Some("   ".to_string()),
+            ..ConnectionParams::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        ssh_blank_override.ssh_user.as_deref(),
+        Some(ssh.user.as_str())
+    );
 
     let k8s_params = expand_connection_params(
         &runtime,
@@ -529,6 +569,113 @@ fn cache_tunnel_keeps_a_live_tunnel_opened_concurrently() {
     assert_eq!(used.local_port, 41006);
     assert_eq!(cached, Some(41006));
     assert!(!late.is_alive(), "the duplicate tunnel is stopped");
+}
+
+#[test]
+fn concurrent_opens_of_one_tunnel_log_in_once() {
+    let key = "test-open-shared-tunnel-once-key";
+    let callers = 8;
+    let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let start = Arc::new(std::sync::Barrier::new(callers));
+    let handles: Vec<_> = (0..callers)
+        .map(|_| {
+            let opens = opens.clone();
+            let start = start.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                open_shared_tunnel(key, || {
+                    opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    // A login takes a while; the other callers arrive meanwhile.
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    Ok(crate::ssh_tunnel::SshTunnel::russh_for_test(
+                        41020, true, None,
+                    ))
+                })
+                .map(|tunnel| tunnel.generation)
+            })
+        })
+        .collect();
+    let generations: Vec<u64> = handles
+        .into_iter()
+        .map(|handle| handle.join().unwrap().unwrap())
+        .collect();
+    forget(key);
+
+    assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(
+        generations.iter().all(|g| *g == generations[0]),
+        "every caller gets the one opened tunnel"
+    );
+}
+
+#[test]
+fn opening_one_tunnel_does_not_hold_up_another_key() {
+    let slow_key = "test-open-shared-tunnel-slow-key";
+    let fast_key = "test-open-shared-tunnel-fast-key";
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let slow = std::thread::spawn(move || {
+        open_shared_tunnel(slow_key, || {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok(crate::ssh_tunnel::SshTunnel::russh_for_test(
+                41021, true, None,
+            ))
+        })
+        .map(|tunnel| tunnel.local_port)
+    });
+    entered_rx.recv().unwrap();
+
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let port = open_shared_tunnel(fast_key, || {
+            Ok(crate::ssh_tunnel::SshTunnel::russh_for_test(
+                41022, true, None,
+            ))
+        })
+        .map(|tunnel| tunnel.local_port);
+        let _ = done_tx.send(port);
+    });
+    let fast = done_rx.recv_timeout(std::time::Duration::from_secs(5));
+    release_tx.send(()).unwrap();
+    let slow = slow.join().unwrap();
+    forget(slow_key);
+    forget(fast_key);
+
+    assert_eq!(
+        fast,
+        Ok(Ok(41022)),
+        "the other key opened while one was opening"
+    );
+    assert_eq!(slow, Ok(41021));
+}
+
+#[test]
+fn a_failed_open_lets_the_next_caller_try_again() {
+    let key = "test-open-shared-tunnel-failed-key";
+    let mut opens = 0;
+
+    let failed = open_shared_tunnel(key, || {
+        opens += 1;
+        Err("Permission denied (publickey)".to_string())
+    });
+    let retried = open_shared_tunnel(key, || {
+        opens += 1;
+        Ok(crate::ssh_tunnel::SshTunnel::russh_for_test(
+            41023, true, None,
+        ))
+    })
+    .map(|tunnel| tunnel.local_port);
+    let cached = cached_port(key);
+    forget(key);
+
+    assert_eq!(
+        failed.map(|t| t.local_port),
+        Err("Permission denied (publickey)".to_string())
+    );
+    assert_eq!(retried, Ok(41023));
+    assert_eq!(cached, Some(41023));
+    assert_eq!(opens, 2);
 }
 
 #[test]

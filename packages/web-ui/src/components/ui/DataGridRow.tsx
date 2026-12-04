@@ -1,5 +1,5 @@
 import React from 'react';
-import {isZebraStripedRow, DATA_GRID_ROW_HEIGHT, type MergedRow} from '@/utils/dataGrid';
+import {isZebraStripedRow, type MergedRow} from '@/utils/dataGrid';
 import {getFindMatchState} from '@/utils/gridFind';
 import {DataGridCell, DataGridExpansionRow} from './DataGridCell';
 import type {ForeignKey} from '@/types/editor';
@@ -43,13 +43,15 @@ export interface RowCtx {
     readonly: boolean | undefined;
     /** Optional alternating row background (Settings > Appearance > Data Grid). */
     zebraStripes: boolean;
+    /** Row height in px for the row density setting (#339), shared with the virtualizer. */
+    rowHeight: number;
+    /** Classes of body cells for the row density setting (#339): padding and alignment. */
+    cellDensityClass: string;
     /** Label of NULL cells (Settings > General > Data Editor, #1300). */
     nullLabel: string;
-    /**
-     * Sticky `left` offset of the first data column while it is frozen (#1152),
-     * or null when it scrolls with the rest.
-     */
-    frozenFirstColumnLeft: number | null;
+    /** Sticky offsets and trailing edge of the visible frozen fields. */
+    frozenOffsets: ReadonlyMap<number, number>;
+    frozenBoundaryColIndex: number | null;
     /** Indices into `columns` of the columns rendered, in order (#1299). */
     visibleColIndices: readonly number[];
     updateSelection: (s: Set<number>) => void;
@@ -166,7 +168,10 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
         columns,
         readonly: readonlyProp,
         zebraStripes,
-        frozenFirstColumnLeft,
+        rowHeight,
+        cellDensityClass,
+        frozenOffsets,
+        frozenBoundaryColIndex,
         visibleColIndices,
         setFocusedCell,
         openInSidebar,
@@ -179,7 +184,7 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
         <>
             <tr
                 data-row-index={rowIndex}
-                style={{height: DATA_GRID_ROW_HEIGHT}}
+                style={{height: rowHeight}}
                 className={`transition-colors group ${
                     isSelected
                         ? 'bg-accent-primary/10 border-l-4 border-accent-primary'
@@ -206,7 +211,7 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
                             openInSidebar(rowIndex);
                         }
                     }}
-                    className={`px-2 py-1.5 text-xs text-center border-b border-r border-default sticky left-0 z-10 cursor-pointer select-none w-[50px] min-w-[50px] ${
+                    className={`px-2 ${cellDensityClass} text-xs text-center border-b border-r border-default sticky left-0 z-10 cursor-pointer select-none w-[50px] min-w-[50px] ${
                         isInsertion
                             ? isSelected
                                 ? 'bg-accent-primary/20 text-accent font-bold'
@@ -245,9 +250,8 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
                         editingValue={editingValue}
                         isFocused={focusedColIndex === colIndex}
                         expandedKind={expandedColIndex === colIndex ? expandedKind : null}
-                        frozenLeft={
-                            colIndex === visibleColIndices[0] ? frozenFirstColumnLeft : null
-                        }
+                        frozenLeft={frozenOffsets.get(colIndex) ?? null}
+                        isFrozenBoundary={colIndex === frozenBoundaryColIndex}
                         findMatch={getFindMatchState(
                             colIndex,
                             findMatchColIndices,

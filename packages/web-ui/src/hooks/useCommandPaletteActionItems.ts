@@ -39,6 +39,8 @@ export function useCommandPaletteActionItems(
             run_query_editor: !!focusContext?.inMonaco,
             run_all_editor: !!focusContext?.inMonaco,
             copy_selection: !focusContext?.inEditable,
+            // `?` types a character in a text field instead of opening the overlay.
+            show_shortcuts: !focusContext?.inEditable,
         };
         const getShortcut = (shortcutId: string) => {
             if (shortcutAvailable[shortcutId] === false) return undefined;
@@ -52,6 +54,7 @@ export function useCommandPaletteActionItems(
                 openSettings: t('commandPalette.commands.openSettings'),
                 openConnections: t('commandPalette.commands.openConnections'),
                 openDataFile: t('dataFiles.openMenu'),
+                showShortcuts: t('settings.shortcuts.showShortcuts'),
                 newConsole: t('editor.quickNavigator.actions.newConsole'),
                 openTableInConsole: t('commandPalette.commands.openTableInConsole'),
                 inspectTable: t('editor.quickNavigator.actions.inspect'),

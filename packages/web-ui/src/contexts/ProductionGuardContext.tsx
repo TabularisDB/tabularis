@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {useTranslation} from 'react-i18next';
 import {TriangleAlert, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
@@ -25,19 +25,48 @@ interface PendingPrompt {
 export function ProductionGuardProvider({children}: {children: ReactNode}) {
     const {t} = useTranslation();
     const {settings} = useSettings();
+    const queueRef = useRef<PendingPrompt[]>([]);
     const [pending, setPending] = useState<PendingPrompt | null>(null);
     const [snooze, setSnooze] = useState(false);
     const [remaining, setRemaining] = useState(0);
 
-    const request = useCallback<GuardRequest>(
-        (connectionId, connectionName, sql) => {
-            return new Promise<boolean>((resolve) => {
-                setSnooze(false);
-                setRemaining(settings.safetyConfirmationDelayEnabled ? 5 : 0);
-                setPending({connectionId, connectionName, sql, resolve});
-            });
+    const show = useCallback(
+        (prompt: PendingPrompt | null) => {
+            setSnooze(false);
+            setRemaining(prompt && settings.safetyConfirmationDelayEnabled ? 5 : 0);
+            setPending(prompt);
         },
         [settings.safetyConfirmationDelayEnabled],
+    );
+
+    // One dialog. A second write asked for while it is open waits, instead of
+    // replacing the first resolver and leaving that caller pending forever.
+    const request = useCallback<GuardRequest>(
+        (connectionId, connectionName, sql, signal) => {
+            if (signal?.aborted) return Promise.resolve(false);
+            return new Promise<boolean>((resolve) => {
+                const abort = () => {
+                    const index = queueRef.current.indexOf(prompt);
+                    if (index < 0) return;
+                    queueRef.current.splice(index, 1);
+                    prompt.resolve(false);
+                    if (index === 0) show(queueRef.current[0] ?? null);
+                };
+                const prompt: PendingPrompt = {
+                    connectionId,
+                    connectionName,
+                    sql,
+                    resolve: (ok) => {
+                        signal?.removeEventListener('abort', abort);
+                        resolve(ok);
+                    },
+                };
+                signal?.addEventListener('abort', abort, {once: true});
+                queueRef.current.push(prompt);
+                if (queueRef.current.length === 1) show(prompt);
+            });
+        },
+        [show],
     );
 
     useEffect(() => {
@@ -49,13 +78,23 @@ export function ProductionGuardProvider({children}: {children: ReactNode}) {
     }, [pending, remaining]);
 
     const finish = (ok: boolean) => {
-        if (!pending) return;
-        if (ok && snooze && pending.connectionId) {
-            snoozedConnectionIds.add(pending.connectionId);
+        // A click/close from a prior render must not resolve the next owner
+        // if the displayed prompt was just aborted.
+        if (!pending || queueRef.current[0] !== pending) return;
+        const current = queueRef.current.shift()!;
+        if (ok && snooze && current.connectionId) {
+            snoozedConnectionIds.add(current.connectionId);
         }
-        pending.resolve(ok);
-        setRemaining(0);
-        setPending(null);
+        current.resolve(ok);
+        // "Don't ask again" covers prompts for this connection that are already waiting,
+        // including one queued behind a different connection.
+        const waiting = queueRef.current.filter((prompt) => {
+            if (!snoozedConnectionIds.has(prompt.connectionId)) return true;
+            prompt.resolve(true);
+            return false;
+        });
+        queueRef.current = waiting;
+        show(waiting[0] ?? null);
     };
 
     return (

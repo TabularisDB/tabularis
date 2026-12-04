@@ -530,11 +530,17 @@
   .z-50 {
     z-index: 50;
   }
+  .z-\[4\] {
+    z-index: 4;
+  }
   .z-\[5\] {
     z-index: 5;
   }
-  .z-\[6\] {
-    z-index: 6;
+  .z-\[7\] {
+    z-index: 7;
+  }
+  .z-\[8\] {
+    z-index: 8;
   }
   .z-\[15\] {
     z-index: 15;
@@ -577,6 +583,12 @@
   }
   .z-\[10050\] {
     z-index: 10050;
+  }
+  .z-\[2147483647\] {
+    z-index: 2147483647;
+  }
+  .order-first {
+    order: -9999;
   }
   .col-span-2 {
     grid-column: span 2 / span 2;
@@ -634,6 +646,9 @@
   }
   .mx-2 {
     margin-inline: calc(var(--spacing) * 2);
+  }
+  .mx-3 {
+    margin-inline: calc(var(--spacing) * 3);
   }
   .mx-4 {
     margin-inline: calc(var(--spacing) * 4);
@@ -769,6 +784,9 @@
   }
   .ml-5 {
     margin-left: calc(var(--spacing) * 5);
+  }
+  .ml-6 {
+    margin-left: calc(var(--spacing) * 6);
   }
   .ml-\[22px\] {
     margin-left: 22px;
@@ -959,6 +977,9 @@
   .h-\[320px\] {
     height: 320px;
   }
+  .h-\[650px\] {
+    height: 650px;
+  }
   .h-\[min\(760px\,90vh\)\] {
     height: min(760px, 90vh);
   }
@@ -1015,6 +1036,9 @@
   }
   .max-h-\[60vh\] {
     max-height: 60vh;
+  }
+  .max-h-\[75vh\] {
+    max-height: 75vh;
   }
   .max-h-\[80px\] {
     max-height: 80px;
@@ -1085,8 +1109,14 @@
   .max-h-\[min\(360px\,calc\(100vh-16px\)\)\] {
     max-height: min(360px, calc(100vh - 16px));
   }
+  .max-h-full {
+    max-height: 100%;
+  }
   .min-h-0 {
     min-height: calc(var(--spacing) * 0);
+  }
+  .min-h-8 {
+    min-height: calc(var(--spacing) * 8);
   }
   .min-h-9 {
     min-height: calc(var(--spacing) * 9);
@@ -1268,6 +1298,9 @@
   .w-\[1px\] {
     width: 1px;
   }
+  .w-\[2px\] {
+    width: 2px;
+  }
   .w-\[5\.5rem\] {
     width: 5.5rem;
   }
@@ -1303,6 +1336,9 @@
   }
   .w-\[340px\] {
     width: 340px;
+  }
+  .w-\[380px\] {
+    width: 380px;
   }
   .w-\[420px\] {
     width: 420px;
@@ -1405,6 +1441,9 @@
   .max-w-\[16rem\] {
     max-width: 16rem;
   }
+  .max-w-\[40\%\] {
+    max-width: 40%;
+  }
   .max-w-\[45\%\] {
     max-width: 45%;
   }
@@ -1437,6 +1476,9 @@
   }
   .max-w-\[120px\] {
     max-width: 120px;
+  }
+  .max-w-\[140px\] {
+    max-width: 140px;
   }
   .max-w-\[150px\] {
     max-width: 150px;
@@ -2063,6 +2105,10 @@
     border-top-right-radius: var(--radius-md);
     border-bottom-right-radius: var(--radius-md);
   }
+  .rounded-r-sm {
+    border-top-right-radius: var(--radius-sm);
+    border-bottom-right-radius: var(--radius-sm);
+  }
   .rounded-r-xl {
     border-top-right-radius: var(--radius-xl);
     border-bottom-right-radius: var(--radius-xl);
@@ -2160,6 +2206,9 @@
   .border-\(--accent-secondary\) {
     border-color: var(--accent-secondary);
   }
+  .border-accent {
+    border-color: var(--color-accent);
+  }
   .border-accent-error {
     border-color: var(--color-accent-error);
   }
@@ -2209,6 +2258,12 @@
     border-color: var(--color-accent-error);
     @supports (color: color-mix(in lab, red, red)) {
       border-color: color-mix(in oklab, var(--color-accent-error) 60%, transparent);
+    }
+  }
+  .border-accent-info\/25 {
+    border-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-accent-info) 25%, transparent);
     }
   }
   .border-accent-primary {
@@ -2397,6 +2452,12 @@
       border-color: color-mix(in oklab, var(--color-default) 30%, transparent);
     }
   }
+  .border-default\/40 {
+    border-color: var(--color-default);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-default) 40%, transparent);
+    }
+  }
   .border-default\/50 {
     border-color: var(--color-default);
     @supports (color: color-mix(in lab, red, red)) {
@@ -2579,6 +2640,12 @@
   }
   .bg-accent-info {
     background-color: var(--color-accent-info);
+  }
+  .bg-accent-info\/10 {
+    background-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-accent-info) 10%, transparent);
+    }
   }
   .bg-accent-info\/15 {
     background-color: var(--color-accent-info);
@@ -3481,6 +3548,9 @@
   .pl-10 {
     padding-left: calc(var(--spacing) * 10);
   }
+  .pl-56 {
+    padding-left: calc(var(--spacing) * 56);
+  }
   .text-center {
     text-align: center;
   }
@@ -3621,6 +3691,9 @@
   }
   .break-words {
     overflow-wrap: break-word;
+  }
+  .wrap-anywhere {
+    overflow-wrap: anywhere;
   }
   .break-all {
     word-break: break-all;
@@ -4961,6 +5034,26 @@
       z-index: calc(10 * -1);
     }
   }
+  .after\:border-r-2 {
+    &::after {
+      content: var(--tw-content);
+      border-right-style: var(--tw-border-style);
+      border-right-width: 2px;
+    }
+  }
+  .after\:border-b-2 {
+    &::after {
+      content: var(--tw-content);
+      border-bottom-style: var(--tw-border-style);
+      border-bottom-width: 2px;
+    }
+  }
+  .after\:border-strong {
+    &::after {
+      content: var(--tw-content);
+      border-color: var(--color-strong);
+    }
+  }
   .after\:bg-inherit {
     &::after {
       content: var(--tw-content);
@@ -5189,6 +5282,16 @@
     &:hover {
       @media (hover: hover) {
         border-color: var(--color-default);
+      }
+    }
+  }
+  .hover\:border-default\/50 {
+    &:hover {
+      @media (hover: hover) {
+        border-color: var(--color-default);
+        @supports (color: color-mix(in lab, red, red)) {
+          border-color: color-mix(in oklab, var(--color-default) 50%, transparent);
+        }
       }
     }
   }
@@ -5937,6 +6040,11 @@
       }
     }
   }
+  .focus\:border-transparent {
+    &:focus {
+      border-color: transparent;
+    }
+  }
   .focus\:bg-base {
     &:focus {
       background-color: var(--color-base);
@@ -5956,6 +6064,12 @@
   .focus\:ring-1 {
     &:focus {
       --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(1px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
+      box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
+    }
+  }
+  .focus\:ring-2 {
+    &:focus {
+      --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color, currentcolor);
       box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
     }
   }
@@ -6494,6 +6608,11 @@
       align-self: auto;
     }
   }
+  .sm\:p-6 {
+    @media (width >= 40rem) {
+      padding: calc(var(--spacing) * 6);
+    }
+  }
   .md\:grid-cols-2 {
     @media (width >= 48rem) {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6774,6 +6893,11 @@
   .\[\&_\*\]\:\!max-w-full {
     & * {
       max-width: 100% !important;
+    }
+  }
+  .\[\&_\.inline-flex\]\:align-top {
+    & .inline-flex {
+      vertical-align: top;
     }
   }
   .\[\&_a\]\:cursor-pointer {
@@ -7334,6 +7458,12 @@
       margin-bottom: calc(var(--spacing) * 0);
     }
   }
+  .\[\&\>\:first-child\]\:border-l-0 {
+    &>:first-child {
+      border-left-style: var(--tw-border-style);
+      border-left-width: 0px;
+    }
+  }
   .\[\&\>span\]\:\!bg-transparent {
     &>span {
       background-color: transparent !important;
@@ -7880,6 +8010,22 @@ select option:active {
     background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
   }
 }
+.sql-statement-run-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-success);
+  opacity: 0.7;
+  cursor: pointer;
+}
+.sql-statement-run-button:hover {
+  opacity: 1;
+}
 .sql-fold-preview {
   position: fixed;
   z-index: 10000;
@@ -8405,11 +8551,11 @@ body {
     user-select: auto;
 }
 
-/* The host clips to its modal/scrollport. Scroll long forms inside that visible area. */
+/* The host caps the frame to one page of the scrollport around it, so a longer form scrolls in
+   the frame's own viewport. #root keeps its natural height: capping it here would stop the
+   host from ever hearing that the content grew. */
 #root {
-    max-height: var(--tabularis-plugin-visible-bottom, none);
-    overflow: auto;
-    overscroll-behavior: contain;
+    display: flow-root;
 }
 
 /* Editor workspaces receive a definite canvas from the host, independent of content. */

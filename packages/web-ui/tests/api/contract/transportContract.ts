@@ -129,6 +129,9 @@ export function defineTransportContractSuite(
             await expect(harness.transport.call('get_ssh_connections', undefined)).resolves.toEqual(
                 [],
             );
+            await expect(
+                harness.transport.call('list_credential_profiles', undefined),
+            ).resolves.toEqual([]);
             await expect(harness.transport.call('get_k8s_connections', undefined)).resolves.toEqual(
                 [],
             );
@@ -186,6 +189,18 @@ export function defineTransportContractSuite(
                 mimeType: 'text/csv',
                 token: 'query-export-download-token',
                 size: 14,
+            });
+            await expect(
+                harness.transport.call('export_rows_to_xlsx', {
+                    columns: ['id', 'name'],
+                    rows: [[1, 'Ada']],
+                }),
+            ).resolves.toEqual({
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
             });
             await expect(
                 harness.transport.call('cancel_export', {
@@ -936,7 +951,9 @@ async function handleRequest(
         return;
     }
     if (
-        (command === 'get_ssh_connections' || command === 'get_k8s_connections') &&
+        (command === 'get_ssh_connections' ||
+            command === 'get_k8s_connections' ||
+            command === 'list_credential_profiles') &&
         body === 'null'
     ) {
         sendSuccess(response, [], requestId);
@@ -1086,6 +1103,16 @@ async function handleRequest(
                 mimeType: 'text/csv',
                 token: 'query-export-download-token',
                 size: 14,
+            },
+        },
+        export_rows_to_xlsx: {
+            request: {columns: ['id', 'name'], rows: [[1, 'Ada']]},
+            response: {
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
             },
         },
         cancel_export: {

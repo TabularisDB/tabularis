@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-    DATA_GRID_ROW_HEIGHT,
+    FROZEN_FIELD_BOUNDARY_CLASS,
     TRANSPOSED_FIELD_LABEL_CLASS,
     TRANSPOSED_FROZEN_FIELD_LABEL_CLASS,
     TRANSPOSED_FIELD_LABEL_WIDTH,
@@ -53,6 +53,7 @@ export interface MemoTransposedRowProps {
     expandedKind: 'json' | 'text' | null;
     /** Sticky `top` offset while this field row is frozen, otherwise null. */
     frozenTop: number | null;
+    isFrozenBoundary: boolean;
     /** Whether this field row gets the zebra-stripe background. */
     isZebra: boolean;
     /** Find in results (#1298): matched column indices by row index. */
@@ -80,14 +81,19 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
     expandedRowIndex,
     expandedKind,
     frozenTop,
+    isFrozenBoundary,
     isZebra,
     findMatchesByRow,
     currentFindRowIndex,
 }: MemoTransposedRowProps) {
+    const paddingClass =
+        frozenTop !== null
+            ? `sticky z-[5] bg-elevated ${isFrozenBoundary ? `after:absolute after:inset-0 after:pointer-events-none ${FROZEN_FIELD_BOUNDARY_CLASS}` : ''}`
+            : undefined;
     return (
         <tr
             data-field-index={colIndex}
-            style={{height: DATA_GRID_ROW_HEIGHT}}
+            style={{height: ctx.rowHeight}}
             className={isZebra ? 'bg-surface-secondary/40' : undefined}
         >
             <th
@@ -102,7 +108,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     frozenTop !== null
                         ? TRANSPOSED_FROZEN_FIELD_LABEL_CLASS
                         : TRANSPOSED_FIELD_LABEL_CLASS
-                } px-4 py-1.5 text-xs font-semibold tracking-wider border-b border-r border-default whitespace-nowrap truncate ${
+                } ${isFrozenBoundary ? FROZEN_FIELD_BOUNDARY_CLASS : ''} px-4 ${ctx.cellDensityClass} text-xs font-semibold tracking-wider border-b border-r border-default whitespace-nowrap truncate ${
                     isFieldSelected
                         ? 'text-primary bg-accent-primary/20'
                         : isZebra
@@ -112,7 +118,16 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
             >
                 {label}
             </th>
-            <td aria-hidden style={{width: paddingLeft, padding: 0, border: 'none'}} />
+            <td
+                aria-hidden
+                className={paddingClass}
+                style={{
+                    width: paddingLeft,
+                    padding: 0,
+                    border: 'none',
+                    top: frozenTop ?? undefined,
+                }}
+            />
             {records.map((record) => (
                 <DataGridCell
                     key={record.rowIndex}
@@ -130,6 +145,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     expandedKind={expandedRowIndex === record.rowIndex ? expandedKind : null}
                     frozenLeft={null}
                     frozenTop={frozenTop}
+                    isFrozenBoundary={isFrozenBoundary}
                     findMatch={getFindMatchState(
                         colIndex,
                         findMatchesByRow.get(record.rowIndex) ?? null,
@@ -142,7 +158,16 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     style={{width: TRANSPOSED_RECORD_WIDTH, maxWidth: TRANSPOSED_RECORD_WIDTH}}
                 />
             ))}
-            <td aria-hidden style={{width: paddingRight, padding: 0, border: 'none'}} />
+            <td
+                aria-hidden
+                className={paddingClass}
+                style={{
+                    width: paddingRight,
+                    padding: 0,
+                    border: 'none',
+                    top: frozenTop ?? undefined,
+                }}
+            />
         </tr>
     );
 });

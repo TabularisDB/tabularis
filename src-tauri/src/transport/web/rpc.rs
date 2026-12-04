@@ -17,7 +17,7 @@ use crate::application::{
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    ManagedConnectionPolicy, PolicyDenial,
+    ManagedConnectionPolicy, PolicyDenial, RequestLease,
 };
 use crate::models::{
     ColumnDefinition, ConnectionAppearance, ConnectionParams, K8sConnectionInput, RoutineCallArg,
@@ -295,6 +295,7 @@ enum GenericExportRpcCommand {
     ExportQuery,
     ExportTable,
     CancelExport,
+    ExportRowsToXlsx,
     ExportAiActivityJson,
     ExportAiActivityCsv,
     ExportAiSessionAsNotebook,
@@ -511,6 +512,10 @@ enum ConnectionRpcCommand {
     UpdateConnectionTag,
     DeleteConnectionTag,
     SetConnectionTags,
+    ListCredentialProfiles,
+    CreateCredentialProfile,
+    UpdateCredentialProfile,
+    DeleteCredentialProfile,
     GetRegisteredDrivers,
     GetDriverManifest,
     GetActiveConnections,
@@ -1266,6 +1271,13 @@ struct QueryExportRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RowsXlsxExportRequest {
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AiSessionExportRequest {
     session_id: String,
 }
@@ -1429,6 +1441,23 @@ struct TagMutationRequest {
 struct CreateTagRequest {
     name: String,
     color: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateCredentialProfileRequest {
+    name: String,
+    username: String,
+    password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateCredentialProfileRequest {
+    id: String,
+    name: String,
+    username: String,
+    password: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1687,7 +1716,7 @@ impl RpcDispatcher {
                 )
             }
         };
-        let _concurrency_permit = match self.concurrency.try_acquire(session_id) {
+        let concurrency_permit = match self.concurrency.try_acquire(session_id) {
             Ok(permit) => permit,
             Err(RpcAdmissionError::SessionBusy) => {
                 return failure(
@@ -1728,6 +1757,7 @@ impl RpcDispatcher {
             cancellation_id,
             authorization: granted_authorization,
             session_id,
+            lease: RequestLease::new(concurrency_permit),
         };
         let scrub_context = context.clone();
         let invocation = self.invoke(command, context, &body, granted_authorization);
@@ -1917,24 +1947,43 @@ impl RpcDispatcher {
                     .map_err(InvocationError::Application)
             }
             RpcCommand::Connection(command) => {
-                let command = decode_connection_command(command, context.session_id, body)
-                    .map_err(InvocationError::InvalidPayload)?;
+                let mut command = decode_connection_command(
+                    command,
+                    context.session_id,
+                    granted_authorization,
+                    body,
+                )
+                .map_err(InvocationError::InvalidPayload)?;
+                let restricted_copy = matches!(
+                    command,
+                    ConnectionCommand::DuplicateConnection {
+                        allow_approval_override: false,
+                        ..
+                    }
+                );
                 connection_policy::authorize(&command, granted_authorization)
                     .map_err(InvocationError::Forbidden)?;
                 connection_policy::authorize_saved_credentials(
                     self.application.as_ref(),
                     &context,
-                    &command,
+                    &mut command,
                     granted_authorization,
                 )
                 .await?;
                 self.application
                     .execute_connection_command(context, command)
                     .await
-                    .map_err(InvocationError::Application)
+                    .map_err(|error| {
+                        use crate::application::connections::DUPLICATE_APPROVAL_REQUIRES_ADMIN;
+                        if restricted_copy && error.message == DUPLICATE_APPROVAL_REQUIRES_ADMIN {
+                            InvocationError::Forbidden(DUPLICATE_APPROVAL_REQUIRES_ADMIN)
+                        } else {
+                            InvocationError::Application(error)
+                        }
+                    })
             }
             RpcCommand::ConnectionFiles(command) => {
-                let command = decode_connection_files_command(command, body)
+                let command = decode_connection_files_command(command, granted_authorization, body)
                     .map_err(InvocationError::InvalidPayload)?;
                 self.application
                     .execute_connection_files_command(context, command)
@@ -2217,8 +2266,8 @@ impl RpcCommand {
                 application_error_code: "QUERY_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
-            Self::Connection(_) => CommandMetadata {
-                authorization: AuthorizationLevel::Database,
+            Self::Connection(command) => CommandMetadata {
+                authorization: command.authorization(),
                 application_error_code: "CONNECTION_COMMAND_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
@@ -2467,6 +2516,7 @@ impl GenericExportRpcCommand {
             "export_query_to_file" => Self::ExportQuery,
             "export_table_to_sql" => Self::ExportTable,
             "cancel_export" => Self::CancelExport,
+            "export_rows_to_xlsx" => Self::ExportRowsToXlsx,
             "export_ai_activity_json" => Self::ExportAiActivityJson,
             "export_ai_activity_csv" => Self::ExportAiActivityCsv,
             "export_ai_session_as_notebook" => Self::ExportAiSessionAsNotebook,
@@ -2477,7 +2527,9 @@ impl GenericExportRpcCommand {
 
     fn authorization(self) -> AuthorizationLevel {
         match self {
-            Self::ExportQuery | Self::CancelExport => AuthorizationLevel::Database,
+            Self::ExportQuery | Self::CancelExport | Self::ExportRowsToXlsx => {
+                AuthorizationLevel::Database
+            }
             Self::ExportTable
             | Self::ExportAiActivityJson
             | Self::ExportAiActivityCsv
@@ -2790,6 +2842,10 @@ impl ConnectionRpcCommand {
             "update_connection_tag" => Self::UpdateConnectionTag,
             "delete_connection_tag" => Self::DeleteConnectionTag,
             "set_connection_tags" => Self::SetConnectionTags,
+            "list_credential_profiles" => Self::ListCredentialProfiles,
+            "create_credential_profile" => Self::CreateCredentialProfile,
+            "update_credential_profile" => Self::UpdateCredentialProfile,
+            "delete_credential_profile" => Self::DeleteCredentialProfile,
             "get_registered_drivers" => Self::GetRegisteredDrivers,
             "get_driver_manifest" => Self::GetDriverManifest,
             "get_active_connections" => Self::GetActiveConnections,
@@ -2800,6 +2856,16 @@ impl ConnectionRpcCommand {
             "open_saved_connection" => Self::OpenSavedConnection,
             _ => return None,
         })
+    }
+
+    fn authorization(self) -> AuthorizationLevel {
+        match self {
+            Self::ListCredentialProfiles
+            | Self::CreateCredentialProfile
+            | Self::UpdateCredentialProfile
+            | Self::DeleteCredentialProfile => AuthorizationLevel::LocalAdmin,
+            _ => AuthorizationLevel::Database,
+        }
     }
 }
 
@@ -3039,6 +3105,13 @@ fn decode_generic_export_command(
                 connection_id: request.connection_id,
             }
         }
+        GenericExportRpcCommand::ExportRowsToXlsx => {
+            let request: RowsXlsxExportRequest = decode_payload(body)?;
+            GenericExportCommand::ExportRowsToXlsx {
+                columns: request.columns,
+                rows: request.rows,
+            }
+        }
         GenericExportRpcCommand::ExportAiActivityJson => {
             decode_empty_payload(body)?;
             GenericExportCommand::ExportAiActivityJson
@@ -3062,6 +3135,7 @@ fn decode_generic_export_command(
 
 fn decode_connection_files_command(
     command: ConnectionFilesRpcCommand,
+    authorization: AuthorizationLevel,
     body: &[u8],
 ) -> Result<ConnectionFilesCommand, String> {
     Ok(match command {
@@ -3103,6 +3177,7 @@ fn decode_connection_files_command(
             let request: ApplyPreparedImportRequest = decode_payload(body)?;
             ConnectionFilesCommand::ApplyPreparedTabularisImport {
                 resolutions: request.resolutions,
+                allow_approval_overrides: authorization.permits(AuthorizationLevel::LocalAdmin),
             }
         }
         ConnectionFilesRpcCommand::GetDatabaseBackupStatus => {
@@ -4430,6 +4505,7 @@ fn decode_optional_payload<T: for<'de> Deserialize<'de> + Default>(
 fn decode_connection_command(
     command: ConnectionRpcCommand,
     session_id: Option<uuid::Uuid>,
+    authorization: AuthorizationLevel,
     body: &[u8],
 ) -> Result<ConnectionCommand, String> {
     Ok(match command {
@@ -4475,7 +4551,10 @@ fn decode_connection_command(
         }
         ConnectionRpcCommand::DuplicateConnection => {
             let request: IdRequest = decode_payload(body)?;
-            ConnectionCommand::DuplicateConnection { id: request.id }
+            ConnectionCommand::DuplicateConnection {
+                id: request.id,
+                allow_approval_override: authorization.permits(AuthorizationLevel::LocalAdmin),
+            }
         }
         ConnectionRpcCommand::SetConnectionAppearance => {
             let request: AppearanceRequest = decode_payload(body)?;
@@ -4586,6 +4665,31 @@ fn decode_connection_command(
                 connection_id: request.connection_id,
                 tag_ids: request.tag_ids,
             }
+        }
+        ConnectionRpcCommand::ListCredentialProfiles => {
+            decode_empty_payload(body)?;
+            ConnectionCommand::ListCredentialProfiles
+        }
+        ConnectionRpcCommand::CreateCredentialProfile => {
+            let request: CreateCredentialProfileRequest = decode_payload(body)?;
+            ConnectionCommand::CreateCredentialProfile {
+                name: request.name,
+                username: request.username,
+                password: request.password,
+            }
+        }
+        ConnectionRpcCommand::UpdateCredentialProfile => {
+            let request: UpdateCredentialProfileRequest = decode_payload(body)?;
+            ConnectionCommand::UpdateCredentialProfile {
+                id: request.id,
+                name: request.name,
+                username: request.username,
+                password: request.password,
+            }
+        }
+        ConnectionRpcCommand::DeleteCredentialProfile => {
+            let request: IdRequest = decode_payload(body)?;
+            ConnectionCommand::DeleteCredentialProfile { id: request.id }
         }
         ConnectionRpcCommand::GetRegisteredDrivers => {
             decode_empty_payload(body)?;
