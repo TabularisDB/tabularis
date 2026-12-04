@@ -336,6 +336,14 @@ describe('dataGrid utils', () => {
             expect(getColumnSortState('name', 'users.name DESC')).toBe('desc');
         });
 
+        it('matches only the final component of qualified column names', () => {
+            expect(getColumnSortState('id', 'users.id ASC')).toBe('asc');
+            expect(getColumnSortState('users', 'users.id ASC')).toBeNull();
+            expect(getColumnSortState('id', 'public.users.id DESC')).toBe('desc');
+            expect(getColumnSortState('public', 'public.users.id DESC')).toBeNull();
+            expect(getColumnSortState('users', 'public.users.id DESC')).toBeNull();
+        });
+
         it('should handle multiple sort columns', () => {
             expect(getColumnSortState('name', 'name ASC, id DESC')).toBe('asc');
             expect(getColumnSortState('id', 'name ASC, id DESC')).toBe('desc');
@@ -383,6 +391,30 @@ describe('dataGrid utils', () => {
             expect(getColumnSortState('name', '"users"."name" DESC')).toBe('desc');
         });
 
+        it('matches qualified identifiers with PostgreSQL, MySQL, and SQL Server quoting', () => {
+            expect(getColumnSortState('id', '"public"."users"."id" ASC')).toBe('asc');
+            expect(getColumnSortState('users', '"public"."users"."id" ASC')).toBeNull();
+            expect(getColumnSortState('id', '`public`.`users`.`id` DESC')).toBe('desc');
+            expect(getColumnSortState('public', '`public`.`users`.`id` DESC')).toBeNull();
+            expect(getColumnSortState('id', '[public].[users].[id] ASC')).toBe('asc');
+            expect(getColumnSortState('users', '[public].[users].[id] ASC')).toBeNull();
+        });
+
+        it('preserves escaped quotes and dots inside qualified identifiers', () => {
+            expect(
+                getColumnSortState('id"quoted', '"schema.with.dot"."users"."id""quoted" DESC'),
+            ).toBe('desc');
+            expect(
+                getColumnSortState('id`quoted', '`schema.with.dot`.`users`.`id``quoted` ASC'),
+            ).toBe('asc');
+            expect(
+                getColumnSortState('id]quoted', '[schema.with.dot].[users].[id]]quoted] DESC'),
+            ).toBe('desc');
+            expect(
+                getColumnSortState('users', '"schema.with.dot"."users"."id""quoted" DESC'),
+            ).toBeNull();
+        });
+
         it('does not recognize columns inside unsupported SQL expressions', () => {
             expect(getColumnSortState('name', "COALESCE(name, '') ASC")).toBeNull();
             expect(getColumnSortState('id', "CASE WHEN status = 'a,b' THEN id END ASC")).toBeNull();
@@ -415,6 +447,15 @@ describe('dataGrid utils', () => {
             expect(getColumnSortPriority('last, first', 'users.name ASC, "last, first" DESC')).toBe(
                 2,
             );
+        });
+
+        it('assigns priority only to the final component of qualified columns', () => {
+            const clause = 'users.id ASC, public.users.name DESC';
+
+            expect(getColumnSortPriority('id', clause)).toBe(1);
+            expect(getColumnSortPriority('users', clause)).toBeNull();
+            expect(getColumnSortPriority('public', clause)).toBeNull();
+            expect(getColumnSortPriority('name', clause)).toBe(2);
         });
 
         it('counts opaque SQL terms in the actual ORDER BY positions', () => {
@@ -452,6 +493,21 @@ describe('dataGrid utils', () => {
                     ['id', {direction: 'desc', priority: 2}],
                 ]),
                 termCount: 3,
+            });
+        });
+
+        it('reports state and priority for qualified columns without matching qualifiers', () => {
+            expect(
+                getColumnSortInfo(
+                    ['id', 'users', 'name', 'public'],
+                    'users.id ASC, public.users.name DESC',
+                ),
+            ).toEqual({
+                byColumn: new Map([
+                    ['id', {direction: 'asc', priority: 1}],
+                    ['name', {direction: 'desc', priority: 2}],
+                ]),
+                termCount: 2,
             });
         });
     });
