@@ -84,6 +84,15 @@ jobs:
             );
 
             const currentNames = new Set(existingLabels.map((label) => label.name));
+            if (!currentNames.has(targetLabel)) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: pull_number,
+                labels: [targetLabel],
+              });
+            }
+
             for (const name of currentNames) {
               if (name.startsWith('size: ') && name !== targetLabel) {
                 try {
@@ -99,15 +108,6 @@ jobs:
                   }
                 }
               }
-            }
-
-            if (!currentNames.has(targetLabel)) {
-              await github.rest.issues.addLabels({
-                owner,
-                repo,
-                issue_number: pull_number,
-                labels: [targetLabel],
-              });
             }
 
             core.info(`Counted ${changedLines} changed lines -> ${targetLabel}`);
