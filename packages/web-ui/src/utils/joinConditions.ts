@@ -62,18 +62,20 @@ const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
 
 /**
  * Groups one table's foreign-key rows into its keys. A driver returns one row
- * per key column; the rows of a composite key share a `name` and are ordered by
- * `seq_in_fk`, falling back to row order. Rows that are not foreign-key shaped
- * are ignored.
+ * per key column; the rows of a composite key share a `name` and a referenced
+ * table, and are ordered by `seq_in_fk`, falling back to row order. A row
+ * without a name is a key of its own: nothing says it belongs with another.
+ * Rows that are not foreign-key shaped are ignored.
  */
 function groupKeys(rows: readonly ForeignKey[]): Key[] {
-    const grouped = new Map<string, Array<{row: ForeignKey; position: number}>>();
+    const grouped = new Map<string | number, Array<{row: ForeignKey; position: number}>>();
     rows.forEach((row, position) => {
         if (typeof row.column_name !== 'string' || row.column_name === '') return;
         if (typeof row.ref_table !== 'string' || row.ref_table === '') return;
-        const group = grouped.get(row.name);
+        const id = row.name ? JSON.stringify([row.name, row.ref_table]) : position;
+        const group = grouped.get(id);
         if (group) group.push({row, position});
-        else grouped.set(row.name, [{row, position}]);
+        else grouped.set(id, [{row, position}]);
     });
 
     return [...grouped.values()].map((group) => {
