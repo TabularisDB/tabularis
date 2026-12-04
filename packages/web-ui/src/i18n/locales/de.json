@@ -858,6 +858,8 @@
       "rowDensityCompact": "Kompakt",
       "defaultSortDirection": "Standard-Sortierrichtung",
       "defaultSortDirectionDesc": "Anfängliche Sortierreihenfolge beim ersten Klicken auf einen Spaltenkopf.",
+      "rememberTableLayout": "Tabellenlayout merken",
+      "rememberTableLayoutDesc": "Ausgeblendete Spalten, Spaltenbreiten, Sortierung und strukturierte Filter beim erneuten Öffnen einer Tabelle wiederherstellen.",
       "sortAscending": "Aufsteigend",
       "sortDescending": "Absteigend"
     },
@@ -1824,6 +1826,7 @@
       "hiddenLabel_other": "{{count}} ausgeblendete Spalten"
     },
     "resetColumnWidths": "Spaltenbreiten zurücksetzen",
+    "resetLayout": "Layout zurücksetzen",
     "copySelectedColumns": "Ausgewählte Spalten kopieren ({{count}})",
     "copyRangeN": "Bereich kopieren ({{rows}}×{{cols}})",
     "copyAllRows": "Alle kopieren ({{count}})",

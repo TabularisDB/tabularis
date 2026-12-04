@@ -286,8 +286,25 @@ import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {createRequestId} from '@/api/errors';
 import {downloadGeneratedFile, downloadTextFile} from '@/utils/fileDownloads';
 import {useUiState} from '@/hooks/useUiState';
-import {UI_STATE_KEYS} from '@/utils/uiStateStore';
+import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
 import {DEFAULT_EDITOR_PANEL_HEIGHT, resolveEditorPanelHeight} from '@/utils/editorPanelHeight';
+import {useTableLayout} from '@/hooks/useTableLayout';
+import {
+    getTableLayout,
+    hiddenIndicesToNames,
+    reconcileStructuredFilters,
+    resolveLayoutHiddenColumns,
+    sanitizeSortClauseForColumns,
+    sanitizeTableLayouts,
+    tableLayoutScope,
+    updateTableLayout,
+} from '@/utils/tableLayout';
+import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
+import {
+    buildStructuredFilterClause,
+    type FilterCombinator,
+    type StructuredFilter,
+} from '@/utils/filterBar';
 
 const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     csv: 'text/csv',
@@ -895,6 +912,102 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeSchema,
     );
 
+    const rememberTableLayout = settings.rememberTableLayout !== false;
+    const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
+    const activeTableLayout = useTableLayout(
+        activeConnectionId,
+        activeTableLayoutDatabase,
+        activeTabQuerySchema ?? null,
+        isTableTab ? (activeTab?.activeTable ?? null) : null,
+        {enabled: rememberTableLayout},
+    );
+    const [layoutResetVersionByTab, setLayoutResetVersionByTab] = useState<Record<string, number>>(
+        {},
+    );
+    const bumpTabLayoutVersion = useCallback((tabId: string) => {
+        setLayoutResetVersionByTab((prev) => ({...prev, [tabId]: (prev[tabId] ?? 0) + 1}));
+    }, []);
+    const activeTabLayoutVersion = activeTab ? (layoutResetVersionByTab[activeTab.id] ?? 0) : 0;
+    const layoutRestoreGenerationRef = useRef<Record<string, number>>({});
+
+    const activeHiddenColumns = useMemo(() => {
+        if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
+            return resolveLayoutHiddenColumns(
+                activeTableLayout.layout,
+                activeTab.result?.columns ?? [],
+            );
+        }
+        return resultHiddenColumns.hidden;
+    }, [
+        isTableTab,
+        activeTab?.activeTable,
+        activeTab?.result?.columns,
+        rememberTableLayout,
+        activeTableLayout.layout,
+        resultHiddenColumns.hidden,
+    ]);
+
+    const handleHiddenColumnsChange = useCallback(
+        (next: ReadonlySet<number>) => {
+            if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
+                const columns = activeTab.result?.columns ?? [];
+                activeTableLayout.savePatch({
+                    hiddenColumns: hiddenIndicesToNames(columns, next),
+                });
+                return;
+            }
+            resultHiddenColumns.setHidden(next);
+        },
+        [
+            isTableTab,
+            activeTab?.activeTable,
+            activeTab?.result?.columns,
+            rememberTableLayout,
+            activeTableLayout,
+            resultHiddenColumns,
+        ],
+    );
+
+    const handleTableColumnWidthChange = useCallback(
+        (columnName: string, width: number) => {
+            if (
+                !isTableTab ||
+                !activeTab?.activeTable ||
+                !rememberTableLayout ||
+                !activeConnectionId
+            )
+                return;
+            const scope = tableLayoutScope(
+                activeTableLayoutDatabase,
+                activeTabQuerySchema ?? null,
+                activeTab.activeTable,
+            );
+            const currentAll = sanitizeTableLayouts(
+                uiStateStore.get<unknown>(UI_STATE_KEYS.tableLayouts.key, {}),
+            );
+            const currentWidths =
+                getTableLayout(currentAll, activeConnectionId, scope)?.columnWidths ?? {};
+            activeTableLayout.savePatch(
+                {columnWidths: {...currentWidths, [columnName]: width}},
+                {debounceMs: 250},
+            );
+        },
+        [
+            isTableTab,
+            activeTab?.activeTable,
+            rememberTableLayout,
+            activeConnectionId,
+            activeTableLayoutDatabase,
+            activeTabQuerySchema,
+            activeTableLayout,
+        ],
+    );
+
+    const handleTableColumnWidthsReset = useCallback(() => {
+        if (!isTableTab || !activeTab?.activeTable || !rememberTableLayout) return;
+        activeTableLayout.savePatch({columnWidths: {}});
+    }, [isTableTab, activeTab?.activeTable, rememberTableLayout, activeTableLayout]);
+
     // Update window title when the active tab changes
     useEffect(() => {
         const updateTitle = async () => {
@@ -1248,6 +1361,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 for (const id of tabIds) next.delete(id);
                 return next;
             });
+            setLayoutResetVersionByTab((prev) => {
+                if (!tabIds.some((id) => id in prev)) return prev;
+                const next = {...prev};
+                for (const id of tabIds) delete next[id];
+                return next;
+            });
+            for (const id of tabIds) {
+                delete layoutRestoreGenerationRef.current[id];
+            }
             action();
         };
         if (!hasUnsavedSqlFileTabs(tabsRef.current, tabIds)) {
@@ -2190,7 +2312,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 return;
             }
 
-            const tabId = addTab(toFlatMultiDbTabTarget(intent.addTabInput, isMultiDb));
+            const targetTabInput = toFlatMultiDbTabTarget(intent.addTabInput, isMultiDb);
+            const tabId = addTab(targetTabInput);
             if (!tabId) return;
 
             if (intent.execution.patchReadOnlyOnDuplicate) {
@@ -2199,14 +2322,166 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!intent.execution.autoRun) return;
 
             const sql = intent.addTabInput.query;
-            pendingExecutionsRef.current[tabId] = {sql, page: 1};
             const existingTab = tabsRef.current.find((tab) => tab.id === tabId);
+
+            if (
+                targetTabInput.type === 'table' &&
+                targetTabInput.activeTable &&
+                activeConnectionId &&
+                rememberTableLayout &&
+                !existingTab?.result
+            ) {
+                const tableName = targetTabInput.activeTable;
+                const layoutDb = targetTabInput.database ?? activeDatabaseName ?? null;
+                const layoutSchema =
+                    resolveTabQuerySchema(
+                        targetTabInput as Tab,
+                        isMultiDb,
+                        selectedDatabases,
+                        activeSchema,
+                    ) ?? null;
+                const scope = tableLayoutScope(layoutDb, layoutSchema, tableName);
+                const storedAll = sanitizeTableLayouts(
+                    uiStateStore.get<unknown>(UI_STATE_KEYS.tableLayouts.key, {}),
+                );
+                const saved = getTableLayout(storedAll, activeConnectionId, scope);
+                if (saved && (saved.sortClause || (saved.structuredFilters?.length ?? 0) > 0)) {
+                    const effectiveSchema =
+                        activeCapabilities?.schemas === true
+                            ? (layoutSchema ?? undefined)
+                            : undefined;
+                    const effectiveDatabase =
+                        targetTabInput.database ??
+                        (isMultiDb && layoutSchema ? layoutSchema : undefined);
+                    const connId = activeConnectionId;
+                    const restoreGen = (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+                    layoutRestoreGenerationRef.current[tabId] = restoreGen;
+                    const startQueryGen = queryGenerationRef.current[tabId] ?? 0;
+                    void client
+                        .call('get_columns', {
+                            connectionId: connId,
+                            tableName,
+                            ...(effectiveSchema ? {schema: effectiveSchema} : {}),
+                            ...(effectiveDatabase ? {database: effectiveDatabase} : {}),
+                        })
+                        .then((cols) => {
+                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                                if (
+                                    (queryGenerationRef.current[tabId] ?? 0) === startQueryGen &&
+                                    currentTab &&
+                                    currentTab.activeTable === tableName &&
+                                    currentTab.connectionId === connId
+                                ) {
+                                    updateTab(tabId, {columnMetadata: cols});
+                                    if (!currentTab.result && !currentTab.isLoading) {
+                                        runAutoQuery(sql, 1, tabId);
+                                    }
+                                }
+                                return;
+                            }
+                            const colNames = cols.map((c) => c.name);
+                            const reconciled = reconcileStructuredFilters(
+                                saved.structuredFilters ?? [],
+                                colNames,
+                            );
+                            const combinator: FilterCombinator = saved.filterCombinator ?? 'AND';
+                            const sanitizedSort = sanitizeSortClauseForColumns(
+                                saved.sortClause,
+                                colNames,
+                            );
+                            const filterClause = buildStructuredFilterClause(
+                                reconciled.filters,
+                                activeCapabilities ?? activeDriver,
+                                combinator,
+                                'auto',
+                                cols,
+                            );
+
+                            if (reconciled.changed || sanitizedSort !== (saved.sortClause ?? '')) {
+                                const latestAll = sanitizeTableLayouts(
+                                    uiStateStore.get<unknown>(UI_STATE_KEYS.tableLayouts.key, {}),
+                                );
+                                uiStateStore.set(
+                                    UI_STATE_KEYS.tableLayouts.key,
+                                    updateTableLayout(latestAll, connId, scope, {
+                                        structuredFilters: reconciled.filters,
+                                        filterCombinator: combinator,
+                                        sortClause: sanitizedSort,
+                                    }),
+                                );
+                            }
+
+                            updateTab(tabId, {
+                                filterClause,
+                                sortClause: sanitizedSort,
+                                structuredFilters: reconciled.filters,
+                                filterCombinator: combinator,
+                                columnMetadata: cols,
+                            });
+                            bumpTabLayoutVersion(tabId);
+                            setTimeout(() => {
+                                if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                    return;
+                                }
+                                void runQuery(
+                                    undefined,
+                                    1,
+                                    tabId,
+                                    undefined,
+                                    filterClause,
+                                    sanitizedSort,
+                                    undefined,
+                                );
+                            }, 0);
+                        })
+                        .catch(() => {
+                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                                if (
+                                    (queryGenerationRef.current[tabId] ?? 0) === startQueryGen &&
+                                    currentTab &&
+                                    currentTab.activeTable === tableName &&
+                                    currentTab.connectionId === connId &&
+                                    !currentTab.result &&
+                                    !currentTab.isLoading
+                                ) {
+                                    runAutoQuery(sql, 1, tabId);
+                                }
+                                return;
+                            }
+                            pendingExecutionsRef.current[tabId] = {sql, page: 1};
+                            if (tabsRef.current.find((tab) => tab.id === tabId)) {
+                                runAutoQuery(sql, 1, tabId);
+                                delete pendingExecutionsRef.current[tabId];
+                            }
+                        });
+                    return;
+                }
+            }
+
+            pendingExecutionsRef.current[tabId] = {sql, page: 1};
             if (existingTab) {
                 runAutoQuery(sql, 1, tabId);
                 delete pendingExecutionsRef.current[tabId];
             }
         },
-        [activeConnectionId, addTab, isMultiDb, runAutoQuery, updateTab],
+        [
+            activeCapabilities,
+            activeConnectionId,
+            activeDatabaseName,
+            activeDriver,
+            activeSchema,
+            addTab,
+            bumpTabLayoutVersion,
+            client,
+            isMultiDb,
+            rememberTableLayout,
+            runAutoQuery,
+            runQuery,
+            selectedDatabases,
+            updateTab,
+        ],
     );
 
     const openEditorInScope = useCallback(
@@ -3317,19 +3592,80 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleToolbarUpdate = useCallback(
         (filter: string, sort: string, limit: number | undefined) => {
-            if (!activeTabIdRef.current) return;
+            const tabId = activeTabIdRef.current;
+            if (!tabId) return;
+            layoutRestoreGenerationRef.current[tabId] =
+                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
 
-            updateTab(activeTabIdRef.current, {
+            const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+            updateTab(tabId, {
                 filterClause: filter,
                 sortClause: sort,
                 limitClause: limit,
             });
 
+            if (
+                currentTab?.type === 'table' &&
+                currentTab.activeTable &&
+                rememberTableLayout &&
+                activeConnectionId
+            ) {
+                activeTableLayout.savePatch({sortClause: sort});
+            }
+
             // Pass values directly to runQuery to avoid race conditions with ref updates
             runQuery(undefined, 1, undefined, undefined, filter, sort, limit);
         },
-        [updateTab, runQuery],
+        [updateTab, runQuery, rememberTableLayout, activeConnectionId, activeTableLayout],
     );
+
+    const handleStructuredFiltersPersist = useCallback(
+        (filters: StructuredFilter[], combinator: FilterCombinator) => {
+            const tabId = activeTabIdRef.current;
+            if (!tabId) return;
+            layoutRestoreGenerationRef.current[tabId] =
+                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+            updateTab(tabId, {
+                structuredFilters: filters,
+                filterCombinator: combinator,
+            });
+            if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
+                activeTableLayout.savePatch(
+                    {structuredFilters: filters, filterCombinator: combinator},
+                    {debounceMs: 250},
+                );
+            }
+        },
+        [updateTab, isTableTab, activeTab?.activeTable, rememberTableLayout, activeTableLayout],
+    );
+
+    const handleToolbarDraftEdit = useCallback(() => {
+        const tabId = activeTabIdRef.current;
+        if (!tabId) return;
+        layoutRestoreGenerationRef.current[tabId] =
+            (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+    }, []);
+
+    const handleResetTableLayout = useCallback(() => {
+        const tabId = activeTabIdRef.current;
+        if (!tabId) return;
+        layoutRestoreGenerationRef.current[tabId] =
+            (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+        const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+        activeTableLayout.resetLayout();
+        resultHiddenColumns.setHidden(NO_HIDDEN_COLUMNS);
+        bumpTabLayoutVersion(tabId);
+        const hadQueryClauses = Boolean(currentTab?.filterClause || currentTab?.sortClause);
+        updateTab(tabId, {
+            filterClause: '',
+            sortClause: '',
+            structuredFilters: [],
+            filterCombinator: 'AND',
+        });
+        if (hadQueryClauses || (!currentTab?.result && !currentTab?.isLoading)) {
+            void runQuery(undefined, 1, tabId, undefined, '', '', currentTab?.limitClause);
+        }
+    }, [activeTableLayout, bumpTabLayoutVersion, resultHiddenColumns, updateTab, runQuery]);
 
     // Read-only helper for the filter value picker (issue #869) and the column
     // statistics popover (issues #1001, #1137): runs `task` for the active table
@@ -6536,7 +6872,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 <>
                     {isTableTab ? (
                         <TableToolbar
-                            key={activeTab?.id}
+                            key={`${activeTab?.id}-${activeTabLayoutVersion}`}
                             initialFilter={activeTab?.filterClause}
                             initialSort={activeTab?.sortClause}
                             initialLimit={activeTab?.limitClause}
@@ -6570,6 +6906,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }
                             tableSchema={activeTab.schema}
                             onRunQuery={runToolbarQuery}
+                            initialStructuredFilters={activeTab.structuredFilters}
+                            initialCombinator={activeTab.filterCombinator}
+                            onStructuredFiltersPersist={handleStructuredFiltersPersist}
+                            onDraftEdit={handleToolbarDraftEdit}
+                            onResetLayout={handleResetTableLayout}
+                            hasCustomLayout={
+                                activeTableLayout.hasLayout ||
+                                activeHiddenColumns.size > 0 ||
+                                Boolean(activeTab.filterClause || activeTab.sortClause)
+                            }
                         />
                     ) : (
                         <div
@@ -6857,8 +7203,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             {!showResultChart && (
                                                 <HiddenColumnsIndicator
                                                     columns={activeTab.result.columns}
-                                                    hidden={resultHiddenColumns.hidden}
-                                                    onChange={resultHiddenColumns.setHidden}
+                                                    hidden={activeHiddenColumns}
+                                                    onChange={handleHiddenColumnsChange}
                                                 />
                                             )}
 
@@ -7332,10 +7678,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 canRedo={canRedoGrid(activeTab.gridHistory)}
                                                 onBeginBatchEdit={handleBeginBatchEdit}
                                                 onEndBatchEdit={handleEndBatchEdit}
-                                                hiddenColumns={resultHiddenColumns.hidden}
-                                                onHiddenColumnsChange={
-                                                    resultHiddenColumns.setHidden
+                                                hiddenColumns={activeHiddenColumns}
+                                                onHiddenColumnsChange={handleHiddenColumnsChange}
+                                                savedColumnWidths={
+                                                    isTableTab && rememberTableLayout
+                                                        ? activeTableLayout.layout?.columnWidths
+                                                        : undefined
                                                 }
+                                                onColumnWidthChange={
+                                                    isTableTab && rememberTableLayout
+                                                        ? handleTableColumnWidthChange
+                                                        : undefined
+                                                }
+                                                onColumnWidthsReset={
+                                                    isTableTab && rememberTableLayout
+                                                        ? handleTableColumnWidthsReset
+                                                        : undefined
+                                                }
+                                                onResetLayout={
+                                                    isTableTab ? handleResetTableLayout : undefined
+                                                }
+                                                layoutResetVersion={activeTabLayoutVersion}
                                             />
                                         </div>
                                     )}

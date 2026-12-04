@@ -859,6 +859,8 @@
       "rowDensityCompact": "Компактная",
       "defaultSortDirection": "Направление сортировки по умолчанию",
       "defaultSortDirectionDesc": "Начальный порядок сортировки при первом клике на заголовок колонки.",
+      "rememberTableLayout": "Запоминать макет таблицы",
+      "rememberTableLayoutDesc": "Восстанавливать скрытые колонки, ширину колонок, сортировку и структурированные фильтры при повторном открытии таблицы.",
       "sortAscending": "По возрастанию",
       "sortDescending": "По убыванию"
     },
@@ -1834,6 +1836,7 @@
       "hiddenLabel_other": "Скрыто столбцов: {{count}}"
     },
     "resetColumnWidths": "Сбросить ширину столбцов",
+    "resetLayout": "Сбросить макет",
     "copySelectedColumns": "Копировать выбранные столбцы ({{count}})",
     "copyRangeN": "Копировать диапазон ({{rows}}×{{cols}})",
     "copyAllRows": "Скопировать все ({{count}})",

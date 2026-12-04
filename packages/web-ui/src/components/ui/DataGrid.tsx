@@ -206,6 +206,7 @@ import {SetCellsValueModal} from '@/components/modals/SetCellsValueModal';
 import {ConditionalFormattingModal} from '@/components/modals/ConditionalFormattingModal';
 import {useGridFormatRules} from '@/hooks/useGridFormatRules';
 import {compileFormatRules, getRowFormats} from '@/utils/conditionalFormatting';
+import {applyLayoutColumnWidths} from '@/utils/tableLayout';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {GridFindBar} from './GridFindBar';
 import {useGridFind} from '@/hooks/useGridFind';
@@ -340,6 +341,11 @@ interface DataGridProps {
      * table tabs only.
      */
     conditionalFormatting?: boolean;
+    savedColumnWidths?: Readonly<Record<string, number>>;
+    onColumnWidthChange?: (columnName: string, width: number) => void;
+    onColumnWidthsReset?: () => void;
+    onResetLayout?: () => void;
+    layoutResetVersion?: number;
 }
 
 // Stable empty window for the record virtualizer while it is disabled.
@@ -469,6 +475,11 @@ export const DataGrid = React.memo(function DataGrid({
     onHiddenColumnsChange,
     transposed = false,
     conditionalFormatting = false,
+    savedColumnWidths,
+    onColumnWidthChange,
+    onColumnWidthsReset,
+    onResetLayout,
+    layoutResetVersion = 0,
 }: DataGridProps) {
     const {t} = useTranslation();
     const client = useTabularisClient();
@@ -2144,8 +2155,12 @@ export const DataGrid = React.memo(function DataGrid({
             const slot = renderedWidthIndices[index];
             if (slot === undefined) return;
             setLockedColumnWidths((prev) => (prev ? resizeLockedColumn(prev, slot, width) : prev));
+            const colName = columns[slot - 1];
+            if (colName !== undefined && onColumnWidthChange) {
+                onColumnWidthChange(colName, Math.round(width));
+            }
         },
-        [renderedWidthIndices],
+        [renderedWidthIndices, columns, onColumnWidthChange],
     );
     const {startResize, onResizeKeyDown, resizePreview, reconcileLayout} = useLockedColumnResize({
         tableRef,
@@ -2278,12 +2293,16 @@ export const DataGrid = React.memo(function DataGrid({
         );
         // A column hidden while measuring gets its width once it is shown.
         setLockedColumnWidths((prev) =>
-            mergeMeasuredColumnWidths(
-                prev,
-                columnLayoutKey,
-                tableColumns.length + 1,
-                renderedWidthIndices,
-                widths,
+            applyLayoutColumnWidths(
+                mergeMeasuredColumnWidths(
+                    prev,
+                    columnLayoutKey,
+                    tableColumns.length + 1,
+                    renderedWidthIndices,
+                    widths,
+                ),
+                columns,
+                savedColumnWidths,
             ),
         );
     }, [
@@ -2294,7 +2313,17 @@ export const DataGrid = React.memo(function DataGrid({
         hasRenderedRows,
         tableColumns.length,
         renderedWidthIndices,
+        columns,
+        savedColumnWidths,
     ]);
+
+    const prevLayoutResetVersionRef = useRef(layoutResetVersion);
+    useEffect(() => {
+        if (prevLayoutResetVersionRef.current !== layoutResetVersion) {
+            prevLayoutResetVersionRef.current = layoutResetVersion;
+            setLockedColumnWidths(null);
+        }
+    }, [layoutResetVersion]);
 
     // Double-clicking a resize handle fits that column to its header and the
     // loaded rows (#1295). Cells are measured on a canvas, so the table never
@@ -5630,10 +5659,24 @@ export const DataGrid = React.memo(function DataGrid({
                                               // Dropping the locked widths makes the grid fall back
                                               // to the automatic layout and measure it again.
                                               setLockedColumnWidths(null);
+                                              onColumnWidthsReset?.();
                                               setHeaderContextMenu(null);
                                           },
                                       } as ContextMenuItem,
                                   ]),
+                            ...(onResetLayout
+                                ? [
+                                      {
+                                          label: t('dataGrid.resetLayout'),
+                                          icon: RotateCcw,
+                                          action: () => {
+                                              setLockedColumnWidths(null);
+                                              onResetLayout();
+                                              setHeaderContextMenu(null);
+                                          },
+                                      } as ContextMenuItem,
+                                  ]
+                                : []),
                             {separator: true} as ContextMenuItem,
                             {
                                 label: t('dataGrid.copyColumnName'),

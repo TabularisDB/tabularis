@@ -900,6 +900,8 @@
       "rowDensityCompact": "Compatta",
       "defaultSortDirection": "Direzione di ordinamento predefinita",
       "defaultSortDirectionDesc": "Ordine iniziale al primo clic sull'intestazione di una colonna.",
+      "rememberTableLayout": "Ricorda layout della tabella",
+      "rememberTableLayoutDesc": "Ripristina colonne nascoste, larghezze delle colonne, ordinamento e filtri strutturati alla riapertura di una tabella.",
       "sortAscending": "Crescente",
       "sortDescending": "Decrescente",
       "fontFamily": "Font dei risultati",
@@ -1891,6 +1893,7 @@
       "hiddenLabel_other": "{{count}} colonne nascoste"
     },
     "resetColumnWidths": "Ripristina larghezza colonne",
+    "resetLayout": "Ripristina layout",
     "copySelectedColumns": "Copia Colonne Selezionate ({{count}})",
     "copyRangeN": "Copia Intervallo ({{rows}}×{{cols}})",
     "copyAllRows": "Copia Tutto ({{count}})",
