@@ -3281,7 +3281,16 @@
     "targetColumnPlaceholder": "対象を選択...",
     "skipColumn": "スキップ (インポートしない)",
     "createNewColumn": "新規カラムを作成",
-    "typePlaceholder": "型"
+    "typePlaceholder": "型",
+    "rowMode": "既存の行",
+    "rowModeInsert": "すべての行を挿入（キー重複は失敗）",
+    "rowModeUpdate": "キーが存在する行を更新し、残りは無視",
+    "rowModeUpsert": "キーが存在する行を更新し、残りは挿入",
+    "rowModeSkip": "新しい行を挿入し、キーが存在する行はスキップ",
+    "matchKey": "行の照合キー",
+    "matchKeyOption": "キー ({{columns}})",
+    "keyNotMapped": "行を照合するにはキー列 {{columns}} をマッピングしてください",
+    "successByKey": "\"{{table}}\" に {{inserted}} 件挿入、{{updated}} 件更新、{{skipped}} 件スキップ"
   },
   "aiActivity": {
     "title": "AI アクティビティ",

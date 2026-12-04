@@ -3259,7 +3259,16 @@
     "targetColumnPlaceholder": "대상 선택...",
     "skipColumn": "건너뛰기 (가져오지 않음)",
     "createNewColumn": "새 컬럼 생성",
-    "typePlaceholder": "타입"
+    "typePlaceholder": "타입",
+    "rowMode": "기존 행",
+    "rowModeInsert": "모든 행 삽입 (중복 키는 실패)",
+    "rowModeUpdate": "키가 있는 행은 업데이트, 나머지는 무시",
+    "rowModeUpsert": "키가 있는 행은 업데이트, 나머지는 삽입",
+    "rowModeSkip": "새 행은 삽입, 키가 있는 행은 건너뛰기",
+    "matchKey": "행 매칭 기준",
+    "matchKeyOption": "키 ({{columns}})",
+    "keyNotMapped": "행을 매칭하려면 키 열 {{columns}}을(를) 매핑하세요",
+    "successByKey": "\"{{table}}\"에 {{inserted}}개 삽입, {{updated}}개 업데이트, {{skipped}}개 건너뜀"
   },
   "aiActivity": {
     "title": "AI 활동",

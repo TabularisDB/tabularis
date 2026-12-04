@@ -3341,7 +3341,16 @@
     "targetColumnPlaceholder": "Выберите цель...",
     "skipColumn": "Пропустить (не импортировать)",
     "createNewColumn": "Создать новый столбец",
-    "typePlaceholder": "Тип"
+    "typePlaceholder": "Тип",
+    "rowMode": "Существующие строки",
+    "rowModeInsert": "Вставить все строки (дубликат ключа — ошибка)",
+    "rowModeUpdate": "Обновить строки с существующим ключом, остальные пропустить",
+    "rowModeUpsert": "Обновить строки с существующим ключом, остальные вставить",
+    "rowModeSkip": "Вставить новые строки, пропустить строки с существующим ключом",
+    "matchKey": "Сопоставлять строки по",
+    "matchKeyOption": "Ключ ({{columns}})",
+    "keyNotMapped": "Сопоставьте ключевые столбцы {{columns}}, чтобы сопоставлять строки",
+    "successByKey": "В \"{{table}}\": вставлено {{inserted}}, обновлено {{updated}}, пропущено {{skipped}}"
   },
   "aiActivity": {
     "title": "Активность AI",

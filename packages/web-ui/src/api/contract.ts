@@ -750,9 +750,13 @@ export interface CommandMap {
                 create_table: boolean;
                 if_exists: 'fail' | 'append' | 'replace';
                 add_columns: ColumnDefinition[];
+                /** What to do with rows whose key exists; `insert` when omitted (#1716). */
+                row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+                /** The primary or unique key `row_mode` matches rows by. */
+                key_columns?: string[];
             };
         },
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     is_debug_mode: CommandDefinition<undefined, boolean, 'local-admin'>;

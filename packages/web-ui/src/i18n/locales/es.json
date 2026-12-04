@@ -3192,7 +3192,16 @@
     "targetColumnPlaceholder": "Elegir destino...",
     "skipColumn": "Omitir (no importar)",
     "createNewColumn": "Crear nueva columna",
-    "typePlaceholder": "Tipo"
+    "typePlaceholder": "Tipo",
+    "rowMode": "Filas existentes",
+    "rowModeInsert": "Insertar todas las filas (una clave duplicada falla)",
+    "rowModeUpdate": "Actualizar filas cuya clave existe, ignorar el resto",
+    "rowModeUpsert": "Actualizar filas cuya clave existe, insertar el resto",
+    "rowModeSkip": "Insertar filas nuevas, omitir filas cuya clave existe",
+    "matchKey": "Emparejar filas por",
+    "matchKeyOption": "Clave ({{columns}})",
+    "keyNotMapped": "Asigna la(s) columna(s) clave {{columns}} para emparejar filas",
+    "successByKey": "{{inserted}} insertadas, {{updated}} actualizadas, {{skipped}} omitidas en \"{{table}}\""
   },
   "aiActivity": {
     "title": "Actividad IA",
