@@ -5358,12 +5358,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (!activeTab) return;
 
         const {extension, filterName} = getExportFileType('xlsx');
+        const warningMessage = getLoadedRowsWarning(result);
+        const fileName = buildExportFileName({
+            tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
+            extension,
+        });
         try {
-            const warningMessage = getLoadedRowsWarning(result);
-            const fileName = buildExportFileName({
-                tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
-                extension,
-            });
             const usesNativeSaveTarget =
                 platform.negotiation.environment === 'tauri' &&
                 platform.supports('chooseSaveTarget');
@@ -5400,11 +5400,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 status: 'completed',
             }));
         } catch (e) {
-            setExportState((prev) => ({
-                ...prev,
+            // The save dialog can fail before the modal opens, so set the whole state.
+            setExportMenuOpen(false);
+            setExportState({
+                isOpen: true,
                 status: 'error',
+                rowsProcessed: result.rows.length,
+                fileName,
                 errorMessage: String(e),
-            }));
+                warningMessage,
+                cancellable: false,
+            });
         }
     };
 
