@@ -225,6 +225,39 @@ describe('ImportFromAppModal — Project Configuration import', () => {
         });
     });
 
+    it('shows the warnings of a duplicate item next to the duplicate notice', async () => {
+        mocks.supports.mockImplementation((cap: string) => cap === 'chooseServerPath');
+        mocks.call.mockImplementation((command: string) => {
+            if (command === 'list_connection_import_sources') {
+                return Promise.resolve([PROJECT_CONFIG_SOURCE]);
+            }
+            if (command === 'preview_connection_import') {
+                return Promise.resolve({
+                    ...PREVIEW,
+                    items: [
+                        {
+                            ...PREVIEW.items[0],
+                            status: {
+                                kind: 'duplicate',
+                                existingId: 'existing',
+                                existingName: 'Existing',
+                                warnings: [{message: 'SSH private key not found: ~/.ssh/id'}],
+                            },
+                        },
+                    ],
+                });
+            }
+            return Promise.resolve(undefined);
+        });
+        renderModal();
+
+        fireEvent.click(await screen.findByText('Project Configuration (.env / Compose)'));
+        await clickContinue();
+
+        expect(await screen.findByText('SSH private key not found: ~/.ssh/id')).toBeInTheDocument();
+        expect(screen.getByText('connections.importFromApp.duplicateOf')).toBeInTheDocument();
+    });
+
     it('falls back to input file upload when chooseServerPath is unsupported (web)', async () => {
         mocks.supports.mockReturnValue(false);
         renderModal();

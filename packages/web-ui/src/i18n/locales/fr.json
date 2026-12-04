@@ -646,6 +646,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "La redirection de port Kubernetes est incomplète, elle n'est donc pas importée",
+        "k8sResourceTypeUnsupported": "Le type de ressource Kubernetes '{{kind}}' n'est pas pris en charge, la redirection de port n'est donc pas importée",
+        "k8sContainerPortInvalid": "La redirection de port Kubernetes n'a pas de port de conteneur valide, elle n'est donc pas importée",
+        "k8sDroppedForSsh": "La redirection de port Kubernetes vers {{resource}} n'est pas importée, car la connexion utilise aussi SSH"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -1643,8 +1649,6 @@
     "k8sPort": "Port du conteneur",
     "k8sResourceName": "Nom de la ressource",
     "k8sResourceType": "Type de ressource",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "Sélectionner le type...",
     "manageK8s": "Gérer",
     "noK8sConnections": "Aucune connexion enregistrée — créez-en une ci-dessous",
@@ -3455,6 +3459,9 @@
     "resourceType": "Type de ressource",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "Nom de la ressource",
     "chooseResource": "Choisir une ressource...",
     "port": "Port du conteneur",
@@ -3465,7 +3472,7 @@
       "nameRequired": "Le nom de la connexion est requis",
       "contextRequired": "Le contexte Kubernetes est requis",
       "namespaceRequired": "Le namespace est requis",
-      "resourceTypeInvalid": "Le type de ressource doit être \"service\" ou \"pod\"",
+      "resourceTypeInvalid": "Un type de ressource pris en charge est requis",
       "resourceNameRequired": "Le nom de la ressource est requis",
       "portInvalid": "Le port doit être compris entre 1 et 65535"
     },

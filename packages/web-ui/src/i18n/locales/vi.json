@@ -637,6 +637,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Chuyển tiếp cổng Kubernetes chưa đầy đủ nên không được nhập",
+        "k8sResourceTypeUnsupported": "Loại resource Kubernetes '{{kind}}' không được hỗ trợ nên chuyển tiếp cổng không được nhập",
+        "k8sContainerPortInvalid": "Chuyển tiếp cổng Kubernetes không có cổng container hợp lệ nên không được nhập",
+        "k8sDroppedForSsh": "Chuyển tiếp cổng Kubernetes tới {{resource}} không được nhập vì kết nối cũng dùng SSH"
+      },
       "chooseFile": "Chọn tệp xuất để nhập",
       "chooseConfigPath": "Chọn thư mục cấu hình của ứng dụng để nhập",
       "connectionsFound_one": "Tìm thấy 1 kết nối",
@@ -1659,8 +1665,6 @@
     "k8sPort": "Cổng container",
     "k8sResourceName": "Tên resource",
     "k8sResourceType": "Loại resource",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "Chọn loại...",
     "manageK8s": "Quản lý",
     "noK8sConnections": "Chưa có kết nối nào được lưu — tạo mới bên dưới",
@@ -3450,6 +3454,9 @@
     "resourceType": "Loại resource",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "Tên resource",
     "chooseResource": "Chọn resource...",
     "port": "Cổng container",
@@ -3460,7 +3467,7 @@
       "nameRequired": "Cần nhập tên kết nối",
       "contextRequired": "Cần chọn Kubernetes context",
       "namespaceRequired": "Cần chọn namespace",
-      "resourceTypeInvalid": "Loại resource phải là \"service\" hoặc \"pod\"",
+      "resourceTypeInvalid": "Cần có loại resource được hỗ trợ",
       "resourceNameRequired": "Cần nhập tên resource",
       "portInvalid": "Cổng phải nằm trong khoảng 1 đến 65535"
     },

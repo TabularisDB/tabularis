@@ -15,7 +15,9 @@ use std::sync::OnceLock;
 
 use roxmltree::{Document, Node};
 
-use super::types::{ImportEnvelope, ImportedConnection, ImportedSsh, ImportedSsl};
+use super::types::{
+    ImportEnvelope, ImportWarning, ImportedConnection, ImportedK8s, ImportedSsh, ImportedSsl,
+};
 use super::{driver_map, resolve_key_path, ForeignAppImporter, ForeignImportError};
 
 mod jdbc;
@@ -346,6 +348,7 @@ struct Fragment {
     group_name: Option<String>,
     ssh: Option<SshReference>,
     ssl: Option<ImportedSsl>,
+    k8s: Option<K8sForward>,
 }
 
 impl Fragment {
@@ -357,6 +360,7 @@ impl Fragment {
         self.group_name = other.group_name.or(self.group_name.take());
         self.ssh = other.ssh.or(self.ssh.take());
         self.ssl = other.ssl.or(self.ssl.take());
+        self.k8s = other.k8s.or(self.k8s.take());
     }
 
     fn resolved(&self) -> Option<DataSource> {
@@ -371,6 +375,7 @@ impl Fragment {
             group_name: self.group_name.clone(),
             ssh: self.ssh.clone(),
             ssl: self.ssl.clone(),
+            k8s: self.k8s.clone(),
         })
     }
 }
@@ -384,6 +389,15 @@ struct DataSource {
     group_name: Option<String>,
     ssh: Option<SshReference>,
     ssl: Option<ImportedSsl>,
+    k8s: Option<K8sForward>,
+}
+
+/// The Kubernetes port-forward of a data source that has it enabled.
+#[derive(Clone)]
+enum K8sForward {
+    Forward(ImportedK8s),
+    /// The port-forward cannot be imported; the warning says why.
+    Skipped(ImportWarning),
 }
 
 #[derive(Clone)]
@@ -432,7 +446,83 @@ fn parse_fragment(el: Node) -> Option<Fragment> {
             .map(String::from),
         ssh: parse_ssh_reference(el),
         ssl: parse_ssl_properties(el),
+        k8s: parse_k8s_forward(el),
     })
+}
+
+/// Prefix of the JDBC properties that the Kubernetes plugin of the IDEs writes.
+const K8S_PROPERTY_PREFIX: &str = "com.intellij.clouds.kubernetes.db.";
+
+/// Read the Kubernetes port-forward from `<jdbc-additional-properties>`. The
+/// other properties count only when `enabled` is `true`: a disabled
+/// port-forward can keep old values or properties without a value.
+fn parse_k8s_forward(el: Node) -> Option<K8sForward> {
+    let properties = child_element(el, "jdbc-additional-properties")?;
+    let values: HashMap<&str, &str> = properties
+        .children()
+        .filter(|c| c.has_tag_name("property"))
+        .filter_map(|p| {
+            let key = p.attribute("name")?.strip_prefix(K8S_PROPERTY_PREFIX)?;
+            Some((key, p.attribute("value")?.trim()))
+        })
+        .filter(|(_, value)| !value.is_empty())
+        .collect();
+    if values.get("enabled") != Some(&"true") {
+        return None;
+    }
+
+    let (Some(context), Some(namespace), Some(kind), Some(resource_name)) = (
+        values.get("context"),
+        values.get("namespace"),
+        values.get("resource.type"),
+        values.get("resource"),
+    ) else {
+        return Some(K8sForward::Skipped(ImportWarning::coded(
+            "k8sPortForwardIncomplete",
+            "Kubernetes port-forward is incomplete, so it is not imported".to_string(),
+            &[],
+        )));
+    };
+    let Some(resource_type) = map_k8s_resource_type(kind) else {
+        return Some(K8sForward::Skipped(ImportWarning::coded(
+            "k8sResourceTypeUnsupported",
+            format!(
+                "Kubernetes resource type '{kind}' is not supported, so the port-forward is not imported"
+            ),
+            &[("kind", kind)],
+        )));
+    };
+    let Some(port) = values
+        .get("container.port")
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|p| *p != 0)
+    else {
+        return Some(K8sForward::Skipped(ImportWarning::coded(
+            "k8sContainerPortInvalid",
+            "Kubernetes port-forward has no valid container port, so it is not imported"
+                .to_string(),
+            &[],
+        )));
+    };
+    Some(K8sForward::Forward(ImportedK8s {
+        context: context.to_string(),
+        namespace: namespace.to_string(),
+        resource_type: resource_type.to_string(),
+        resource_name: resource_name.to_string(),
+        port,
+    }))
+}
+
+/// Map the kind that the IDE writes to a value of `k8s_tunnel::RESOURCE_TYPES`.
+fn map_k8s_resource_type(kind: &str) -> Option<&'static str> {
+    match kind {
+        "Service" => Some("service"),
+        "Pod" => Some("pod"),
+        "Deployment" => Some("deployment"),
+        "ReplicaSet" => Some("replicaset"),
+        "StatefulSet" => Some("statefulset"),
+        _ => None,
+    }
 }
 
 fn parse_ssh_reference(el: Node) -> Option<SshReference> {
@@ -536,6 +626,29 @@ fn make_connection(
         .and_then(|e| e.port)
         .unwrap_or_else(|| driver_map::default_port(&driver_id));
 
+    let ssh = make_ssh(ds.ssh.as_ref(), ssh_configs);
+    let mut warnings = Vec::new();
+    let k8s = match &ds.k8s {
+        Some(K8sForward::Forward(k8s)) if ssh.is_some() => {
+            // A Tabularis connection has at most one tunnel; keep the SSH tunnel.
+            let resource = format!("{}/{}", k8s.resource_type, k8s.resource_name);
+            warnings.push(ImportWarning::coded(
+                "k8sDroppedForSsh",
+                format!(
+                    "Kubernetes port-forward to {resource} is not imported, because the connection also uses SSH"
+                ),
+                &[("resource", &resource)],
+            ));
+            None
+        }
+        Some(K8sForward::Forward(k8s)) => Some(k8s.clone()),
+        Some(K8sForward::Skipped(warning)) => {
+            warnings.push(warning.clone());
+            None
+        }
+        None => None,
+    };
+
     Some(ImportedConnection {
         name: ds.name.clone(),
         host,
@@ -543,10 +656,11 @@ fn make_connection(
         database,
         username: ds.username.clone(),
         driver_label,
-        ssh: make_ssh(ds.ssh.as_ref(), ssh_configs),
+        ssh,
         ssl: ds.ssl.clone(),
+        k8s,
         group_name: ds.group_name.clone(),
-        warnings: Vec::new(),
+        warnings,
     })
 }
 

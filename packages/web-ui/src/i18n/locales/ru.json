@@ -651,6 +651,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Переадресация портов Kubernetes настроена не полностью, поэтому не импортируется",
+        "k8sResourceTypeUnsupported": "Тип ресурса Kubernetes '{{kind}}' не поддерживается, поэтому переадресация портов не импортируется",
+        "k8sContainerPortInvalid": "У переадресации портов Kubernetes нет допустимого порта контейнера, поэтому она не импортируется",
+        "k8sDroppedForSsh": "Переадресация портов Kubernetes к {{resource}} не импортируется, так как подключение также использует SSH"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -1604,8 +1610,6 @@
     "k8sPort": "Порт контейнера",
     "k8sResourceName": "Имя ресурса",
     "k8sResourceType": "Тип ресурса",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "Выберите тип...",
     "manageK8s": "Управление",
     "noK8sConnections": "Нет сохранённых подключений — создайте ниже",
@@ -3467,6 +3471,9 @@
     "resourceType": "Тип ресурса",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "Имя ресурса",
     "chooseResource": "Выберите ресурс...",
     "port": "Порт контейнера",
@@ -3477,7 +3484,7 @@
       "nameRequired": "Имя подключения обязательно",
       "contextRequired": "Контекст Kubernetes обязателен",
       "namespaceRequired": "Пространство имён обязательно",
-      "resourceTypeInvalid": "Тип ресурса должен быть \"service\" или \"pod\"",
+      "resourceTypeInvalid": "Требуется поддерживаемый тип ресурса",
       "resourceNameRequired": "Имя ресурса обязательно",
       "portInvalid": "Порт должен быть в диапазоне от 1 до 65535"
     },

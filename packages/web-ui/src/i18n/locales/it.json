@@ -663,6 +663,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Il port forwarding di Kubernetes è incompleto, quindi non viene importato",
+        "k8sResourceTypeUnsupported": "Il tipo di risorsa Kubernetes '{{kind}}' non è supportato, quindi il port forwarding non viene importato",
+        "k8sContainerPortInvalid": "Il port forwarding di Kubernetes non ha una porta del container valida, quindi non viene importato",
+        "k8sDroppedForSsh": "Il port forwarding di Kubernetes verso {{resource}} non viene importato, perché la connessione usa anche SSH"
+      },
       "chooseFile": "Scegli un file di esportazione da importare",
       "chooseConfigPath": "Scegli la cartella di configurazione dell'app da importare",
       "connectionsFound_one": "1 connessione trovata",
@@ -1672,8 +1678,6 @@
     "k8sPort": "Porta container",
     "k8sResourceName": "Nome risorsa",
     "k8sResourceType": "Tipo di risorsa",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "Seleziona tipo...",
     "manageK8s": "Gestisci",
     "noK8sConnections": "Nessuna connessione salvata — creane una qui sotto",
@@ -3409,6 +3413,9 @@
     "resourceType": "Tipo di risorsa",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "Nome risorsa",
     "chooseResource": "Scegli una risorsa...",
     "port": "Porta container",
@@ -3419,7 +3426,7 @@
       "nameRequired": "Il nome della connessione è obbligatorio",
       "contextRequired": "Il contesto Kubernetes è obbligatorio",
       "namespaceRequired": "Il namespace è obbligatorio",
-      "resourceTypeInvalid": "Il tipo di risorsa deve essere \"service\" o \"pod\"",
+      "resourceTypeInvalid": "È necessario un tipo di risorsa supportato",
       "resourceNameRequired": "Il nome della risorsa è obbligatorio",
       "portInvalid": "La porta deve essere compresa tra 1 e 65535"
     },

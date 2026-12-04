@@ -1108,7 +1108,7 @@ fn validate_k8s_input(k8s: &K8sConnectionInput) -> Result<(), String> {
         || k8s.context.trim().is_empty()
         || k8s.namespace.trim().is_empty()
         || k8s.resource_name.trim().is_empty()
-        || !matches!(k8s.resource_type.as_str(), "service" | "pod")
+        || !crate::k8s_tunnel::RESOURCE_TYPES.contains(&k8s.resource_type.as_str())
         || k8s.port == 0
     {
         return Err("Invalid Kubernetes connection profile".to_string());

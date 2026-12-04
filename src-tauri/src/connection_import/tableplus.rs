@@ -129,6 +129,7 @@ impl ForeignAppImporter for TablePlusImporter {
                 driver_label,
                 ssh: parse_ssh(dict),
                 ssl: parse_ssl(dict),
+                k8s: None,
                 group_name,
                 warnings: Vec::new(),
             };

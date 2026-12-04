@@ -646,6 +646,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Kubernetes port-forward is incomplete, so it is not imported",
+        "k8sResourceTypeUnsupported": "Kubernetes resource type '{{kind}}' is not supported, so the port-forward is not imported",
+        "k8sContainerPortInvalid": "Kubernetes port-forward has no valid container port, so it is not imported",
+        "k8sDroppedForSsh": "Kubernetes port-forward to {{resource}} is not imported, because the connection also uses SSH"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -1676,8 +1682,6 @@
     "k8sPort": "Container Port",
     "k8sResourceName": "Resource Name",
     "k8sResourceType": "Resource Type",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "Select type...",
     "manageK8s": "Manage",
     "noK8sConnections": "No saved connections — create one below",
@@ -3491,6 +3495,9 @@
     "resourceType": "Resource Type",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "Resource Name",
     "chooseResource": "Choose a resource...",
     "port": "Container Port",
@@ -3501,7 +3508,7 @@
       "nameRequired": "Connection name is required",
       "contextRequired": "Kubernetes context is required",
       "namespaceRequired": "Namespace is required",
-      "resourceTypeInvalid": "Resource type must be \"service\" or \"pod\"",
+      "resourceTypeInvalid": "A supported resource type is required",
       "resourceNameRequired": "Resource name is required",
       "portInvalid": "Port must be between 1 and 65535"
     },

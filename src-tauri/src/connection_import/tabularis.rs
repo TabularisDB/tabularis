@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::analyzer::{dup_key_existing, ImportItem, ImportItemStatus, ImportPreview};
 use super::convert::{new_id, resolve_group, ImportResolution};
-use crate::models::{ConnectionGroup, ExportPayload, SavedConnection};
+use crate::models::{ConnectionGroup, ExportPayload, K8sConnection, SavedConnection};
 
 /// Source name shown in the preview header for a Tabularis JSON import.
 pub const TABULARIS_SOURCE_NAME: &str = "Tabularis";
@@ -19,11 +19,31 @@ pub const TABULARIS_SOURCE_NAME: &str = "Tabularis";
 pub fn preview(
     payload: &ExportPayload,
     existing: &[SavedConnection],
+    existing_k8s: &[K8sConnection],
     registered_ids: &[String],
 ) -> ImportPreview {
+    // A selection export leaves out the linked K8s records, and a Tabularis
+    // import never stores them: resolve a link against both lists.
+    let local_first: Vec<K8sConnection> = existing_k8s
+        .iter()
+        .chain(&payload.k8s_connections)
+        .cloned()
+        .collect();
+    let payload_first: Vec<K8sConnection> = payload
+        .k8s_connections
+        .iter()
+        .chain(existing_k8s)
+        .cloned()
+        .collect();
     let existing_keys: Vec<(_, String, String)> = existing
         .iter()
-        .map(|c| (dup_key_existing(c), c.id.clone(), c.name.clone()))
+        .map(|c| {
+            (
+                dup_key_existing(c, &local_first),
+                c.id.clone(),
+                c.name.clone(),
+            )
+        })
         .collect();
 
     let items = payload
@@ -32,22 +52,27 @@ pub fn preview(
         .enumerate()
         .map(|(index, conn)| {
             let driver_installed = registered_ids.iter().any(|r| r == &conn.params.driver);
-            let key = dup_key_existing(conn);
+            let key = dup_key_existing(conn, &payload_first);
+            let warnings = if driver_installed {
+                Vec::new()
+            } else {
+                vec![format!(
+                    "Database driver \"{}\" is not installed",
+                    conn.params.driver
+                )
+                .into()]
+            };
             let status =
                 if let Some((_, id, name)) = existing_keys.iter().find(|(k, _, _)| k == &key) {
                     ImportItemStatus::Duplicate {
                         existing_id: id.clone(),
                         existing_name: name.clone(),
+                        warnings,
                     }
-                } else if !driver_installed {
-                    ImportItemStatus::Warnings {
-                        warnings: vec![format!(
-                            "Database driver \"{}\" is not installed",
-                            conn.params.driver
-                        )],
-                    }
-                } else {
+                } else if warnings.is_empty() {
                     ImportItemStatus::Ready
+                } else {
+                    ImportItemStatus::Warnings { warnings }
                 };
 
             let group_name = conn
@@ -302,6 +327,57 @@ mod tests {
         }
     }
 
+    fn forwarded(id: &str) -> SavedConnection {
+        let mut c = conn(id, "Orders", "localhost", "app", None);
+        c.params.k8s_enabled = Some(true);
+        c.params.k8s_connection_id = Some("k8s-1".into());
+        c
+    }
+
+    fn k8s_record() -> K8sConnection {
+        K8sConnection {
+            id: "k8s-1".into(),
+            name: "service/oracle-db (test-cluster/orders)".into(),
+            context: "test-cluster".into(),
+            namespace: "orders".into(),
+            resource_type: "service".into(),
+            resource_name: "oracle-db".into(),
+            port: 1521,
+            kubectl_path: None,
+            kubeconfig_path: None,
+        }
+    }
+
+    #[test]
+    fn preview_resolves_a_k8s_link_in_either_list() {
+        // A selection export carries no K8s record; the stored record resolves it.
+        let without_record = payload(Vec::new(), vec![forwarded("c1")]);
+        let selection = preview(
+            &without_record,
+            &[forwarded("existing")],
+            &[k8s_record()],
+            &["postgres".into()],
+        );
+        assert!(matches!(
+            selection.items[0].status,
+            ImportItemStatus::Duplicate { .. }
+        ));
+
+        // A connection imported earlier links to a record that was never stored.
+        let mut with_record = payload(Vec::new(), vec![forwarded("c1")]);
+        with_record.k8s_connections.push(k8s_record());
+        let earlier = preview(
+            &with_record,
+            &[forwarded("existing")],
+            &[],
+            &["postgres".into()],
+        );
+        assert!(matches!(
+            earlier.items[0].status,
+            ImportItemStatus::Duplicate { .. }
+        ));
+    }
+
     fn payload(groups: Vec<ConnectionGroup>, connections: Vec<SavedConnection>) -> ExportPayload {
         ExportPayload {
             version: 1,
@@ -329,7 +405,7 @@ mod tests {
             "app",
             None,
         )];
-        let preview = preview(&p, &existing, &["postgres".into()]);
+        let preview = preview(&p, &existing, &[], &["postgres".into()]);
 
         assert_eq!(preview.source_name, "Tabularis");
         assert_eq!(preview.items[0].group_name.as_deref(), Some("Work"));
@@ -342,7 +418,7 @@ mod tests {
     #[test]
     fn preview_warns_on_uninstalled_driver() {
         let p = payload(vec![], vec![conn("c1", "Prod", "h", "app", None)]);
-        let preview = preview(&p, &[], &["mysql".into()]);
+        let preview = preview(&p, &[], &[], &["mysql".into()]);
         assert!(matches!(
             preview.items[0].status,
             ImportItemStatus::Warnings { .. }

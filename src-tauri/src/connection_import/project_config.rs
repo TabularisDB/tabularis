@@ -1095,8 +1095,9 @@ fn extract_env_candidates(
                 driver_label: driver_label.to_string(),
                 ssh: None,
                 ssl: None,
+                k8s: None,
                 group_name: Some(group_name.to_string()),
-                warnings,
+                warnings: warnings.into_iter().map(Into::into).collect(),
             };
 
             candidates.push((conn, pass));
@@ -1131,8 +1132,9 @@ fn parse_connection_url(
             driver_label: "SQLite".to_string(),
             ssh: None,
             ssl: None,
+            k8s: None,
             group_name: Some(group_name.to_string()),
-            warnings,
+            warnings: warnings.into_iter().map(Into::into).collect(),
         };
         return Some((conn, None));
     }
@@ -1204,8 +1206,9 @@ fn parse_connection_url(
         driver_label: driver_label.to_string(),
         ssh: None,
         ssl,
+        k8s: None,
         group_name: Some(group_name.to_string()),
-        warnings,
+        warnings: warnings.into_iter().map(Into::into).collect(),
     };
 
     Some((conn, password))
@@ -1383,8 +1386,9 @@ fn extract_compose_candidates(
             driver_label: driver_label.to_string(),
             ssh: None,
             ssl: None,
+            k8s: None,
             group_name: Some(group_name.to_string()),
-            warnings,
+            warnings: warnings.into_iter().map(Into::into).collect(),
         };
 
         candidates.push((conn, password));

@@ -629,6 +629,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Kubernetes 端口转发配置不完整，因此不会导入",
+        "k8sResourceTypeUnsupported": "不支持 Kubernetes 资源类型 '{{kind}}'，因此不会导入端口转发",
+        "k8sContainerPortInvalid": "Kubernetes 端口转发没有有效的容器端口，因此不会导入",
+        "k8sDroppedForSsh": "由于该连接也使用 SSH，因此不会导入到 {{resource}} 的 Kubernetes 端口转发"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -1578,8 +1584,6 @@
     "k8sPort": "容器端口",
     "k8sResourceName": "资源名称",
     "k8sResourceType": "资源类型",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "选择类型...",
     "manageK8s": "管理",
     "noK8sConnections": "没有已保存的连接 — 在下方创建一个",
@@ -3313,6 +3317,9 @@
     "resourceType": "资源类型",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "资源名称",
     "chooseResource": "选择资源...",
     "port": "容器端口",
@@ -3323,7 +3330,7 @@
       "nameRequired": "连接名称为必填项",
       "contextRequired": "Kubernetes 上下文为必填项",
       "namespaceRequired": "命名空间为必填项",
-      "resourceTypeInvalid": "资源类型必须为 \"service\" 或 \"pod\"",
+      "resourceTypeInvalid": "需要受支持的资源类型",
       "resourceNameRequired": "资源名称为必填项",
       "portInvalid": "端口必须介于 1 和 65535 之间"
     },

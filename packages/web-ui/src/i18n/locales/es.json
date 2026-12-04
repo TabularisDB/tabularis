@@ -655,6 +655,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "El reenvío de puertos de Kubernetes está incompleto, por lo que no se importa",
+        "k8sResourceTypeUnsupported": "El tipo de recurso de Kubernetes '{{kind}}' no es compatible, por lo que no se importa el reenvío de puertos",
+        "k8sContainerPortInvalid": "El reenvío de puertos de Kubernetes no tiene un puerto de contenedor válido, por lo que no se importa",
+        "k8sDroppedForSsh": "El reenvío de puertos de Kubernetes a {{resource}} no se importa porque la conexión también usa SSH"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -1636,8 +1642,6 @@
     "k8sPort": "Puerto del contenedor",
     "k8sResourceName": "Nombre del recurso",
     "k8sResourceType": "Tipo de recurso",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "Selecciona tipo...",
     "manageK8s": "Gestionar",
     "noK8sConnections": "No hay conexiones guardadas — crea una abajo",
@@ -3310,6 +3314,9 @@
     "resourceType": "Tipo de recurso",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "Nombre del recurso",
     "chooseResource": "Elige un recurso...",
     "port": "Puerto del contenedor",
@@ -3320,7 +3327,7 @@
       "nameRequired": "El nombre de la conexión es obligatorio",
       "contextRequired": "El contexto de Kubernetes es obligatorio",
       "namespaceRequired": "El namespace es obligatorio",
-      "resourceTypeInvalid": "El tipo de recurso debe ser \"service\" o \"pod\"",
+      "resourceTypeInvalid": "Se requiere un tipo de recurso compatible",
       "resourceNameRequired": "El nombre del recurso es obligatorio",
       "portInvalid": "El puerto debe estar entre 1 y 65535"
     },

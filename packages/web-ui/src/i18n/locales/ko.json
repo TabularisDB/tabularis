@@ -583,6 +583,12 @@
       "groups": {
         "jetbrains": "JetBrains IDEs"
       },
+      "warnings": {
+        "k8sPortForwardIncomplete": "Kubernetes 포트 포워딩 설정이 불완전하여 가져오지 않습니다",
+        "k8sResourceTypeUnsupported": "Kubernetes 리소스 종류 '{{kind}}'은(는) 지원되지 않아 포트 포워딩을 가져오지 않습니다",
+        "k8sContainerPortInvalid": "Kubernetes 포트 포워딩에 유효한 컨테이너 포트가 없어 가져오지 않습니다",
+        "k8sDroppedForSsh": "연결이 SSH도 사용하므로 {{resource}}(으)로의 Kubernetes 포트 포워딩을 가져오지 않습니다"
+      },
       "chooseFile": "가져올 내보내기 파일 선택",
       "chooseConfigPath": "가져올 앱 설정 폴더 선택",
       "connectionsFound_one": "연결 1개 발견",
@@ -1570,8 +1576,6 @@
     "k8sPort": "컨테이너 포트",
     "k8sResourceName": "리소스 이름",
     "k8sResourceType": "리소스 종류",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "종류 선택...",
     "manageK8s": "관리",
     "noK8sConnections": "저장된 연결이 없습니다 — 아래에서 새로 만드세요",
@@ -3377,6 +3381,9 @@
     "resourceType": "리소스 종류",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "리소스 이름",
     "chooseResource": "리소스 선택...",
     "port": "컨테이너 포트",
@@ -3387,7 +3394,7 @@
       "nameRequired": "연결 이름은 필수입니다",
       "contextRequired": "Kubernetes 컨텍스트는 필수입니다",
       "namespaceRequired": "네임스페이스는 필수입니다",
-      "resourceTypeInvalid": "리소스 종류는 \"service\" 또는 \"pod\"여야 합니다",
+      "resourceTypeInvalid": "지원되는 리소스 종류가 필요합니다",
       "resourceNameRequired": "리소스 이름은 필수입니다",
       "portInvalid": "포트는 1에서 65535 사이여야 합니다"
     }

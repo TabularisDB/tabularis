@@ -196,6 +196,7 @@ fn parse_session(
         driver_label: driver_label.to_string(),
         ssh,
         ssl: None,
+        k8s: None,
         group_name,
         warnings: Vec::new(),
     }

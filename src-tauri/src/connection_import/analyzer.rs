@@ -4,9 +4,9 @@
 
 use serde::Serialize;
 
-use super::types::ImportEnvelope;
+use super::types::{ImportEnvelope, ImportWarning};
 use super::{driver_map, expand_home};
-use crate::models::SavedConnection;
+use crate::models::{ConnectionParams, K8sConnection, SavedConnection};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,9 +46,12 @@ pub enum ImportItemStatus {
     Duplicate {
         existing_id: String,
         existing_name: String,
+        /// Shown next to the duplicate notice, so that a replace does not hide them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<ImportWarning>,
     },
     Warnings {
-        warnings: Vec<String>,
+        warnings: Vec<ImportWarning>,
     },
 }
 
@@ -57,12 +60,19 @@ pub enum ImportItemStatus {
 pub fn analyze(
     envelope: &ImportEnvelope,
     existing: &[SavedConnection],
+    existing_k8s: &[K8sConnection],
     registered_ids: &[String],
     file_exists: &dyn Fn(&str) -> bool,
 ) -> ImportPreview {
     let existing_keys: Vec<(DupKey, String, String)> = existing
         .iter()
-        .map(|c| (dup_key_existing(c), c.id.clone(), c.name.clone()))
+        .map(|c| {
+            (
+                dup_key_existing(c, existing_k8s),
+                c.id.clone(),
+                c.name.clone(),
+            )
+        })
         .collect();
 
     let items = envelope
@@ -78,22 +88,34 @@ pub fn analyze(
                 .map(|c| c.password.is_some())
                 .unwrap_or(false);
 
-            let key = dup_key(&conn.host, conn.port, &conn.database, &conn.username);
-            let status = if let Some((_, id, name)) =
-                existing_keys.iter().find(|(k, _, _)| k == &key)
-            {
-                ImportItemStatus::Duplicate {
-                    existing_id: id.clone(),
-                    existing_name: name.clone(),
-                }
-            } else {
-                let warnings = collect_warnings(conn, driver_installed, &driver_id, file_exists);
-                if warnings.is_empty() {
+            let key = dup_key(
+                &conn.host,
+                conn.port,
+                &conn.database,
+                &conn.username,
+                conn.k8s.as_ref().map(|k| {
+                    k8s_target(
+                        &k.context,
+                        &k.namespace,
+                        &k.resource_type,
+                        &k.resource_name,
+                        k.port,
+                    )
+                }),
+            );
+            let warnings = collect_warnings(conn, driver_installed, &driver_id, file_exists);
+            let status =
+                if let Some((_, id, name)) = existing_keys.iter().find(|(k, _, _)| k == &key) {
+                    ImportItemStatus::Duplicate {
+                        existing_id: id.clone(),
+                        existing_name: name.clone(),
+                        warnings,
+                    }
+                } else if warnings.is_empty() {
                     ImportItemStatus::Ready
                 } else {
                     ImportItemStatus::Warnings { warnings }
-                }
-            };
+                };
 
             ImportItem {
                 index,
@@ -124,13 +146,13 @@ fn collect_warnings(
     driver_installed: bool,
     driver_id: &str,
     file_exists: &dyn Fn(&str) -> bool,
-) -> Vec<String> {
+) -> Vec<ImportWarning> {
     let mut warnings = conn.warnings.clone();
 
     if let Some(ssh) = &conn.ssh {
         if let Some(key) = ssh.private_key_path.as_deref().filter(|s| !s.is_empty()) {
             if !file_exists(&expand_home(key)) {
-                warnings.push(format!("SSH private key not found: {}", key));
+                warnings.push(format!("SSH private key not found: {}", key).into());
             }
         }
     }
@@ -142,39 +164,93 @@ fn collect_warnings(
         ] {
             if let Some(p) = path.as_deref().filter(|s| !s.is_empty()) {
                 if !file_exists(&expand_home(p)) {
-                    warnings.push(format!("{} not found: {}", label, p));
+                    warnings.push(format!("{} not found: {}", label, p).into());
                 }
             }
         }
     }
     if !driver_installed {
-        warnings.push(format!(
-            "Database driver \"{}\" is not installed",
-            driver_id
-        ));
+        warnings.push(format!("Database driver \"{}\" is not installed", driver_id).into());
     }
     warnings
 }
 
-#[derive(PartialEq, Eq)]
-pub(crate) struct DupKey(Vec<String>);
-
-fn dup_key(host: &str, port: u16, database: &str, username: &str) -> DupKey {
-    DupKey(vec![
-        norm(host),
-        port.to_string(),
-        norm(database),
-        norm(username),
-    ])
+pub(crate) struct DupKey {
+    endpoint: Vec<String>,
+    k8s_target: Option<String>,
 }
 
-pub(crate) fn dup_key_existing(c: &SavedConnection) -> DupKey {
+/// Two keys match when host, port, database and user match. The Kubernetes
+/// target counts only when both sides have one: two port-forwards to different
+/// clusters share `localhost` and the local port, but a connection saved
+/// without a port-forward (for example by an earlier import) still matches the
+/// same data source imported with one, so that "replace" can add it.
+impl PartialEq for DupKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.endpoint == other.endpoint
+            && match (&self.k8s_target, &other.k8s_target) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
+    }
+}
+
+fn dup_key(
+    host: &str,
+    port: u16,
+    database: &str,
+    username: &str,
+    k8s_target: Option<String>,
+) -> DupKey {
+    DupKey {
+        endpoint: vec![norm(host), port.to_string(), norm(database), norm(username)],
+        k8s_target,
+    }
+}
+
+/// `k8s_records` resolves a connection's `k8s_connection_id`.
+pub(crate) fn dup_key_existing(c: &SavedConnection, k8s_records: &[K8sConnection]) -> DupKey {
     dup_key(
         c.params.host.as_deref().unwrap_or(""),
         c.params.port.unwrap_or(0),
         c.params.database.primary(),
         c.params.username.as_deref().unwrap_or(""),
+        saved_k8s_target(&c.params, k8s_records),
     )
+}
+
+fn saved_k8s_target(params: &ConnectionParams, k8s_records: &[K8sConnection]) -> Option<String> {
+    if params.k8s_enabled != Some(true) {
+        return None;
+    }
+    match params.k8s_connection_id.as_deref() {
+        Some(id) => k8s_records.iter().find(|r| r.id == id).map(|r| {
+            k8s_target(
+                &r.context,
+                &r.namespace,
+                &r.resource_type,
+                &r.resource_name,
+                r.port,
+            )
+        }),
+        None => Some(k8s_target(
+            params.k8s_context.as_deref().unwrap_or(""),
+            params.k8s_namespace.as_deref().unwrap_or(""),
+            params.k8s_resource_type.as_deref().unwrap_or(""),
+            params.k8s_resource_name.as_deref().unwrap_or(""),
+            params.k8s_port.unwrap_or(0),
+        )),
+    }
+}
+
+fn k8s_target(
+    context: &str,
+    namespace: &str,
+    resource_type: &str,
+    resource_name: &str,
+    port: u16,
+) -> String {
+    format!("{context}/{namespace}/{resource_type}/{resource_name}:{port}")
 }
 
 fn norm(value: &str) -> String {
@@ -182,107 +258,4 @@ fn norm(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::connection_import::types::ImportedConnection;
-    use crate::models::{ConnectionParams, DatabaseSelection};
-
-    fn conn(
-        name: &str,
-        host: &str,
-        port: u16,
-        db: &str,
-        user: &str,
-        driver: &str,
-    ) -> ImportedConnection {
-        ImportedConnection {
-            name: name.to_string(),
-            host: host.to_string(),
-            port,
-            database: db.to_string(),
-            username: user.to_string(),
-            driver_label: driver.to_string(),
-            ssh: None,
-            ssl: None,
-            group_name: None,
-            warnings: Vec::new(),
-        }
-    }
-
-    fn saved(id: &str, name: &str, host: &str, port: u16, db: &str, user: &str) -> SavedConnection {
-        SavedConnection {
-            id: id.to_string(),
-            name: name.to_string(),
-            params: ConnectionParams {
-                driver: "postgres".to_string(),
-                host: Some(host.to_string()),
-                port: Some(port),
-                username: Some(user.to_string()),
-                database: DatabaseSelection::Single(db.to_string()),
-                ..Default::default()
-            },
-            plugin_secret_keys: Vec::new(),
-            group_id: None,
-            sort_order: None,
-            detect_json_in_text_columns: None,
-            appearance: None,
-            tag_ids: None,
-            environment: None,
-            managed: false,
-        }
-    }
-
-    fn envelope(conns: Vec<ImportedConnection>) -> ImportEnvelope {
-        ImportEnvelope {
-            source_name: "Test".to_string(),
-            connections: conns,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn marks_duplicates() {
-        let env = envelope(vec![conn("A", "Host", 5432, "DB", "User", "PostgreSQL")]);
-        let existing = vec![saved("x", "Existing", "host", 5432, "db", "user")];
-        let preview = analyze(&env, &existing, &["postgres".into()], &|_| true);
-        assert!(matches!(
-            preview.items[0].status,
-            ImportItemStatus::Duplicate { .. }
-        ));
-    }
-
-    #[test]
-    fn warns_on_uninstalled_driver() {
-        let env = envelope(vec![conn("A", "h", 27017, "db", "u", "MongoDB")]);
-        let preview = analyze(&env, &[], &["postgres".into()], &|_| true);
-        match &preview.items[0].status {
-            ImportItemStatus::Warnings { warnings } => {
-                assert!(warnings.iter().any(|w| w.contains("not installed")));
-            }
-            other => panic!("expected warnings, got {:?}", other),
-        }
-        assert_eq!(preview.items[0].driver_id, "mongodb");
-        assert!(!preview.items[0].driver_installed);
-    }
-
-    #[test]
-    fn ready_when_known_and_unique() {
-        let env = envelope(vec![conn("A", "h", 5432, "db", "u", "PostgreSQL")]);
-        let preview = analyze(&env, &[], &["postgres".into()], &|_| true);
-        assert!(matches!(preview.items[0].status, ImportItemStatus::Ready));
-    }
-
-    #[test]
-    fn duplicate_status_serializes_camel_case_fields() {
-        // The frontend reads `existingId` / `existingName`; a snake_case leak
-        // here surfaces as `Duplicate of ""` in the UI (see analyzer note).
-        let env = envelope(vec![conn("A", "Host", 5432, "DB", "User", "PostgreSQL")]);
-        let existing = vec![saved("x", "Existing Name", "host", 5432, "db", "user")];
-        let preview = analyze(&env, &existing, &["postgres".into()], &|_| true);
-        let json = serde_json::to_value(&preview.items[0].status).unwrap();
-        assert_eq!(json["kind"], "duplicate");
-        assert_eq!(json["existingId"], "x");
-        assert_eq!(json["existingName"], "Existing Name");
-        assert!(json.get("existing_name").is_none());
-    }
-}
+mod tests;

@@ -1,18 +1,19 @@
 //! Turns an analyzed [`ImportEnvelope`] plus the user's per-item resolutions
 //! into a Tabularis `ExportPayload`, which is merged through the existing
 //! import path (`apply_export_payload`). SSH details become separate
-//! `SshConnection` records linked by `ssh_connection_id`; groups are matched to
-//! existing groups by name or created fresh.
+//! `SshConnection` records linked by `ssh_connection_id`, and Kubernetes
+//! port-forwards become `K8sConnection` records linked by `k8s_connection_id`;
+//! groups are matched to existing groups by name or created fresh.
 
 use std::collections::HashMap;
 
 use serde::Deserialize;
 
 use super::driver_map;
-use super::types::{ImportEnvelope, ImportedConnection, ImportedCredentials};
+use super::types::{ImportEnvelope, ImportedConnection, ImportedCredentials, ImportedK8s};
 use crate::models::{
-    ConnectionGroup, ConnectionParams, DatabaseSelection, ExportPayload, SavedConnection,
-    SshConnection,
+    ConnectionGroup, ConnectionParams, DatabaseSelection, ExportPayload, K8sConnection,
+    SavedConnection, SshConnection,
 };
 
 /// One item's disposition, chosen by the user in the preview UI.
@@ -47,6 +48,7 @@ pub fn build_payload(
     resolutions: &[ImportResolution],
     registered_ids: &[String],
     existing_groups: &[ConnectionGroup],
+    existing_k8s: &[K8sConnection],
 ) -> ExportPayload {
     let mut payload = ExportPayload {
         version: 1,
@@ -63,6 +65,21 @@ pub fn build_payload(
     // Resolve group name -> group id, reusing an existing group when the name
     // matches (case-insensitive); otherwise mint a new group once.
     let mut group_ids: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    // Connections with the same port-forward target share one K8s record, and
+    // a target that is already stored reuses that record.
+    let mut k8s_ids: HashMap<ImportedK8s, String> = existing_k8s
+        .iter()
+        .map(|r| {
+            let target = ImportedK8s {
+                context: r.context.clone(),
+                namespace: r.namespace.clone(),
+                resource_type: r.resource_type.clone(),
+                resource_name: r.resource_name.clone(),
+                port: r.port,
+            };
+            (target, r.id.clone())
+        })
+        .collect();
 
     for res in resolutions {
         if res.action == "skip" {
@@ -117,7 +134,20 @@ pub fn build_payload(
             _ => new_id(),
         };
 
-        let (saved, ssh) = build_connection(conn, creds, registered_ids, &conn_id, group_id);
+        let k8s_id = conn.k8s.as_ref().map(|k8s| {
+            k8s_ids
+                .entry(k8s.clone())
+                .or_insert_with(|| {
+                    let record = k8s_record(k8s);
+                    let id = record.id.clone();
+                    payload.k8s_connections.push(record);
+                    id
+                })
+                .clone()
+        });
+
+        let (saved, ssh) =
+            build_connection(conn, creds, registered_ids, &conn_id, group_id, k8s_id);
         if let Some(ssh) = ssh {
             payload.ssh_connections.push(ssh);
         }
@@ -167,6 +197,7 @@ fn build_connection(
     registered_ids: &[String],
     conn_id: &str,
     group_id: Option<String>,
+    k8s_id: Option<String>,
 ) -> (SavedConnection, Option<SshConnection>) {
     let (driver, _installed) = driver_map::map_driver_label(&conn.driver_label, registered_ids);
 
@@ -213,6 +244,11 @@ fn build_connection(
         }
     });
 
+    if let Some(id) = k8s_id {
+        params.k8s_enabled = Some(true);
+        params.k8s_connection_id = Some(id);
+    }
+
     // Persist any recovered secrets to the keychain on apply.
     let has_secret = creds.map(|c| !c.is_empty()).unwrap_or(false);
     params.save_in_keychain = Some(has_secret);
@@ -233,254 +269,26 @@ fn build_connection(
     (saved, ssh_record)
 }
 
+fn k8s_record(k8s: &ImportedK8s) -> K8sConnection {
+    K8sConnection {
+        id: new_id(),
+        name: format!(
+            "{}/{} ({}/{})",
+            k8s.resource_type, k8s.resource_name, k8s.context, k8s.namespace
+        ),
+        context: k8s.context.clone(),
+        namespace: k8s.namespace.clone(),
+        resource_type: k8s.resource_type.clone(),
+        resource_name: k8s.resource_name.clone(),
+        port: k8s.port,
+        kubectl_path: None,
+        kubeconfig_path: None,
+    }
+}
+
 pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::connection_import::types::{ImportedConnection, ImportedSsh};
-
-    fn base_conn() -> ImportedConnection {
-        ImportedConnection {
-            name: "Prod".to_string(),
-            host: "db.example.com".to_string(),
-            port: 5432,
-            database: "app".to_string(),
-            username: "postgres".to_string(),
-            driver_label: "PostgreSQL".to_string(),
-            ssh: None,
-            ssl: None,
-            group_name: Some("Work".to_string()),
-            warnings: Vec::new(),
-        }
-    }
-
-    fn res(index: usize, action: &str) -> ImportResolution {
-        ImportResolution {
-            index,
-            action: action.to_string(),
-            replace_existing_id: None,
-            group_id: None,
-            new_group_name: None,
-            new_group_parent_id: None,
-        }
-    }
-
-    fn group(id: &str, name: &str) -> ConnectionGroup {
-        ConnectionGroup {
-            id: id.to_string(),
-            name: name.to_string(),
-            parent_id: None,
-            collapsed: false,
-            sort_order: 0,
-        }
-    }
-
-    fn subgroup(id: &str, name: &str, parent_id: &str) -> ConnectionGroup {
-        ConnectionGroup {
-            parent_id: Some(parent_id.to_string()),
-            ..group(id, name)
-        }
-    }
-
-    #[test]
-    fn imports_connection_with_group() {
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let payload = build_payload(&env, &[res(0, "import")], &["postgres".into()], &[]);
-        assert_eq!(payload.connections.len(), 1);
-        assert_eq!(payload.groups.len(), 1);
-        let c = &payload.connections[0];
-        assert_eq!(c.params.driver, "postgres");
-        assert_eq!(c.group_id.as_deref(), Some(payload.groups[0].id.as_str()));
-        assert_eq!(c.params.save_in_keychain, Some(false));
-    }
-
-    #[test]
-    fn skip_omits_connection() {
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let payload = build_payload(&env, &[res(0, "skip")], &["postgres".into()], &[]);
-        assert!(payload.connections.is_empty());
-    }
-
-    #[test]
-    fn ssh_becomes_linked_record() {
-        let mut conn = base_conn();
-        conn.ssh = Some(ImportedSsh {
-            host: "bastion".into(),
-            port: Some(2222),
-            username: "deploy".into(),
-            auth_type: "ssh_key".into(),
-            private_key_path: Some("~/.ssh/id_rsa".into()),
-        });
-        let mut env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![conn],
-            ..Default::default()
-        };
-        env.credentials_by_index.insert(
-            0,
-            ImportedCredentials {
-                ssh_key_passphrase: Some("pp".into()),
-                ..Default::default()
-            },
-        );
-        let payload = build_payload(&env, &[res(0, "import")], &["postgres".into()], &[]);
-        assert_eq!(payload.ssh_connections.len(), 1);
-        let ssh = &payload.ssh_connections[0];
-        let conn = &payload.connections[0];
-        assert_eq!(
-            conn.params.ssh_connection_id.as_deref(),
-            Some(ssh.id.as_str())
-        );
-        assert_eq!(conn.params.ssh_enabled, Some(true));
-        assert_eq!(ssh.port, 2222);
-        assert_eq!(ssh.save_in_keychain, Some(true));
-        assert_eq!(conn.params.save_in_keychain, Some(true));
-    }
-
-    #[test]
-    fn import_assigns_to_chosen_existing_group() {
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let mut r = res(0, "import");
-        r.group_id = Some("existing-group".into());
-        let groups = [group("existing-group", "My Group")];
-        let payload = build_payload(&env, &[r], &["postgres".into()], &groups);
-        // No new group is minted; the connection joins the chosen one.
-        assert!(payload.groups.is_empty());
-        assert_eq!(
-            payload.connections[0].group_id.as_deref(),
-            Some("existing-group")
-        );
-    }
-
-    #[test]
-    fn import_creates_new_group_on_the_fly() {
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let mut r = res(0, "import");
-        r.new_group_name = Some("Fresh Group".into());
-        let payload = build_payload(&env, &[r], &["postgres".into()], &[]);
-        assert_eq!(payload.groups.len(), 1);
-        assert_eq!(payload.groups[0].name, "Fresh Group");
-        assert_eq!(
-            payload.connections[0].group_id.as_deref(),
-            Some(payload.groups[0].id.as_str())
-        );
-    }
-
-    #[test]
-    fn import_creates_new_group_under_parent() {
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let mut r = res(0, "import");
-        r.new_group_name = Some("Child".into());
-        r.new_group_parent_id = Some("parent-id".into());
-        let groups = [group("parent-id", "Parent")];
-        let payload = build_payload(&env, &[r], &["postgres".into()], &groups);
-        // A new nested group is minted; the parent stays untouched.
-        assert_eq!(payload.groups.len(), 1);
-        assert_eq!(payload.groups[0].name, "Child");
-        assert_eq!(payload.groups[0].parent_id.as_deref(), Some("parent-id"));
-        assert_eq!(
-            payload.connections[0].group_id.as_deref(),
-            Some(payload.groups[0].id.as_str())
-        );
-    }
-
-    #[test]
-    fn import_new_group_under_parent_reuses_matching_subgroup() {
-        // A same-named group under a *different* parent must not be reused.
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let mut r = res(0, "import");
-        r.new_group_name = Some("Child".into());
-        r.new_group_parent_id = Some("parent-id".into());
-        let groups = [
-            group("parent-id", "Parent"),
-            subgroup("child-id", "Child", "parent-id"),
-            subgroup("other-child", "Child", "somewhere-else"),
-        ];
-        let payload = build_payload(&env, &[r], &["postgres".into()], &groups);
-        // The existing subgroup under the requested parent is reused.
-        assert!(payload.groups.is_empty());
-        assert_eq!(payload.connections[0].group_id.as_deref(), Some("child-id"));
-    }
-
-    #[test]
-    fn import_new_group_name_reuses_matching_existing() {
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let mut r = res(0, "import");
-        r.new_group_name = Some("  my group ".into()); // case/space-insensitive match
-        let groups = [group("g1", "My Group")];
-        let payload = build_payload(&env, &[r], &["postgres".into()], &groups);
-        assert!(payload.groups.is_empty());
-        assert_eq!(payload.connections[0].group_id.as_deref(), Some("g1"));
-    }
-
-    #[test]
-    fn import_explicit_no_group_overrides_source_folder() {
-        // base_conn has source folder "Work"; empty group_id clears it.
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let mut r = res(0, "import");
-        r.group_id = Some(String::new());
-        let payload = build_payload(&env, &[r], &["postgres".into()], &[]);
-        assert!(payload.groups.is_empty());
-        assert_eq!(payload.connections[0].group_id, None);
-    }
-
-    #[test]
-    fn import_without_group_choice_falls_back_to_source_folder() {
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let payload = build_payload(&env, &[res(0, "import")], &["postgres".into()], &[]);
-        assert_eq!(payload.groups.len(), 1);
-        assert_eq!(payload.groups[0].name, "Work");
-    }
-
-    #[test]
-    fn replace_reuses_existing_id() {
-        let env = ImportEnvelope {
-            source_name: "X".into(),
-            connections: vec![base_conn()],
-            ..Default::default()
-        };
-        let mut r = res(0, "replace");
-        r.replace_existing_id = Some("existing-123".into());
-        let payload = build_payload(&env, &[r], &["postgres".into()], &[]);
-        assert_eq!(payload.connections[0].id, "existing-123");
-    }
-}
+mod tests;

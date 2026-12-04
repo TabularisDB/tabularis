@@ -185,6 +185,7 @@ fn parse_connection(dict: &plist::Dictionary, group_name: Option<&str>) -> Impor
         driver_label: "MySQL".to_string(),
         ssh: parse_ssh(dict, connection_type),
         ssl: parse_ssl(dict),
+        k8s: None,
         group_name: group_name.map(|s| s.to_string()),
         warnings: Vec::new(),
     }
