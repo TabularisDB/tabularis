@@ -16,6 +16,7 @@ import {
     type K8sConnection,
     type K8sConnectionInput,
 } from '@/utils/k8s';
+import {K8S_RESOURCE_TYPES} from '@/utils/k8sResourceTypes';
 import {toErrorMessage} from '@/utils/errors';
 import {useK8sPathOverrides} from '@/hooks/useK8sPathOverrides';
 import {useLatestAsync} from '@/hooks/useLatestAsync';
@@ -924,10 +925,13 @@ function EditForm({
                     <label className={LabelClass}>{t('k8sConnections.resourceType')}</label>
                     <Select
                         value={resourceType}
-                        options={['service', 'pod']}
+                        options={[...K8S_RESOURCE_TYPES]}
                         labels={{
                             service: t('k8sConnections.resourceTypeService'),
                             pod: t('k8sConnections.resourceTypePod'),
+                            deployment: t('k8sConnections.resourceTypeDeployment'),
+                            replicaset: t('k8sConnections.resourceTypeReplicaSet'),
+                            statefulset: t('k8sConnections.resourceTypeStatefulSet'),
                         }}
                         onChange={onResourceTypeChange}
                         searchable={false}

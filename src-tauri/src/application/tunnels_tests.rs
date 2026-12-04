@@ -245,7 +245,7 @@ fn profile_validation_rejects_invalid_inputs() {
             name: "Invalid".to_string(),
             context: "prod".to_string(),
             namespace: "database".to_string(),
-            resource_type: "deployment".to_string(),
+            resource_type: "job".to_string(),
             resource_name: "postgres".to_string(),
             port: 5432,
             kubectl_path: None,
@@ -254,6 +254,30 @@ fn profile_validation_rejects_invalid_inputs() {
     )
     .unwrap_err();
     assert_eq!(error, "Invalid Kubernetes connection profile");
+}
+
+#[test]
+fn k8s_profiles_accept_every_supported_resource_type() {
+    let (_temp, runtime) = fixture();
+    let input = |resource_type: &str| K8sConnectionInput {
+        name: "Workload".to_string(),
+        context: "prod".to_string(),
+        namespace: "database".to_string(),
+        resource_type: resource_type.to_string(),
+        resource_name: "oracle-db".to_string(),
+        port: 1521,
+        kubectl_path: None,
+        kubeconfig_path: None,
+    };
+
+    let saved = save_k8s_connection(&runtime, input("statefulset")).unwrap();
+    assert_eq!(saved.resource_type, "statefulset");
+
+    for resource_type in crate::k8s_tunnel::RESOURCE_TYPES {
+        let updated =
+            update_k8s_connection(&runtime, saved.id.clone(), input(resource_type)).unwrap();
+        assert_eq!(updated.resource_type, resource_type);
+    }
 }
 
 #[cfg(unix)]

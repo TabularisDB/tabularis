@@ -453,6 +453,70 @@ mod parse_lines_with_prefix_tests {
     }
 }
 
+mod parse_resource_names_tests {
+    use super::*;
+
+    #[test]
+    fn test_core_kinds_without_group() {
+        let output = "service/my-db\npod/mysql-0\n";
+        assert_eq!(parse_resource_names(output), vec!["my-db", "mysql-0"]);
+    }
+
+    #[test]
+    fn test_workload_kinds_with_api_group() {
+        let output = "deployment.apps/api\nreplicaset.apps/api-7d9f\nstatefulset.apps/oracle-db\n";
+        assert_eq!(
+            parse_resource_names(output),
+            vec!["api", "api-7d9f", "oracle-db"]
+        );
+    }
+
+    #[test]
+    fn test_line_without_kind_is_kept() {
+        assert_eq!(parse_resource_names("  my-db  \n\n"), vec!["my-db"]);
+    }
+
+    #[test]
+    fn test_empty_output() {
+        assert!(parse_resource_names("").is_empty());
+    }
+}
+
+mod parse_active_replica_sets_tests {
+    use super::*;
+
+    #[test]
+    fn test_keeps_only_replica_sets_with_replicas() {
+        let output = "api-7d9f   2\napi-6c8f   <none>\napi-5b2a   0\nworker-1a   1\n";
+        assert_eq!(
+            parse_active_replica_sets(output),
+            vec!["api-7d9f", "worker-1a"]
+        );
+    }
+
+    #[test]
+    fn test_skips_blank_and_incomplete_rows() {
+        assert!(parse_active_replica_sets("\n  \napi-7d9f\n").is_empty());
+    }
+
+    #[test]
+    fn test_empty_output() {
+        assert!(parse_active_replica_sets("").is_empty());
+    }
+}
+
+mod get_k8s_resources_tests {
+    use super::*;
+
+    #[test]
+    fn test_unsupported_type_is_rejected_before_kubectl_runs() {
+        let error =
+            get_k8s_resources("ctx", "ns", "job", &K8sCommandOptions::default()).unwrap_err();
+        assert!(error.contains("Unsupported resource type 'job'"));
+        assert!(error.contains("service, pod, deployment, replicaset, statefulset"));
+    }
+}
+
 mod parse_resource_ports_tests {
     use super::*;
 
