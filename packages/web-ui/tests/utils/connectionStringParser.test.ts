@@ -4,6 +4,7 @@ import {
     toConnectionParams,
     looksLikeConnectionString,
     getSupportedConnectionStringProtocols,
+    getConnectionStringProtocol,
     type ParsedConnectionString,
     type ConnectionStringDriver,
 } from '@/utils/connectionStringParser';
@@ -927,5 +928,77 @@ describe('connection strings with an IPv6 host', () => {
 
     it('drops the brackets from the displayed host of a passthrough URI', () => {
         expect(params('mongodb://user@[::1]:27017/app', URI_PASSTHROUGH_DRIVERS).host).toBe('::1');
+    });
+});
+
+describe('getConnectionStringProtocol', () => {
+    it('prefers the scheme of the declared example', () => {
+        expect(getConnectionStringProtocol('postgres', CAPABILITY_DRIVERS)).toEqual({
+            protocol: 'postgres',
+            local: false,
+            passthrough: false,
+            unixSocket: false,
+        });
+        expect(getConnectionStringProtocol('mysql', CAPABILITY_DRIVERS)?.unixSocket).toBe(true);
+    });
+
+    it('uses the driver id for a local driver without an example', () => {
+        expect(getConnectionStringProtocol('sqlite', CAPABILITY_DRIVERS)).toMatchObject({
+            protocol: 'sqlite',
+            local: true,
+        });
+    });
+
+    it('falls back to the built-in drivers when none are given', () => {
+        expect(getConnectionStringProtocol('mysql')?.protocol).toBe('mysql');
+    });
+
+    it('picks a scheme that parses back to a plugin driver', () => {
+        const drivers: ConnectionStringDriver[] = [
+            ...CAPABILITY_DRIVERS,
+            createRemoteDriver('pg-plugin', 'postgresql://user:pass@localhost:5432/db'),
+        ];
+        const resolved = getConnectionStringProtocol('pg-plugin', drivers);
+        expect(resolved?.protocol).toBe('postgresql');
+        const parsed = parseConnectionString(`${resolved?.protocol}://h/db`, drivers);
+        expect(parsed.success && parsed.params.driver).toBe('pg-plugin');
+    });
+
+    it('keeps the example scheme of a driver whose schemes another driver claims', () => {
+        // The PostgreSQL plugin sorts after the deprecated built-in and takes
+        // `postgres://` on import; the built-in still writes `postgres://`.
+        const drivers: ConnectionStringDriver[] = [
+            ...CAPABILITY_DRIVERS,
+            createRemoteDriver('postgresql', 'postgres://user:pass@localhost:5432/db'),
+        ];
+        const parsed = parseConnectionString('postgres://h/db', drivers);
+        expect(parsed.success && parsed.params.driver).toBe('postgresql');
+        expect(getConnectionStringProtocol('postgres', drivers)?.protocol).toBe('postgres');
+        expect(getConnectionStringProtocol('postgresql', drivers)?.protocol).toBe('postgres');
+    });
+
+    it('reports passthrough drivers', () => {
+        expect(getConnectionStringProtocol('mongodb', URI_PASSTHROUGH_DRIVERS)).toMatchObject({
+            protocol: 'mongodb',
+            passthrough: true,
+        });
+    });
+
+    it('returns null for a driver without a known protocol', () => {
+        expect(getConnectionStringProtocol('unknown', CAPABILITY_DRIVERS)).toBeNull();
+        const optedOut: ConnectionStringDriver = {
+            id: 'oracle',
+            capabilities: {
+                schemas: true,
+                views: true,
+                routines: true,
+                file_based: false,
+                folder_based: false,
+                connection_string: false,
+                identifier_quote: '"',
+                alter_primary_key: true,
+            },
+        };
+        expect(getConnectionStringProtocol('oracle', [optedOut])).toBeNull();
     });
 });

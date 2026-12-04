@@ -557,6 +557,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copy as Connection URL",
+    "connectionUrlCopied": "Connection URL copied (without the password)",
+    "connectionUrlCopiedTunnel": "Connection URL copied (without the password). The {{tunnel}} tunnel is not part of the URL: it points at the database as the tunnel reaches it.",
+    "connectionUrlCopyFailed": "Could not copy the connection URL",
     "title": "Connections",
     "addConnection": "Add Connection",
     "deprecated": "Deprecated",

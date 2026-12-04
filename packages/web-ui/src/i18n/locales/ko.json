@@ -523,6 +523,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "연결 URL로 복사",
+    "connectionUrlCopied": "연결 URL을 복사했습니다(비밀번호 제외)",
+    "connectionUrlCopiedTunnel": "연결 URL을 복사했습니다(비밀번호 제외). {{tunnel}} 터널은 URL에 포함되지 않으며, URL은 터널이 도달하는 데이터베이스를 가리킵니다.",
+    "connectionUrlCopyFailed": "연결 URL을 복사할 수 없습니다",
     "title": "연결",
     "addConnection": "연결 추가",
     "deprecated": "사용 중단",
