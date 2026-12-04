@@ -29,12 +29,25 @@ impl ShutdownHooks {
 
 pub async fn shutdown_headless_runtime(state: &super::state::ApplicationState) {
     state.abort_background_jobs();
+    release_pinned_sessions().await;
     crate::pool_manager::close_all_pools().await;
     crate::ssh_tunnel::stop_all_tunnels();
     crate::k8s_tunnel::stop_all_tunnels();
     crate::ssm_tunnel::stop_all_tunnels();
     crate::proxy::stop_all_forwards();
     crate::drivers::registry::shutdown_external_drivers().await;
+}
+
+/// Ends the transactions MySQL tabs still pin, so none is left to the
+/// server's timeout.
+pub async fn release_pinned_sessions() {
+    let release = crate::drivers::mysql::tab_session::release_all();
+    if tokio::time::timeout(std::time::Duration::from_secs(3), release)
+        .await
+        .is_err()
+    {
+        log::warn!("Releasing pinned MySQL sessions timed out on exit");
+    }
 }
 
 pub fn start_approval_heartbeat(
