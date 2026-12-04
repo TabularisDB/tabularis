@@ -367,6 +367,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         editor_accept_suggestion_on_enter,
         editor_vim_mode,
         run_statement_under_cursor,
+        editor_statement_run_buttons,
         safety_confirmation_delay_enabled,
         notify_long_queries,
         notify_long_queries_threshold_sec,

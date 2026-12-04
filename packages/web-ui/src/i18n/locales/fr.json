@@ -142,6 +142,7 @@
     "charactersHint": "Points de code Unicode, pas des clusters de graphèmes"
   },
   "common": {
+    "clear": "Effacer",
     "save": "Enregistrer",
     "close": "Fermer",
     "resizeColumn": "Redimensionner la colonne",
@@ -636,7 +637,15 @@
       "title": "Import from App",
       "subtitle": "Import connections from another installed SQL client",
       "previewSubtitle": "Review connections from {{source}}",
-      "notInstalled": "Not installed",
+      "searchLabel": "Rechercher des sources d'import",
+      "searchPlaceholder": "Rechercher des apps…",
+      "noSourcesMatch": "Aucune source ne correspond à la recherche.",
+      "viewAllSources": "Voir toutes les sources d’importation prises en charge",
+      "groupSourceCount_one": "{{count}} app",
+      "groupSourceCount_other": "{{count}} apps",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -915,6 +924,8 @@
     "queryExecution": "Exécution des requêtes",
     "runStatementUnderCursor": "Exécuter l'instruction sous le curseur",
     "runStatementUnderCursorDesc": "Lorsqu'un script contient plusieurs instructions, exécute celle sous le curseur au lieu d'afficher le sélecteur de requêtes. Sélectionnez du texte pour exécuter une plage spécifique.",
+    "editorStatementRunButtons": "Boutons d'exécution à côté des instructions",
+    "editorStatementRunButtonsDesc": "Affiche un bouton d'exécution dans la marge de l'éditeur SQL sur la première ligne de chaque instruction. Un clic exécute cette instruction.",
     "safetyConfirmationDelay": "Retarder les confirmations de sécurité",
     "safetyConfirmationDelayDesc": "Désactive les boutons de confirmation pendant cinq secondes pour les requêtes destructives et les écritures en production.",
     "notifyLongQueries": "Notifier quand les longues requêtes se terminent",
@@ -2173,6 +2184,8 @@
     "queryParameters": "Paramètres de requête",
     "formatSql": "Formater SQL",
     "selectCurrentStatement": "Sélectionner l’instruction actuelle",
+    "runStatementOnLine": "Exécuter l'instruction de la ligne {{line}}",
+    "runStatementGutterTooltip": "Exécuter cette instruction",
     "convertSelectionToSqlList": "Convertir la sélection en liste SQL",
     "transformToUppercase": "Convertir en majuscules",
     "transformToLowercase": "Convertir en minuscules",
@@ -2583,7 +2596,29 @@
       "excludedFromReport": "Exclu du rapport",
       "reportOutdated": "Obsolète",
       "reportNoOutput": "Aucune sortie pour le moment. Exécutez le notebook pour charger les résultats.",
-      "reportEmpty": "Aucune cellule n’est incluse dans ce rapport."
+      "reportEmpty": "Aucune cellule n’est incluse dans ce rapport.",
+      "scalarRef": {
+          "syntaxHint": "Tapez {{ pour insérer un scalaire SQL : {{value:cell_1.column}} ou {{value:alias.column}}",
+          "helpLabel": "Aide",
+          "helpToggle": "Afficher ou masquer l’aide de syntaxe des références scalaires",
+          "helpDescription": "Référencez une valeur SQL sur une seule ligne dans Markdown. Utilisez cell_N.colonne ou un alias unique.",
+          "helpExample": "Exemple : {{value:cell_1.total}} ou {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Suggestions de références scalaires",
+          "outdatedShort": "obsolète",
+          "outdatedTooltip": "La requête de la cellule SQL a changé depuis sa dernière exécution",
+          "notRun": "[{{target}} : non exécutée]",
+          "loading": "[{{target}} : exécution…]",
+          "error": "[{{target}} : erreur]",
+          "noRows": "[{{target}} : aucune ligne]",
+          "multipleRows": "[{{target}} : {{count}} lignes (1 attendue)]",
+          "missingColumn": "[{{target}} : colonne \"{{column}}\" manquante]",
+          "ambiguousColumn": "[{{target}} : colonne \"{{column}}\" ambiguë]",
+          "missingCell": "[{{target}} : introuvable]",
+          "ambiguousCell": "[{{target}} : nom de cellule ambigu]",
+          "notSqlCell": "[{{target}} : n’est pas une cellule SQL]",
+          "invalid": "[référence invalide : {{raw}}]",
+          "cellLabel": "Cellule {{number}}"
+      }
     },
     "querySelection": {
       "title": "Sélectionner la requête à exécuter",
@@ -3835,6 +3870,28 @@
     "diff": "Différences du fichier examiné",
     "choose": "Sélectionnez un script pour examiner ses différences avant de l’inclure.",
     "message": "Message du commit"
+  },
+  "linkedFolderSearch": {
+    "title": "Rechercher dans {{name}}",
+    "buttonLabel": "Rechercher dans le dossier",
+    "inputPlaceholder": "Rechercher dans les fichiers SQL…",
+    "clearInput": "Effacer la recherche",
+    "matchCase": "Respecter la casse",
+    "matchesSummary": "{{matches}} dans {{files}}",
+    "matchesCount_one": "{{count}} correspondance",
+    "matchesCount_other": "{{count}} correspondances",
+    "filesCount_one": "{{count}} fichier",
+    "filesCount_other": "{{count}} fichiers",
+    "skippedFiles": "{{count}} ignorés",
+    "truncatedWarning": "Résultats tronqués (limite atteinte)",
+    "typeToSearch": "Tapez pour rechercher dans les fichiers SQL de ce dossier",
+    "noMatchesTitle": "Aucune correspondance trouvée",
+    "noMatchesMessage": "Aucune occurrence de « {{query}} » trouvée dans ce dossier.",
+    "resultsListLabel": "Résultats de recherche",
+    "openInEditor": "Ouvrir dans l'éditeur",
+    "selectToPreview": "Sélectionnez une correspondance pour prévisualiser",
+
+    "linesOmitted": "... {{count}} lignes omises ..."
   },
   "aiInline": {
     "title": "Complétion IA en ligne",
