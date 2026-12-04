@@ -4,6 +4,7 @@ import {rowsToHtmlTable} from '@/utils/clipboard';
 import {
     formatResultForExport,
     formatRowsForExport,
+    getExportFileType,
     getLoadedRowsExportLimit,
     hasUnloadedRows,
     resolveExportScope,
@@ -397,5 +398,21 @@ describe('formatRowsForExport', () => {
 
     it('produces an empty file when the selected-row export has no rows', () => {
         expect(formatRowsForExport([], ['id', 'name'], 'ndjson')).toBe('');
+    });
+});
+
+describe('getExportFileType', () => {
+    it('uses the md extension for Markdown', () => {
+        expect(getExportFileType('markdown')).toEqual({extension: 'md', filterName: 'Markdown'});
+    });
+
+    it('names the Excel filter after the application, not the extension', () => {
+        expect(getExportFileType('xlsx')).toEqual({extension: 'xlsx', filterName: 'Excel'});
+    });
+
+    it('uses the format as the extension and its upper case as the filter name', () => {
+        expect(getExportFileType('csv')).toEqual({extension: 'csv', filterName: 'CSV'});
+        expect(getExportFileType('ndjson')).toEqual({extension: 'ndjson', filterName: 'NDJSON'});
+        expect(getExportFileType('html')).toEqual({extension: 'html', filterName: 'HTML'});
     });
 });

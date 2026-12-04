@@ -191,6 +191,18 @@ export function defineTransportContractSuite(
                 size: 14,
             });
             await expect(
+                harness.transport.call('export_rows_to_xlsx', {
+                    columns: ['id', 'name'],
+                    rows: [[1, 'Ada']],
+                }),
+            ).resolves.toEqual({
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
+            });
+            await expect(
                 harness.transport.call('cancel_export', {
                     connectionId: 'query-export-fixture',
                 }),
@@ -1091,6 +1103,16 @@ async function handleRequest(
                 mimeType: 'text/csv',
                 token: 'query-export-download-token',
                 size: 14,
+            },
+        },
+        export_rows_to_xlsx: {
+            request: {columns: ['id', 'name'], rows: [[1, 'Ada']]},
+            response: {
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
             },
         },
         cancel_export: {
