@@ -327,6 +327,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         result_page_size,
         font_family,
         font_size,
+        interface_scale,
         result_color_by_type,
         result_type_colors,
         ai_enabled,
