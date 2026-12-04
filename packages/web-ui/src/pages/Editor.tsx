@@ -342,6 +342,11 @@ interface RunQueryOptions {
     automatic?: boolean;
     /** Called once the run is certain: guards confirmed and parameters filled in. */
     onAccepted?: () => void;
+    /**
+     * Started from the main window's editor (Run, a gutter button), so it may ask
+     * for parameters there even while the tab's results are shown in a detached window.
+     */
+    fromEditor?: boolean;
 }
 
 interface EditorProps {
@@ -1447,25 +1452,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             sql?: string,
             pageNum: number = 1,
             tabId?: string,
-            paramsOverride?: Record<string, string>,
-            filterOverride?: string,
-            sortOverride?: string,
-            limitOverride?: number,
-            preservePendingChanges?: {
-                pendingChanges?: Record<
-                    string,
-                    {pkOriginalValue: unknown; changes: Record<string, unknown>}
-                >;
-                pendingDeletions?: Record<string, unknown>;
-                pendingInsertions?: Record<string, PendingInsertion>;
-            },
-            // Skips tab state (which may not have re-rendered yet) when the page
-            // size is changed and re-run in the same handler; 0 = no pagination.
-            pageSizeOverride?: number,
-            // `fromEditor`: started from the main window's editor (Run, a gutter
-            // button), so it may ask for parameters there even while the tab's
-            // results are shown in a detached window.
-            refreshOptions: {background?: boolean; automatic?: boolean; fromEditor?: boolean} = {},
+            {
+                paramsOverride,
+                filterOverride,
+                sortOverride,
+                limitOverride,
+                preservePendingChanges,
+                pageSizeOverride,
+                background: backgroundRefresh = false,
+                automatic: automaticRefresh = false,
+                onAccepted,
+                fromEditor = false,
+            }: RunQueryOptions = {},
         ) => {
             const targetTabId = tabId || activeTabIdRef.current;
             if (!activeConnectionId || !targetTabId) return;
@@ -1548,7 +1546,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     if (missingParams.length > 0) {
                         // The params modal lives in the main window; don't pop it for a run
                         // triggered from a detached window (it would hijack the active tab).
-                        if (!isDetached || refreshOptions.fromEditor) {
+                        if (!isDetached || fromEditor) {
                             setQueryParamsModal({
                                 isOpen: true,
                                 sql: textToRun,
@@ -2876,21 +2874,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // A run started in the main window's editor: page 1, and allowed to ask for
     // parameters even while the tab's results are detached.
     const runFromEditor = useCallback(
-        (sql: string, tabId?: string) =>
-            runQuery(
-                sql,
-                1,
-                tabId,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                {
-                    fromEditor: true,
-                },
-            ),
+        (sql: string, tabId?: string) => runQuery(sql, 1, tabId, {fromEditor: true}),
         [runQuery],
     );
 
@@ -3006,6 +2990,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingAdvanceRef.current = onAccepted;
             runQuery(sql, pageNum, tabId, {
                 paramsOverride: params,
+                fromEditor: true,
                 onAccepted: () => {
                     release();
                     onAccepted();
@@ -6478,6 +6463,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 }}
                                 onRun={handleRunButton}
                                 onRunAll={handleRunAll}
+                                onRunStatementAndAdvance={handleRunStatementAndAdvance}
                                 onRunStatement={
                                     settings.editorStatementRunButtons !== false && !tab.readOnly
                                         ? (sql) => runFromEditor(sql, tab.id)
