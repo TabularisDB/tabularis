@@ -152,16 +152,19 @@ conventions keep every screen on the same breakpoints instead of each inventing 
 
 ### Breakpoints
 
-| Layout       | Width (CSS px) | Tailwind                     | Typical use                                        |
-| ------------ | -------------- | ---------------------------- | -------------------------------------------------- |
-| Compact      | below 768      | `max-md:`                    | Phones, narrow windows: one work surface at a time |
-| Intermediate | 768 to 1023    | `md:max-lg:`                 | Tablets, half-screen windows                       |
-| Wide         | 1024 and up    | unprefixed (today's layout)  | Desktop                                            |
+| Layout       | Width                     | Tailwind                     | Typical use                                        |
+| ------------ | ------------------------- | ---------------------------- | -------------------------------------------------- |
+| Compact      | below 48rem               | `max-md:`                    | Phones, narrow windows: one work surface at a time |
+| Intermediate | 48rem to just under 64rem | `md:max-lg:`                 | Tablets, half-screen windows                       |
+| Wide         | 64rem and up              | unprefixed (today's layout)  | Desktop                                            |
+
+These match the `md` (48rem) and `lg` (64rem) values in `BREAKPOINTS`. The pixel
+equivalents (768 px, 768 to 1023 px, and 1024 px) assume a 16px browser default font.
 
 The thresholds come from the shell itself: the icon rail (64 px) and the explorer at its
-default width (256 px) take 320 px, so below 768 px the main area would be narrower than
+default width (256 px) take 320 px, so below 48rem the main area would be narrower than
 448 px next to them. With the row editor open (384 px by default) the main area keeps
-320 px at 1024 px and gets squeezed below that.
+320 px at 64rem and gets squeezed below that.
 
 `md` and `lg` are pinned in the `@theme` block of `packages/web-ui/src/index.css`;
 `BREAKPOINTS` in `packages/web-ui/src/utils/responsive.ts` holds the same values (in
