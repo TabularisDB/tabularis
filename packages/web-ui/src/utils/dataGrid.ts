@@ -727,9 +727,17 @@ function parseSortClause(sortClause: string | undefined): SortClauseTerm[] {
 
 function sortTermMatchesColumn(term: ParsedSortTerm, columnName: string): boolean {
     const normalizedColumn = columnName.toLowerCase();
+    const trimmedColumn = columnName.trim();
+    const parsedColumn = parseIdentifierPath(trimmedColumn, 0);
+    const requestedColumn =
+        parsedColumn?.end === trimmedColumn.length
+            ? (parsedColumn.parts[parsedColumn.parts.length - 1] ?? columnName)
+            : columnName;
+    const sortColumn = term.identifierParts[term.identifierParts.length - 1];
+
     return (
-        term.identifierParts.join('.').toLowerCase() === normalizedColumn ||
-        term.identifierParts.some((part) => part.toLowerCase() === normalizedColumn)
+        sortColumn?.toLowerCase() === normalizedColumn ||
+        sortColumn?.toLowerCase() === requestedColumn.toLowerCase()
     );
 }
 
