@@ -1807,6 +1807,13 @@
     "unfreezeColumns": "Spaltenfixierung aufheben",
     "freezeThroughRow": "Bis zu dieser Zeile fixieren",
     "unfreezeRows": "Zeilenfixierung aufheben",
+    "columnOrder": {
+      "moveLeft": "Spalte nach links verschieben",
+      "moveRight": "Spalte nach rechts verschieben",
+      "moveUp": "Feld nach oben verschieben",
+      "moveDown": "Feld nach unten verschieben",
+      "reset": "Spaltenreihenfolge zurücksetzen"
+    },
     "columnVisibility": {
       "hideColumn": "Spalte ausblenden",
       "hideColumns_one": "{{count}} Spalte ausblenden",

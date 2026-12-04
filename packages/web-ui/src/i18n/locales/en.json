@@ -1880,6 +1880,13 @@
     "unfreezeColumns": "Unfreeze columns",
     "freezeThroughRow": "Freeze up to this row",
     "unfreezeRows": "Unfreeze rows",
+    "columnOrder": {
+      "moveLeft": "Move column left",
+      "moveRight": "Move column right",
+      "moveUp": "Move field up",
+      "moveDown": "Move field down",
+      "reset": "Reset column order"
+    },
     "columnVisibility": {
       "hideColumn": "Hide column",
       "hideColumns_one": "Hide {{count}} column",

@@ -6,6 +6,7 @@ import {useDatabase} from '@/hooks/useDatabase';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {forgetResultChartStates} from '@/hooks/useResultChartState';
 import {forgetHiddenColumns} from '@/hooks/useHiddenColumns';
+import {forgetColumnOrders} from '@/hooks/useColumnOrder';
 import {
     generateTabId,
     loadEditorPreferences,
@@ -146,6 +147,7 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const closed = previous.filter((tab) => !open.has(tab.id));
         forgetResultChartStates(closed.map((tab) => tab.id));
         forgetHiddenColumns(closed.map((tab) => tab.id));
+        forgetColumnOrders(closed.map((tab) => tab.id));
         for (const tab of closed) {
             void client
                 .call('release_query_session', {

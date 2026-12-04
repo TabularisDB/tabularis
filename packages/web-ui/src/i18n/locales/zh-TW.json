@@ -1789,6 +1789,13 @@
         "month": "月"
     },
     "dataGrid": {
+        "columnOrder": {
+            "moveLeft": "將欄位向左移動",
+            "moveRight": "將欄位向右移動",
+            "moveUp": "將欄位向上移動",
+            "moveDown": "將欄位向下移動",
+            "reset": "重設欄位順序"
+        },
         "columnVisibility": {
             "hideColumn": "隱藏欄位",
             "hideColumns_one": "隱藏 {{count}} 個欄位",
