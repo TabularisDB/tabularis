@@ -172,6 +172,19 @@ describe('DataGrid touch interactions and row editor', () => {
         'restores focus after the keyboard Edit cell trigger unmounts (%s)',
         async (closeWith) => {
             viewport(true, true, 360);
+            const focusOutside = closeWith === 'external focus';
+            let runDelayedFocus: (() => void) | undefined;
+            if (focusOutside) {
+                // Control only the field-focus timer; leave the lazy panel and user events on real timers.
+                const schedule = globalThis.setTimeout;
+                vi.spyOn(globalThis, 'setTimeout').mockImplementation(
+                    (callback, delay, ...args) => {
+                        if (delay !== 150) return schedule(callback, delay, ...args);
+                        runDelayedFocus = () => callback(...args);
+                        return schedule(() => {}, delay);
+                    },
+                );
+            }
             const user = userEvent.setup();
             const {container} = render(
                 <RightSidebarProvider>
@@ -196,11 +209,16 @@ describe('DataGrid touch interactions and row editor', () => {
             if (closeWith === 'Cancel') {
                 await user.click(within(panel).getByRole('button', {name: 'rowEditor.cancel'}));
             } else {
-                if (closeWith === 'external focus') outside.focus();
+                if (focusOutside) {
+                    outside.focus();
+                    expect(runDelayedFocus).toBeDefined();
+                    act(() => runDelayedFocus?.());
+                    expect.soft(outside).toHaveFocus();
+                }
                 await user.keyboard('{Escape}');
             }
             expect(panel).not.toBeInTheDocument();
-            if (closeWith === 'external focus') {
+            if (focusOutside) {
                 expect(outside).toHaveFocus();
             } else {
                 expect([
@@ -208,6 +226,47 @@ describe('DataGrid touch interactions and row editor', () => {
                     screen.getByRole('button', {name: 'dataGrid.touch.actions'}),
                 ]).toContain(document.activeElement);
             }
+        },
+    );
+
+    it.each([false, true])(
+        'stages a compact touch edit in the frozen prefix (transposed=%s)',
+        async (transposed) => {
+            viewport(true, true, 600);
+            const stage = vi.fn();
+            const {container} = render(
+                <RightSidebarProvider>
+                    <DataGrid
+                        {...rowProps}
+                        data={[[7, 'Before', 'comment']]}
+                        onPendingChange={stage}
+                        transposed={transposed}
+                    />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            const header = container.querySelector('th[data-col-index="1"]')!;
+            fireEvent.contextMenu(header);
+            fireEvent.click(
+                screen.getByText(
+                    transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                ),
+            );
+            const axis = transposed ? 'top' : 'left';
+            expect(cell(container, 0, 0).style[axis]).not.toBe('');
+            const target = cell(container, 0, 1);
+            expect(target.style[axis]).not.toBe('');
+            expect(cell(container, 0, 2).style[axis]).toBe('');
+
+            tap(target);
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+            const field = await screen.findByDisplayValue('Before');
+            fireEvent.change(field, {target: {value: 'After'}});
+            expect(stage).not.toHaveBeenCalled();
+            tap(screen.getByRole('button', {name: 'rowEditor.stageChanges'}));
+            expect(stage.mock.calls).toEqual([[{id: 7}, 'name', 'After']]);
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+            expect(cell(container, 0, 1).style[axis]).not.toBe('');
         },
     );
 

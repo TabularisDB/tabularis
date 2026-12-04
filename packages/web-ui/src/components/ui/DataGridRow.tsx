@@ -49,11 +49,9 @@ export interface RowCtx {
     cellDensityClass: string;
     /** Label of NULL cells (Settings > General > Data Editor, #1300). */
     nullLabel: string;
-    /**
-     * Sticky `left` offset of the first data column while it is frozen (#1152),
-     * or null when it scrolls with the rest.
-     */
-    frozenFirstColumnLeft: number | null;
+    /** Sticky offsets and trailing edge of the visible frozen fields. */
+    frozenOffsets: ReadonlyMap<number, number>;
+    frozenBoundaryColIndex: number | null;
     /** Indices into `columns` of the columns rendered, in order (#1299). */
     visibleColIndices: readonly number[];
     updateSelection: (s: Set<number>) => void;
@@ -172,7 +170,8 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
         zebraStripes,
         rowHeight,
         cellDensityClass,
-        frozenFirstColumnLeft,
+        frozenOffsets,
+        frozenBoundaryColIndex,
         visibleColIndices,
         setFocusedCell,
         openInSidebar,
@@ -251,9 +250,8 @@ export const MemoRow = React.memo(function MemoRow(rowCtx: MemoRowProps) {
                         editingValue={editingValue}
                         isFocused={focusedColIndex === colIndex}
                         expandedKind={expandedColIndex === colIndex ? expandedKind : null}
-                        frozenLeft={
-                            colIndex === visibleColIndices[0] ? frozenFirstColumnLeft : null
-                        }
+                        frozenLeft={frozenOffsets.get(colIndex) ?? null}
+                        isFrozenBoundary={colIndex === frozenBoundaryColIndex}
                         findMatch={getFindMatchState(
                             colIndex,
                             findMatchColIndices,

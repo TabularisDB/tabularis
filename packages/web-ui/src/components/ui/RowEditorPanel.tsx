@@ -138,6 +138,7 @@ export const RowEditorPanel = ({
         return Object.fromEntries(pkColumns.map((col) => [col, storedRow[col]]));
     }, [isInsertion, originalRowData, pkColumns, rowData]);
 
+    const panelRef = useRef<HTMLDivElement>(null);
     // Refs to track field containers for scrolling
     const fieldRefs = useRef(new Map<string, HTMLDivElement>());
 
@@ -151,10 +152,19 @@ export const RowEditorPanel = ({
                     // Scroll the field into view
                     fieldElement.scrollIntoView({behavior: 'smooth', block: 'center'});
 
-                    // Focus the input inside the field
-                    fieldElement
-                        .querySelector<HTMLElement>('input:enabled, textarea:enabled')
-                        ?.focus({preventScroll: true});
+                    // The user may have already moved focus outside while the panel opened.
+                    const active = document.activeElement;
+                    const panel = panelRef.current?.closest('aside') ?? panelRef.current;
+                    if (
+                        !active ||
+                        active === document.body ||
+                        active === document.documentElement ||
+                        panel?.contains(active)
+                    ) {
+                        fieldElement
+                            .querySelector<HTMLElement>('input:enabled, textarea:enabled')
+                            ?.focus({preventScroll: true});
+                    }
                 }
             }, 150);
             return () => clearTimeout(timer);
@@ -162,7 +172,7 @@ export const RowEditorPanel = ({
     }, [focusField, focusTrigger]);
 
     return (
-        <div className="flex flex-col h-full min-h-0 min-w-0">
+        <div ref={panelRef} className="flex flex-col h-full min-h-0 min-w-0">
             {/* Header */}
             <div
                 className={`flex shrink-0 items-center justify-between border-b border-default bg-base ${compact ? 'px-3 py-1' : 'p-4'}`}

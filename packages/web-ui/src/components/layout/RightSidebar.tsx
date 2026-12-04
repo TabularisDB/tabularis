@@ -29,7 +29,7 @@ export const RightSidebar = () => {
     const panelRef = useRef<HTMLElement>(null);
     const focusSessionRef = useRef<{
         panel: HTMLElement;
-        openedCompact: boolean;
+        shouldRestoreFocus: boolean;
         previouslyFocused: HTMLElement | null;
         returnFocusTo: typeof returnFocusTo;
     } | null>(null);
@@ -37,7 +37,7 @@ export const RightSidebar = () => {
     const restoreFocus = useCallback(() => {
         const session = focusSessionRef.current;
         focusSessionRef.current = null;
-        if (!session?.openedCompact) return;
+        if (!session?.shouldRestoreFocus) return;
         const active = document.activeElement;
         if (!session.panel.contains(active) && active !== document.body) return;
         const previous = session.previouslyFocused;
@@ -61,17 +61,29 @@ export const RightSidebar = () => {
         }
         const panel = panelRef.current;
         if (!panel) return;
-        if (focusSessionRef.current) {
-            focusSessionRef.current.returnFocusTo = returnFocusTo;
+        const active = document.activeElement;
+        const outsideFocus =
+            active instanceof HTMLElement &&
+            active !== document.body &&
+            active !== document.documentElement &&
+            !panel.contains(active)
+                ? active
+                : null;
+        const session = focusSessionRef.current;
+        if (session) {
+            session.returnFocusTo = returnFocusTo;
+            if (compact && !session.shouldRestoreFocus) {
+                session.shouldRestoreFocus = true;
+                session.previouslyFocused ??= outsideFocus;
+            }
             return;
         }
         // Move focus only on opening, never while an open sidebar changes layout.
-        const active = document.activeElement;
         const moveFocus = compact && !panel.contains(active);
         focusSessionRef.current = {
             panel,
-            openedCompact: compact,
-            previouslyFocused: moveFocus && active instanceof HTMLElement ? active : null,
+            shouldRestoreFocus: compact,
+            previouslyFocused: compact ? outsideFocus : null,
             returnFocusTo,
         };
         if (moveFocus) panel.focus({preventScroll: true});

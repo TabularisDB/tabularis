@@ -1874,8 +1874,10 @@
     "exportedRows": "{{count}} linha(s) exportada(s)",
     "selectColumn": "Selecionar Coluna",
     "deselectColumn": "Desmarcar Coluna",
-    "freezeFirstColumn": "Congelar a primeira coluna",
-    "unfreezeFirstColumn": "Descongelar a primeira coluna",
+    "freezeThroughColumn": "Congelar até esta coluna",
+    "unfreezeColumns": "Descongelar colunas",
+    "freezeThroughRow": "Congelar até esta linha",
+    "unfreezeRows": "Descongelar linhas",
     "columnVisibility": {
       "hideColumn": "Ocultar coluna",
       "hideColumns_one": "Ocultar {{count}} coluna",
@@ -1892,8 +1894,6 @@
       "hiddenLabel_one": "{{count}} coluna oculta",
       "hiddenLabel_other": "{{count}} colunas ocultas"
     },
-    "freezeFirstRow": "Congelar a primeira linha",
-    "unfreezeFirstRow": "Descongelar a primeira linha",
     "resetColumnWidths": "Redefinir largura das colunas",
     "copySelectedColumns": "Copiar Colunas Selecionadas ({{count}})",
     "copyRangeN": "Copiar Intervalo ({{rows}}×{{cols}})",

@@ -1837,8 +1837,10 @@
     "exportedRows": "Na-export ang {{count}} row",
     "selectColumn": "Piliin ang Column",
     "deselectColumn": "Alisin ang Pagpili ng Column",
-    "freezeFirstColumn": "I-freeze ang unang column",
-    "unfreezeFirstColumn": "I-unfreeze ang unang column",
+    "freezeThroughColumn": "I-freeze hanggang sa column na ito",
+    "unfreezeColumns": "I-unfreeze ang mga column",
+    "freezeThroughRow": "I-freeze hanggang sa row na ito",
+    "unfreezeRows": "I-unfreeze ang mga row",
     "columnVisibility": {
       "hideColumn": "Itago ang column",
       "hideColumns_one": "Itago ang {{count}} column",
@@ -1855,8 +1857,6 @@
       "hiddenLabel_one": "{{count}} nakatagong column",
       "hiddenLabel_other": "{{count}} na nakatagong column"
     },
-    "freezeFirstRow": "I-freeze ang unang row",
-    "unfreezeFirstRow": "I-unfreeze ang unang row",
     "resetColumnWidths": "I-reset ang lapad ng mga column",
     "copySelectedColumns": "Kopyahin ang Napiling Columns ({{count}})",
     "copyRangeN": "Kopyahin ang Range ({{rows}}×{{cols}})",

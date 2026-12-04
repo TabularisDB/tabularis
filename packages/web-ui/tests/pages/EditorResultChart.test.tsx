@@ -1,10 +1,11 @@
 import {useLayoutEffect, useState, useCallback} from 'react';
 import {act, fireEvent, render, screen, within} from '@testing-library/react';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
 import {RightSidebar} from '@/components/layout/RightSidebar';
+import {loadResultChart} from '@/components/ui/loadResultChart';
 import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
 import {serializePkKey} from '@/utils/dataGrid';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
@@ -234,6 +235,11 @@ const expectGridOnlyActions = (present: boolean) => {
 };
 
 const chartButton = () => screen.getByRole('button', {name: 'editor.resultChart.viewChart'});
+
+beforeAll(async () => {
+    // Keep cold module transforms out of the chart interaction assertions.
+    await loadResultChart();
+});
 const gridButton = () => screen.getByRole('button', {name: 'editor.resultChart.viewGrid'});
 
 describe('Editor result grid/chart toggle', () => {

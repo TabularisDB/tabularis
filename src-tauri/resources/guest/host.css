@@ -535,11 +535,17 @@
   .z-50 {
     z-index: 50;
   }
+  .z-\[4\] {
+    z-index: 4;
+  }
   .z-\[5\] {
     z-index: 5;
   }
-  .z-\[6\] {
-    z-index: 6;
+  .z-\[7\] {
+    z-index: 7;
+  }
+  .z-\[8\] {
+    z-index: 8;
   }
   .z-\[15\] {
     z-index: 15;
@@ -5069,6 +5075,26 @@
     &::after {
       content: var(--tw-content);
       z-index: calc(10 * -1);
+    }
+  }
+  .after\:border-r-2 {
+    &::after {
+      content: var(--tw-content);
+      border-right-style: var(--tw-border-style);
+      border-right-width: 2px;
+    }
+  }
+  .after\:border-b-2 {
+    &::after {
+      content: var(--tw-content);
+      border-bottom-style: var(--tw-border-style);
+      border-bottom-width: 2px;
+    }
+  }
+  .after\:border-strong {
+    &::after {
+      content: var(--tw-content);
+      border-color: var(--color-strong);
     }
   }
   .after\:bg-inherit {

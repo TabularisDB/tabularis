@@ -153,20 +153,37 @@ describe('RightSidebar compact record', () => {
         },
     );
 
-    it('does not take focus when an open docked sidebar becomes compact', async () => {
-        const resize = mockViewport(false);
-        render(
-            <RightSidebarProvider>
-                <OpenRecord />
-                <RightSidebar />
-            </RightSidebarProvider>,
-        );
-        const trigger = screen.getByRole('button', {name: 'Open record'});
-        trigger.focus();
-        fireEvent.click(trigger);
-        await screen.findByRole('button', {name: 'Close docked record'});
-        resize(true);
-        expect(screen.getByRole('button', {name: 'Close compact record'})).toBeVisible();
-        expect(trigger).toHaveFocus();
-    });
+    it.each(['Cancel', 'Escape', 'outside Escape', 'external close'])(
+        'restores focus when a docked record becomes compact and closes with %s',
+        async (closeWith) => {
+            const resize = mockViewport(false);
+            render(
+                <RightSidebarProvider>
+                    <OpenRecord />
+                    <input aria-label="Outside" />
+                    <ExternalControls returnFocusTo={() => null} />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            const trigger = screen.getByRole('button', {name: 'Open record'});
+            trigger.focus();
+            fireEvent.click(trigger);
+            const field = await screen.findByRole('textbox', {name: 'Record field'});
+            resize(true);
+            expect(trigger).toHaveFocus();
+
+            field.focus();
+            const outside = screen.getByRole('textbox', {name: 'Outside'});
+            if (closeWith === 'Cancel') {
+                fireEvent.click(screen.getByRole('button', {name: 'Close compact record'}));
+            } else if (closeWith === 'external close') {
+                fireEvent.click(screen.getByRole('button', {name: 'Close externally'}));
+            } else {
+                if (closeWith === 'outside Escape') outside.focus();
+                fireEvent.keyDown(document.activeElement!, {key: 'Escape'});
+            }
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+            expect(closeWith === 'outside Escape' ? outside : trigger).toHaveFocus();
+        },
+    );
 });

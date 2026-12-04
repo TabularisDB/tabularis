@@ -1805,8 +1805,10 @@
     "exportedRows": "{{count}} Zeile(n) exportiert",
     "selectColumn": "Spalte auswählen",
     "deselectColumn": "Spalte abwählen",
-    "freezeFirstColumn": "Erste Spalte fixieren",
-    "unfreezeFirstColumn": "Erste Spalte lösen",
+    "freezeThroughColumn": "Bis zu dieser Spalte fixieren",
+    "unfreezeColumns": "Spaltenfixierung aufheben",
+    "freezeThroughRow": "Bis zu dieser Zeile fixieren",
+    "unfreezeRows": "Zeilenfixierung aufheben",
     "columnVisibility": {
       "hideColumn": "Spalte ausblenden",
       "hideColumns_one": "{{count}} Spalte ausblenden",
@@ -1823,8 +1825,6 @@
       "hiddenLabel_one": "{{count}} ausgeblendete Spalte",
       "hiddenLabel_other": "{{count}} ausgeblendete Spalten"
     },
-    "freezeFirstRow": "Erste Zeile fixieren",
-    "unfreezeFirstRow": "Erste Zeile lösen",
     "resetColumnWidths": "Spaltenbreiten zurücksetzen",
     "copySelectedColumns": "Ausgewählte Spalten kopieren ({{count}})",
     "copyRangeN": "Bereich kopieren ({{rows}}×{{cols}})",
