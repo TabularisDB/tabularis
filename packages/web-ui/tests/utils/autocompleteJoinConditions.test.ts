@@ -80,6 +80,10 @@ const COLUMNS: Record<string, ColumnRow[]> = {
         {name: 'order_id', data_type: 'INTEGER'},
         {name: 'line_no', data_type: 'INTEGER'},
     ],
+    invoices: [
+        {name: 'id', data_type: 'INTEGER', is_pk: true},
+        {name: 'customer_id', data_type: 'INTEGER'},
+    ],
 };
 
 // The rows the SQLite driver returns: one row per key column, the rows of one
@@ -178,6 +182,15 @@ const FOREIGN_KEYS: Record<string, ForeignKey[]> = {
             ref_table: 'order_items',
             ref_column: '',
             seq_in_fk: 2,
+        },
+    ],
+    invoices: [
+        {
+            name: 'fk_0_customers',
+            column_name: 'customer_id',
+            ref_table: 'customers',
+            ref_column: 'id',
+            seq_in_fk: 1,
         },
     ],
 };
@@ -512,6 +525,10 @@ describe('join conditions from foreign keys', () => {
                 'INSERT INTO orders (customer_id) SELECT id FROM customers ON ',
             ],
             ['after the ON of an INSERT ... VALUES', 'INSERT INTO orders VALUES (1, 2, 3) ON '],
+            [
+                'after a JOIN ... ON that is commented out',
+                'SELECT * FROM orders o JOIN customers c ON c.id = o.customer_id\n-- JOIN customers c ON\n',
+            ],
             ['inside an opened identifier quote', 'SELECT * FROM orders o JOIN customers c ON "'],
         ])('offers none and reads no foreign keys %s', async (_where, sql) => {
             const harness = createHarness();
@@ -527,6 +544,58 @@ describe('join conditions from foreign keys', () => {
             );
             expect(conditions(suggestions)).toEqual([]);
             expect(harness.foreignKeyCalls()).toEqual([]);
+        });
+    });
+
+    describe('the tables a condition can name', () => {
+        // `invoices` has a foreign key to `customers`, so a condition that names
+        // it shows a table read from outside the FROM list being written.
+        it('leaves out the target of an INSERT ... SELECT', async () => {
+            const harness = createHarness();
+            const suggestions = await harness.complete(
+                'INSERT INTO invoices (customer_id) SELECT c.id FROM orders o JOIN customers c ON ',
+            );
+            expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+            expect(harness.foreignKeyCalls().sort()).toEqual(['customers', 'orders']);
+        });
+
+        it('leaves out the target of an UPDATE ... FROM', async () => {
+            const suggestions = await complete(
+                'UPDATE invoices SET customer_id = c.id FROM orders o JOIN customers c ON ',
+            );
+            expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+        });
+
+        it('reads the UNION branch being written, not an earlier one', async () => {
+            const suggestions = await complete(
+                'SELECT c.id FROM invoices i JOIN customers c ON c.id = i.customer_id ' +
+                    'UNION ALL SELECT c.id FROM orders o JOIN customers c ON ',
+            );
+            expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+        });
+
+        it('reads a branch written without SELECT from its set operator', async () => {
+            const suggestions = await complete(
+                'FROM invoices i JOIN customers c ON c.id = i.customer_id ' +
+                    'UNION ALL FROM orders o JOIN customers c ON ',
+            );
+            expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+        });
+
+        it('ignores a join that is commented out', async () => {
+            const suggestions = await complete(
+                'SELECT * FROM orders o\n' +
+                    '-- JOIN invoices i ON i.customer_id = o.customer_id\n' +
+                    'JOIN customers c ON ',
+            );
+            expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+        });
+
+        it('ignores a table named in a string literal', async () => {
+            const suggestions = await complete(
+                "SELECT 'from invoices i' AS note FROM orders o JOIN customers c ON ",
+            );
+            expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
         });
     });
 
