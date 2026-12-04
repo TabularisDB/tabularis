@@ -2,11 +2,15 @@ import {useCallback, useMemo, type ComponentProps} from 'react';
 import {DataGrid} from './DataGrid';
 import {
     applyColumnOrder,
+    identityColumnOrder,
     isIdentityColumnOrder,
+    moveVisibleColumn,
+    moveVisibleColumnBy,
     toDisplayIndices,
     toSourceIndices,
     type ColumnOrder,
 } from '@/utils/columnOrder';
+import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
 
 type DataGridProps = ComponentProps<typeof DataGrid>;
 
@@ -16,6 +20,8 @@ export type OrderedDataGridProps = DataGridProps & {
      * The result order, or none, shows the grid untouched.
      */
     columnOrder?: ColumnOrder;
+    /** Changes the order. The header menu offers moving columns only with it. */
+    onColumnOrderChange?: (order: ColumnOrder) => void;
 };
 
 /**
@@ -28,6 +34,7 @@ export type OrderedDataGridProps = DataGridProps & {
  */
 export function OrderedDataGrid({
     columnOrder,
+    onColumnOrderChange,
     columns,
     data,
     hiddenColumns,
@@ -54,6 +61,37 @@ export function OrderedDataGrid({
         [order, onHiddenColumnsChange],
     );
 
+    // The grid names columns by screen position; the order is kept by result column.
+    const handleMoveColumn = useCallback(
+        (position: number, delta: -1 | 1) => {
+            const current = order ?? identityColumnOrder(columns.length);
+            const colIndex = current[position];
+            if (colIndex === undefined) return;
+            onColumnOrderChange?.(
+                moveVisibleColumnBy(current, hiddenColumns ?? NO_HIDDEN_COLUMNS, colIndex, delta),
+            );
+        },
+        [order, columns.length, hiddenColumns, onColumnOrderChange],
+    );
+    const handleMoveColumnTo = useCallback(
+        (position: number, target: number) => {
+            const current = order ?? identityColumnOrder(columns.length);
+            const colIndex = current[position];
+            if (colIndex === undefined) return;
+            const next = moveVisibleColumn(
+                current,
+                hiddenColumns ?? NO_HIDDEN_COLUMNS,
+                colIndex,
+                target,
+            );
+            if (next !== current) onColumnOrderChange?.(next);
+        },
+        [order, columns.length, hiddenColumns, onColumnOrderChange],
+    );
+    const handleResetColumnOrder = useCallback(() => {
+        onColumnOrderChange?.(identityColumnOrder(columns.length));
+    }, [columns.length, onColumnOrderChange]);
+
     // Selection, focus and widths are kept by screen position, so a new order
     // starts the grid afresh. Callers already hand the scroll position back in
     // (initialScrollTop), as they do when the grid remounts on a tab switch.
@@ -65,6 +103,9 @@ export function OrderedDataGrid({
             data={view ? view.data : data}
             hiddenColumns={displayHidden}
             onHiddenColumnsChange={onHiddenColumnsChange ? handleHiddenChange : undefined}
+            onMoveColumn={onColumnOrderChange ? handleMoveColumn : undefined}
+            onMoveColumnTo={onColumnOrderChange ? handleMoveColumnTo : undefined}
+            onResetColumnOrder={onColumnOrderChange && order ? handleResetColumnOrder : undefined}
         />
     );
 }

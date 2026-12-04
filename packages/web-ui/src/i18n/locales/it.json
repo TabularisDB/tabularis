@@ -1874,6 +1874,13 @@
     "unfreezeColumns": "Sblocca le colonne",
     "freezeThroughRow": "Blocca fino a questa riga",
     "unfreezeRows": "Sblocca le righe",
+    "columnOrder": {
+      "moveLeft": "Sposta colonna a sinistra",
+      "moveRight": "Sposta colonna a destra",
+      "moveUp": "Sposta campo in alto",
+      "moveDown": "Sposta campo in basso",
+      "reset": "Reimposta l'ordine delle colonne"
+    },
     "columnVisibility": {
       "hideColumn": "Nascondi colonna",
       "hideColumns_one": "Nascondi {{count}} colonna",

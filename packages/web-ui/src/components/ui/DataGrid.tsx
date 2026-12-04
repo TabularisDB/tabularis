@@ -62,6 +62,8 @@ import {
     PinOff,
     RotateCcw,
     Columns3,
+    ArrowLeft,
+    ArrowRight,
     Paintbrush,
 } from 'lucide-react';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
@@ -196,7 +198,11 @@ import type {PendingInsertion, TableColumn, ForeignKey} from '@/types/editor';
 import type {ResultCommands} from '@/types/commands';
 import {MemoRow, type RowCtx} from './DataGridRow';
 import {DataGridExpansionRow} from './DataGridCell';
-import {MemoTransposedRow, type TransposedRecord} from './DataGridTransposedRow';
+import {
+    MemoTransposedRow,
+    type TransposedLabelDrag,
+    type TransposedRecord,
+} from './DataGridTransposedRow';
 import {ColumnResizeHandle} from './ColumnResizeHandle';
 import {useLockedColumnResize} from '@/hooks/useLockedColumnResize';
 import {getFitColumnWidth} from '@/utils/columnResize';
@@ -225,6 +231,15 @@ const MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS = 250_000;
 
 /** Bound pending row records and changed-column entries inspected for the summary. */
 const MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS = 10_000;
+
+type ColumnDragHandlers = {
+    draggable?: boolean;
+    onMouseDown?: (e: React.MouseEvent) => void;
+    onDragStart?: (e: React.DragEvent) => void;
+    onDragOver?: (e: React.DragEvent) => void;
+    onDrop?: (e: React.DragEvent) => void;
+    onDragEnd?: () => void;
+};
 
 export interface DataGridCommandTarget {
     getResultCommands: () => ResultCommands;
@@ -329,6 +344,20 @@ interface DataGridProps {
     hiddenColumns?: ReadonlySet<number>;
     /** Changes the hidden columns. The header menu offers hiding only with it. */
     onHiddenColumnsChange?: (hidden: ReadonlySet<number>) => void;
+    /**
+     * Moves a column one place along the screen (#1709): `colIndex` is an index
+     * into `columns`, `delta` -1 for left (up when transposed) or 1 for right
+     * (down). The header menu offers moving only with it.
+     */
+    onMoveColumn?: (colIndex: number, delta: -1 | 1) => void;
+    /** Restores the result order of the columns. The header menu offers it only with it. */
+    onResetColumnOrder?: () => void;
+    /**
+     * Moves a column by dragging its header onto another (#1709): `colIndex` is
+     * an index into `columns`, `position` the place among the visible columns
+     * the column should land at. Headers are draggable only with it.
+     */
+    onMoveColumnTo?: (colIndex: number, position: number) => void;
     /**
      * Transposed layout (#561): result columns render as rows and records as
      * columns. Display only: selection, editing and copy stay row-based.
@@ -467,6 +496,9 @@ export const DataGrid = React.memo(function DataGrid({
     scrollToNewInsertion,
     hiddenColumns: hiddenColumnsProp,
     onHiddenColumnsChange,
+    onMoveColumn,
+    onResetColumnOrder,
+    onMoveColumnTo,
     transposed = false,
     conditionalFormatting = false,
 }: DataGridProps) {
@@ -587,6 +619,66 @@ export const DataGrid = React.memo(function DataGrid({
     } | null>(null);
     // Keep a logical endpoint: hiding a frozen field must not pin its successor.
     const [frozenThrough, setFrozenThrough] = useState<number | null>(null);
+    // The header being dragged and the one it is over (#1709).
+    const [columnDrag, setColumnDrag] = useState<{
+        colIndex: number;
+        overColIndex: number | null;
+    } | null>(null);
+    // A mouse press on the resize handle must resize, not start a drag.
+    const pressedResizeHandle = useRef(false);
+    // Dragging a header onto another moves the column there (#1709): it takes
+    // the place of the header it is dropped on, so it lands before it when
+    // moving left and after it when moving right.
+    const columnDragProps = useMemo(() => {
+        if (!onMoveColumnTo) return (): ColumnDragHandlers => ({});
+        return (colIndex: number): ColumnDragHandlers => ({
+            draggable: true,
+            onMouseDown: (e: React.MouseEvent) => {
+                pressedResizeHandle.current =
+                    e.target instanceof Element && e.target.closest('[role="separator"]') !== null;
+            },
+            onDragStart: (e: React.DragEvent) => {
+                if (pressedResizeHandle.current) {
+                    e.preventDefault();
+                    return;
+                }
+                e.dataTransfer.effectAllowed = 'move';
+                // Firefox starts no drag without data.
+                e.dataTransfer.setData('text/plain', columns[colIndex] ?? '');
+                setColumnDrag({colIndex, overColIndex: null});
+            },
+            onDragOver: (e: React.DragEvent) => {
+                if (!columnDrag) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (columnDrag.overColIndex !== colIndex) {
+                    setColumnDrag({...columnDrag, overColIndex: colIndex});
+                }
+            },
+            onDrop: (e: React.DragEvent) => {
+                if (!columnDrag) return;
+                e.preventDefault();
+                const position = visibleColIndices.indexOf(colIndex);
+                if (colIndex !== columnDrag.colIndex && position >= 0) {
+                    onMoveColumnTo(columnDrag.colIndex, position);
+                }
+                setColumnDrag(null);
+            },
+            onDragEnd: () => setColumnDrag(null),
+        });
+    }, [onMoveColumnTo, columnDrag, columns, visibleColIndices]);
+    // The transposed rows are memoized, so they get one object that only
+    // changes with the drag state.
+    const transposedLabelDrag = useMemo<TransposedLabelDrag>(
+        () => ({
+            onMouseDown: (e, i) => columnDragProps(i).onMouseDown?.(e),
+            onDragStart: (e, i) => columnDragProps(i).onDragStart?.(e),
+            onDragOver: (e, i) => columnDragProps(i).onDragOver?.(e),
+            onDrop: (e, i) => columnDragProps(i).onDrop?.(e),
+            onDragEnd: () => columnDragProps(0).onDragEnd?.(),
+        }),
+        [columnDragProps],
+    );
     const [columnStatsTarget, setColumnStatsTarget] = useState<{
         x: number;
         y: number;
@@ -4440,6 +4532,51 @@ export const DataGrid = React.memo(function DataGrid({
             },
         ];
     };
+    // Moving a column along the screen (#1709): left and right, or up and down
+    // for the fields of the transposed layout.
+    const columnOrderItems = (target: {colIndex: number}): ContextMenuItem[] => {
+        if (!onMoveColumn) return [];
+        const position = visibleColIndices.indexOf(target.colIndex);
+        const move = (delta: -1 | 1) => () => {
+            onMoveColumn(target.colIndex, delta);
+            setHeaderContextMenu(null);
+        };
+        return [
+            {
+                label: t(
+                    transposed ? 'dataGrid.columnOrder.moveUp' : 'dataGrid.columnOrder.moveLeft',
+                ),
+                icon: transposed ? ArrowUp : ArrowLeft,
+                disabled: position <= 0,
+                action: move(-1),
+            },
+            {
+                label: t(
+                    transposed ? 'dataGrid.columnOrder.moveDown' : 'dataGrid.columnOrder.moveRight',
+                ),
+                icon: transposed ? ArrowDown : ArrowRight,
+                disabled: position < 0 || position >= visibleColIndices.length - 1,
+                action: move(1),
+            },
+            ...(onResetColumnOrder
+                ? [
+                      {
+                          label: t('dataGrid.columnOrder.reset'),
+                          icon: RotateCcw,
+                          action: () => {
+                              onResetColumnOrder();
+                              setHeaderContextMenu(null);
+                          },
+                      },
+                  ]
+                : []),
+        ];
+    };
+    const columnDragClass = (colIndex: number) => {
+        if (!columnDrag) return '';
+        if (columnDrag.colIndex === colIndex) return 'opacity-50';
+        return columnDrag.overColIndex === colIndex ? 'bg-accent-primary/30' : '';
+    };
     // Header cells of the visible columns (#1299): the header, its index in
     // `columns` and its rendered position among the data columns.
     const shownHeaders = (headerGroup: HeaderGroup<unknown[]>) =>
@@ -4628,6 +4765,10 @@ export const DataGrid = React.memo(function DataGrid({
                                             label={headerLabels[colIndex]}
                                             isFieldSelected={selectedColIndices.has(colIndex)}
                                             onLabelContextMenu={openHeaderContextMenu}
+                                            labelDrag={
+                                                onMoveColumnTo ? transposedLabelDrag : undefined
+                                            }
+                                            labelDragClass={columnDragClass(colIndex)}
                                             records={transposedRecords}
                                             paddingLeft={transposedPaddingLeft}
                                             paddingRight={transposedPaddingRight}
@@ -4724,10 +4865,11 @@ export const DataGrid = React.memo(function DataGrid({
                                                     selectedColIndices.has(headerColIndex)
                                                         ? 'text-primary bg-accent-primary/20'
                                                         : 'text-secondary'
-                                                }`}
+                                                } ${columnDragClass(headerColIndex)}`}
                                                 onContextMenu={(e) =>
                                                     openHeaderContextMenu(e, headerColIndex)
                                                 }
+                                                {...columnDragProps(headerColIndex)}
                                             >
                                                 {headerLabels[headerColIndex]}
                                                 {displayColumnWidths && (
@@ -5582,6 +5724,7 @@ export const DataGrid = React.memo(function DataGrid({
                                   ]
                                 : []),
                             ...columnVisibilityItems(headerContextMenu),
+                            ...columnOrderItems(headerContextMenu),
                             ...(formatRules.available
                                 ? [
                                       {

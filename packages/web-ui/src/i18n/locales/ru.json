@@ -1811,6 +1811,13 @@
     "unfreezeColumns": "Открепить столбцы",
     "freezeThroughRow": "Закрепить до этой строки включительно",
     "unfreezeRows": "Открепить строки",
+    "columnOrder": {
+      "moveLeft": "Переместить столбец влево",
+      "moveRight": "Переместить столбец вправо",
+      "moveUp": "Переместить поле вверх",
+      "moveDown": "Переместить поле вниз",
+      "reset": "Сбросить порядок столбцов"
+    },
     "columnVisibility": {
       "hideColumn": "Скрыть столбец",
       "hideColumns_one": "Скрыть {{count}} столбец",

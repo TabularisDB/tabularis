@@ -1839,6 +1839,13 @@
     "unfreezeColumns": "I-unfreeze ang mga column",
     "freezeThroughRow": "I-freeze hanggang sa row na ito",
     "unfreezeRows": "I-unfreeze ang mga row",
+    "columnOrder": {
+      "moveLeft": "Ilipat ang column pakaliwa",
+      "moveRight": "Ilipat ang column pakanan",
+      "moveUp": "Ilipat ang field pataas",
+      "moveDown": "Ilipat ang field pababa",
+      "reset": "I-reset ang pagkakasunod-sunod ng column"
+    },
     "columnVisibility": {
       "hideColumn": "Itago ang column",
       "hideColumns_one": "Itago ang {{count}} column",
