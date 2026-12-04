@@ -30,6 +30,11 @@ interface TableToolbarProps {
     initialLimit?: number | null;
     placeholderColumn: string;
     placeholderSort: string;
+    /**
+     * How the filter and sort fields are written: SQL conditions (`WHERE`, `ORDER BY`) or
+     * query documents (`{ field: 'value' }`, `{ field: -1 }`) for document databases.
+     */
+    queryStyle?: 'sql' | 'document';
     defaultLimit: number;
     columnMetadata?: TableColumn[];
     /** Active table for plugin slot context (`data-grid.toolbar.actions`). */
@@ -72,6 +77,7 @@ const TableToolbarInternal = ({
     initialLimit,
     placeholderColumn,
     placeholderSort,
+    queryStyle = 'sql',
     defaultLimit,
     columnMetadata,
     tableName = null,
@@ -102,6 +108,12 @@ const TableToolbarInternal = ({
     // driver registered under a different id (e.g. a standalone PostgreSQL
     // plugin) is quoted the same as the builtin "postgres" driver.
     const quotingDriver = activeCapabilities ?? activeDriver;
+    const isDocumentQuery = queryStyle === 'document';
+    // A sort document is sent as written; SQL sort text is normalised for the driver.
+    const formatSort = useCallback(
+        (sort: string) => (isDocumentQuery ? sort : formatSortClause(sort, quotingDriver)),
+        [isDocumentQuery, quotingDriver],
+    );
     const [filterInput, setFilterInput] = useState(initialFilter || '');
     const [sortInput, setSortInput] = useState(initialSort || '');
     const [limitInput, setLimitInput] = useState(
@@ -143,10 +155,10 @@ const TableToolbarInternal = ({
             const sortChanged = (sort || '') !== (initialSort || '');
             const limitChanged = limitVal !== initialLimit;
             if (filterChanged || sortChanged || limitChanged) {
-                onUpdate(filter, formatSortClause(sort, quotingDriver), limitVal);
+                onUpdate(filter, formatSort(sort), limitVal);
             }
         },
-        [getLimitVal, initialFilter, initialSort, initialLimit, onUpdate, quotingDriver],
+        [getLimitVal, initialFilter, initialSort, initialLimit, onUpdate, formatSort],
     );
 
     // ── panel helpers ─────────────────────────────────────────────────────────────
@@ -168,7 +180,7 @@ const TableToolbarInternal = ({
         );
         setFilterInput(clause);
         onPanelOpenChange(false);
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        onUpdate(clause, formatSort(sortInput), getLimitVal(limitInput));
     }, [
         structuredFilters,
         combinator,
@@ -179,6 +191,7 @@ const TableToolbarInternal = ({
         onPanelOpenChange,
         quotingDriver,
         columnMetadata,
+        formatSort,
     ]);
 
     const handleCombinatorChange = (next: FilterCombinator) => {
@@ -206,7 +219,7 @@ const TableToolbarInternal = ({
             'auto',
             columnMetadata,
         );
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        onUpdate(clause, formatSort(sortInput), getLimitVal(limitInput));
         structuredFilters.forEach((f) => {
             if (f.enabled !== false && isFilterComplete(f)) {
                 onTriggerApplied(f.id);
@@ -225,6 +238,7 @@ const TableToolbarInternal = ({
         onResetApplied,
         quotingDriver,
         columnMetadata,
+        formatSort,
     ]);
 
     const queryForValues = useCallback(
@@ -268,7 +282,7 @@ const TableToolbarInternal = ({
                           columnMetadata?.find((c) => c.name === filter.column)?.data_type,
                       )
                     : '',
-                formatSortClause(sortInput, quotingDriver),
+                formatSort(sortInput),
                 getLimitVal(limitInput),
             );
             onResetAllApplied();
@@ -283,12 +297,13 @@ const TableToolbarInternal = ({
             onTriggerApplied,
             quotingDriver,
             columnMetadata,
+            formatSort,
         ],
     );
 
     const handleUnset = () => {
         onStructuredFiltersChange([]);
-        onUpdate('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        onUpdate('', formatSort(sortInput), getLimitVal(limitInput));
     };
 
     const handleAddFilter = () => {
@@ -344,7 +359,7 @@ const TableToolbarInternal = ({
         const value = e.target.value;
         setFilterInput(value);
 
-        if (!hasColumns) return;
+        if (!hasColumns || isDocumentQuery) return;
         const cursorPos = e.target.selectionStart ?? value.length;
         const prefix = getCurrentWordPrefix(value, cursorPos);
 
@@ -418,7 +433,7 @@ const TableToolbarInternal = ({
     const handleSortChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value;
         setSortInput(value);
-        if (!hasColumns) return;
+        if (!hasColumns || isDocumentQuery) return;
         const cursorPos = e.target.selectionStart ?? value.length;
         const prefix = getCurrentWordPrefix(value, cursorPos);
         if (prefix.length > 0) {
@@ -499,7 +514,7 @@ const TableToolbarInternal = ({
                     'auto',
                     columnMetadata,
                 ),
-                formatSortClause(sortInput, quotingDriver),
+                formatSort(sortInput),
                 getLimitVal(limitInput),
             );
         }
@@ -517,7 +532,7 @@ const TableToolbarInternal = ({
                     'auto',
                     columnMetadata,
                 ),
-                formatSortClause(sortInput, quotingDriver),
+                formatSort(sortInput),
                 getLimitVal(limitInput),
             );
         }
@@ -543,8 +558,8 @@ const TableToolbarInternal = ({
         <div className="@container relative z-30">
             {/* Always-visible toolbar */}
             <div className="h-10 bg-elevated border-y border-default flex items-center px-2 gap-2">
-                {/* Filters button */}
-                {hasColumns && (
+                {/* Filters button (builds SQL conditions, so not for query documents) */}
+                {hasColumns && !isDocumentQuery && (
                     <button
                         onClick={togglePanel}
                         title={t('toolbar.toggleFilterPanel')}
@@ -569,7 +584,7 @@ const TableToolbarInternal = ({
                     <div className="flex items-center gap-2 flex-1 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors relative">
                         <Filter size={14} className="text-muted shrink-0" />
                         <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
-                            WHERE
+                            {isDocumentQuery ? 'FILTER' : 'WHERE'}
                         </span>
                         <input
                             autoComplete="off"
@@ -596,7 +611,11 @@ const TableToolbarInternal = ({
                                     : undefined
                             }
                             className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
-                            placeholder={`${placeholderColumn} > 5 AND status = 'active'`}
+                            placeholder={
+                                isDocumentQuery
+                                    ? "{ field: 'value' }"
+                                    : `${placeholderColumn} > 5 AND status = 'active'`
+                            }
                         />
 
                         {autocompleteOpen && autocompleteItems.length > 0 && (
@@ -663,7 +682,7 @@ const TableToolbarInternal = ({
                 <div className="relative flex items-center gap-1.5 flex-1 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors">
                     <ArrowUpDown size={14} className="text-muted shrink-0" />
                     <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
-                        ORDER BY
+                        {isDocumentQuery ? 'SORT' : 'ORDER BY'}
                     </span>
                     <input
                         autoComplete="off"
@@ -688,7 +707,11 @@ const TableToolbarInternal = ({
                                 : undefined
                         }
                         className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
-                        placeholder={`${placeholderSort} DESC`}
+                        placeholder={
+                            isDocumentQuery
+                                ? `{ ${placeholderSort}: -1 }`
+                                : `${placeholderSort} DESC`
+                        }
                     />
 
                     {sortAcOpen && sortAcItems.length > 0 && (

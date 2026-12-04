@@ -2555,6 +2555,7 @@
       "viewLabel": "结果视图",
       "viewGrid": "表格",
       "viewChart": "图表",
+      "viewDocuments": "文档",
       "chartType": "图表类型",
       "typeBar": "柱状",
       "typeLine": "折线",
@@ -3782,5 +3783,13 @@
     "searchActions": "搜索操作",
     "toggleSidebar": "切换侧边栏",
     "toggleRightSidebar": "切换右侧边栏"
+  },
+  "documentView": {
+    "label": "文档",
+    "expand": "展开 {{name}}",
+    "collapse": "折叠 {{name}}",
+    "empty": "空",
+    "noDocuments": "没有文档",
+    "showMore": "显示更多(剩余 {{count}} 条)"
   }
 }

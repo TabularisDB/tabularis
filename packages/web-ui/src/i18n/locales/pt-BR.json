@@ -2668,6 +2668,7 @@
       "viewLabel": "Visualização do resultado",
       "viewGrid": "Grade",
       "viewChart": "Gráfico",
+      "viewDocuments": "Documentos",
       "chartType": "Tipo de gráfico",
       "typeBar": "Barras",
       "typeLine": "Linhas",
@@ -4087,5 +4088,13 @@
     "searchActions": "Buscar ações",
     "toggleSidebar": "Alternar barra lateral",
     "toggleRightSidebar": "Alternar barra lateral direita"
+  },
+  "documentView": {
+    "label": "Documentos",
+    "expand": "Expandir {{name}}",
+    "collapse": "Recolher {{name}}",
+    "empty": "vazio",
+    "noDocuments": "Nenhum documento",
+    "showMore": "Mostrar mais ({{count}} restantes)"
   }
 }

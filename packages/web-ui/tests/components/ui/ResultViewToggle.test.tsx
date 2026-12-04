@@ -21,6 +21,25 @@ describe('ResultViewToggle', () => {
         );
     });
 
+    it('offers only the views it is given, in display order', () => {
+        render(
+            <ResultViewToggle view="documents" onChange={vi.fn()} views={['grid', 'documents']} />,
+        );
+        expect(
+            screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')),
+        ).toEqual(['editor.resultChart.viewGrid', 'editor.resultChart.viewDocuments']);
+        expect(
+            screen.getByRole('button', {name: 'editor.resultChart.viewDocuments'}),
+        ).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('does not offer Documents unless asked', () => {
+        render(<ResultViewToggle view="grid" onChange={vi.fn()} />);
+        expect(
+            screen.queryByRole('button', {name: 'editor.resultChart.viewDocuments'}),
+        ).not.toBeInTheDocument();
+    });
+
     it('reports the chosen view', () => {
         const onChange = vi.fn();
         render(<ResultViewToggle view="grid" onChange={onChange} />);

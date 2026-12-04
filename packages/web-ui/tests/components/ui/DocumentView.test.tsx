@@ -1,0 +1,143 @@
+import {describe, it, expect} from 'vitest';
+import {fireEvent, render, screen, within} from '@testing-library/react';
+import {DocumentView} from '@/components/ui/DocumentView';
+import {DOCUMENT_RENDER_LIMIT} from '@/utils/documentView';
+
+const columns = ['_id', 'name', 'owners', 'attributes', 'assets', 'note'];
+
+function row(id: string, overrides: Partial<Record<string, unknown>> = {}) {
+    const values: Record<string, unknown> = {
+        _id: id,
+        name: 'Ana',
+        owners: ['a', 'b', 'c'],
+        attributes: {color: 'red', size: {w: 1, h: 2}},
+        assets: [],
+        note: null,
+        ...overrides,
+    };
+    return columns.map((column) => values[column]);
+}
+
+describe('DocumentView', () => {
+    it('renders each row as one document with a field per line', () => {
+        render(<DocumentView columns={columns} rows={[row('1'), row('2')]} />);
+        expect(screen.getAllByRole('listitem')).toHaveLength(2);
+        const first = within(screen.getAllByRole('listitem')[0]);
+        expect(first.getByText('_id')).toBeInTheDocument();
+        expect(first.getByText('"1"')).toBeInTheDocument();
+        expect(first.getByText('"Ana"')).toBeInTheDocument();
+        expect(first.getByText('null')).toBeInTheDocument();
+    });
+
+    it('summarises objects and arrays instead of printing them', () => {
+        render(<DocumentView columns={columns} rows={[row('1')]} />);
+        expect(screen.getByText('Array (3)')).toBeInTheDocument();
+        expect(screen.getByText('Object')).toBeInTheDocument();
+        expect(screen.getByText('Array (documentView.empty)')).toBeInTheDocument();
+        expect(screen.queryByText('"red"')).not.toBeInTheDocument();
+    });
+
+    it('opens and closes a nested field, one level at a time', () => {
+        render(<DocumentView columns={columns} rows={[row('1')]} />);
+        // Toggles follow field order: owners, attributes, assets.
+        const attributes = screen.getAllByRole('button', {name: 'documentView.expand'})[1];
+        expect(attributes).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(attributes);
+        expect(attributes).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByText('"red"')).toBeInTheDocument();
+        // The inner object stays folded until it is opened too.
+        expect(screen.queryByText('w')).not.toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('button', {name: 'documentView.expand'})[1]);
+        expect(screen.getByText('w')).toBeInTheDocument();
+        fireEvent.click(attributes);
+        expect(screen.queryByText('"red"')).not.toBeInTheDocument();
+    });
+
+    it('names array items by index', () => {
+        render(<DocumentView columns={['owners']} rows={[[['x', 'y']]]} />);
+        fireEvent.click(screen.getByRole('button', {name: 'documentView.expand'}));
+        expect(screen.getByText('0')).toBeInTheDocument();
+        expect(screen.getByText('"y"')).toBeInTheDocument();
+    });
+
+    it('gives empty containers a toggle that opens to nothing', () => {
+        render(<DocumentView columns={['assets']} rows={[[[]]]} />);
+        const toggle = screen.getByRole('button', {name: 'documentView.expand'});
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getAllByText('assets')).toHaveLength(1);
+    });
+
+    it('shows BSON types the way a Mongo shell writes them', () => {
+        render(
+            <DocumentView
+                columns={['_id', 'ref', 'at', 'price']}
+                rows={[
+                    [
+                        {$uuid: '00f5cca7-0987-4c5f-87d4-5671e95697c8'},
+                        {$oid: '65f0c0ffee0123456789abcd'},
+                        {$date: '2026-04-24T22:03:44.845Z'},
+                        {$numberDecimal: '19.99'},
+                    ],
+                ]}
+            />,
+        );
+        expect(
+            screen.getByText("UUID('00f5cca7-0987-4c5f-87d4-5671e95697c8')"),
+        ).toBeInTheDocument();
+        expect(screen.getByText("ObjectId('65f0c0ffee0123456789abcd')")).toBeInTheDocument();
+        expect(screen.getByText('2026-04-24T22:03:44.845Z')).toBeInTheDocument();
+        expect(screen.getByText("Decimal128('19.99')")).toBeInTheDocument();
+    });
+
+    it('does not fold a typed value as if it were a nested object', () => {
+        render(<DocumentView columns={['_id']} rows={[[{$uuid: 'u'}]]} />);
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('decodes typed values inside nested objects and arrays', () => {
+        render(<DocumentView columns={['owners']} rows={[[[{id: {$uuid: 'u-1'}}]]]} />);
+        fireEvent.click(screen.getAllByRole('button', {name: 'documentView.expand'})[0]);
+        fireEvent.click(screen.getAllByRole('button', {name: 'documentView.expand'})[0]);
+        expect(screen.getByText("UUID('u-1')")).toBeInTheDocument();
+    });
+
+    it('shows numbers and booleans as written', () => {
+        render(<DocumentView columns={['n', 'ok']} rows={[[42, false]]} />);
+        expect(screen.getByText('42')).toBeInTheDocument();
+        expect(screen.getByText('false')).toBeInTheDocument();
+    });
+
+    it('cuts a very long string and keeps the full text in the tooltip', () => {
+        const long = 'x'.repeat(500);
+        render(<DocumentView columns={['text']} rows={[[long]]} />);
+        const shown = screen.getByTitle(long);
+        expect(shown.textContent?.length).toBeLessThan(long.length);
+        expect(shown.textContent).toContain('…');
+    });
+
+    it('lets the user select and copy values, despite the app-wide no-select rule', () => {
+        render(<DocumentView columns={['name']} rows={[['Ana']]} />);
+        expect(screen.getByRole('list').className).toContain('select-text');
+        // The fold toggles stay out of a selection.
+        render(<DocumentView columns={['owners']} rows={[[['x']]]} />);
+        expect(screen.getByRole('button').className).toContain('select-none');
+    });
+
+    it('says so when there are no documents', () => {
+        render(<DocumentView columns={columns} rows={[]} />);
+        expect(screen.getByText('documentView.noDocuments')).toBeInTheDocument();
+        expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    });
+
+    it('renders a bounded number of documents and loads more on request', () => {
+        const rows = Array.from({length: DOCUMENT_RENDER_LIMIT + 5}, (_, i) => [String(i)]);
+        render(<DocumentView columns={['_id']} rows={rows} />);
+        expect(screen.getAllByRole('listitem')).toHaveLength(DOCUMENT_RENDER_LIMIT);
+        fireEvent.click(screen.getByRole('button', {name: 'documentView.showMore'}));
+        expect(screen.getAllByRole('listitem')).toHaveLength(DOCUMENT_RENDER_LIMIT + 5);
+        expect(
+            screen.queryByRole('button', {name: 'documentView.showMore'}),
+        ).not.toBeInTheDocument();
+    });
+});

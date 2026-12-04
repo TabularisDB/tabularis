@@ -1,7 +1,7 @@
 import type {QueryResult} from '@/types/editor';
 
 /** Which presentation a result panel shows. */
-export type ResultView = 'grid' | 'chart';
+export type ResultView = 'grid' | 'chart' | 'documents';
 
 /** Chart types offered for ordinary query results. */
 export const RESULT_CHART_TYPES = ['bar', 'line', 'area', 'scatter', 'pie'] as const;

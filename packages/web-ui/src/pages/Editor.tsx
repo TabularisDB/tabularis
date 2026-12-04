@@ -137,6 +137,7 @@ import {LazyResultChart} from '@/components/ui/LazyResultChart';
 import {totalPageCount} from '@/utils/pagination';
 import {batchSnapshotLimit, isSnapshotResult, snapshotPage} from '@/utils/batchSnapshot';
 import {ResultViewToggle} from '@/components/ui/ResultViewToggle';
+import type {ResultView} from '@/utils/resultChart';
 import {TransposeIcon} from '@/components/icons/TransposeIcon';
 import {HiddenColumnsIndicator} from '@/components/ui/HiddenColumnsIndicator';
 import {NewRowModal} from '@/components/modals/NewRowModal';
@@ -181,6 +182,9 @@ import {extractQueryParams, interpolateQueryParams} from '@/utils/queryParameter
 import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
+import {isDocumentParadigm} from '@/utils/documentView';
+import {flattenExtendedRows} from '@/utils/extendedJson';
+import {DocumentView} from '@/components/ui/DocumentView';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {notifyQueryFinished} from '@/utils/queryNotification';
 import {
@@ -678,8 +682,35 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Grid | Chart toggle for a query tab's single result (table tabs keep the grid).
     const resultChartEnabled =
         !!activeTab && !isTableTab && (activeTab.result?.columns.length ?? 0) > 0;
-    const resultChart = useResultChartState(resultChartEnabled ? activeTab.id : null);
+    // Document databases also get a read-only Documents view, which is their default.
+    const isDocumentDriver = isDocumentParadigm(
+        allDrivers.find((driver) => driver.id === activeDriver)?.paradigms,
+    );
+    const documentViewEnabled = isDocumentDriver && (activeTab?.result?.columns.length ?? 0) > 0;
+    // The grid shows and edits plain text, so it gets BSON types (ids, dates) without their
+    // Extended JSON wrappers; the Documents view keeps them to show the types.
+    const activeResultRows = activeTab?.result?.rows;
+    const gridRows = useMemo(
+        () =>
+            isDocumentDriver && activeResultRows
+                ? flattenExtendedRows(activeResultRows)
+                : activeResultRows,
+        [isDocumentDriver, activeResultRows],
+    );
+    const resultViewEnabled = resultChartEnabled || documentViewEnabled;
+    const resultViews: ResultView[] = [
+        'grid',
+        ...(documentViewEnabled ? (['documents'] as const) : []),
+        ...(resultChartEnabled ? (['chart'] as const) : []),
+    ];
+    const resultChart = useResultChartState(
+        resultViewEnabled ? (activeTab?.id ?? null) : null,
+        documentViewEnabled ? 'documents' : 'grid',
+    );
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
+    const showDocumentView = documentViewEnabled && resultChart.view === 'documents';
+    // Grid-only chrome (transpose, row actions, hidden columns) hides in the other views.
+    const showAltView = showResultChart || showDocumentView;
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
         activeTab?.id ?? null,
@@ -1220,7 +1251,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Row and copy actions act on the grid, so Chart view leaves them out. It keeps the
     // pending-changes bar while there is something to submit or roll back.
     const showDataToolbar =
-        !!activeTab?.activeTable && !!activeTab.result && (!showResultChart || hasPendingChanges);
+        !!activeTab?.activeTable && !!activeTab.result && (!showAltView || hasPendingChanges);
 
     useLayoutEffect(() => {
         tabsRef.current = tabs;
@@ -6459,6 +6490,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialLimit={activeTab?.limitClause}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
+                            queryStyle={isDocumentDriver ? 'document' : 'sql'}
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}
@@ -6771,7 +6803,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 )}
                                             </span>
 
-                                            {!showResultChart && (
+                                            {!showAltView && (
                                                 <HiddenColumnsIndicator
                                                     columns={activeTab.result.columns}
                                                     hidden={resultHiddenColumns.hidden}
@@ -6788,7 +6820,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                                         {/* Shown for every grid result, not only table results, so
                                             a transposed tab can always switch back. */}
-                                        {!showResultChart && (
+                                        {!showAltView && (
                                             <button
                                                 type="button"
                                                 onClick={() =>
@@ -6813,9 +6845,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             </button>
                                         )}
 
-                                        {resultChartEnabled && (
+                                        {resultViewEnabled && (
                                             <ResultViewToggle
-                                                className={showResultChart ? 'ml-auto' : undefined}
+                                                className={showAltView ? 'ml-auto' : undefined}
+                                                views={resultViews}
                                                 view={resultChart.view}
                                                 onChange={resultChart.setView}
                                             />
@@ -6968,7 +7001,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 {/* Data Manipulation Toolbar (Below Header) */}
                                 {showDataToolbar && (
                                     <div className="@container p-1 px-2 bg-elevated border-b border-default flex items-center gap-2 flex-wrap">
-                                        {!showResultChart && !driverReadonly && (
+                                        {!showAltView && !driverReadonly && (
                                             <div className="flex items-center gap-1">
                                                 <button
                                                     onClick={handleNewRow}
@@ -6993,11 +7026,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             </div>
                                         )}
 
-                                        {!showResultChart && (
+                                        {!showAltView && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
-                                        {!showResultChart && (
+                                        {!showAltView && (
                                             <div className="flex items-center gap-1 text-secondary">
                                                 <Copy size={13} className="shrink-0" />
                                                 <select
@@ -7064,7 +7097,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         )}
 
                                         {/* Separator */}
-                                        {!showResultChart && showPendingChangesBar && (
+                                        {!showAltView && showPendingChangesBar && (
                                             <div className="w-[1px] h-4 bg-surface-secondary mx-1"></div>
                                         )}
 
@@ -7175,13 +7208,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             onShowGrid={() => resultChart.setView('grid')}
                                             isRefreshing={!!activeTab.isLoading}
                                         />
+                                    ) : showDocumentView && activeTab.result ? (
+                                        <div className="flex-1 min-h-0 overflow-hidden">
+                                            <DocumentView
+                                                columns={activeTab.result.columns}
+                                                rows={activeTab.result.rows}
+                                            />
+                                        </div>
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <DataGrid
                                                 ref={dataGridCommandTargetRef}
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}-${Object.keys(activeTab.pendingInsertions || {}).length}`}
                                                 columns={activeTab.result?.columns || []}
-                                                data={activeTab.result?.rows || []}
+                                                data={gridRows || []}
                                                 tableName={activeTab.activeTable}
                                                 pkColumns={rowIdentity?.columns ?? null}
                                                 isKeyless={rowIdentity?.isKeyless}
