@@ -1724,7 +1724,9 @@
     "waiting": "Warten auf Ihren Sicherheitsschlüssel — zum Bestätigen berühren."
   },
   "dateInput": {
-    "useShownValue": "Diesen Wert verwenden"
+    "useShownValue": "Diesen Wert verwenden",
+    "day": "Tag",
+    "month": "Monat"
   },
   "dataGrid": {
     "jumpToColumn": "Zu Spalte springen",

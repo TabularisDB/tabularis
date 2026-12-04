@@ -1,4 +1,5 @@
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {chooseOption} from '../../support/select';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {DumpDatabaseModal} from '@/components/modals/DumpDatabaseModal';
@@ -63,7 +64,7 @@ describe('DumpDatabaseModal', () => {
                 tables={['ONE_TABLE']}
             />,
         );
-        fireEvent.change(await screen.findByRole('combobox'), {target: {value: 'opaque'}});
+        chooseOption(await screen.findByLabelText(/format/i), 'Opaque backup (.bin)');
         expect(screen.queryByRole('checkbox')).toBeNull();
         expect(screen.getByText('Whole-file plugin backup')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', {name: /export/i}));

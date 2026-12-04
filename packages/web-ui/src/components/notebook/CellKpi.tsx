@@ -51,21 +51,21 @@ export function CellKpi({result, error, config, onConfigChange, readOnly = false
                         <CompactSelect
                             id={`${id}-column`}
                             value={config.column}
-                            onChange={(e) => onConfigChange({...config, column: e.target.value})}
-                        >
-                            {columnMissing && (
-                                <option value={config.column}>
-                                    {t('editor.notebook.kpiMissingColumnOption', {
-                                        column: config.column,
-                                    })}
-                                </option>
-                            )}
-                            {columns.map((col) => (
-                                <option key={col} value={col}>
-                                    {col}
-                                </option>
-                            ))}
-                        </CompactSelect>
+                            options={[
+                                ...(columnMissing
+                                    ? [
+                                          {
+                                              value: config.column,
+                                              label: t('editor.notebook.kpiMissingColumnOption', {
+                                                  column: config.column,
+                                              }),
+                                          },
+                                      ]
+                                    : []),
+                                ...columns.map((col) => ({value: col, label: col})),
+                            ]}
+                            onChange={(column) => onConfigChange({...config, column})}
+                        />
                     </div>
                     <div className="flex items-center gap-1.5">
                         <label htmlFor={`${id}-label`} className={fieldLabelClass}>
