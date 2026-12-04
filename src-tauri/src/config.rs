@@ -113,6 +113,15 @@ pub struct AppConfig {
     pub sticky_column_headers: Option<bool>,
     /// Alternate the background of data grid rows. Default: false.
     pub result_zebra_stripes: Option<bool>,
+    /// Data grid row density: `"comfortable"` (35 px rows) or `"compact"`
+    /// (shorter rows that follow the font size). Default: `"comfortable"`.
+    pub result_grid_density: Option<String>,
+    /// Where the editor's open tabs sit: `"horizontal"` (along the top) or
+    /// `"vertical"` (down the left). Default: `"horizontal"`.
+    pub tab_layout: Option<String>,
+    /// Show a thick bar in the active connection's color along the bottom of the
+    /// window, to tell connections apart at a glance. Default: false.
+    pub connection_color_bar: Option<bool>,
     /// Default sort direction on data grid header click: `"asc"` or `"desc"`.
     pub default_sort_direction: Option<String>,
     /// Keep the row editor sidebar in sync with the selected grid row. Default: true.
@@ -192,6 +201,8 @@ pub struct AppConfig {
     /// Enable Vim keybindings (normal/visual/insert modes) in SQL editors. Default: false.
     pub editor_vim_mode: Option<bool>,
     pub run_statement_under_cursor: Option<bool>,
+    /// Show a run button in the SQL editor's gutter beside each statement. Default: true.
+    pub editor_statement_run_buttons: Option<bool>,
     /// Delay destructive-query and production-write confirmations for five seconds. Default: false.
     pub safety_confirmation_delay_enabled: Option<bool>,
     /// Send a desktop notification when a long-running query finishes while the window is unfocused. Default: true.
@@ -866,6 +877,17 @@ mod tests {
         assert!(json.contains("defaultSortDirection"));
         let parsed: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.default_sort_direction.as_deref(), Some("desc"));
+    }
+
+    #[test]
+    fn result_grid_density_serializes_with_camel_case_and_round_trips() {
+        let mut config = AppConfig::default();
+        assert!(config.result_grid_density.is_none());
+        config.result_grid_density = Some("compact".into());
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains("resultGridDensity"));
+        let parsed: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.result_grid_density.as_deref(), Some("compact"));
     }
 
     #[test]
