@@ -135,6 +135,7 @@
     "charactersHint": "Pontos de código Unicode, não clusters de grafemas"
   },
   "common": {
+    "clear": "Limpar",
     "save": "Salvar",
     "close": "Fechar",
     "resizeColumn": "Redimensionar coluna",
@@ -629,7 +630,15 @@
       "title": "Importar de Aplicativo",
       "subtitle": "Importe conexões de outro cliente SQL instalado",
       "previewSubtitle": "Revisar conexões de {{source}}",
-      "notInstalled": "Não instalado",
+      "searchLabel": "Pesquisar fontes de importação",
+      "searchPlaceholder": "Pesquisar apps…",
+      "noSourcesMatch": "Nenhuma fonte corresponde à sua pesquisa.",
+      "viewAllSources": "Ver todas as fontes de importação compatíveis",
+      "groupSourceCount_one": "{{count}} app",
+      "groupSourceCount_other": "{{count}} apps",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Escolha um arquivo de exportação para importar",
       "chooseConfigPath": "Escolha a pasta de configuração do app para importar",
       "connectionsFound_one": "1 conexão encontrada",
@@ -916,6 +925,8 @@
     "queryExecution": "Execução de Consultas",
     "runStatementUnderCursor": "Executar instrução sob o cursor",
     "runStatementUnderCursorDesc": "Quando um script tem várias instruções, executa a que está sob o cursor em vez de mostrar o seletor de consultas. Selecione um texto para executar um intervalo específico.",
+    "editorStatementRunButtons": "Botões de execução ao lado das instruções",
+    "editorStatementRunButtonsDesc": "Mostra um botão de execução na margem do editor SQL na primeira linha de cada instrução. Clicar nele executa essa instrução.",
     "safetyConfirmationDelay": "Atrasar confirmações de segurança",
     "safetyConfirmationDelayDesc": "Desativa os botões de confirmação por cinco segundos para consultas destrutivas e gravações em produção.",
     "notifyLongQueries": "Notificar quando consultas longas terminarem",
@@ -1782,7 +1793,9 @@
     "waiting": "Aguardando sua chave de segurança — toque nela para confirmar."
   },
   "dateInput": {
-    "useShownValue": "Usar este valor"
+    "useShownValue": "Usar este valor",
+    "day": "Dia",
+    "month": "Mês"
   },
   "dataGrid": {
     "jumpToColumn": "Ir para coluna",
@@ -1799,7 +1812,19 @@
       "noResults": "Nenhum resultado",
       "loadedRowsOnly": "Somente linhas carregadas ({{loaded}})",
       "loadedRowsOfTotal": "Somente linhas carregadas ({{loaded}} de {{total}})",
-      "loadedRowsHint": "A busca considera apenas as linhas já carregadas na grade. Filtre a tabela ou refine a consulta para buscar em todas as linhas."
+      "loadedRowsHint": "A busca considera apenas as linhas já carregadas na grade. Filtre a tabela ou refine a consulta para buscar em todas as linhas.",
+      "wholeCell": "Corresponder à célula inteira",
+      "regex": "Usar expressão regular",
+      "invalidRegex": "Expressão regular inválida",
+      "scope": "Buscar em",
+      "allColumns": "Todas as colunas",
+      "selectedColumns": "Colunas selecionadas",
+      "replaceOptions": "Substituir…",
+      "replacement": "Substituir por",
+      "replaceCurrent": "Substituir",
+      "replaceAll": "Substituir tudo",
+      "replaceSummary": "Células substituídas: {{replaced}} · Ignoradas: {{skipped}}",
+      "replaceLoadedRowsHint": "Somente as linhas carregadas podem ser alteradas. As alterações ficam pendentes até serem salvas."
     },
     "noRowIdentity": "Não é possível editar as linhas: \"{{table}}\" não tem chave primária, então a edição exige que o resultado inclua todas as colunas da tabela. Selecione todas as colunas (ex.: SELECT *) ou adicione uma chave primária.",
     "resizeRelatedPanel": "Arraste para redimensionar o painel",
@@ -1807,6 +1832,13 @@
     "keylessDeleteNotFound": "Nenhuma linha correspondeu aos valores originais ao excluir. A tabela não tem chave primária e os dados podem ter mudado: atualize e tente novamente.",
     "newRow": "NOVO",
     "noData": "Nenhum dado para exibir",
+    "selectionSummary": "Resumo da seleção",
+    "selectionCount": "Contagem",
+    "selectionSum": "Soma",
+    "selectionAverage": "Média",
+    "selectionMinimum": "Mínimo",
+    "selectionMaximum": "Máximo",
+    "selectionCopy": "Copiar {{label}}: {{value}}",
     "editRow": "Editar Linha",
     "deleteRow": "Excluir Linha",
     "deleteRows": "Excluir {{count}} linhas",
@@ -1842,8 +1874,10 @@
     "exportedRows": "{{count}} linha(s) exportada(s)",
     "selectColumn": "Selecionar Coluna",
     "deselectColumn": "Desmarcar Coluna",
-    "freezeFirstColumn": "Congelar a primeira coluna",
-    "unfreezeFirstColumn": "Descongelar a primeira coluna",
+    "freezeThroughColumn": "Congelar até esta coluna",
+    "unfreezeColumns": "Descongelar colunas",
+    "freezeThroughRow": "Congelar até esta linha",
+    "unfreezeRows": "Descongelar linhas",
     "columnVisibility": {
       "hideColumn": "Ocultar coluna",
       "hideColumns_one": "Ocultar {{count}} coluna",
@@ -1860,8 +1894,6 @@
       "hiddenLabel_one": "{{count}} coluna oculta",
       "hiddenLabel_other": "{{count}} colunas ocultas"
     },
-    "freezeFirstRow": "Congelar a primeira linha",
-    "unfreezeFirstRow": "Descongelar a primeira linha",
     "resetColumnWidths": "Redefinir largura das colunas",
     "resetLayout": "Redefinir layout",
     "copySelectedColumns": "Copiar Colunas Selecionadas ({{count}})",
@@ -2181,6 +2213,8 @@
     "queryParameters": "Parâmetros da Consulta",
     "formatSql": "Formatar SQL",
     "selectCurrentStatement": "Selecionar a instrução atual",
+    "runStatementOnLine": "Executar a instrução da linha {{line}}",
+    "runStatementGutterTooltip": "Executar esta instrução",
     "convertSelectionToSqlList": "Converter seleção em lista SQL",
     "transformToUppercase": "Converter para maiúsculas",
     "transformToLowercase": "Converter para minúsculas",
@@ -2592,7 +2626,29 @@
       "excludedFromReport": "Excluído do relatório",
       "reportOutdated": "Desatualizado",
       "reportNoOutput": "Sem resultados ainda. Execute o notebook para carregar.",
-      "reportEmpty": "Nenhuma célula está incluída neste relatório."
+      "reportEmpty": "Nenhuma célula está incluída neste relatório.",
+      "scalarRef": {
+          "syntaxHint": "Digite {{ para inserir um escalar SQL: {{value:cell_1.column}} ou {{value:alias.column}}",
+          "helpLabel": "Ajuda",
+          "helpToggle": "Alternar ajuda de sintaxe de referência escalar",
+          "helpDescription": "Referencie um valor SQL de linha única no Markdown. Use cell_N.coluna ou um alias único.",
+          "helpExample": "Exemplo: {{value:cell_1.total}} ou {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Sugestões de referência escalar",
+          "outdatedShort": "desatualizado",
+          "outdatedTooltip": "A consulta da célula SQL mudou desde a última execução",
+          "notRun": "[{{target}}: não executada]",
+          "loading": "[{{target}}: executando…]",
+          "error": "[{{target}}: erro]",
+          "noRows": "[{{target}}: sem linhas]",
+          "multipleRows": "[{{target}}: {{count}} linhas (esperado 1)]",
+          "missingColumn": "[{{target}}: coluna \"{{column}}\" ausente]",
+          "ambiguousColumn": "[{{target}}: coluna ambígua \"{{column}}\"]",
+          "missingCell": "[{{target}}: não encontrada]",
+          "ambiguousCell": "[{{target}}: nome de célula ambíguo]",
+          "notSqlCell": "[{{target}}: não é uma célula SQL]",
+          "invalid": "[referência inválida: {{raw}}]",
+          "cellLabel": "Célula {{number}}"
+      }
     },
     "querySelection": {
       "title": "Selecionar Consulta para Executar",
@@ -3869,6 +3925,28 @@
     "choose": "Selecione um script para revisar suas diferenças antes de incluí-lo.",
     "message": "Mensagem do commit"
   },
+  "linkedFolderSearch": {
+    "title": "Pesquisar em {{name}}",
+    "buttonLabel": "Pesquisar na pasta",
+    "inputPlaceholder": "Pesquisar arquivos SQL…",
+    "clearInput": "Limpar pesquisa",
+    "matchCase": "Diferenciar maiúsculas/minúsculas",
+    "matchesSummary": "{{matches}} em {{files}}",
+    "matchesCount_one": "{{count}} correspondência",
+    "matchesCount_other": "{{count}} correspondências",
+    "filesCount_one": "{{count}} arquivo",
+    "filesCount_other": "{{count}} arquivos",
+    "skippedFiles": "{{count}} ignorados",
+    "truncatedWarning": "Resultados truncados (limite atingido)",
+    "typeToSearch": "Digite para pesquisar nos arquivos SQL desta pasta",
+    "noMatchesTitle": "Nenhuma correspondência encontrada",
+    "noMatchesMessage": "Nenhuma ocorrência de \"{{query}}\" encontrada nesta pasta.",
+    "resultsListLabel": "Resultados da pesquisa",
+    "openInEditor": "Abrir no editor",
+    "selectToPreview": "Selecione uma correspondência para visualizar",
+
+    "linesOmitted": "... {{count}} linhas omitidas ..."
+  },
   "aiInline": {
     "title": "Conclusão de IA em linha",
     "enable": "Sugerir SQL ao digitar",
@@ -4000,5 +4078,19 @@
     "saveBeforeExport": "Salve suas alterações antes de exportar.",
     "discardTitle": "Descartar as notas não salvas?",
     "discardMessage": "Suas alterações nas notas não foram salvas. Fechar agora vai descartá-las."
+  },
+  "appMenu": {
+    "checkForUpdates": "Verificar atualizações…",
+    "settings": "Ajustes…",
+    "website": "Site do Tabularis",
+    "reportIssue": "Relatar um problema…",
+    "discord": "Comunidade no Discord",
+    "newConnection": "Nova conexão…",
+    "openConnections": "Abrir conexões",
+    "commandPalette": "Paleta de Comandos",
+    "quickNavigator": "Navegador Rápido",
+    "searchActions": "Buscar ações",
+    "toggleSidebar": "Alternar barra lateral",
+    "toggleRightSidebar": "Alternar barra lateral direita"
   }
 }

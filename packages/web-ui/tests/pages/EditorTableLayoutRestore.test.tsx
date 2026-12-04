@@ -11,22 +11,33 @@ import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
 import {tableLayoutScope, updateTableLayout} from '@/utils/tableLayout';
 import type {Tab, TableColumn} from '@/types/editor';
 
-const mocks = vi.hoisted(() => ({
-    connectionId: 'connection-1',
-    guard: vi.fn().mockResolvedValue(true),
-    noop: vi.fn(),
-    location: {
-        state: null as Record<string, unknown> | null,
-        pathname: '/editor',
-        key: 'init',
-    },
-    settings: {resultPageSize: 100, csvIncludeHeaders: true, rememberTableLayout: true},
-    capabilities: {schemas: true, sql_dialect: 'postgres', identifier_quote: '"'} as Record<
-        string,
-        unknown
-    >,
-    t: (key: string) => key,
-}));
+const mocks = vi.hoisted(() => {
+    const state = {
+        connectionId: 'connection-1',
+        guard: vi.fn().mockResolvedValue(true),
+        noop: vi.fn(),
+        location: {
+            state: null as Record<string, unknown> | null,
+            pathname: '/editor',
+            key: 'init',
+        },
+        navigate: vi.fn(),
+        settings: {resultPageSize: 100, csvIncludeHeaders: true, rememberTableLayout: true},
+        capabilities: {schemas: true, sql_dialect: 'postgres', identifier_quote: '"'} as Record<
+            string,
+            unknown
+        >,
+        t: (key: string) => key,
+    };
+    state.navigate.mockImplementation(
+        (to: unknown, opts?: {state?: Record<string, unknown> | null}) => {
+            if (typeof to === 'string' && opts && 'state' in opts) {
+                state.location = {...state.location, pathname: to, state: opts.state ?? null};
+            }
+        },
+    );
+    return state;
+});
 
 vi.mock('@/hooks/useTabularisClient', () => import('../support/tauriBackedHooks'));
 vi.mock('@/hooks/usePlatformCapabilities', () => import('../support/tauriBackedHooks'));
@@ -37,7 +48,7 @@ vi.mock('react-i18next', () => ({useTranslation: () => ({t: mocks.t})}));
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 vi.mock('react-router-dom', () => ({
     useLocation: () => mocks.location,
-    useNavigate: () => mocks.noop,
+    useNavigate: () => mocks.navigate,
 }));
 vi.mock('@tauri-apps/api/event', () => ({
     listen: vi.fn().mockResolvedValue(() => {}),
@@ -286,6 +297,7 @@ describe('Editor table layout restore with deferred get_columns', () => {
             resolveColumns(ORDERS_COLUMNS);
             await Promise.resolve();
             await Promise.resolve();
+            await new Promise((r) => setTimeout(r, 0));
         });
 
         const whereInputAfter = container.querySelector<HTMLInputElement>('input[role="combobox"]');
@@ -351,6 +363,7 @@ describe('Editor table layout restore with deferred get_columns', () => {
             rejectColumns(new Error('metadata timeout'));
             await Promise.resolve();
             await Promise.resolve();
+            await new Promise((r) => setTimeout(r, 0));
         });
 
         const whereInputAfter = container.querySelector<HTMLInputElement>('input[role="combobox"]');
@@ -445,6 +458,7 @@ describe('Editor table layout restore with deferred get_columns', () => {
             resolveColumns(ORDERS_COLUMNS);
             await Promise.resolve();
             await Promise.resolve();
+            await new Promise((r) => setTimeout(r, 0));
         });
 
         const tabBWhereAfter = container.querySelector<HTMLInputElement>('input[role="combobox"]');

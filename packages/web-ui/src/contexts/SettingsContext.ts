@@ -134,6 +134,8 @@ export interface Settings {
     /** Enable Vim keybindings in SQL editors. Default: false. */
     editorVimMode?: boolean;
     runStatementUnderCursor?: boolean;
+    /** Show a run button in the SQL editor's gutter beside each statement. Default: true. */
+    editorStatementRunButtons?: boolean;
     /** Case of SQL keywords inserted by autocomplete. Default: "match". */
     autocompleteKeywordCase?: AutocompleteKeywordCase;
     /** Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false. */
@@ -298,6 +300,7 @@ export const DEFAULT_SETTINGS: Settings = {
     editorAcceptSuggestionOnEnter: true,
     editorVimMode: false,
     runStatementUnderCursor: true,
+    editorStatementRunButtons: true,
     autocompleteKeywordCase: 'match',
     sqlDiagnosticsEnabled: false,
     safetyConfirmationDelayEnabled: false,

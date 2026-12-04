@@ -142,6 +142,7 @@
     "charactersHint": "Điểm mã Unicode, không phải cụm grapheme"
   },
   "common": {
+    "clear": "Xóa",
     "save": "Lưu",
     "close": "Đóng",
     "resizeColumn": "Đổi kích thước cột",
@@ -627,7 +628,15 @@
       "title": "Nhập từ ứng dụng khác",
       "subtitle": "Nhập kết nối từ một SQL client khác đã cài trên máy",
       "previewSubtitle": "Xem lại các kết nối từ {{source}}",
-      "notInstalled": "Chưa cài đặt",
+      "searchLabel": "Tìm nguồn nhập",
+      "searchPlaceholder": "Tìm ứng dụng…",
+      "noSourcesMatch": "Không có nguồn nào khớp với tìm kiếm.",
+      "viewAllSources": "Xem tất cả nguồn nhập được hỗ trợ",
+      "groupSourceCount_one": "{{count}} ứng dụng",
+      "groupSourceCount_other": "{{count}} ứng dụng",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Chọn tệp xuất để nhập",
       "chooseConfigPath": "Chọn thư mục cấu hình của ứng dụng để nhập",
       "connectionsFound_one": "Tìm thấy 1 kết nối",
@@ -911,6 +920,8 @@
     "queryExecution": "Thực thi truy vấn",
     "runStatementUnderCursor": "Chạy câu lệnh tại con trỏ",
     "runStatementUnderCursorDesc": "Khi script có nhiều câu lệnh, chạy câu lệnh tại vị trí con trỏ thay vì hiện hộp chọn truy vấn. Bôi đen văn bản để chạy một đoạn cụ thể.",
+    "editorStatementRunButtons": "Nút chạy bên cạnh câu lệnh",
+    "editorStatementRunButtonsDesc": "Hiện nút chạy ở lề trình soạn SQL trên dòng đầu tiên của mỗi câu lệnh. Bấm vào để chạy câu lệnh đó.",
     "safetyConfirmationDelay": "Trì hoãn nút xác nhận an toàn",
     "safetyConfirmationDelayDesc": "Khóa nút xác nhận trong năm giây với các truy vấn mang tính phá hủy và thao tác ghi trên production.",
     "notifyLongQueries": "Thông báo khi truy vấn chạy lâu hoàn tất",
@@ -1769,7 +1780,9 @@
     "waiting": "Đang chờ khóa bảo mật — chạm vào khóa để xác nhận."
   },
   "dateInput": {
-    "useShownValue": "Dùng giá trị này"
+    "useShownValue": "Dùng giá trị này",
+    "day": "Ngày",
+    "month": "Tháng"
   },
   "dataGrid": {
     "jumpToColumn": "Nhảy tới cột",
@@ -1786,7 +1799,19 @@
       "noResults": "Không có kết quả",
       "loadedRowsOnly": "Chỉ các dòng đã tải ({{loaded}})",
       "loadedRowsOfTotal": "Chỉ các dòng đã tải ({{loaded}}/{{total}})",
-      "loadedRowsHint": "Chỉ tìm trong các dòng đã tải vào lưới kết quả. Hãy lọc bảng hoặc điều chỉnh truy vấn để tìm trong tất cả các dòng."
+      "loadedRowsHint": "Chỉ tìm trong các dòng đã tải vào lưới kết quả. Hãy lọc bảng hoặc điều chỉnh truy vấn để tìm trong tất cả các dòng.",
+      "wholeCell": "Khớp toàn bộ ô",
+      "regex": "Dùng biểu thức chính quy",
+      "invalidRegex": "Biểu thức chính quy không hợp lệ",
+      "scope": "Tìm trong",
+      "allColumns": "Tất cả các cột",
+      "selectedColumns": "Các cột đã chọn",
+      "replaceOptions": "Thay thế…",
+      "replacement": "Thay bằng",
+      "replaceCurrent": "Thay thế",
+      "replaceAll": "Thay thế tất cả",
+      "replaceSummary": "Số ô đã thay: {{replaced}} · Bỏ qua: {{skipped}}",
+      "replaceLoadedRowsHint": "Chỉ có thể thay thế trong các dòng đã tải. Các thay đổi chỉ có hiệu lực sau khi lưu."
     },
     "noRowIdentity": "Không sửa được dòng: \"{{table}}\" không có khóa chính, nên muốn sửa thì kết quả phải chứa đủ mọi cột của bảng. Hãy chọn tất cả cột (ví dụ SELECT *) hoặc thêm khóa chính.",
     "resizeRelatedPanel": "Kéo để đổi kích thước bảng",
@@ -1794,6 +1819,13 @@
     "keylessDeleteNotFound": "Không có dòng nào khớp với giá trị ban đầu khi xóa. Bảng không có khóa chính và dữ liệu có thể đã thay đổi — hãy làm mới rồi thử lại.",
     "newRow": "MỚI",
     "noData": "Không có dữ liệu để hiển thị",
+    "selectionSummary": "Tóm tắt lựa chọn",
+    "selectionCount": "Số ô",
+    "selectionSum": "Tổng",
+    "selectionAverage": "Trung bình",
+    "selectionMinimum": "Tối thiểu",
+    "selectionMaximum": "Tối đa",
+    "selectionCopy": "Sao chép {{label}}: {{value}}",
     "editRow": "Sửa dòng",
     "deleteRow": "Xóa dòng",
     "deleteRows": "Xóa {{count}} dòng",
@@ -1827,8 +1859,10 @@
     "exportedRows": "Đã xuất {{count}} dòng",
     "selectColumn": "Chọn cột",
     "deselectColumn": "Bỏ chọn cột",
-    "freezeFirstColumn": "Cố định cột đầu tiên",
-    "unfreezeFirstColumn": "Bỏ cố định cột đầu tiên",
+    "freezeThroughColumn": "Cố định đến cột này",
+    "unfreezeColumns": "Bỏ cố định các cột",
+    "freezeThroughRow": "Cố định đến dòng này",
+    "unfreezeRows": "Bỏ cố định các dòng",
     "resetLayout": "Đặt lại bố cục",
     "columnVisibility": {
       "hideColumn": "Ẩn cột",
@@ -1846,8 +1880,6 @@
       "hiddenLabel_one": "{{count}} cột đã ẩn",
       "hiddenLabel_other": "{{count}} cột đã ẩn"
     },
-    "freezeFirstRow": "Cố định dòng đầu tiên",
-    "unfreezeFirstRow": "Bỏ cố định dòng đầu tiên",
     "copySelectedColumns": "Sao chép các cột đã chọn ({{count}})",
     "copyRangeN": "Sao chép vùng ({{rows}}×{{cols}})",
     "copyAllRows": "Sao chép tất cả ({{count}})",
@@ -2150,6 +2182,8 @@
     "queryParameters": "Tham số truy vấn",
     "formatSql": "Định dạng SQL",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
+    "runStatementOnLine": "Chạy câu lệnh ở dòng {{line}}",
+    "runStatementGutterTooltip": "Chạy câu lệnh này",
     "convertSelectionToSqlList": "Chuyển vùng chọn thành danh sách SQL",
     "transformToUppercase": "Chuyển thành chữ hoa",
     "transformToLowercase": "Chuyển thành chữ thường",
@@ -2560,7 +2594,29 @@
       "excludedFromReport": "Đã loại khỏi báo cáo",
       "reportOutdated": "Đã cũ",
       "reportNoOutput": "Chưa có kết quả. Chạy notebook để tải dữ liệu.",
-      "reportEmpty": "Không có ô nào được bao gồm trong báo cáo này."
+      "reportEmpty": "Không có ô nào được bao gồm trong báo cáo này.",
+      "scalarRef": {
+          "syntaxHint": "Nhập {{ để chèn giá trị vô hướng SQL: {{value:cell_1.column}} hoặc {{value:alias.column}}",
+          "helpLabel": "Trợ giúp",
+          "helpToggle": "Bật/tắt trợ giúp cú pháp tham chiếu vô hướng",
+          "helpDescription": "Tham chiếu giá trị ô SQL một dòng trong Markdown. Dùng cell_N.column hoặc bí danh ô duy nhất.",
+          "helpExample": "Ví dụ: {{value:cell_1.total}} hoặc {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Gợi ý tham chiếu vô hướng",
+          "outdatedShort": "lỗi thời",
+          "outdatedTooltip": "Truy vấn của ô SQL được tham chiếu đã thay đổi kể từ lần chạy cuối",
+          "notRun": "[{{target}}: chưa chạy]",
+          "loading": "[{{target}}: đang chạy…]",
+          "error": "[{{target}}: lỗi]",
+          "noRows": "[{{target}}: không có dòng]",
+          "multipleRows": "[{{target}}: {{count}} dòng (cần 1)]",
+          "missingColumn": "[{{target}}: thiếu cột \"{{column}}\"]",
+          "ambiguousColumn": "[{{target}}: cột \"{{column}}\" mơ hồ]",
+          "missingCell": "[{{target}}: không tìm thấy]",
+          "ambiguousCell": "[{{target}}: tên ô mơ hồ]",
+          "notSqlCell": "[{{target}}: không phải ô SQL]",
+          "invalid": "[tham chiếu không hợp lệ: {{raw}}]",
+          "cellLabel": "Ô {{number}}"
+      }
     },
     "querySelection": {
       "title": "Chọn truy vấn để chạy",
@@ -3805,6 +3861,28 @@
     "choose": "Chọn tập lệnh để xem lại khác biệt trước khi bao gồm.",
     "message": "Thông điệp commit"
   },
+  "linkedFolderSearch": {
+    "title": "Tìm kiếm trong {{name}}",
+    "buttonLabel": "Tìm kiếm thư mục",
+    "inputPlaceholder": "Tìm kiếm tệp SQL…",
+    "clearInput": "Xóa tìm kiếm",
+    "matchCase": "Phân biệt chữ hoa/thường",
+    "matchesSummary": "{{matches}} trong {{files}}",
+    "matchesCount_one": "{{count}} kết quả khớp",
+    "matchesCount_other": "{{count}} kết quả khớp",
+    "filesCount_one": "{{count}} tệp",
+    "filesCount_other": "{{count}} tệp",
+    "skippedFiles": "Đã bỏ qua {{count}}",
+    "truncatedWarning": "Kết quả bị cắt bớt (đã đạt giới hạn)",
+    "typeToSearch": "Nhập để tìm kiếm trong các tệp SQL của thư mục này",
+    "noMatchesTitle": "Không tìm thấy kết quả",
+    "noMatchesMessage": "Không tìm thấy \"{{query}}\" trong thư mục này.",
+    "resultsListLabel": "Kết quả tìm kiếm",
+    "openInEditor": "Mở trong Trình soạn thảo",
+    "selectToPreview": "Chọn một kết quả để xem trước",
+
+    "linesOmitted": "... đã ẩn {{count}} dòng ..."
+  },
   "aiInline": {
     "title": "Hoàn thành AI nội tuyến",
     "enable": "Gợi ý SQL khi nhập",
@@ -3929,5 +4007,19 @@
     "saveBeforeExport": "Hãy lưu thay đổi trước khi xuất.",
     "discardTitle": "Bỏ các ghi chú chưa lưu?",
     "discardMessage": "Các thay đổi trong ghi chú chưa được lưu. Đóng bây giờ sẽ mất các thay đổi đó."
+  },
+  "appMenu": {
+    "checkForUpdates": "Kiểm tra cập nhật…",
+    "settings": "Cài đặt…",
+    "website": "Trang web Tabularis",
+    "reportIssue": "Báo cáo sự cố…",
+    "discord": "Cộng đồng Discord",
+    "newConnection": "Kết nối mới…",
+    "openConnections": "Mở danh sách kết nối",
+    "commandPalette": "Bảng lệnh",
+    "quickNavigator": "Điều hướng nhanh",
+    "searchActions": "Tìm thao tác",
+    "toggleSidebar": "Bật/tắt thanh bên",
+    "toggleRightSidebar": "Bật/tắt thanh bên phải"
   }
 }
