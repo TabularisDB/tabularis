@@ -142,6 +142,7 @@
     "charactersHint": "Unicode コードポイント数(書記素クラスターではありません)"
   },
   "common": {
+    "clear": "クリア",
     "save": "保存",
     "close": "閉じる",
     "resizeColumn": "列のサイズを変更",
@@ -904,6 +905,8 @@
     "queryExecution": "クエリの実行",
     "runStatementUnderCursor": "カーソル位置のステートメントを実行",
     "runStatementUnderCursorDesc": "スクリプトに複数のステートメントがある場合、クエリ選択画面を表示せずにカーソル位置のステートメントを実行します。特定の範囲を実行するにはテキストを選択してください。",
+    "editorStatementRunButtons": "ステートメント横の実行ボタン",
+    "editorStatementRunButtonsDesc": "SQL エディターの余白で、各ステートメントの最初の行に実行ボタンを表示します。クリックするとそのステートメントを実行します。",
     "safetyConfirmationDelay": "安全確認を遅延",
     "safetyConfirmationDelayDesc": "破壊的なクエリと本番環境への書き込みでは、確認ボタンを5秒間無効にします。",
     "notifyLongQueries": "長時間のクエリ終了時に通知",
@@ -1811,8 +1814,10 @@
     "exportedRows": "{{count}} 行をエクスポートしました",
     "selectColumn": "列を選択",
     "deselectColumn": "列の選択を解除",
-    "freezeFirstColumn": "最初の列を固定",
-    "unfreezeFirstColumn": "最初の列の固定を解除",
+    "freezeThroughColumn": "この列まで固定",
+    "unfreezeColumns": "列の固定を解除",
+    "freezeThroughRow": "この行まで固定",
+    "unfreezeRows": "行の固定を解除",
     "columnVisibility": {
       "hideColumn": "カラムを非表示",
       "hideColumns_one": "{{count}} 個のカラムを非表示",
@@ -1829,8 +1834,6 @@
       "hiddenLabel_one": "{{count}} 個の非表示カラム",
       "hiddenLabel_other": "{{count}} 個の非表示カラム"
     },
-    "freezeFirstRow": "最初の行を固定",
-    "unfreezeFirstRow": "最初の行の固定を解除",
     "resetColumnWidths": "列幅をリセット",
     "copySelectedColumns": "選択した列をコピー（{{count}}）",
     "copyRangeN": "範囲をコピー（{{rows}}×{{cols}}）",
@@ -2144,6 +2147,8 @@
     "queryParameters": "クエリパラメータ",
     "formatSql": "SQLをフォーマット",
     "selectCurrentStatement": "現在のステートメントを選択",
+    "runStatementOnLine": "{{line}} 行目のステートメントを実行",
+    "runStatementGutterTooltip": "このステートメントを実行",
     "convertSelectionToSqlList": "選択範囲をSQLリストに変換",
     "transformToUppercase": "大文字に変換",
     "transformToLowercase": "小文字に変換",
@@ -2553,7 +2558,29 @@
       "excludedFromReport": "レポートから除外されています",
       "reportOutdated": "古い結果",
       "reportNoOutput": "まだ出力がありません。ノートブックを実行して結果を読み込んでください。",
-      "reportEmpty": "このレポートに含まれるセルがありません。"
+      "reportEmpty": "このレポートに含まれるセルがありません。",
+      "scalarRef": {
+          "syntaxHint": "{{ を入力して SQL スカラー値を挿入: {{value:cell_1.column}} または {{value:alias.column}}",
+          "helpLabel": "ヘルプ",
+          "helpToggle": "スカラー参照構文のヘルプを切り替え",
+          "helpDescription": "Markdown 内で 1 行の SQL セル値を参照します。cell_N.column または一意のセルエイリアスを使用します。",
+          "helpExample": "例: {{value:cell_1.total}} または {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "スカラー参照の候補",
+          "outdatedShort": "古い結果",
+          "outdatedTooltip": "参照先の SQL セルのクエリが前回の実行から変更されています",
+          "notRun": "[{{target}}: 未実行]",
+          "loading": "[{{target}}: 実行中…]",
+          "error": "[{{target}}: エラー]",
+          "noRows": "[{{target}}: 行なし]",
+          "multipleRows": "[{{target}}: {{count}} 行 (1 行のみ有効)]",
+          "missingColumn": "[{{target}}: 列 \"{{column}}\" がありません]",
+          "ambiguousColumn": "[{{target}}: 列 \"{{column}}\" が曖昧です]",
+          "missingCell": "[{{target}}: 見つかりません]",
+          "ambiguousCell": "[{{target}}: セル名が曖昧です]",
+          "notSqlCell": "[{{target}}: SQL セルではありません]",
+          "invalid": "[無効な参照: {{raw}}]",
+          "cellLabel": "セル {{number}}"
+      }
     },
     "querySelection": {
       "title": "実行するクエリを選択",
@@ -3779,6 +3806,28 @@
     "diff": "確認したファイルの差分",
     "choose": "スクリプトを選択し、含める前に差分を確認してください。",
     "message": "コミットメッセージ"
+  },
+  "linkedFolderSearch": {
+    "title": "{{name}} 内を検索",
+    "buttonLabel": "フォルダー内を検索",
+    "inputPlaceholder": "SQLファイルを検索…",
+    "clearInput": "検索をクリア",
+    "matchCase": "大文字と小文字を区別",
+    "matchesSummary": "{{files}} で {{matches}}",
+    "matchesCount_one": "{{count}} 件の一致",
+    "matchesCount_other": "{{count}} 件の一致",
+    "filesCount_one": "{{count}} 個のファイル",
+    "filesCount_other": "{{count}} 個のファイル",
+    "skippedFiles": "{{count}} 件スキップ",
+    "truncatedWarning": "結果が切り詰められました（上限に達しました）",
+    "typeToSearch": "このフォルダー内のSQLファイルを検索するキーワードを入力",
+    "noMatchesTitle": "一致するものが見つかりません",
+    "noMatchesMessage": "このフォルダー内に「{{query}}」は見つかりませんでした。",
+    "resultsListLabel": "検索結果",
+    "openInEditor": "エディタで開く",
+    "selectToPreview": "プレビューする項目をリストから選択",
+
+    "linesOmitted": "... {{count}} 行省略 ..."
   },
   "aiInline": {
     "title": "AIインライン補完",

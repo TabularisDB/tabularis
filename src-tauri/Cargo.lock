@@ -5767,6 +5767,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust_xlsxwriter"
+version = "0.105.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2eedbb371a442ed16337a70bcbe143a1a4a2ecea6b0339dd0a62aa763a10604a"
+dependencies = [
+ "tempfile",
+ "zip 9.4.1",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6841,6 +6851,7 @@ dependencies = [
  "russh",
  "russh-keys",
  "rust_decimal",
+ "rust_xlsxwriter",
  "rustls",
  "rustls-pemfile",
  "rustls-platform-verifier",

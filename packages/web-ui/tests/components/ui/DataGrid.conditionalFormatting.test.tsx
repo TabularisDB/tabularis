@@ -249,7 +249,7 @@ describe('DataGrid conditional formatting (#991)', () => {
         seed(rules);
         const {container} = render(<Grid />);
         fireEvent.contextMenu(headerOf(container, 0));
-        fireEvent.click(screen.getByText('dataGrid.freezeFirstColumn'));
+        fireEvent.click(screen.getByText('dataGrid.freezeThroughColumn'));
 
         // The frozen cell paints an opaque backdrop over the row tint, so the
         // backdrop itself carries the rule's tone.
@@ -274,7 +274,7 @@ describe('DataGrid conditional formatting (#991)', () => {
         seed(rules);
         const {container} = render(<Grid transposed />);
         fireEvent.contextMenu(headerOf(container, 0));
-        fireEvent.click(screen.getByText('dataGrid.freezeFirstRow'));
+        fireEvent.click(screen.getByText('dataGrid.freezeThroughRow'));
 
         // The tint sits on the cell itself and is repainted above the backdrop.
         expect(cellAt(container, 1, 0)).toHaveClass('sticky');

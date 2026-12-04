@@ -17,7 +17,7 @@ use crate::application::{
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    ManagedConnectionPolicy, PolicyDenial,
+    ManagedConnectionPolicy, PolicyDenial, RequestLease,
 };
 use crate::models::{
     ColumnDefinition, ConnectionAppearance, ConnectionParams, K8sConnectionInput, RoutineCallArg,
@@ -295,6 +295,7 @@ enum GenericExportRpcCommand {
     ExportQuery,
     ExportTable,
     CancelExport,
+    ExportRowsToXlsx,
     ExportAiActivityJson,
     ExportAiActivityCsv,
     ExportAiSessionAsNotebook,
@@ -1272,6 +1273,13 @@ struct QueryExportRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RowsXlsxExportRequest {
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AiSessionExportRequest {
     session_id: String,
 }
@@ -1710,7 +1718,7 @@ impl RpcDispatcher {
                 )
             }
         };
-        let _concurrency_permit = match self.concurrency.try_acquire(session_id) {
+        let concurrency_permit = match self.concurrency.try_acquire(session_id) {
             Ok(permit) => permit,
             Err(RpcAdmissionError::SessionBusy) => {
                 return failure(
@@ -1751,6 +1759,7 @@ impl RpcDispatcher {
             cancellation_id,
             authorization: granted_authorization,
             session_id,
+            lease: RequestLease::new(concurrency_permit),
         };
         let scrub_context = context.clone();
         let invocation = self.invoke(command, context, &body, granted_authorization);
@@ -2509,6 +2518,7 @@ impl GenericExportRpcCommand {
             "export_query_to_file" => Self::ExportQuery,
             "export_table_to_sql" => Self::ExportTable,
             "cancel_export" => Self::CancelExport,
+            "export_rows_to_xlsx" => Self::ExportRowsToXlsx,
             "export_ai_activity_json" => Self::ExportAiActivityJson,
             "export_ai_activity_csv" => Self::ExportAiActivityCsv,
             "export_ai_session_as_notebook" => Self::ExportAiSessionAsNotebook,
@@ -2519,7 +2529,9 @@ impl GenericExportRpcCommand {
 
     fn authorization(self) -> AuthorizationLevel {
         match self {
-            Self::ExportQuery | Self::CancelExport => AuthorizationLevel::Database,
+            Self::ExportQuery | Self::CancelExport | Self::ExportRowsToXlsx => {
+                AuthorizationLevel::Database
+            }
             Self::ExportTable
             | Self::ExportAiActivityJson
             | Self::ExportAiActivityCsv
@@ -3095,6 +3107,13 @@ fn decode_generic_export_command(
             let request: ConnectionIdRequest = decode_payload(body)?;
             GenericExportCommand::CancelExport {
                 connection_id: request.connection_id,
+            }
+        }
+        GenericExportRpcCommand::ExportRowsToXlsx => {
+            let request: RowsXlsxExportRequest = decode_payload(body)?;
+            GenericExportCommand::ExportRowsToXlsx {
+                columns: request.columns,
+                rows: request.rows,
             }
         }
         GenericExportRpcCommand::ExportAiActivityJson => {

@@ -89,6 +89,8 @@ tauri-plugin-opener = { version = "2", optional = true }
 once_cell = "1.20"
 csv = "1.4.0"
 calamine = { version = "0.39.0", features = ["dates"] }
+# Excel (.xlsx) export. constant_memory streams rows to a temp file.
+rust_xlsxwriter = { version = "0.105", features = ["constant_memory"] }
 reqwest = { version = "0.13.1", features = ["json", "socks"] }
 # tabularium-sdk pins reqwest 0.12; keep a renamed dep so we can inject a
 # proxied client without colliding with the app's 0.13 Client type.

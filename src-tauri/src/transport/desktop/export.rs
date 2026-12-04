@@ -12,6 +12,25 @@ pub async fn cancel_export(
 }
 
 #[tauri::command]
+pub async fn export_rows_to_xlsx(
+    runtime: State<'_, RuntimeContext>,
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
+    file_path: String,
+) -> Result<Option<crate::application::connection_files::GeneratedFile>, String> {
+    crate::application::generic_exports::export_rows_to_xlsx(
+        runtime.inner(),
+        columns,
+        rows,
+        crate::application::generic_exports::ExportDestination::ServerPath(PathBuf::from(
+            file_path,
+        )),
+        crate::application::RequestLease::default(),
+    )
+    .await
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn export_query_to_file(
     runtime: State<'_, RuntimeContext>,
