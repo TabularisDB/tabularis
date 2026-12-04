@@ -3,7 +3,6 @@ import {
     FROZEN_FIELD_BOUNDARY_CLASS,
     TRANSPOSED_FIELD_LABEL_CLASS,
     TRANSPOSED_FROZEN_FIELD_LABEL_CLASS,
-    TRANSPOSED_FIELD_LABEL_WIDTH,
     TRANSPOSED_RECORD_WIDTH,
 } from '@/utils/dataGrid';
 import {getFindMatchState} from '@/utils/gridFind';
@@ -41,6 +40,7 @@ export interface MemoTransposedRowProps {
     /** Header content for the field label (name, sort state, type tooltip). */
     label: React.ReactNode;
     isFieldSelected: boolean;
+    fieldLabelWidth: number;
     onLabelContextMenu: (e: React.MouseEvent, colIndex: number) => void;
     records: TransposedRecord[];
     paddingLeft: number;
@@ -71,6 +71,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
     colIndex,
     label,
     isFieldSelected,
+    fieldLabelWidth,
     onLabelContextMenu,
     records,
     paddingLeft,
@@ -101,7 +102,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                 data-col-index={colIndex}
                 onContextMenu={(e) => onLabelContextMenu(e, colIndex)}
                 style={{
-                    width: TRANSPOSED_FIELD_LABEL_WIDTH,
+                    width: fieldLabelWidth,
                     top: frozenTop ?? undefined,
                 }}
                 className={`${

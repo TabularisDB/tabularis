@@ -1794,6 +1794,10 @@
     "useShownValue": "Usa questo valore"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "Modifica cella",
+      "actions": "Altre azioni"
+    },
     "jumpToColumn": "Vai alla colonna",
     "searchColumns": "Cerca colonne",
     "noMatchingColumns": "Nessuna colonna corrispondente",
@@ -3121,6 +3125,8 @@
     "wrapLines": "A capo automatico"
   },
   "rowEditor": {
+    "resetDraft": "Ripristina bozza",
+    "stageChanges": "Prepara modifiche",
     "title": "Modifica Riga",
     "subtitle": "Riga #{{row}}",
     "save": "Salva Modifiche",

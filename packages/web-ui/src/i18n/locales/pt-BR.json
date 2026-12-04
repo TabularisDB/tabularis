@@ -1794,6 +1794,10 @@
     "useShownValue": "Usar este valor"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "Editar célula",
+      "actions": "Mais ações"
+    },
     "jumpToColumn": "Ir para coluna",
     "searchColumns": "Buscar colunas",
     "noMatchingColumns": "Nenhuma coluna correspondente",
@@ -3174,6 +3178,8 @@
     "wrapLines": "Quebrar linhas"
   },
   "rowEditor": {
+    "resetDraft": "Redefinir rascunho",
+    "stageChanges": "Preparar alterações",
     "title": "Editar Linha",
     "subtitle": "Linha #{{row}}",
     "save": "Salvar Alterações",

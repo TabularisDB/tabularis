@@ -11,6 +11,7 @@ import {
     resolveInsertionCellDisplay,
     resolveExistingCellDisplay,
     getCellStateClass,
+    rowToRecord,
     buildPkMap,
     serializePkKey,
     estimateIdentityValueLength,
@@ -819,6 +820,15 @@ describe('dataGrid utils', () => {
         });
     });
 
+    describe('rowToRecord', () => {
+        it('keeps SQL column names as own fields in editor snapshots', () => {
+            expect(rowToRecord(['__proto__', 'name'], [5, 'Before'])).toStrictEqual({
+                ['__proto__']: 5,
+                name: 'Before',
+            });
+        });
+    });
+
     describe('buildPkMap', () => {
         it('maps a single PK column to its value', () => {
             expect(buildPkMap(['id'], [10, 'Alice'], [0])).toEqual({id: 10});
@@ -829,6 +839,11 @@ describe('dataGrid utils', () => {
                 org_id: 1,
                 user_id: 2,
             });
+        });
+
+        it('retains prototype-named columns in the serialized composite identity', () => {
+            const pk = buildPkMap(['tenant', '__proto__'], [5, 'item', 1], [2, 0]);
+            expect(JSON.parse(serializePkKey(pk))).toStrictEqual({tenant: 1, ['__proto__']: 5});
         });
 
         it('uses pkIndices to pick non-zero positions from the row', () => {

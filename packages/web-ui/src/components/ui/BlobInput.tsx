@@ -17,6 +17,7 @@ export interface BlobInputProps {
     value: unknown;
     dataType?: string;
     onChange: (value: unknown) => void;
+    readOnly?: boolean;
     placeholder?: string;
     className?: string;
     connectionId?: string | null;
@@ -51,6 +52,7 @@ export const BlobInput = ({
     value,
     dataType,
     onChange,
+    readOnly = false,
     placeholder,
     className = '',
     connectionId,
@@ -68,6 +70,9 @@ export const BlobInput = ({
 
     const metadata: BlobMetadata | null = extractBlobMetadata(value);
     const hasValue = value !== null && value !== undefined && value !== '';
+    const reference = useMemo(() => parseBlobFileRef(value) ?? parseBlobUploadRef(value), [value]);
+    // File and upload references belong to the edit flow, not to stored result values.
+    const canReadReference = !readOnly && !!reference;
 
     const isImage = metadata?.mimeType.startsWith('image/') ?? false;
 
@@ -85,10 +90,8 @@ export const BlobInput = ({
         return extractImageDataUrl(value);
     }, [value, hasValue]);
 
-    const imageReference = useMemo<string | null>(() => {
-        const reference = parseBlobFileRef(value) ?? parseBlobUploadRef(value);
-        return reference?.mimeType.startsWith('image/') ? String(value) : null;
-    }, [value]);
+    const imageReference =
+        canReadReference && reference?.mimeType.startsWith('image/') ? String(value) : null;
 
     const [referencePreview, setReferencePreview] = useState<{
         reference: string;
@@ -155,10 +158,12 @@ export const BlobInput = ({
 
     const effectiveImageDataUrl = imageDataUrl ?? fileRefPreviewUrl ?? dbPreviewUrl;
 
+    const missingLocator = metadata?.isTruncated && !canFetchFull;
     const isDownloadDisabled =
-        isDownloading || isUploading || (metadata?.isTruncated && !canFetchFull);
+        isDownloading || isUploading || missingLocator || (!!reference && !canReadReference);
 
     const handleFileUpload = async () => {
+        if (readOnly) return;
         setError(null);
         setIsUploading(true);
 
@@ -177,18 +182,15 @@ export const BlobInput = ({
     };
 
     const handleDownload = async () => {
-        if (!hasValue || !metadata) return;
-
-        if (metadata.isTruncated && !canFetchFull) return;
+        if (!hasValue || !metadata || isDownloadDisabled) return;
 
         setIsDownloading(true);
         try {
             const extension = mimeToExtension(metadata.mimeType);
-            const isReference = Boolean(parseBlobFileRef(value) ?? parseBlobUploadRef(value));
             const fetched =
                 metadata.isTruncated && databaseBlobRequest
                     ? await platform.fetchDatabaseBlob(databaseBlobRequest)
-                    : isReference
+                    : canReadReference
                       ? await platform.fetchBlobReference(value)
                       : {
                             contents: blobPayloadToBytes(
@@ -254,7 +256,7 @@ export const BlobInput = ({
                             <button
                                 type="button"
                                 onClick={handleFileUpload}
-                                disabled={isUploading}
+                                disabled={readOnly || isUploading}
                                 title={
                                     isUploading
                                         ? t('blobInput.uploading')
@@ -276,7 +278,7 @@ export const BlobInput = ({
                                 title={
                                     isDownloading
                                         ? t('blobInput.downloading')
-                                        : isDownloadDisabled
+                                        : missingLocator
                                           ? t('blobInput.downloadDisabledTruncated')
                                           : t('blobInput.download')
                                 }
@@ -294,7 +296,7 @@ export const BlobInput = ({
                             <button
                                 type="button"
                                 onClick={() => onChange(null)}
-                                disabled={isUploading}
+                                disabled={readOnly || isUploading}
                                 title={t('blobInput.delete')}
                                 className="p-1.5 rounded text-muted hover:text-accent-error hover:bg-accent-error/5 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                             >
@@ -330,7 +332,7 @@ export const BlobInput = ({
                     <button
                         type="button"
                         onClick={handleFileUpload}
-                        disabled={isUploading}
+                        disabled={readOnly || isUploading}
                         className="w-full flex flex-col items-center gap-2.5 px-4 py-6 bg-surface-secondary border border-dashed border-default rounded-lg text-muted hover:text-secondary hover:border-strong hover:bg-surface-tertiary transition-colors disabled:cursor-not-allowed disabled:hover:text-muted disabled:hover:border-default disabled:hover:bg-surface-secondary"
                     >
                         <div className="p-2.5 rounded-full bg-surface-tertiary">

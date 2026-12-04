@@ -279,17 +279,18 @@ export function isZebraStripedRow(rowIndex: number, enabled: boolean): boolean {
     return enabled && rowIndex % 2 === 1;
 }
 
+export function rowToRecord(columns: string[], row: unknown[]): Record<string, unknown> {
+    return Object.fromEntries(columns.map((name, i) => [name, row[i]]));
+}
+
 /** Build an object mapping PK column names to their values from a data row. */
 export function buildPkMap(
     pkColumns: string[],
     row: unknown[],
     pkIndices: number[],
 ): Record<string, unknown> {
-    const map: Record<string, unknown> = {};
-    for (let i = 0; i < pkColumns.length; i++) {
-        map[pkColumns[i]] = row[pkIndices[i]];
-    }
-    return map;
+    // SQL column names, including "__proto__", must be own data properties.
+    return Object.fromEntries(pkColumns.map((name, i) => [name, row[pkIndices[i]]]));
 }
 
 /**

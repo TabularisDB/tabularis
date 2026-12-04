@@ -1698,6 +1698,10 @@
     "useShownValue": "使用此值"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "编辑单元格",
+      "actions": "更多操作"
+    },
     "jumpToColumn": "跳转到列",
     "searchColumns": "搜索列",
     "noMatchingColumns": "未找到匹配的列",
@@ -3002,6 +3006,8 @@
     "wrapLines": "自动换行"
   },
   "rowEditor": {
+    "resetDraft": "重置草稿",
+    "stageChanges": "暂存更改",
     "title": "编辑行",
     "subtitle": "行 #{{row}}",
     "save": "保存更改",

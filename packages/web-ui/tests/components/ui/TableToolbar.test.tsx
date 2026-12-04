@@ -1,8 +1,9 @@
 import {registerActivePlatformCapabilities} from '../../../src/platform/activeCapabilities';
 import type {PlatformCapabilities} from '../../../src/platform/capabilities';
+import {useState} from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
-import {TableToolbar} from '../../../src/components/ui/TableToolbar';
+import {TableToolbar} from '@/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
 import {
@@ -55,6 +56,65 @@ describe('TableToolbar', () => {
         expect(screen.getByText('ORDER BY')).toBeInTheDocument();
         expect(screen.getByText('LIMIT')).toBeInTheDocument();
     });
+
+    it('applies filter, sort and limit from the compact button without requiring Enter', () => {
+        render(<TableToolbar {...defaultProps} initialLimit={100} />);
+        const filter = screen.getByRole('combobox', {name: 'toolbar.filters'});
+        const sort = screen.getByRole('combobox', {name: 'ORDER BY'});
+        const limit = screen.getByRole('spinbutton', {name: 'LIMIT'});
+        fireEvent.change(filter, {target: {value: 'id > 7'}});
+        fireEvent.change(sort, {target: {value: 'id DESC'}});
+        fireEvent.change(limit, {target: {value: '25'}});
+
+        const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+        fireEvent.blur(limit, {relatedTarget: apply});
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+        fireEvent.click(apply);
+        expect(mockOnUpdate).toHaveBeenCalledOnce();
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 7', expect.stringMatching(/id.*DESC/), 25);
+    });
+
+    it.each([false, true])(
+        'dispatches one touch Apply when blur has no related target (immediate props: %s)',
+        (immediate) => {
+            function Toolbar() {
+                const [limit, setLimit] = useState<number | undefined>(100);
+                return (
+                    <TableToolbar
+                        {...defaultProps}
+                        initialLimit={limit}
+                        onUpdate={(filter, sort, next) => {
+                            mockOnUpdate(filter, sort, next);
+                            if (immediate) setLimit(next);
+                        }}
+                    />
+                );
+            }
+            render(<Toolbar />);
+            const limit = screen.getByRole('spinbutton', {name: 'LIMIT'});
+            const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+            const touch = {pointerType: 'touch', pointerId: 1};
+            limit.focus();
+            fireEvent.change(limit, {target: {value: '25'}});
+            fireEvent.pointerDown(apply, touch);
+            fireEvent.pointerUp(apply, touch);
+            fireEvent.mouseDown(apply);
+            fireEvent.blur(limit, {relatedTarget: null});
+            fireEvent.mouseUp(apply);
+            fireEvent.click(apply, {detail: 1});
+            expect(mockOnUpdate.mock.calls).toEqual([['', '', 25]]);
+
+            // A later edit may return to the original value before props have caught up.
+            fireEvent.change(screen.getByRole('spinbutton', {name: 'LIMIT'}), {
+                target: {value: '100'},
+            });
+            fireEvent.click(screen.getByRole('button', {name: 'toolbar.apply'}));
+            expect(mockOnUpdate.mock.calls).toEqual([
+                ['', '', 25],
+                ['', '', 100],
+            ]);
+        },
+    );
 
     it('exposes a controlled, labeled refresh interval beside manual refresh', () => {
         const onChange = vi.fn();
@@ -305,13 +365,13 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate).toHaveBeenCalledWith('', '', undefined);
     });
 
-    it('has correct CSS classes on container', () => {
+    it('allows toolbar controls to wrap instead of enforcing a fixed height', () => {
         const {container} = render(<TableToolbar {...defaultProps} />);
 
         // The outer wrapper is relative-positioned; the actual toolbar bar is the first child of it
         const wrapper = container.firstChild as HTMLElement;
         const toolbar = wrapper.firstChild as HTMLElement;
-        expect(toolbar).toHaveClass('h-10');
+        expect(toolbar).toHaveClass('min-h-10', 'flex-wrap');
         expect(toolbar).toHaveClass('bg-elevated');
         expect(toolbar).toHaveClass('border-y');
         expect(toolbar).toHaveClass('border-default');

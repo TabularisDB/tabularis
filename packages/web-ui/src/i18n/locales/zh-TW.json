@@ -1787,6 +1787,10 @@
         "useShownValue": "使用此值"
     },
     "dataGrid": {
+        "touch": {
+            "editCell": "編輯儲存格",
+            "actions": "更多操作"
+        },
         "columnVisibility": {
             "hideColumn": "隱藏欄位",
             "hideColumns_one": "隱藏 {{count}} 個欄位",
@@ -3105,6 +3109,8 @@
         "wrapLines": "自動換行"
     },
     "rowEditor": {
+        "resetDraft": "重設草稿",
+        "stageChanges": "暫存變更",
         "title": "編輯列",
         "subtitle": "列 #{{row}}",
         "save": "儲存更改",
