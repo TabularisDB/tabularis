@@ -791,7 +791,8 @@ export interface CommandMap {
     get_connection_by_id: CommandDefinition<{id: string}, SavedConnection, 'database'>;
     get_connections_with_groups: CommandDefinition<undefined, ConnectionsFile, 'database'>;
     get_active_connections: CommandDefinition<undefined, string[], 'database'>;
-    register_active_connection: CommandDefinition<ConnectionIdRequest, void, 'database'>;
+    /** Returns the browser session's hold generation, `null` on desktop. */
+    register_active_connection: CommandDefinition<ConnectionIdRequest, number | null, 'database'>;
     save_connection: CommandDefinition<SaveConnectionRequest, SavedConnection, 'database'>;
     update_connection: CommandDefinition<UpdateConnectionRequest, SavedConnection, 'database'>;
     delete_connection: CommandDefinition<{id: string}, void, 'database'>;

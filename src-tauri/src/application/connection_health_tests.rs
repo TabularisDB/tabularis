@@ -196,14 +196,15 @@ impl Fixture {
         crate::pool_manager::close_pools_for_connection_id("sqlite", &self.connection_id).await;
     }
 
-    async fn open_in(&self, session_id: Uuid) {
+    async fn open_in(&self, session_id: Uuid) -> u64 {
         register_active_connection(
             &self.runtime,
             Some(&self.state),
             Some(session_id),
             self.connection_id.clone(),
         )
-        .await;
+        .await
+        .expect("a browser session gets a hold generation")
     }
 
     fn held_by(&self, session_id: Uuid) -> bool {
@@ -269,8 +270,10 @@ async fn a_failed_web_connection_is_dropped_and_only_its_sessions_are_told() {
     let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;
     let (holder_a, holder_b, bystander) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-    fixture.open_in(holder_a).await;
-    fixture.open_in(holder_b).await;
+    let generations = std::collections::HashMap::from([
+        (holder_a, fixture.open_in(holder_a).await),
+        (holder_b, fixture.open_in(holder_b).await),
+    ]);
     fixture
         .state
         .web_active_connections
@@ -304,6 +307,7 @@ async fn a_failed_web_connection_is_dropped_and_only_its_sessions_are_told() {
         .map(|(session, payload)| {
             assert_eq!(payload["connectionId"], fixture.connection_id.as_str());
             assert_eq!(payload["error"], "No active connection pool");
+            assert_eq!(payload["generation"], generations[&session.unwrap()]);
             session
         })
         .collect();

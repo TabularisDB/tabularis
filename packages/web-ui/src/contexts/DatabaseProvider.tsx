@@ -139,6 +139,8 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     const connectionDataMapRef = useRef(connectionDataMap);
     connectionDataMapRef.current = connectionDataMap;
     const connectionAttemptsRef = useRef(new Map<string, symbol>());
+    // The hold each connection's attempt registered (web only), by connection id.
+    const heldGenerationsRef = useRef(new Map<string, {attempt: symbol; generation: number}>());
     const prevActiveExtRef = useRef<string[] | undefined>(undefined);
 
     const getActiveConnectionData = useCallback((): ConnectionData | undefined => {
@@ -1467,7 +1469,10 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             }
 
             // Register for health-check pinging.
-            await client.call('register_active_connection', {connectionId});
+            const generation = await client.call('register_active_connection', {connectionId});
+            if (typeof generation === 'number') {
+                heldGenerationsRef.current.set(connectionId, {attempt, generation});
+            }
 
             // Whether this saved connection has explicitly opted into database
             // selection browsing — see hasOptedIntoDatabaseSelection for why this
@@ -2220,7 +2225,20 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     // Listen for backend health-check failures and clean up dead connections.
     useEffect(() => {
         const unlisten = client.subscribe('connection-health-failed', (payload) => {
-            const {connectionId} = payload;
+            const {connectionId, generation} = payload;
+            const held = heldGenerationsRef.current.get(connectionId);
+            // A failure of an earlier hold leaves the connection to the open
+            // that replaced it, or is replacing it.
+            if (
+                generation !== undefined &&
+                held !== undefined &&
+                (generation < held.generation ||
+                    (generation === held.generation &&
+                        connectionAttemptsRef.current.get(connectionId) !== held.attempt))
+            ) {
+                return;
+            }
+            heldGenerationsRef.current.delete(connectionId);
             connectionAttemptsRef.current.delete(connectionId);
             console.warn(
                 `[DatabaseProvider] Connection health check failed for ${connectionId}: ${payload.error}`,

@@ -435,11 +435,12 @@ async fn handle_connection_failure(
     bound.release(runtime).await;
     close_retired(retired, connection_id).await;
 
-    let payload = serde_json::json!({
-        "connectionId": connection_id,
-        "error": error,
-    });
     for hold in holds {
+        let payload = serde_json::json!({
+            "connectionId": connection_id,
+            "error": error,
+            "generation": hold.generation,
+        });
         // The check and the enqueue run under the generations lock, which a
         // session takes to record a new hold (`register_active_connection`).
         // So a reopen cannot register in between: the failure is either queued
@@ -456,7 +457,7 @@ async fn handle_connection_failure(
             if let Err(e) = runtime.events.emit_to(
                 hold.session,
                 CONNECTION_HEALTH_FAILED_EVENT,
-                payload.clone(),
+                payload,
             ) {
                 log::error!("Health check: failed to emit {CONNECTION_HEALTH_FAILED_EVENT}: {e}");
             }

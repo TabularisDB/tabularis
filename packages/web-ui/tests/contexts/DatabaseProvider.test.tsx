@@ -3,6 +3,7 @@ import {renderHook, waitFor, act} from '@testing-library/react';
 import {DatabaseProvider} from '@/contexts/DatabaseProvider';
 import {ToastContext} from '@/contexts/ToastContext';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {invoke, isTauri} from '@tauri-apps/api/core';
 import React from 'react';
 
@@ -1444,5 +1445,120 @@ describe('DatabaseProvider', () => {
                 ]);
             },
         );
+    });
+});
+
+describe('DatabaseProvider connection-health-failed', () => {
+    const connection = {
+        id: 'conn-123',
+        name: 'Local MySQL',
+        params: {driver: 'mysql', host: 'localhost', database: 'testdb'},
+    };
+    let generation = 0;
+    let registered: Promise<number> | null = null;
+
+    beforeEach(() => {
+        vi.resetAllMocks();
+        generation = 0;
+        registered = null;
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_connections') return Promise.resolve([connection]);
+            if (cmd === 'get_driver_manifest') return Promise.resolve(mockMysqlManifest);
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'register_active_connection') {
+                generation += 1;
+                return registered ?? Promise.resolve(generation);
+            }
+            if (cmd === 'get_databases') return Promise.resolve([]);
+            return Promise.resolve([]);
+        });
+    });
+
+    const renderProvider = () =>
+        renderHook(useDatabase, {
+            wrapper: ({children}: {children: React.ReactNode}) =>
+                React.createElement(DatabaseProvider, null, children),
+        });
+
+    const failure = (hold: number) => {
+        const client = useTabularisClient();
+        const handler = vi
+            .mocked(client.subscribe)
+            .mock.calls.filter(([event]) => event === 'connection-health-failed')
+            .at(-1)?.[1] as (payload: {
+            connectionId: string;
+            error: string;
+            generation?: number;
+        }) => void;
+        act(() => handler({connectionId: 'conn-123', error: 'gone', generation: hold}));
+    };
+
+    const isOpen = (result: {current: ReturnType<typeof useDatabase>}) =>
+        result.current.openConnectionIds.includes('conn-123') &&
+        result.current.connectionDataMap['conn-123'] !== undefined;
+
+    it('keeps a reopened connection when the failure of the earlier hold arrives, and closes it on its own', async () => {
+        const {result} = renderProvider();
+        await act(async () => {
+            await result.current.connect('conn-123');
+        });
+        await act(async () => {
+            await result.current.connect('conn-123');
+        });
+        expect(isOpen(result)).toBe(true);
+
+        failure(1);
+        expect(isOpen(result)).toBe(true);
+        expect(result.current.connectionDataMap['conn-123']?.isConnected).toBe(true);
+        expect(result.current.activeConnectionId).toBe('conn-123');
+
+        failure(2);
+        expect(isOpen(result)).toBe(false);
+        expect(result.current.activeConnectionId).toBeNull();
+    });
+
+    it('lets a reopen still in flight finish when the failure of the earlier hold arrives', async () => {
+        const {result} = renderProvider();
+        await act(async () => {
+            await result.current.connect('conn-123');
+        });
+        let resolveHold: (hold: number) => void = () => {};
+        registered = new Promise((resolve) => {
+            resolveHold = resolve;
+        });
+        let reopen: Promise<void> = Promise.resolve();
+        await act(async () => {
+            reopen = result.current.connect('conn-123');
+            await vi.waitFor(() => expect(generation).toBe(2));
+        });
+
+        failure(1);
+        await act(async () => {
+            resolveHold(2);
+            await reopen;
+        });
+        expect(isOpen(result)).toBe(true);
+        expect(result.current.connectionDataMap['conn-123']?.isConnected).toBe(true);
+    });
+
+    it('closes the connection on a failure without a generation (desktop)', async () => {
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_connections') return Promise.resolve([connection]);
+            if (cmd === 'get_driver_manifest') return Promise.resolve(mockMysqlManifest);
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'register_active_connection') return Promise.resolve(null);
+            return Promise.resolve([]);
+        });
+        const {result} = renderProvider();
+        await act(async () => {
+            await result.current.connect('conn-123');
+        });
+        const client = useTabularisClient();
+        const handler = vi
+            .mocked(client.subscribe)
+            .mock.calls.filter(([event]) => event === 'connection-health-failed')
+            .at(-1)?.[1] as (payload: {connectionId: string; error: string}) => void;
+        act(() => handler({connectionId: 'conn-123', error: 'gone'}));
+        expect(isOpen(result)).toBe(false);
     });
 });
