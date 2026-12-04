@@ -17,7 +17,7 @@ import {
     getKeywordRelevance,
     getSuggestionKinds,
 } from './sqlContext';
-import {maskNestedSqlBodies, parseDerivedTables} from './derivedTables';
+import {maskNestedSqlBodies, maskOutsideLastQueryBlock, parseDerivedTables} from './derivedTables';
 import {dialectOptions, type QuoteRule} from './sqlSplitter';
 import {resolveSqlSyntax, syntaxKeywords} from './sqlSyntax';
 import {
@@ -355,9 +355,10 @@ interface JoinOperand {
 
 /**
  * The tables of the join whose still-empty `ON` ends `textBeforeWord`: the
- * joined table first, then the physical tables that precede it in the same
- * statement scope. `null` when the text does not end there, or when nothing
- * precedes the joined table that could share a foreign key with it.
+ * joined table first, then the physical tables that precede it in the FROM
+ * list of the same query block. `null` when the text does not end there, or
+ * when nothing precedes the joined table that could share a foreign key with
+ * it.
  */
 const findJoinOperands = (
     textBeforeWord: string,
@@ -366,12 +367,15 @@ const findJoinOperands = (
     tables: TableInfo[],
     defaultSchema?: string | null,
 ): JoinOperand[] | null => {
-    const joinedQualifier = joinedQualifierAtEmptyOn(textBeforeWord);
+    // A condition can only name tables of the FROM list this join belongs to.
+    // A comment, a string literal, an earlier UNION branch and the target of
+    // an INSERT or UPDATE hold none of them. Only what is written before the
+    // cursor counts: a table joined further down is not in scope either.
+    const block = maskOutsideLastQueryBlock(textBeforeWord.slice(statementStart));
+    const joinedQualifier = joinedQualifierAtEmptyOn(block);
     if (!joinedQualifier) return null;
 
-    // Only what is written before the cursor counts: a table joined further
-    // down is not in scope for this condition.
-    const refs = parseTablesFromQuery(maskNestedSqlBodies(textBeforeWord.slice(statementStart)));
+    const refs = parseTablesFromQuery(maskNestedSqlBodies(block), {fromListOnly: true});
     const physical = Array.from(refs?.entries() ?? []).filter(
         ([, ref]) => !isVirtualTable(ref.name),
     );

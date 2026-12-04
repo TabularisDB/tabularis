@@ -71,11 +71,16 @@ const collectTargetTables = (sql: string, tableMap: Map<string, ParsedTableRef>)
 
 // Returns alias → ParsedTableRef. Handles quoted identifiers, schema.table,
 // comma-separated FROM, and the target tables of INSERT/REPLACE/UPDATE.
-export const parseTablesFromQuery = (sql: string): Map<string, ParsedTableRef> | null => {
+// `fromListOnly` leaves the targets out: a target is a table of the statement,
+// but not one a join in its FROM list can reference.
+export const parseTablesFromQuery = (
+    sql: string,
+    {fromListOnly = false}: {fromListOnly?: boolean} = {},
+): Map<string, ParsedTableRef> | null => {
     if (!sql || sql.length === 0) return null;
 
     const tableMap = new Map<string, ParsedTableRef>();
-    collectTargetTables(sql, tableMap);
+    if (!fromListOnly) collectTargetTables(sql, tableMap);
 
     const fromSection = extractFromSection(sql);
     if (!fromSection) return tableMap.size > 0 ? tableMap : null;

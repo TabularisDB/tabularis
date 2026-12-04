@@ -62,6 +62,19 @@ describe('sqlAnalysis utils', () => {
             expect(result?.get('o')?.name).toBe('orders');
         });
 
+        it('leaves the target out when only the FROM list is asked for', () => {
+            const sql =
+                'UPDATE users u SET name = o.name FROM orders o JOIN items i ON i.id = o.id';
+            expect([...(parseTablesFromQuery(sql)?.keys() ?? [])]).toEqual(['u', 'o', 'i']);
+            expect([...(parseTablesFromQuery(sql, {fromListOnly: true})?.keys() ?? [])]).toEqual([
+                'o',
+                'i',
+            ]);
+            expect(
+                parseTablesFromQuery('INSERT INTO users (id) ', {fromListOnly: true}),
+            ).toBeNull();
+        });
+
         it('should not treat FOR UPDATE or ON DUPLICATE KEY UPDATE as targets', () => {
             const forUpdate = parseTablesFromQuery('SELECT * FROM orders FOR UPDATE OF orders');
             expect(forUpdate?.size).toBe(1);
