@@ -15,6 +15,7 @@ import {
     type ConnectionGroup,
 } from './DatabaseContext';
 import type {ReactNode} from 'react';
+import type {EventMap} from '@/api/events';
 import type {PluginManifest} from '@/types/plugins';
 import {clearAutocompleteCache} from '@/utils/autocomplete';
 import {loadOptionalMetadata} from '@/utils/connectionMetadata';
@@ -41,6 +42,9 @@ const MAIN_WINDOW_LABEL = 'main';
  * failure must not prevent tables and views from loading or trigger an endless
  * retry loop in an expanded database/schema.
  */
+/** A `connection-health-failed` payload. */
+type HealthFailure = EventMap['connection-health-failed']['payload'];
+
 interface RoutineMetadataResult {
     routines: RoutineInfo[];
     error?: string;
@@ -139,6 +143,14 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     const connectionDataMapRef = useRef(connectionDataMap);
     connectionDataMapRef.current = connectionDataMap;
     const connectionAttemptsRef = useRef(new Map<string, symbol>());
+    // The hold each connection's attempt registered (web only), by connection id.
+    const heldGenerationsRef = useRef(new Map<string, {attempt: symbol; generation: number}>());
+    // The connect attempt whose `register_active_connection` call is in flight,
+    // per connection, and the health-check failures that arrived meanwhile. A
+    // failure is decided only once the current attempt knows its own generation.
+    const pendingRegistrationsRef = useRef(new Map<string, symbol>());
+    const deferredHealthFailuresRef = useRef(new Map<string, HealthFailure[]>());
+    const applyHealthFailureRef = useRef<(failure: HealthFailure) => void>(() => {});
     const prevActiveExtRef = useRef<string[] | undefined>(undefined);
 
     const getActiveConnectionData = useCallback((): ConnectionData | undefined => {
@@ -1466,8 +1478,24 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 updateCurrentConnection(connectionId, {capabilities, metadata});
             }
 
-            // Register for health-check pinging.
-            await client.call('register_active_connection', {connectionId});
+            // Register for health-check pinging. Failures that arrive while the
+            // current attempt waits for its generation are decided once it has it.
+            pendingRegistrationsRef.current.set(connectionId, attempt);
+            try {
+                const generation = await client.call('register_active_connection', {connectionId});
+                // Only the current connect records its hold: a superseded connect whose
+                // response arrives after a newer one must not replace the newer hold.
+                if (typeof generation === 'number' && isCurrentAttempt()) {
+                    heldGenerationsRef.current.set(connectionId, {attempt, generation});
+                }
+            } finally {
+                if (pendingRegistrationsRef.current.get(connectionId) === attempt) {
+                    pendingRegistrationsRef.current.delete(connectionId);
+                    const deferred = deferredHealthFailuresRef.current.get(connectionId) ?? [];
+                    deferredHealthFailuresRef.current.delete(connectionId);
+                    deferred.forEach((failure) => applyHealthFailureRef.current(failure));
+                }
+            }
 
             // Whether this saved connection has explicitly opted into database
             // selection browsing — see hasOptedIntoDatabaseSelection for why this
@@ -2219,8 +2247,21 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
 
     // Listen for backend health-check failures and clean up dead connections.
     useEffect(() => {
-        const unlisten = client.subscribe('connection-health-failed', (payload) => {
-            const {connectionId} = payload;
+        const apply = (payload: HealthFailure) => {
+            const {connectionId, generation} = payload;
+            const held = heldGenerationsRef.current.get(connectionId);
+            // A failure of an earlier hold leaves the connection to the open
+            // that replaced it, or is replacing it.
+            if (
+                generation !== undefined &&
+                held !== undefined &&
+                (generation < held.generation ||
+                    (generation === held.generation &&
+                        connectionAttemptsRef.current.get(connectionId) !== held.attempt))
+            ) {
+                return;
+            }
+            heldGenerationsRef.current.delete(connectionId);
             connectionAttemptsRef.current.delete(connectionId);
             console.warn(
                 `[DatabaseProvider] Connection health check failed for ${connectionId}: ${payload.error}`,
@@ -2242,6 +2283,23 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 setActiveTable(null);
                 return null;
             });
+        };
+        applyHealthFailureRef.current = apply;
+        const unlisten = client.subscribe('connection-health-failed', (payload) => {
+            const {connectionId} = payload;
+            // The current attempt is still waiting for its generation: an event
+            // for an older hold must not close the connection it is registering.
+            const pending = pendingRegistrationsRef.current.get(connectionId);
+            if (
+                payload.generation !== undefined &&
+                pending !== undefined &&
+                pending === connectionAttemptsRef.current.get(connectionId)
+            ) {
+                const queued = deferredHealthFailuresRef.current.get(connectionId) ?? [];
+                deferredHealthFailuresRef.current.set(connectionId, [...queued, payload]);
+                return;
+            }
+            apply(payload);
         });
         return () => {
             unlisten.then((fn) => fn());

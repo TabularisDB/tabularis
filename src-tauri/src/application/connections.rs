@@ -378,8 +378,7 @@ pub async fn execute_for_session(
             json(active_connections(state, session_id).await)
         }
         ConnectionCommand::RegisterActiveConnection { connection_id } => {
-            register_active_connection(runtime, Some(state), session_id, connection_id).await;
-            Ok(Value::Null)
+            json(register_active_connection(runtime, Some(state), session_id, connection_id).await)
         }
         ConnectionCommand::DisconnectConnection { connection_id } => {
             disconnect_connection(runtime, Some(state), session_id, &connection_id).await?;
@@ -1950,26 +1949,46 @@ async fn active_connections(state: &ApplicationState, session_id: Option<Uuid>) 
         .unwrap_or_default()
 }
 
+/// A number no earlier hold of any connection has had.
+fn next_hold_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Register `connection_id` for health checks and, for a browser session, record
+/// the session's new hold of it. Returns the hold's generation, which the
+/// session's `connection-health-failed` events for this hold carry, or `None`
+/// without a session.
 pub async fn register_active_connection(
     runtime: &RuntimeContext,
     state: Option<&ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: String,
-) {
+) -> Option<u64> {
+    let mut generation = None;
     if let (Some(state), Some(session_id)) = (state, session_id) {
-        state
+        let mut sessions = state
             .web_active_connections
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
+            .unwrap_or_else(|error| error.into_inner());
+        sessions
             .entry(session_id)
             .or_default()
             .insert(connection_id.clone());
+        let hold = next_hold_generation();
+        state
+            .web_hold_generations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert((session_id, connection_id.clone()), hold);
+        generation = Some(hold);
     }
     crate::health_check::register_connection(connection_id).await;
     emit_active_connections(runtime, state, session_id).await;
+    generation
 }
 
-async fn emit_active_connections(
+pub(crate) async fn emit_active_connections(
     runtime: &RuntimeContext,
     state: Option<&ApplicationState>,
     session_id: Option<Uuid>,
