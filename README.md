@@ -342,7 +342,7 @@ Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 <sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/data-grid)</sub>
 
 - **Inline & Batch Editing:** Modify cells and commit multiple changes at once; create, delete, and multi-select rows.
-- **Export:** Save results as CSV or JSON, or copy selected rows straight to the clipboard.
+- **Export:** Save results as CSV, JSON, NDJSON, Markdown, HTML or Excel (`.xlsx`), or copy selected rows straight to the clipboard. An Excel sheet holds up to 1,048,575 rows below its header; longer results continue on a new sheet that repeats the header.
 - **JSON & JSONB Cells:** Syntax-highlighted in the grid, with a dedicated editor window (Tree / Monaco / Raw modes).
 - **Spatial Data:** Initial GEOMETRY support for MySQL.
 
