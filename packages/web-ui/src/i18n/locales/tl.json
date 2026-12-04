@@ -2364,6 +2364,36 @@
       "copyDetailsFailed": "Nabigong kopyahin ang mga detalye ng node sa clipboard",
       "nodeDetails": "Mga Detalye ng Node"
     },
+    "deleteImpact": {
+      "title": "Burahin mula sa {{table}}?",
+      "subtitle": "Mga row na buburahin: {{rows}}",
+      "loading": "Sinusuri kung aling mga row ang tumutukoy sa napili…",
+      "error": "Hindi masuri ang mga reference: {{error}}",
+      "tooManyRows": "Napiling row: {{rows}}. Hanggang {{cap}} row lang ang sinusuri ng reference check.",
+      "timedOut": "Huminto ang reference check pagkalipas ng {{seconds}} s. Maaaring mabura o mabago pa rin ang mga row sa ibang table.",
+      "blocked": "May ibang row na tumutukoy sa napili at pinipigilan ng foreign key ang pagbura. Burahin o baguhin muna ang mga row na iyon.",
+      "summary": "Epekto bawat aksyon",
+      "colTable": "Table",
+      "colReferences": "Tumutukoy",
+      "colRows": "Mga row",
+      "colEffect": "Epekto",
+      "limitReached": "Huminto ang reference check bago nasundan ang lahat ng reference (hanggang {{depth}} antas). Maaaring mabura o mabago pa rin ang mga row sa ibang table.",
+      "incomplete": "Hindi nabasa ang mga foreign key ng ilang schema, kaya hindi nabilang ang mga reference mula sa mga table doon. Maaaring mabura o mabago pa rin ang mga row sa ibang table.",
+      "cycle": "Ang ↺ ay table na tumutukoy sa sarili o sa naunang table. Binibilang ang mga row nito bawat antas.",
+      "canDiffer": "Ngayon kinuha ang bilang at maaaring magbago bago ang pagbura. Hindi kasama ang mga trigger.",
+      "cancel": "Kanselahin",
+      "skip": "Burahin nang hindi sinusuri",
+      "checkAnyway": "Suriin pa rin",
+      "deleteWithoutCheck": "Burahin nang hindi sinusuri",
+      "confirm": "Burahin",
+      "action": {
+        "cascade": "Mabubura rin",
+        "setNull": "Gagawing NULL",
+        "setDefault": "Gagawing default",
+        "block": "Pinipigilan ang pagbura",
+        "unknown": "Hindi iniulat"
+      }
+    },
     "dmlPreview": {
       "action": "I-preview ang mga pagbabago",
       "title": "I-preview ang mga pagbabago",

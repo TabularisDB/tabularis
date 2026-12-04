@@ -2406,6 +2406,36 @@
       "copyDetailsFailed": "Falha ao copiar detalhes do nó para a área de transferência",
       "nodeDetails": "Detalhes do nó"
     },
+    "deleteImpact": {
+      "title": "Excluir de {{table}}?",
+      "subtitle": "Linhas a excluir: {{rows}}",
+      "loading": "Verificando quais linhas referenciam a seleção…",
+      "error": "Não foi possível verificar as referências: {{error}}",
+      "tooManyRows": "Linhas selecionadas: {{rows}}. A verificação de referências roda em no máximo {{cap}} linhas.",
+      "timedOut": "A verificação de referências parou após {{seconds}} s. Linhas de outras tabelas ainda podem ser excluídas ou alteradas.",
+      "blocked": "Outras linhas referenciam esta seleção e uma chave estrangeira impede a exclusão. Remova ou altere essas linhas primeiro.",
+      "summary": "Efeito por ação",
+      "colTable": "Tabela",
+      "colReferences": "Referencia",
+      "colRows": "Linhas",
+      "colEffect": "Efeito",
+      "limitReached": "A verificação de referências parou antes de seguir todas as referências (até {{depth}} níveis). Linhas de outras tabelas ainda podem ser excluídas ou alteradas.",
+      "incomplete": "Não foi possível ler as chaves estrangeiras de alguns schemas, então as referências das tabelas deles não foram contadas. Linhas de outras tabelas ainda podem ser excluídas ou alteradas.",
+      "cycle": "↺ marca uma tabela que referencia a si mesma ou uma tabela anterior. Suas linhas são contadas por nível.",
+      "canDiffer": "As contagens são de agora e podem mudar antes da exclusão. Triggers não estão incluídos.",
+      "cancel": "Cancelar",
+      "skip": "Excluir sem verificar",
+      "checkAnyway": "Verificar mesmo assim",
+      "deleteWithoutCheck": "Excluir sem verificar",
+      "confirm": "Excluir",
+      "action": {
+        "cascade": "Excluídas também",
+        "setNull": "Definidas como NULL",
+        "setDefault": "Definidas com o padrão",
+        "block": "Impede a exclusão",
+        "unknown": "Não informado"
+      }
+    },
     "dmlPreview": {
       "action": "Pré-visualizar alterações",
       "title": "Pré-visualizar alterações",
