@@ -31,9 +31,10 @@ pub use explain::explain_query;
 use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
-    mysql_bytes_literal, mysql_column_types, mysql_default_sql, mysql_on_update,
-    mysql_row_max_length, mysql_row_str, mysql_row_str_opt, mysql_server_flags,
-    mysql_string_literal, qualified_name,
+    mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
+    mysql_default_sql, mysql_on_update, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
+    mysql_server_flags,  mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, SpatialSrsLookup, qualified_name,
 };
 use row_identity::get_float_columns;
 use sqlx::{Column, Row};
@@ -113,6 +114,64 @@ async fn server_no_backslash_escapes(pool: &sqlx::MySqlPool) -> Result<bool, Str
     Ok(mode
         .split(',')
         .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES")))
+}
+
+/// The SRID attribute of the spatial columns of a table.
+///
+/// MySQL 8 keeps the reference system of a spatial column in
+/// `information_schema.columns.SRS_ID`, not in its type, so the type alone
+/// does not say which reference system the column holds. MySQL 5.7 and MariaDB
+/// do not have that column, so the lookup is skipped there and the columns
+/// keep their plain type.
+async fn fetch_spatial_srs_ids(
+    pool: &sqlx::MySqlPool,
+    text: TextProto,
+    db_name: &str,
+    table_name: &str,
+    version: &str,
+) -> SpatialSrsLookup {
+    let supports_srs_id = mysql_supports_srs_lookup(version);
+    if !supports_srs_id {
+        return mysql_spatial_srs_lookup(false, Ok(std::collections::HashMap::new()));
+    }
+    let query = "SELECT column_name, srs_id FROM information_schema.columns \
+WHERE table_schema = ? AND table_name = ? AND srs_id IS NOT NULL";
+    let found = match fetch_all_rows(pool, text, query, &[db_name, table_name]).await {
+        Ok(rows) => mysql_spatial_srs_ids(mysql_spatial_srs_rows(&rows)),
+        Err(err) => Err(err),
+    };
+    if let Err(err) = &found {
+        log::debug!(
+            "MySQL: Could not read the SRS_ID of the spatial columns of {}.{}: {}",
+            db_name,
+            table_name,
+            err
+        );
+    }
+    // The reference system of the spatial columns is unknown when the query
+    // failed, so they are marked as such instead of being reported as columns
+    // without a reference system.
+    mysql_spatial_srs_lookup(supports_srs_id, found)
+}
+
+/// The decoded rows of the reference system query: the column and its
+/// reference system, or the error the decode produced.
+///
+/// A row that cannot be decoded is kept as its error: the decision about the
+/// lookup belongs to [`mysql_spatial_srs_ids`], which is pure.
+fn mysql_spatial_srs_rows(
+    rows: &[sqlx::mysql::MySqlRow],
+) -> Vec<Result<(String, Option<u64>), String>> {
+    rows.iter()
+        .map(|row| {
+            let column: Result<String, String> = row.try_get(0).map_err(|e| e.to_string());
+            let srs_id: Result<Option<u64>, String> = row.try_get(1).map_err(|e| e.to_string());
+            match (column, srs_id) {
+                (Ok(column), Ok(srs_id)) => Ok((column, srs_id)),
+                (Err(err), _) | (_, Err(err)) => Err(err),
+            }
+        })
+        .collect()
 }
 
 /// Whether an introspection statement goes over the text protocol: always
@@ -346,6 +405,10 @@ pub async fn get_columns(
     "#;
 
     let rows = fetch_all_rows(&pool, text, query, &[db_name, table_name]).await?;
+    // The server version comes with the rows: the SRID attribute of a spatial
+    // column exists from MySQL 8 on.
+    let version = rows.first().map(|row| mysql_row_str(row, 11)).unwrap_or_default();
+    let srs_ids = fetch_spatial_srs_ids(&pool, text, db_name, table_name, &version).await;
 
     Ok(rows
         .iter()
@@ -370,6 +433,12 @@ pub async fn get_columns(
                 .and_then(|v| i32::try_from(v).ok());
 
             let (data_type, full_type) = mysql_column_types(raw_data_type, column_type);
+            // A spatial column that declares a reference system keeps it in
+            // its full type, the way MySQL writes the column definition. A
+            // column whose reference system could not be read is marked as
+            // unknown, so nothing is written into it blind.
+            let full_type = mysql_spatial_column_type(&data_type, &column_name, &srs_ids)
+                .or(full_type);
 
             let is_auto_increment = extra.contains("auto_increment");
 
@@ -2754,6 +2823,15 @@ impl DatabaseDriver for MysqlDriver {
         new_column: crate::models::ColumnDefinition,
         _schema: Option<&str>,
     ) -> Result<Vec<String>, String> {
+        // A spatial column whose reference system could not be read carries
+        // the marker in its type. Restating the definition would drop the
+        // reference system the column may have, so only a rename, which does
+        // not restate the definition, is allowed.
+        if crate::drivers::common::contains_unknown_srid(&old_column.data_type)
+            || crate::drivers::common::contains_unknown_srid(&new_column.data_type)
+        {
+            return mysql_alter_column_with_unknown_srid(table, &old_column, &new_column);
+        }
         let mut def = String::new();
         if old_column.name != new_column.name {
             def.push_str(&format!(

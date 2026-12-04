@@ -1915,6 +1915,14 @@
     "editSelectionNoKey": "no primary key",
     "editSelectionNoChange": "Nothing to change in the selection",
     "editedCells": "Edited {{count}} cell(s)",
+    "typedEditTypeMismatch": "The value \"{{value}}\" doesn't fit the type of column(s) {{columns}}",
+    "typeEditValue": "Value for column {{column}}",
+    "typeEditValueSelected": "Value for {{count}} selected cells in column(s) {{columns}}",
+    "typedEditNotEditable": "This result can't be edited ({{reason}})",
+    "typedEditPrimaryKey": "Primary key column(s) {{columns}} can't be edited by typing",
+    "typedEditMaskedColumn": "Masked column(s) {{columns}} can't be edited by typing — reveal them first",
+    "typedEditUnsupportedColumn": "Column(s) {{columns}} take a value of their own and can't be edited by typing",
+    "typedEditSridColumn": "Column(s) {{columns}} use a coordinate system (SRID) and can't be edited by typing",
     "fillDown": "Fill down",
     "setToValue": "Set to value…",
     "setToValueTitle": "Set selected cells to a value",
@@ -2819,7 +2827,8 @@
     "noChanges": "No changes detected",
     "unsupported": "Unsupported driver",
     "pkNotSupported": "This driver only supports primary keys at table creation time",
-    "requiresExtension": "Requires extension: {{ext}}"
+    "requiresExtension": "Requires extension: {{ext}}",
+    "unknownSrid": "The reference system (SRID) of this column could not be read, so its type cannot be changed."
   },
   "createIndex": {
     "title": "Create Index",

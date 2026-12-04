@@ -1135,9 +1135,19 @@ pub async fn get_add_column_sql(
         column.comment.as_deref(),
     )
     .await?;
-    driver
+    let statements = driver
         .get_add_column_sql_for_connection(&params, &table, column, schema.as_deref())
-        .await
+        .await?;
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a declaration, so it must never reach a statement: no
+    // driver may write it to the database.
+    if statements
+        .iter()
+        .any(|statement| crate::drivers::common::contains_unknown_srid(statement))
+    {
+        return Err(crate::drivers::common::unknown_srid_error());
+    }
+    Ok(statements)
 }
 
 pub async fn get_alter_column_sql(
@@ -1156,7 +1166,7 @@ pub async fn get_alter_column_sql(
         new_column.comment.as_deref(),
     )
     .await?;
-    driver
+    let statements = driver
         .get_alter_column_sql_for_connection(
             &params,
             &table,
@@ -1164,7 +1174,17 @@ pub async fn get_alter_column_sql(
             new_column,
             schema.as_deref(),
         )
-        .await
+        .await?;
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a declaration, so it must never reach a statement: no
+    // driver may write it to the database.
+    if statements
+        .iter()
+        .any(|statement| crate::drivers::common::contains_unknown_srid(statement))
+    {
+        return Err(crate::drivers::common::unknown_srid_error());
+    }
+    Ok(statements)
 }
 
 pub async fn get_create_index_sql(

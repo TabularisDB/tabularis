@@ -1874,6 +1874,14 @@
     "editSelectionNoKey": "walang primary key",
     "editSelectionNoChange": "Walang babaguhin sa napili",
     "editedCells": "Na-edit ang {{count}} cell",
+    "typedEditTypeMismatch": "Ang halaga \"{{value}}\" ay hindi tumutugma sa uri ng column na {{columns}}",
+    "typeEditValue": "Halaga para sa column na {{column}}",
+    "typeEditValueSelected": "Halaga para sa {{count}} na napiling cell sa column na {{columns}}",
+    "typedEditNotEditable": "Hindi maaaring i-edit ang result na ito ({{reason}})",
+    "typedEditPrimaryKey": "Hindi maaaring i-edit sa pag-type ang pangunahing key na column na {{columns}}",
+    "typedEditMaskedColumn": "Hindi maaaring i-edit sa pag-type ang masked na column na {{columns}} — ipakita muna",
+    "typedEditUnsupportedColumn": "Ang column na {{columns}} ay may sariling halaga at hindi maaaring i-edit sa pag-type",
+    "typedEditSridColumn": "Ang mga column {{columns}} ay gumagamit ng coordinate system (SRID) at hindi maaaring i-edit sa pamamagitan ng pag-type",
     "fillDown": "Punan pababa",
     "setToValue": "Itakda ang value…",
     "setToValueTitle": "Itakda ang value ng mga napiling cell",
@@ -2772,7 +2780,8 @@
     "noChanges": "Walang nakitang pagbabago",
     "unsupported": "Hindi suportadong driver",
     "pkNotSupported": "Ang driver na ito ay sumusuporta lamang ng primary keys sa paglikha ng table",
-    "requiresExtension": "Kailangan ng extension: {{ext}}"
+    "requiresExtension": "Kailangan ng extension: {{ext}}",
+    "unknownSrid": "Hindi nabasa ng reference system (SRID) ng column na ito, kaya ang type nito ay hindi maaaring baguhin."
   },
   "createIndex": {
     "title": "Gumawa ng Index",

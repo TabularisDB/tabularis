@@ -8,8 +8,14 @@ import {useDrivers} from '@/hooks/useDrivers';
 import {Modal} from '@/components/ui/Modal';
 import {Select} from '@/components/ui/Select';
 import {supportsAlterColumn, supportsColumnComments} from '@/utils/driverCapabilities';
-import {existingColumnForm, buildColumnDefinition} from '@/utils/columnTypes';
+import {
+    existingColumnForm,
+    buildColumnDefinition,
+    restatesUnknownSridType,
+    isUnknownSridError,
+} from '@/utils/columnTypes';
 import type {ColumnFormData, ExistingColumn} from '@/utils/columnTypes';
+import {hasUnknownSrid} from '@/utils/wkt';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 
 type ColumnDef = ColumnFormData;
@@ -57,9 +63,17 @@ export const ModifyColumnModal = ({
 
     const availableTypes = useMemo(() => dataTypes?.types || [], [dataTypes]);
 
+    // The form an existing column starts from. It is also the "old column"
+    // sent with the ALTER, so a field the user leaves alone is restated
+    // unchanged.
+    const existingForm = useMemo(
+        () => (column ? existingColumnForm(column, availableTypes, canComment) : null),
+        [column, availableTypes, canComment],
+    );
+
     const initial = useMemo(() => {
-        if (column) {
-            return existingColumnForm(column, availableTypes, canComment);
+        if (existingForm) {
+            return existingForm;
         }
         return {
             name: '',
@@ -71,7 +85,12 @@ export const ModifyColumnModal = ({
             isAutoInc: false,
             comment: canComment ? '' : undefined,
         };
-    }, [column, availableTypes, canComment]);
+    }, [existingForm, canComment]);
+
+    // The reference system of a spatial column could not be read: the column
+    // may carry one that this path cannot name, so its type must not be
+    // restated.
+    const unknownSrid = !!existingForm && hasUnknownSrid(existingForm.type);
 
     const [form, setForm] = useState<ColumnDef>(initial);
     const [loading, setLoading] = useState(false);
@@ -94,11 +113,17 @@ export const ModifyColumnModal = ({
 
         try {
             let stmts: string[];
-            if (isEdit) {
-                const oldCol = buildColumnDefinition(
-                    existingColumnForm(column!, availableTypes, canComment),
-                );
+            if (isEdit && existingForm) {
+                const oldCol = buildColumnDefinition(existingForm);
                 const newCol = buildColumnDefinition(form);
+                // The definition of a column whose reference system could not
+                // be read must not be restated: the preview says so instead
+                // of asking for a statement that would drop the reference
+                // system the column may have.
+                if (restatesUnknownSridType(existingForm.type, newCol.data_type)) {
+                    setSqlPreview('-- ' + t('modifyColumn.unknownSrid'));
+                    return;
+                }
                 stmts = await client.call('get_alter_column_sql', {
                     connectionId,
                     table: tableName,
@@ -119,21 +144,14 @@ export const ModifyColumnModal = ({
             }
             setSqlPreview(stmts.map((s) => s + ';').join('\n'));
         } catch (e) {
-            setSqlPreview('-- ' + String(e));
+            // The backend refuses a change about a spatial column whose
+            // reference system could not be read: the message is translated.
+            const message = String(e);
+            setSqlPreview(
+                '-- ' + (isUnknownSridError(message) ? t('modifyColumn.unknownSrid') : message),
+            );
         }
-    }, [
-        client,
-        form,
-        isEdit,
-        column,
-        connectionId,
-        tableName,
-        activeSchema,
-        database,
-        availableTypes,
-        canComment,
-        t,
-    ]);
+    }, [client, form, isEdit, existingForm, connectionId, tableName, activeSchema, database, t]);
 
     // Debounced preview generation
     useEffect(() => {
@@ -151,11 +169,16 @@ export const ModifyColumnModal = ({
 
         try {
             let stmts: string[];
-            if (isEdit) {
-                const oldCol = buildColumnDefinition(
-                    existingColumnForm(column!, availableTypes, canComment),
-                );
+            if (isEdit && existingForm) {
+                const oldCol = buildColumnDefinition(existingForm);
                 const newCol = buildColumnDefinition(form);
+                // The definition of a column whose reference system could not
+                // be read must not be restated: the editor stays open and no
+                // statement is sent.
+                if (restatesUnknownSridType(existingForm.type, newCol.data_type)) {
+                    setError(t('modifyColumn.unknownSrid'));
+                    return;
+                }
                 stmts = await client.call('get_alter_column_sql', {
                     connectionId,
                     table: tableName,
@@ -188,7 +211,14 @@ export const ModifyColumnModal = ({
             onClose();
         } catch (e) {
             console.error(e);
-            setError(t('modifyColumn.fail') + String(e));
+            // The backend refuses a change about a spatial column whose
+            // reference system could not be read: the message is translated.
+            const message = String(e);
+            setError(
+                isUnknownSridError(message)
+                    ? t('modifyColumn.unknownSrid')
+                    : t('modifyColumn.fail') + message,
+            );
         } finally {
             setLoading(false);
         }
@@ -231,6 +261,13 @@ export const ModifyColumnModal = ({
                         <div className="bg-warning-bg border border-warning-border text-warning-text text-xs p-3 rounded-lg flex items-start gap-2">
                             <AlertTriangle size={14} className="shrink-0 mt-0.5" />
                             <span>{t('modifyColumn.sqliteWarn')}</span>
+                        </div>
+                    )}
+
+                    {unknownSrid && (
+                        <div className="bg-warning-bg border border-warning-border text-warning-text text-xs p-3 rounded-lg flex items-start gap-2">
+                            <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+                            <span>{t('modifyColumn.unknownSrid')}</span>
                         </div>
                     )}
 

@@ -13,8 +13,11 @@ pub struct PlanInputs<'a> {
     pub same_table: bool,
 }
 
-fn display_type(column: &TableColumn) -> String {
-    column.full_type.clone().unwrap_or_else(|| column.data_type.clone())
+pub(super) fn display_type(column: &TableColumn) -> String {
+    let full_type = column.full_type.clone().unwrap_or_else(|| column.data_type.clone());
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a MySQL declaration: it must never reach a statement.
+    crate::drivers::common::full_type_without_unknown_srid(&full_type)
 }
 
 fn find_target<'a>(targets: &'a [TableColumn], name: &str) -> Option<&'a TableColumn> {

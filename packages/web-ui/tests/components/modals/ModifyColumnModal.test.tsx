@@ -303,3 +303,158 @@ describe('ModifyColumnModal', () => {
         }
     });
 });
+
+/// A spatial column whose reference system could not be read.
+describe('ModifyColumnModal with an unknown reference system', () => {
+    const spatial = (overrides: Partial<ExistingColumn> = {}): ExistingColumn => ({
+        name: 'p',
+        data_type: 'point',
+        full_type: 'point SRID unknown',
+        is_nullable: true,
+        is_pk: false,
+        is_auto_increment: false,
+        ...overrides,
+    });
+
+    beforeEach(() => {
+        clientMock.call.mockReset();
+        clientMock.call.mockResolvedValue(['ALTER TABLE ...']);
+        databaseMock.connectionDataMap.conn.capabilities.column_comments = false;
+    });
+
+    it('shows that the reference system is unknown instead of a plain point', () => {
+        renderModal(spatial());
+
+        expect(screen.getByText('modifyColumn.unknownSrid')).toBeInTheDocument();
+        // The type keeps the marker, so the editor shows the unknown reference
+        // system rather than a plain point.
+        expect(screen.getByRole('button', {name: 'POINT SRID UNKNOWN'})).toBeInTheDocument();
+    });
+
+    it('refuses an edit that would restate the type', async () => {
+        const onSuccess = vi.fn();
+        const onClose = vi.fn();
+        render(
+            <ModifyColumnModal
+                isOpen
+                onClose={onClose}
+                onSuccess={onSuccess}
+                connectionId="conn"
+                tableName="orders"
+                driver="mysql"
+                column={spatial()}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole('button', {name: 'POINT SRID UNKNOWN'}));
+        fireEvent.click(screen.getByRole('button', {name: 'VARCHAR'}));
+        fireEvent.click(screen.getByRole('button', {name: 'modifyColumn.save'}));
+
+        // The definition must not be restated: no statement is asked for and
+        // nothing is executed.
+        await waitFor(() => expect(screen.getAllByText('modifyColumn.unknownSrid').length).toBe(2));
+        expect(clientMock.call).not.toHaveBeenCalledWith(
+            'get_alter_column_sql',
+            expect.objectContaining({
+                newColumn: expect.objectContaining({data_type: 'VARCHAR'}),
+            }),
+        );
+        expect(clientMock.call).not.toHaveBeenCalledWith('execute_query', expect.anything());
+        expect(onSuccess).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('sends a rename with the marker in the type', async () => {
+        renderModal(spatial());
+
+        rename('q');
+
+        await waitFor(() => expect(lastAlterRequest().newColumn.name).toBe('q'));
+        const {oldColumn, newColumn} = lastAlterRequest();
+        // The marker tells the backend that the definition must not be
+        // restated, so the rename can be applied without it.
+        expect(oldColumn.data_type).toBe('POINT SRID UNKNOWN');
+        expect(newColumn.data_type).toBe('POINT SRID UNKNOWN');
+    });
+
+    it('translates the refusal of the backend', async () => {
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        clientMock.call.mockImplementation(async (command: string) => {
+            if (command === 'get_alter_column_sql') {
+                throw new Error(
+                    'unknown_srid: the reference system of the column could not be read',
+                );
+            }
+            return ['ALTER TABLE ...'];
+        });
+        try {
+            const onSuccess = vi.fn();
+            const onClose = vi.fn();
+            render(
+                <ModifyColumnModal
+                    isOpen
+                    onClose={onClose}
+                    onSuccess={onSuccess}
+                    connectionId="conn"
+                    tableName="orders"
+                    driver="mysql"
+                    column={spatial()}
+                />,
+            );
+
+            fireEvent.click(screen.getByRole('button', {name: 'modifyColumn.save'}));
+
+            await waitFor(() =>
+                expect(screen.getAllByText('modifyColumn.unknownSrid').length).toBe(2),
+            );
+            expect(clientMock.call).not.toHaveBeenCalledWith('execute_query', expect.anything());
+            expect(onSuccess).not.toHaveBeenCalled();
+            expect(onClose).not.toHaveBeenCalled();
+        } finally {
+            consoleError.mockRestore();
+        }
+    });
+
+    it('translates the refusal of the backend when a column is added', async () => {
+        // The type of a new column comes from the type registry, so the marker
+        // cannot reach the statement of an added column; a driver that writes
+        // it anyway is refused, and the refusal is translated.
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        clientMock.call.mockImplementation(async (command: string) => {
+            if (command === 'get_add_column_sql') {
+                throw new Error(
+                    'unknown_srid: the reference system of the column could not be read',
+                );
+            }
+            return ['ALTER TABLE ...'];
+        });
+        try {
+            const onSuccess = vi.fn();
+            const onClose = vi.fn();
+            render(
+                <ModifyColumnModal
+                    isOpen
+                    onClose={onClose}
+                    onSuccess={onSuccess}
+                    connectionId="conn"
+                    tableName="orders"
+                    driver="mysql"
+                />,
+            );
+            fireEvent.change(screen.getByPlaceholderText('column_name'), {
+                target: {value: 'email'},
+            });
+
+            fireEvent.click(screen.getByRole('button', {name: 'modifyColumn.add'}));
+
+            await waitFor(() =>
+                expect(screen.getByText('modifyColumn.unknownSrid')).toBeInTheDocument(),
+            );
+            expect(clientMock.call).not.toHaveBeenCalledWith('execute_query', expect.anything());
+            expect(onSuccess).not.toHaveBeenCalled();
+            expect(onClose).not.toHaveBeenCalled();
+        } finally {
+            consoleError.mockRestore();
+        }
+    });
+});

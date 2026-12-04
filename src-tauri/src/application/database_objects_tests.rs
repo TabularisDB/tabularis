@@ -67,3 +67,108 @@ async fn mysql_column_previews_without_comment_text_stay_offline() {
         .unwrap();
     assert!(changed[0].ends_with(" COMMENT ''"));
 }
+
+/// The marker that says the reference system of a spatial column could not be
+/// read must never reach a statement.
+mod unknown_srid_statements {
+    use super::*;
+
+    /// A runtime with one offline connection to the given driver.
+    ///
+    /// The temporary directory is returned with it: it holds the connections
+    /// file, so it has to outlive the runtime.
+    async fn runtime_with(
+        driver: &str,
+        register: impl std::future::Future<Output = ()>,
+    ) -> (RuntimeContext, tempfile::TempDir) {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = RuntimeContext::new(
+            Arc::new(FixedRuntimePaths::new(
+                temp.path().into(),
+                temp.path().into(),
+            )),
+            Arc::new(NoopRuntimeEvents),
+            Arc::new(UnavailableSecrets),
+        );
+        register.await;
+        let params = ConnectionParams {
+            driver: driver.into(),
+            host: Some("unreachable.invalid".into()),
+            ..Default::default()
+        };
+        std::fs::write(
+            runtime.paths.connections_file(),
+            serde_json::to_vec(&serde_json::json!([
+                {"id": "offline", "name": "Offline", "params": params}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        (runtime, temp)
+    }
+
+    /// A column whose type carries the marker.
+    fn marked(name: &str, data_type: &str) -> ColumnDefinition {
+        ColumnDefinition {
+            name: name.into(),
+            data_type: data_type.into(),
+            is_nullable: true,
+            is_pk: false,
+            is_auto_increment: false,
+            default_value: None,
+            comment: None,
+            on_update: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_alter_that_would_carry_the_marker_into_a_statement_is_refused() {
+        // A driver that puts the type of the column into the statement would
+        // write the marker to the database, so the statement is refused.
+        let (runtime, _temp) = runtime_with(
+            "postgres",
+            crate::drivers::registry::register_driver(
+                crate::drivers::postgres::PostgresDriver::new(),
+            ),
+        )
+        .await;
+        let error = get_alter_column_sql(
+            &runtime,
+            "offline",
+            "t".into(),
+            marked("p", "point"),
+            marked("p", "point SRID unknown"),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.starts_with(crate::drivers::common::UNKNOWN_SRID_ERROR_CODE));
+    }
+
+    #[tokio::test]
+    async fn an_alter_with_a_known_reference_system_is_not_refused() {
+        // The attribute of a spatial column whose reference system is known
+        // is a declaration, so it belongs in the statement.
+        let (runtime, _temp) = runtime_with(
+            "mysql",
+            crate::drivers::registry::register_driver(crate::drivers::mysql::MysqlDriver::new()),
+        )
+        .await;
+        let statements = get_alter_column_sql(
+            &runtime,
+            "offline",
+            "t".into(),
+            marked("p", "point SRID 4326"),
+            marked("q", "point SRID 4326"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            statements,
+            ["ALTER TABLE `t` CHANGE `p` `q` point SRID 4326 NULL"]
+        );
+    }
+}

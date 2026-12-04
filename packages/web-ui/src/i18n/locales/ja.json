@@ -1855,6 +1855,14 @@
     "editSelectionNoKey": "主キーなし",
     "editSelectionNoChange": "選択範囲に変更する内容はありません",
     "editedCells": "{{count}} 個のセルを編集しました",
+    "typedEditTypeMismatch": "値「{{value}}」は列 {{columns}} の型に一致しません",
+    "typeEditValue": "列 {{column}} の値",
+    "typeEditValueSelected": "選択された {{count}} 個のセルの値（列: {{columns}}）",
+    "typedEditNotEditable": "この結果は編集できません（{{reason}}）",
+    "typedEditPrimaryKey": "主キー列 {{columns}} は入力では編集できません",
+    "typedEditMaskedColumn": "マスクされた列 {{columns}} は入力では編集できません — 先に表示してください",
+    "typedEditUnsupportedColumn": "列 {{columns}} は自分固有の値を持つため、入力では編集できません",
+    "typedEditSridColumn": "列 {{columns}} は座標系 (SRID) を使用するため、入力では編集できません",
     "fillDown": "下方向にコピー",
     "setToValue": "値を設定…",
     "setToValueTitle": "選択したセルに値を設定",
@@ -2753,7 +2761,8 @@
     "noChanges": "変更は検出されませんでした",
     "unsupported": "サポートされていないドライバ",
     "pkNotSupported": "このドライバはテーブル作成時のみ主キーをサポートします",
-    "requiresExtension": "拡張機能が必要: {{ext}}"
+    "requiresExtension": "拡張機能が必要: {{ext}}",
+    "unknownSrid": "この列の参照系 (SRID) を読み取れなかったため、型を変更できません。"
   },
   "createIndex": {
     "title": "インデックスを作成",

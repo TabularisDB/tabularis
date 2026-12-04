@@ -1551,6 +1551,141 @@ fn transaction_effect_does_not_match_plpgsql_block_bodies() {
     );
 }
 
+/// The marker that says the reference system of a spatial column could not
+/// be read.
+mod unknown_srid_marker_tests {
+    use crate::drivers::common::{
+        contains_unknown_srid, full_type_has_unknown_srid, full_type_without_unknown_srid,
+        unknown_srid_error, SRID_UNKNOWN_MARKER, UNKNOWN_SRID_ERROR_CODE,
+    };
+
+    #[test]
+    fn the_marker_is_recognized() {
+        assert!(full_type_has_unknown_srid("point SRID unknown"));
+        assert!(full_type_has_unknown_srid("point srid unknown"));
+        assert!(!full_type_has_unknown_srid("point SRID 4326"));
+        assert!(!full_type_has_unknown_srid("point"));
+        // A member that says it is not the marker's own type.
+        assert!(!full_type_has_unknown_srid("enum('SRID unknown','none')"));
+    }
+
+    #[test]
+    fn the_marker_is_read_with_trailing_whitespace() {
+        // The frontend reads the marker the same way, so both sides agree on
+        // what carries it.
+        assert!(full_type_has_unknown_srid("point SRID unknown "));
+        assert!(full_type_has_unknown_srid("point SRID unknown\t"));
+        assert_eq!(full_type_without_unknown_srid("point SRID unknown "), "point");
+    }
+
+    #[test]
+    fn the_marker_is_stripped_before_a_statement() {
+        assert_eq!(full_type_without_unknown_srid("point SRID unknown"), "point");
+        assert_eq!(
+            full_type_without_unknown_srid("point SRID unknown"),
+            "point".to_string()
+        );
+        // A type that does not carry the marker is left alone.
+        assert_eq!(
+            full_type_without_unknown_srid("point SRID 4326"),
+            "point SRID 4326"
+        );
+        assert_eq!(full_type_without_unknown_srid("varchar(255)"), "varchar(255)");
+    }
+
+    #[test]
+    fn the_marker_is_not_a_declaration() {
+        // The marker must never be written back as a type.
+        assert!(!SRID_UNKNOWN_MARKER.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn the_marker_is_found_anywhere_in_a_statement() {
+        // A statement that carries the marker would write it to the database,
+        // so the marker is looked for in the whole statement, not only at the
+        // end of the type.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point SRID unknown NOT NULL"
+        ));
+        assert!(contains_unknown_srid("point SRID unknown"));
+        assert!(contains_unknown_srid("POINT SRID UNKNOWN"));
+        // A statement without the marker is left alone.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point SRID 4326 NOT NULL"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point NOT NULL"
+        ));
+    }
+
+    #[test]
+    fn a_member_that_says_the_marker_is_not_the_marker() {
+        // An ENUM or a SET may hold the words in a member: the marker belongs
+        // to the type in front of it, so such a type is not marked.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `e` enum('SRID unknown','none') NOT NULL"
+        ));
+        assert!(!contains_unknown_srid("set('SRID unknown','none')"));
+        // The words alone are not a marker either.
+        assert!(!contains_unknown_srid("SRID unknown"));
+        assert!(!contains_unknown_srid("a SRID unknowns"));
+    }
+
+    #[test]
+    fn the_words_in_a_quoted_literal_are_not_the_marker() {
+        // A comment may say the words without naming a reference system, so
+        // the statement is not refused for it.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` ADD COLUMN `c` VARCHAR(20) COMMENT 'the SRID unknown marker'"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` VARCHAR(20) COMMENT \"the SRID unknown marker\""
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'the SRID unknown marker'"
+        ));
+    }
+
+    #[test]
+    fn the_words_in_a_quoted_identifier_are_not_the_marker() {
+        // A table or column may be named after the words.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t SRID unknown` ADD COLUMN `c` INT"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c SRID unknown` INT"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown"
+        ));
+    }
+
+    #[test]
+    fn a_backslash_escapes_the_quote_of_a_literal() {
+        // A backslash escapes the character after it inside a literal, so the
+        // literal does not end at the escaped quote: the words after it are
+        // still inside the literal.
+        assert!(!contains_unknown_srid(
+            "CREATE TABLE `t` (`c` VARCHAR(20) COMMENT 'C:\\', `d` point SRID unknown)"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'C:\\path'"
+        ));
+    }
+
+    #[test]
+    fn the_error_carries_the_code_the_frontend_translates() {
+        let error = unknown_srid_error();
+        assert!(error.starts_with(UNKNOWN_SRID_ERROR_CODE));
+        // The code is what the frontend looks for, so it must not appear
+        // anywhere else in the message.
+        assert_eq!(error.matches(UNKNOWN_SRID_ERROR_CODE).count(), 1);
+    }
+}
+
 #[test]
 fn full_type_if_distinct_keeps_types_with_modifiers() {
     assert_eq!(
