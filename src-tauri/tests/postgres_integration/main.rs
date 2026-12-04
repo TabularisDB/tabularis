@@ -44,6 +44,7 @@ mod foreign_keys;
 mod golden;
 mod golden_utils;
 mod helpers;
+mod import_row_modes;
 mod indexes;
 mod materialized_views;
 mod multi_database;

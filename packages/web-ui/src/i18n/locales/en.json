@@ -3373,7 +3373,16 @@
     "targetColumnPlaceholder": "Choose target...",
     "skipColumn": "Skip (do not import)",
     "createNewColumn": "Create new column",
-    "typePlaceholder": "Type"
+    "typePlaceholder": "Type",
+    "rowMode": "Existing rows",
+    "rowModeInsert": "Insert every row (a duplicate key fails)",
+    "rowModeUpdate": "Update rows whose key exists, ignore the rest",
+    "rowModeUpsert": "Update rows whose key exists, insert the rest",
+    "rowModeSkip": "Insert new rows, skip rows whose key exists",
+    "matchKey": "Match rows by",
+    "matchKeyOption": "Key ({{columns}})",
+    "keyNotMapped": "Map the key column(s) {{columns}} to match rows",
+    "successByKey": "{{inserted}} inserted, {{updated}} updated, {{skipped}} skipped in \"{{table}}\""
   },
   "aiActivity": {
     "title": "AI Activity",

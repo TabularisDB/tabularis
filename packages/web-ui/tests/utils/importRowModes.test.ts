@@ -1,0 +1,63 @@
+import {describe, it, expect} from 'vitest';
+import {importKeys, unmappedKeyColumns} from '@/utils/importRowModes';
+import type {Index, TableColumn} from '@/types/schema';
+
+const column = (name: string, is_pk = false): TableColumn => ({
+    name,
+    data_type: 'int',
+    is_pk,
+    is_nullable: !is_pk,
+    is_auto_increment: false,
+});
+
+const index = (name: string, column_name: string, overrides: Partial<Index> = {}): Index => ({
+    name,
+    column_name,
+    is_unique: true,
+    is_primary: false,
+    ...overrides,
+});
+
+describe('importKeys', () => {
+    it('lists the primary key first, then each unique index in column order', () => {
+        const columns = [
+            column('tenant', true),
+            column('id', true),
+            column('email'),
+            column('code'),
+        ];
+        const indexes = [
+            index('PRIMARY', 'id', {is_primary: true, seq_in_index: 2}),
+            index('PRIMARY', 'tenant', {is_primary: true, seq_in_index: 1}),
+            index('uq_code', 'code', {seq_in_index: 2}),
+            index('uq_code', 'tenant', {seq_in_index: 1}),
+            index('uq_email', 'email'),
+        ];
+
+        expect(importKeys(columns, indexes)).toEqual([
+            ['tenant', 'id'],
+            ['tenant', 'code'],
+            ['email'],
+        ]);
+    });
+
+    it('leaves out plain and expression indexes', () => {
+        const indexes = [
+            index('ix_email', 'email', {is_unique: false}),
+            index('uq_lower', 'lower(email)', {is_expression: true}),
+        ];
+
+        expect(importKeys([column('id', true), column('email')], indexes)).toEqual([['id']]);
+    });
+
+    it('is empty for a table without a primary or unique key', () => {
+        expect(importKeys([column('a'), column('b')], [])).toEqual([]);
+    });
+});
+
+describe('unmappedKeyColumns', () => {
+    it('names the key columns no import column is mapped to, ignoring case', () => {
+        expect(unmappedKeyColumns(['Tenant', 'id'], ['tenant', 'name'])).toEqual(['id']);
+        expect(unmappedKeyColumns(['tenant', 'id'], ['ID', 'TENANT'])).toEqual([]);
+    });
+});

@@ -1783,6 +1783,42 @@ pub async fn execute_batch(
     Ok(results)
 }
 
+/// Runs `queries` in one transaction on one connection. At the first failure
+/// the transaction is rolled back and that error is returned; if the rollback
+/// fails too, the connection is closed rather than pooled.
+pub async fn execute_in_transaction(
+    params: &ConnectionParams,
+    queries: &[String],
+    schema: Option<&str>,
+) -> Result<Vec<QueryResult>, String> {
+    let mut run = acquire_mysql_conn(params, schema).await?;
+    let text = TextProto::protocol_only(force_text_protocol(params));
+    run.exec_within_query_timeout(params, "START TRANSACTION", None, 1, text)
+        .await??;
+    let mut results = Vec::with_capacity(queries.len());
+    for query in queries {
+        match run
+            .exec_within_query_timeout(params, query, None, 1, text)
+            .await
+        {
+            Ok(Ok(result)) => results.push(result),
+            Ok(Err(error)) | Err(error) => {
+                if let Ok(Ok(_)) = run
+                    .exec_within_query_timeout(params, "ROLLBACK", None, 1, text)
+                    .await
+                {
+                    run.release();
+                }
+                return Err(error);
+            }
+        }
+    }
+    run.exec_within_query_timeout(params, "COMMIT", None, 1, text)
+        .await??;
+    run.release();
+    Ok(results)
+}
+
 pub async fn get_triggers(
     params: &ConnectionParams,
     schema: Option<&str>,
@@ -2609,6 +2645,15 @@ impl DatabaseDriver for MysqlDriver {
         on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
     ) -> Result<Vec<crate::models::BatchStatementResult>, String> {
         execute_batch(params, queries, limit, page, schema, on_progress).await
+    }
+
+    async fn execute_in_transaction(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+    ) -> Result<Vec<crate::models::QueryResult>, String> {
+        execute_in_transaction(params, queries, schema).await
     }
 
     async fn explain_query(
