@@ -389,11 +389,16 @@ const findJoinOperands = (
                 t.name.toLowerCase() === ref.name.toLowerCase() &&
                 (!ref.schema || t.schema?.toLowerCase() === ref.schema.toLowerCase()),
         );
+        // Names that differ only by case can be two tables (PostgreSQL's
+        // `orders` and `"Orders"`). The parsed name is lowercased unless it was
+        // quoted, so a table with exactly that name is the one the query means.
+        const exact = named.filter((t) => t.name === ref.name);
+        const candidates = exact.length > 0 ? exact : named;
         // An unqualified name can be loaded from several schemas or databases;
         // the query itself resolves it in the default one.
         return (
-            named.find((t) => !t.schema || t.schema === defaultSchema) ??
-            named[0] ?? {name: ref.name, schema: ref.schema}
+            candidates.find((t) => !t.schema || t.schema === defaultSchema) ??
+            candidates[0] ?? {name: ref.name, schema: ref.schema}
         );
     };
 
