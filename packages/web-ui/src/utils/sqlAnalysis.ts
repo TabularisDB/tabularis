@@ -5,6 +5,13 @@ import {leadingKeyword} from './sqlSplitter/classify';
 export interface ParsedTableRef {
     name: string;
     schema?: string;
+    /**
+     * How the query refers to the table in a column reference: its alias, or
+     * the table name when it has none, exactly as written. `name` and the map
+     * key are normalized (unquoted, lowercased when unquoted); this keeps the
+     * case and the quotes, which is what a generated `qualifier.column` needs.
+     */
+    qualifier?: string;
 }
 
 // Removes wrapping SQL identifier quotes/backticks.
@@ -58,17 +65,22 @@ const collectTargetTables = (sql: string, tableMap: Map<string, ParsedTableRef>)
         const tableName = stripIdentifierQuotes(tableToken);
         const schema = schemaToken ? stripIdentifierQuotes(schemaToken) : undefined;
         const alias = match[3] ? stripIdentifierQuotes(match[3]) : tableName;
-        tableMap.set(alias, {name: tableName, schema});
+        tableMap.set(alias, {name: tableName, schema, qualifier: match[3] ?? tableToken});
     }
 };
 
 // Returns alias → ParsedTableRef. Handles quoted identifiers, schema.table,
 // comma-separated FROM, and the target tables of INSERT/REPLACE/UPDATE.
-export const parseTablesFromQuery = (sql: string): Map<string, ParsedTableRef> | null => {
+// `fromListOnly` leaves the targets out: a target is a table of the statement,
+// but not one a join in its FROM list can reference.
+export const parseTablesFromQuery = (
+    sql: string,
+    {fromListOnly = false}: {fromListOnly?: boolean} = {},
+): Map<string, ParsedTableRef> | null => {
     if (!sql || sql.length === 0) return null;
 
     const tableMap = new Map<string, ParsedTableRef>();
-    collectTargetTables(sql, tableMap);
+    if (!fromListOnly) collectTargetTables(sql, tableMap);
 
     const fromSection = extractFromSection(sql);
     if (!fromSection) return tableMap.size > 0 ? tableMap : null;
@@ -88,7 +100,7 @@ export const parseTablesFromQuery = (sql: string): Map<string, ParsedTableRef> |
         const schema = schemaToken ? stripIdentifierQuotes(schemaToken) : undefined;
         const aliasToken = match[3];
         const alias = aliasToken ? stripIdentifierQuotes(aliasToken) : tableName;
-        tableMap.set(alias, {name: tableName, schema});
+        tableMap.set(alias, {name: tableName, schema, qualifier: aliasToken ?? tableToken});
     }
 
     return tableMap.size > 0 ? tableMap : null;
