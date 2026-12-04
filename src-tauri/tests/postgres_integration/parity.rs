@@ -306,6 +306,7 @@ fn plugin_manifest() -> PluginManifest {
             triggers: true,
             supports_ssl: true,
             user_management: false,
+            server_sessions: false,
             sql_dialect: Some(SqlDialect::Postgres),
             sql_syntax: None,
             table_export: None,

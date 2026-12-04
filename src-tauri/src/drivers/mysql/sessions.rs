@@ -65,6 +65,134 @@ pub(super) fn finalize_sessions(
         .collect()
 }
 
+fn strip_leading_sql_trivia(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(rest) = s.strip_prefix("--") {
+            let is_line_comment =
+                rest.is_empty() || rest.starts_with(|c: char| c.is_ascii_whitespace());
+            if is_line_comment {
+                s = match rest.find('\n') {
+                    Some(idx) => &rest[idx + 1..],
+                    None => "",
+                };
+                continue;
+            }
+        }
+        if let Some(rest) = s.strip_prefix('#') {
+            s = match rest.find('\n') {
+                Some(idx) => &rest[idx + 1..],
+                None => "",
+            };
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix("/*") {
+            if !rest.starts_with('!') {
+                if let Some(end) = rest.find("*/") {
+                    s = &rest[end + 2..];
+                    continue;
+                }
+                return "";
+            }
+        }
+        return s;
+    }
+}
+
+fn is_set_role_statement(stmt: &str) -> bool {
+    let stripped = strip_leading_sql_trivia(stmt);
+    let mut tokens = stripped.split_whitespace();
+    matches!(
+        (tokens.next(), tokens.next()),
+        (Some(first), Some(second))
+            if first.eq_ignore_ascii_case("SET") && second.eq_ignore_ascii_case("ROLE")
+    )
+}
+
+pub(super) fn extract_set_role_statements(script: &str) -> Vec<String> {
+    let bytes = script.as_bytes();
+    let mut statements = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_line_comment {
+            if b == b'\n' {
+                in_line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_block_comment {
+            if b == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                in_block_comment = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(q) = quote {
+            if b == b'\\' && q != b'`' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                if i + 1 < bytes.len() && bytes[i + 1] == q {
+                    i += 2;
+                    continue;
+                }
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+
+        if b == b'\'' || b == b'"' || b == b'`' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'#' {
+            in_line_comment = true;
+            i += 1;
+            continue;
+        }
+        if b == b'-'
+            && i + 1 < bytes.len()
+            && bytes[i + 1] == b'-'
+            && (i + 2 == bytes.len() || bytes[i + 2].is_ascii_whitespace())
+        {
+            in_line_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            in_block_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b';' {
+            let candidate = script[start..i].trim();
+            if is_set_role_statement(candidate) {
+                statements.push(candidate.to_string());
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+
+    let tail = script[start..].trim();
+    if is_set_role_statement(tail) {
+        statements.push(tail.to_string());
+    }
+    statements
+}
+
 async fn connect_management(params: &ConnectionParams) -> Result<MySqlConnection, String> {
     let pool = get_mysql_pool(params).await?;
     let options = pool.connect_options();
@@ -76,6 +204,13 @@ async fn connect_management(params: &ConnectionParams) -> Result<MySqlConnection
             if let Err(e) = conn.execute("SET SESSION TRANSACTION READ ONLY").await {
                 let _ = conn.close().await;
                 return Err(e.to_string());
+            }
+        } else if let Some(script) = params.startup_script.as_deref() {
+            for stmt in extract_set_role_statements(script) {
+                if let Err(e) = conn.execute(sqlx::raw_sql(&stmt)).await {
+                    let _ = conn.close().await;
+                    return Err(e.to_string());
+                }
             }
         }
         Ok(conn)

@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use crate::models::ServerSession;
 
 use super::{
-    finalize_sessions, non_empty_opt, parse_mysql_session_id, seconds_str_to_duration_ms,
-    stale_session_ids, PROCESSLIST_SQL,
+    extract_set_role_statements, finalize_sessions, non_empty_opt, parse_mysql_session_id,
+    seconds_str_to_duration_ms, stale_session_ids, PROCESSLIST_SQL,
 };
 
 fn sample_session(id: &str) -> ServerSession {
@@ -109,4 +109,22 @@ fn stale_session_ids_only_prunes_retired_ids_not_concurrently_added_ones() {
     let mut registry = HashSet::from([10, 20, 30]);
     registry.retain(|id| !stale.contains(id));
     assert_eq!(registry, HashSet::from([20, 30]));
+}
+
+#[test]
+fn extracts_only_set_role_statements_from_startup_script() {
+    let script = "
+        -- activate monitoring role
+        SET ROLE 'session_admin';
+        INSERT INTO audit_log (note) VALUES ('SET ROLE fake;');
+        /* another role */
+        set   role ALL EXCEPT 'restricted';
+        SET DEFAULT ROLE ALL TO CURRENT_USER;
+        SET @x = 1;
+    ";
+    let stmts = extract_set_role_statements(script);
+    assert_eq!(stmts.len(), 2);
+    assert!(stmts[0].contains("SET ROLE 'session_admin'"));
+    assert!(stmts[1].contains("set   role ALL EXCEPT 'restricted'"));
+    assert!(extract_set_role_statements("INSERT INTO t VALUES (1)").is_empty());
 }
