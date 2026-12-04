@@ -4565,11 +4565,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // result (tracked internally), not the raw editor buffer — activeTab.query
             // may contain other statements too (e.g. cursor-driven Run on one of
             // several statements in the same tab), which would re-send all of
-            // them together and fail as a single prepared statement.
+            // them together and fail as a single prepared statement. The tab id
+            // keeps the refresh on the tab that submitted, even if the user
+            // switched tabs while the writes ran.
             runQuery(
                 undefined,
                 activeTab.page,
-                undefined,
+                activeTab.id,
                 undefined,
                 undefined,
                 undefined,
