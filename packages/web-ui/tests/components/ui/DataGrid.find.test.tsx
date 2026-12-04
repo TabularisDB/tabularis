@@ -209,6 +209,134 @@ describe('DataGrid find in results (#1298)', () => {
         expect(findState()).toEqual(['0:1:match', '2:1:current', '3:1:match']);
     });
 
+    it.each([false, true])(
+        'keeps a scrolled viewport on freeze and unfreeze until the selection moves (transposed=%s)',
+        async (transposed) => {
+            const {container, grid, cell} = renderFindGrid({transposed});
+            const header = container.querySelector('th[data-col-index="1"]')!;
+            const recordAxis = transposed ? 'scrollLeft' : 'scrollTop';
+            const fieldAxis = transposed ? 'scrollTop' : 'scrollLeft';
+            const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+            const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+            try {
+                fireEvent.click(cell(0, 0));
+                await nextFrame();
+                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                scrollToIndexMock.mockClear();
+                grid[recordAxis] = 17_500;
+                grid[fieldAxis] = 200;
+
+                fireEvent.contextMenu(header);
+                fireEvent.click(
+                    screen.getByText(
+                        transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                    ),
+                );
+                expect(cell(0, 1)).toHaveClass('sticky');
+                await nextFrame();
+                expect(scrollToIndexMock).not.toHaveBeenCalled();
+                expect(grid[recordAxis]).toBe(17_500);
+
+                // Model scrollIntoView perturbing the pinned axis. Navigation to
+                // the newly frozen cell must reveal its record but preserve that axis.
+                scrollIntoView.mockClear();
+                scrollIntoView.mockImplementation(function (this: Element) {
+                    if (this === cell(0, 1)) grid[fieldAxis] = 0;
+                });
+                expect(grid[fieldAxis], 'before navigation').toBe(200);
+                fireEvent.keyDown(grid, {key: transposed ? 'ArrowDown' : 'ArrowRight'});
+                expect(cell(0, 1)).toHaveClass('sticky');
+                await nextFrame();
+                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                expect(scrollIntoView.mock.contexts).toContain(cell(0, 1));
+                expect(grid[fieldAxis]).toBe(200);
+
+                scrollToIndexMock.mockClear();
+                fireEvent.contextMenu(header);
+                fireEvent.click(
+                    screen.getByText(
+                        transposed ? 'dataGrid.unfreezeRows' : 'dataGrid.unfreezeColumns',
+                    ),
+                );
+                expect(cell(0, 1)).not.toHaveClass('sticky');
+                await nextFrame();
+                expect(scrollToIndexMock).not.toHaveBeenCalled();
+                expect(grid[recordAxis]).toBe(17_500);
+
+                scrollIntoView.mockClear();
+                scrollIntoView.mockImplementation(function (this: Element) {
+                    if (this === cell(0, 0)) grid[fieldAxis] = 0;
+                });
+                fireEvent.keyDown(grid, {key: transposed ? 'ArrowUp' : 'ArrowLeft'});
+                await nextFrame();
+                expect(scrollToIndexMock).toHaveBeenCalledWith(0, {align: 'auto'});
+                expect(scrollIntoView.mock.contexts).toContain(cell(0, 0));
+                expect(grid[fieldAxis]).toBe(0);
+            } finally {
+                scrollIntoView.mockRestore();
+            }
+        },
+    );
+
+    it.each([false, true])(
+        'reveals a match behind the frozen prefix (transposed=%s)',
+        async (transposed) => {
+            const {container, grid, search} = renderFindGrid({
+                transposed,
+                columns: ['id', 'status', 'note'],
+                data: [[1, 'needle', 'needle']],
+            });
+            fireEvent.contextMenu(container.querySelector('th[data-col-index="1"]')!);
+            fireEvent.click(
+                screen.getByText(
+                    transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                ),
+            );
+            Object.defineProperties(grid, {
+                clientWidth: {value: 800},
+                clientHeight: {value: 400},
+            });
+            vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(
+                DOMRect.fromRect({width: 800, height: 400}),
+            );
+            const frozen = container.querySelector('td[data-row-index="0"][data-col-index="1"]')!;
+            const moving = container.querySelector('td[data-row-index="0"][data-col-index="2"]')!;
+            vi.spyOn(frozen, 'getBoundingClientRect').mockReturnValue(
+                DOMRect.fromRect(
+                    transposed
+                        ? {x: 400, y: 38, width: 220, height: 30}
+                        : {x: 60, y: 70, width: 60, height: 35},
+                ),
+            );
+            vi.spyOn(moving, 'getBoundingClientRect').mockReturnValue(
+                DOMRect.fromRect(
+                    transposed
+                        ? {x: 400, y: 74, width: 220, height: 35}
+                        : {x: 110, y: 50, width: 100, height: 35},
+                ),
+            );
+            const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+            grid.scrollLeft = 500;
+            try {
+                search('needle');
+                await new Promise((resolve) => requestAnimationFrame(resolve));
+                expect(frozen).toHaveAttribute('data-find-match', 'current');
+                expect(grid.scrollLeft).toBe(500);
+                expect(scrollIntoView.mock.contexts).not.toContain(frozen);
+                fireEvent.keyDown(screen.getByRole('searchbox'), {key: 'Enter'});
+                expect(moving).toHaveAttribute('data-find-match', 'current');
+                if (transposed) {
+                    expect(scrollIntoView.mock.contexts).toContain(moving);
+                } else {
+                    // Center x=160 in the pane between the prefix (146px) and the right edge (800px).
+                    await waitFor(() => expect(grid.scrollLeft).toBe(187));
+                }
+            } finally {
+                scrollIntoView.mockRestore();
+            }
+        },
+    );
+
     describe('transposed (#561)', () => {
         const transposedState = (container: HTMLElement) =>
             Array.from(container.querySelectorAll<HTMLElement>('td[data-find-match]')).map(
@@ -238,9 +366,9 @@ describe('DataGrid find in results (#1298)', () => {
             const {container, grid, search} = renderFindGrid({transposed: true});
             if (freezeFirstField) {
                 fireEvent.contextMenu(
-                    container.querySelector('th[scope="row"][data-col-index="1"]')!,
+                    container.querySelector('th[scope="row"][data-col-index="0"]')!,
                 );
-                fireEvent.click(await screen.findByText('dataGrid.freezeFirstRow'));
+                fireEvent.click(await screen.findByText('dataGrid.freezeThroughRow'));
             }
             Object.defineProperty(grid, 'clientWidth', {configurable: true, value: 800});
             Object.defineProperty(grid, 'clientHeight', {configurable: true, value: 400});
@@ -511,6 +639,44 @@ function expectNoDatabaseCalls() {
 }
 
 describe('DataGrid replace in loaded results (#1710)', () => {
+    it.each([false, true])(
+        'replaces across the frozen boundary and undoes both changes together (transposed=%s)',
+        (transposed) => {
+            const {container, grid, search, cell} = renderFindGrid(
+                {
+                    ...editableOrders,
+                    transposed,
+                    columns: ['id', 'status', 'note'],
+                    data: [[1, 'refund requested', 'refund pending']],
+                },
+                UndoableGrid,
+            );
+            fireEvent.contextMenu(container.querySelector('th[data-col-index="1"]')!);
+            fireEvent.click(
+                screen.getByText(
+                    transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                ),
+            );
+            expect(cell(0, 1)).toHaveClass('sticky');
+            expect(cell(0, 2)).not.toHaveClass('sticky');
+
+            search('refund');
+            const replacement = openReplace('review');
+            fireEvent.mouseDown(findButton('replaceAll'));
+            fireEvent.click(findButton('replaceAll'));
+            expectReplaceSummary(2, 0);
+            expect(cell(0, 1)).toHaveTextContent('review requested');
+            expect(cell(0, 2)).toHaveTextContent('review pending');
+
+            fireEvent.keyDown(replacement, {key: 'Escape'});
+            expect(grid).toHaveFocus();
+            fireEvent.keyDown(grid, {key: 'z', ctrlKey: true});
+            expect(cell(0, 1)).toHaveTextContent('refund requested');
+            expect(cell(0, 2)).toHaveTextContent('refund pending');
+            expectNoDatabaseCalls();
+        },
+    );
+
     it.each([false, true])(
         'replaces only the current match on a page with a primary key (transposed=%s)',
         (transposed) => {
