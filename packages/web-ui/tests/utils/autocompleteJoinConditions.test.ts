@@ -597,6 +597,48 @@ describe('join conditions from foreign keys', () => {
             );
             expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
         });
+
+        describe('names that differ only by case', () => {
+            // PostgreSQL holds `orders` and `"Orders"` as two tables.
+            const buyerKey: ForeignKey[] = [
+                {
+                    name: 'fk_0_customers',
+                    column_name: 'buyer_id',
+                    ref_table: 'customers',
+                    ref_column: 'id',
+                    seq_in_fk: 1,
+                },
+            ];
+
+            it('reads the table whose name is written exactly', async () => {
+                const options: HarnessOptions = {
+                    tables: [{name: 'Orders'}, {name: 'orders'}, {name: 'customers'}],
+                    foreignKeys: {...FOREIGN_KEYS, Orders: buyerKey},
+                };
+                expect(
+                    conditions(
+                        await complete('SELECT * FROM orders o JOIN customers c ON ', options),
+                    ),
+                ).toEqual(['c.id = o.customer_id']);
+                expect(
+                    conditions(
+                        await complete('SELECT * FROM "Orders" o JOIN customers c ON ', options),
+                    ),
+                ).toEqual(['c.id = o.buyer_id']);
+            });
+
+            it('still finds a table that is written in another case', async () => {
+                const harness = createHarness({
+                    tables: [{name: 'Orders'}, {name: 'customers'}],
+                    foreignKeys: {Orders: buyerKey},
+                });
+                const suggestions = await harness.complete(
+                    'SELECT * FROM orders o JOIN customers c ON ',
+                );
+                expect(conditions(suggestions)).toEqual(['c.id = o.buyer_id']);
+                expect(harness.foreignKeyCalls().sort()).toEqual(['Orders', 'customers']);
+            });
+        });
     });
 
     describe('foreign-key metadata', () => {

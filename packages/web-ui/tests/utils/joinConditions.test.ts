@@ -125,6 +125,33 @@ describe('buildJoinConditions', () => {
         ]);
     });
 
+    it('keeps rows without a key name apart', () => {
+        // A plugin may leave `name` empty: nothing then says two rows are one key.
+        const transfers = table('transfers', 't', {
+            foreignKeys: [
+                fk('', 'from_account', 'accounts', 'id'),
+                fk('', 'to_account', 'accounts', 'id'),
+            ],
+        });
+        expect(conditions(transfers, [table('accounts', 'a')])).toEqual([
+            't.from_account = a.id',
+            't.to_account = a.id',
+        ]);
+    });
+
+    it('keeps rows apart that share a name but reference different tables', () => {
+        const orders = table('orders', 'o', {
+            foreignKeys: [
+                fk('fk', 'customer_id', 'customers', 'id'),
+                fk('fk', 'store_id', 'stores', 'id'),
+            ],
+        });
+        expect(conditions(orders, [table('customers', 'c'), table('stores', 's')])).toEqual([
+            'o.customer_id = c.id',
+            'o.store_id = s.id',
+        ]);
+    });
+
     it('goes through the earlier tables in query order', () => {
         const items = table('order_items', 'i', {
             foreignKeys: [
