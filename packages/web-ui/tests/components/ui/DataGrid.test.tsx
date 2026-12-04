@@ -4670,24 +4670,26 @@ describe('DataGrid column resizing (#1151)', () => {
         expect(separators()).toHaveLength(2);
     });
 
-    it('resizes a frozen first column with its offset and scroll padding in step', async () => {
-        const {container, col} = renderGrid();
+    it('moves the next frozen column and its boundary when a leading column is resized', async () => {
+        const {container, col, rerender} = renderGrid();
         const header = (index: number) =>
             container.querySelector<HTMLElement>(`th[data-col-index="${index}"]`)!;
         const grid = container.querySelector<HTMLElement>('div[tabindex="0"]')!;
-        fireEvent.contextMenu(header(2));
-        fireEvent.click(await screen.findByText('dataGrid.freezeFirstColumn'));
+        fireEvent.contextMenu(header(1));
+        fireEvent.click(await screen.findByText('dataGrid.freezeThroughColumn'));
 
         // The sticky cell is the handle's containing block, so it is not also
         // made relative; the other headers still are.
         expect(header(0)).toHaveClass('sticky');
         expect(header(0)).not.toHaveClass('relative');
-        expect(header(1)).toHaveClass('relative');
+        expect(header(2)).toHaveClass('relative');
         expect(header(0)).toContainElement(separators()[0]);
         // Right after the gutter, under its 1px collapsed border.
         const frozenLeft = `${MEASURED - 1}px`;
         expect(header(0).style.left).toBe(frozenLeft);
-        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2}px`);
+        expect(header(1).style.left).toBe(`${MEASURED * 2 - 1}px`);
+        expect(header(1)).toHaveClass('after:border-r-2', 'after:border-strong');
+        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 3}px`);
 
         fireEvent.mouseDown(separators()[0], {button: 0, clientX: 300});
         fireEvent.mouseMove(window, {clientX: 360});
@@ -4698,11 +4700,38 @@ describe('DataGrid column resizing (#1151)', () => {
         expect(container.querySelector<HTMLElement>('td[data-col-index="0"]')!.style.left).toBe(
             frozenLeft,
         );
-        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED + 160}px`);
+        expect(header(1).style.left).toBe(`${MEASURED + 160 - 1}px`);
+        expect(container.querySelector<HTMLElement>('td[data-col-index="1"]')!.style.left).toBe(
+            header(1).style.left,
+        );
+        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2 + 160}px`);
 
         fireEvent.keyDown(separators()[0], {key: 'ArrowLeft', shiftKey: true});
         expect(col(1).style.width).toBe('110px');
-        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED + 110}px`);
+        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2 + 110}px`);
+
+        const hideColumns = (hiddenColumns: Set<number>) =>
+            rerender(
+                <DataGrid
+                    columns={columns}
+                    data={data}
+                    selectedRows={new Set()}
+                    onSelectionChange={vi.fn()}
+                    readonly
+                    hiddenColumns={hiddenColumns}
+                />,
+            );
+        hideColumns(new Set([0]));
+        expect(header(1).style.left).toBe(frozenLeft);
+        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2}px`);
+        hideColumns(new Set([0, 1]));
+        expect(header(2)).not.toHaveClass('sticky');
+        expect(header(2)).not.toHaveClass('after:border-r-2');
+        expect(grid.style.scrollPaddingLeft).toBe('');
+        fireEvent.contextMenu(header(2));
+        fireEvent.click(await screen.findByText('dataGrid.unfreezeColumns'));
+        hideColumns(new Set());
+        expect(header(0)).not.toHaveClass('sticky');
     });
 
     describe('fit to content on double-click (#1295)', () => {
@@ -4748,8 +4777,8 @@ describe('DataGrid column resizing (#1151)', () => {
                     ['Bob', 2],
                 ],
             });
-            fireEvent.contextMenu(container.querySelector('th[data-col-index="1"]')!);
-            fireEvent.click(await screen.findByText('dataGrid.freezeFirstColumn'));
+            fireEvent.contextMenu(container.querySelector('th[data-col-index="0"]')!);
+            fireEvent.click(await screen.findByText('dataGrid.freezeThroughColumn'));
 
             fireEvent.doubleClick(separators()[0]);
 
@@ -4771,7 +4800,7 @@ describe('DataGrid column resizing (#1151)', () => {
     });
 });
 
-describe('DataGrid freeze first column (#1152)', () => {
+describe('DataGrid freeze through a column (#1717)', () => {
     beforeAll(() => {
         vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
         vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400);
@@ -4782,14 +4811,14 @@ describe('DataGrid freeze first column (#1152)', () => {
 
     const cellAt = (container: HTMLElement, rowIndex: number, colIndex: number) =>
         container.querySelector<HTMLElement>(
-            `tr[data-row-index="${rowIndex}"] td[data-col-index="${colIndex}"]`,
+            `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
         )!;
     const headerAt = (container: HTMLElement, colIndex: number) =>
         container.querySelector<HTMLElement>(`th[data-col-index="${colIndex}"]`)!;
     const gridOf = (container: HTMLElement) =>
         container.querySelector<HTMLElement>('div[tabindex="0"]')!;
 
-    const renderGrid = () =>
+    const renderGrid = (props: Partial<ComponentProps<typeof DataGrid>> = {}) =>
         render(
             <DataGrid
                 columns={['id', 'name', 'city']}
@@ -4802,11 +4831,12 @@ describe('DataGrid freeze first column (#1152)', () => {
                 onPendingChange={vi.fn()}
                 selectedRows={new Set()}
                 onSelectionChange={vi.fn()}
+                {...props}
             />,
         );
 
-    const toggleFreeze = async (container: HTMLElement, label: string) => {
-        fireEvent.contextMenu(headerAt(container, 2));
+    const toggleFreeze = async (container: HTMLElement, label: string, through = 0) => {
+        fireEvent.contextMenu(headerAt(container, through));
         fireEvent.click(await screen.findByText(label));
     };
 
@@ -4815,7 +4845,7 @@ describe('DataGrid freeze first column (#1152)', () => {
         expect(headerAt(container, 0)).not.toHaveClass('sticky');
         expect(cellAt(container, 0, 0)).not.toHaveClass('sticky');
 
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
 
         for (const cell of [
             headerAt(container, 0),
@@ -4831,7 +4861,7 @@ describe('DataGrid freeze first column (#1152)', () => {
         expect(headerAt(container, 1)).not.toHaveClass('sticky');
         expect(cellAt(container, 0, 1)).not.toHaveClass('sticky');
 
-        await toggleFreeze(container, 'dataGrid.unfreezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.unfreezeColumns');
 
         expect(headerAt(container, 0)).not.toHaveClass('sticky');
         expect(cellAt(container, 0, 0)).not.toHaveClass('sticky');
@@ -4842,16 +4872,16 @@ describe('DataGrid freeze first column (#1152)', () => {
         const {container} = renderGrid();
         expect(gridOf(container).style.scrollPaddingLeft).toBe('');
 
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
-        expect(gridOf(container).style.scrollPaddingLeft).toBe('50px');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
+        expect(gridOf(container).style.scrollPaddingLeft).toBe('98px');
 
-        await toggleFreeze(container, 'dataGrid.unfreezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.unfreezeColumns');
         expect(gridOf(container).style.scrollPaddingLeft).toBe('');
     });
 
-    it('does not scroll back to the start when a frozen cell gets focus', async () => {
+    it('preserves horizontal scroll even for the second frozen column', async () => {
         const {container} = renderGrid();
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn', 1);
         const grid = gridOf(container);
         grid.scrollLeft = 300;
         // Scroll padding makes the browser scroll a sticky cell back to the start.
@@ -4861,19 +4891,19 @@ describe('DataGrid freeze first column (#1152)', () => {
                 grid.scrollLeft = 0;
             });
 
-        fireEvent.click(cellAt(container, 1, 0));
+        fireEvent.click(cellAt(container, 1, 1));
         await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
         expect(grid.scrollLeft).toBe(300);
 
         // Other columns still scroll into view.
-        fireEvent.click(cellAt(container, 1, 1));
+        fireEvent.click(cellAt(container, 1, 2));
         await waitFor(() => expect(grid.scrollLeft).toBe(0));
         scrollIntoView.mockRestore();
     });
 
     it('keeps a frozen cell sticky while it is edited', async () => {
         const {container} = renderGrid();
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
 
         fireEvent.doubleClick(cellAt(container, 0, 0));
 
@@ -4884,7 +4914,7 @@ describe('DataGrid freeze first column (#1152)', () => {
 
     it("focuses a frozen cell's editor without scrolling the grid", async () => {
         const {container} = renderGrid();
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
         const focus = vi.spyOn(HTMLTextAreaElement.prototype, 'focus');
 
         fireEvent.doubleClick(cellAt(container, 0, 0));
@@ -4892,13 +4922,61 @@ describe('DataGrid freeze first column (#1152)', () => {
 
         fireEvent.keyDown(container.querySelector('textarea')!, {key: 'Escape'});
         fireEvent.doubleClick(cellAt(container, 0, 1));
-        expect(focus).toHaveBeenLastCalledWith({preventScroll: false});
+        expect(cellAt(container, 0, 1).querySelector('textarea')).toHaveFocus();
         focus.mockRestore();
     });
 
+    it.each([false, true])(
+        'selects, navigates and edits across the boundary (transposed=%s)',
+        async (transposed) => {
+            const onPendingChange = vi.fn();
+            const {container} = renderGrid({transposed, onPendingChange});
+            await toggleFreeze(
+                container,
+                transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                1,
+            );
+            const grid = gridOf(container);
+            const edge = cellAt(container, 0, 1);
+            const moving = cellAt(container, 0, 2);
+            const direction = transposed ? 'ArrowDown' : 'ArrowRight';
+
+            expect(edge).toHaveClass(
+                transposed ? 'after:border-b-2' : 'after:border-r-2',
+                'after:border-strong',
+            );
+            expect(moving).not.toHaveClass('sticky');
+            fireEvent.click(edge);
+            fireEvent.click(cellAt(container, 1, 2), {shiftKey: true});
+            expect(edge).toHaveClass('bg-accent-primary/15');
+            expect(cellAt(container, 1, 2)).toHaveClass('bg-accent-primary/15');
+            expect(cellAt(container, 0, 0)).not.toHaveClass('bg-accent-primary/15');
+
+            fireEvent.click(edge);
+            fireEvent.keyDown(grid, {key: direction, shiftKey: true});
+            expect(moving).toHaveClass('bg-accent-primary/15');
+            fireEvent.keyDown(grid, {key: direction});
+            expect(moving).toHaveClass('ring-accent-primary');
+            fireEvent.keyDown(grid, {key: 'Home', ctrlKey: true});
+            expect(cellAt(container, 0, 0)).toHaveClass('outline-accent-primary');
+            fireEvent.keyDown(grid, {key: 'End', ctrlKey: true});
+            expect(cellAt(container, 1, 2)).toHaveClass('ring-accent-primary');
+
+            fireEvent.doubleClick(edge);
+            const editor = edge.querySelector('textarea')!;
+            expect(editor).toHaveFocus();
+            expect(edge).toHaveClass('sticky', 'z-[7]');
+            fireEvent.change(editor, {target: {value: 'Alicia'}});
+            fireEvent.keyDown(editor, {key: 'Tab'});
+            await waitFor(() => expect(moving.querySelector('textarea')).toHaveFocus());
+            expect(moving).toHaveClass('relative', 'z-[4]');
+            expect(onPendingChange).toHaveBeenCalledWith({id: 1}, 'name', 'Alicia');
+        },
+    );
+
     it('draws the focus indicator of a frozen cell above its backdrop', async () => {
         const {container} = renderGrid();
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
 
         fireEvent.click(cellAt(container, 0, 0));
 
@@ -5194,43 +5272,94 @@ describe('DataGrid transposed layout (#561)', () => {
         expect(onSelectionChange).toHaveBeenCalledWith(new Set([1]));
     });
 
-    it('opens the column menu from a field label, offering to freeze the first row', async () => {
+    it('opens the column menu from a field label, offering to freeze through that row', async () => {
         const {container} = renderTransposed();
 
         fireEvent.contextMenu(container.querySelector('th[scope="row"][data-col-index="1"]')!);
 
         expect(await screen.findByText('dataGrid.copyColumnName')).toBeInTheDocument();
-        expect(screen.getByText('dataGrid.freezeFirstRow')).toBeInTheDocument();
-        expect(screen.queryByText('dataGrid.freezeFirstColumn')).not.toBeInTheDocument();
+        expect(screen.getByText('dataGrid.freezeThroughRow')).toBeInTheDocument();
+        expect(screen.queryByText('dataGrid.freezeThroughColumn')).not.toBeInTheDocument();
         expect(screen.queryByText('dataGrid.resetColumnWidths')).not.toBeInTheDocument();
     });
 
-    it('freezes the first field row, and keeps the first field frozen across layouts', async () => {
+    it('keeps the same fields frozen across layouts and moves the separator when a field is hidden', async () => {
         const props = {
-            columns,
-            data,
+            columns: ['id', 'name', 'city'],
+            data: [
+                [1, 'Alice', 'Rome'],
+                [2, 'Bob', 'Oslo'],
+            ],
             selectedRows: new Set<number>(),
             onSelectionChange: vi.fn(),
             readonly: true,
         };
         const {container, rerender} = render(<DataGrid {...props} transposed />);
+        const label = (index: number) =>
+            container.querySelector(`th[scope="row"][data-col-index="${index}"]`)!;
 
-        fireEvent.contextMenu(container.querySelector('th[scope="row"][data-col-index="1"]')!);
-        fireEvent.click(await screen.findByText('dataGrid.freezeFirstRow'));
+        fireEvent.contextMenu(label(1));
+        fireEvent.click(await screen.findByText('dataGrid.freezeThroughRow'));
+        expect(label(0)).toHaveStyle({top: '35px'});
+        expect(label(1)).toHaveStyle({top: '70px'});
+        expect(label(1)).toHaveClass('after:border-b-2', 'after:border-strong');
+        expect(cellAt(container, 1, 1)).toHaveStyle({top: '70px'});
+        expect(cellAt(container, 1, 2)).not.toHaveClass('sticky');
+        expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '105px'});
 
-        // Pinned right under the sticky record header row.
-        const frozenLabel = container.querySelector('th[scope="row"][data-col-index="0"]')!;
-        expect(frozenLabel).toHaveClass('sticky');
-        expect(frozenLabel).toHaveStyle({top: '35px'});
+        rerender(<DataGrid {...props} transposed hiddenColumns={new Set([0])} />);
+        expect(label(1)).toHaveStyle({top: '35px'});
+        expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '70px'});
+        rerender(<DataGrid {...props} transposed hiddenColumns={new Set([1])} />);
+        expect(label(0)).toHaveClass('after:border-b-2');
+
+        rerender(<DataGrid {...props} />);
         expect(cellAt(container, 1, 0)).toHaveClass('sticky');
-        expect(cellAt(container, 1, 0)).toHaveStyle({top: '35px'});
-        expect(cellAt(container, 1, 1)).not.toHaveClass('sticky');
+        expect(cellAt(container, 1, 1)).toHaveClass('sticky', 'after:border-r-2');
+        expect(cellAt(container, 1, 2)).not.toHaveClass('sticky');
 
-        // The same field stays frozen as a column in the normal layout.
-        rerender(<DataGrid {...props} transposed={false} />);
-        expect(cellAt(container, 1, 0)).toHaveClass('sticky');
-        expect(cellAt(container, 1, 0).getAttribute('style')).toContain('left');
+        rerender(<DataGrid {...props} transposed />);
+        fireEvent.contextMenu(label(2));
+        fireEvent.click(await screen.findByText('dataGrid.unfreezeRows'));
+        expect(cellAt(container, 1, 0)).not.toHaveClass('sticky');
         expect(cellAt(container, 1, 1)).not.toHaveClass('sticky');
+        expect(cellAt(container, 1, 1)).not.toHaveClass('after:border-b-2');
+        expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '35px'});
+    });
+
+    it('recomputes the frozen top offsets when a rendered field grows', async () => {
+        const notifyByTarget = new Map<Element, () => void>();
+        vi.stubGlobal(
+            'ResizeObserver',
+            class extends ResizeObserverMock {
+                constructor(private notify: () => void) {
+                    super();
+                }
+                override observe(target?: Element) {
+                    if (target) notifyByTarget.set(target, this.notify);
+                }
+            },
+        );
+        try {
+            const {container} = renderTransposed({
+                columns: ['id', 'name', 'city'],
+                data: [[1, 'Alice', 'Rome']],
+            });
+            const firstRow = container.querySelector('tr[data-field-index="0"]')!;
+            const firstHeight = vi
+                .spyOn(firstRow, 'getBoundingClientRect')
+                .mockReturnValue(DOMRect.fromRect({height: 38}));
+            fireEvent.contextMenu(container.querySelector('th[data-col-index="1"]')!);
+            fireEvent.click(await screen.findByText('dataGrid.freezeThroughRow'));
+            const stickyCell = cellAt(container, 0, 1);
+            expect(stickyCell).toHaveStyle({top: '73px'});
+            firstHeight.mockReturnValue(DOMRect.fromRect({height: 45}));
+            act(() => notifyByTarget.get(firstRow)!());
+            expect(stickyCell).toHaveStyle({top: '80px'});
+            expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '115px'});
+        } finally {
+            vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+        }
     });
 
     it('edits the logical cell under the cursor', () => {
@@ -5301,8 +5430,8 @@ describe('DataGrid transposed layout (#561)', () => {
             settingsState.resultGridDensity = 'compact';
             const {container} = renderTransposed();
 
-            fireEvent.contextMenu(fieldLabel(container, 1));
-            fireEvent.click(await screen.findByText('dataGrid.freezeFirstRow'));
+            fireEvent.contextMenu(fieldLabel(container, 0));
+            fireEvent.click(await screen.findByText('dataGrid.freezeThroughRow'));
 
             expect(fieldLabel(container, 0)).toHaveStyle({top: '35px'});
             expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '60px'});
