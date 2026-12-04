@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, CheckCircle2, FileUp, Loader2, X, XCircle} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
@@ -306,19 +307,20 @@ export const ImportTableModal = ({
                                 >
                                     {t('tableTransfer.ifExists')}
                                 </label>
-                                <select
+                                <Select
                                     id="import-table-if-exists"
+                                    variant="form"
                                     value={ifExists}
-                                    onChange={(e) => setIfExists(e.target.value as IfTableExists)}
+                                    onChange={(value) => setIfExists(value as IfTableExists)}
                                     disabled={phase !== 'ready'}
-                                    className="w-full px-3 py-2 bg-base border border-strong rounded-lg text-primary focus:border-focus focus:outline-none"
-                                >
-                                    {ifExistsOptions(header.content).map((option) => (
-                                        <option key={option} value={option}>
-                                            {t(IF_EXISTS_LABELS[option])}
-                                        </option>
-                                    ))}
-                                </select>
+                                    options={ifExistsOptions(header.content)}
+                                    labels={Object.fromEntries(
+                                        ifExistsOptions(header.content).map((option) => [
+                                            option,
+                                            t(IF_EXISTS_LABELS[option]),
+                                        ]),
+                                    )}
+                                />
                             </div>
                         </section>
                     )}

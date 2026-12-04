@@ -1,4 +1,6 @@
 import React, {useCallback, useEffect, useRef} from 'react';
+import {isInsideSelectMenu} from '@/utils/selectNavigation';
+import {Select} from '@/components/ui/Select';
 import {Check, ChevronDown, ChevronUp} from 'lucide-react';
 import {useTranslation} from 'react-i18next';
 import {
@@ -109,26 +111,24 @@ interface SelectDropdownProps {
     width?: string;
 }
 
-/** Simple native select styled to match the design */
+/** Day and month picker: the themed select, sized to the date editor. */
 const SelectDropdown = ({value, options, onChange, width = 'w-28'}: SelectDropdownProps) => {
+    const labels = Object.fromEntries(options.map((opt) => [String(opt.value), opt.label]));
     return (
-        <div className={`relative ${width}`}>
-            <select
-                value={value}
-                onChange={(e) => onChange(parseInt(e.target.value, 10))}
-                className="w-full appearance-none bg-base border border-strong rounded text-primary text-sm font-mono px-2 py-0.5 pr-6 outline-none focus:border-focus cursor-pointer"
-            >
-                {options.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                    </option>
-                ))}
-            </select>
-            <ChevronDown
-                size={12}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-            />
-        </div>
+        <Select
+            variant="compact"
+            mono
+            className={width}
+            value={String(value)}
+            options={options.map((opt) => String(opt.value))}
+            labels={labels}
+            onChange={(next) => onChange(parseInt(next, 10))}
+            // Enter accepts the date (the editor handles it); Space or the arrow
+            // keys open the list.
+            onTriggerKeyDown={(event) => {
+                if (event.key === 'Enter') event.preventDefault();
+            }}
+        />
     );
 };
 
@@ -202,8 +202,9 @@ export const DateInput = ({
     // Expose a focusable element via inputRef (first focusable child)
     useEffect(() => {
         if (inputRef && containerRef.current) {
-            const firstInput =
-                containerRef.current.querySelector<HTMLInputElement>('input, select');
+            const firstInput = containerRef.current.querySelector<HTMLElement>(
+                'input, button[aria-haspopup="listbox"]',
+            );
             if (firstInput && inputRef) {
                 // We can't assign to inputRef.current directly (read-only), but we can
                 // trigger focus so the parent's autoFocus logic works.
@@ -235,8 +236,12 @@ export const DateInput = ({
             role="presentation"
             className={`inline-flex flex-col gap-1.5 p-2 bg-base border border-strong rounded-lg shadow-lg ${className}`}
             onBlur={(e) => {
-                // Only fire onBlur when focus leaves the entire component
-                if (!containerRef.current?.contains(e.relatedTarget as Node)) {
+                // Only fire onBlur when focus leaves the entire component; the open
+                // day/month menu lives in a portal but still belongs to it.
+                if (
+                    !containerRef.current?.contains(e.relatedTarget as Node) &&
+                    !isInsideSelectMenu(e.relatedTarget)
+                ) {
                     onBlur?.();
                 }
             }}
@@ -249,7 +254,7 @@ export const DateInput = ({
                         value={dt.day}
                         options={dayOptions}
                         onChange={(v) => update({day: v})}
-                        width="w-14"
+                        width="w-16"
                     />
 
                     {/* Month dropdown */}

@@ -1,4 +1,5 @@
 import {useState, useEffect, useCallback} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {X, Loader2, Plus} from 'lucide-react';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -19,6 +20,9 @@ interface TableColumn {
     is_auto_increment: boolean;
     is_generated?: boolean;
 }
+
+// Placeholder value of the disabled "no options" row of a foreign-key picker.
+const NO_FK_OPTIONS = '\u0000no-options';
 
 interface NewRowModalProps {
     isOpen: boolean;
@@ -232,6 +236,41 @@ export const NewRowModal = ({isOpen, onClose, tableName, onSaveSuccess}: NewRowM
         setFormData((prev) => ({...prev, [col]: value}));
     };
 
+    // Options of a foreign-key picker: the empty value first (NULL, a loading
+    // or a "select" hint), then the referenced rows, or a disabled message
+    // when there is nothing to pick.
+    const renderForeignKeySelect = (col: TableColumn) => {
+        const emptyLabel = col.is_nullable
+            ? 'NULL'
+            : loadingFk[col.name]
+              ? t('newRow.loading')
+              : t('newRow.selectValue');
+        const labels: Record<string, string> = {'': emptyLabel};
+        const rows = fkOptions[col.name] ?? [];
+        for (const opt of rows) labels[String(opt.value)] = opt.label;
+        const values = ['', ...Object.keys(labels).filter((value) => value !== '')];
+        let disabledOptions: string[] = [];
+        if (rows.length === 0 && !loadingFk[col.name]) {
+            labels[NO_FK_OPTIONS] = fkErrors[col.name]
+                ? `Error: ${fkErrors[col.name]}`
+                : t('newRow.noOptions');
+            values.push(NO_FK_OPTIONS);
+            disabledOptions = [NO_FK_OPTIONS];
+        }
+        return (
+            <Select
+                variant="form"
+                ariaLabel={col.name}
+                disabled={col.is_generated}
+                value={String(formData[col.name] ?? '')}
+                onChange={(value) => handleInputChange(col.name, value)}
+                options={values}
+                labels={labels}
+                disabledOptions={disabledOptions}
+            />
+        );
+    };
+
     // First plain text field, skipping auto-increment/FK/geometry inputs.
     const autoFocusColumn = columns.find(
         (c) =>
@@ -295,42 +334,7 @@ export const NewRowModal = ({isOpen, onClose, tableName, onSaveSuccess}: NewRowM
 
                                     {foreignKeys.find((fk) => fk.column_name === col.name) ? (
                                         <div className="relative">
-                                            <select
-                                                disabled={col.is_generated}
-                                                value={String(formData[col.name] ?? '')}
-                                                onChange={(e) =>
-                                                    handleInputChange(col.name, e.target.value)
-                                                }
-                                                className="w-full bg-elevated border border-strong rounded px-3 py-2 text-primary focus:outline-none focus:border-focus appearance-none cursor-pointer"
-                                                style={{
-                                                    backgroundImage: `url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e")`,
-                                                    backgroundPosition: `right 0.75rem center`,
-                                                    backgroundRepeat: `no-repeat`,
-                                                    backgroundSize: `1.5em 1.5em`,
-                                                    paddingRight: `2.5rem`,
-                                                }}
-                                            >
-                                                <option value="">
-                                                    {col.is_nullable
-                                                        ? 'NULL'
-                                                        : loadingFk[col.name]
-                                                          ? t('newRow.loading')
-                                                          : t('newRow.selectValue')}
-                                                </option>
-                                                {fkOptions[col.name]?.length > 0
-                                                    ? fkOptions[col.name]?.map((opt, i) => (
-                                                          <option key={i} value={String(opt.value)}>
-                                                              {opt.label}
-                                                          </option>
-                                                      ))
-                                                    : !loadingFk[col.name] && (
-                                                          <option value="" disabled>
-                                                              {fkErrors[col.name]
-                                                                  ? `Error: ${fkErrors[col.name]}`
-                                                                  : t('newRow.noOptions')}
-                                                          </option>
-                                                      )}
-                                            </select>
+                                            {renderForeignKeySelect(col)}
                                             {loadingFk[col.name] && (
                                                 <Loader2
                                                     size={12}

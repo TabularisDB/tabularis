@@ -1,6 +1,39 @@
-import {fireEvent, render, screen} from '@testing-library/react';
+import {useState} from 'react';
+import {act, fireEvent, render, screen, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {describe, expect, it, vi} from 'vitest';
 import {Select} from '@/components/ui/Select';
+import {Modal} from '@/components/ui/Modal';
+import {chooseOption, openSelect, optionLabels} from '../../support/select';
+
+const FRUIT = ['apple', 'banana', 'cherry', 'blueberry'];
+
+function Harness({
+    onChange,
+    initial = 'banana',
+    ...props
+}: Partial<React.ComponentProps<typeof Select>> & {initial?: string | null}) {
+    const [value, setValue] = useState<string | null>(initial);
+    return (
+        <Select
+            ariaLabel="Fruit"
+            value={value}
+            options={FRUIT}
+            searchable={false}
+            {...props}
+            onChange={(next) => {
+                setValue(next);
+                onChange?.(next);
+            }}
+        />
+    );
+}
+
+const trigger = () => screen.getByRole('button', {name: 'Fruit'});
+const activeOption = () => {
+    const id = screen.getByRole('listbox').getAttribute('aria-activedescendant');
+    return id ? document.getElementById(id) : null;
+};
 
 describe('Select', () => {
     it('names the trigger and selects a labeled option', () => {
@@ -24,7 +57,374 @@ describe('Select', () => {
         expect(trigger).toHaveClass('focus-visible:outline-focus');
 
         fireEvent.click(trigger);
-        fireEvent.click(screen.getByRole('button', {name: 'Local MySQL'}));
+        fireEvent.click(screen.getByRole('option', {name: 'Local MySQL'}));
         expect(onChange).toHaveBeenCalledWith('mysql://localhost/shop');
+    });
+
+    describe('semantics', () => {
+        it('exposes a listbox popup on the trigger and options with their selected state', () => {
+            render(<Harness />);
+            expect(trigger()).toHaveAttribute('aria-haspopup', 'listbox');
+            expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+            openSelect(trigger());
+
+            expect(trigger()).toHaveAttribute('aria-expanded', 'true');
+            const listbox = screen.getByRole('listbox', {name: 'Fruit'});
+            expect(trigger()).toHaveAttribute('aria-controls', listbox.id);
+            const options = within(listbox).getAllByRole('option');
+            expect(options.map((option) => option.getAttribute('aria-selected'))).toEqual([
+                'false',
+                'true',
+                'false',
+                'false',
+            ]);
+        });
+
+        it('renders the menu in a portal under the body, above modals', () => {
+            const {container} = render(<Harness />);
+            openSelect(trigger());
+            const listbox = screen.getByRole('listbox');
+            expect(container).not.toContainElement(listbox);
+            const menu = listbox.parentElement as HTMLElement;
+            expect(menu.parentElement).toBe(document.body);
+            expect(menu.className).toContain('z-[300]');
+        });
+
+        it('shows the label of the value, the placeholder for none, and a real empty option', () => {
+            const {rerender} = render(
+                <Select
+                    ariaLabel="Level"
+                    value={null}
+                    options={['', 'WARN']}
+                    labels={{'': 'All levels', WARN: 'Warnings'}}
+                    placeholder="Pick"
+                    onChange={vi.fn()}
+                />,
+            );
+            expect(screen.getByRole('button', {name: 'Level'})).toHaveTextContent('Pick');
+            rerender(
+                <Select
+                    ariaLabel="Level"
+                    value=""
+                    options={['', 'WARN']}
+                    labels={{'': 'All levels', WARN: 'Warnings'}}
+                    placeholder="Pick"
+                    onChange={vi.fn()}
+                />,
+            );
+            expect(screen.getByRole('button', {name: 'Level'})).toHaveTextContent('All levels');
+        });
+
+        it('applies a variant, mono and the active look without a native select', () => {
+            const {container} = render(<Harness variant="toolbar" mono active />);
+            expect(container.querySelector('select')).toBeNull();
+            expect(trigger()).toHaveClass('text-xs', 'font-mono', 'text-accent');
+            expect(trigger()).toHaveAttribute('data-active', 'true');
+        });
+
+        it('flags an error with the error border and ties the hint to the trigger', () => {
+            render(<Harness hasError ariaDescribedBy="hint" />);
+            expect(trigger()).toHaveClass('border-accent-error');
+            expect(trigger()).toHaveAttribute('aria-describedby', 'hint');
+        });
+    });
+
+    describe('mouse', () => {
+        it('opens, picks an option, closes and gives focus back to the trigger', () => {
+            const onChange = vi.fn();
+            render(<Harness onChange={onChange} />);
+
+            fireEvent.click(trigger());
+            fireEvent.click(screen.getByRole('option', {name: 'cherry'}));
+
+            expect(onChange).toHaveBeenCalledExactlyOnceWith('cherry');
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+            expect(trigger()).toHaveTextContent('cherry');
+            expect(trigger()).toHaveFocus();
+        });
+
+        it('does not report a pick of the value it already has', () => {
+            const onChange = vi.fn();
+            render(<Harness onChange={onChange} />);
+            chooseOption(trigger(), 'banana');
+            expect(onChange).not.toHaveBeenCalled();
+        });
+
+        it('toggles closed on a second click of the trigger', () => {
+            render(<Harness />);
+            fireEvent.click(trigger());
+            fireEvent.click(trigger());
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        });
+
+        it('closes on a click outside without moving focus back', () => {
+            render(
+                <>
+                    <Harness />
+                    <button type="button">elsewhere</button>
+                </>,
+            );
+            fireEvent.click(trigger());
+            fireEvent.mouseDown(screen.getByRole('button', {name: 'elsewhere'}));
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        });
+    });
+
+    describe('keyboard', () => {
+        it.each(['Enter', ' ', 'ArrowDown', 'ArrowUp'])('opens the menu on %j', (key) => {
+            render(<Harness />);
+            fireEvent.keyDown(trigger(), {key});
+            expect(screen.getByRole('listbox')).toBeInTheDocument();
+            expect(trigger()).toHaveAttribute('aria-expanded', 'true');
+        });
+
+        it('starts on the selected option, or the first one without a value', () => {
+            const {unmount} = render(<Harness />);
+            fireEvent.keyDown(trigger(), {key: 'ArrowDown'});
+            expect(activeOption()).toHaveTextContent('banana');
+            unmount();
+
+            render(<Harness initial={null} />);
+            fireEvent.keyDown(trigger(), {key: 'ArrowDown'});
+            expect(activeOption()).toHaveTextContent('apple');
+        });
+
+        it('moves with the arrow keys, Home and End, without wrapping', () => {
+            render(<Harness />);
+            openSelect(trigger());
+            const list = screen.getByRole('listbox');
+
+            fireEvent.keyDown(list, {key: 'ArrowDown'});
+            expect(activeOption()).toHaveTextContent('cherry');
+            fireEvent.keyDown(list, {key: 'End'});
+            expect(activeOption()).toHaveTextContent('blueberry');
+            fireEvent.keyDown(list, {key: 'ArrowDown'});
+            expect(activeOption()).toHaveTextContent('blueberry');
+            fireEvent.keyDown(list, {key: 'Home'});
+            expect(activeOption()).toHaveTextContent('apple');
+            fireEvent.keyDown(list, {key: 'ArrowUp'});
+            expect(activeOption()).toHaveTextContent('apple');
+        });
+
+        it('picks the active option on Enter and on Space', () => {
+            const onChange = vi.fn();
+            render(<Harness onChange={onChange} />);
+
+            openSelect(trigger());
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'ArrowDown'});
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Enter'});
+            expect(onChange).toHaveBeenLastCalledWith('cherry');
+            expect(trigger()).toHaveFocus();
+
+            openSelect(trigger());
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Home'});
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: ' '});
+            expect(onChange).toHaveBeenLastCalledWith('apple');
+        });
+
+        it('skips disabled options and never picks one', () => {
+            const onChange = vi.fn();
+            render(<Harness onChange={onChange} disabledOptions={['cherry']} />);
+            openSelect(trigger());
+            const list = screen.getByRole('listbox');
+
+            expect(screen.getByRole('option', {name: 'cherry'})).toHaveAttribute(
+                'aria-disabled',
+                'true',
+            );
+            fireEvent.keyDown(list, {key: 'ArrowDown'});
+            expect(activeOption()).toHaveTextContent('blueberry');
+            fireEvent.click(screen.getByRole('option', {name: 'cherry'}));
+            expect(onChange).not.toHaveBeenCalled();
+            expect(screen.getByRole('listbox')).toBeInTheDocument();
+        });
+
+        it('jumps to an option by typing its first letters', () => {
+            render(<Harness initial="apple" />);
+            openSelect(trigger());
+            const list = screen.getByRole('listbox');
+
+            fireEvent.keyDown(list, {key: 'b'});
+            expect(activeOption()).toHaveTextContent('banana');
+            fireEvent.keyDown(list, {key: 'l'});
+            expect(activeOption()).toHaveTextContent('blueberry');
+        });
+
+        it('closes on Escape, keeps the value and returns focus to the trigger', () => {
+            const onChange = vi.fn();
+            render(<Harness onChange={onChange} />);
+            openSelect(trigger());
+
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Escape'});
+
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+            expect(onChange).not.toHaveBeenCalled();
+            expect(trigger()).toHaveFocus();
+        });
+
+        it('moves focus into the menu while it is open', () => {
+            render(<Harness />);
+            openSelect(trigger());
+            expect(screen.getByRole('listbox')).toHaveFocus();
+        });
+
+        it('works with real key presses', async () => {
+            const user = userEvent.setup();
+            const onChange = vi.fn();
+            render(<Harness onChange={onChange} />);
+
+            await user.tab();
+            expect(trigger()).toHaveFocus();
+            await user.keyboard('{Enter}');
+            await user.keyboard('{ArrowDown}{Enter}');
+
+            expect(onChange).toHaveBeenCalledExactlyOnceWith('cherry');
+            expect(trigger()).toHaveFocus();
+        });
+    });
+
+    describe('inside a modal', () => {
+        function ModalWithSelect({onClose}: {onClose: () => void}) {
+            return (
+                <Modal isOpen onClose={onClose}>
+                    <div role="dialog" aria-modal="true" aria-label="Dialog">
+                        <Harness />
+                    </div>
+                </Modal>
+            );
+        }
+
+        it('closes only the menu on the first Escape and the modal on the next', () => {
+            const onClose = vi.fn();
+            render(<ModalWithSelect onClose={onClose} />);
+            openSelect(trigger());
+
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Escape'});
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+            expect(onClose).not.toHaveBeenCalled();
+
+            fireEvent.keyDown(trigger(), {key: 'Escape'});
+            expect(onClose).toHaveBeenCalledOnce();
+        });
+
+        it('does not let Escape reach listeners above the open menu', () => {
+            const onKeyDown = vi.fn();
+            render(
+                // The key handler observes bubbling keys only.
+                // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+                <div onKeyDown={onKeyDown}>
+                    <Harness />
+                </div>,
+            );
+            openSelect(trigger());
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Escape'});
+            expect(onKeyDown).not.toHaveBeenCalled();
+        });
+
+        it('keeps Enter inside the menu instead of passing it to the dialog', () => {
+            const onKeyDown = vi.fn();
+            render(
+                // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+                <div onKeyDown={onKeyDown}>
+                    <Harness />
+                </div>,
+            );
+            fireEvent.keyDown(trigger(), {key: 'Enter'});
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Enter'});
+            expect(onKeyDown).not.toHaveBeenCalled();
+        });
+
+        it('lets a click inside the menu through without a surrounding mousedown closing it', () => {
+            const onClose = vi.fn();
+            render(
+                <Modal isOpen onClose={onClose} closeOnBackdrop>
+                    <div role="dialog" aria-modal="true" aria-label="Dialog">
+                        <Harness />
+                    </div>
+                </Modal>,
+            );
+            openSelect(trigger());
+            fireEvent.mouseDown(screen.getByRole('option', {name: 'cherry'}));
+            fireEvent.click(screen.getByRole('option', {name: 'cherry'}));
+            expect(onClose).not.toHaveBeenCalled();
+            expect(trigger()).toHaveTextContent('cherry');
+        });
+    });
+
+    describe('disabled', () => {
+        it('does not open by click or key', () => {
+            render(<Harness disabled />);
+            expect(trigger()).toBeDisabled();
+            fireEvent.click(trigger());
+            fireEvent.keyDown(trigger(), {key: 'ArrowDown'});
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+            expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+        });
+    });
+
+    describe('search', () => {
+        const MANY = Array.from({length: 12}, (_, i) => `item-${i + 1}`);
+
+        it('shows a search box only for long lists unless told otherwise', () => {
+            const {unmount} = render(
+                <Select ariaLabel="Few" value={null} options={FRUIT} onChange={vi.fn()} />,
+            );
+            openSelect(screen.getByRole('button', {name: 'Few'}));
+            expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+            unmount();
+
+            render(<Select ariaLabel="Many" value={null} options={MANY} onChange={vi.fn()} />);
+            openSelect(screen.getByRole('button', {name: 'Many'}));
+            expect(screen.getByRole('combobox')).toHaveFocus();
+        });
+
+        it('filters by label, moves through the matches and picks one with Enter', async () => {
+            const user = userEvent.setup();
+            const onChange = vi.fn();
+            render(
+                <Select
+                    ariaLabel="Many"
+                    value={null}
+                    options={MANY}
+                    labels={{'item-12': 'Twelfth'}}
+                    onChange={onChange}
+                />,
+            );
+            openSelect(screen.getByRole('button', {name: 'Many'}));
+
+            await user.keyboard('item-1');
+            expect(optionLabels()).toEqual(['item-1', 'item-10', 'item-11']);
+            await user.keyboard('{ArrowDown}{Enter}');
+            expect(onChange).toHaveBeenCalledExactlyOnceWith('item-10');
+        });
+
+        it('says so when nothing matches', async () => {
+            const user = userEvent.setup();
+            render(
+                <Select
+                    ariaLabel="Many"
+                    value={null}
+                    options={MANY}
+                    noResultsLabel="Nothing here"
+                    onChange={vi.fn()}
+                />,
+            );
+            openSelect(screen.getByRole('button', {name: 'Many'}));
+            await user.keyboard('zzz');
+            expect(screen.getByText('Nothing here')).toBeInTheDocument();
+            expect(screen.queryByRole('option')).not.toBeInTheDocument();
+        });
+
+        it('closes on Escape from the search box', async () => {
+            const user = userEvent.setup();
+            render(<Select ariaLabel="Many" value={null} options={MANY} onChange={vi.fn()} />);
+            openSelect(screen.getByRole('button', {name: 'Many'}));
+            await user.keyboard('{Escape}');
+            await act(async () => {});
+            expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+            expect(screen.getByRole('button', {name: 'Many'})).toHaveFocus();
+        });
     });
 });

@@ -574,6 +574,9 @@
   .z-\[201\] {
     z-index: 201;
   }
+  .z-\[300\] {
+    z-index: 300;
+  }
   .z-\[9999\] {
     z-index: 9999;
   }
@@ -1390,6 +1393,9 @@
   .w-\[min\(640px\,calc\(100vw-2rem\)\)\] {
     width: min(640px, calc(100vw - 2rem));
   }
+  .w-auto {
+    width: auto;
+  }
   .w-fit {
     width: -moz-fit-content;
     width: fit-content;
@@ -1568,6 +1574,12 @@
   }
   .min-w-\[3\.25rem\] {
     min-width: 3.25rem;
+  }
+  .min-w-\[6rem\] {
+    min-width: 6rem;
+  }
+  .min-w-\[8rem\] {
+    min-width: 8rem;
   }
   .min-w-\[14px\] {
     min-width: 14px;
@@ -3456,9 +3468,6 @@
   .pr-3\.5 {
     padding-right: calc(var(--spacing) * 3.5);
   }
-  .pr-4 {
-    padding-right: calc(var(--spacing) * 4);
-  }
   .pr-5 {
     padding-right: calc(var(--spacing) * 5);
   }
@@ -5280,16 +5289,6 @@
         border-color: var(--color-default);
         @supports (color: color-mix(in lab, red, red)) {
           border-color: color-mix(in oklab, var(--color-default) 50%, transparent);
-        }
-      }
-    }
-  }
-  .hover\:border-default\/80 {
-    &:hover {
-      @media (hover: hover) {
-        border-color: var(--color-default);
-        @supports (color: color-mix(in lab, red, red)) {
-          border-color: color-mix(in oklab, var(--color-default) 80%, transparent);
         }
       }
     }

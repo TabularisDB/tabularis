@@ -1,12 +1,135 @@
-import {useState, useRef, useEffect, useCallback} from 'react';
+import {
+    useState,
+    useRef,
+    useEffect,
+    useCallback,
+    useId,
+    useMemo,
+    type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import {createPortal} from 'react-dom';
 import {Search, ChevronDown, X} from 'lucide-react';
 import clsx from 'clsx';
+import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {
     DROPDOWN_MAX_HEIGHT,
+    VIEWPORT_MARGIN,
     computeDropdownPosition,
     dropdownPositionStyle,
 } from '@/utils/dropdownPosition';
+import {
+    findTypeaheadIndex,
+    firstEnabledIndex,
+    lastEnabledIndex,
+    nextEnabledIndex,
+    SELECT_MENU_ATTRIBUTE,
+} from '@/utils/selectNavigation';
+
+/**
+ * Look of the trigger. Each variant reproduces the box of a native `<select>`
+ * that used to live at that spot, so swapping it for the themed dropdown keeps
+ * the surrounding layout.
+ *
+ * - `field`: form control (default), `form`: the same with larger corners
+ * - `surface`: roomy control on a secondary surface (query builder)
+ * - `compact`: toolbar control, `toolbar`: monospace-friendly toolbar control
+ * - `micro` / `nano`: dense sidebar and result-toolbar controls
+ * - `inline`: borderless text that sits in a line of toolbar buttons
+ */
+export type SelectVariant =
+    'field' | 'form' | 'surface' | 'compact' | 'toolbar' | 'micro' | 'nano' | 'inline';
+
+interface VariantStyle {
+    box: string;
+    /** Text color of the value; an `active` select swaps it for the accent. */
+    text: string;
+    border: string;
+    hover: string;
+    chevron: number;
+    /** Dense variants use smaller option rows and a minimum menu width. */
+    dense: boolean;
+}
+
+const HOVER_ACCENT = 'hover:border-accent-primary';
+
+const VARIANTS: Record<SelectVariant, VariantStyle> = {
+    field: {
+        box: 'bg-base rounded px-3 py-2 text-sm',
+        text: 'text-primary',
+        border: 'border-strong',
+        hover: HOVER_ACCENT,
+        chevron: 16,
+        dense: false,
+    },
+    form: {
+        box: 'bg-base rounded-lg px-3 py-2 text-sm',
+        text: 'text-primary',
+        border: 'border-strong',
+        hover: HOVER_ACCENT,
+        chevron: 16,
+        dense: false,
+    },
+    surface: {
+        box: 'bg-surface-secondary rounded-md px-3 py-2.5 text-sm',
+        text: 'text-primary',
+        border: 'border-strong',
+        hover: HOVER_ACCENT,
+        chevron: 16,
+        dense: false,
+    },
+    compact: {
+        box: 'bg-surface-secondary rounded px-2 py-1 text-sm',
+        text: 'text-primary',
+        border: 'border-strong',
+        hover: HOVER_ACCENT,
+        chevron: 14,
+        dense: false,
+    },
+    toolbar: {
+        box: 'bg-base rounded px-2 py-1 text-xs',
+        text: 'text-secondary',
+        border: 'border-default',
+        hover: 'hover:border-strong',
+        chevron: 10,
+        dense: true,
+    },
+    micro: {
+        box: 'bg-surface-secondary rounded px-1.5 py-1 text-[11px]',
+        text: 'text-primary',
+        border: 'border-default',
+        hover: 'hover:border-strong',
+        chevron: 10,
+        dense: true,
+    },
+    nano: {
+        box: 'bg-surface-secondary rounded px-1.5 py-0.5 text-[10px]',
+        text: 'text-secondary',
+        border: 'border-strong',
+        hover: 'hover:border-accent-primary',
+        chevron: 10,
+        dense: true,
+    },
+    inline: {
+        box: 'bg-transparent rounded px-0 py-0 text-[11px] font-medium',
+        text: 'text-secondary hover:text-primary',
+        border: 'border-transparent',
+        hover: '',
+        chevron: 10,
+        dense: true,
+    },
+};
+
+/** Minimum width of the menu of a dense variant, so a narrow trigger still
+ * shows readable options. */
+const DENSE_MENU_MIN_WIDTH = 128;
+
+/** Without an explicit `searchable`, lists longer than this get a search box. */
+const AUTO_SEARCH_THRESHOLD = 8;
+
+const TYPEAHEAD_RESET_MS = 600;
+
+const FOCUS_RING =
+    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
 interface SelectProps {
     id?: string;
@@ -20,12 +143,29 @@ interface SelectProps {
     disabled?: boolean;
     className?: string;
     hasError?: boolean;
+    /**
+     * Shows a search box in the menu. Left unset, only long lists (more than
+     * eight options) get one; pass `false` to never show it.
+     */
     searchable?: boolean;
+    /** Display text per option value (numbers and ids go in as strings). */
     labels?: Record<string, string>;
     /** Per-option nesting depth; indents matching options to show a tree. */
     indents?: Record<string, number>;
     /** Id of extra text that describes the control, such as a field hint. */
     ariaDescribedBy?: string;
+    variant?: SelectVariant;
+    /** Monospace trigger and options. */
+    mono?: boolean;
+    /** Accent look for a control that currently filters or overrides. */
+    active?: boolean;
+    /** Options that stay visible but cannot be picked. */
+    disabledOptions?: readonly string[];
+    title?: string;
+    /** Extra classes for the trigger (width, truncation, casing). */
+    triggerClassName?: string;
+    /** Runs before the built-in trigger keys; `preventDefault()` skips them. */
+    onTriggerKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
 }
 
 export const Select = ({
@@ -40,13 +180,27 @@ export const Select = ({
     disabled = false,
     className,
     hasError = false,
-    searchable = true,
+    searchable,
     labels,
     indents,
     ariaDescribedBy,
+    variant = 'field',
+    mono = false,
+    active = false,
+    disabledOptions,
+    title,
+    triggerClassName,
+    onTriggerKeyDown,
 }: SelectProps) => {
+    const style = VARIANTS[variant];
+    const showSearch = searchable ?? options.length > AUTO_SEARCH_THRESHOLD;
+    const baseId = useId();
+    const listboxId = `${baseId}-listbox`;
+    const optionId = (index: number) => `${baseId}-option-${index}`;
+
     const [isOpen, setIsOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
+    const [activeIndex, setActiveIndex] = useState(-1);
     const [dropdownPosition, setDropdownPosition] = useState({
         top: 0,
         left: 0,
@@ -57,9 +211,25 @@ export const Select = ({
     const containerRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
+    const listboxRef = useRef<HTMLDivElement>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const typeaheadRef = useRef({buffer: '', timer: 0});
 
-    const getLabel = (val: string) => labels?.[val] ?? val;
+    const getLabel = useCallback((val: string) => labels?.[val] ?? val, [labels]);
+
+    const filteredOptions = useMemo(
+        () =>
+            showSearch && searchQuery !== ''
+                ? options.filter((option) =>
+                      getLabel(option).toLowerCase().includes(searchQuery.toLowerCase()),
+                  )
+                : options,
+        [options, showSearch, searchQuery, getLabel],
+    );
+    const optionDisabled = useMemo(
+        () => filteredOptions.map((option) => disabledOptions?.includes(option) ?? false),
+        [filteredOptions, disabledOptions],
+    );
 
     const updatePosition = useCallback(() => {
         if (buttonRef.current) {
@@ -68,69 +238,220 @@ export const Select = ({
         }
     }, []);
 
+    const close = useCallback((restoreFocus: boolean) => {
+        setIsOpen(false);
+        setSearchQuery('');
+        if (restoreFocus) buttonRef.current?.focus();
+    }, []);
+
+    const openMenu = useCallback(() => {
+        if (disabled) return;
+        const flags = options.map((option) => disabledOptions?.includes(option) ?? false);
+        const selectedIndex = value === null ? -1 : options.indexOf(value);
+        if (selectedIndex >= 0 && !flags[selectedIndex]) {
+            setActiveIndex(selectedIndex);
+        } else {
+            setActiveIndex(firstEnabledIndex(flags));
+        }
+        setSearchQuery('');
+        updatePosition();
+        setIsOpen(true);
+    }, [disabled, options, disabledOptions, value, updatePosition]);
+
     useEffect(() => {
+        if (!isOpen) return;
         const handleClickOutside = (event: MouseEvent) => {
+            const target = event.target as Node;
             if (
                 containerRef.current &&
-                !containerRef.current.contains(event.target as Node) &&
+                !containerRef.current.contains(target) &&
                 dropdownRef.current &&
-                !dropdownRef.current.contains(event.target as Node)
+                !dropdownRef.current.contains(target)
             ) {
-                setIsOpen(false);
+                close(false);
             }
         };
         document.addEventListener('mousedown', handleClickOutside);
         return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, []);
+    }, [isOpen, close]);
+
+    // Escape closes only this menu: it sits on top of the Escape stack, so a
+    // surrounding modal (`useEscapeKey`) leaves its own handler idle.
+    const handleEscape = useCallback(() => close(true), [close]);
+    useEscapeKey(isOpen, handleEscape);
 
     useEffect(() => {
-        if (isOpen) {
-            updatePosition();
-            const handleScroll = () => updatePosition();
-            window.addEventListener('scroll', handleScroll, true);
-            window.addEventListener('resize', handleScroll);
-            return () => {
-                window.removeEventListener('scroll', handleScroll, true);
-                window.removeEventListener('resize', handleScroll);
-            };
-        }
+        if (!isOpen) return;
+        const handleScroll = () => updatePosition();
+        window.addEventListener('scroll', handleScroll, true);
+        window.addEventListener('resize', handleScroll);
+        return () => {
+            window.removeEventListener('scroll', handleScroll, true);
+            window.removeEventListener('resize', handleScroll);
+        };
     }, [isOpen, updatePosition]);
 
+    // The menu takes focus while it is open (the search box when there is one)
+    // and gives it back to the trigger on close.
     useEffect(() => {
-        if (isOpen && searchable && searchInputRef.current) {
-            setTimeout(() => searchInputRef.current?.focus(), 50);
-        }
-    }, [isOpen, searchable]);
+        if (!isOpen) return;
+        const target = showSearch ? searchInputRef.current : listboxRef.current;
+        target?.focus({preventScroll: true});
+    }, [isOpen, showSearch]);
 
-    const filteredOptions = searchable
-        ? options.filter((option) =>
-              getLabel(option).toLowerCase().includes(searchQuery.toLowerCase()),
-          )
-        : options;
+    useEffect(() => {
+        if (!isOpen || activeIndex < 0) return;
+        document.getElementById(optionId(activeIndex))?.scrollIntoView?.({block: 'nearest'});
+        // optionId is derived from baseId, which never changes.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, activeIndex]);
+
+    useEffect(() => {
+        const typeahead = typeaheadRef.current;
+        return () => window.clearTimeout(typeahead.timer);
+    }, []);
 
     const handleSelect = (option: string) => {
-        onChange(option);
-        setIsOpen(false);
-        setSearchQuery('');
+        if (option !== value) onChange(option);
+        close(true);
     };
 
     const handleToggle = () => {
-        if (!disabled) {
-            if (!isOpen) updatePosition();
-            setIsOpen(!isOpen);
+        if (disabled) return;
+        if (isOpen) close(true);
+        else openMenu();
+    };
+
+    const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+        onTriggerKeyDown?.(event);
+        if (event.defaultPrevented || disabled || isOpen) return;
+        if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
+            // The key opened the menu; it is not also an Enter for the form,
+            // grid or editor around the select.
+            event.preventDefault();
+            event.stopPropagation();
+            openMenu();
         }
+    };
+
+    const runTypeahead = (char: string) => {
+        const typeahead = typeaheadRef.current;
+        window.clearTimeout(typeahead.timer);
+        typeahead.buffer += char;
+        typeahead.timer = window.setTimeout(() => {
+            typeahead.buffer = '';
+        }, TYPEAHEAD_RESET_MS);
+        const match = findTypeaheadIndex(
+            filteredOptions.map(getLabel),
+            optionDisabled,
+            typeahead.buffer,
+            activeIndex,
+        );
+        if (match >= 0) setActiveIndex(match);
+    };
+
+    const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        // Keys the menu acts on stay in the menu: Enter picks an option, it does
+        // not also submit or commit whatever contains the select.
+        const handled =
+            ['Escape', 'ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) ||
+            (!showSearch &&
+                (['Home', 'End', ' '].includes(event.key) ||
+                    (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)));
+        if (handled) event.stopPropagation();
+        switch (event.key) {
+            case 'Escape':
+                event.preventDefault();
+                close(true);
+                return;
+            case 'ArrowDown':
+                event.preventDefault();
+                setActiveIndex((current) =>
+                    current < 0
+                        ? firstEnabledIndex(optionDisabled)
+                        : nextEnabledIndex(optionDisabled, current, 1),
+                );
+                return;
+            case 'ArrowUp':
+                event.preventDefault();
+                setActiveIndex((current) =>
+                    current < 0
+                        ? lastEnabledIndex(optionDisabled)
+                        : nextEnabledIndex(optionDisabled, current, -1),
+                );
+                return;
+            case 'Home':
+                if (showSearch) return;
+                event.preventDefault();
+                setActiveIndex(firstEnabledIndex(optionDisabled));
+                return;
+            case 'End':
+                if (showSearch) return;
+                event.preventDefault();
+                setActiveIndex(lastEnabledIndex(optionDisabled));
+                return;
+            case 'Enter':
+                event.preventDefault();
+                if (activeIndex >= 0 && !optionDisabled[activeIndex]) {
+                    handleSelect(filteredOptions[activeIndex]);
+                }
+                return;
+            case 'Tab':
+                // Let Tab move on from the trigger instead of from the portal.
+                close(true);
+                return;
+            default:
+                break;
+        }
+        if (showSearch) return;
+        if (event.key === ' ') {
+            event.preventDefault();
+            if (typeaheadRef.current.buffer !== '') {
+                runTypeahead(' ');
+            } else if (activeIndex >= 0 && !optionDisabled[activeIndex]) {
+                handleSelect(filteredOptions[activeIndex]);
+            }
+            return;
+        }
+        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            runTypeahead(event.key);
+        }
+    };
+
+    const hasValue = value !== null && (value !== '' || options.includes(''));
+    const menuMinWidth = style.dense ? DENSE_MENU_MIN_WIDTH : 0;
+    const menuWidth = Math.max(dropdownPosition.width, menuMinWidth);
+    const menuStyle = {
+        ...dropdownPositionStyle(dropdownPosition),
+        width: menuWidth,
+        left: Math.max(
+            VIEWPORT_MARGIN,
+            Math.min(dropdownPosition.left, window.innerWidth - menuWidth - VIEWPORT_MARGIN),
+        ),
     };
 
     const dropdown = isOpen && !disabled && (
         <div
             ref={dropdownRef}
-            className="fixed z-[200] bg-elevated border border-strong rounded-lg shadow-xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-100"
-            style={dropdownPositionStyle(dropdownPosition)}
+            role="presentation"
+            {...{[SELECT_MENU_ATTRIBUTE]: ''}}
+            onKeyDown={handleMenuKeyDown}
+            onMouseDown={(event) => {
+                // Clicking inside the menu must not pull focus out of it (and so
+                // out of an editor that closes on blur); the search box is the
+                // one place that needs a real mousedown.
+                if (!(event.target instanceof Element && event.target.closest('input'))) {
+                    event.preventDefault();
+                }
+            }}
+            className="fixed z-[300] bg-elevated border border-strong rounded-lg shadow-xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-100"
+            style={menuStyle}
         >
-            {searchable && (
+            {showSearch && (
                 <div className="p-2 border-b border-default bg-elevated">
                     <div className="flex items-center gap-2 bg-base border border-strong rounded px-2 py-1.5 focus-within:border-focus transition-colors">
-                        <Search size={14} className="text-muted shrink-0" />
+                        <Search size={14} className="text-muted shrink-0" aria-hidden="true" />
                         <input
                             autoCorrect="off"
                             autoCapitalize="off"
@@ -138,19 +459,31 @@ export const Select = ({
                             spellCheck={false}
                             ref={searchInputRef}
                             type="text"
+                            role="combobox"
+                            aria-label={searchPlaceholder}
+                            aria-expanded
+                            aria-controls={listboxId}
+                            aria-autocomplete="list"
+                            aria-activedescendant={
+                                activeIndex >= 0 && activeIndex < filteredOptions.length
+                                    ? optionId(activeIndex)
+                                    : undefined
+                            }
                             placeholder={searchPlaceholder}
                             value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full bg-transparent border-none text-sm text-primary focus:outline-none placeholder:text-muted"
-                            onKeyDown={(e) => {
-                                if (e.key === 'Enter' && filteredOptions.length > 0)
-                                    handleSelect(filteredOptions[0]);
-                                if (e.key === 'Escape') setIsOpen(false);
+                            onChange={(e) => {
+                                setSearchQuery(e.target.value);
+                                setActiveIndex(0);
                             }}
+                            className="w-full bg-transparent border-none text-sm text-primary focus:outline-none placeholder:text-muted"
                         />
                         {searchQuery && (
                             <button
-                                onClick={() => setSearchQuery('')}
+                                type="button"
+                                onClick={() => {
+                                    setSearchQuery('');
+                                    searchInputRef.current?.focus();
+                                }}
                                 className="text-muted hover:text-primary"
                             >
                                 <X size={14} />
@@ -160,24 +493,58 @@ export const Select = ({
                 </div>
             )}
 
-            <div className="overflow-y-auto flex-1 p-1 scrollbar-thin scrollbar-thumb-surface-tertiary scrollbar-track-transparent">
+            <div
+                ref={listboxRef}
+                id={listboxId}
+                role="listbox"
+                tabIndex={-1}
+                aria-label={ariaLabel ?? title}
+                aria-activedescendant={
+                    !showSearch && activeIndex >= 0 && activeIndex < filteredOptions.length
+                        ? optionId(activeIndex)
+                        : undefined
+                }
+                className="overflow-y-auto flex-1 p-1 focus:outline-none scrollbar-thin scrollbar-thumb-surface-tertiary scrollbar-track-transparent"
+            >
                 {filteredOptions.length === 0 ? (
                     <div className="p-3 text-sm text-muted text-center italic">
                         {noResultsLabel}
                     </div>
                 ) : (
-                    filteredOptions.map((option) => {
+                    filteredOptions.map((option, index) => {
                         const depth = indents?.[option] ?? 0;
+                        const isSelected = value === option;
+                        const isActive = index === activeIndex;
+                        const isDisabled = optionDisabled[index];
                         return (
                             <button
                                 key={option}
-                                onClick={() => handleSelect(option)}
+                                id={optionId(index)}
+                                type="button"
+                                role="option"
+                                tabIndex={-1}
+                                aria-selected={isSelected}
+                                aria-disabled={isDisabled || undefined}
+                                onClick={() => {
+                                    if (!isDisabled) handleSelect(option);
+                                }}
+                                onMouseMove={() => {
+                                    if (!isDisabled && !isActive) setActiveIndex(index);
+                                }}
                                 className={clsx(
-                                    'w-full text-left py-2 pr-3 text-sm rounded transition-colors flex items-center gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-                                    depth === 0 ? 'px-3' : 'pl-0',
-                                    value === option
-                                        ? 'bg-accent-primary/10 text-accent font-medium'
-                                        : 'text-primary hover:bg-surface-secondary',
+                                    'w-full text-left rounded transition-colors flex items-center gap-1',
+                                    style.dense ? 'py-1.5 pr-2 text-xs' : 'py-2 pr-3 text-sm',
+                                    depth === 0 ? (style.dense ? 'px-2' : 'px-3') : 'pl-0',
+                                    mono && 'font-mono',
+                                    isDisabled
+                                        ? 'text-muted opacity-50 cursor-not-allowed'
+                                        : isSelected
+                                          ? 'bg-accent-primary/10 text-accent font-medium'
+                                          : 'text-primary',
+                                    !isDisabled &&
+                                        isActive &&
+                                        !isSelected &&
+                                        'bg-surface-secondary',
                                 )}
                                 title={getLabel(option)}
                             >
@@ -206,42 +573,63 @@ export const Select = ({
         </div>
     );
 
+    const isInline = variant === 'inline';
+
     return (
         <div className={clsx('relative', className)} ref={containerRef}>
             <button
                 id={id}
                 aria-label={ariaLabel}
                 aria-describedby={ariaDescribedBy}
+                data-active={active || undefined}
+                aria-haspopup="listbox"
+                aria-expanded={isOpen && !disabled}
+                aria-controls={isOpen && !disabled ? listboxId : undefined}
+                title={title}
                 ref={buttonRef}
                 type="button"
                 onClick={handleToggle}
+                onKeyDown={handleTriggerKeyDown}
                 disabled={disabled}
                 className={clsx(
-                    'w-full bg-base border rounded px-3 py-2 text-sm text-primary flex items-center justify-between transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                    'w-full border flex items-center justify-between transition-colors',
+                    FOCUS_RING,
+                    style.box,
+                    !active && style.text,
+                    mono && 'font-mono',
                     disabled
                         ? 'opacity-50 cursor-not-allowed border-default'
                         : hasError
                           ? 'border-accent-error hover:border-accent-error'
-                          : 'border-strong hover:border-accent-primary cursor-pointer',
-                    isOpen && !disabled && !hasError
+                          : active
+                            ? 'border-accent-primary/50 text-accent font-medium hover:border-accent-primary/70 cursor-pointer'
+                            : [style.border, style.hover, 'cursor-pointer'],
+                    isOpen && !disabled && !hasError && !isInline
                         ? 'border-accent-primary ring-1 ring-accent-primary'
                         : '',
+                    triggerClassName,
                 )}
             >
                 <span
                     className={clsx(
                         'truncate',
-                        !value && 'text-muted',
+                        !hasValue && 'text-muted',
                         hasError && 'text-accent-error',
                     )}
                 >
-                    {value ? getLabel(value) : placeholder}
+                    {hasValue ? getLabel(value) : placeholder}
                 </span>
                 <ChevronDown
-                    size={16}
+                    size={style.chevron}
+                    aria-hidden="true"
                     className={clsx(
-                        'shrink-0 ml-2',
-                        hasError ? 'text-accent-error' : 'text-secondary',
+                        'shrink-0',
+                        isInline ? 'ml-0.5' : style.dense ? 'ml-1' : 'ml-2',
+                        hasError
+                            ? 'text-accent-error'
+                            : style.dense
+                              ? 'text-muted'
+                              : 'text-secondary',
                     )}
                 />
             </button>

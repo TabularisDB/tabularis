@@ -1,4 +1,5 @@
 import {useState, useEffect, useCallback} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useSearchParams} from 'react-router-dom';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {SchemaDiagram} from '@/components/ui/SchemaDiagram';
@@ -117,20 +118,17 @@ export const SchemaDiagramPage = () => {
                                 {databaseName} ({connectionName})
                             </h1>
                             {isSchemaCapable && availableSchemas.length > 0 && (
-                                <select
-                                    value={selectedSchema ?? ''}
-                                    onChange={(e) => handleSchemaChange(e.target.value)}
+                                <Select
+                                    variant="compact"
+                                    value={selectedSchema ?? null}
+                                    options={availableSchemas}
+                                    onChange={handleSchemaChange}
                                     disabled={loadingSchemas}
-                                    className="px-2 py-1 bg-surface-secondary border border-strong rounded text-sm text-primary focus:outline-none focus:border-focus disabled:opacity-50 max-w-[180px] truncate"
+                                    placeholder={t('sidebar.schemas')}
                                     title={t('sidebar.schemas')}
-                                    aria-label={t('sidebar.schemas')}
-                                >
-                                    {availableSchemas.map((s) => (
-                                        <option key={s} value={s}>
-                                            {s}
-                                        </option>
-                                    ))}
-                                </select>
+                                    ariaLabel={t('sidebar.schemas')}
+                                    className="max-w-[180px]"
+                                />
                             )}
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
