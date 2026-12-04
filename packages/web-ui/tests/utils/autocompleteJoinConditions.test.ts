@@ -1,5 +1,9 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
-import {clearAutocompleteCache, registerSqlAutocomplete} from '@/utils/autocomplete';
+import {
+    clearAutocompleteCache,
+    FOREIGN_KEY_WAIT_MS,
+    registerSqlAutocomplete,
+} from '@/utils/autocomplete';
 import {analyzeSqlContext} from '@/utils/sqlContext';
 import {parseTablesFromQuery} from '@/utils/sqlAnalysis';
 import type {TableInfo} from '@/contexts/DatabaseContext';
@@ -837,6 +841,22 @@ describe('join conditions from foreign keys', () => {
                 expect(later.incomplete).toBeUndefined();
             });
 
+            it('waits for the driver up to the limit and no longer', async () => {
+                const harness = createHarness({foreignKeyDelayMs: 10_000});
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(FOREIGN_KEY_WAIT_MS - 1);
+                expect(first.result).toBeUndefined();
+                await vi.advanceTimersByTimeAsync(1);
+                expect(first.result).toBeDefined();
+            });
+
+            it('returns at once when the driver answers within the limit', async () => {
+                const harness = createHarness({foreignKeyDelayMs: FOREIGN_KEY_WAIT_MS - 50});
+                const first = start(harness);
+                await vi.advanceTimersByTimeAsync(FOREIGN_KEY_WAIT_MS - 50);
+                expect(conditions(first.result!.suggestions)).toEqual(['c.id = o.customer_id']);
+            });
+
             it('does not hold the list back for a plugin driver either', async () => {
                 const harness = createHarness({
                     foreignKeyDelayMs: 10_000,
@@ -975,6 +995,28 @@ describe('join conditions from foreign keys', () => {
                 expect(harness.columnCalls().sort()).toEqual([
                     'accounts',
                     'customers',
+                    'order_items',
+                    'orders',
+                    'reviews',
+                    'shipments',
+                ]);
+            });
+
+            it('reads none for a table whose name only matches the key by case', async () => {
+                // The connection lists `customers` and `Customers`, and the key of
+                // `reviews` names `Customers`: `customers` gets no condition, so
+                // its primary key is not read either.
+                const harness = createHarness({
+                    tables: [...TABLES, {name: 'Customers'}],
+                    foreignKeys: {
+                        ...FOREIGN_KEYS,
+                        reviews: [{...FOREIGN_KEYS.reviews[0], ref_table: 'Customers'}],
+                    },
+                });
+                const suggestions = await harness.complete(longJoin);
+                expect(conditions(suggestions)).toEqual([]);
+                expect(harness.columnCalls().sort()).toEqual([
+                    'accounts',
                     'order_items',
                     'orders',
                     'reviews',
