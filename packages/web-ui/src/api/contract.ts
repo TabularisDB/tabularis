@@ -398,6 +398,8 @@ export interface DeleteImpact {
     entries: DeleteImpactEntry[];
     blocked: boolean;
     limitReached: boolean;
+    /** The foreign keys of some schemas could not be read: references from there are missing. */
+    incomplete: boolean;
     maxDepth: number;
     rowCap: number;
     timeoutSecs: number;

@@ -21,7 +21,7 @@ use crate::dump_utils::DumpDialect;
 use crate::models::ConnectionParams;
 use crate::runtime::RuntimeContext;
 
-use plan::{count_sql, count_value, group_references, incoming, Reference};
+use plan::{count_sql, count_value, group_references, incoming, NameRule, Reference};
 pub use plan::{parse_action, DeleteAction, RowIdentity};
 
 /// How many references deep cascades are followed.
@@ -95,6 +95,9 @@ pub struct DeleteImpact {
     /// their path (`cycle`) that is referenced further, or the query budget
     /// ran out: there can be more rows than `entries` show.
     pub limit_reached: bool,
+    /// The foreign keys of some schemas could not be read, so references
+    /// from tables there are missing: `entries` can miss rows.
+    pub incomplete: bool,
     pub max_depth: u32,
     pub row_cap: usize,
     pub timeout_secs: u64,
@@ -107,6 +110,7 @@ impl DeleteImpact {
             entries: Vec::new(),
             blocked: false,
             limit_reached: false,
+            incomplete: false,
             max_depth: MAX_DEPTH,
             row_cap: ROW_CAP,
             timeout_secs: TIMEOUT.as_secs(),
@@ -156,39 +160,87 @@ async fn check_within(
     }
     let schema = request.schema.as_deref().filter(|s| !s.is_empty());
 
+    let dialect = DumpDialect::from_capabilities(&params.driver, capabilities);
+    let rule = NameRule::for_dialect(capabilities.sql_dialect);
+
     let work = async {
-        let foreign_keys = match driver.get_all_foreign_keys_batch(params, schema).await {
-            Ok(foreign_keys) => foreign_keys,
-            Err(err) => {
-                // Plugins without the method land here too; keep the delete as it was.
-                log::warn!("Delete impact: cannot read foreign keys: {err}");
-                return Ok(DeleteImpact::with_status(DeleteImpactStatus::Unsupported));
-            }
+        let Some((references, incomplete)) =
+            load_references(driver, params, &dialect, schema, rule).await
+        else {
+            return Ok(DeleteImpact::with_status(DeleteImpactStatus::Unsupported));
         };
-        let references = group_references(&foreign_keys, schema);
-        let direct = incoming(&references, &request.table, schema);
+        let direct = incoming(&references, &request.table, schema, rule);
         if direct.is_empty() {
-            return Ok(DeleteImpact::with_status(DeleteImpactStatus::Checked));
+            let mut impact = DeleteImpact::with_status(DeleteImpactStatus::Checked);
+            impact.incomplete = incomplete;
+            return Ok(impact);
         }
         if direct.iter().all(|reference| !reference.reported) {
             return Ok(DeleteImpact::with_status(DeleteImpactStatus::Unsupported));
         }
-        let dialect = DumpDialect::from_capabilities(&params.driver, capabilities);
-        count_paths(
+        let mut impact = count_paths(
             driver,
             params,
             &dialect,
             request,
             schema,
+            rule,
             &references,
             direct,
         )
-        .await
+        .await?;
+        impact.incomplete = incomplete;
+        Ok(impact)
     };
     match tokio::time::timeout(timeout, work).await {
         Ok(result) => result,
         Err(_) => Ok(DeleteImpact::with_status(DeleteImpactStatus::TimedOut)),
     }
+}
+
+/// Reads the references of the target's schema and, on a driver with
+/// schemas, of every other schema too, since a table elsewhere can reference
+/// the target or a table a cascade reaches. Returns `None` when the target's
+/// own schema can't be read (plugins without the method land here; the delete
+/// goes on as it was), and whether another schema could not be read.
+async fn load_references(
+    driver: &dyn DatabaseDriver,
+    params: &ConnectionParams,
+    dialect: &DumpDialect,
+    schema: Option<&str>,
+    rule: NameRule,
+) -> Option<(Vec<Reference>, bool)> {
+    let own = match driver.get_all_foreign_keys_batch(params, schema).await {
+        Ok(foreign_keys) => foreign_keys,
+        Err(err) => {
+            log::warn!("Delete impact: cannot read foreign keys: {err}");
+            return None;
+        }
+    };
+    let mut references = group_references(&own, schema);
+    let Some(schema) = schema.filter(|_| dialect.schema_qualified || dialect.postgres) else {
+        return Some((references, false));
+    };
+    let others = match driver.get_schemas(params).await {
+        Ok(schemas) => schemas,
+        Err(err) => {
+            log::warn!("Delete impact: cannot list schemas: {err}");
+            return Some((references, true));
+        }
+    };
+    let mut incomplete = false;
+    for other in others.iter().filter(|other| !rule.same(other, schema)) {
+        match driver.get_all_foreign_keys_batch(params, Some(other)).await {
+            Ok(foreign_keys) => {
+                references.extend(group_references(&foreign_keys, Some(other)));
+            }
+            Err(err) => {
+                log::warn!("Delete impact: cannot read foreign keys of {other}: {err}");
+                incomplete = true;
+            }
+        }
+    }
+    Some((references, incomplete))
 }
 
 /// Counts every path of references breadth-first, following cascades only.
@@ -198,6 +250,7 @@ async fn count_paths(
     dialect: &DumpDialect,
     request: &DeleteImpactRequest,
     schema: Option<&str>,
+    rule: NameRule,
     references: &[Reference],
     direct: Vec<&Reference>,
 ) -> Result<DeleteImpact, String> {
@@ -227,7 +280,7 @@ async fn count_paths(
                 n => path[n - 2].table.clone(),
             };
             let cycle = last.action == DeleteAction::Cascade
-                && on_path(schema, &request.table, &path[..path.len() - 1], last);
+                && on_path(rule, schema, &request.table, &path[..path.len() - 1], last);
             impact.entries.push(ImpactEntry {
                 table: last.table.clone(),
                 schema: last.schema.clone(),
@@ -242,7 +295,7 @@ async fn count_paths(
             if last.action != DeleteAction::Cascade {
                 continue;
             }
-            let children = incoming(references, &last.table, last.schema.as_deref());
+            let children = incoming(references, &last.table, last.schema.as_deref(), rule);
             if children.is_empty() {
                 continue;
             }
@@ -271,17 +324,14 @@ async fn count_paths(
 
 /// Whether the table of `last` is the target or a table earlier on `path`.
 fn on_path(
+    rule: NameRule,
     target_schema: Option<&str>,
     target: &str,
     path: &[&Reference],
     last: &Reference,
 ) -> bool {
     let same = |schema: Option<&str>, table: &str| {
-        table == last.table
-            && match (schema, last.schema.as_deref()) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            }
+        rule.same(table, &last.table) && rule.same_schema(schema, last.schema.as_deref())
     };
     same(target_schema, target)
         || path

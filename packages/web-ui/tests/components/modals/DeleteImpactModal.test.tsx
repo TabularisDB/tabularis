@@ -39,6 +39,7 @@ function impact(overrides: Partial<DeleteImpact>): DeleteImpact {
         entries: [entry({})],
         blocked: false,
         limitReached: false,
+        incomplete: false,
         maxDepth: 3,
         rowCap: 1000,
         timeoutSecs: 15,
@@ -113,6 +114,12 @@ describe('DeleteImpactModal', () => {
     it('notes an incomplete check even when no referencing rows were found', () => {
         renderModal({impact: impact({entries: [], limitReached: true})});
         expect(screen.getByText(/stopped before it followed every reference/)).toBeTruthy();
+        expect(screen.getByRole('button', {name: 'Delete'})).not.toBeDisabled();
+    });
+
+    it('notes the schemas whose references could not be read', () => {
+        renderModal({impact: impact({entries: [], incomplete: true})});
+        expect(screen.getByText(/foreign keys of some schemas could not be read/)).toBeTruthy();
         expect(screen.getByRole('button', {name: 'Delete'})).not.toBeDisabled();
     });
 

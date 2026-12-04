@@ -2382,6 +2382,7 @@
       "colRows": "Số hàng",
       "colEffect": "Ảnh hưởng",
       "limitReached": "Việc kiểm tra tham chiếu dừng trước khi đi hết mọi tham chiếu (tối đa {{depth}} cấp). Các hàng ở bảng khác vẫn có thể bị xóa hoặc thay đổi.",
+      "incomplete": "Không đọc được khóa ngoại của một số schema, nên các tham chiếu từ bảng ở đó không được tính. Các hàng ở bảng khác vẫn có thể bị xóa hoặc thay đổi.",
       "cycle": "↺ đánh dấu bảng tham chiếu đến chính nó hoặc một bảng trước đó. Các hàng của nó được đếm theo từng cấp.",
       "canDiffer": "Số liệu lấy tại thời điểm này và có thể thay đổi trước khi xóa. Không bao gồm trigger.",
       "cancel": "Hủy",

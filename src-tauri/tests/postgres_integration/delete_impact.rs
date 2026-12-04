@@ -214,3 +214,47 @@ live_test!(test_delete_impact_composite_keys_match_row_by_row, h,
     h.delete("orders", &rows).await.unwrap();
     assert_eq!(h.count(&format!("SELECT count(*) FROM \"{s}\".lines")).await, 2);
 );
+
+// A cascade into another schema, and a further cascade from there into a
+// third, are counted although the request names only the target's schema.
+// A quoted "Parents" stays a different table from parents.
+live_test!(test_delete_impact_follows_references_from_other_schemas, h,
+    let s = &h.schema;
+    let billing = format!("{s}_billing");
+    let audit = format!("{s}_audit");
+    for sql in [
+        format!("CREATE SCHEMA \"{billing}\""),
+        format!("CREATE SCHEMA \"{audit}\""),
+        format!("CREATE TABLE \"{s}\".parents (id int PRIMARY KEY)"),
+        format!("CREATE TABLE \"{s}\".\"Parents\" (id int PRIMARY KEY)"),
+        format!("CREATE TABLE \"{billing}\".lines (id int PRIMARY KEY, parent_id int REFERENCES \"{s}\".parents(id) ON DELETE CASCADE)"),
+        format!("CREATE TABLE \"{audit}\".notes (id int PRIMARY KEY, line_id int REFERENCES \"{billing}\".lines(id) ON DELETE CASCADE)"),
+        format!("INSERT INTO \"{s}\".parents VALUES (1), (2)"),
+        format!("INSERT INTO \"{s}\".\"Parents\" VALUES (1)"),
+        format!("INSERT INTO \"{billing}\".lines VALUES (10, 1), (11, 1), (12, 2)"),
+        format!("INSERT INTO \"{audit}\".notes VALUES (100, 10), (101, 12)"),
+    ] {
+        h.exec(&sql).await;
+    }
+
+    let impact = h.check("parents", ids(&[1])).await;
+    assert_eq!(impact.status, DeleteImpactStatus::Checked);
+    let lines = entry(&impact, "lines");
+    assert_eq!((lines.action, lines.rows, lines.depth), (DeleteAction::Cascade, 2, 1));
+    assert_eq!(lines.schema.as_deref(), Some(billing.as_str()));
+    let notes = entry(&impact, "notes");
+    assert_eq!((notes.rows, notes.depth), (1, 2));
+    assert_eq!(notes.schema.as_deref(), Some(audit.as_str()));
+    assert!(!impact.limit_reached);
+
+    let quoted = h.check("Parents", ids(&[1])).await;
+    assert!(quoted.entries.is_empty(), "{:?}", quoted.entries);
+
+    h.delete("parents", &ids(&[1])).await.unwrap();
+    assert_eq!(h.count(&format!("SELECT count(*) FROM \"{billing}\".lines")).await, 1);
+    assert_eq!(h.count(&format!("SELECT count(*) FROM \"{audit}\".notes")).await, 1);
+
+    for schema in [&audit, &billing] {
+        h.exec(&format!("DROP SCHEMA \"{schema}\" CASCADE")).await;
+    }
+);

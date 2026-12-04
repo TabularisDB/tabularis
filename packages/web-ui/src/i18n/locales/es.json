@@ -2317,6 +2317,7 @@
       "colRows": "Filas",
       "colEffect": "Efecto",
       "limitReached": "La comprobación de referencias se detuvo antes de seguir todas las referencias (hasta {{depth}} niveles). Puede que se eliminen o cambien filas de otras tablas.",
+      "incomplete": "No se pudieron leer las claves foráneas de algunos esquemas, así que no se cuentan las referencias desde sus tablas. Puede que se eliminen o cambien filas de otras tablas.",
       "cycle": "↺ marca una tabla que se referencia a sí misma o a una tabla anterior. Sus filas se cuentan por nivel.",
       "canDiffer": "Los recuentos son de ahora y pueden cambiar antes de eliminar. No incluyen triggers.",
       "cancel": "Cancelar",

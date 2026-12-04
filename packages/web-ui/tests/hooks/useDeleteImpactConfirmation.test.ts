@@ -14,6 +14,7 @@ function impact(overrides: Partial<DeleteImpact> = {}): DeleteImpact {
         entries: [],
         blocked: false,
         limitReached: false,
+        incomplete: false,
         maxDepth: 3,
         rowCap: 1000,
         timeoutSecs: 15,

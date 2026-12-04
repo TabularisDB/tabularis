@@ -31,6 +31,7 @@ function impact(overrides: Partial<DeleteImpact>): DeleteImpact {
         entries: [],
         blocked: false,
         limitReached: false,
+        incomplete: false,
         maxDepth: 3,
         rowCap: 1000,
         timeoutSecs: 15,
@@ -74,6 +75,10 @@ describe('needsImpactConfirmation', () => {
 
     it('stops when the check could not follow every reference, even with no rows found', () => {
         expect(needsImpactConfirmation(impact({entries: [], limitReached: true}))).toBe(true);
+    });
+
+    it('stops when some schemas could not be read, even with no rows found', () => {
+        expect(needsImpactConfirmation(impact({entries: [], incomplete: true}))).toBe(true);
     });
 });
 

@@ -1,4 +1,6 @@
-use super::plan::{count_sql, count_value, group_references, incoming, parse_action, Reference};
+use super::plan::{
+    count_sql, count_value, group_references, incoming, parse_action, NameRule, Reference,
+};
 use super::*;
 use crate::drivers::driver_trait::{DriverCapabilities, SqlDialect};
 use crate::drivers::sql_syntax::LiteralStyle;
@@ -98,9 +100,12 @@ fn groups_a_composite_key_into_one_reference_in_key_order() {
     assert_eq!(product.action, DeleteAction::Unknown);
     assert!(!product.reported);
 
-    assert_eq!(incoming(&references, "orders", Some("shop")).len(), 1);
-    assert!(incoming(&references, "orders", Some("other")).is_empty());
-    assert!(incoming(&references, "lines", Some("shop")).is_empty());
+    assert_eq!(
+        incoming(&references, "orders", Some("shop"), NameRule::Exact).len(),
+        1
+    );
+    assert!(incoming(&references, "orders", Some("other"), NameRule::Exact).is_empty());
+    assert!(incoming(&references, "lines", Some("shop"), NameRule::Exact).is_empty());
 }
 
 #[test]
@@ -110,8 +115,44 @@ fn a_reference_into_another_schema_is_not_incoming_here() {
     cross.ref_schema = Some("auth".to_string());
     by_table.insert("posts".to_string(), vec![cross]);
     let references = group_references(&by_table, Some("public"));
-    assert!(incoming(&references, "users", Some("public")).is_empty());
-    assert_eq!(incoming(&references, "users", Some("auth")).len(), 1);
+    assert!(incoming(&references, "users", Some("public"), NameRule::Exact).is_empty());
+    assert_eq!(
+        incoming(&references, "users", Some("auth"), NameRule::Exact).len(),
+        1
+    );
+}
+
+#[test]
+fn table_names_are_matched_by_the_rules_of_the_driver() {
+    let mut by_table = HashMap::new();
+    by_table.insert(
+        "children".to_string(),
+        vec![fk(
+            "fk_parent",
+            "parent_id",
+            "parents",
+            "id",
+            1,
+            Some("CASCADE"),
+        )],
+    );
+    let references = group_references(&by_table, None);
+    // SQLite keeps the name as the REFERENCES clause wrote it and compares
+    // names case-insensitively; PostgreSQL's quoted names are exact.
+    assert_eq!(
+        incoming(&references, "Parents", None, NameRule::AsciiCaseInsensitive).len(),
+        1
+    );
+    assert!(incoming(&references, "Parents", None, NameRule::Exact).is_empty());
+    assert_eq!(
+        NameRule::for_dialect(Some(SqlDialect::Sqlite)),
+        NameRule::AsciiCaseInsensitive
+    );
+    assert_eq!(
+        NameRule::for_dialect(Some(SqlDialect::Postgres)),
+        NameRule::Exact
+    );
+    assert!(!NameRule::AsciiCaseInsensitive.same("Straße", "STRASSE"));
 }
 
 fn reference(table: &str, columns: &[&str], ref_table: &str, ref_columns: &[&str]) -> Reference {
@@ -384,6 +425,29 @@ async fn rows_nothing_references_have_no_entries() {
     assert!(impact.entries.is_empty());
     let unreferenced = db.check("authors", &[99]).await;
     assert!(unreferenced.entries.is_empty());
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_reference_that_names_the_table_in_another_case_is_counted() {
+    let db = Db::new(&[
+        "CREATE TABLE Parents (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE kids (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parents(id) ON DELETE CASCADE)",
+        "CREATE TABLE toys (id INTEGER PRIMARY KEY, kid_id INTEGER REFERENCES KIDS(id) ON DELETE CASCADE)",
+        "INSERT INTO Parents VALUES (1), (2)",
+        "INSERT INTO kids VALUES (10, 1), (11, 1), (12, 2)",
+        "INSERT INTO toys VALUES (100, 10), (101, 12)",
+    ])
+    .await;
+    let impact = db.check("Parents", &[1]).await;
+    assert_eq!(impact.status, DeleteImpactStatus::Checked);
+    assert_eq!(entry(&impact, "kids").rows, 2);
+    assert_eq!(entry(&impact, "toys").rows, 1);
+    assert!(!entry(&impact, "kids").cycle);
+
+    db.delete("Parents", &[1]).await.unwrap();
+    assert_eq!(db.count("kids").await, 1);
+    assert_eq!(db.count("toys").await, 1);
     db.finish().await;
 }
 

@@ -2413,6 +2413,7 @@
       "colRows": "Linhas",
       "colEffect": "Efeito",
       "limitReached": "A verificação de referências parou antes de seguir todas as referências (até {{depth}} níveis). Linhas de outras tabelas ainda podem ser excluídas ou alteradas.",
+      "incomplete": "Não foi possível ler as chaves estrangeiras de alguns schemas, então as referências das tabelas deles não foram contadas. Linhas de outras tabelas ainda podem ser excluídas ou alteradas.",
       "cycle": "↺ marca uma tabela que referencia a si mesma ou uma tabela anterior. Suas linhas são contadas por nível.",
       "canDiffer": "As contagens são de agora e podem mudar antes da exclusão. Triggers não estão incluídos.",
       "cancel": "Cancelar",

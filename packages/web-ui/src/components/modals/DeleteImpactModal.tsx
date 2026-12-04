@@ -177,6 +177,11 @@ export const DeleteImpactModal = ({
                             })}
                         </p>
                     )}
+                    {phase === 'result' && impact?.incomplete && (
+                        <p className="text-sm text-secondary" role="status">
+                            {t('editor.deleteImpact.incomplete')}
+                        </p>
+                    )}
                     {entries.length > 0 && impact && (
                         <>
                             {blocked && (

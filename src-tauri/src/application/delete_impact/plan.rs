@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::drivers::driver_trait::SqlDialect;
 use crate::dump_utils::DumpDialect;
 use crate::models::ForeignKey;
 
@@ -112,25 +113,58 @@ pub fn group_references(
         .collect()
 }
 
-/// Whether two schemas name the same one. `None` stands for the connection's
-/// default schema, which matches any name: drivers without schemas report
-/// none, and a PostgreSQL tab always names its schema.
-fn same_schema(a: Option<&str>, b: Option<&str>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => a == b,
-        _ => true,
+/// How a driver compares table and schema names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameRule {
+    /// Names are equal only as written: PostgreSQL's catalog holds quoted
+    /// names as they are, so `"Parents"` and `parents` are two tables.
+    Exact,
+    /// ASCII letters match in either case, as SQLite compares identifiers.
+    /// SQLite reports the referenced table as the `REFERENCES` clause wrote
+    /// it, which need not be the case of `CREATE TABLE`.
+    AsciiCaseInsensitive,
+}
+
+impl NameRule {
+    /// The rule of a driver's SQL dialect. Only SQLite folds case: the
+    /// catalogs of the other dialects report names as stored.
+    pub fn for_dialect(dialect: Option<SqlDialect>) -> Self {
+        match dialect {
+            Some(SqlDialect::Sqlite) => Self::AsciiCaseInsensitive,
+            _ => Self::Exact,
+        }
+    }
+
+    pub fn same(self, a: &str, b: &str) -> bool {
+        match self {
+            Self::Exact => a == b,
+            Self::AsciiCaseInsensitive => a.eq_ignore_ascii_case(b),
+        }
+    }
+
+    /// Whether two schemas name the same one. `None` stands for the
+    /// connection's default schema, which matches any name: drivers without
+    /// schemas report none, and a PostgreSQL tab always names its schema.
+    pub fn same_schema(self, a: Option<&str>, b: Option<&str>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => self.same(a, b),
+            _ => true,
+        }
     }
 }
 
-/// The references that point at `table`.
+/// The references that point at `table`, its name compared by `rule`.
 pub fn incoming<'a>(
     references: &'a [Reference],
     table: &str,
     schema: Option<&str>,
+    rule: NameRule,
 ) -> Vec<&'a Reference> {
     references
         .iter()
-        .filter(|r| r.ref_table == table && same_schema(r.ref_schema.as_deref(), schema))
+        .filter(|r| {
+            rule.same(&r.ref_table, table) && rule.same_schema(r.ref_schema.as_deref(), schema)
+        })
         .collect()
 }
 

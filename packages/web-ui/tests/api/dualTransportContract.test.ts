@@ -594,6 +594,7 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                 ],
                 blocked: false,
                 limitReached: false,
+                incomplete: false,
                 maxDepth: 3,
                 rowCap: 1000,
                 timeoutSecs: 15,

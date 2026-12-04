@@ -17,7 +17,7 @@ export function supportsDeleteImpact(capabilities?: DriverCapabilities | null): 
 /**
  * Whether the delete stops at the impact dialog: something references the
  * rows, or the check could not run to the end (including a check that stopped
- * at a limit before finding any rows). With nothing to report the delete goes
+ * at a limit, or could not read every schema, before finding any rows). With nothing to report the delete goes
  * on as it did before the check existed.
  */
 export function needsImpactConfirmation(impact: DeleteImpact): boolean {
@@ -25,7 +25,7 @@ export function needsImpactConfirmation(impact: DeleteImpact): boolean {
         case 'unsupported':
             return false;
         case 'checked':
-            return impact.entries.length > 0 || impact.limitReached;
+            return impact.entries.length > 0 || impact.limitReached || impact.incomplete;
         case 'tooManyRows':
         case 'timedOut':
             return true;

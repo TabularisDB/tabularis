@@ -2417,6 +2417,7 @@
       "colRows": "Rows",
       "colEffect": "Effect",
       "limitReached": "The reference check stopped before it followed every reference (up to {{depth}} levels deep). Rows elsewhere may still be deleted or changed.",
+      "incomplete": "The foreign keys of some schemas could not be read, so references from tables there are not counted. Rows elsewhere may still be deleted or changed.",
       "cycle": "↺ marks a table that references itself or an earlier table. Its rows are counted once per level.",
       "canDiffer": "Counts are taken now and can change before the delete runs. Triggers are not included.",
       "cancel": "Cancel",

@@ -2343,6 +2343,7 @@
       "colRows": "Zeilen",
       "colEffect": "Auswirkung",
       "limitReached": "Die Verweisprüfung endete, bevor sie allen Verweisen gefolgt ist (bis zu {{depth}} Ebenen tief). Zeilen in anderen Tabellen können trotzdem gelöscht oder geändert werden.",
+      "incomplete": "Die Fremdschlüssel einiger Schemas konnten nicht gelesen werden, daher werden Verweise aus Tabellen dort nicht gezählt. Zeilen in anderen Tabellen können trotzdem gelöscht oder geändert werden.",
       "cycle": "↺ markiert eine Tabelle, die auf sich selbst oder eine frühere Tabelle verweist. Ihre Zeilen werden je Ebene gezählt.",
       "canDiffer": "Die Zahlen gelten jetzt und können sich bis zum Löschen ändern. Trigger sind nicht berücksichtigt.",
       "cancel": "Abbrechen",
