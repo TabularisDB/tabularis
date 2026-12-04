@@ -3785,5 +3785,42 @@
     "searchActions": "搜索操作",
     "toggleSidebar": "切换侧边栏",
     "toggleRightSidebar": "切换右侧边栏"
+  },
+  "serverSessions": {
+    "tabTitle": "会话",
+    "title": "服务器会话",
+    "searchPlaceholder": "按用户、主机、数据库或查询筛选…",
+    "activeOnly": "仅活动会话",
+    "refresh": "刷新",
+    "loading": "正在加载服务器会话…",
+    "empty": "未找到活动会话。",
+    "currentBadge": "当前",
+    "viewFullQuery": "完整 SQL",
+    "cancelQuery": "取消查询",
+    "terminateSession": "终止",
+    "readOnlyNotice": "只读连接",
+    "readOnlyBlocked": "只读连接上已禁用",
+    "currentSessionWarning": "这是 Tabularis 自身的会话。中断它可能会影响当前连接。",
+    "columns": {
+      "id": "ID",
+      "user": "用户",
+      "host": "客户端主机",
+      "database": "数据库",
+      "state": "状态",
+      "duration": "持续时间",
+      "statement": "当前语句",
+      "actions": "操作"
+    },
+    "queryModal": {
+      "title": "会话 #{{id}} — 当前语句"
+    },
+    "confirmCancel": {
+      "title": "取消正在运行的查询？",
+      "message": "取消会话 #{{id}}（用户：{{user}}）上的活动查询？会话本身将保持打开。"
+    },
+    "confirmTerminate": {
+      "title": "终止服务器会话？",
+      "message": "终止会话 #{{id}}（用户：{{user}}）？其当前查询和连接将被强制关闭。"
+    }
   }
 }

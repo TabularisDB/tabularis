@@ -9,7 +9,7 @@ use std::str::FromStr;
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
-    RoutineParameter, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    RoutineParameter, ServerSession, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
 
 /// Plugin-declared native whole-file backup. The host echoes `format` and
@@ -261,6 +261,8 @@ pub struct DriverCapabilities {
     /// Plugins opt in via their manifest. Defaults to `false`.
     #[serde(default, alias = "userManagement")]
     pub user_management: bool,
+    #[serde(default, alias = "serverSessions")]
+    pub server_sessions: bool,
     /// Supports managing stored routines (run with parameters, create from
     /// template, edit definition, drop). Requires `routines` to be useful;
     /// plugins opt in via their manifest. Defaults to `false`.
@@ -1397,6 +1399,29 @@ pub trait DatabaseDriver: Send + Sync {
     /// Lists the server accounts visible to the connected user.
     async fn get_db_users(&self, _params: &ConnectionParams) -> Result<Vec<DbUserInfo>, String> {
         Err("User management is not supported by this driver".into())
+    }
+
+    async fn list_server_sessions(
+        &self,
+        _params: &ConnectionParams,
+    ) -> Result<Vec<ServerSession>, String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn cancel_server_session(
+        &self,
+        _params: &ConnectionParams,
+        _session_id: &str,
+    ) -> Result<(), String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn terminate_server_session(
+        &self,
+        _params: &ConnectionParams,
+        _session_id: &str,
+    ) -> Result<(), String> {
+        Err("Server sessions are not supported by this driver".into())
     }
 
     /// Returns the grants of one account as raw SQL statements

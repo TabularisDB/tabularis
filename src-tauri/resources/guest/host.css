@@ -2020,6 +2020,14 @@
       }
     }
   }
+  .divide-default\/60 {
+    :where(& > :not(:last-child)) {
+      border-color: var(--color-default);
+      @supports (color: color-mix(in lab, red, red)) {
+        border-color: color-mix(in oklab, var(--color-default) 60%, transparent);
+      }
+    }
+  }
   .self-end {
     align-self: flex-end;
   }
