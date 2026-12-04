@@ -67,8 +67,12 @@ const LOOKUP_SQL: &str = "SELECT a.attrelid, a.attnum, n.nspname, c.relname, a.a
                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
                WHERE NOT a.attisdropped";
 
-/// Looks the keys up in the catalog. Any failure yields an empty map, so the
-/// result simply has no origins (read-only) instead of the query failing.
+/// Looks the keys up in the catalog.
+///
+/// A failure of the lookup query itself yields an empty map, so the result
+/// simply has no origins (read-only) instead of the query failing. An `Err`
+/// means a savepoint command failed, so the state of the connection (and of
+/// the user's transaction) is unknown: the caller must not reuse it.
 ///
 /// The caller must have finished reading (or dropped) the statement's row
 /// stream first: the lookup runs on the same client and would otherwise queue
@@ -81,7 +85,7 @@ pub async fn resolve_origins(
     client: &tokio_postgres::Client,
     keys: &[(u32, i16)],
     in_transaction: bool,
-) -> HashMap<(u32, i16), ResolvedOrigin> {
+) -> Result<HashMap<(u32, i16), ResolvedOrigin>, String> {
     resolve_origins_with_sql(client, LOOKUP_SQL, keys, in_transaction).await
 }
 
@@ -91,32 +95,45 @@ pub async fn resolve_origins_with_sql(
     sql: &str,
     keys: &[(u32, i16)],
     in_transaction: bool,
-) -> HashMap<(u32, i16), ResolvedOrigin> {
+) -> Result<HashMap<(u32, i16), ResolvedOrigin>, String> {
     let mut out = HashMap::new();
     if keys.is_empty() {
-        return out;
+        return Ok(out);
     }
     let oids: Vec<u32> = keys.iter().map(|k| k.0).collect();
     let attnums: Vec<i16> = keys.iter().map(|k| k.1).collect();
 
     // `SAVEPOINT` is only valid inside a transaction block, so it is skipped otherwise.
-    let savepoint = in_transaction
-        && client
+    if in_transaction {
+        client
             .batch_execute("SAVEPOINT tabularis_origins")
             .await
-            .is_ok();
+            .map_err(|e| {
+                format!(
+                    "Could not set a savepoint for the column origin lookup: {}",
+                    super::client::format_pg_error(&e)
+                )
+            })?;
+    }
     let result = client.query(sql, &[&oids, &attnums]).await;
-    if savepoint {
+    if in_transaction {
         let end = if result.is_ok() {
             "RELEASE SAVEPOINT tabularis_origins"
         } else {
             "ROLLBACK TO SAVEPOINT tabularis_origins; RELEASE SAVEPOINT tabularis_origins"
         };
-        let _ = client.batch_execute(end).await;
+        // If the savepoint cannot be closed the transaction may be aborted, so
+        // this is reported instead of pretending the lookup was harmless.
+        client.batch_execute(end).await.map_err(|e| {
+            format!(
+                "Could not close the savepoint of the column origin lookup: {}",
+                super::client::format_pg_error(&e)
+            )
+        })?;
     }
     let rows = match result {
         Ok(rows) => rows,
-        Err(_) => return out,
+        Err(_) => return Ok(out),
     };
     for row in rows {
         let (Ok(oid), Ok(attnum), Ok(schema), Ok(table), Ok(column)) = (
@@ -137,7 +154,7 @@ pub async fn resolve_origins_with_sql(
             },
         );
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
