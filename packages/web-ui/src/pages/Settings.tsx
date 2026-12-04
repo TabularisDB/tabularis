@@ -13,6 +13,7 @@ import {
     FileJson,
     Shield,
     Cable,
+    KeyRound,
     Archive,
     EyeOff,
     FolderCog,
@@ -30,6 +31,7 @@ import {LogsTab} from '@/components/settings/LogsTab';
 import {ShortcutsTab} from '@/components/settings/ShortcutsTab';
 import {PluginsTab} from '@/components/settings/PluginsTab';
 import {SshTab} from '@/components/settings/SshTab';
+import {CredentialProfilesTab} from '@/components/settings/CredentialProfilesTab';
 import {BackupTab} from '@/components/settings/BackupTab';
 import {StorageTab} from '@/components/settings/StorageTab';
 import {NetworkTab} from '@/components/settings/NetworkTab';
@@ -41,14 +43,18 @@ import {useDrivers} from '@/hooks/useDrivers';
 import {useSettings} from '@/hooks/useSettings';
 import {useConnectionCapabilities} from '@/hooks/useConnectionCapabilities';
 import {useAvailableUpdates} from '@/hooks/useAvailableUpdates';
+import {useCanManageCredentialProfiles} from '@/hooks/useCanManageCredentialProfiles';
 import {UpdateBadge} from '@/components/ui/UpdateBadge';
 import {UpdateTooltip} from '@/components/ui/UpdateTooltip';
+import {Chip} from '@/components/ui/Chip';
+import type {DeprecationInfo} from '@/types/plugins';
 
 type SettingsTab =
     | 'general'
     | 'network'
     | 'privacy'
     | 'ssh'
+    | 'credential-profiles'
     | 'backup'
     | 'storage'
     | 'appearance'
@@ -76,6 +82,7 @@ const TAB_ITEMS: Array<{
     {id: 'general', icon: SettingsIcon, labelKey: 'settings.general'},
     {id: 'network', icon: Network, labelKey: 'settings.network.tab'},
     {id: 'ssh', icon: Cable, labelKey: 'sshConnections.title'},
+    {id: 'credential-profiles', icon: KeyRound, labelKey: 'credentialProfiles.title'},
     {id: 'storage', icon: FolderCog, labelKey: 'settings.storage.title'},
     {id: 'backup', icon: Archive, labelKey: 'settings.backup.title'},
     {id: 'plugins', icon: Plug, labelKey: 'settings.plugins.title'},
@@ -90,14 +97,19 @@ const TAB_ITEMS: Array<{
     {id: 'info', icon: Info, labelKey: 'settings.info'},
 ];
 
-/** Tunnel profiles and connection backups choose where connections go and what leaves the server. */
-const MANAGED_HIDDEN_TABS: ReadonlySet<SettingsTab> = new Set(['ssh', 'backup']);
+/** These tabs choose where connections go, which login they share, or what leaves the server. */
+const MANAGED_HIDDEN_TABS: ReadonlySet<SettingsTab> = new Set([
+    'ssh',
+    'backup',
+    'credential-profiles',
+]);
 
 const TAB_COMPONENTS: Partial<Record<SettingsTab, React.ComponentType>> = {
     general: GeneralTab,
     network: NetworkTab,
     privacy: PrivacyTab,
     ssh: SshTab,
+    'credential-profiles': CredentialProfilesTab,
     backup: BackupTab,
     storage: StorageTab,
     appearance: AppearanceTab,
@@ -111,16 +123,23 @@ const TAB_COMPONENTS: Partial<Record<SettingsTab, React.ComponentType>> = {
     info: InfoTab,
 };
 
+const LOCAL_ADMIN_SETTINGS_TABS = new Set<SettingsTab>(['credential-profiles']);
+
 export const Settings = () => {
     const {t} = useTranslation();
     const updates = useAvailableUpdates();
+    const canManageCredentialProfiles = useCanManageCredentialProfiles();
     const [searchParams, setSearchParams] = useSearchParams();
     const {allDrivers, installedPlugins, refresh: refreshDrivers} = useDrivers();
     const {settings} = useSettings();
     const {managed} = useConnectionCapabilities();
-    const tabItems = TAB_ITEMS.filter(({id}) => !(managed && MANAGED_HIDDEN_TABS.has(id)));
     const activeExternalDrivers =
         settings.activeExternalDrivers ?? installedPlugins.map((p) => p.id);
+    const tabItems = TAB_ITEMS.filter(
+        ({id}) =>
+            !(managed && MANAGED_HIDDEN_TABS.has(id)) &&
+            (!LOCAL_ADMIN_SETTINGS_TABS.has(id) || canManageCredentialProfiles),
+    );
     const tabParam = searchParams.get('tab');
     const requestedTab: SettingsTab =
         tabParam && (tabItems.some(({id}) => id === tabParam) || tabParam.startsWith('plugin:'))
@@ -159,7 +178,10 @@ export const Settings = () => {
         [refreshDrivers],
     );
 
-    const pluginSettingItems = new Map<string, {id: string; name: string}>();
+    const pluginSettingItems = new Map<
+        string,
+        {id: string; name: string; deprecated?: DeprecationInfo}
+    >();
 
     for (const driver of allDrivers) {
         const hasSettings = (driver.settings?.length ?? 0) > 0;
@@ -168,6 +190,7 @@ export const Settings = () => {
         pluginSettingItems.set(driver.id, {
             id: driver.id,
             name: driver.name,
+            deprecated: driver.deprecated,
         });
     }
 
@@ -200,7 +223,10 @@ export const Settings = () => {
     const requestedPluginId = isRequestedPluginTab ? requestedTab.slice('plugin:'.length) : null;
     const hasRequestedPluginTab =
         requestedPluginId !== null && pluginTabs.some((plugin) => plugin.id === requestedPluginId);
-    const activeTab = isRequestedPluginTab && !hasRequestedPluginTab ? 'plugins' : requestedTab;
+    let activeTab = isRequestedPluginTab && !hasRequestedPluginTab ? 'plugins' : requestedTab;
+    if (activeTab === 'credential-profiles' && !canManageCredentialProfiles) {
+        activeTab = 'general';
+    }
     const ActiveComponent = TAB_COMPONENTS[activeTab];
     const activePluginId = activeTab.startsWith('plugin:')
         ? activeTab.slice('plugin:'.length)
@@ -259,19 +285,44 @@ export const Settings = () => {
                                 <div className="pl-4 space-y-0.5">
                                     {pluginTabs.map((plugin) => {
                                         const pluginTabId = `plugin:${plugin.id}` as const;
+                                        const deprecation = plugin.deprecated;
+                                        const deprecatedTitle = deprecation
+                                            ? deprecation.removal_date
+                                                ? t('settings.plugins.deprecatedTooltipDate', {
+                                                      replacement: deprecation.replacement_id ?? '',
+                                                      date: deprecation.removal_date,
+                                                  })
+                                                : t('settings.plugins.deprecatedTooltip', {
+                                                      replacement: deprecation.replacement_id ?? '',
+                                                  })
+                                            : undefined;
                                         return (
                                             <button
                                                 key={plugin.id}
                                                 onClick={() => setRequestedTab(pluginTabId)}
                                                 className={clsx(
-                                                    'w-full px-3 py-1.5 rounded-lg text-xs text-left transition-colors truncate',
+                                                    'w-full px-3 py-1.5 rounded-lg text-xs text-left transition-colors',
+                                                    deprecation
+                                                        ? 'flex items-center gap-1.5'
+                                                        : 'truncate',
                                                     activeTab === pluginTabId
                                                         ? 'bg-surface-secondary text-primary'
                                                         : 'text-muted hover:text-primary hover:bg-surface-secondary/50',
                                                 )}
-                                                title={plugin.name}
+                                                title={deprecatedTitle ?? plugin.name}
                                             >
-                                                {plugin.name}
+                                                {deprecation ? (
+                                                    <>
+                                                        <span className="truncate">
+                                                            {plugin.name}
+                                                        </span>
+                                                        <Chip tone="warning" size="sm">
+                                                            {t('settings.plugins.deprecated')}
+                                                        </Chip>
+                                                    </>
+                                                ) : (
+                                                    plugin.name
+                                                )}
                                             </button>
                                         );
                                     })}

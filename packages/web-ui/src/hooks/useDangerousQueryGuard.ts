@@ -11,6 +11,10 @@ export interface DangerousQueryInfo {
     count: number;
 }
 
+export interface PendingDangerousQuery extends DangerousQueryInfo {
+    confirmationId: number;
+}
+
 /** i18n key pairs for each danger kind, shared by every consumer of the guard. */
 export const DANGEROUS_QUERY_I18N: Record<DangerousQueryKind, {title: string; message: string}> = {
     'no-where': {
@@ -27,35 +31,65 @@ export const DANGEROUS_QUERY_I18N: Record<DangerousQueryKind, {title: string; me
     },
 };
 
+interface QueuedConfirmation {
+    info: PendingDangerousQuery;
+    resolve: (confirmed: boolean) => void;
+}
+
 /**
  * Gates execution of dangerous statements (DELETE/UPDATE with no WHERE, DROP,
  * TRUNCATE) behind a user confirmation. `guardQuery` resolves immediately (no
  * dialog) for safe statements; for dangerous ones it opens the dialog and
  * resolves once the user answers. A second dangerous statement submitted while
- * a dialog is already open is declined immediately instead of replacing the
- * pending one, so the first caller's promise always settles. Pass `false` to
- * disable this guard when a higher-priority safety prompt handles the action.
+ * a dialog is already open waits its turn, so neither caller is dropped or
+ * left pending. Pass `false` to disable this guard when a higher-priority
+ * safety prompt handles the action.
  */
 export function useDangerousQueryGuard(enabled = true) {
-    const [pending, setPending] = useState<DangerousQueryInfo | null>(null);
-    const resolverRef = useRef<((confirmed: boolean) => void) | null>(null);
+    const [pending, setPending] = useState<PendingDangerousQuery | null>(null);
+    const queueRef = useRef<QueuedConfirmation[]>([]);
+    const nextConfirmationId = useRef(0);
 
-    const requestConfirmation = useCallback((info: DangerousQueryInfo): Promise<boolean> => {
-        if (resolverRef.current) return Promise.resolve(false);
-        return new Promise((resolve) => {
-            resolverRef.current = resolve;
-            setPending(info);
-        });
-    }, []);
+    const requestConfirmation = useCallback(
+        (info: DangerousQueryInfo, signal?: AbortSignal): Promise<boolean> => {
+            return new Promise((resolve) => {
+                const pendingInfo = {...info, confirmationId: nextConfirmationId.current++};
+                const abort = () => {
+                    const index = queueRef.current.indexOf(entry);
+                    if (index < 0) return;
+                    queueRef.current.splice(index, 1);
+                    entry.resolve(false);
+                    if (index === 0) setPending(queueRef.current[0]?.info ?? null);
+                };
+                const entry: QueuedConfirmation = {
+                    info: pendingInfo,
+                    resolve: (confirmed) => {
+                        signal?.removeEventListener('abort', abort);
+                        resolve(confirmed);
+                    },
+                };
+                signal?.addEventListener('abort', abort, {once: true});
+                queueRef.current.push(entry);
+                if (queueRef.current.length === 1) setPending(pendingInfo);
+            });
+        },
+        [],
+    );
 
-    const resolve = useCallback((confirmed: boolean) => {
-        resolverRef.current?.(confirmed);
-        resolverRef.current = null;
-        setPending(null);
-    }, []);
+    const resolve = useCallback(
+        (confirmed: boolean) => {
+            const current = queueRef.current[0];
+            if (!current || current.info !== pending) return;
+            queueRef.current.shift();
+            current.resolve(confirmed);
+            setPending(queueRef.current[0]?.info ?? null);
+        },
+        [pending],
+    );
 
     const guardQuery = useCallback(
-        (sqlOrQueries: string | string[]): Promise<boolean> => {
+        (sqlOrQueries: string | string[], signal?: AbortSignal): Promise<boolean> => {
+            if (signal?.aborted) return Promise.resolve(false);
             if (!enabled) return Promise.resolve(true);
 
             const statements = Array.isArray(sqlOrQueries) ? sqlOrQueries : [sqlOrQueries];
@@ -70,7 +104,7 @@ export function useDangerousQueryGuard(enabled = true) {
             }
 
             if (!first) return Promise.resolve(true);
-            return requestConfirmation({...first, count});
+            return requestConfirmation({...first, count}, signal);
         },
         [enabled, requestConfirmation],
     );

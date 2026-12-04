@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 const K8S_TUNNEL_TIMEOUT_SECS: u64 = 15;
 const K8S_CONNECT_RETRY_MS: u64 = 200;
 const LOG_BUFFER_INITIAL_CAPACITY: usize = 64;
+const PORT_REUSE_GRACE: Duration = Duration::from_secs(1);
+const PORT_REUSE_POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone)]
 pub struct K8sTunnel {
@@ -63,7 +65,7 @@ pub fn stop_all_tunnels() {
 /// [`insert_tunnel`] succeeds (see [`reuse_or_discard_dead`]).
 pub(crate) fn allocate_local_port(preferred: Option<u16>) -> Result<u16, String> {
     if let Some(port) = preferred {
-        let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+        let listener = bind_preferred_port(port, PORT_REUSE_GRACE).map_err(|e| {
             format!(
                 "Failed to reuse local port {} for Kubernetes tunnel: {}",
                 port, e
@@ -78,6 +80,26 @@ pub(crate) fn allocate_local_port(preferred: Option<u16>) -> Result<u16, String>
         err
     })?;
     Ok(listener.local_addr().unwrap().port())
+}
+
+/// Bind `port` on loopback, retrying while it is in use until `grace` ends.
+///
+/// A child process started by another thread can hold a just-closed socket for
+/// a moment: it owns copies of the parent's descriptors until it execs, and on
+/// macOS close-on-exec is set only after the socket is created, so a child
+/// spawned in between keeps it until it exits.
+fn bind_preferred_port(port: u16, grace: Duration) -> std::io::Result<TcpListener> {
+    let deadline = Instant::now() + grace;
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline =>
+            {
+                thread::sleep(PORT_REUSE_POLL)
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Look up a cached tunnel for `key`.
