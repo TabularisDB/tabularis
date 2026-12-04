@@ -1470,7 +1470,9 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
 
             // Register for health-check pinging.
             const generation = await client.call('register_active_connection', {connectionId});
-            if (typeof generation === 'number') {
+            // Only the current connect records its hold: a superseded connect whose
+            // response arrives after a newer one must not replace the newer hold.
+            if (typeof generation === 'number' && isCurrentAttempt()) {
                 heldGenerationsRef.current.set(connectionId, {attempt, generation});
             }
 

@@ -1541,6 +1541,46 @@ describe('DatabaseProvider connection-health-failed', () => {
         expect(result.current.connectionDataMap['conn-123']?.isConnected).toBe(true);
     });
 
+    it('keeps the newest hold when the registration of an earlier hold answers last', async () => {
+        const holds = new Map<number, (hold: number) => void>();
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_connections') return Promise.resolve([connection]);
+            if (cmd === 'get_driver_manifest') return Promise.resolve(mockMysqlManifest);
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'register_active_connection') {
+                generation += 1;
+                if (generation !== 1) return Promise.resolve(generation);
+                return new Promise((resolve) => holds.set(1, resolve));
+            }
+            return Promise.resolve([]);
+        });
+        const {result} = renderProvider();
+        let first: Promise<void> = Promise.resolve();
+        await act(async () => {
+            first = result.current.connect('conn-123').catch(() => {});
+            await vi.waitFor(() => expect(holds.has(1)).toBe(true));
+        });
+        await act(async () => {
+            await result.current.connect('conn-123');
+        });
+        await act(async () => {
+            await result.current.connect('conn-123');
+        });
+        expect(generation).toBe(3);
+        await act(async () => {
+            holds.get(1)?.(1);
+            await first;
+        });
+        expect(isOpen(result)).toBe(true);
+
+        failure(2);
+        expect(isOpen(result)).toBe(true);
+        expect(result.current.connectionDataMap['conn-123']?.isConnected).toBe(true);
+
+        failure(3);
+        expect(isOpen(result)).toBe(false);
+    });
+
     it('closes the connection on a failure without a generation (desktop)', async () => {
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_connections') return Promise.resolve([connection]);
