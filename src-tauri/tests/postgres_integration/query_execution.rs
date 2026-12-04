@@ -308,3 +308,31 @@ async fn test_execute_query_capped_cte_reports_column_sources_promptly() {
     assert_eq!(id.column, "id");
     assert_eq!(sources[1].as_ref().expect("col_text origin").column, "col_text");
 }
+
+#[tokio::test]
+#[ignore]
+async fn test_origin_lookup_failure_does_not_abort_open_transaction() {
+    require_pg!();
+    use tabularis_lib::drivers::postgres::column_origins::resolve_origins_with_sql;
+
+    let (client, connection) = tokio_postgres::connect(
+        "host=127.0.0.1 port=54320 user=postgres password=password dbname=testdb",
+        tokio_postgres::NoTls,
+    )
+    .await
+    .expect("connect");
+    tokio::spawn(connection);
+
+    client.batch_execute("BEGIN").await.expect("begin");
+    // A catalog query that fails on the server, like a cancel or timeout would.
+    let failing = "SELECT 1 / 0 WHERE $1::oid[] IS NOT NULL AND $2::int2[] IS NOT NULL";
+    let resolved = resolve_origins_with_sql(&client, failing, &[(1, 1)], true).await;
+    assert!(resolved.is_empty());
+
+    // The user's transaction must still be usable, and COMMIT must really commit.
+    client
+        .batch_execute("SELECT 1")
+        .await
+        .expect("transaction was aborted by the failed origin lookup");
+    client.batch_execute("COMMIT").await.expect("commit");
+}

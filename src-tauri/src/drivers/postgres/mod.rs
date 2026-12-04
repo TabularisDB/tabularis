@@ -6,7 +6,7 @@ pub mod extract;
 mod binding;
 mod client;
 mod column_comments;
-mod column_origins;
+pub mod column_origins;
 mod explain;
 mod helpers;
 mod routines;
@@ -1131,6 +1131,7 @@ async fn exec_on_pg_client(
     query: &str,
     limit: Option<u32>,
     page: u32,
+    in_transaction: bool,
 ) -> Result<QueryResult, String> {
     // Non-result-set statements (INSERT/UPDATE/DELETE/DDL) go through
     // `client.execute()` so we can return the real affected-row count.
@@ -1246,9 +1247,12 @@ async fn exec_on_pg_client(
     let column_sources = if column_origins.is_empty() {
         None
     } else {
-        let resolved =
-            column_origins::resolve_origins(client, &column_origins::lookup_keys(&column_origins))
-                .await;
+        let resolved = column_origins::resolve_origins(
+            client,
+            &column_origins::lookup_keys(&column_origins),
+            in_transaction,
+        )
+        .await;
         Some(column_origins::build_column_sources(
             &column_origins,
             &resolved,
@@ -1315,7 +1319,7 @@ pub async fn execute_read_only_query(
         .batch_execute("BEGIN READ ONLY")
         .await
         .map_err(|e| format_pg_error(&e))?;
-    let outcome = exec_within_query_timeout(client, params, query, limit, page).await?;
+    let outcome = exec_within_query_timeout(client, params, query, limit, page, true).await?;
     match client.batch_execute("ROLLBACK").await {
         // Back to the pool only once the transaction is closed.
         Ok(()) => drop(in_flight.client.take()),
@@ -1422,7 +1426,8 @@ pub async fn execute_batch_in_session(
     let mut results = Vec::with_capacity(queries.len());
     for (idx, q) in queries.iter().enumerate() {
         let start = std::time::Instant::now();
-        let outcome = exec_within_query_timeout(client, params, q, limit, page).await?;
+        let outcome =
+            exec_within_query_timeout(client, params, q, limit, page, in_transaction).await?;
         in_transaction = crate::drivers::common::transaction_effect(q)
             .in_transaction_after(outcome.is_ok(), in_transaction);
         let res = crate::models::BatchStatementResult::from_outcome(start, outcome);
@@ -1498,8 +1503,9 @@ async fn exec_within_query_timeout(
     query: &str,
     limit: Option<u32>,
     page: u32,
+    in_transaction: bool,
 ) -> Result<Result<QueryResult, String>, String> {
-    let run = exec_on_pg_client(client, query, limit, page);
+    let run = exec_on_pg_client(client, query, limit, page, in_transaction);
     let Some(timeout) = crate::pool_manager::query_timeout(params) else {
         return Ok(run.await);
     };

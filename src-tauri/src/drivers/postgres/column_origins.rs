@@ -60,15 +60,37 @@ pub fn build_column_sources(
         .collect()
 }
 
+const LOOKUP_SQL: &str = "SELECT a.attrelid, a.attnum, n.nspname, c.relname, a.attname \
+               FROM unnest($1::oid[], $2::int2[]) AS k(oid, attnum) \
+               JOIN pg_catalog.pg_attribute a ON a.attrelid = k.oid AND a.attnum = k.attnum \
+               JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+               WHERE NOT a.attisdropped";
+
 /// Looks the keys up in the catalog. Any failure yields an empty map, so the
 /// result simply has no origins (read-only) instead of the query failing.
 ///
 /// The caller must have finished reading (or dropped) the statement's row
 /// stream first: the lookup runs on the same client and would otherwise queue
 /// behind the unread rows.
+///
+/// `in_transaction` says the client has a user transaction open. The lookup
+/// then runs inside a savepoint, so a failure (a cancel, a timeout) cannot
+/// leave the user's transaction in the aborted state.
 pub async fn resolve_origins(
     client: &tokio_postgres::Client,
     keys: &[(u32, i16)],
+    in_transaction: bool,
+) -> HashMap<(u32, i16), ResolvedOrigin> {
+    resolve_origins_with_sql(client, LOOKUP_SQL, keys, in_transaction).await
+}
+
+/// [`resolve_origins`] with the catalog query injected, so a test can make it fail.
+pub async fn resolve_origins_with_sql(
+    client: &tokio_postgres::Client,
+    sql: &str,
+    keys: &[(u32, i16)],
+    in_transaction: bool,
 ) -> HashMap<(u32, i16), ResolvedOrigin> {
     let mut out = HashMap::new();
     if keys.is_empty() {
@@ -76,13 +98,23 @@ pub async fn resolve_origins(
     }
     let oids: Vec<u32> = keys.iter().map(|k| k.0).collect();
     let attnums: Vec<i16> = keys.iter().map(|k| k.1).collect();
-    let sql = "SELECT a.attrelid, a.attnum, n.nspname, c.relname, a.attname \
-               FROM unnest($1::oid[], $2::int2[]) AS k(oid, attnum) \
-               JOIN pg_catalog.pg_attribute a ON a.attrelid = k.oid AND a.attnum = k.attnum \
-               JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
-               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-               WHERE NOT a.attisdropped";
-    let rows = match client.query(sql, &[&oids, &attnums]).await {
+
+    // `SAVEPOINT` is only valid inside a transaction block, so it is skipped otherwise.
+    let savepoint = in_transaction
+        && client
+            .batch_execute("SAVEPOINT tabularis_origins")
+            .await
+            .is_ok();
+    let result = client.query(sql, &[&oids, &attnums]).await;
+    if savepoint {
+        let end = if result.is_ok() {
+            "RELEASE SAVEPOINT tabularis_origins"
+        } else {
+            "ROLLBACK TO SAVEPOINT tabularis_origins; RELEASE SAVEPOINT tabularis_origins"
+        };
+        let _ = client.batch_execute(end).await;
+    }
+    let rows = match result {
         Ok(rows) => rows,
         Err(_) => return out,
     };
