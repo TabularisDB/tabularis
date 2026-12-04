@@ -2760,6 +2760,14 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             "execute_clipboard_import",
             serde_json::json!({"req":{"connection_id":"db", "table_name":"test", "columns":[], "rows":[], "create_table":true, "if_exists":"fail"}}),
         ),
+        (
+            "preview_xlsx_import",
+            serde_json::json!({"uploadToken":"tok-1", "sheetName":"Sheet1", "hasHeaderRow":true}),
+        ),
+        (
+            "execute_xlsx_import",
+            serde_json::json!({"uploadToken":"tok-1", "req":{"connection_id":"db", "table_name":"test", "sheet_name":"Sheet1", "has_header_row":true, "column_indices":[], "columns":[], "create_table":true, "if_exists":"fail"}}),
+        ),
     ] {
         decode_database_object_command(
             DatabaseObjectRpcCommand::parse(name).unwrap(),

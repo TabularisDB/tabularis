@@ -3230,9 +3230,9 @@
   "clipboardImport": {
     "fileReadError": "ファイルを読み込めませんでした",
     "fileNotFile": "通常のファイルを選択してください。",
-    "fileUnsupported": "CSV、TSV、JSON、Markdown ファイルを選択してください。",
+    "fileUnsupported": "CSV、TSV、JSON、Markdown、または Excel (.xlsx) ファイルを選択してください。",
     "fileTooLarge": "ファイルが 20 MiB を超えています。小さいファイルを選択してください。",
-    "fileHint": "CSV、TSV、JSON 配列、Markdown テーブル。最大ファイルサイズ: 20 MiB。",
+    "fileHint": "CSV、TSV、JSON 配列、Markdown テーブル、または Excel (.xlsx)。最大ファイルサイズ: 20 MiB。",
     "fileSource": "ファイルを選択...",
     "clipboardSource": "クリップボード",
     "title": "データのインポート",
@@ -3281,7 +3281,8 @@
     "targetColumnPlaceholder": "対象を選択...",
     "skipColumn": "スキップ (インポートしない)",
     "createNewColumn": "新規カラムを作成",
-    "typePlaceholder": "型"
+    "typePlaceholder": "型",
+    "sheetLabel": "シート"
   },
   "aiActivity": {
     "title": "AI アクティビティ",

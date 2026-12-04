@@ -3141,9 +3141,9 @@
   "clipboardImport": {
     "fileReadError": "No se pudo leer el archivo",
     "fileNotFile": "Elige un archivo normal.",
-    "fileUnsupported": "Elige un archivo CSV, TSV, JSON o Markdown.",
+    "fileUnsupported": "Elige un archivo CSV, TSV, JSON, Markdown o Excel (.xlsx).",
     "fileTooLarge": "El archivo supera los 20 MiB. Elige uno más pequeño.",
-    "fileHint": "CSV, TSV, matriz JSON o tabla Markdown. Tamaño máximo: 20 MiB.",
+    "fileHint": "CSV, TSV, matriz JSON, tabla Markdown o Excel (.xlsx). Tamaño máximo: 20 MiB.",
     "fileSource": "Elegir archivo...",
     "clipboardSource": "Portapapeles",
     "title": "Importar datos",
@@ -3192,7 +3192,8 @@
     "targetColumnPlaceholder": "Elegir destino...",
     "skipColumn": "Omitir (no importar)",
     "createNewColumn": "Crear nueva columna",
-    "typePlaceholder": "Tipo"
+    "typePlaceholder": "Tipo",
+    "sheetLabel": "Hoja"
   },
   "aiActivity": {
     "title": "Actividad IA",

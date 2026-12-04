@@ -3275,9 +3275,9 @@
   "clipboardImport": {
     "fileReadError": "Hindi mabasa ang file",
     "fileNotFile": "Pumili ng regular na file.",
-    "fileUnsupported": "Pumili ng CSV, TSV, JSON, o Markdown file.",
+    "fileUnsupported": "Pumili ng CSV, TSV, JSON, Markdown, o Excel (.xlsx) file.",
     "fileTooLarge": "Lampas sa 20 MiB ang file. Pumili ng mas maliit na file.",
-    "fileHint": "CSV, TSV, JSON array, o Markdown table. Maximum na laki ng file: 20 MiB.",
+    "fileHint": "CSV, TSV, JSON array, Markdown table, o Excel (.xlsx). Maximum na laki ng file: 20 MiB.",
     "fileSource": "Pumili ng file...",
     "clipboardSource": "Clipboard",
     "title": "Mag-import ng data",
@@ -3326,7 +3326,8 @@
     "targetColumnPlaceholder": "Pumili ng target...",
     "skipColumn": "Laktawan (huwag i-import)",
     "createNewColumn": "Gumawa ng bagong column",
-    "typePlaceholder": "Uri"
+    "typePlaceholder": "Uri",
+    "sheetLabel": "Sheet"
   },
   "aiActivity": {
     "title": "AI Activity",
