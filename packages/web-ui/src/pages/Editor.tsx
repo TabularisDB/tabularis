@@ -7089,7 +7089,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                     onChange={(value) =>
                                                         setCopyFormat(value as CopyFormat)
                                                     }
-                                                    title={t('settings.copyFormat')}
                                                     ariaLabel={t('settings.copyFormat')}
                                                     searchable={false}
                                                     options={COPY_FORMAT_OPTIONS}
@@ -7102,7 +7101,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         variant="inline"
                                                         value={csvDelimiter}
                                                         onChange={setCsvDelimiter}
-                                                        title={t('settings.csvDelimiter')}
                                                         ariaLabel={t('settings.csvDelimiter')}
                                                         searchable={false}
                                                         options={CSV_DELIMITER_OPTIONS}

@@ -34,6 +34,7 @@ vi.mock('lucide-react', () => ({
     Minimize2: () => null,
     RefreshCw: () => null,
     // The schema picker is the themed Select, which draws these.
+    Check: () => null,
     ChevronDown: () => null,
     Search: () => null,
     X: () => null,

@@ -221,17 +221,17 @@ let switchTab: (id: string) => void = () => {};
 
 const cleanTab = (id = 'console-1'): Tab => ({...consoleTab(id), pendingChanges: undefined});
 
-const gridOnlyActions = [
-    'editor.newRow',
-    'dataGrid.deleteRow',
-    'settings.copyFormat',
-    'settings.csvDelimiter',
-    'settings.csvIncludeHeaders',
-];
+const gridOnlyActions = ['editor.newRow', 'dataGrid.deleteRow', 'settings.csvIncludeHeaders'];
 const expectGridOnlyActions = (present: boolean) => {
     for (const title of gridOnlyActions) {
         if (present) expect(screen.getByTitle(title)).toBeInTheDocument();
         else expect(screen.queryByTitle(title)).not.toBeInTheDocument();
+    }
+    // The copy format and CSV delimiter are themed Selects: named by aria-label, never a native title.
+    for (const name of ['settings.copyFormat', 'settings.csvDelimiter']) {
+        const select = screen.queryByRole('button', {name});
+        if (present) expect(select).toBeInTheDocument();
+        else expect(select).not.toBeInTheDocument();
     }
 };
 

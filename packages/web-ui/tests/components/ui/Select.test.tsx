@@ -6,6 +6,17 @@ import {Select} from '@/components/ui/Select';
 import {Modal} from '@/components/ui/Modal';
 import {chooseOption, openSelect, optionLabels} from '../../support/select';
 
+// The global setup renders every icon as nothing; the check mark must be findable.
+vi.mock('lucide-react', () => {
+    const icon = (name: string) => () => <svg data-testid={`icon-${name}`} aria-hidden="true" />;
+    return {
+        Check: icon('check'),
+        Search: icon('search'),
+        ChevronDown: icon('chevron-down'),
+        X: icon('x'),
+    };
+});
+
 const FRUIT = ['apple', 'banana', 'cherry', 'blueberry'];
 
 function Harness({
@@ -122,6 +133,49 @@ describe('Select', () => {
             expect(container.querySelector('select')).toBeNull();
             expect(trigger()).toHaveClass('text-xs', 'font-mono', 'text-accent');
             expect(trigger()).toHaveAttribute('data-active', 'true');
+        });
+
+        it('marks only the selected option with a check mark and the accent text', () => {
+            render(<Harness />);
+            openSelect(trigger());
+            const options = screen.getAllByRole('option');
+            const selected = options.filter(
+                (option) => option.getAttribute('aria-selected') === 'true',
+            );
+            expect(selected).toHaveLength(1);
+            expect(selected[0]).toHaveTextContent('banana');
+            expect(selected[0].querySelector('svg')).not.toBeNull();
+            expect(options.filter((option) => option.querySelector('svg'))).toEqual(selected);
+        });
+
+        it('tells the selected option from the one the pointer or keys are on', () => {
+            render(<Harness />);
+            openSelect(trigger());
+            const [apple, banana] = screen.getAllByRole('option');
+            // Selected (banana) is also the active row on open: no keyboard outline yet.
+            expect(banana).not.toHaveClass('outline');
+
+            fireEvent.mouseMove(apple);
+            expect(apple).toHaveClass('bg-surface-tertiary');
+            expect(apple).not.toHaveClass('outline');
+            expect(apple.querySelector('svg')).toBeNull();
+            expect(banana).toHaveClass('bg-surface-secondary', 'text-accent');
+
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'ArrowUp'});
+            expect(apple).toHaveClass('outline');
+            expect(banana).not.toHaveClass('outline');
+        });
+
+        it('sets no native title on the trigger, the listbox or any option', () => {
+            const {container} = render(<Harness />);
+            expect(trigger()).not.toHaveAttribute('title');
+            openSelect(trigger());
+            expect(screen.getByRole('listbox')).not.toHaveAttribute('title');
+            for (const option of screen.getAllByRole('option')) {
+                expect(option).not.toHaveAttribute('title');
+            }
+            expect(container.querySelector('[title]')).toBeNull();
+            expect(document.body.querySelector('[data-themed-select-menu] [title]')).toBeNull();
         });
 
         it('flags an error with the error border and ties the hint to the trigger', () => {

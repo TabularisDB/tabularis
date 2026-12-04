@@ -4241,6 +4241,9 @@
   .outline-accent-primary {
     outline-color: var(--color-accent-primary);
   }
+  .outline-focus {
+    outline-color: var(--color-focus);
+  }
   .blur {
     --tw-blur: blur(8px);
     filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,) var(--tw-drop-shadow,);
@@ -4756,10 +4759,22 @@
       inset: calc(var(--spacing) * 0);
     }
   }
+  .before\:inset-y-1 {
+    &::before {
+      content: var(--tw-content);
+      inset-block: calc(var(--spacing) * 1);
+    }
+  }
   .before\:top-2 {
     &::before {
       content: var(--tw-content);
       top: calc(var(--spacing) * 2);
+    }
+  }
+  .before\:left-0 {
+    &::before {
+      content: var(--tw-content);
+      left: calc(var(--spacing) * 0);
     }
   }
   .before\:left-1\.5 {
@@ -4780,10 +4795,22 @@
       height: calc(var(--spacing) * 1.5);
     }
   }
+  .before\:w-0\.5 {
+    &::before {
+      content: var(--tw-content);
+      width: calc(var(--spacing) * 0.5);
+    }
+  }
   .before\:w-1\.5 {
     &::before {
       content: var(--tw-content);
       width: calc(var(--spacing) * 1.5);
+    }
+  }
+  .before\:rounded {
+    &::before {
+      content: var(--tw-content);
+      border-radius: 0.25rem;
     }
   }
   .before\:rounded-full {
@@ -4875,6 +4902,12 @@
       @supports (color: color-mix(in lab, red, red)) {
         background-color: color-mix(in srgb,var(--surface-secondary) 40%,var(--bg-elevated));
       }
+    }
+  }
+  .before\:bg-accent {
+    &::before {
+      content: var(--tw-content);
+      background-color: var(--color-accent);
     }
   }
   .before\:bg-accent-primary\/60 {

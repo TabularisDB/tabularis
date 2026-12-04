@@ -125,7 +125,6 @@ export const SchemaDiagramPage = () => {
                                     onChange={handleSchemaChange}
                                     disabled={loadingSchemas}
                                     placeholder={t('sidebar.schemas')}
-                                    title={t('sidebar.schemas')}
                                     ariaLabel={t('sidebar.schemas')}
                                     className="max-w-[180px]"
                                 />

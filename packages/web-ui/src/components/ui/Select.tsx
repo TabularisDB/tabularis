@@ -8,7 +8,7 @@ import {
     type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import {createPortal} from 'react-dom';
-import {Search, ChevronDown, X} from 'lucide-react';
+import {Check, Search, ChevronDown, X} from 'lucide-react';
 import clsx from 'clsx';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {
@@ -161,7 +161,6 @@ interface SelectProps {
     active?: boolean;
     /** Options that stay visible but cannot be picked. */
     disabledOptions?: readonly string[];
-    title?: string;
     /** Extra classes for the trigger (width, truncation, casing). */
     triggerClassName?: string;
     /** Runs before the built-in trigger keys; `preventDefault()` skips them. */
@@ -188,7 +187,6 @@ export const Select = ({
     mono = false,
     active = false,
     disabledOptions,
-    title,
     triggerClassName,
     onTriggerKeyDown,
 }: SelectProps) => {
@@ -201,6 +199,9 @@ export const Select = ({
     const [isOpen, setIsOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [activeIndex, setActiveIndex] = useState(-1);
+    // Keyboard navigation shows a focus ring on the active option; the pointer
+    // only highlights it.
+    const [keyboardNav, setKeyboardNav] = useState(false);
     const [dropdownPosition, setDropdownPosition] = useState({
         top: 0,
         left: 0,
@@ -244,19 +245,23 @@ export const Select = ({
         if (restoreFocus) buttonRef.current?.focus();
     }, []);
 
-    const openMenu = useCallback(() => {
-        if (disabled) return;
-        const flags = options.map((option) => disabledOptions?.includes(option) ?? false);
-        const selectedIndex = value === null ? -1 : options.indexOf(value);
-        if (selectedIndex >= 0 && !flags[selectedIndex]) {
-            setActiveIndex(selectedIndex);
-        } else {
-            setActiveIndex(firstEnabledIndex(flags));
-        }
-        setSearchQuery('');
-        updatePosition();
-        setIsOpen(true);
-    }, [disabled, options, disabledOptions, value, updatePosition]);
+    const openMenu = useCallback(
+        (fromKeyboard: boolean) => {
+            if (disabled) return;
+            setKeyboardNav(fromKeyboard);
+            const flags = options.map((option) => disabledOptions?.includes(option) ?? false);
+            const selectedIndex = value === null ? -1 : options.indexOf(value);
+            if (selectedIndex >= 0 && !flags[selectedIndex]) {
+                setActiveIndex(selectedIndex);
+            } else {
+                setActiveIndex(firstEnabledIndex(flags));
+            }
+            setSearchQuery('');
+            updatePosition();
+            setIsOpen(true);
+        },
+        [disabled, options, disabledOptions, value, updatePosition],
+    );
 
     useEffect(() => {
         if (!isOpen) return;
@@ -319,7 +324,7 @@ export const Select = ({
     const handleToggle = () => {
         if (disabled) return;
         if (isOpen) close(true);
-        else openMenu();
+        else openMenu(false);
     };
 
     const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -330,7 +335,7 @@ export const Select = ({
             // grid or editor around the select.
             event.preventDefault();
             event.stopPropagation();
-            openMenu();
+            openMenu(true);
         }
     };
 
@@ -347,7 +352,10 @@ export const Select = ({
             typeahead.buffer,
             activeIndex,
         );
-        if (match >= 0) setActiveIndex(match);
+        if (match >= 0) {
+            setKeyboardNav(true);
+            setActiveIndex(match);
+        }
     };
 
     const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -366,6 +374,7 @@ export const Select = ({
                 return;
             case 'ArrowDown':
                 event.preventDefault();
+                setKeyboardNav(true);
                 setActiveIndex((current) =>
                     current < 0
                         ? firstEnabledIndex(optionDisabled)
@@ -374,6 +383,7 @@ export const Select = ({
                 return;
             case 'ArrowUp':
                 event.preventDefault();
+                setKeyboardNav(true);
                 setActiveIndex((current) =>
                     current < 0
                         ? lastEnabledIndex(optionDisabled)
@@ -383,11 +393,13 @@ export const Select = ({
             case 'Home':
                 if (showSearch) return;
                 event.preventDefault();
+                setKeyboardNav(true);
                 setActiveIndex(firstEnabledIndex(optionDisabled));
                 return;
             case 'End':
                 if (showSearch) return;
                 event.preventDefault();
+                setKeyboardNav(true);
                 setActiveIndex(lastEnabledIndex(optionDisabled));
                 return;
             case 'Enter':
@@ -424,7 +436,11 @@ export const Select = ({
     const menuWidth = Math.max(dropdownPosition.width, menuMinWidth);
     const menuStyle = {
         ...dropdownPositionStyle(dropdownPosition),
-        width: menuWidth,
+        // At least as wide as the trigger, wider for long labels (there is no
+        // tooltip to read a truncated one).
+        width: 'max-content',
+        minWidth: menuWidth,
+        maxWidth: 'min(28rem, calc(100vw - 16px))',
         left: Math.max(
             VIEWPORT_MARGIN,
             Math.min(dropdownPosition.left, window.innerWidth - menuWidth - VIEWPORT_MARGIN),
@@ -498,7 +514,7 @@ export const Select = ({
                 id={listboxId}
                 role="listbox"
                 tabIndex={-1}
-                aria-label={ariaLabel ?? title}
+                aria-label={ariaLabel}
                 aria-activedescendant={
                     !showSearch && activeIndex >= 0 && activeIndex < filteredOptions.length
                         ? optionId(activeIndex)
@@ -529,24 +545,30 @@ export const Select = ({
                                     if (!isDisabled) handleSelect(option);
                                 }}
                                 onMouseMove={() => {
-                                    if (!isDisabled && !isActive) setActiveIndex(index);
+                                    if (isDisabled) return;
+                                    if (keyboardNav) setKeyboardNav(false);
+                                    if (!isActive) setActiveIndex(index);
                                 }}
                                 className={clsx(
                                     'w-full text-left rounded transition-colors flex items-center gap-1',
                                     style.dense ? 'py-1.5 pr-2 text-xs' : 'py-2 pr-3 text-sm',
                                     depth === 0 ? (style.dense ? 'px-2' : 'px-3') : 'pl-0',
                                     mono && 'font-mono',
+                                    isSelected && 'font-medium',
                                     isDisabled
-                                        ? 'text-muted opacity-50 cursor-not-allowed'
-                                        : isSelected
-                                          ? 'bg-accent-primary/10 text-accent font-medium'
-                                          : 'text-primary',
-                                    !isDisabled &&
-                                        isActive &&
-                                        !isSelected &&
-                                        'bg-surface-secondary',
+                                        ? 'text-muted cursor-not-allowed'
+                                        : isActive
+                                          ? [
+                                                // The accent bar marks the row without relying on how
+                                                // far the surface sits from the menu in a theme; the
+                                                // outline sits on the menu padding, over bg-elevated.
+                                                'relative bg-surface-tertiary text-primary before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded before:bg-accent',
+                                                keyboardNav && 'outline outline-2 outline-focus',
+                                            ]
+                                          : isSelected
+                                            ? 'bg-surface-secondary text-accent'
+                                            : 'text-primary',
                                 )}
-                                title={getLabel(option)}
                             >
                                 {depth > 0 && (
                                     <span className="self-stretch shrink-0 flex pl-3">
@@ -564,7 +586,14 @@ export const Select = ({
                                         ))}
                                     </span>
                                 )}
-                                <span className="truncate">{getLabel(option)}</span>
+                                <span className="flex-1 truncate">{getLabel(option)}</span>
+                                {isSelected && (
+                                    <Check
+                                        size={style.dense ? 12 : 14}
+                                        aria-hidden="true"
+                                        className="shrink-0 text-accent"
+                                    />
+                                )}
                             </button>
                         );
                     })
@@ -585,7 +614,6 @@ export const Select = ({
                 aria-haspopup="listbox"
                 aria-expanded={isOpen && !disabled}
                 aria-controls={isOpen && !disabled ? listboxId : undefined}
-                title={title}
                 ref={buttonRef}
                 type="button"
                 onClick={handleToggle}
