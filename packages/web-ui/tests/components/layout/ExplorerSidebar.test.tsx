@@ -784,6 +784,35 @@ describe('ExplorerSidebar — database object navigation', () => {
         expect(clearAutocompleteCache).toHaveBeenCalledWith('c1');
     });
 
+    it('does not empty them again when the explorer moves to another connection', async () => {
+        const {rerender} = renderSidebar();
+        const {onAddForeignKey} = sidebarItemMocks.sidebarTableItemProps.at(-1) as {
+            onAddForeignKey: (tableName: string) => void;
+        };
+        act(() => onAddForeignKey('orders'));
+        fireEvent.click(await screen.findByText('create-foreign-key-success'));
+        await waitFor(() => expect(clearAutocompleteCache).toHaveBeenCalledTimes(1));
+
+        // One explorer serves every connection: switching is not a schema change.
+        vi.mocked(useDatabase).mockReturnValue({
+            ...databaseState,
+            activeConnectionId: 'c2',
+            connectionDataMap: {c2: {}},
+        } as unknown as ReturnType<typeof useDatabase>);
+        rerender(
+            <ExplorerSidebar
+                sidebarWidth={280}
+                startResize={vi.fn()}
+                onCollapse={vi.fn()}
+                sidebarTab="structure"
+                onSidebarTabChange={vi.fn()}
+            />,
+        );
+
+        expect(clearAutocompleteCache).toHaveBeenCalledTimes(1);
+        expect(clearAutocompleteCache).not.toHaveBeenCalledWith('c2');
+    });
+
     describe('Import from Clipboard', () => {
         const refreshTables = vi.fn();
         const refreshSchemaData = vi.fn();
