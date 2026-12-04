@@ -4380,12 +4380,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             return;
         }
         // The impact dialog waits on the user, who can edit, undo or roll back
-        // the grid meanwhile. Submit only the edits the dialog was shown for.
+        // the grid or switch tabs meanwhile. Submit only the edits the dialog
+        // was shown for, from the tab it was shown on.
         if (
             deletions.length > 0 &&
             !pendingEditsUnchanged(
                 {pendingChanges, pendingDeletions, pendingInsertions, selectedRows},
                 tabsRef.current.find((t) => t.id === activeTab.id),
+                activeTabIdRef.current === activeTab.id,
             )
         ) {
             return;

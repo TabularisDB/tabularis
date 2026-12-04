@@ -85,16 +85,19 @@ describe('pendingEditsUnchanged', () => {
         selectedRows: undefined,
     };
 
-    it('holds while the tab still has the same pending edits', () => {
-        expect(pendingEditsUnchanged(edits, {...edits})).toBe(true);
+    it('holds while the tab is still active with the same pending edits', () => {
+        expect(pendingEditsUnchanged(edits, {...edits}, true)).toBe(true);
     });
 
-    it('fails when the tab is gone or any pending edit was replaced', () => {
-        expect(pendingEditsUnchanged(edits, undefined)).toBe(false);
-        expect(pendingEditsUnchanged(edits, {...edits, pendingDeletions: {}})).toBe(false);
-        expect(pendingEditsUnchanged(edits, {...edits, pendingChanges: {}})).toBe(false);
-        expect(pendingEditsUnchanged(edits, {...edits, pendingInsertions: {}})).toBe(false);
-        expect(pendingEditsUnchanged(edits, {...edits, selectedRows: new Set([0])})).toBe(false);
+    it('fails when the tab is gone, no longer active or any pending edit was replaced', () => {
+        expect(pendingEditsUnchanged(edits, undefined, true)).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits}, false)).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits, pendingDeletions: {}}, true)).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits, pendingChanges: {}}, true)).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits, pendingInsertions: {}}, true)).toBe(false);
+        expect(pendingEditsUnchanged(edits, {...edits, selectedRows: new Set([0])}, true)).toBe(
+            false,
+        );
     });
 });
 

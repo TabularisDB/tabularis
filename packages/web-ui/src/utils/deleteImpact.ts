@@ -71,16 +71,19 @@ export interface PendingEdits {
 }
 
 /**
- * Whether a tab, read again after the impact check, still holds the pending
- * edits a submit collected before it (each is replaced, never changed in
- * place, when the user edits, undoes or rolls back). A submit whose tab is
- * gone or changed meanwhile is dropped rather than write stale edits.
+ * Whether a tab, read again after the impact check, is still the active tab
+ * and still holds the pending edits a submit collected before it (each is
+ * replaced, never changed in place, when the user edits, undoes or rolls
+ * back). A submit whose tab is gone, no longer active or changed meanwhile is
+ * dropped rather than write stale edits or clean up and refresh another tab.
  */
 export function pendingEditsUnchanged(
     before: PendingEdits,
     after: PendingEdits | undefined,
+    stillActive: boolean,
 ): boolean {
     return (
+        stillActive &&
         !!after &&
         after.pendingChanges === before.pendingChanges &&
         after.pendingDeletions === before.pendingDeletions &&
