@@ -1,0 +1,240 @@
+//! Per-editor-tab pinned connections, for built-in drivers whose runs
+//! otherwise take a pooled connection each.
+//!
+//! A tab that leaves a transaction open keeps its connection, keyed by the
+//! tab's session id, until the transaction ends, the tab closes, or the
+//! session goes idle for too long. A pinned connection is never handed back
+//! to the pool with its transaction still open: the driver ends it first, or
+//! closes the connection.
+//!
+//! Each session has its own lock, held for a whole run, so two overlapping
+//! runs from one tab execute one after the other on the same connection
+//! instead of each taking a fresh one. The lock is fair: runs take it in the
+//! order they asked for it.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, Once, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, OwnedMutexGuard};
+
+/// A connection a session can keep between runs.
+///
+/// Dropping one must not hand it back to the pool with a transaction open:
+/// close it instead, so the server rolls the transaction back.
+pub trait PinnedConnection: Send + 'static {
+    /// End the connection's transaction and give it back to the pool, or
+    /// close it when that fails.
+    fn discard(self) -> impl Future<Output = ()> + Send;
+}
+
+struct Pinned<C> {
+    conn: C,
+    /// A transaction is scoped to one database, so a tab that switches
+    /// databases mid-transaction must not silently keep running statements
+    /// on the old one.
+    database: String,
+    last_used: Instant,
+}
+
+/// A session's pinned connection, if any. Holding the guard serializes runs.
+pub struct Slot<C>(Option<Pinned<C>>);
+
+impl<C> Default for Slot<C> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<C> Slot<C> {
+    /// Take the pinned connection; the caller must [`Slot::pin`] it again or
+    /// end its transaction.
+    pub fn take(&mut self) -> Option<C> {
+        self.0.take().map(|pinned| pinned.conn)
+    }
+
+    /// The database the pinned connection is on, if one is pinned.
+    pub fn database(&self) -> Option<&str> {
+        self.0.as_ref().map(|pinned| pinned.database.as_str())
+    }
+
+    /// Borrow the pinned connection without unpinning it.
+    pub fn conn_mut(&mut self) -> Option<&mut C> {
+        self.0.as_mut().map(|pinned| &mut pinned.conn)
+    }
+
+    /// Mark the session as just used, so the idle sweep counts from now.
+    pub fn touch(&mut self) {
+        if let Some(pinned) = self.0.as_mut() {
+            pinned.last_used = Instant::now();
+        }
+    }
+
+    /// Pin `conn` on `database` until the tab ends its transaction.
+    pub fn pin(&mut self, conn: C, database: String) {
+        self.0 = Some(Pinned {
+            conn,
+            database,
+            last_used: Instant::now(),
+        });
+    }
+
+    fn idle_since(&self, now: Instant) -> Option<Duration> {
+        self.0
+            .as_ref()
+            .map(|pinned| now.duration_since(pinned.last_used))
+    }
+}
+
+/// Reject when a pinned session's database differs from the one a run or
+/// export targets. `action` is the verb in the message ("run" or "export").
+pub fn check_pinned_database(
+    pinned: Option<&str>,
+    requested: &str,
+    action: &str,
+) -> Result<(), String> {
+    match pinned {
+        Some(pinned) if pinned != requested => Err(format!(
+            "This tab has an open transaction on database \"{pinned}\" \
+             and cannot {action} on database \"{requested}\". End the \
+             transaction (ROLLBACK or COMMIT) or switch back to \"{pinned}\"."
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// A pinned connection holds its transaction's locks until the tab ends it.
+/// A tab abandoned mid-transaction would hold them indefinitely, so a
+/// session untouched for this long is rolled back and released.
+const MAX_IDLE: Duration = Duration::from_secs(30 * 60);
+
+const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+
+type SlotMap<C> = HashMap<String, Arc<Mutex<Slot<C>>>>;
+
+/// The pinned sessions of one driver.
+pub struct PinnedSessions<C> {
+    /// Names the driver in the log.
+    label: &'static str,
+    slots: OnceLock<Mutex<SlotMap<C>>>,
+    sweeper: Once,
+}
+
+impl<C: PinnedConnection> PinnedSessions<C> {
+    pub const fn new(label: &'static str) -> Self {
+        Self {
+            label,
+            slots: OnceLock::new(),
+            sweeper: Once::new(),
+        }
+    }
+
+    fn slots(&self) -> &Mutex<SlotMap<C>> {
+        self.slots.get_or_init(Default::default)
+    }
+
+    /// Lock `session_id`'s slot, waiting for any run already holding it.
+    pub async fn lock(&'static self, session_id: &str) -> OwnedMutexGuard<Slot<C>> {
+        // The sweep also forgets the empty slots every run leaves behind.
+        self.sweeper.call_once(|| {
+            tokio::spawn(async move {
+                let mut timer = tokio::time::interval(SWEEP_INTERVAL);
+                loop {
+                    timer.tick().await;
+                    self.sweep_idle(MAX_IDLE).await;
+                }
+            });
+        });
+        let slot = self
+            .slots()
+            .lock()
+            .await
+            .entry(session_id.to_string())
+            .or_default()
+            .clone();
+        slot.lock_owned().await
+    }
+
+    /// Roll back and release every session idle past `max_idle`, and forget
+    /// slots nothing holds. A slot a run holds is skipped.
+    pub async fn sweep_idle(&self, max_idle: Duration) {
+        let mut expired = Vec::new();
+        {
+            let now = Instant::now();
+            self.slots().lock().await.retain(|_, slot| {
+                let Ok(mut guard) = slot.try_lock() else {
+                    return true;
+                };
+                if guard.idle_since(now).is_some_and(|idle| idle > max_idle) {
+                    expired.extend(guard.take());
+                }
+                // Only the map holds it and nothing is pinned, so nobody waits on it.
+                guard.0.is_some() || Arc::strong_count(slot) > 1
+            });
+        }
+        if expired.is_empty() {
+            return;
+        }
+        log::info!(
+            "{}: releasing {} pinned session(s) idle for over {} minutes",
+            self.label,
+            expired.len(),
+            max_idle.as_secs() / 60
+        );
+        for conn in expired {
+            conn.discard().await;
+        }
+    }
+
+    /// Roll back and release the connection pinned to `session_id`, if any,
+    /// after any run still in flight for it finishes.
+    pub async fn release(&'static self, session_id: &str) {
+        if let Some(conn) = self.lock(session_id).await.take() {
+            log::info!("{}: releasing pinned session {session_id}", self.label);
+            conn.discard().await;
+        }
+    }
+
+    /// Roll back and release every pinned connection, on shutdown. A session
+    /// a run still holds is skipped rather than waited for: its connection
+    /// closes with the process.
+    pub async fn release_all(&self) {
+        let mut conns = Vec::new();
+        // A busy slot stays in the map, so the run holding it can still pin into a tracked slot.
+        self.slots()
+            .lock()
+            .await
+            .retain(|_, slot| match slot.try_lock() {
+                Ok(mut guard) => {
+                    conns.extend(guard.take());
+                    false
+                }
+                Err(_) => true,
+            });
+        if conns.is_empty() {
+            return;
+        }
+        log::info!(
+            "{}: releasing {} pinned session(s)",
+            self.label,
+            conns.len()
+        );
+        for conn in conns {
+            conn.discard().await;
+        }
+    }
+
+    /// Whether `session_id` holds a pinned connection, once any run in
+    /// flight for it finished.
+    pub async fn is_pinned(&self, session_id: &str) -> bool {
+        let slot = self.slots().lock().await.get(session_id).cloned();
+        match slot {
+            Some(slot) => slot.lock().await.0.is_some(),
+            None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "pinned_sessions_tests.rs"]
+mod tests;
