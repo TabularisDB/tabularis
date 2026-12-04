@@ -1814,6 +1814,7 @@
     "sortByAsc": "I-sort ang {{col}} ASC",
     "sortByDesc": "I-sort ang {{col}} DESC",
     "clearSort": "Alisin ang sort",
+    "sortPriority": "Priyoridad ng pag-uuri {{priority}}",
     "copyCell": "Kopyahin ang Cell",
     "copyRow": "Kopyahin ang Row",
     "selectAll": "Piliin Lahat",

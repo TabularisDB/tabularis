@@ -1855,6 +1855,7 @@
     "sortByAsc": "Sort by {{col}} ASC",
     "sortByDesc": "Sort by {{col}} DESC",
     "clearSort": "Clear sort",
+    "sortPriority": "Sort priority {{priority}}",
     "copyCell": "Copy Cell",
     "copyRow": "Copy Row",
     "selectAll": "Select All",

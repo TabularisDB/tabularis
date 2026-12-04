@@ -7,11 +7,12 @@ import {formatGeometricValue, isGeometricType} from './geometry';
 import {formatBlobValue, isBlobColumn, isBlobWireFormat} from './blob';
 import {isJsonColumn} from './json';
 import type {ResultCommands} from '@/types/commands';
-import {escapeRegExp} from './escape';
 import type {FormatTone} from './conditionalFormatting';
 import {DEFAULT_FONT_SIZE} from './settings';
-import type {ResultGridDensity} from '@/contexts/SettingsContext';
+import type {DefaultSortDirection, ResultGridDensity} from '@/contexts/SettingsContext';
 import {isTextColumn} from './text';
+import {formatSqlIdentifier} from './identifiers';
+import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
 export const USE_DEFAULT_SENTINEL = '__USE_DEFAULT__';
@@ -538,6 +539,238 @@ export function getResultValueType(value: unknown, columnType?: string): ResultV
     return 'string';
 }
 
+interface ParsedSortTerm {
+    identifierParts: string[];
+    direction: Exclude<SortDirection, null>;
+    directionStart: number | null;
+    directionEnd: number | null;
+    directionInsertionIndex: number;
+}
+
+interface SortClauseTerm {
+    raw: string;
+    parsed: ParsedSortTerm | null;
+}
+
+interface ParsedIdentifierPath {
+    parts: string[];
+    end: number;
+}
+
+function splitSortTerms(sortClause: string): string[] {
+    const terms: string[] = [];
+    let start = 0;
+    let quoteEnd: string | null = null;
+    let parenthesisDepth = 0;
+
+    for (let index = 0; index < sortClause.length; index += 1) {
+        const char = sortClause[index];
+        if (quoteEnd) {
+            if (char === quoteEnd) {
+                if (sortClause[index + 1] === quoteEnd) {
+                    index += 1;
+                } else {
+                    quoteEnd = null;
+                }
+            }
+            continue;
+        }
+
+        if (char === '"' || char === '`' || char === "'") {
+            quoteEnd = char;
+        } else if (char === '[') {
+            quoteEnd = ']';
+        } else if (char === '(') {
+            parenthesisDepth += 1;
+        } else if (char === ')' && parenthesisDepth > 0) {
+            parenthesisDepth -= 1;
+        } else if (char === ',' && parenthesisDepth === 0) {
+            terms.push(sortClause.slice(start, index));
+            start = index + 1;
+        }
+    }
+
+    terms.push(sortClause.slice(start));
+    return terms;
+}
+
+function parseIdentifierPath(term: string, startIndex: number): ParsedIdentifierPath | null {
+    const parts: string[] = [];
+    let index = startIndex;
+
+    while (index < term.length) {
+        while (/\s/.test(term[index] ?? '')) index += 1;
+        if (index >= term.length) return null;
+
+        const opening = term[index];
+        const closing = opening === '[' ? ']' : opening;
+        let part = '';
+
+        if (opening === '"' || opening === '`' || opening === '[') {
+            index += 1;
+            let closed = false;
+            while (index < term.length) {
+                const char = term[index];
+                if (char === closing) {
+                    if (term[index + 1] === closing) {
+                        part += closing;
+                        index += 2;
+                    } else {
+                        index += 1;
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    part += char;
+                    index += 1;
+                }
+            }
+            if (!closed) return null;
+        } else {
+            const start = index;
+            while (index < term.length && !/[\s.]/.test(term[index])) index += 1;
+            if (start === index) return null;
+            part = term.slice(start, index);
+            if (/[(),'"`=<>!+*/%|&:;]/.test(part)) return null;
+        }
+
+        parts.push(part);
+        while (/\s/.test(term[index] ?? '')) index += 1;
+        if (term[index] !== '.') break;
+        index += 1;
+    }
+
+    return parts.length === 0 ? null : {parts, end: index};
+}
+
+function isSortKeywordAt(term: string, index: number, keyword: string): boolean {
+    const end = index + keyword.length;
+    return term.slice(index, end).toLowerCase() === keyword && !/[a-z0-9_$]/i.test(term[end] ?? '');
+}
+
+function skipWhitespace(term: string, index: number): number {
+    while (/\s/.test(term[index] ?? '')) index += 1;
+    return index;
+}
+
+function parseSortTerm(raw: string): ParsedSortTerm | null {
+    const term = raw.trim();
+    const identifier = parseIdentifierPath(term, 0);
+    if (!identifier) return null;
+
+    let cursor = identifier.end;
+    let direction: Exclude<SortDirection, null> = 'asc';
+    let directionStart: number | null = null;
+    let directionEnd: number | null = null;
+    let directionInsertionIndex = term.length;
+    let hasCollation = false;
+    let hasNullOrdering = false;
+
+    while ((cursor = skipWhitespace(term, cursor)) < term.length) {
+        const tokenStart = cursor;
+
+        if (isSortKeywordAt(term, tokenStart, 'collate')) {
+            if (hasCollation || directionStart !== null || hasNullOrdering) return null;
+            const collationStart = skipWhitespace(term, tokenStart + 'collate'.length);
+            if (collationStart === tokenStart + 'collate'.length) return null;
+            const collation = parseIdentifierPath(term, collationStart);
+            if (!collation) return null;
+            cursor = collation.end;
+            hasCollation = true;
+            continue;
+        }
+
+        const directionToken = (['asc', 'desc'] as const).find((keyword) =>
+            isSortKeywordAt(term, tokenStart, keyword),
+        );
+        if (directionToken) {
+            if (directionStart !== null || hasNullOrdering) return null;
+            direction = directionToken;
+            directionStart = tokenStart;
+            directionEnd = tokenStart + directionToken.length;
+            cursor = directionEnd;
+            continue;
+        }
+
+        if (isSortKeywordAt(term, tokenStart, 'nulls')) {
+            if (hasNullOrdering) return null;
+            const orderingStart = skipWhitespace(term, tokenStart + 'nulls'.length);
+            if (orderingStart === tokenStart + 'nulls'.length) return null;
+            const ordering = ['first', 'last'].find((keyword) =>
+                isSortKeywordAt(term, orderingStart, keyword),
+            );
+            if (!ordering) return null;
+            if (directionStart === null) directionInsertionIndex = tokenStart;
+            cursor = orderingStart + ordering.length;
+            hasNullOrdering = true;
+            continue;
+        }
+
+        return null;
+    }
+
+    return {
+        identifierParts: identifier.parts,
+        direction,
+        directionStart,
+        directionEnd,
+        directionInsertionIndex,
+    };
+}
+
+function parseSortClause(sortClause: string | undefined): SortClauseTerm[] {
+    if (!sortClause) return [];
+    return splitSortTerms(sortClause)
+        .map((raw) => ({raw, parsed: parseSortTerm(raw)}))
+        .filter((term) => term.raw.trim().length > 0);
+}
+
+function sortTermMatchesColumn(term: ParsedSortTerm, columnName: string): boolean {
+    const normalizedColumn = columnName.toLowerCase();
+    const trimmedColumn = columnName.trim();
+    const parsedColumn = parseIdentifierPath(trimmedColumn, 0);
+    const requestedColumn =
+        parsedColumn?.end === trimmedColumn.length
+            ? (parsedColumn.parts[parsedColumn.parts.length - 1] ?? columnName)
+            : columnName;
+    const sortColumn = term.identifierParts[term.identifierParts.length - 1];
+
+    return (
+        sortColumn?.toLowerCase() === normalizedColumn ||
+        sortColumn?.toLowerCase() === requestedColumn.toLowerCase()
+    );
+}
+
+function findSortTermIndex(terms: SortClauseTerm[], columnName: string): number {
+    return terms.findIndex(
+        (term) => term.parsed !== null && sortTermMatchesColumn(term.parsed, columnName),
+    );
+}
+
+function updateSortTermDirection(
+    term: SortClauseTerm,
+    direction: Exclude<SortDirection, null>,
+): string {
+    const parsed = term.parsed;
+    if (!parsed) return term.raw.trim();
+
+    const raw = term.raw.trim();
+    const formattedDirection = direction.toUpperCase();
+    if (parsed.directionStart !== null && parsed.directionEnd !== null) {
+        return (
+            raw.slice(0, parsed.directionStart) +
+            formattedDirection +
+            raw.slice(parsed.directionEnd)
+        );
+    }
+
+    const before = raw.slice(0, parsed.directionInsertionIndex);
+    const after = raw.slice(parsed.directionInsertionIndex);
+    const spaceBefore = before && !/\s$/.test(before) ? ' ' : '';
+    const spaceAfter = after && !/^\s/.test(after) ? ' ' : '';
+    return `${before}${spaceBefore}${formattedDirection}${spaceAfter}${after}`;
+}
+
 /**
  * Determines the sort state for a column based on the current sort clause
  * @param columnName - The column to check
@@ -548,29 +781,96 @@ export function getColumnSortState(
     columnName: string,
     sortClause: string | undefined,
 ): SortDirection {
-    if (!sortClause) return null;
+    const terms = parseSortClause(sortClause);
+    const index = findSortTermIndex(terms, columnName);
+    return index === -1 ? null : (terms[index].parsed?.direction ?? null);
+}
 
-    // Strip identifier quotes so postgres clauses like "Status" DESC match column names
-    const clauseForMatch = sortClause.replace(/"([^"]*)"/g, '$1').replace(/`([^`]*)`/g, '$1');
-    const normalizedClause = clauseForMatch.toLowerCase();
-    const normalizedCol = columnName.toLowerCase();
+/** Returns the 1-based position of a column in the sort clause, or null when absent. */
+export function getColumnSortPriority(
+    columnName: string,
+    sortClause: string | undefined,
+): number | null {
+    const index = findSortTermIndex(parseSortClause(sortClause), columnName);
+    return index === -1 ? null : index + 1;
+}
 
-    const patterns = [
-        new RegExp(`\\b${escapeRegExp(normalizedCol)}\\s+(asc|desc)\\b`),
-        new RegExp(`\\b${escapeRegExp(normalizedCol)}\\b`),
-    ];
+/** Parses the clause once and returns sort state and priority for the requested columns. */
+export function getColumnSortInfo(
+    columnNames: readonly string[],
+    sortClause: string | undefined,
+): {
+    byColumn: Map<string, {direction: SortDirection; priority: number}>;
+    termCount: number;
+} {
+    const terms = parseSortClause(sortClause);
+    const info = new Map<string, {direction: SortDirection; priority: number}>();
 
-    for (const pattern of patterns) {
-        const match = normalizedClause.match(pattern);
-        if (match) {
-            if (match[1]) {
-                return match[1] === 'asc' ? 'asc' : 'desc';
-            }
-            return 'asc';
-        }
+    for (const columnName of columnNames) {
+        const index = findSortTermIndex(terms, columnName);
+        if (index === -1) continue;
+
+        const parsed = terms[index].parsed;
+        if (parsed) info.set(columnName, {direction: parsed.direction, priority: index + 1});
     }
 
-    return null;
+    return {byColumn: info, termCount: terms.length};
+}
+
+/**
+ * Updates a grid sort clause for a normal or additive (Shift) column-header click.
+ * A normal click replaces the clause; additive clicks preserve all other terms.
+ */
+export function updateSortClause(
+    currentSortClause: string | undefined,
+    columnName: string,
+    additive: boolean,
+    defaultSortDirection: DefaultSortDirection = 'asc',
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): string {
+    const terms = parseSortClause(currentSortClause);
+    const activeIndex = findSortTermIndex(terms, columnName);
+    const currentDirection =
+        activeIndex === -1 ? null : (terms[activeIndex].parsed?.direction ?? null);
+    const nextDirection =
+        currentDirection === null
+            ? defaultSortDirection
+            : currentDirection === defaultSortDirection
+              ? defaultSortDirection === 'asc'
+                  ? 'desc'
+                  : 'asc'
+              : null;
+
+    if (!additive) {
+        if (nextDirection === null) return '';
+        if (activeIndex !== -1) {
+            return updateSortTermDirection(terms[activeIndex], nextDirection);
+        }
+        return `${formatSqlIdentifier(columnName, driver)} ${nextDirection.toUpperCase()}`;
+    }
+
+    if (activeIndex === -1) {
+        const identifierSql = formatSqlIdentifier(columnName, driver);
+        return [
+            ...terms.map((term) => term.raw.trim()),
+            `${identifierSql} ${defaultSortDirection.toUpperCase()}`,
+        ].join(', ');
+    }
+
+    if (nextDirection === null) {
+        return terms
+            .filter(
+                (term) => term.parsed === null || !sortTermMatchesColumn(term.parsed, columnName),
+            )
+            .map((term) => term.raw.trim())
+            .join(', ');
+    }
+
+    return terms
+        .map((term, index) =>
+            index === activeIndex ? updateSortTermDirection(term, nextDirection) : term.raw.trim(),
+        )
+        .join(', ');
 }
 
 /**

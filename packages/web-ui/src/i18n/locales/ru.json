@@ -1786,6 +1786,7 @@
     "sortByAsc": "Сортировать по {{col}} ASC",
     "sortByDesc": "Сортировать по {{col}} DESC",
     "clearSort": "Сбросить сортировку",
+    "sortPriority": "Приоритет сортировки {{priority}}",
     "copyCell": "Копировать ячейку",
     "copyRow": "Копировать строку",
     "selectAll": "Выбрать все",
