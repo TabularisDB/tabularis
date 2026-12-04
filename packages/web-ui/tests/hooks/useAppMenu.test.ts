@@ -3,6 +3,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {useAppMenu} from '@/hooks/useAppMenu';
 import type {AppMenuItemSpec, AppMenuSectionSpec} from '@/platform/capabilities';
+import {APP_MENU_LINKS} from '@/utils/appMenu';
 
 const navigateMock = vi.fn();
 const openPaletteMock = vi.fn();
@@ -12,7 +13,6 @@ const setAppMenuMock = vi.fn(async (_sections: readonly AppMenuSectionSpec[]) =>
 const focusCurrentWindowMock = vi.fn(async () => undefined);
 let environment = 'tauri';
 let installationSource: string | null = null;
-let isChecking = false;
 let isDownloading = false;
 
 vi.mock('react-router-dom', () => ({useNavigate: () => navigateMock}));
@@ -25,7 +25,6 @@ vi.mock('@/hooks/useUpdate', () => ({
     useUpdate: () => ({
         checkForUpdates: checkForUpdatesMock,
         installationSource,
-        isChecking,
         isDownloading,
         updaterMode: 'native',
     }),
@@ -59,7 +58,6 @@ describe('useAppMenu', () => {
         vi.clearAllMocks();
         environment = 'tauri';
         installationSource = null;
-        isChecking = false;
         isDownloading = false;
     });
 
@@ -107,25 +105,18 @@ describe('useAppMenu', () => {
         expect(checkForUpdatesMock).not.toHaveBeenCalled();
     });
 
-    it('still asks for a forced check while another check is running', async () => {
-        isChecking = true;
+    it('brings the main window to the front for every action except the links', async () => {
         renderHook(() => useAppMenu());
         await waitFor(() => expect(setAppMenuMock).toHaveBeenCalled());
 
-        clickItem('check_for_updates');
+        const ids = installedItems().map((item) => item.id.replace(/^tabularis:/, ''));
+        expect(ids.length).toBeGreaterThan(Object.keys(APP_MENU_LINKS).length);
 
-        expect(checkForUpdatesMock).toHaveBeenCalledWith(true);
-    });
-
-    it('brings the main window to the front for in-app actions only', async () => {
-        renderHook(() => useAppMenu());
-        await waitFor(() => expect(setAppMenuMock).toHaveBeenCalled());
-
-        clickItem('open_settings');
-        expect(focusCurrentWindowMock).toHaveBeenCalledOnce();
-
-        clickItem('open_website');
-        expect(focusCurrentWindowMock).toHaveBeenCalledOnce();
+        for (const id of ids) {
+            focusCurrentWindowMock.mockClear();
+            clickItem(id);
+            expect(focusCurrentWindowMock, id).toHaveBeenCalledTimes(id in APP_MENU_LINKS ? 0 : 1);
+        }
     });
 
     it('routes file, view and help entries to their actions', async () => {

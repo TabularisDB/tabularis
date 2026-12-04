@@ -260,6 +260,18 @@ const toDialogFilters = (filters: ChooseInputFileOptions['filters']) =>
         extensions: [...extensions],
     }));
 
+interface FocusableWindow {
+    show(): Promise<void>;
+    unminimize(): Promise<void>;
+    setFocus(): Promise<void>;
+}
+
+const bringWindowToFront = async (appWindow: FocusableWindow): Promise<void> => {
+    await appWindow.show();
+    await appWindow.unminimize();
+    await appWindow.setFocus();
+};
+
 const openTauriRoute = async (request: OpenRouteRequest): Promise<void> => {
     if (request.target === 'current') {
         globalThis.location.assign(request.route);
@@ -268,9 +280,7 @@ const openTauriRoute = async (request: OpenRouteRequest): Promise<void> => {
 
     const existingWindow = await WebviewWindow.getByLabel(request.label);
     if (existingWindow) {
-        await existingWindow.show();
-        await existingWindow.unminimize();
-        await existingWindow.setFocus();
+        await bringWindowToFront(existingWindow);
         return;
     }
 
@@ -361,12 +371,8 @@ const defaultTauriOperations: TauriPlatformOperations = {
     setNativeWindowTheme: (theme) => getCurrentWindow().setTheme(theme),
     setInterfaceScale: (factor) => getCurrentWebview().setZoom(factor),
     setAppMenu: installTauriAppMenu,
-    focusCurrentWindow: async () => {
-        const appWindow = getCurrentWindow();
-        await appWindow.show();
-        await appWindow.unminimize();
-        await appWindow.setFocus();
-    },
+    // Stays async so a failing getCurrentWindow() rejects instead of throwing to the caller.
+    focusCurrentWindow: async () => bringWindowToFront(getCurrentWindow()),
     getSystemIsDark: getTauriSystemIsDark,
     listenForSystemThemeChanges: listenForTauriSystemThemeChanges,
     currentWindowLabel: () => getCurrentWindow().label,

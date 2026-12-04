@@ -54,6 +54,16 @@ const WEB_SESSION: SessionNegotiation = {
     },
 };
 
+const updateResult = (latestVersion: string): UpdateCheckResult => ({
+    hasUpdate: true,
+    currentVersion: '1.0.0',
+    latestVersion,
+    releaseNotes: '',
+    releaseUrl: '',
+    publishedAt: '',
+    downloadUrls: [],
+});
+
 describe('UpdateProvider', () => {
     let unlistenProgressMock: () => void;
     let unlistenInstallingMock: () => void;
@@ -381,6 +391,88 @@ describe('UpdateProvider', () => {
             await first;
         });
         expect(hook.current.updateInfo?.latestVersion).toBe('1.2.0');
+        expect(hook.current.isChecking).toBe(false);
+    });
+
+    it('ignores the failure of a background check that a manual check replaced', async () => {
+        const pending: {resolve: (value: UpdateCheckResult) => void; reject: (reason: unknown) => void}[] = [];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_installation_source') return Promise.resolve(null);
+            if (cmd === 'check_for_updates') {
+                return new Promise((resolve, reject) => pending.push({resolve, reject}));
+            }
+            if (cmd === 'get_config') return Promise.resolve({autoCheckUpdatesOnStartup: false});
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(UpdateProvider, null, children);
+        const {result: hook} = renderHook(() => useUpdate(), {wrapper});
+
+        let background!: Promise<void>;
+        let manual!: Promise<void>;
+        act(() => {
+            background = hook.current.checkForUpdates(false);
+            manual = hook.current.checkForUpdates(true);
+        });
+        await waitFor(() => expect(pending).toHaveLength(2));
+
+        await act(async () => {
+            pending[0].reject('Background failure');
+            await background;
+        });
+        expect(hook.current.error).toBeNull();
+        expect(hook.current.isChecking).toBe(true);
+
+        await act(async () => {
+            pending[1].resolve(updateResult('1.3.0'));
+            await manual;
+        });
+        expect(hook.current.error).toBeNull();
+        expect(hook.current.updateInfo?.latestVersion).toBe('1.3.0');
+        expect(hook.current.isChecking).toBe(false);
+    });
+
+    it('reports the failure of a manual check that replaced a background check', async () => {
+        const pending: {resolve: (value: UpdateCheckResult) => void; reject: (reason: unknown) => void}[] = [];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_installation_source') return Promise.resolve(null);
+            if (cmd === 'check_for_updates') {
+                return new Promise((resolve, reject) => pending.push({resolve, reject}));
+            }
+            if (cmd === 'get_config') return Promise.resolve({autoCheckUpdatesOnStartup: false});
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(UpdateProvider, null, children);
+        const {result: hook} = renderHook(() => useUpdate(), {wrapper});
+
+        let background!: Promise<void>;
+        let manual!: Promise<void>;
+        act(() => {
+            background = hook.current.checkForUpdates(false);
+            manual = hook.current.checkForUpdates(true);
+        });
+        await waitFor(() => expect(pending).toHaveLength(2));
+
+        await act(async () => {
+            pending[1].reject('Manual failure');
+            await manual;
+        });
+        expect(hook.current.error).toBe('Manual failure');
+        expect(hook.current.isChecking).toBe(false);
+
+        await act(async () => {
+            pending[0].resolve(updateResult('1.1.0'));
+            await background;
+        });
+        expect(hook.current.error).toBe('Manual failure');
+        expect(hook.current.updateInfo).toBeNull();
         expect(hook.current.isChecking).toBe(false);
     });
 
