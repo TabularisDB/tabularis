@@ -37,6 +37,7 @@ import {ModeToggle} from './ClipboardImport/ModeToggle';
 import {useDataTypes} from '@/hooks/useDataTypes';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {resolveCreateTableSchema} from '@/utils/createTable';
+import {TABLE_TRANSFER_DEADLINE_MS} from '@/utils/tableTransfer';
 import {
     parseClipboardText,
     reParseWithHeaderOption,
@@ -312,17 +313,20 @@ export function ClipboardImportModal({
     }, [client, importMode, tableExists, tableName, activeConnectionId, targetSchema]);
 
     // Auto-map parsed columns to target columns by name (case-insensitive) when
-    // entering append mode or when the target column list changes.
+    // entering append mode, when the target column list changes, or when parsed
+    // columns are rebuilt (sheet switch, header toggle, or new source).
     useEffect(() => {
-        if (importMode !== 'append' || targetColumns.length === 0) return;
+        if (importMode !== 'append' || targetColumns.length === 0 || !parsed) return;
         const lookup = new Map(targetColumns.map((c) => [c.name.toLowerCase(), c.name]));
         setColumns((prev) =>
             prev.map((c) => ({
                 ...c,
-                targetColumn: c.targetColumn ?? lookup.get(c.name.toLowerCase()) ?? null,
+                targetColumn: c.isNewColumn
+                    ? null
+                    : (c.targetColumn ?? lookup.get(c.name.toLowerCase()) ?? null),
             })),
         );
-    }, [importMode, targetColumns]);
+    }, [importMode, targetColumns, parsed]);
 
     // Auto-switch mode when table already exists
     useEffect(() => {
@@ -415,9 +419,11 @@ export function ClipboardImportModal({
             if (!rawText) return;
             const id = ++sourceRequest.current;
             const reparsed = reParseWithHeaderOption(rawText, hasHeader, parsed);
-            setParsed(reparsed);
             const mapped = await toSchemaColumns(reparsed.inferredColumns);
-            if (id === sourceRequest.current) setColumns(mapped);
+            if (id === sourceRequest.current) {
+                setParsed(reparsed);
+                setColumns(mapped);
+            }
         },
         [parsed, rawText, xlsxSource, selectedSheet, client, toSchemaColumns, t],
     );
@@ -504,7 +510,11 @@ export function ClipboardImportModal({
                     add_columns: addColumns,
                 };
                 const imported = await callWithXlsxSource(client, xlsxSource, (request) =>
-                    client.call('execute_xlsx_import', {...request, req}),
+                    client.call(
+                        'execute_xlsx_import',
+                        {...request, req},
+                        {deadlineMs: TABLE_TRANSFER_DEADLINE_MS},
+                    ),
                 );
                 setXlsxSource(imported.source);
                 result = imported.result;

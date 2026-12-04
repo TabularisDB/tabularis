@@ -9,7 +9,8 @@ use uuid::Uuid;
 use super::{
     ensure_parts_within, excel_cell_ref, execute_xlsx_import, extract_xlsx_import_rows,
     format_duration, preview_xlsx_bytes, preview_xlsx_import, ExecuteXlsxImportRequest,
-    XlsxImportSource, MAX_XLSX_PART_BYTES, XLSX_PREVIEW_ROW_LIMIT, XLSX_UPLOAD_UNAVAILABLE,
+    XlsxImportSource, MAX_XLSX_PART_BYTES, MAX_XLSX_WORKSHEET_PART_BYTES, XLSX_PREVIEW_ROW_LIMIT,
+    XLSX_UPLOAD_UNAVAILABLE,
 };
 use crate::application::read_only::WRITE_BLOCKED;
 use crate::clipboard_import::IfExistsStrategy;
@@ -481,7 +482,12 @@ fn lists_only_worksheets_and_opens_the_first_visible_one() {
 
 #[test]
 fn rejects_whole_read_parts_that_inflate_past_the_limit() {
-    assert!(ensure_parts_within(&multi_sheet_workbook(), MAX_XLSX_PART_BYTES).is_ok());
+    assert!(ensure_parts_within(
+        &multi_sheet_workbook(),
+        MAX_XLSX_PART_BYTES,
+        MAX_XLSX_WORKSHEET_PART_BYTES,
+    )
+    .is_ok());
 
     let payload = "a".repeat(2 * 1024 * 1024);
     let shared_strings = format!(
@@ -499,9 +505,39 @@ fn rejects_whole_read_parts_that_inflate_past_the_limit() {
     let bomb = buf.into_inner();
     assert!(bomb.len() < 64 * 1024, "zipped fixture is {} bytes", bomb.len());
 
-    let err = ensure_parts_within(&bomb, 1024 * 1024).unwrap_err();
+    let err = ensure_parts_within(&bomb, 1024 * 1024, 4 * 1024 * 1024).unwrap_err();
     assert!(err.contains("xl/sharedStrings.xml"), "unexpected err: {err}");
-    assert!(ensure_parts_within(&bomb, 4 * 1024 * 1024).is_ok());
+    assert!(ensure_parts_within(&bomb, 4 * 1024 * 1024, 4 * 1024 * 1024).is_ok());
+}
+
+#[test]
+fn rejects_worksheet_parts_that_inflate_past_the_limit() {
+    let payload = "a".repeat(2 * 1024 * 1024);
+    let sheet_xml = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>{payload}</t></is></c></row></sheetData></worksheet>"#
+    );
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut buf);
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        zip.write_all(sheet_xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+    let bomb = buf.into_inner();
+    assert!(
+        bomb.len() < 64 * 1024,
+        "zipped fixture is {} bytes",
+        bomb.len()
+    );
+
+    let err = ensure_parts_within(&bomb, 1024 * 1024, 1024 * 1024).unwrap_err();
+    assert!(
+        err.contains("xl/worksheets/sheet1.xml"),
+        "unexpected err: {err}"
+    );
+    assert!(ensure_parts_within(&bomb, 1024 * 1024, 4 * 1024 * 1024).is_ok());
 }
 
 struct NoSecrets;
@@ -792,5 +828,81 @@ fn rejects_shared_string_amplification_exceeding_text_byte_limit() {
     assert!(
         err.contains("SharedBomb") && err.contains("text size"),
         "unexpected err: {err}"
+    );
+}
+
+#[test]
+fn huge_negative_date_serial_is_rejected_with_sheet_and_cell() {
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "Neg",
+        rows_xml: r#"<row r="1"><c r="A1" t="inlineStr"><is><t>d</t></is></c></row><row r="2"><c r="A2" s="1"><v>-110000000000</v></c></row>"#,
+    }]);
+    let err = preview_xlsx_bytes(bytes, None, None).unwrap_err();
+    assert_eq!(err, "Sheet \"Neg\", cell A2: invalid date value");
+}
+
+#[test]
+fn huge_negative_duration_serial_is_rejected_with_sheet_and_cell() {
+    let bytes = build_xlsx(&[SheetSpec {
+        name: "Neg",
+        rows_xml: r#"<row r="1"><c r="A1" t="inlineStr"><is><t>d</t></is></c></row><row r="2"><c r="A2" s="4"><v>-110000000000</v></c></row>"#,
+    }]);
+    let err = preview_xlsx_bytes(bytes, None, None).unwrap_err();
+    assert_eq!(err, "Sheet \"Neg\", cell A2: invalid time value");
+}
+
+#[test]
+fn rejects_out_of_range_date_and_duration_serials_and_keeps_valid_boundaries() {
+    let yyyymmdd_date = build_xlsx(&[SheetSpec {
+        name: "Dates",
+        rows_xml: r#"<row r="1"><c r="B1" t="inlineStr"><is><t>d</t></is></c></row><row r="2"><c r="B2" s="1"><v>20240115</v></c></row>"#,
+    }]);
+    let err = preview_xlsx_bytes(yyyymmdd_date, None, None).unwrap_err();
+    assert_eq!(err, "Sheet \"Dates\", cell B2: invalid date value");
+
+    let past_max_date = build_xlsx(&[SheetSpec {
+        name: "OverMax",
+        rows_xml: r#"<row r="1"><c r="A1" t="inlineStr"><is><t>d</t></is></c></row><row r="2"><c r="A2" s="1"><v>2958466</v></c></row>"#,
+    }]);
+    let err = preview_xlsx_bytes(past_max_date, None, None).unwrap_err();
+    assert_eq!(err, "Sheet \"OverMax\", cell A2: invalid date value");
+
+    let rounded_past_max = build_xlsx(&[SheetSpec {
+        name: "RoundOver",
+        rows_xml: r#"<row r="1"><c r="A1" t="inlineStr"><is><t>d</t></is></c></row><row r="2"><c r="A2" s="2"><v>2958465.999999999</v></c></row>"#,
+    }]);
+    let err = preview_xlsx_bytes(rounded_past_max, None, None).unwrap_err();
+    assert_eq!(err, "Sheet \"RoundOver\", cell A2: invalid date value");
+
+    let past_max_duration = build_xlsx(&[SheetSpec {
+        name: "OverDur",
+        rows_xml: r#"<row r="1"><c r="A1" t="inlineStr"><is><t>t</t></is></c></row><row r="2"><c r="A2" s="4"><v>2958466</v></c></row>"#,
+    }]);
+    let err = preview_xlsx_bytes(past_max_duration, None, None).unwrap_err();
+    assert_eq!(err, "Sheet \"OverDur\", cell A2: invalid time value");
+
+    let valid_boundaries = build_xlsx(&[SheetSpec {
+        name: "Bounds",
+        rows_xml: r#"
+<row r="1">
+  <c r="A1" t="inlineStr"><is><t>d</t></is></c>
+  <c r="B1" t="inlineStr"><is><t>t</t></is></c>
+</row>
+<row r="2">
+  <c r="A2" s="1"><v>1</v></c>
+  <c r="B2" s="4"><v>0</v></c>
+</row>
+<row r="3">
+  <c r="A3" s="1"><v>2958465</v></c>
+  <c r="B3" s="4"><v>2958465</v></c>
+</row>"#,
+    }]);
+    let preview = preview_xlsx_bytes(valid_boundaries, None, None).unwrap();
+    assert_eq!(
+        preview.rows,
+        vec![
+            vec!["1900-01-01", "00:00:00"],
+            vec!["9999-12-31", "71003160:00:00"],
+        ]
     );
 }

@@ -3,7 +3,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use calamine::{DataRef, Reader, SheetType, SheetVisible, Xlsx};
-use chrono::{NaiveTime, Timelike};
+use chrono::{Datelike, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
@@ -22,6 +22,10 @@ pub const MAX_XLSX_CELLS: usize = 2_000_000;
 pub const MAX_XLSX_TEXT_BYTES: usize = 64 * 1024 * 1024;
 // Twice MAX_XLSX_TEXT_BYTES, leaving room for the XML markup around the strings.
 pub const MAX_XLSX_PART_BYTES: u64 = 128 * 1024 * 1024;
+// Room for MAX_XLSX_CELLS with inline strings and XML markup without allowing multi-GB inflation.
+pub const MAX_XLSX_WORKSHEET_PART_BYTES: u64 = 256 * 1024 * 1024;
+// Excel supports serial values from 0 (epoch) up to 9999-12-31 23:59:59.999 (< 2,958,466).
+const MAX_EXCEL_SERIAL_EXCLUSIVE: f64 = 2_958_466.0;
 // Prefix of the error for a browser upload the server no longer holds; the UI uploads again.
 pub const XLSX_UPLOAD_UNAVAILABLE: &str = "xlsx_upload_unavailable";
 const MAX_REPORTED_FORMULA_ERRORS: usize = 5;
@@ -186,6 +190,10 @@ fn reserve_text_bytes(
     Ok(())
 }
 
+fn is_valid_excel_serial(serial: f64) -> bool {
+    serial.is_finite() && (0.0..MAX_EXCEL_SERIAL_EXCLUSIVE).contains(&serial)
+}
+
 /// Format a time of day as `HH:MM:SS`, adding milliseconds only when present.
 fn format_clock(time: NaiveTime) -> String {
     if time.nanosecond() == 0 {
@@ -259,9 +267,12 @@ fn parse_cell_ref(
             })
         }
         DataRef::DateTime(dt) => {
+            let serial = dt.as_f64();
             // Durations and serials below 1 are times, kept as text; without the number format a 1904-01-01 date reads as midnight.
-            if dt.is_duration() || (0.0..1.0).contains(&dt.as_f64()) {
-                let value = if dt.is_duration() {
+            if dt.is_duration() || (0.0..1.0).contains(&serial) {
+                let value = if !is_valid_excel_serial(serial) {
+                    None
+                } else if dt.is_duration() {
                     dt.as_duration().map(format_duration)
                 } else {
                     dt.as_datetime().map(|ndt| format_clock(ndt.time()))
@@ -278,7 +289,13 @@ fn parse_cell_ref(
                     value: Some(value),
                 });
             }
-            let Some(ndt) = dt.as_datetime() else {
+            let ndt = if is_valid_excel_serial(serial) {
+                dt.as_datetime()
+                    .filter(|ndt| (1..=9999).contains(&ndt.year()))
+            } else {
+                None
+            };
+            let Some(ndt) = ndt else {
                 return Err(format!(
                     "Sheet \"{sheet_name}\", cell {}: invalid date value",
                     cell_ref()
@@ -539,21 +556,37 @@ fn infer_column(name: String, col_index: usize, data_rows: &[Vec<ParsedCell>]) -
     }
 }
 
-/// Reject a workbook whose whole-read parts inflate past `limit` bytes, counting real output.
-fn ensure_parts_within(bytes: &[u8], limit: u64) -> Result<(), String> {
+fn part_size_limit(name: &str, part_limit: u64, worksheet_limit: u64) -> u64 {
+    let lowered = name.to_ascii_lowercase();
+    if WHOLE_READ_PARTS.iter().any(|part| lowered.ends_with(part))
+        || lowered.ends_with(".rels")
+        || lowered.ends_with("[content_types].xml")
+    {
+        part_limit
+    } else {
+        worksheet_limit
+    }
+}
+
+/// Reject a workbook whose parts inflate past the per-part or total size limits, counting real output.
+fn ensure_parts_within(bytes: &[u8], part_limit: u64, worksheet_limit: u64) -> Result<(), String> {
     let unreadable = |err: zip::result::ZipError| format!("Failed to read XLSX workbook: {err}");
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(unreadable)?;
+    let total_limit = part_limit.max(worksheet_limit).saturating_mul(4);
+    let mut total_inflated: u64 = 0;
     for index in 0..archive.len() {
         let Some(name) = archive.name_for_index(index) else {
             continue;
         };
-        let lowered = name.to_ascii_lowercase();
-        if !WHOLE_READ_PARTS.iter().any(|part| lowered.ends_with(part)) {
+        if name.ends_with('/') {
             continue;
         }
+        let limit = part_size_limit(name, part_limit, worksheet_limit);
+        let remaining_total = total_limit.saturating_sub(total_inflated);
+        let read_cap = limit.min(remaining_total).saturating_add(1);
         let name = name.to_string();
         let part = archive.by_index(index).map_err(unreadable)?;
-        let mut bounded = std::io::Read::take(part, limit + 1);
+        let mut bounded = std::io::Read::take(part, read_cap);
         let inflated = std::io::copy(&mut bounded, &mut std::io::sink())
             .map_err(|err| format!("Failed to read XLSX workbook: {err}"))?;
         if inflated > limit {
@@ -562,12 +595,19 @@ fn ensure_parts_within(bytes: &[u8], limit: u64) -> Result<(), String> {
                 limit / (1024 * 1024)
             ));
         }
+        total_inflated = total_inflated.saturating_add(inflated);
+        if total_inflated > total_limit {
+            return Err(format!(
+                "Workbook exceeds the maximum supported uncompressed size ({} MiB)",
+                total_limit / (1024 * 1024)
+            ));
+        }
     }
     Ok(())
 }
 
 fn open_workbook_bytes(bytes: Vec<u8>) -> Result<Xlsx<Cursor<Vec<u8>>>, String> {
-    ensure_parts_within(&bytes, MAX_XLSX_PART_BYTES)?;
+    ensure_parts_within(&bytes, MAX_XLSX_PART_BYTES, MAX_XLSX_WORKSHEET_PART_BYTES)?;
     Xlsx::new(Cursor::new(bytes)).map_err(|err| format!("Failed to read XLSX workbook: {err}"))
 }
 
