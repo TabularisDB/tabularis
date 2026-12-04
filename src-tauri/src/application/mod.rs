@@ -10,6 +10,7 @@ pub mod dml_preview;
 pub mod file_transfers;
 pub mod generic_exports;
 pub mod host_settings;
+pub mod import_row_modes;
 pub mod managed_policy;
 pub mod linked_folder_git;
 pub mod linked_folder_search;

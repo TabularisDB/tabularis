@@ -1,0 +1,328 @@
+//! Row modes for importing into an existing table (issue #1716): update the
+//! rows whose key exists, upsert, or skip them, instead of only inserting.
+//!
+//! The statements follow the driver's declared `sql_dialect`: `ON CONFLICT`
+//! for PostgreSQL and SQLite, `ON DUPLICATE KEY UPDATE` for MySQL when the
+//! key is the table's only unique key, `MERGE` for SQL Server. Any other
+//! driver, plugin drivers included, gets an `UPDATE` and an `INSERT ...
+//! WHERE NOT EXISTS` per row. Each batch also starts with a count of its rows
+//! whose key already exists, and runs in one transaction, which gives exact
+//! inserted, updated and skipped counts without relying on affected-row
+//! numbers.
+
+use std::collections::HashSet;
+
+use serde::Deserialize;
+
+use crate::drivers::driver_trait::SqlDialect;
+use crate::models::{Index, TableColumn};
+
+/// What an import does with each row.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RowMode {
+    /// Insert every row (a key that exists fails the import).
+    #[default]
+    Insert,
+    /// Update the rows whose key exists, ignore the others.
+    Update,
+    /// Update the rows whose key exists, insert the others.
+    Upsert,
+    /// Insert only the rows whose key does not exist.
+    Skip,
+}
+
+/// How a batch is written in a mode other than [`RowMode::Insert`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Strategy {
+    OnConflict,
+    OnDuplicateKey,
+    Merge,
+    UpdateThenInsert,
+}
+
+/// The strategy for `dialect`. MySQL's `ON DUPLICATE KEY UPDATE` reacts to a
+/// duplicate in any unique key, so it is only used when the import's key is
+/// the table's only one.
+pub fn strategy(dialect: Option<SqlDialect>, key_is_only_unique: bool) -> Strategy {
+    match dialect {
+        Some(SqlDialect::Postgres | SqlDialect::Sqlite) => Strategy::OnConflict,
+        Some(SqlDialect::Mysql) if key_is_only_unique => Strategy::OnDuplicateKey,
+        Some(SqlDialect::Mssql) => Strategy::Merge,
+        _ => Strategy::UpdateThenInsert,
+    }
+}
+
+/// The table's unique keys: its primary key, then each unique index that
+/// lists only columns, each as its column names.
+pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String>> {
+    let mut keys = Vec::new();
+    let primary: Vec<String> = columns
+        .iter()
+        .filter(|c| c.is_pk)
+        .map(|c| c.name.clone())
+        .collect();
+    if !primary.is_empty() {
+        keys.push(primary);
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for index in indexes {
+        if (index.is_unique || index.is_primary) && !names.contains(&index.name.as_str()) {
+            names.push(&index.name);
+        }
+    }
+    for name in names {
+        let mut parts: Vec<&Index> = indexes.iter().filter(|i| i.name == name).collect();
+        if parts.iter().any(|i| i.is_expression) {
+            continue;
+        }
+        parts.sort_by_key(|i| i.seq_in_index);
+        let key: Vec<String> = parts.iter().map(|i| i.column_name.clone()).collect();
+        if !keys.iter().any(|k| same_columns(k, &key)) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+fn same_columns(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|x| b.iter().any(|y| x.eq_ignore_ascii_case(y)))
+}
+
+/// Checks an import in `mode` against the table's unique keys and returns the
+/// positions of the key columns among `columns`. The key has to be one of
+/// `keys`, every key column has to be imported and filled in every row, no two
+/// rows may share a key, and updating needs a column besides the key.
+pub fn check(
+    mode: RowMode,
+    key_columns: &[String],
+    columns: &[String],
+    keys: &[Vec<String>],
+    rows: &[Vec<Option<String>>],
+) -> Result<Vec<usize>, String> {
+    if !keys.iter().any(|k| same_columns(k, key_columns)) {
+        return Err(format!(
+            "The key ({}) is not a primary or unique key of the table",
+            key_columns.join(", ")
+        ));
+    }
+    let mut positions = Vec::with_capacity(key_columns.len());
+    for key in key_columns {
+        let position = columns
+            .iter()
+            .position(|c| c.eq_ignore_ascii_case(key))
+            .ok_or_else(|| format!("The key column '{key}' is not mapped in the import"))?;
+        positions.push(position);
+    }
+    if matches!(mode, RowMode::Update | RowMode::Upsert) && positions.len() == columns.len() {
+        return Err("Map a column besides the key to update".to_string());
+    }
+    let mut seen = HashSet::with_capacity(rows.len());
+    for (n, row) in rows.iter().enumerate() {
+        let mut key = Vec::with_capacity(positions.len());
+        for (&position, name) in positions.iter().zip(key_columns) {
+            match row.get(position) {
+                Some(Some(value)) if !value.is_empty() => key.push(value.as_str()),
+                _ => {
+                    return Err(format!(
+                        "Row {} has no value for the key column '{name}'",
+                        n + 1
+                    ))
+                }
+            }
+        }
+        if !seen.insert(key) {
+            return Err(format!("Row {} repeats the key of an earlier row", n + 1));
+        }
+    }
+    Ok(positions)
+}
+
+/// One batch to write: the table and columns quoted, the positions of the
+/// key columns, and the rows as SQL literals in column order.
+pub struct Batch<'a> {
+    pub table: &'a str,
+    pub columns: &'a [String],
+    pub key: &'a [usize],
+    pub rows: &'a [Vec<String>],
+}
+
+impl Batch<'_> {
+    fn key_matches(&self, row: &[String], table: &str) -> String {
+        self.key
+            .iter()
+            .map(|&k| format!("{table}{} = {}", self.columns[k], row[k]))
+            .collect::<Vec<_>>()
+            .join(" AND ")
+    }
+
+    fn values(&self) -> String {
+        self.rows
+            .iter()
+            .map(|row| format!("({})", row.join(", ")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn column_list(&self) -> String {
+        self.columns.join(", ")
+    }
+
+    fn non_key(&self) -> impl Iterator<Item = &String> {
+        self.columns
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.key.contains(i))
+            .map(|(_, c)| c)
+    }
+
+    fn update(&self, row: &[String]) -> String {
+        let set = self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.key.contains(i))
+            .map(|(i, c)| format!("{c} = {}", row[i]))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "UPDATE {} SET {set} WHERE {}",
+            self.table,
+            self.key_matches(row, "")
+        )
+    }
+
+    fn insert_if_missing(&self, row: &[String], dialect: Option<SqlDialect>) -> String {
+        let from = match dialect {
+            Some(SqlDialect::Mysql | SqlDialect::Oracle) => " FROM DUAL",
+            _ => "",
+        };
+        format!(
+            "INSERT INTO {} ({}) SELECT {}{from} WHERE NOT EXISTS (SELECT 1 FROM {} WHERE {})",
+            self.table,
+            self.column_list(),
+            row.join(", "),
+            self.table,
+            self.key_matches(row, "")
+        )
+    }
+}
+
+/// `SELECT COUNT(*)` of the batch's rows whose key exists in the table.
+pub fn count_existing(batch: &Batch) -> String {
+    let matches = batch
+        .rows
+        .iter()
+        .map(|row| format!("({})", batch.key_matches(row, "")))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    format!("SELECT COUNT(*) FROM {} WHERE {matches}", batch.table)
+}
+
+/// The statements that write `batch` in `mode` (not [`RowMode::Insert`]).
+pub fn write_statements(
+    mode: RowMode,
+    strategy: Strategy,
+    dialect: Option<SqlDialect>,
+    batch: &Batch,
+) -> Vec<String> {
+    if mode == RowMode::Update {
+        return batch.rows.iter().map(|row| batch.update(row)).collect();
+    }
+    let insert = format!(
+        "INSERT INTO {} ({}) VALUES {}",
+        batch.table,
+        batch.column_list(),
+        batch.values()
+    );
+    let keys = batch
+        .key
+        .iter()
+        .map(|&k| batch.columns[k].as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    match (strategy, mode) {
+        (Strategy::OnConflict, RowMode::Upsert) => {
+            let set = batch
+                .non_key()
+                .map(|c| format!("{c} = excluded.{c}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            vec![format!("{insert} ON CONFLICT ({keys}) DO UPDATE SET {set}")]
+        }
+        (Strategy::OnConflict, _) => vec![format!("{insert} ON CONFLICT ({keys}) DO NOTHING")],
+        (Strategy::OnDuplicateKey, RowMode::Upsert) => {
+            let set = batch
+                .non_key()
+                .map(|c| format!("{c} = VALUES({c})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            vec![format!("{insert} ON DUPLICATE KEY UPDATE {set}")]
+        }
+        (Strategy::OnDuplicateKey, _) => {
+            let first = &batch.columns[batch.key[0]];
+            vec![format!(
+                "{insert} ON DUPLICATE KEY UPDATE {first} = {first}"
+            )]
+        }
+        (Strategy::Merge, mode) => {
+            let on = batch
+                .key
+                .iter()
+                .map(|&k| format!("t.{0} = s.{0}", batch.columns[k]))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            let matched = if mode == RowMode::Upsert {
+                let set = batch
+                    .non_key()
+                    .map(|c| format!("t.{c} = s.{c}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(" WHEN MATCHED THEN UPDATE SET {set}")
+            } else {
+                String::new()
+            };
+            let source = batch
+                .columns
+                .iter()
+                .map(|c| format!("s.{c}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            vec![format!(
+                "MERGE INTO {} AS t USING (VALUES {}) AS s ({}) ON {on}{matched} WHEN NOT MATCHED THEN INSERT ({}) VALUES ({source});",
+                batch.table,
+                batch.values(),
+                batch.column_list(),
+                batch.column_list(),
+            )]
+        }
+        (Strategy::UpdateThenInsert, mode) => batch
+            .rows
+            .iter()
+            .flat_map(|row| {
+                let update = (mode == RowMode::Upsert).then(|| batch.update(row));
+                update
+                    .into_iter()
+                    .chain(std::iter::once(batch.insert_if_missing(row, dialect)))
+            })
+            .collect(),
+    }
+}
+
+/// Inserted, updated and skipped counts of a batch of `rows` rows, `existing`
+/// of which had a key that was already in the table.
+pub fn counts(mode: RowMode, rows: usize, existing: usize) -> (usize, usize, usize) {
+    let missing = rows.saturating_sub(existing);
+    match mode {
+        RowMode::Insert => (rows, 0, 0),
+        RowMode::Update => (0, existing, missing),
+        RowMode::Upsert => (missing, existing, 0),
+        RowMode::Skip => (missing, 0, existing),
+    }
+}
+
+#[cfg(test)]
+#[path = "import_row_modes_tests.rs"]
+mod tests;
