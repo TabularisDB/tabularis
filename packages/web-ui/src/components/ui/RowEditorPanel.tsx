@@ -92,11 +92,12 @@ export const RowEditorPanel = ({
         if (useDraft) {
             setDraft((previous) => {
                 const current = previous?.base === rowData ? previous : null;
-                return {
-                    ...current,
-                    base: rowData,
-                    values: {...current?.values, [name]: value},
-                };
+                const differences = Object.entries({...current?.values, [name]: value}).filter(
+                    ([field, draftValue]) => !Object.is(draftValue, editedData[field]),
+                );
+                return differences.length
+                    ? {...current, base: rowData, values: Object.fromEntries(differences)}
+                    : null;
             });
         } else if (onChange(name, value)) {
             updateField(name, value);
@@ -105,7 +106,7 @@ export const RowEditorPanel = ({
     const changedFields = Object.entries(currentDraft?.values ?? {}).filter(
         ([name, value]) => !Object.is(value, editedData[name]),
     );
-    const hasDraft = changedFields.length > 0 || !!currentDraft?.stageRejected;
+    const hasDraft = changedFields.length > 0;
     useLayoutEffect(() => {
         onDraftChange?.(hasDraft);
     }, [hasDraft, onDraftChange]);

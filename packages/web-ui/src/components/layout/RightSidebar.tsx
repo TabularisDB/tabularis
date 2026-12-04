@@ -27,14 +27,60 @@ export const RightSidebar = () => {
     const narrowViewport = useMediaQuery('(max-width: 640px)');
     const compact = narrowViewport || rowEditorData?.touchMode === true;
     const panelRef = useRef<HTMLElement>(null);
-    useEscapeKey(isOpen && compact, close);
+    const focusSessionRef = useRef<{
+        panel: HTMLElement;
+        openedCompact: boolean;
+        previouslyFocused: HTMLElement | null;
+        returnFocusTo: typeof returnFocusTo;
+    } | null>(null);
+
+    const restoreFocus = useCallback(() => {
+        const session = focusSessionRef.current;
+        focusSessionRef.current = null;
+        if (!session?.openedCompact) return;
+        const active = document.activeElement;
+        if (!session.panel.contains(active) && active !== document.body) return;
+        const previous = session.previouslyFocused;
+        const target =
+            previous?.isConnected && previous !== document.body
+                ? previous
+                : session.returnFocusTo?.();
+        if (target?.isConnected) target.focus({preventScroll: true});
+    }, []);
+
+    const handleClose = useCallback(() => {
+        close();
+        restoreFocus();
+    }, [close, restoreFocus]);
+    useEscapeKey(isOpen && compact, handleClose);
+
+    useEffect(() => {
+        if (!isOpen) {
+            restoreFocus();
+            return;
+        }
+        const panel = panelRef.current;
+        if (!panel) return;
+        if (focusSessionRef.current) {
+            focusSessionRef.current.returnFocusTo = returnFocusTo;
+            return;
+        }
+        // Move focus only on opening, never while an open sidebar changes layout.
+        const active = document.activeElement;
+        const moveFocus = compact && !panel.contains(active);
+        focusSessionRef.current = {
+            panel,
+            openedCompact: compact,
+            previouslyFocused: moveFocus && active instanceof HTMLElement ? active : null,
+            returnFocusTo,
+        };
+        if (moveFocus) panel.focus({preventScroll: true});
+    }, [compact, isOpen, restoreFocus, returnFocusTo]);
 
     useEffect(() => {
         if (!compact || !isOpen) return;
         const panel = panelRef.current;
         if (!panel) return;
-        const previouslyFocused = document.activeElement;
-        panel.focus({preventScroll: true});
         const viewport = window.visualViewport;
         const fitViewport = () => {
             if (!viewport) return;
@@ -49,17 +95,8 @@ export const RightSidebar = () => {
             viewport?.removeEventListener('scroll', fitViewport);
             panel.style.removeProperty('--row-editor-top');
             panel.style.removeProperty('--row-editor-height');
-            const active = document.activeElement;
-            if (!panel.contains(active) && active !== document.body) return;
-            const target =
-                previouslyFocused instanceof HTMLElement &&
-                previouslyFocused !== document.body &&
-                previouslyFocused.isConnected
-                    ? previouslyFocused
-                    : returnFocusTo?.();
-            if (target?.isConnected) target.focus({preventScroll: true});
         };
-    }, [compact, isOpen, returnFocusTo]);
+    }, [compact, isOpen]);
 
     // Stable onChange that delegates to the ref (always calls the latest handler)
     const handleChange = useCallback(
@@ -124,7 +161,7 @@ export const RightSidebar = () => {
                         pkColumns={rowEditorData.pkColumns}
                         schema={rowEditorData.schema}
                         database={rowEditorData.database}
-                        onClose={close}
+                        onClose={handleClose}
                         isPinned={isPinned}
                         onTogglePin={togglePin}
                     />

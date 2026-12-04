@@ -1,4 +1,3 @@
-import {DatabaseSync} from 'node:sqlite';
 import {useLayoutEffect, useState, useCallback} from 'react';
 import {act, fireEvent, render, screen, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -430,33 +429,22 @@ describe('Editor compact row drafts', () => {
         'dismisses compact actions when a SQLite record with a NULL primary key is %s',
         (refresh) => {
             mocks.driver = {id: 'sqlite', is_builtin: true};
-            const db = new DatabaseSync(':memory:');
-            let result: QueryResult;
-            let refreshedRows: QueryResult['rows'];
-            try {
-                // A normal SQLite rowid table allows multiple NULLs in a TEXT PRIMARY KEY.
-                db.exec(`
-                    CREATE TABLE ordinary (id TEXT PRIMARY KEY, note TEXT);
-                    INSERT INTO ordinary VALUES (NULL, 'Alpha'), (NULL, 'Beta');
-                `);
-                const queryRows = (sql: string) =>
-                    db
-                        .prepare(sql)
-                        .all()
-                        .map(({id, note}) => [id, note]);
-                result = {
-                    columns: ['id', 'note'],
-                    rows: queryRows('SELECT id, note FROM ordinary ORDER BY rowid'),
-                    affected_rows: 0,
-                };
-                refreshedRows = queryRows(
-                    refresh === 'moved'
-                        ? 'SELECT id, note FROM ordinary ORDER BY rowid DESC'
-                        : 'SELECT id, note FROM ordinary WHERE rowid = 2',
-                );
-            } finally {
-                db.close();
-            }
+            // An ordinary SQLite rowid table allows multiple NULLs in a TEXT PRIMARY KEY.
+            const result: QueryResult = {
+                columns: ['id', 'note'],
+                rows: [
+                    [null, 'Alpha'],
+                    [null, 'Beta'],
+                ],
+                affected_rows: 0,
+            };
+            const refreshedRows: QueryResult['rows'] =
+                refresh === 'moved'
+                    ? [
+                          [null, 'Beta'],
+                          [null, 'Alpha'],
+                      ]
+                    : [[null, 'Beta']];
             render(
                 <Harness
                     initialTabs={[
@@ -596,6 +584,92 @@ describe('Editor compact row drafts', () => {
         });
         return panel;
     };
+
+    it.each(['submit', 'rollback'])(
+        'preserves the compact editor selection for toolbar %s after Delete and Backspace',
+        async (action) => {
+            const tab = recordTab('a');
+            const selectedKey = serializePkKey({id: 5});
+            const otherKey = serializePkKey({id: 8});
+            const otherEdit = {pkOriginalValue: {id: 8}, changes: {[field]: 'other edit'}};
+            const result = {...tab.result!, rows: [...tab.result!.rows, [8, 'other row']]};
+            render(
+                <Harness
+                    initialTabs={[
+                        {
+                            ...tab,
+                            result,
+                            pendingChanges: {
+                                [selectedKey]: {
+                                    pkOriginalValue: {id: 5},
+                                    changes: {[field]: 'edit'},
+                                },
+                                [otherKey]: otherEdit,
+                            },
+                        },
+                    ]}
+                />,
+            );
+            const panel = await openDraft(0, 'edit');
+            const cancel = panel.getByRole('button', {name: 'rowEditor.cancel'});
+            cancel.focus();
+            expect(cancel).toHaveFocus();
+            for (const key of ['Delete', 'Backspace']) {
+                expect.soft(fireEvent.keyDown(cancel, {key})).toBe(true);
+                expect.soft(readTab('a').pendingDeletions ?? {}).toEqual({});
+                expect(readTab('a').selectedRows).toEqual([0]);
+            }
+            fireEvent.click(cancel);
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+            expect(readTab('a').selectedRows).toEqual([0]);
+            const submit = screen.getByRole('button', {name: 'editor.submitChanges'});
+            const rollback = screen.getByRole('button', {name: 'editor.rollbackChanges'});
+            expect(submit).toBeEnabled();
+            expect(rollback).toBeEnabled();
+            mocks.client.call.mockClear();
+            if (action === 'submit') {
+                await mocks.client.call.withImplementation(
+                    async (method) => {
+                        if (method === 'execute_query') return result;
+                        if (method === 'get_columns') return tab.columnMetadata;
+                        if (method === 'update_record') return 1;
+                        return null;
+                    },
+                    async () => {
+                        await act(async () => fireEvent.click(submit));
+                    },
+                );
+                expect(
+                    mocks.client.call.mock.calls.filter(([method]) => method === 'update_record'),
+                ).toEqual([
+                    ['update_record', expect.objectContaining({pkMap: {id: 5}, newVal: 'edit'})],
+                ]);
+            } else {
+                fireEvent.click(rollback);
+                expect(mocks.client.call).not.toHaveBeenCalledWith(
+                    'update_record',
+                    expect.anything(),
+                );
+            }
+            expect(mocks.client.call).not.toHaveBeenCalledWith('delete_record', expect.anything());
+            expect(readTab('a').pendingChanges).toEqual({[otherKey]: otherEdit});
+        },
+    );
+
+    it.each(['Delete', 'Backspace'])(
+        'still stages deletion with %s from inside the grid after closing the compact editor',
+        async (key) => {
+            render(<Harness initialTabs={[recordTab('a')]} />);
+            const panel = await openDraft(0, 'before update');
+            fireEvent.click(panel.getByRole('button', {name: 'rowEditor.cancel'}));
+            expect(readTab('a').selectedRows).toEqual([0]);
+            const grid = screen.getByRole('table').closest<HTMLElement>('[tabindex="0"]')!;
+            grid.focus();
+            expect(grid).toHaveFocus();
+            expect(fireEvent.keyDown(grid, {key})).toBe(false);
+            expect(readTab('a').pendingDeletions).toEqual({[serializePkKey({id: 5})]: {id: 5}});
+        },
+    );
 
     it.each([false, true])(
         'clears a discarded insertion from controlled selection (retaining a stored row: %s)',

@@ -9,9 +9,12 @@ vi.mock('@/hooks/useRightSidebarResize', () => ({
 }));
 vi.mock('@/components/ui/RowEditorPanel', () => ({
     RowEditorPanel: ({compact, onClose}: {compact: boolean; onClose: () => void}) => (
-        <button type="button" onClick={onClose}>
-            {compact ? 'Close compact record' : 'Close docked record'}
-        </button>
+        <>
+            <input aria-label="Record field" />
+            <button type="button" onClick={onClose}>
+                {compact ? 'Close compact record' : 'Close docked record'}
+            </button>
+        </>
     ),
 }));
 
@@ -27,6 +30,31 @@ function OpenRecord() {
             Open record
         </button>
     );
+}
+
+function ExternalControls({returnFocusTo}: {returnFocusTo: () => HTMLElement | null}) {
+    const {updateRowEditorData, close} = useRightSidebar();
+    return (
+        <>
+            <button type="button" onClick={() => updateRowEditorData({returnFocusTo})}>
+                Refresh row
+            </button>
+            <button type="button" onClick={close}>
+                Close externally
+            </button>
+        </>
+    );
+}
+
+function mockViewport(narrow: boolean) {
+    const media = Object.assign(new EventTarget(), {matches: narrow});
+    vi.stubGlobal('matchMedia', () => media);
+    return (matches: boolean) => {
+        act(() => {
+            media.matches = matches;
+            media.dispatchEvent(new Event('change'));
+        });
+    };
 }
 
 describe('RightSidebar compact record', () => {
@@ -62,6 +90,83 @@ describe('RightSidebar compact record', () => {
         expect(close).toBeVisible();
         fireEvent.click(close);
         expect(sidebar).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+    });
+
+    it.each(['close button', 'Escape'])(
+        'keeps input focus across viewport changes and restores it on %s',
+        async (closeWith) => {
+            const resize = mockViewport(true);
+            render(
+                <RightSidebarProvider>
+                    <OpenRecord />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            const trigger = screen.getByRole('button', {name: 'Open record'});
+            trigger.focus();
+            fireEvent.click(trigger);
+            const field = await screen.findByRole('textbox', {name: 'Record field'});
+            field.focus();
+
+            resize(false);
+            expect(screen.getByRole('complementary')).toHaveStyle({width: '360px'});
+            expect(field).toHaveFocus();
+            if (closeWith === 'Escape') {
+                resize(true);
+                expect(field).toHaveFocus();
+                fireEvent.keyDown(field, {key: 'Escape'});
+            } else {
+                fireEvent.click(screen.getByRole('button', {name: 'Close docked record'}));
+            }
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+            expect(trigger).toHaveFocus();
+        },
+    );
+
+    it.each([false, true])(
+        'uses the latest fallback on external close without stealing other focus (%s)',
+        async (focusOutside) => {
+            const resize = mockViewport(true);
+            let fallback: HTMLElement | null = null;
+            render(
+                <RightSidebarProvider>
+                    <OpenRecord />
+                    <ExternalControls returnFocusTo={() => fallback} />
+                    <RightSidebar />
+                </RightSidebarProvider>,
+            );
+            fallback = screen.getByRole('button', {name: 'Refresh row'});
+            fireEvent.click(screen.getByRole('button', {name: 'Open record'}));
+            const field = await screen.findByRole('textbox', {name: 'Record field'});
+            field.focus();
+            fireEvent.click(fallback);
+            expect.soft(field).toHaveFocus();
+            const external = screen.getByRole('button', {name: 'Close externally'});
+            if (focusOutside) external.focus();
+            resize(false);
+            if (focusOutside) resize(true);
+            expect.soft(focusOutside ? external : field).toHaveFocus();
+            fireEvent.click(external);
+            expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+            expect(focusOutside ? external : fallback).toHaveFocus();
+        },
+    );
+
+    it('does not take focus when an open docked sidebar becomes compact', async () => {
+        const resize = mockViewport(false);
+        render(
+            <RightSidebarProvider>
+                <OpenRecord />
+                <RightSidebar />
+            </RightSidebarProvider>,
+        );
+        const trigger = screen.getByRole('button', {name: 'Open record'});
+        trigger.focus();
+        fireEvent.click(trigger);
+        await screen.findByRole('button', {name: 'Close docked record'});
+        resize(true);
+        expect(screen.getByRole('button', {name: 'Close compact record'})).toBeVisible();
         expect(trigger).toHaveFocus();
     });
 });

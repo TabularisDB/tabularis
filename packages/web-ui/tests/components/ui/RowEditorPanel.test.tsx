@@ -153,6 +153,65 @@ describe('RowEditorPanel compact form', () => {
         expect(props.onChange.mock.calls).toEqual([['label', null]]);
     });
 
+    it.each([false, true])(
+        'drops a rejected draft on full reversion but allows retry with a remaining difference (%s)',
+        async (retry) => {
+            const onDraftChange = vi.fn();
+            const panel = (
+                <RowEditorPanel
+                    {...props}
+                    compact
+                    columns={columns}
+                    rowData={rowData}
+                    onDraftChange={onDraftChange}
+                />
+            );
+            const {rerender} = await renderWithSlotProbe(panel, []);
+            const label = () =>
+                within(screen.getByRole('group', {name: 'label'})).getByRole('textbox');
+            const comment = within(screen.getByRole('group', {name: 'comment'})).getByRole(
+                'textbox',
+            );
+            const stage = screen.getByRole('button', {name: 'rowEditor.stageChanges'});
+            fireEvent.change(label(), {target: {value: 'rejected'}});
+            fireEvent.change(comment, {target: {value: 'accepted'}});
+            rerender(
+                <RowEditorPanel
+                    {...panel.props}
+                    columns={[{name: 'label', isGenerated: true}, ...columns.slice(1)]}
+                />,
+            );
+            fireEvent.click(stage);
+            expect(props.onChange.mock.calls).toEqual([['comment', 'accepted']]);
+            expect(screen.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+            expect(onDraftChange).toHaveBeenLastCalledWith(true);
+            rerender(panel);
+            expect(label()).toBeEnabled();
+
+            if (retry) {
+                fireEvent.change(comment, {target: {value: 'temporary'}});
+                fireEvent.change(comment, {target: {value: 'accepted'}});
+                fireEvent.change(label(), {target: {value: 'retry'}});
+                expect(screen.getByRole('alert')).toHaveTextContent('dataGrid.pasteNotEditable');
+                expect(onDraftChange).toHaveBeenLastCalledWith(true);
+                fireEvent.click(stage);
+                expect(props.onChange.mock.calls).toEqual([
+                    ['comment', 'accepted'],
+                    ['label', 'retry'],
+                ]);
+                expect(props.onClose).toHaveBeenCalledOnce();
+            } else {
+                fireEvent.change(label(), {target: {value: rowData.label}});
+                expect.soft(onDraftChange).toHaveBeenLastCalledWith(false);
+                expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+                expect(stage).toBeDisabled();
+                fireEvent.change(comment, {target: {value: 'fresh draft'}});
+                expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+                expect(stage).toBeEnabled();
+            }
+        },
+    );
+
     it.each([
         ['generated', true, false],
         ['read-only', false, true],

@@ -4179,6 +4179,11 @@ export const DataGrid = React.memo(function DataGrid({
                 !readonlyProp &&
                 selectedRowIndices.size > 0
             ) {
+                const ownsKeyTarget =
+                    keyTarget === document.body || keyTarget === document.documentElement
+                        ? isActiveGridRef.current
+                        : Boolean(keyTarget && gridActivityRef.current?.contains(keyTarget));
+                if (!ownsKeyTarget) return;
                 e.preventDefault();
                 deleteRowsByIndices(Array.from(selectedRowIndices));
             }

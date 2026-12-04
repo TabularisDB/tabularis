@@ -594,6 +594,44 @@ describe('DataGrid touch interactions and row editor', () => {
         expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     });
 
+    it('limits deletion to the focused grid or the active grid on desktop body focus', () => {
+        viewport(false, false, 820);
+        const markA = vi.fn();
+        const markB = vi.fn();
+        const selectedRows = new Set([0]);
+        render(
+            <RightSidebarProvider>
+                <DataGrid
+                    {...rowProps}
+                    data={[[1, 'Alpha', 'one']]}
+                    selectedRows={selectedRows}
+                    onMarkForDeletion={markA}
+                />
+                <DataGrid
+                    {...rowProps}
+                    data={[[2, 'Beta', 'two']]}
+                    selectedRows={selectedRows}
+                    onMarkForDeletion={markB}
+                />
+            </RightSidebarProvider>,
+        );
+        const [first, second] = screen.getAllByRole('table');
+        fireEvent.mouseDown(first);
+        expect(document.body).toHaveFocus();
+        fireEvent.keyDown(document.body, {key: 'Backspace'});
+        expect(markA.mock.calls).toEqual([[{id: 1}]]);
+        expect.soft(markB).not.toHaveBeenCalled();
+        markA.mockClear();
+        markB.mockClear();
+
+        const grid = second.closest<HTMLElement>('[tabindex="0"]')!;
+        grid.focus();
+        expect(grid).toHaveFocus();
+        fireEvent.keyDown(grid, {key: 'Delete'});
+        expect(markB.mock.calls).toEqual([[{id: 2}]]);
+        expect(markA).not.toHaveBeenCalled();
+    });
+
     it.each([true, false])(
         'resolves the original insertion after refresh (still present=%s)',
         async (present) => {
