@@ -1778,7 +1778,9 @@
     "waiting": "Đang chờ khóa bảo mật — chạm vào khóa để xác nhận."
   },
   "dateInput": {
-    "useShownValue": "Dùng giá trị này"
+    "useShownValue": "Dùng giá trị này",
+    "day": "Ngày",
+    "month": "Tháng"
   },
   "dataGrid": {
     "jumpToColumn": "Nhảy tới cột",
@@ -1855,8 +1857,10 @@
     "exportedRows": "Đã xuất {{count}} dòng",
     "selectColumn": "Chọn cột",
     "deselectColumn": "Bỏ chọn cột",
-    "freezeFirstColumn": "Cố định cột đầu tiên",
-    "unfreezeFirstColumn": "Bỏ cố định cột đầu tiên",
+    "freezeThroughColumn": "Cố định đến cột này",
+    "unfreezeColumns": "Bỏ cố định các cột",
+    "freezeThroughRow": "Cố định đến dòng này",
+    "unfreezeRows": "Bỏ cố định các dòng",
     "columnVisibility": {
       "hideColumn": "Ẩn cột",
       "hideColumns_one": "Ẩn {{count}} cột",
@@ -1873,8 +1877,6 @@
       "hiddenLabel_one": "{{count}} cột đã ẩn",
       "hiddenLabel_other": "{{count}} cột đã ẩn"
     },
-    "freezeFirstRow": "Cố định dòng đầu tiên",
-    "unfreezeFirstRow": "Bỏ cố định dòng đầu tiên",
     "copySelectedColumns": "Sao chép các cột đã chọn ({{count}})",
     "copyRangeN": "Sao chép vùng ({{rows}}×{{cols}})",
     "copyAllRows": "Sao chép tất cả ({{count}})",

@@ -5,6 +5,8 @@ import {render, screen, fireEvent, waitFor} from '@testing-library/react';
 import {TableToolbar} from '../../../src/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
+import {chooseOption, openSelect, selectTriggers} from '../../support/select';
+import {AUTO_REFRESH_INTERVALS} from '../../../src/utils/autoRefresh';
 import {
     getPluginProbeFrames,
     getPluginProbeFrameModules,
@@ -67,12 +69,22 @@ describe('TableToolbar', () => {
                 onRefresh={onRefresh}
             />,
         );
-        const select = screen.getByRole('combobox', {name: 'toolbar.autoRefresh.label'});
-        expect(select).toHaveValue('10000');
-        expect(select.querySelectorAll('option')).toHaveLength(5);
-        fireEvent.change(select, {target: {value: '5000'}});
+        const select = screen.getByRole('button', {name: 'toolbar.autoRefresh.label'});
+        const selectedInterval = () => {
+            openSelect(select);
+            const options = screen.getAllByRole('option');
+            const index = options.findIndex(
+                (option) => option.getAttribute('aria-selected') === 'true',
+            );
+            fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Escape'});
+            return {count: options.length, interval: AUTO_REFRESH_INTERVALS[index]};
+        };
+        expect(selectedInterval()).toEqual({count: 5, interval: 10000});
+        openSelect(select);
+        fireEvent.click(screen.getAllByRole('option')[AUTO_REFRESH_INTERVALS.indexOf(5000)]);
         expect(onChange).toHaveBeenCalledWith(5000);
-        expect(select).toHaveValue('10000');
+        // Controlled: the value only moves when the parent passes a new interval.
+        expect(selectedInterval().interval).toBe(10000);
         fireEvent.click(screen.getByRole('button', {name: 'toolbar.autoRefresh.refresh'}));
         expect(onRefresh).toHaveBeenCalledOnce();
         rerender(
@@ -85,7 +97,7 @@ describe('TableToolbar', () => {
                 refreshDisabled
             />,
         );
-        expect(select).toHaveValue('5000');
+        expect(selectedInterval().interval).toBe(5000);
         expect(screen.getByRole('status')).toHaveTextContent('toolbar.autoRefresh.paused');
         expect(screen.getByRole('button', {name: 'toolbar.autoRefresh.refresh'})).toBeDisabled();
     });
@@ -113,7 +125,7 @@ describe('TableToolbar', () => {
         expect(screen.getAllByRole('button', {name: 'toolbar.autoRefresh.refresh'})).toHaveLength(
             1,
         );
-        const select = screen.getByRole('combobox', {name: 'toolbar.autoRefresh.label'});
+        const select = screen.getByRole('button', {name: 'toolbar.autoRefresh.label'});
         expect(select).not.toHaveAttribute('data-active');
         expect(select).toHaveClass('border-default', 'text-secondary');
 
@@ -135,7 +147,7 @@ describe('TableToolbar', () => {
     it('omits the refresh controls when auto-refresh is not wired', () => {
         render(<TableToolbar {...defaultProps} />);
         expect(screen.queryByRole('button', {name: 'toolbar.autoRefresh.refresh'})).toBeNull();
-        expect(screen.queryByRole('combobox', {name: 'toolbar.autoRefresh.label'})).toBeNull();
+        expect(screen.queryByRole('button', {name: 'toolbar.autoRefresh.label'})).toBeNull();
     });
 
     it('renders with initial values', () => {
@@ -435,9 +447,9 @@ describe('TableToolbar', () => {
                 openPanel();
                 // second row: qty > 5
                 fireEvent.click(screen.getByText('toolbar.addFilter'));
-                const selects = screen.getAllByRole('combobox');
-                fireEvent.change(selects[selects.length - 2], {target: {value: 'qty'}});
-                fireEvent.change(selects[selects.length - 1], {target: {value: '>'}});
+                const selects = selectTriggers();
+                chooseOption(selects[selects.length - 2], 'qty');
+                chooseOption(selects[selects.length - 1], '>');
                 const valueInputs = screen.getAllByPlaceholderText('toolbar.valuePlaceholder');
                 fireEvent.change(valueInputs[1], {target: {value: '5'}});
 
@@ -528,7 +540,10 @@ describe('TableToolbar', () => {
                 />,
             );
             openPanel();
-            fireEvent.change(screen.getByDisplayValue('='), {target: {value: 'contains'}});
+            chooseOption(
+                selectTriggers().find((trigger) => trigger.textContent === '=')!,
+                'toolbar.opContains',
+            );
             fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
                 target: {value: 'ab'},
             });

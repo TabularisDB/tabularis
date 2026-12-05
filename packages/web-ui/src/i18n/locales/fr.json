@@ -1762,7 +1762,9 @@
     "waiting": "En attente de votre clé de sécurité — touchez-la pour confirmer."
   },
   "dateInput": {
-    "useShownValue": "Utiliser cette valeur"
+    "useShownValue": "Utiliser cette valeur",
+    "day": "Jour",
+    "month": "Mois"
   },
   "dataGrid": {
     "jumpToColumn": "Aller à la colonne",
@@ -1841,8 +1843,10 @@
     "exportedRows": "{{count}} ligne(s) exportée(s)",
     "selectColumn": "Sélectionner la colonne",
     "deselectColumn": "Désélectionner la colonne",
-    "freezeFirstColumn": "Figer la première colonne",
-    "unfreezeFirstColumn": "Libérer la première colonne",
+    "freezeThroughColumn": "Figer jusqu’à cette colonne",
+    "unfreezeColumns": "Libérer les colonnes",
+    "freezeThroughRow": "Figer jusqu’à cette ligne",
+    "unfreezeRows": "Libérer les lignes",
     "columnVisibility": {
       "hideColumn": "Masquer la colonne",
       "hideColumns_one": "Masquer {{count}} colonne",
@@ -1859,8 +1863,6 @@
       "hiddenLabel_one": "{{count}} colonne masquée",
       "hiddenLabel_other": "{{count}} colonnes masquées"
     },
-    "freezeFirstRow": "Figer la première ligne",
-    "unfreezeFirstRow": "Libérer la première ligne",
     "resetColumnWidths": "Réinitialiser la largeur des colonnes",
     "copySelectedColumns": "Copier les colonnes sélectionnées ({{count}})",
     "copyRangeN": "Copier la plage ({{rows}}×{{cols}})",

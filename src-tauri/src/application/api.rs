@@ -31,6 +31,28 @@ pub struct ApplicationRequestContext {
     pub cancellation_id: Option<String>,
     pub authorization: AuthorizationLevel,
     pub session_id: Option<Uuid>,
+    pub lease: RequestLease,
+}
+
+/// Holds what the transport admitted a request with, such as its concurrency
+/// permits. Work that can outlive the request keeps a clone, so the admission
+/// lasts until that work ends.
+#[derive(Clone, Default)]
+pub struct RequestLease(Option<Arc<dyn Send + Sync>>);
+
+impl RequestLease {
+    pub fn new(admission: impl Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(admission)))
+    }
+}
+
+impl std::fmt::Debug for RequestLease {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("RequestLease")
+            .field(&self.0.is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -368,6 +390,7 @@ impl ApplicationApi for RuntimeApplicationApi {
             &self.runtime,
             &self.state.export_cancellation,
             context.session_id,
+            context.lease,
             command,
         )
         .await
