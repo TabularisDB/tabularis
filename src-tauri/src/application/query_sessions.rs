@@ -8,6 +8,9 @@ use uuid::Uuid;
 struct Session {
     owner: Option<Uuid>,
     connection_id: String,
+    /// Window scope the run started in, when one was active.
+    /// Rollback filters a `web:` key to that window. Desktop stays shared.
+    caller_key: Option<String>,
     tab_id: String,
     driver: Arc<dyn DatabaseDriver>,
     active_runs: usize,
@@ -15,6 +18,12 @@ struct Session {
     in_transaction: bool,
     /// Set when the driver recorded transaction state while its session lock was held.
     observed: bool,
+}
+
+/// Decrements the session's active-run count when the request ends, including
+/// when the request is cancelled before it can report.
+pub struct SessionRun {
+    key: String,
 }
 
 fn connection_runs() -> &'static Mutex<HashMap<(Option<Uuid>, String), usize>> {
@@ -87,13 +96,16 @@ pub fn register(
     connection_id: &str,
     tab_id: &str,
     driver: Arc<dyn DatabaseDriver>,
-) -> String {
+) -> SessionRun {
     install_transaction_observer();
     let key = key(owner, connection_id, tab_id);
+    let caller_key =
+        crate::application::read_only::current_caller().map(|caller| caller.key().to_string());
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     let session = sessions.entry(key.clone()).or_insert_with(|| Session {
         owner,
         connection_id: connection_id.to_string(),
+        caller_key: caller_key.clone(),
         tab_id: tab_id.to_string(),
         driver,
         active_runs: 0,
@@ -101,8 +113,31 @@ pub fn register(
         in_transaction: false,
         observed: false,
     });
+    // A session created by another window keeps that window's key.
+    if session.caller_key.is_none() {
+        session.caller_key = caller_key;
+    }
     session.active_runs += 1;
-    key
+    SessionRun { key }
+}
+
+impl SessionRun {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+impl Drop for SessionRun {
+    fn drop(&mut self) {
+        let mut sessions = sessions().lock().unwrap_or_else(|error| error.into_inner());
+        let Some(session) = sessions.get_mut(&self.key) else {
+            return;
+        };
+        session.active_runs = session.active_runs.saturating_sub(1);
+        if session.active_runs == 0 && !session.saw_transaction && !session.in_transaction {
+            sessions.remove(&self.key);
+        }
+    }
 }
 
 pub fn report(
@@ -117,26 +152,21 @@ pub fn report(
         let key = key(owner, connection_id, tab_id);
         let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
         let outcome = sessions.get_mut(&key).map(|session| {
-            session.active_runs = session.active_runs.saturating_sub(1);
             // A driver observation was recorded under the session lock. A report
             // that arrives late must not replace it with an older flag.
+            // The active-run count belongs to `SessionRun`, so cancellation
+            // still clears it when this report never runs.
             if !session.observed {
                 session.in_transaction = in_transaction;
                 session.saw_transaction |= in_transaction;
             }
-            let visible = session.in_transaction;
-            let remove = session.active_runs == 0 && !session.saw_transaction;
-            (visible, remove)
+            session.in_transaction
         });
-        let Some((visible, remove)) = outcome else {
-            drop(sessions);
+        drop(sessions);
+        let Some(visible) = outcome else {
             emit_state(runtime, owner, tab_id, in_transaction);
             return;
         };
-        if remove {
-            sessions.remove(&key);
-        }
-        drop(sessions);
         emit_state(runtime, owner, tab_id, visible);
         return;
     }
@@ -171,11 +201,21 @@ pub async fn release(
 }
 
 fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<(String, Session)> {
+    take_matching_filtered(owner, connection_id, None)
+}
+
+fn take_matching_filtered(
+    owner: Option<Uuid>,
+    connection_id: Option<&str>,
+    caller_key: Option<&str>,
+) -> Vec<(String, Session)> {
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     let keys: Vec<_> = sessions
         .iter()
         .filter(|(_, session)| {
-            session.owner == owner && connection_id.is_none_or(|id| session.connection_id == id)
+            session.owner == owner
+                && connection_id.is_none_or(|id| session.connection_id == id)
+                && caller_key.is_none_or(|key| session.caller_key.as_deref() == Some(key))
         })
         .map(|(key, _)| key.clone())
         .collect();
@@ -227,8 +267,15 @@ pub async fn rollback_connection(
     runtime: &RuntimeContext,
     owner: Option<Uuid>,
     connection_id: &str,
+    caller_key: Option<&str>,
 ) {
-    let released = take_matching(owner, Some(connection_id));
+    // Web windows share an authenticated session id. Roll back only the window
+    // that asked. Desktop windows share `owner == None` and stay together.
+    let released = if caller_key.is_some_and(|key| key.starts_with("web:")) {
+        take_matching_filtered(owner, Some(connection_id), caller_key)
+    } else {
+        take_matching(owner, Some(connection_id))
+    };
     for (key, session) in released {
         emit_state(runtime, owner, &session.tab_id, false);
         session.driver.release_session(&key).await;

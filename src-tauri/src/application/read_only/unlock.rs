@@ -43,6 +43,10 @@ impl Caller {
             owner: Some(session_id),
         }
     }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
 }
 
 pub async fn scope<F: Future>(caller: Caller, future: F) -> F::Output {
@@ -261,6 +265,7 @@ fn evaluate(
     }
     let plan = CleanupPlan {
         owner: grant.owner,
+        caller_key: caller.key.clone(),
         connection_id: connection_id.to_string(),
         driver: grant.driver.clone(),
         rollback,
@@ -271,6 +276,7 @@ fn evaluate(
 
 struct CleanupPlan {
     owner: Option<Uuid>,
+    caller_key: String,
     connection_id: String,
     driver: String,
     rollback: bool,
@@ -303,15 +309,26 @@ fn spawn_cleanup(runtime: RuntimeContext, plan: CleanupPlan) {
 
 async fn finish_cleanup(runtime: RuntimeContext, plan: CleanupPlan) {
     if plan.rollback {
-        query_sessions::rollback_connection(&runtime, plan.owner, &plan.connection_id).await;
+        // Web windows share an owner. The caller key limits the rollback to
+        // the window that asked. Desktop windows stay shared.
+        query_sessions::rollback_connection(
+            &runtime,
+            plan.owner,
+            &plan.connection_id,
+            Some(&plan.caller_key),
+        )
+        .await;
     }
-    // Another window may still hold a grant. Roll back only the caller above,
-    // and leave the shared writable pool open.
+    // Another window may still hold a grant. Leave its writable pool open.
     if grants_for_connection(&plan.connection_id) {
         return;
     }
-    if !plan.rollback {
-        query_sessions::rollback_connection(&runtime, plan.owner, &plan.connection_id).await;
+    // Last grant: release every remaining pinned session before the pool
+    // closes, including a window that did not ask for this rollback.
+    query_sessions::rollback_connection(&runtime, plan.owner, &plan.connection_id, None).await;
+    // A new grant can start while that rollback is awaited.
+    if grants_for_connection(&plan.connection_id) {
+        return;
     }
     crate::pool_manager::close_writable_pools_for_connection_id(&plan.driver, &plan.connection_id)
         .await;
@@ -378,6 +395,7 @@ pub async fn revoke_desktop_window(runtime: &RuntimeContext, window_label: &str)
             .filter_map(|key| {
                 grants.remove(&key).map(|grant| CleanupPlan {
                     owner: grant.owner,
+                    caller_key: key.0.clone(),
                     connection_id: key.1,
                     driver: grant.driver,
                     rollback: false,

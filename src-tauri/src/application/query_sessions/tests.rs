@@ -27,9 +27,9 @@ async fn owner_cleanup_preserves_other_browsers_and_desktop() {
     clear_owner(first);
     {
         let sessions = sessions().lock().unwrap();
-        assert!(!sessions.contains_key(&own));
-        assert!(sessions.contains_key(&other));
-        assert!(sessions.contains_key(&desktop));
+        assert!(!sessions.contains_key(own.key()));
+        assert!(sessions.contains_key(other.key()));
+        assert!(sessions.contains_key(desktop.key()));
     }
     take_matching(Some(second), None);
     take_matching(None, Some("isolation-test-db"));
@@ -48,7 +48,8 @@ fn overlapping_read_completion_keeps_later_transaction_registered() {
     );
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let key = register(owner, "db", "tab", driver.clone());
+    let run = register(owner, "db", "tab", driver.clone());
+    let key = run.key().to_string();
     register(owner, "db", "tab", driver);
     report(&runtime, owner, "db", Some("tab"), false);
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
@@ -75,7 +76,8 @@ fn out_of_order_completions_keep_later_transaction_registered() {
     );
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let key = register(owner, "db", "tab", driver.clone());
+    let run = register(owner, "db", "tab", driver.clone());
+    let key = run.key().to_string();
     register(owner, "db", "tab", driver);
     report(&runtime, owner, "db", Some("tab"), true);
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
@@ -102,9 +104,9 @@ async fn release_connection_counts_only_that_connections_sessions() {
     );
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    register(owner, "release-count-db", "tab-1", driver.clone());
-    register(owner, "release-count-db", "tab-2", driver.clone());
-    register(owner, "release-count-other", "tab-1", driver);
+    let _first = register(owner, "release-count-db", "tab-1", driver.clone());
+    let _second = register(owner, "release-count-db", "tab-2", driver.clone());
+    let _other = register(owner, "release-count-other", "tab-1", driver);
     assert_eq!(
         release_connection(&runtime, owner, "release-count-db").await,
         2
@@ -114,4 +116,53 @@ async fn release_connection_counts_only_that_connections_sessions() {
         0
     );
     assert_eq!(take_matching(owner, None).len(), 1);
+}
+
+#[test]
+fn cancelled_run_clears_its_active_count_without_a_report() {
+    let owner = Some(Uuid::new_v4());
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let connection_id = format!("cancel-db-{owner:?}");
+    let run = register(owner, &connection_id, "tab", driver);
+    let key = run.key().to_string();
+    assert!(connection_busy(owner, &connection_id));
+    drop(run);
+    assert!(!connection_busy(owner, &connection_id));
+    assert!(!sessions().lock().unwrap().contains_key(&key));
+}
+
+#[tokio::test]
+async fn web_rollback_keeps_another_windows_session() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    let owner = Uuid::new_v4();
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let connection_id = format!("rollback-window-{owner}");
+    let left = crate::application::read_only::scope(
+        crate::application::read_only::Caller::web(owner, "left"),
+        async { register(Some(owner), &connection_id, "tab-left", driver.clone()) },
+    )
+    .await;
+    let right = crate::application::read_only::scope(
+        crate::application::read_only::Caller::web(owner, "right"),
+        async { register(Some(owner), &connection_id, "tab-right", driver) },
+    )
+    .await;
+    rollback_connection(
+        &runtime,
+        Some(owner),
+        &connection_id,
+        Some(&format!("web:{owner}:left")),
+    )
+    .await;
+    let sessions = sessions().lock().unwrap();
+    assert!(!sessions.contains_key(left.key()));
+    assert!(sessions.contains_key(right.key()));
 }

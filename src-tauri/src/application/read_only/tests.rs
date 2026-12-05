@@ -516,7 +516,8 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
         }
 
         let driver = std::sync::Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-        crate::application::query_sessions::register(None, "protected", "tab", driver);
+        let session =
+            crate::application::query_sessions::register(None, "protected", "tab", driver);
         crate::application::query_sessions::report(&runtime, None, "protected", Some("tab"), true);
         unlock::set_now_for_test(Some(unlock::unix(2_000)));
         unlock::execute(
@@ -555,6 +556,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
         .unwrap();
         assert!(deferred.active && deferred.held_for_transaction);
         crate::application::query_sessions::report(&runtime, None, "protected", Some("tab"), false);
+        drop(session);
         let locked_after_query =
             unlock::execute(&runtime, "protected", unlock::WriteUnlockCommand::Status)
                 .await

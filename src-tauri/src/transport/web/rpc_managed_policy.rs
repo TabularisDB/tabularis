@@ -31,6 +31,9 @@ pub(super) fn access(command: RpcCommand) -> ManagedAccess {
         RpcCommand::Connection(command) => connection_access(command),
         RpcCommand::ConnectionFiles(command) => connection_files_access(command),
         RpcCommand::Tunnel(command) => tunnel_access(command),
+        // A temporary write grant overrides the saved read-only policy. Managed
+        // mode allows that only for a caller who may update the connection.
+        RpcCommand::WriteUnlock(_) => ManagedAccess::Action(ConnectionAction::Update),
         RpcCommand::IsDebugMode
         | RpcCommand::GetConnections
         | RpcCommand::CancelQuery
@@ -50,7 +53,6 @@ pub(super) fn access(command: RpcCommand) -> ManagedAccess {
         | RpcCommand::Metadata(_)
         | RpcCommand::DatabaseObject(_)
         | RpcCommand::Query(_)
-        | RpcCommand::WriteUnlock(_)
         | RpcCommand::Record(_)
         | RpcCommand::Persistence(_)
         | RpcCommand::Productivity(_)

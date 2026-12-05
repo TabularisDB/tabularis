@@ -1281,7 +1281,7 @@ pub async fn execute_read_only_query(
     page: u32,
     schema: Option<&str>,
 ) -> Result<QueryResult, String> {
-    let mut in_flight = InFlight::new(acquire_pg_client(params, schema).await?, params);
+    let mut in_flight = InFlight::new(acquire_pg_client(params, schema).await?, params, None);
     let client = in_flight.client.as_ref().expect("set above");
     client
         .batch_execute("BEGIN READ ONLY")
@@ -1388,7 +1388,7 @@ pub async fn execute_batch_in_session(
         Some(client) => client,
         None => acquire_pg_client(params, schema).await?,
     };
-    let mut in_flight = InFlight::new(client, params);
+    let mut in_flight = InFlight::new(client, params, session_id);
     let client = in_flight.client.as_ref().expect("set above");
 
     let mut results = Vec::with_capacity(queries.len());
@@ -1430,13 +1430,19 @@ pub async fn execute_batch_in_session(
 struct InFlight<'a> {
     client: Option<deadpool_postgres::Client>,
     params: &'a ConnectionParams,
+    session_id: Option<String>,
 }
 
 impl<'a> InFlight<'a> {
-    fn new(client: deadpool_postgres::Client, params: &'a ConnectionParams) -> Self {
+    fn new(
+        client: deadpool_postgres::Client,
+        params: &'a ConnectionParams,
+        session_id: Option<&str>,
+    ) -> Self {
         Self {
             client: Some(client),
             params,
+            session_id: session_id.map(str::to_string),
         }
     }
 }
@@ -1446,6 +1452,13 @@ impl Drop for InFlight<'_> {
         let Some(client) = self.client.take() else {
             return;
         };
+        // The client is still here, so this run is closing the connection
+        // (cancel or timeout) and the server will end its transaction. Record
+        // that before the session lock drops. A finished run takes the client
+        // out first, so it does not overwrite the flag it already published.
+        if let Some(id) = self.session_id.as_deref() {
+            session::observe_transaction(id, false);
+        }
         // Closing the connection alone does not stop the statement: the
         // server only notices the client is gone when it next writes to it.
         match tokio::runtime::Handle::try_current() {

@@ -299,9 +299,6 @@ pub async fn execute_query(
     query_session_id: Option<String>,
     database: Option<String>,
 ) -> Result<QueryResult, String> {
-    let _connection_run = query_session_id
-        .is_none()
-        .then(|| super::query_sessions::begin_connection_run(scope.session_id, &connection_id));
     log::info!(
         "Executing query on connection: {} | Query: {}",
         connection_id,
@@ -313,13 +310,18 @@ pub async fn execute_query(
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
+    // Count the run only after the grant check. A run registered earlier would
+    // look busy and keep an expired grant alive.
+    let _connection_run = query_session_id
+        .is_none()
+        .then(|| super::query_sessions::begin_connection_run(scope.session_id, &connection_id));
 
     let effective_limit = response_limit(policy, limit);
     let driver_session = query_session_id.as_deref().map(|id| {
         super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
     });
     let session_driver = driver.clone();
-    let task_session = driver_session.clone();
+    let task_session = driver_session.as_ref().map(|run| run.key().to_string());
     let task = tokio::spawn(async move {
         if params.read_only {
             if let Some(id) = task_session.as_deref() {
@@ -354,7 +356,7 @@ pub async fn execute_query(
     );
     let result = task.await;
     if !matches!(&result, Ok(Ok(_))) {
-        if let Some(id) = driver_session.as_deref() {
+        if let Some(id) = task_session.as_deref() {
             let in_transaction = session_driver
                 .session_in_transaction(id)
                 .await
@@ -466,9 +468,6 @@ pub async fn execute_query_batch(
     batch_id: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<BatchStatementResult>, String> {
-    let _connection_run = query_session_id
-        .is_none()
-        .then(|| super::query_sessions::begin_connection_run(scope.session_id, &connection_id));
     log::info!(
         "Executing query batch on connection: {} | {} statement(s)",
         connection_id,
@@ -489,6 +488,11 @@ pub async fn execute_query_batch(
     for query in &sanitized_queries {
         super::read_only::validate_query(driver.as_ref(), &params, query).await?;
     }
+    // Count the run only after the grant check. A run registered earlier would
+    // look busy and keep an expired grant alive.
+    let _connection_run = query_session_id
+        .is_none()
+        .then(|| super::query_sessions::begin_connection_run(scope.session_id, &connection_id));
 
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
@@ -510,7 +514,7 @@ pub async fn execute_query_batch(
         super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
     });
     let session_driver = driver.clone();
-    let task_session = driver_session.clone();
+    let task_session = driver_session.as_ref().map(|run| run.key().to_string());
     let task = tokio::spawn(async move {
         if params.read_only {
             if let Some(id) = task_session.as_deref() {
@@ -555,7 +559,7 @@ pub async fn execute_query_batch(
     );
     let result = task.await;
     if !matches!(&result, Ok(Ok(_))) {
-        if let Some(id) = driver_session.as_deref() {
+        if let Some(id) = task_session.as_deref() {
             let in_transaction = session_driver
                 .session_in_transaction(id)
                 .await
