@@ -22,6 +22,7 @@ const listeners = new Set<() => void>();
 const epochs = new Map<string, number>();
 
 export const WINDOW_ID_STORAGE_KEY = 'tabularis.window-id';
+export const WINDOW_ID_LOCK_KEY = 'tabularis.window-id.lock';
 
 const WINDOW_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -32,32 +33,74 @@ function randomWindowId(): string {
     return random.replace(/-/g, '').slice(0, 80);
 }
 
-type WindowIdStorage = {
+export type WindowIdStorage = {
     getItem(key: string): string | null;
     setItem(key: string, value: string): void;
+    removeItem(key: string): void;
 };
 
-/** Reuse the id for this page session, including a reload that restores editor tabs. */
+/** Read sessionStorage without throwing when the browser denies access. */
+export function sessionStorageOrNull(): WindowIdStorage | null {
+    try {
+        return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+    } catch {
+        return null;
+    }
+}
+
+function claimWindowId(storage: WindowIdStorage | null, id: string): void {
+    try {
+        storage?.setItem(WINDOW_ID_STORAGE_KEY, id);
+        storage?.setItem(WINDOW_ID_LOCK_KEY, '1');
+    } catch {
+        // Private mode can reject storage. The id still identifies this page.
+    }
+}
+
+/**
+ * Reuse the id after a reload of this page. A duplicated tab copies
+ * sessionStorage, including the lock, so it receives a new id.
+ */
 export function windowIdFrom(storage: WindowIdStorage | null): string {
     try {
         const existing = storage?.getItem(WINDOW_ID_STORAGE_KEY);
-        if (existing && WINDOW_ID_PATTERN.test(existing)) return existing;
+        const locked = Boolean(storage?.getItem(WINDOW_ID_LOCK_KEY));
+        if (existing && WINDOW_ID_PATTERN.test(existing) && !locked) {
+            claimWindowId(storage, existing);
+            return existing;
+        }
     } catch {
         return randomWindowId();
     }
     const created = randomWindowId();
-    try {
-        storage?.setItem(WINDOW_ID_STORAGE_KEY, created);
-    } catch {
-        // Private mode can reject storage. The id still identifies this page.
-    }
+    claimWindowId(storage, created);
     return created;
 }
 
+type WindowIdEventTarget = {
+    addEventListener(type: 'pagehide', listener: (event: {persisted: boolean}) => void): void;
+};
+
+/** Drop the lock on a real unload so the next load of this page can reuse the id. */
+export function bindWindowIdLifecycle(
+    storage: WindowIdStorage | null,
+    target: WindowIdEventTarget | null,
+): void {
+    if (!storage || !target) return;
+    target.addEventListener('pagehide', (event) => {
+        if (event.persisted) return;
+        try {
+            storage.removeItem(WINDOW_ID_LOCK_KEY);
+        } catch {
+            // Storage can be denied after load.
+        }
+    });
+}
+
 /** One id per page session. The server pairs it with the web session. */
-export const tabularisWindowId = windowIdFrom(
-    typeof sessionStorage === 'undefined' ? null : sessionStorage,
-);
+const windowIdStorage = sessionStorageOrNull();
+export const tabularisWindowId = windowIdFrom(windowIdStorage);
+bindWindowIdLifecycle(windowIdStorage, typeof window === 'undefined' ? null : window);
 
 export function subscribeWriteUnlock(listener: () => void): () => void {
     listeners.add(listener);

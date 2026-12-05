@@ -1,17 +1,33 @@
 import {afterEach, describe, expect, it} from 'vitest';
 import {
     applyWriteUnlockStatus,
+    bindWindowIdLifecycle,
     bumpWriteUnlockEpoch,
     clearWriteUnlockForTest,
     formatUnlockRemaining,
     isTemporaryWriteUnlocked,
+    sessionStorageOrNull,
+    WINDOW_ID_LOCK_KEY,
     WINDOW_ID_STORAGE_KEY,
     tabularisWindowId,
     windowIdFrom,
     writeUnlockEpoch,
     writeUnlockSnapshot,
     writeUnlockStatus,
+    type WindowIdStorage,
 } from '@/utils/writeUnlock';
+
+function memoryStorage(values: Map<string, string>): WindowIdStorage {
+    return {
+        getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => {
+            values.set(key, value);
+        },
+        removeItem: (key) => {
+            values.delete(key);
+        },
+    };
+}
 
 const active = {
     active: true,
@@ -50,20 +66,86 @@ describe('temporary write unlock state', () => {
 
     it('keeps the window id across a reload of the same page session', () => {
         const values = new Map<string, string>();
-        const storage = {
-            getItem: (key: string) => values.get(key) ?? null,
-            setItem: (key: string, value: string) => {
-                values.set(key, value);
-            },
-        };
+        const storage = memoryStorage(values);
         const first = windowIdFrom(storage);
         expect(first).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
         expect(values.get(WINDOW_ID_STORAGE_KEY)).toBe(first);
+        expect(values.get(WINDOW_ID_LOCK_KEY)).toBe('1');
+        values.delete(WINDOW_ID_LOCK_KEY);
         expect(windowIdFrom(storage)).toBe(first);
+        expect(values.get(WINDOW_ID_LOCK_KEY)).toBe('1');
         values.set(WINDOW_ID_STORAGE_KEY, 'not a window id');
+        values.delete(WINDOW_ID_LOCK_KEY);
         const replaced = windowIdFrom(storage);
         expect(replaced).not.toBe('not a window id');
         expect(replaced).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
+    });
+
+    it('gives a duplicated tab its own window id', () => {
+        const values = new Map<string, string>();
+        const storage = memoryStorage(values);
+        const first = windowIdFrom(storage);
+        const duplicate = windowIdFrom(storage);
+        expect(duplicate).not.toBe(first);
+        expect(duplicate).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
+        expect(values.get(WINDOW_ID_STORAGE_KEY)).toBe(duplicate);
+    });
+
+    it('clears the lock on unload so a reload can reuse the id', () => {
+        const values = new Map<string, string>();
+        const storage = memoryStorage(values);
+        const listeners: Array<(event: {persisted: boolean}) => void> = [];
+        const target = {
+            addEventListener(_type: 'pagehide', listener: (event: {persisted: boolean}) => void) {
+                listeners.push(listener);
+            },
+        };
+        const id = windowIdFrom(storage);
+        bindWindowIdLifecycle(storage, target);
+        for (const listener of listeners) listener({persisted: true});
+        expect(values.get(WINDOW_ID_LOCK_KEY)).toBe('1');
+        for (const listener of listeners) listener({persisted: false});
+        expect(values.has(WINDOW_ID_LOCK_KEY)).toBe(false);
+        expect(windowIdFrom(storage)).toBe(id);
+    });
+
+    it('creates an in-memory window id when storage is unavailable', () => {
+        expect(windowIdFrom(null)).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
+        const storage: WindowIdStorage = {
+            getItem: () => {
+                throw new Error('denied');
+            },
+            setItem: () => {
+                throw new Error('denied');
+            },
+            removeItem: () => {
+                throw new Error('denied');
+            },
+        };
+        expect(windowIdFrom(storage)).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
+    });
+
+    it('returns null when the sessionStorage getter throws', () => {
+        const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+        Object.defineProperty(globalThis, 'sessionStorage', {
+            configurable: true,
+            get() {
+                throw new Error('denied');
+            },
+        });
+        try {
+            expect(sessionStorageOrNull()).toBeNull();
+        } finally {
+            if (original) {
+                Object.defineProperty(globalThis, 'sessionStorage', original);
+            } else {
+                Object.defineProperty(globalThis, 'sessionStorage', {
+                    configurable: true,
+                    writable: true,
+                    value: jsdom.window.sessionStorage,
+                });
+            }
+        }
     });
 
     it('bumps the epoch when a grant or lock replaces a poll', () => {

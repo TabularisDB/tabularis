@@ -207,14 +207,21 @@ pub async fn sweep_idle() {
 /// Roll back and release the connection pinned to `session_id`, if any,
 /// after any run still in flight for it finishes.
 ///
-/// Called when the tab closes or the user discards the transaction.
+/// The slot is taken out of the map before waiting, so a later run that
+/// reuses this session id pins a new slot and is not rolled back with the
+/// detached one. Called when the tab closes or grant cleanup discards the
+/// transaction.
 pub async fn release(session_id: &str) {
-    let mut slot = lock(session_id).await;
-    let client = slot.take();
+    let slot = sessions().lock().await.remove(session_id);
+    let Some(slot) = slot else {
+        return;
+    };
+    let mut guard = slot.lock_owned().await;
+    let client = guard.take();
     if let Some(client) = client {
         log::info!("PostgreSQL: releasing pinned session {session_id}");
         observe_transaction(session_id, false);
-        drop(slot);
+        drop(guard);
         rollback_and_release(client).await;
     }
 }

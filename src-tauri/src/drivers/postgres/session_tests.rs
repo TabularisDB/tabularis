@@ -31,6 +31,43 @@ async fn different_sessions_do_not_block_each_other() {
 }
 
 #[tokio::test]
+async fn release_does_not_take_a_slot_opened_after_detach() {
+    let held = lock("session-tests-release-reuse").await;
+    let releaser = tokio::spawn(async {
+        super::release("session-tests-release-reuse").await;
+    });
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            if !super::sessions()
+                .lock()
+                .await
+                .contains_key("session-tests-release-reuse")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("release removes the slot from the map before waiting");
+    // The old slot is gone from the map, so a new grant's run must not wait
+    // for that release and must not share the pin cleanup will roll back.
+    let fresh = tokio::time::timeout(Duration::from_secs(1), lock("session-tests-release-reuse"))
+        .await
+        .expect("a new pin after detach uses a new slot");
+    assert!(
+        !releaser.is_finished(),
+        "release still waits for the detached slot"
+    );
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(1), releaser)
+        .await
+        .expect("release finishes once the detached slot is free")
+        .unwrap();
+    drop(fresh);
+}
+
+#[tokio::test]
 async fn sweep_keeps_a_slot_that_a_run_holds() {
     let held = lock("session-tests-held").await;
     sweep_idle().await;
