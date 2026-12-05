@@ -3972,7 +3972,22 @@
     "description": "Bloqueia gravações nesta conexão. Os scripts de inicialização são ignorados neste modo.",
     "unsupported": "Este driver não oferece consultas protegidas somente leitura.",
     "writeBlocked": "Esta conexão é somente leitura. Desative este modo nas configurações para permitir gravações.",
-    "banner": "{{name}} — somente leitura"
+    "banner": "{{name}} — somente leitura",
+    "allowWrites": "Permitir gravações",
+    "durationLabel": "Duração",
+    "duration1": "1 minuto",
+    "duration5": "5 minutos",
+    "duration15": "15 minutos",
+    "confirmTitle": "Permitir gravações temporariamente",
+    "confirmBody": "As gravações ficam só nesta janela. A conexão salva continua somente leitura e a sessão extra fecha quando o tempo acaba.",
+    "confirmProduction": "Esta é uma conexão de produção. As gravações ainda pedem confirmação.",
+    "confirmAction": "Permitir gravações",
+    "lockNow": "Bloquear agora",
+    "unlockedBanner": "{{name}} — gravações permitidas ({{time}})",
+    "heldBanner": "{{name}} — transação aberta, o bloqueio está aguardando",
+    "rollbackAndLock": "Reverter e bloquear",
+    "heldHint": "Uma transação aberta mantém as gravações disponíveis. Reverta-a para bloquear ou conclua-a antes.",
+    "closeDialog": "Fechar"
   },
   "columnUsage": {
     "title": "Usos da coluna",

@@ -50,6 +50,7 @@ pub(super) fn access(command: RpcCommand) -> ManagedAccess {
         | RpcCommand::Metadata(_)
         | RpcCommand::DatabaseObject(_)
         | RpcCommand::Query(_)
+        | RpcCommand::WriteUnlock(_)
         | RpcCommand::Record(_)
         | RpcCommand::Persistence(_)
         | RpcCommand::Productivity(_)

@@ -133,7 +133,22 @@
     "description": "Bloque les écritures sur cette connexion. Les scripts de démarrage sont ignorés dans ce mode.",
     "unsupported": "Ce pilote ne prend pas en charge les requêtes protégées en lecture seule.",
     "writeBlocked": "Cette connexion est en lecture seule. Désactivez ce mode dans ses paramètres pour autoriser les écritures.",
-    "banner": "{{name}} — mode lecture seule"
+    "banner": "{{name}} — mode lecture seule",
+    "allowWrites": "Autoriser les écritures",
+    "durationLabel": "Durée",
+    "duration1": "1 minute",
+    "duration5": "5 minutes",
+    "duration15": "15 minutes",
+    "confirmTitle": "Autoriser les écritures temporairement",
+    "confirmBody": "Les écritures restent limitées à cette fenêtre. La connexion enregistrée reste en lecture seule et la session supplémentaire se ferme à la fin du délai.",
+    "confirmProduction": "Ceci est une connexion de production. Les écritures demandent toujours une confirmation.",
+    "confirmAction": "Autoriser les écritures",
+    "lockNow": "Verrouiller maintenant",
+    "unlockedBanner": "{{name}} — écritures autorisées ({{time}})",
+    "heldBanner": "{{name}} — transaction ouverte, le verrouillage attend",
+    "rollbackAndLock": "Annuler et verrouiller",
+    "heldHint": "Une transaction ouverte maintient les écritures. Annulez-la pour verrouiller, ou terminez-la d'abord.",
+    "closeDialog": "Fermer"
   },
   "textStats": {
     "characters": "Caractères : {{count}}",

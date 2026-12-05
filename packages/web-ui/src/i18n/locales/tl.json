@@ -133,7 +133,22 @@
     "description": "Hinaharangan ang pagsusulat sa koneksyong ito. Nilalaktawan ang mga startup script habang naka-enable.",
     "unsupported": "Hindi sinusuportahan ng driver na ito ang mga protektadong read-only na query.",
     "writeBlocked": "Read-only ang koneksyong ito. I-disable ang mode na ito sa mga setting nito upang payagan ang pagsusulat.",
-    "banner": "{{name}} — read-only"
+    "banner": "{{name}} — read-only",
+    "allowWrites": "Payagan ang pagsulat",
+    "durationLabel": "Tagal",
+    "duration1": "1 minuto",
+    "duration5": "5 minuto",
+    "duration15": "15 minuto",
+    "confirmTitle": "Pansamantalang payagan ang pagsulat",
+    "confirmBody": "Ang pagsulat ay sa window na ito lamang. Nananatiling read-only ang naka-save na koneksyon, at magsasara ang karagdagang session kapag natapos ang oras.",
+    "confirmProduction": "Produksyon ang koneksyong ito. Hihiling pa rin ng kumpirmasyon ang pagsulat.",
+    "confirmAction": "Payagan ang pagsulat",
+    "lockNow": "I-lock ngayon",
+    "unlockedBanner": "{{name}} — pinapayagan ang pagsulat ({{time}})",
+    "heldBanner": "{{name}} — bukas na transaksyon, naghihintay ang lock",
+    "rollbackAndLock": "I-roll back at i-lock",
+    "heldHint": "May bukas na transaksyon na pinapanatili ang pagsulat. I-roll back ito para i-lock, o tapusin muna ito.",
+    "closeDialog": "Isara"
   },
   "textStats": {
     "characters": "Mga character: {{count}}",

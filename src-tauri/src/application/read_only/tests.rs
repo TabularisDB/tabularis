@@ -392,3 +392,170 @@ async fn read_only_native_dumps_match_writable_dumps_across_page_boundaries() {
         );
     }
 }
+
+#[tokio::test]
+async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_connection() {
+    use crate::application::queries::{execute_query, QueryRequestScope, QueryResponsePolicy};
+    use super::unlock::{self, Caller};
+    let (_temp, runtime, _params) = fixture().await;
+    struct ResetClock;
+    impl Drop for ResetClock {
+        fn drop(&mut self) {
+            unlock::clear_grants_for_test();
+        }
+    }
+    let _reset = ResetClock;
+    unlock::clear_grants_for_test();
+    let cancellation = crate::commands::QueryCancellationState::default();
+    let saved =
+        crate::application::connections::load_connections(&runtime.paths.connections_file())
+            .unwrap()
+            .into_iter()
+            .find(|connection| connection.id == "protected")
+            .unwrap();
+    assert!(saved.params.read_only);
+    assert_eq!(
+        saved.params.startup_script.as_deref(),
+        Some("INSERT INTO items VALUES (99)")
+    );
+
+    let rejected = unlock::execute(
+        &runtime,
+        "protected",
+        unlock::WriteUnlockCommand::Grant { minutes: 2 },
+    )
+    .await;
+    assert!(rejected.is_err());
+
+    unlock::scope(Caller::desktop("main"), async {
+        assert!(unlock::execute(
+            &runtime,
+            "protected",
+            unlock::WriteUnlockCommand::Grant { minutes: 2 },
+        )
+        .await
+        .unwrap_err()
+        .contains("1, 5 or 15"));
+
+        let status = unlock::execute(
+            &runtime,
+            "protected",
+            unlock::WriteUnlockCommand::Grant { minutes: 5 },
+        )
+        .await
+        .unwrap();
+        assert!(status.active);
+        assert!(status.remaining_seconds > 4 * 60);
+
+        execute_query(
+            &runtime,
+            &cancellation,
+            QueryRequestScope::DESKTOP,
+            QueryResponsePolicy::Unbounded,
+            "protected".into(),
+            "INSERT INTO items VALUES (1)".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    })
+    .await;
+
+    let still_saved =
+        crate::application::connections::load_connections(&runtime.paths.connections_file())
+            .unwrap()
+            .into_iter()
+            .find(|connection| connection.id == "protected")
+            .unwrap();
+    assert!(still_saved.params.read_only);
+    assert_eq!(
+        still_saved.params.startup_script.as_deref(),
+        Some("INSERT INTO items VALUES (99)")
+    );
+
+    unlock::scope(Caller::desktop("other"), async {
+        let error = execute_query(
+            &runtime,
+            &cancellation,
+            QueryRequestScope::DESKTOP,
+            QueryResponsePolicy::Unbounded,
+            "protected".into(),
+            "INSERT INTO items VALUES (2)".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("read-only"), "{error}");
+    })
+    .await;
+
+    unlock::scope(Caller::desktop("main"), async {
+        unlock::set_now_for_test(Some(unlock::unix(1_000)));
+        unlock::execute(
+            &runtime,
+            "protected",
+            unlock::WriteUnlockCommand::Grant { minutes: 1 },
+        )
+        .await
+        .unwrap();
+        unlock::set_now_for_test(Some(unlock::unix(1_000 + 61)));
+        let expired = unlock::execute(&runtime, "protected", unlock::WriteUnlockCommand::Status)
+            .await
+            .unwrap();
+        assert!(!expired.active);
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+
+        let driver = std::sync::Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+        crate::application::query_sessions::register(None, "protected", "tab", driver);
+        crate::application::query_sessions::report(&runtime, None, "protected", Some("tab"), true);
+        unlock::set_now_for_test(Some(unlock::unix(2_000)));
+        unlock::execute(
+            &runtime,
+            "protected",
+            unlock::WriteUnlockCommand::Grant { minutes: 1 },
+        )
+        .await
+        .unwrap();
+        unlock::set_now_for_test(Some(unlock::unix(2_000 + 120)));
+        let held = unlock::execute(&runtime, "protected", unlock::WriteUnlockCommand::Status)
+            .await
+            .unwrap();
+        assert!(held.active && held.held_for_transaction);
+        execute_query(
+            &runtime,
+            &cancellation,
+            QueryRequestScope::DESKTOP,
+            QueryResponsePolicy::Unbounded,
+            "protected".into(),
+            "INSERT INTO items VALUES (3)".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let locked = unlock::execute(
+            &runtime,
+            "protected",
+            unlock::WriteUnlockCommand::Lock { rollback: true },
+        )
+        .await
+        .unwrap();
+        assert!(!locked.active);
+    })
+    .await;
+
+    unlock::clear_grants_for_test();
+}

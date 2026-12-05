@@ -133,7 +133,22 @@
       "description": "阻止透過此連線寫入。啟用時略過啟動指令碼。",
       "unsupported": "此驅動程式不支援受保護的唯讀查詢。",
       "writeBlocked": "此連線為唯讀。請在連線設定中停用此模式以允許寫入。",
-      "banner": "{{name}} — 唯讀模式"
+      "banner": "{{name}} — 唯讀模式",
+      "allowWrites": "允許寫入",
+      "durationLabel": "時長",
+      "duration1": "1 分鐘",
+      "duration5": "5 分鐘",
+      "duration15": "15 分鐘",
+      "confirmTitle": "暫時允許寫入",
+      "confirmBody": "寫入只在此視窗有效。已儲存的連線仍為唯讀，時間結束後會關閉額外的工作階段。",
+      "confirmProduction": "這是生產連線。寫入仍會要求確認。",
+      "confirmAction": "允許寫入",
+      "lockNow": "立即鎖定",
+      "unlockedBanner": "{{name}} — 允許寫入 ({{time}})",
+      "heldBanner": "{{name}} — 有未完成的交易，鎖定正在等待",
+      "rollbackAndLock": "復原並鎖定",
+      "heldHint": "未完成的交易讓寫入保持可用。復原後即可鎖定，或先完成該交易。",
+      "closeDialog": "關閉"
     },
     "textStats": {
       "characters": "字元數:{{count}}",

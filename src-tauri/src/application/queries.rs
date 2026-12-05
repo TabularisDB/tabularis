@@ -821,15 +821,20 @@ pub(super) async fn driver_and_params(
 ) -> Result<(Arc<dyn DatabaseDriver>, crate::models::ConnectionParams), String> {
     let runtime = runtime.clone();
     let connection_id = connection_id.to_string();
+    let resolved = runtime.clone();
+    let blocking_id = connection_id.clone();
     let (_driver_id, mut params) = tokio::task::spawn_blocking(move || {
         crate::application::connections::resolve_saved_connection_params(
-            &runtime,
+            &resolved,
             session_id,
-            &connection_id,
+            &blocking_id,
         )
     })
     .await
     .map_err(|error| error.to_string())??;
+    // `spawn_blocking` does not carry the window scope, so the saved read-only
+    // flag is still set. Apply the grant on this task, where the scope lives.
+    super::read_only::apply_active_unlock(&runtime, &connection_id, &mut params);
     if let Some(db) = database.filter(|db| !db.is_empty()) {
         params.database = crate::models::DatabaseSelection::Single(db);
     }
