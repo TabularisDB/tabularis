@@ -84,6 +84,7 @@ export function TemporaryWriteUnlockModal({
 
     return (
         <Modal isOpen onClose={onClose} closeOnBackdrop>
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- the dialog owns its Tab focus trap; the rule exempts <dialog> but not role="dialog" */}
             <div
                 ref={dialogRef}
                 role="dialog"
