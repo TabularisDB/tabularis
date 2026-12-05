@@ -57,15 +57,46 @@ function claimWindowId(storage: WindowIdStorage | null, id: string): void {
     }
 }
 
+type WindowIdRecoverySource = {
+    wasDiscarded?: boolean;
+    navigationType?: string;
+};
+
+function readWindowIdRecoverySource(): WindowIdRecoverySource {
+    try {
+        const entry = performance.getEntriesByType?.('navigation')?.[0] as
+            PerformanceNavigationTiming | undefined;
+        return {
+            wasDiscarded:
+                typeof document !== 'undefined' &&
+                Boolean((document as Document & {wasDiscarded?: boolean}).wasDiscarded),
+            navigationType: entry?.type,
+        };
+    } catch {
+        return {};
+    }
+}
+
+/** Chrome discard restore and a reload whose `pagehide` never ran. */
+export function shouldRecoverLockedWindowId(
+    source: WindowIdRecoverySource = readWindowIdRecoverySource(),
+): boolean {
+    return source.wasDiscarded === true || source.navigationType === 'reload';
+}
+
 /**
  * Reuse the id after a reload of this page. A duplicated tab copies
- * sessionStorage, including the lock, so it receives a new id.
+ * sessionStorage, including the lock, so it receives a new id unless this
+ * load is a discarded-tab restore.
  */
-export function windowIdFrom(storage: WindowIdStorage | null): string {
+export function windowIdFrom(
+    storage: WindowIdStorage | null,
+    options?: {recoverLocked?: boolean},
+): string {
     try {
         const existing = storage?.getItem(WINDOW_ID_STORAGE_KEY);
         const locked = Boolean(storage?.getItem(WINDOW_ID_LOCK_KEY));
-        if (existing && WINDOW_ID_PATTERN.test(existing) && !locked) {
+        if (existing && WINDOW_ID_PATTERN.test(existing) && (!locked || options?.recoverLocked)) {
             claimWindowId(storage, existing);
             return existing;
         }
@@ -78,13 +109,17 @@ export function windowIdFrom(storage: WindowIdStorage | null): string {
 }
 
 type WindowIdEventTarget = {
-    addEventListener(type: 'pagehide', listener: (event: {persisted: boolean}) => void): void;
+    addEventListener(
+        type: 'pagehide' | 'pageshow',
+        listener: (event: {persisted: boolean}) => void,
+    ): void;
 };
 
 /** Drop the lock on a real unload so the next load of this page can reuse the id. */
 export function bindWindowIdLifecycle(
     storage: WindowIdStorage | null,
     target: WindowIdEventTarget | null,
+    windowId: string,
 ): void {
     if (!storage || !target) return;
     target.addEventListener('pagehide', (event) => {
@@ -95,12 +130,22 @@ export function bindWindowIdLifecycle(
             // Storage can be denied after load.
         }
     });
+    target.addEventListener('pageshow', (event) => {
+        if (!event.persisted) return;
+        claimWindowId(storage, windowId);
+    });
 }
 
 /** One id per page session. The server pairs it with the web session. */
 const windowIdStorage = sessionStorageOrNull();
-export const tabularisWindowId = windowIdFrom(windowIdStorage);
-bindWindowIdLifecycle(windowIdStorage, typeof window === 'undefined' ? null : window);
+export const tabularisWindowId = windowIdFrom(windowIdStorage, {
+    recoverLocked: shouldRecoverLockedWindowId(),
+});
+bindWindowIdLifecycle(
+    windowIdStorage,
+    typeof window === 'undefined' ? null : window,
+    tabularisWindowId,
+);
 
 export function subscribeWriteUnlock(listener: () => void): () => void {
     listeners.add(listener);

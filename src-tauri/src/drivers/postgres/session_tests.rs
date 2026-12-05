@@ -64,6 +64,11 @@ async fn release_does_not_take_a_slot_opened_after_detach() {
         .await
         .expect("release finishes once the detached slot is free")
         .unwrap();
+    // The replacement slot stays mapped so a later pin is not observed closed.
+    assert!(super::sessions()
+        .lock()
+        .await
+        .contains_key("session-tests-release-reuse"));
     drop(fresh);
 }
 

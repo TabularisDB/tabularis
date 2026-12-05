@@ -220,7 +220,14 @@ pub async fn release(session_id: &str) {
     let client = guard.take();
     if let Some(client) = client {
         log::info!("PostgreSQL: releasing pinned session {session_id}");
-        observe_transaction(session_id, false);
+        // A replacement run can already occupy this session id. Publishing
+        // closed would clear that run's transaction flag and let expiry roll
+        // its pin back. The map lock plus this detached slot lock keep the
+        // check ordered with `lock()`.
+        let replaced = sessions().lock().await.contains_key(session_id);
+        if !replaced {
+            observe_transaction(session_id, false);
+        }
         drop(guard);
         rollback_and_release(client).await;
     }

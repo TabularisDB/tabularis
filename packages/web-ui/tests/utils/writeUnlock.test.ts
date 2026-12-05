@@ -7,6 +7,7 @@ import {
     formatUnlockRemaining,
     isTemporaryWriteUnlocked,
     sessionStorageOrNull,
+    shouldRecoverLockedWindowId,
     WINDOW_ID_LOCK_KEY,
     WINDOW_ID_STORAGE_KEY,
     tabularisWindowId,
@@ -91,22 +92,62 @@ describe('temporary write unlock state', () => {
         expect(values.get(WINDOW_ID_STORAGE_KEY)).toBe(duplicate);
     });
 
+    it('recovers the window id after a discarded-tab reload', () => {
+        const values = new Map<string, string>();
+        const storage = memoryStorage(values);
+        const first = windowIdFrom(storage);
+        expect(shouldRecoverLockedWindowId({navigationType: 'reload'})).toBe(true);
+        expect(shouldRecoverLockedWindowId({wasDiscarded: true})).toBe(true);
+        expect(shouldRecoverLockedWindowId({navigationType: 'navigate'})).toBe(false);
+        expect(windowIdFrom(storage, {recoverLocked: true})).toBe(first);
+    });
+
     it('clears the lock on unload so a reload can reuse the id', () => {
         const values = new Map<string, string>();
         const storage = memoryStorage(values);
-        const listeners: Array<(event: {persisted: boolean}) => void> = [];
+        const listeners = new Map<string, Array<(event: {persisted: boolean}) => void>>();
         const target = {
-            addEventListener(_type: 'pagehide', listener: (event: {persisted: boolean}) => void) {
-                listeners.push(listener);
+            addEventListener(
+                type: 'pagehide' | 'pageshow',
+                listener: (event: {persisted: boolean}) => void,
+            ) {
+                const list = listeners.get(type) ?? [];
+                list.push(listener);
+                listeners.set(type, list);
             },
         };
         const id = windowIdFrom(storage);
-        bindWindowIdLifecycle(storage, target);
-        for (const listener of listeners) listener({persisted: true});
+        bindWindowIdLifecycle(storage, target, id);
+        for (const listener of listeners.get('pagehide') ?? []) listener({persisted: true});
         expect(values.get(WINDOW_ID_LOCK_KEY)).toBe('1');
-        for (const listener of listeners) listener({persisted: false});
+        for (const listener of listeners.get('pagehide') ?? []) listener({persisted: false});
         expect(values.has(WINDOW_ID_LOCK_KEY)).toBe(false);
         expect(windowIdFrom(storage)).toBe(id);
+    });
+
+    it('reclaims this document id after bfcache restoration', () => {
+        const values = new Map<string, string>();
+        const storage = memoryStorage(values);
+        const listeners = new Map<string, Array<(event: {persisted: boolean}) => void>>();
+        const target = {
+            addEventListener(
+                type: 'pagehide' | 'pageshow',
+                listener: (event: {persisted: boolean}) => void,
+            ) {
+                const list = listeners.get(type) ?? [];
+                list.push(listener);
+                listeners.set(type, list);
+            },
+        };
+        const id = windowIdFrom(storage);
+        bindWindowIdLifecycle(storage, target, id);
+        values.set(WINDOW_ID_STORAGE_KEY, 'other-document-id');
+        values.set(WINDOW_ID_LOCK_KEY, '1');
+        for (const listener of listeners.get('pageshow') ?? []) listener({persisted: false});
+        expect(values.get(WINDOW_ID_STORAGE_KEY)).toBe('other-document-id');
+        for (const listener of listeners.get('pageshow') ?? []) listener({persisted: true});
+        expect(values.get(WINDOW_ID_STORAGE_KEY)).toBe(id);
+        expect(values.get(WINDOW_ID_LOCK_KEY)).toBe('1');
     });
 
     it('creates an in-memory window id when storage is unavailable', () => {
