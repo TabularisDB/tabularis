@@ -13,7 +13,7 @@ import {
 } from '@/utils/writeUnlock';
 
 const buttonClass =
-    'shrink-0 rounded px-2 py-0.5 text-xs font-medium text-accent-warning hover:bg-accent-warning/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+    'shrink-0 rounded px-2 py-0.5 text-xs font-medium text-accent-warning hover:bg-accent-warning/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
 export function ReadOnlyBanner() {
     const {t} = useTranslation();

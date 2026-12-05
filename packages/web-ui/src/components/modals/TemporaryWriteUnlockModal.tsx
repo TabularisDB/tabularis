@@ -60,7 +60,7 @@ export function TemporaryWriteUnlockModal({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
-                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[440px] overflow-hidden flex flex-col"
+                className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] overflow-hidden flex flex-col"
             >
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
                     <h2 id={titleId} className="text-lg font-semibold text-primary">
@@ -92,13 +92,14 @@ export function TemporaryWriteUnlockModal({
                         {WRITE_UNLOCK_MINUTES.map((choice) => (
                             <label
                                 key={choice}
-                                className="flex items-center gap-2 px-3 py-2 rounded-lg border border-default text-sm text-primary cursor-pointer focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus"
+                                className="flex items-center gap-2 px-3 py-2 rounded-lg border border-default text-sm text-primary cursor-pointer"
                             >
                                 <input
                                     type="radio"
                                     name="temporary-write-duration"
                                     checked={minutes === choice}
                                     onChange={() => setMinutes(choice)}
+                                    className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                 />
                                 {t(`readOnly.duration${choice}`)}
                             </label>
