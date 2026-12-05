@@ -113,7 +113,10 @@ pub fn register(
         in_transaction: false,
         observed: false,
     });
-    // A session created by another window keeps that window's key.
+    // A session created by another window keeps that window's key. Overwriting
+    // it would point roll back at the new window and leave the window that
+    // still holds the grant unable to reach the transaction. The browser keeps
+    // its window id for the page session, so a reload of that window still matches.
     if session.caller_key.is_none() {
         session.caller_key = caller_key;
     }
@@ -263,23 +266,46 @@ pub fn connection_has_active_run(owner: Option<Uuid>, connection_id: &str) -> bo
 ///
 /// PostgreSQL `release_session` rolls the pinned transaction back. Drivers
 /// without a pinned session no-op.
+pub struct DetachedSessions {
+    owner: Option<Uuid>,
+    items: Vec<(String, Session)>,
+}
+
+impl DetachedSessions {
+    pub async fn rollback(self, runtime: &RuntimeContext) {
+        for (key, session) in self.items {
+            emit_state(runtime, self.owner, &session.tab_id, false);
+            session.driver.release_session(&key).await;
+        }
+    }
+}
+
+/// Remove matching sessions now, so the caller can hold another lock across
+/// the decision and the selection. [`DetachedSessions::rollback`] does the I/O.
+pub fn detach_matching(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    caller_key: Option<&str>,
+) -> DetachedSessions {
+    // Web windows share an authenticated session id. Roll back only the window
+    // that asked. Desktop windows share `owner == None` and stay together.
+    let items = if caller_key.is_some_and(|key| key.starts_with("web:")) {
+        take_matching_filtered(owner, Some(connection_id), caller_key)
+    } else {
+        take_matching(owner, Some(connection_id))
+    };
+    DetachedSessions { owner, items }
+}
+
 pub async fn rollback_connection(
     runtime: &RuntimeContext,
     owner: Option<Uuid>,
     connection_id: &str,
     caller_key: Option<&str>,
 ) {
-    // Web windows share an authenticated session id. Roll back only the window
-    // that asked. Desktop windows share `owner == None` and stay together.
-    let released = if caller_key.is_some_and(|key| key.starts_with("web:")) {
-        take_matching_filtered(owner, Some(connection_id), caller_key)
-    } else {
-        take_matching(owner, Some(connection_id))
-    };
-    for (key, session) in released {
-        emit_state(runtime, owner, &session.tab_id, false);
-        session.driver.release_session(&key).await;
-    }
+    detach_matching(owner, connection_id, caller_key)
+        .rollback(runtime)
+        .await;
 }
 
 /// Returns how many tab sessions were released.

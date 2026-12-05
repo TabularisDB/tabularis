@@ -170,7 +170,7 @@ pub async fn sweep_idle() {
     {
         let now = Instant::now();
         let mut map = sessions().lock().await;
-        map.retain(|_, slot| {
+        map.retain(|session_id, slot| {
             let Ok(mut guard) = slot.try_lock() else {
                 return true;
             };
@@ -179,7 +179,12 @@ pub async fn sweep_idle() {
                 .as_ref()
                 .is_some_and(|s| now.duration_since(s.last_used) > MAX_IDLE)
             {
-                expired.extend(guard.take());
+                if let Some(client) = guard.take() {
+                    // Publish while this slot is still held, before another run
+                    // can pin it and record a newer transaction.
+                    observe_transaction(session_id, false);
+                    expired.push(client);
+                }
             }
             // Only the map holds it and nothing is pinned, so nobody can be waiting on it.
             guard.0.is_some() || Arc::strong_count(slot) > 1
@@ -204,9 +209,12 @@ pub async fn sweep_idle() {
 ///
 /// Called when the tab closes or the user discards the transaction.
 pub async fn release(session_id: &str) {
-    let client = lock(session_id).await.take();
+    let mut slot = lock(session_id).await;
+    let client = slot.take();
     if let Some(client) = client {
         log::info!("PostgreSQL: releasing pinned session {session_id}");
+        observe_transaction(session_id, false);
+        drop(slot);
         rollback_and_release(client).await;
     }
 }

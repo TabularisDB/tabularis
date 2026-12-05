@@ -21,15 +21,43 @@ let snapshot: Snapshot = {};
 const listeners = new Set<() => void>();
 const epochs = new Map<string, number>();
 
-function windowId(): string {
+export const WINDOW_ID_STORAGE_KEY = 'tabularis.window-id';
+
+const WINDOW_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
+
+function randomWindowId(): string {
     const random =
         globalThis.crypto?.randomUUID?.() ??
         `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
     return random.replace(/-/g, '').slice(0, 80);
 }
 
-/** One id per page load. The server pairs it with the web session. */
-export const tabularisWindowId = windowId();
+type WindowIdStorage = {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+};
+
+/** Reuse the id for this page session, including a reload that restores editor tabs. */
+export function windowIdFrom(storage: WindowIdStorage | null): string {
+    try {
+        const existing = storage?.getItem(WINDOW_ID_STORAGE_KEY);
+        if (existing && WINDOW_ID_PATTERN.test(existing)) return existing;
+    } catch {
+        return randomWindowId();
+    }
+    const created = randomWindowId();
+    try {
+        storage?.setItem(WINDOW_ID_STORAGE_KEY, created);
+    } catch {
+        // Private mode can reject storage. The id still identifies this page.
+    }
+    return created;
+}
+
+/** One id per page session. The server pairs it with the web session. */
+export const tabularisWindowId = windowIdFrom(
+    typeof sessionStorage === 'undefined' ? null : sessionStorage,
+);
 
 export function subscribeWriteUnlock(listener: () => void): () => void {
     listeners.add(listener);

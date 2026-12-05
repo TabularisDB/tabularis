@@ -5,7 +5,9 @@ import {
     clearWriteUnlockForTest,
     formatUnlockRemaining,
     isTemporaryWriteUnlocked,
+    WINDOW_ID_STORAGE_KEY,
     tabularisWindowId,
+    windowIdFrom,
     writeUnlockEpoch,
     writeUnlockSnapshot,
     writeUnlockStatus,
@@ -44,6 +46,24 @@ describe('temporary write unlock state', () => {
             remaining_seconds: 0,
         });
         expect(isTemporaryWriteUnlocked('connection')).toBe(false);
+    });
+
+    it('keeps the window id across a reload of the same page session', () => {
+        const values = new Map<string, string>();
+        const storage = {
+            getItem: (key: string) => values.get(key) ?? null,
+            setItem: (key: string, value: string) => {
+                values.set(key, value);
+            },
+        };
+        const first = windowIdFrom(storage);
+        expect(first).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
+        expect(values.get(WINDOW_ID_STORAGE_KEY)).toBe(first);
+        expect(windowIdFrom(storage)).toBe(first);
+        values.set(WINDOW_ID_STORAGE_KEY, 'not a window id');
+        const replaced = windowIdFrom(storage);
+        expect(replaced).not.toBe('not a window id');
+        expect(replaced).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
     });
 
     it('bumps the epoch when a grant or lock replaces a poll', () => {

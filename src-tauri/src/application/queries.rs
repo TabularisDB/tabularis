@@ -306,7 +306,7 @@ pub async fn execute_query(
     );
     let sanitized_query = sanitize_user_query(&query);
     let dropped = crate::sql_database_statements::dropped_database(&sanitized_query);
-    let (driver, params) =
+    let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
@@ -419,7 +419,8 @@ pub async fn execute_plugin_read_only_query(
     }
 
     let query = sanitize_user_query(&query);
-    let (driver, params) = driver_and_params(runtime, None, &connection_id, None).await?;
+    let (driver, params, _admitted) =
+        driver_and_params(runtime, None, &connection_id, None).await?;
     if crate::ai_activity::classify_query_kind_for_capabilities(
         &query,
         Some(&driver.manifest().capabilities),
@@ -482,7 +483,7 @@ pub async fn execute_query_batch(
         .iter()
         .map(|query| crate::sql_database_statements::dropped_database(query))
         .collect();
-    let (driver, params) =
+    let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     // Validate the entire batch before sending its first statement.
@@ -618,7 +619,7 @@ pub async fn explain_query_plan(
     // execution contract yet. Raw EXPLAIN can use the protected query path.
     super::read_only::ensure_writable(runtime, &connection_id)?;
     let sanitized_query = sanitize_user_query(&query);
-    let (driver, params) =
+    let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
     // Leading comments are skipped with the driver's own comment rules, so a
     // `# note` header on MySQL does not hide an explainable statement.
@@ -663,7 +664,8 @@ pub async fn count_query(
     query_session_id: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, &connection_id, database).await?;
+    let (driver, params, _admitted) =
+        driver_and_params(runtime, session_id, &connection_id, database).await?;
 
     let sanitized = query.trim().trim_end_matches(';');
     let count_query = format!("SELECT COUNT(*) FROM ({sanitized}) as count_wrapper");
@@ -713,7 +715,8 @@ pub async fn get_server_now(
     session_id: Option<Uuid>,
     connection_id: String,
 ) -> Result<String, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, &connection_id, None).await?;
+    let (driver, params, _admitted) =
+        driver_and_params(runtime, session_id, &connection_id, None).await?;
     let query = if params.driver == "sqlite" {
         "SELECT datetime('now', 'localtime')"
     } else {
@@ -830,7 +833,14 @@ pub(super) async fn driver_and_params(
     session_id: Option<Uuid>,
     connection_id: &str,
     database: Option<String>,
-) -> Result<(Arc<dyn DatabaseDriver>, crate::models::ConnectionParams), String> {
+) -> Result<
+    (
+        Arc<dyn DatabaseDriver>,
+        crate::models::ConnectionParams,
+        Option<super::query_sessions::ConnectionRun>,
+    ),
+    String,
+> {
     let runtime = runtime.clone();
     let connection_id = connection_id.to_string();
     let resolved = runtime.clone();
@@ -846,12 +856,27 @@ pub(super) async fn driver_and_params(
     .map_err(|error| error.to_string())??;
     // `spawn_blocking` does not carry the window scope, so the saved read-only
     // flag is still set. Apply the grant on this task, where the scope lives.
+    let saved_read_only = params.read_only;
     super::read_only::apply_active_unlock(&runtime, &connection_id, &mut params);
+    // Count an admitted grant before the driver lookup. Expiry and lock see
+    // the request while that await runs, and the caller keeps this guard until
+    // the request ends. A run registered before the grant check would instead
+    // keep an already expired grant alive.
+    let admitted = (saved_read_only && !params.read_only)
+        .then(|| super::query_sessions::begin_connection_run(session_id, &connection_id));
     if let Some(db) = database.filter(|db| !db.is_empty()) {
         params.database = crate::models::DatabaseSelection::Single(db);
     }
     let driver = crate::drivers::registry::get_connection_driver(&params).await?;
-    Ok((driver, params))
+    // Roll back and lock can remove the grant during the lookup above. The
+    // driver was resolved with the old flag, so do not hand that connection out.
+    if saved_read_only
+        && !params.read_only
+        && !super::read_only::is_allowed(&runtime, &connection_id)
+    {
+        return Err(super::read_only::WRITE_BLOCKED.into());
+    }
+    Ok((driver, params, admitted))
 }
 
 fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> String {

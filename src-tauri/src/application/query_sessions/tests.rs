@@ -48,10 +48,11 @@ fn overlapping_read_completion_keeps_later_transaction_registered() {
     );
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let run = register(owner, "db", "tab", driver.clone());
-    let key = run.key().to_string();
-    register(owner, "db", "tab", driver);
+    let ongoing = register(owner, "db", "tab", driver.clone());
+    let key = ongoing.key().to_string();
+    let completing = register(owner, "db", "tab", driver);
     report(&runtime, owner, "db", Some("tab"), false);
+    drop(completing);
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
     report(&runtime, owner, "db", Some("tab"), true);
     let released = take_matching(owner, Some("db"));
@@ -76,10 +77,11 @@ fn out_of_order_completions_keep_later_transaction_registered() {
     );
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let run = register(owner, "db", "tab", driver.clone());
-    let key = run.key().to_string();
-    register(owner, "db", "tab", driver);
+    let ongoing = register(owner, "db", "tab", driver.clone());
+    let key = ongoing.key().to_string();
+    let completing = register(owner, "db", "tab", driver);
     report(&runtime, owner, "db", Some("tab"), true);
+    drop(completing);
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
     report(&runtime, owner, "db", Some("tab"), false);
     let released = take_matching(owner, Some("db"));
@@ -165,4 +167,27 @@ async fn web_rollback_keeps_another_windows_session() {
     let sessions = sessions().lock().unwrap();
     assert!(!sessions.contains_key(left.key()));
     assert!(sessions.contains_key(right.key()));
+}
+
+#[test]
+fn driver_rollback_clears_the_transaction_hold() {
+    let owner = Some(Uuid::new_v4());
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let connection_id = format!("driver-rollback-{owner:?}");
+    let root = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    let run = register(owner, &connection_id, "tab", driver);
+    let key = run.key().to_string();
+    report(&runtime, owner, &connection_id, Some("tab"), true);
+    assert!(connection_busy(owner, &connection_id));
+    crate::drivers::postgres::session::observe_transaction(&key, false);
+    drop(run);
+    assert!(!connection_busy(owner, &connection_id));
 }

@@ -196,12 +196,17 @@ pub async fn import_with_runtime(
     .await
     .map_err(|e| e.to_string())??;
     // The blocking thread does not see the window scope.
+    let saved_read_only = params.read_only;
     crate::application::read_only::apply_active_unlock(runtime, &req.connection_id, &mut params);
-    // Hold the run for the whole import. Grant expiry treats it as activity
-    // and waits instead of closing the writable pool mid-import.
+    // Hold the run for the whole import, starting before the driver lookup.
+    // Grant expiry treats it as activity and waits instead of closing the pool.
+    let admitted = saved_read_only && !params.read_only;
     let _connection_run =
         crate::application::query_sessions::begin_connection_run(session_id, &req.connection_id);
     let drv = crate::drivers::registry::get_connection_driver(&params).await?;
+    if admitted && !crate::application::read_only::is_allowed(runtime, &req.connection_id) {
+        return Err(crate::application::read_only::WRITE_BLOCKED.into());
+    }
     let quote = import_identifier_quote(drv.as_ref());
     let schema_ref = req.schema.as_deref();
     let tbl_ref = table_ref(&req.table_name, schema_ref, quote);
