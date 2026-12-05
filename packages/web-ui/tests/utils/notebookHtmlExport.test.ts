@@ -163,6 +163,19 @@ describe('notebookHtmlExport', () => {
             valueColumns: ['value', 'lower_limit', 'upper_limit'],
         };
 
+        function exportBarWithValueColumn(alias: string): string {
+            return exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {type: 'bar', labelColumn: 'region', valueColumns: [alias]},
+                    result: {
+                        columns: ['region', alias],
+                        rows: [['West', 7]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+        }
+
         it('should keep the category label when a value column is also named label', () => {
             const html = exportNotebookToHtml('Test', [
                 makeCell({
@@ -205,6 +218,32 @@ describe('notebookHtmlExport', () => {
             expect(html).toContain('<td>West</td>');
             expect(html).toContain('<td>7</td>');
             expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+        });
+
+        it('should keep the category label and bar when a value column is named __proto__', () => {
+            const html = exportBarWithValueColumn('__proto__');
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('height="250"');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+        });
+
+        it.each([
+            ...Object.getOwnPropertyNames(Object.prototype).filter(
+                (alias) => alias !== '__proto__',
+            ),
+            'prototype',
+            'category',
+            'values',
+        ])('should keep the category label and bar for a value column named %s', (alias) => {
+            const html = exportBarWithValueColumn(alias);
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>7</td>');
         });
 
         it('should render a line chart above the result table with the same visibility logic as the report view', () => {

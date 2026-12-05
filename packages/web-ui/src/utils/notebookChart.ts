@@ -6,6 +6,15 @@ export interface ChartDataPoint {
     values: Record<string, number>;
 }
 
+/**
+ * A prototype-less dictionary for series values. SQL aliases are arbitrary
+ * strings, so a plain object would treat names such as `__proto__`,
+ * `constructor` or `toString` as inherited members instead of series entries.
+ */
+function createSeriesValues(): Record<string, number> {
+    return Object.create(null) as Record<string, number>;
+}
+
 export function canRenderChart(result: QueryResult): boolean {
     return result.columns.length >= 2 && result.rows.length > 0;
 }
@@ -79,7 +88,7 @@ export function transformResultToChartData(
     if (valueIndices.length === 0) return [];
 
     return result.rows.map((row) => {
-        const values: Record<string, number> = {};
+        const values = createSeriesValues();
         for (const {name, idx} of valueIndices) {
             const val = row[idx];
             values[name] = typeof val === 'number' ? val : Number(val) || 0;
