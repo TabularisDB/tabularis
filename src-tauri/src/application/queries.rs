@@ -322,9 +322,10 @@ pub async fn execute_query(
     });
     let session_driver = driver.clone();
     let task_session = driver_session.as_ref().map(|run| run.key().to_string());
+    let spawned_session = task_session.clone();
     let task = tokio::spawn(async move {
         if params.read_only {
-            if let Some(id) = task_session.as_deref() {
+            if let Some(id) = spawned_session.as_deref() {
                 driver.release_session(id).await;
             }
             return super::read_only::execute_query(
@@ -345,7 +346,7 @@ pub async fn execute_query(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                task_session.as_deref(),
+                spawned_session.as_deref(),
             )
             .await
     });
@@ -515,9 +516,10 @@ pub async fn execute_query_batch(
     });
     let session_driver = driver.clone();
     let task_session = driver_session.as_ref().map(|run| run.key().to_string());
+    let spawned_session = task_session.clone();
     let task = tokio::spawn(async move {
         if params.read_only {
-            if let Some(id) = task_session.as_deref() {
+            if let Some(id) = spawned_session.as_deref() {
                 driver.release_session(id).await;
             }
             let mut results = Vec::with_capacity(sanitized_queries.len());
@@ -547,7 +549,7 @@ pub async fn execute_query_batch(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                task_session.as_deref(),
+                spawned_session.as_deref(),
                 progress.as_deref(),
             )
             .await
