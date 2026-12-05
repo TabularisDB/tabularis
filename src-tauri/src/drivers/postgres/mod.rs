@@ -6,6 +6,7 @@ pub mod extract;
 mod binding;
 mod client;
 mod column_comments;
+pub mod column_origins;
 mod explain;
 mod helpers;
 mod routines;
@@ -1130,7 +1131,9 @@ async fn exec_on_pg_client(
     query: &str,
     limit: Option<u32>,
     page: u32,
-) -> Result<QueryResult, String> {
+    // The column origins are returned unresolved: the caller names them in a
+    // separate, bounded step so a slow lookup can never fail a finished statement.
+) -> Result<(QueryResult, Vec<column_origins::ColumnOrigin>), String> {
     // Non-result-set statements (INSERT/UPDATE/DELETE/DDL) go through
     // `client.execute()` so we can return the real affected-row count.
     // The fetch path below is reserved for SELECT-like statements.
@@ -1139,16 +1142,20 @@ async fn exec_on_pg_client(
             .execute(query, &[])
             .await
             .map_err(|e| format_pg_error(&e))?;
-        return Ok(QueryResult {
-            columns: vec![],
-            rows: vec![],
-            affected_rows: affected,
-            truncated: false,
-            pagination: None,
-            additional_results: None,
-            server_time_ms: None,
-            fetch_time_ms: None,
-        });
+        return Ok((
+            QueryResult {
+                columns: vec![],
+                rows: vec![],
+                affected_rows: affected,
+                truncated: false,
+                pagination: None,
+                additional_results: None,
+                column_sources: None,
+                server_time_ms: None,
+                fetch_time_ms: None,
+            },
+            vec![],
+        ));
     }
 
     let is_select = crate::drivers::common::is_select_query(query);
@@ -1186,42 +1193,54 @@ async fn exec_on_pg_client(
     let start_instant = std::time::Instant::now();
     let mut server_time_ms: Option<f64> = None;
 
-    let pg_params: Vec<i32> = vec![];
-    let mut rows_stream = std::pin::pin!(client
-        .query_raw(&final_query, &pg_params)
-        .await
-        .map_err(|e| format_pg_error(&e))?);
-
     let mut columns: Vec<String> = Vec::new();
+    let mut column_origins: Vec<column_origins::ColumnOrigin> = Vec::new();
     let mut json_rows = Vec::new();
 
-    use futures::stream::StreamExt;
+    // The row stream lives only in this block. When the manual row cap breaks
+    // out early the stream still has unread rows; dropping it before the origin
+    // lookup (in `exec_within_query_timeout`) keeps that lookup from queueing
+    // behind them on the same client.
+    {
+        use futures::stream::StreamExt;
 
-    while let Some(result) = rows_stream.next().await {
-        if server_time_ms.is_none() {
-            server_time_ms = Some(start_instant.elapsed().as_secs_f64() * 1000.0);
-        }
-        match result {
-            Ok(row) => {
-                if columns.is_empty() {
-                    columns = row.columns().iter().map(|c| c.name().to_string()).collect();
-                }
+        let pg_params: Vec<i32> = vec![];
+        let mut rows_stream = std::pin::pin!(client
+            .query_raw(&final_query, &pg_params)
+            .await
+            .map_err(|e| format_pg_error(&e))?);
 
-                if let Some(l) = manual_limit {
-                    if json_rows.len() >= l as usize {
-                        truncated = true;
-                        break;
-                    }
-                }
-
-                let mut json_row = Vec::new();
-                for (i, _) in row.columns().iter().enumerate() {
-                    let val = extract_value(&row, i, None);
-                    json_row.push(val);
-                }
-                json_rows.push(json_row);
+        while let Some(result) = rows_stream.next().await {
+            if server_time_ms.is_none() {
+                server_time_ms = Some(start_instant.elapsed().as_secs_f64() * 1000.0);
             }
-            Err(e) => return Err(format_pg_error(&e)),
+            match result {
+                Ok(row) => {
+                    if columns.is_empty() {
+                        columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+                        column_origins = row
+                            .columns()
+                            .iter()
+                            .map(|c| (c.table_oid(), c.column_id()))
+                            .collect();
+                    }
+
+                    if let Some(l) = manual_limit {
+                        if json_rows.len() >= l as usize {
+                            truncated = true;
+                            break;
+                        }
+                    }
+
+                    let mut json_row = Vec::new();
+                    for (i, _) in row.columns().iter().enumerate() {
+                        let val = extract_value(&row, i, None);
+                        json_row.push(val);
+                    }
+                    json_rows.push(json_row);
+                }
+                Err(e) => return Err(format_pg_error(&e)),
+            }
         }
     }
 
@@ -1244,16 +1263,20 @@ async fn exec_on_pg_client(
         None
     };
 
-    Ok(QueryResult {
-        columns,
-        rows: json_rows,
-        affected_rows: 0,
-        truncated,
-        pagination,
-        additional_results: None,
-        server_time_ms: server_time,
-        fetch_time_ms: fetch_time,
-    })
+    Ok((
+        QueryResult {
+            columns,
+            rows: json_rows,
+            affected_rows: 0,
+            truncated,
+            pagination,
+            additional_results: None,
+            column_sources: None,
+            server_time_ms: server_time,
+            fetch_time_ms: fetch_time,
+        },
+        column_origins,
+    ))
 }
 
 pub async fn execute_query(
@@ -1287,13 +1310,13 @@ pub async fn execute_read_only_query(
         .batch_execute("BEGIN READ ONLY")
         .await
         .map_err(|e| format_pg_error(&e))?;
-    let outcome = exec_within_query_timeout(client, params, query, limit, page).await?;
+    let run = exec_within_query_timeout(client, params, query, limit, page, true).await?;
     match client.batch_execute("ROLLBACK").await {
         // Back to the pool only once the transaction is closed.
         Ok(()) => drop(in_flight.client.take()),
         Err(e) => log::warn!("PostgreSQL: ROLLBACK after a read-only query failed: {e}"),
     }
-    outcome
+    run.outcome
 }
 
 /// `execute_query` with the tab's connection carried across calls.
@@ -1394,7 +1417,10 @@ pub async fn execute_batch_in_session(
     let mut results = Vec::with_capacity(queries.len());
     for (idx, q) in queries.iter().enumerate() {
         let start = std::time::Instant::now();
-        let outcome = exec_within_query_timeout(client, params, q, limit, page).await?;
+        let StatementRun {
+            outcome,
+            connection_reusable,
+        } = exec_within_query_timeout(client, params, q, limit, page, in_transaction).await?;
         in_transaction = crate::drivers::common::transaction_effect(q)
             .in_transaction_after(outcome.is_ok(), in_transaction);
         let res = crate::models::BatchStatementResult::from_outcome(start, outcome);
@@ -1402,6 +1428,24 @@ pub async fn execute_batch_in_session(
             cb(idx, &res);
         }
         results.push(res);
+        if !connection_reusable {
+            // The statement's outcome is kept; the busy connection is dropped
+            // (and cancelled) with `in_flight`, so the rest cannot run on it.
+            for (rest_idx, _) in queries.iter().enumerate().skip(idx + 1) {
+                let skipped = crate::models::BatchStatementResult::from_outcome(
+                    std::time::Instant::now(),
+                    Err(
+                        "Not run: the connection was closed after the previous statement."
+                            .to_string(),
+                    ),
+                );
+                if let Some(cb) = on_progress {
+                    cb(rest_idx, &skipped);
+                }
+                results.push(skipped);
+            }
+            return Ok((results, false));
+        }
     }
 
     let client = in_flight.client.take().expect("set above");
@@ -1458,19 +1502,96 @@ impl Drop for InFlight<'_> {
 /// before its connection is closed.
 const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Runs one statement under the connection's query timeout. When it runs
-/// over, the server is asked to cancel it and the statement fails with a
-/// "stopped after N s" error.
+/// How long the optional column origin lookup may take. It is enrichment: when
+/// it is slow the result is returned without origins instead of failing.
+const ORIGIN_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A finished statement and whether its connection can run another one.
+struct StatementRun {
+    outcome: Result<QueryResult, String>,
+    /// `false` when the optional origin lookup was still running after its
+    /// cancel grace outside a transaction: the statement's outcome stands, but
+    /// the connection must be closed rather than reused.
+    connection_reusable: bool,
+}
+
+/// Runs one statement under the connection's query timeout, then names the
+/// columns' source tables.
 ///
-/// The outer `Err` means the statement was still running after
-/// [`CANCEL_GRACE`]: the connection is busy and must be closed, not reused.
+/// The statement's outcome is final once it finished: the origin lookup has its
+/// own short deadline and only ever removes `column_sources`, so it cannot turn
+/// a completed statement (which may have committed a write) into an error or a
+/// timeout. The outer `Err` means the connection must be closed and the
+/// statement's outcome is unknown or its transaction state is lost.
 async fn exec_within_query_timeout(
     client: &tokio_postgres::Client,
     params: &ConnectionParams,
     query: &str,
     limit: Option<u32>,
     page: u32,
-) -> Result<Result<QueryResult, String>, String> {
+    in_transaction: bool,
+) -> Result<StatementRun, String> {
+    let (mut result, origins) =
+        match run_statement_within_timeout(client, params, query, limit, page).await? {
+            Ok(done) => done,
+            Err(e) => {
+                return Ok(StatementRun {
+                    outcome: Err(e),
+                    connection_reusable: true,
+                })
+            }
+        };
+    if origins.is_empty() {
+        return Ok(StatementRun {
+            outcome: Ok(result),
+            connection_reusable: true,
+        });
+    }
+
+    let keys = column_origins::lookup_keys(&origins);
+    let lookup = column_origins::resolve_origins(client, &keys, in_transaction);
+    tokio::pin!(lookup);
+    let mut connection_reusable = true;
+    let resolved = match tokio::time::timeout(ORIGIN_LOOKUP_TIMEOUT, &mut lookup).await {
+        Ok(done) => done,
+        Err(_) => {
+            cancel_on_server(client.cancel_token(), params).await;
+            match tokio::time::timeout(CANCEL_GRACE, &mut lookup).await {
+                Ok(done) => done,
+                Err(_) if in_transaction => {
+                    return Err("Column origin lookup did not stop after a cancel, so the \
+                                connection was closed and its transaction rolled back."
+                        .to_string())
+                }
+                Err(_) => {
+                    connection_reusable = false;
+                    Ok(Default::default())
+                }
+            }
+        }
+    }
+    // A savepoint command failed: the transaction state is unknown.
+    .map_err(|e| format!("{e}. The connection was closed and its transaction rolled back."))?;
+    result.column_sources = Some(column_origins::build_column_sources(&origins, &resolved));
+    Ok(StatementRun {
+        outcome: Ok(result),
+        connection_reusable,
+    })
+}
+
+/// Runs one statement under the connection's query timeout. When it runs
+/// over, the server is asked to cancel it and the statement fails with a
+/// "stopped after N s" error.
+///
+/// The outer `Err` means the statement was still running after
+/// [`CANCEL_GRACE`]: the connection is busy and must be closed, not reused.
+async fn run_statement_within_timeout(
+    client: &tokio_postgres::Client,
+    params: &ConnectionParams,
+    query: &str,
+    limit: Option<u32>,
+    page: u32,
+) -> Result<Result<(QueryResult, Vec<column_origins::ColumnOrigin>), String>, String> {
     let run = exec_on_pg_client(client, query, limit, page);
     let Some(timeout) = crate::pool_manager::query_timeout(params) else {
         return Ok(run.await);
