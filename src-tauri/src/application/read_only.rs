@@ -4,8 +4,8 @@ mod classification;
 mod unlock;
 
 pub use unlock::{
-    current_caller, execute as temporary_write, scope, Caller, WriteUnlockCommand,
-    WriteUnlockStatus,
+    apply_active_unlock, current_caller, execute as temporary_write, scope, Caller,
+    WriteUnlockCommand, WriteUnlockStatus,
 };
 
 use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities};
