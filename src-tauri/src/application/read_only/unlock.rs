@@ -10,10 +10,11 @@ use crate::runtime::RuntimeContext;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(test)]
 use std::time::UNIX_EPOCH;
 use std::time::{Duration, SystemTime};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 pub const ALLOWED_MINUTES: [u64; 3] = [1, 5, 15];
@@ -81,6 +82,7 @@ struct Grant {
     held: bool,
     owner: Option<Uuid>,
     driver: String,
+    wake: Arc<Notify>,
 }
 
 fn grants() -> &'static Mutex<HashMap<(String, String), Grant>> {
@@ -183,6 +185,7 @@ async fn grant(
         return Err("This driver is read-only and cannot be unlocked.".into());
     }
     let deadline = now() + Duration::from_secs(minutes * 60);
+    let wake = Arc::new(Notify::new());
     grants()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -192,9 +195,11 @@ async fn grant(
                 deadline,
                 held: false,
                 owner: caller.owner,
-                driver: saved.params.driver,
+                driver: saved.params.driver.clone(),
+                wake,
             },
         );
+    schedule_expiry(runtime.clone(), caller.clone(), connection_id.to_string());
     Ok(status_of(caller, connection_id))
 }
 
@@ -239,6 +244,12 @@ fn evaluate(
     let Some(grant) = grants.get_mut(&key) else {
         return (false, None);
     };
+    if lock_requested {
+        // A lock asked during a query must still take effect once that query ends,
+        // instead of falling back to the original deadline.
+        grant.deadline = now();
+        grant.wake.notify_one();
+    }
     let expired = grant.deadline <= now();
     if !expired && !lock_requested {
         return (true, None);
@@ -252,16 +263,17 @@ fn evaluate(
         owner: grant.owner,
         connection_id: connection_id.to_string(),
         driver: grant.driver.clone(),
+        rollback,
     };
     grants.remove(&key);
-    let others = grants.keys().any(|(_, id)| id == connection_id);
-    (false, (!others).then_some(plan))
+    (false, Some(plan))
 }
 
 struct CleanupPlan {
     owner: Option<Uuid>,
     connection_id: String,
     driver: String,
+    rollback: bool,
 }
 
 fn status_of(caller: &Caller, connection_id: &str) -> WriteUnlockStatus {
@@ -290,12 +302,92 @@ fn spawn_cleanup(runtime: RuntimeContext, plan: CleanupPlan) {
 }
 
 async fn finish_cleanup(runtime: RuntimeContext, plan: CleanupPlan) {
+    if plan.rollback {
+        query_sessions::rollback_connection(&runtime, plan.owner, &plan.connection_id).await;
+    }
+    // Another window may still hold a grant. Roll back only the caller above,
+    // and leave the shared writable pool open.
     if grants_for_connection(&plan.connection_id) {
         return;
     }
-    query_sessions::rollback_connection(&runtime, plan.owner, &plan.connection_id).await;
+    if !plan.rollback {
+        query_sessions::rollback_connection(&runtime, plan.owner, &plan.connection_id).await;
+    }
     crate::pool_manager::close_writable_pools_for_connection_id(&plan.driver, &plan.connection_id)
         .await;
+}
+
+fn schedule_expiry(runtime: RuntimeContext, caller: Caller, connection_id: String) {
+    // Unit tests move a fake clock and drive expiry through status calls.
+    if cfg!(test) {
+        return;
+    }
+    tokio::spawn(async move {
+        watch_expiry(runtime, caller, connection_id).await;
+    });
+}
+
+async fn watch_expiry(runtime: RuntimeContext, caller: Caller, connection_id: String) {
+    loop {
+        let (overdue, wake, deadline) = {
+            let grants = grants().lock().unwrap_or_else(|error| error.into_inner());
+            let Some(grant) = grants.get(&(caller.key.clone(), connection_id.clone())) else {
+                break;
+            };
+            (
+                grant.held || grant.deadline <= SystemTime::now(),
+                grant.wake.clone(),
+                grant.deadline,
+            )
+        };
+        if !overdue {
+            let wait = deadline
+                .duration_since(SystemTime::now())
+                .unwrap_or(Duration::ZERO);
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = wake.notified() => {}
+            }
+            continue;
+        }
+        let (allowed, cleanup) = evaluate(&caller, &connection_id, false, false);
+        if let Some(cleanup) = cleanup {
+            finish_cleanup(runtime.clone(), cleanup).await;
+        }
+        if !allowed {
+            break;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            _ = wake.notified() => {}
+        }
+    }
+}
+
+/// Drop every grant owned by a desktop window. Other windows keep theirs.
+pub async fn revoke_desktop_window(runtime: &RuntimeContext, window_label: &str) {
+    let caller = Caller::desktop(window_label);
+    let plans = {
+        let mut grants = grants().lock().unwrap_or_else(|error| error.into_inner());
+        let keys: Vec<_> = grants
+            .keys()
+            .filter(|(key, _)| key == &caller.key)
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| {
+                grants.remove(&key).map(|grant| CleanupPlan {
+                    owner: grant.owner,
+                    connection_id: key.1,
+                    driver: grant.driver,
+                    rollback: false,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    for plan in plans {
+        finish_cleanup(runtime.clone(), plan).await;
+    }
 }
 
 fn grants_for_connection(connection_id: &str) -> bool {

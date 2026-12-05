@@ -144,14 +144,14 @@
     "duration5": "5 minuti",
     "duration15": "15 minuti",
     "confirmTitle": "Consenti scritture temporaneamente",
-    "confirmBody": "Le scritture restano solo in questa finestra. La connessione salvata resta in sola lettura e la sessione aggiuntiva si chiude allo scadere del tempo.",
+    "confirmBody": "Le scritture restano solo in questa finestra. La connessione salvata resta in sola lettura. La sessione aggiuntiva si chiude allo scadere del tempo, salvo una query o una transazione ancora aperta.",
     "confirmProduction": "Questa è una connessione di produzione. Le scritture chiedono ancora conferma.",
     "confirmAction": "Consenti scritture",
     "lockNow": "Blocca ora",
     "unlockedBanner": "{{name}} — scritture consentite ({{time}})",
-    "heldBanner": "{{name}} — transazione aperta, il blocco è in attesa",
+    "heldBanner": "{{name}} — query o transazione ancora aperta, il blocco è in attesa",
     "rollbackAndLock": "Annulla e blocca",
-    "heldHint": "Una transazione aperta mantiene le scritture disponibili. Annullala per bloccare oppure terminala prima.",
+    "heldHint": "Una query in esecuzione o una transazione aperta mantiene le scritture. Ferma la query o annulla la transazione per bloccare.",
     "closeDialog": "Chiudi"
   },
   "textStats": {

@@ -19,10 +19,13 @@ type Snapshot = Record<string, WriteUnlockStatus>;
 
 let snapshot: Snapshot = {};
 const listeners = new Set<() => void>();
+const epochs = new Map<string, number>();
 
 function windowId(): string {
-    const generated = globalThis.crypto?.randomUUID?.() ?? `window${Date.now().toString(36)}`;
-    return generated.replace(/-/g, '').slice(0, 80);
+    const random =
+        globalThis.crypto?.randomUUID?.() ??
+        `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+    return random.replace(/-/g, '').slice(0, 80);
 }
 
 /** One id per page load. The server pairs it with the web session. */
@@ -47,6 +50,15 @@ export function isTemporaryWriteUnlocked(connectionId: string): boolean {
     return snapshot[connectionId]?.active === true;
 }
 
+export function writeUnlockEpoch(connectionId: string): number {
+    return epochs.get(connectionId) ?? 0;
+}
+
+/** Call after a grant or lock so an older status poll cannot overwrite it. */
+export function bumpWriteUnlockEpoch(connectionId: string): void {
+    epochs.set(connectionId, writeUnlockEpoch(connectionId) + 1);
+}
+
 export function applyWriteUnlockStatus(connectionId: string, status: WriteUnlockStatus): void {
     const next = {...snapshot};
     if (status.active) next[connectionId] = status;
@@ -57,6 +69,7 @@ export function applyWriteUnlockStatus(connectionId: string, status: WriteUnlock
 
 export function clearWriteUnlockForTest(): void {
     snapshot = {};
+    epochs.clear();
     for (const listener of listeners) listener();
 }
 

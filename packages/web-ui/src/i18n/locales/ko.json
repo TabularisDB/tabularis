@@ -3786,14 +3786,14 @@
     "duration5": "5분",
     "duration15": "15분",
     "confirmTitle": "일시적으로 쓰기 허용",
-    "confirmBody": "쓰기는 이 창에서만 허용됩니다. 저장된 연결은 읽기 전용으로 남고, 시간이 끝나면 추가 세션이 닫힙니다.",
+    "confirmBody": "쓰기는 이 창에서만 허용됩니다. 저장된 연결은 읽기 전용으로 남습니다. 시간이 끝나면 추가 세션이 닫히지만, 쿼리나 트랜잭션이 열려 있으면 닫히지 않습니다.",
     "confirmProduction": "프로덕션 연결입니다. 쓰기는 계속 확인을 요청합니다.",
     "confirmAction": "쓰기 허용",
     "lockNow": "지금 잠그기",
     "unlockedBanner": "{{name}} — 쓰기 허용 ({{time}})",
-    "heldBanner": "{{name}} — 열린 트랜잭션, 잠금 대기",
+    "heldBanner": "{{name}} — 실행 중인 쿼리 또는 열린 트랜잭션, 잠금 대기",
     "rollbackAndLock": "롤백 후 잠그기",
-    "heldHint": "열린 트랜잭션이 쓰기를 유지하고 있습니다. 잠그려면 롤백하거나 먼저 완료하세요.",
+    "heldHint": "실행 중인 쿼리 또는 열린 트랜잭션이 쓰기를 유지합니다. 잠그려면 쿼리를 중지하거나 트랜잭션을 롤백하세요.",
     "closeDialog": "닫기"
   },
   "columnUsage": {

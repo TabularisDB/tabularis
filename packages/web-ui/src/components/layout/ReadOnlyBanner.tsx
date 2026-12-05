@@ -7,8 +7,10 @@ import {useDrivers} from '@/hooks/useDrivers';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {
     applyWriteUnlockStatus,
+    bumpWriteUnlockEpoch,
     formatUnlockRemaining,
     subscribeWriteUnlock,
+    writeUnlockEpoch,
     writeUnlockStatus,
 } from '@/utils/writeUnlock';
 
@@ -37,10 +39,13 @@ export function ReadOnlyBanner() {
         if (!connectionId) return;
         let cancelled = false;
         const tick = () => {
+            const epoch = writeUnlockEpoch(connectionId);
             void client
                 .call('temporary_write_status', {connectionId})
                 .then((next) => {
-                    if (!cancelled) applyWriteUnlockStatus(connectionId, next);
+                    if (!cancelled && writeUnlockEpoch(connectionId) === epoch) {
+                        applyWriteUnlockStatus(connectionId, next);
+                    }
                 })
                 .catch(() => undefined);
         };
@@ -58,7 +63,10 @@ export function ReadOnlyBanner() {
         setActionError(null);
         void client
             .call('lock_temporary_writes', {connectionId, rollback})
-            .then((next) => applyWriteUnlockStatus(connectionId, next))
+            .then((next) => {
+                applyWriteUnlockStatus(connectionId, next);
+                bumpWriteUnlockEpoch(connectionId);
+            })
             .catch((caught: unknown) => {
                 setActionError(caught instanceof Error ? caught.message : String(caught));
             });
@@ -105,6 +113,7 @@ export function ReadOnlyBanner() {
             )}
             {dialogOpen && (
                 <TemporaryWriteUnlockModal
+                    key={connectionId}
                     connectionId={connectionId}
                     connectionName={connection.name}
                     production={connection.environment === 'production'}

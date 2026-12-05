@@ -395,8 +395,8 @@ async fn read_only_native_dumps_match_writable_dumps_across_page_boundaries() {
 
 #[tokio::test]
 async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_connection() {
-    use crate::application::queries::{execute_query, QueryRequestScope, QueryResponsePolicy};
     use super::unlock::{self, Caller};
+    use crate::application::queries::{execute_query, QueryRequestScope, QueryResponsePolicy};
     let (_temp, runtime, _params) = fixture().await;
     struct ResetClock;
     impl Drop for ResetClock {
@@ -546,14 +546,20 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
         )
         .await
         .unwrap();
-        let locked = unlock::execute(
+        let deferred = unlock::execute(
             &runtime,
             "protected",
-            unlock::WriteUnlockCommand::Lock { rollback: true },
+            unlock::WriteUnlockCommand::Lock { rollback: false },
         )
         .await
         .unwrap();
-        assert!(!locked.active);
+        assert!(deferred.active && deferred.held_for_transaction);
+        crate::application::query_sessions::report(&runtime, None, "protected", Some("tab"), false);
+        let locked_after_query =
+            unlock::execute(&runtime, "protected", unlock::WriteUnlockCommand::Status)
+                .await
+                .unwrap();
+        assert!(!locked_after_query.active);
     })
     .await;
 

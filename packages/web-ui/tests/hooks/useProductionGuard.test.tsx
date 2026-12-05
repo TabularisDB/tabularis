@@ -68,7 +68,31 @@ describe('read-only policy and the production guard', () => {
         const {result} = renderHook(useProductionGuard, {wrapper});
         expect(await result.current('connection', 'DELETE FROM items')).toBe(true);
         expect(mocks.showAlert).not.toHaveBeenCalled();
-        expect(mocks.request).toHaveBeenCalledWith('connection', 'Production', 'DELETE FROM items');
+        expect(mocks.request).toHaveBeenCalledWith(
+            'connection',
+            'Production',
+            'DELETE FROM items',
+            undefined,
+            {allowSnooze: false},
+        );
+    });
+
+    it('does not let a production snooze skip a granted read-only write', async () => {
+        snoozedConnectionIds.add('connection');
+        applyWriteUnlockStatus('connection', {
+            active: true,
+            held_for_transaction: false,
+            remaining_seconds: 30,
+        });
+        const {result} = renderHook(useProductionGuard, {wrapper});
+        expect(await result.current('connection', 'DELETE FROM items')).toBe(true);
+        expect(mocks.request).toHaveBeenCalledWith(
+            'connection',
+            'Production',
+            'DELETE FROM items',
+            undefined,
+            {allowSnooze: false},
+        );
     });
 
     it('lets a temporary grant write on a development connection without a provider', async () => {

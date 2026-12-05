@@ -88,11 +88,15 @@ pub async fn get_table_transfer_capabilities() -> Result<TableTransferCapabiliti
 }
 
 #[tauri::command]
-pub async fn plan_table_transfer(
+pub async fn plan_table_transfer<R: Runtime>(
+    window: Window<R>,
     runtime: State<'_, RuntimeContext>,
     request: TableTransferRequest,
 ) -> Result<TableTransferPlan, String> {
-    table_row_transfers::plan(runtime.inner(), None, request).await
+    crate::transport::desktop::commands::in_caller_window(&window, async move {
+        table_row_transfers::plan(runtime.inner(), None, request).await
+    })
+    .await
 }
 
 #[tauri::command]

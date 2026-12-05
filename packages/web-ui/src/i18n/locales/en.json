@@ -140,14 +140,14 @@
     "duration5": "5 minutes",
     "duration15": "15 minutes",
     "confirmTitle": "Allow writes temporarily",
-    "confirmBody": "Writes stay on this window only. The saved connection remains read-only, and the extra session closes when the time ends.",
+    "confirmBody": "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open.",
     "confirmProduction": "This is a production connection. Writes still ask for confirmation.",
     "confirmAction": "Allow writes",
     "lockNow": "Lock now",
     "unlockedBanner": "{{name}} — writes allowed ({{time}})",
-    "heldBanner": "{{name}} — open transaction, lock is waiting",
+    "heldBanner": "{{name}} — a query or transaction is still open, lock is waiting",
     "rollbackAndLock": "Roll back and lock",
-    "heldHint": "An open transaction is keeping writes available. Roll it back to lock, or finish it first.",
+    "heldHint": "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock.",
     "closeDialog": "Close"
   },
   "textStats": {

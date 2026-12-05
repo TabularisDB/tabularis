@@ -13,6 +13,64 @@ struct Session {
     active_runs: usize,
     saw_transaction: bool,
     in_transaction: bool,
+    /// Set when the driver recorded transaction state while its session lock was held.
+    observed: bool,
+}
+
+fn connection_runs() -> &'static Mutex<HashMap<(Option<Uuid>, String), usize>> {
+    static RUNS: OnceLock<Mutex<HashMap<(Option<Uuid>, String), usize>>> = OnceLock::new();
+    RUNS.get_or_init(Default::default)
+}
+
+/// Counts a query that has no tab session, so expiry can see it.
+pub struct ConnectionRun {
+    owner: Option<Uuid>,
+    connection_id: String,
+}
+
+pub fn begin_connection_run(owner: Option<Uuid>, connection_id: &str) -> ConnectionRun {
+    let key = (owner, connection_id.to_string());
+    let mut runs = connection_runs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    *runs.entry(key).or_insert(0) += 1;
+    ConnectionRun {
+        owner,
+        connection_id: connection_id.to_string(),
+    }
+}
+
+impl Drop for ConnectionRun {
+    fn drop(&mut self) {
+        let key = (self.owner, self.connection_id.clone());
+        let mut runs = connection_runs()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(count) = runs.get_mut(&key) else {
+            return;
+        };
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            runs.remove(&key);
+        }
+    }
+}
+
+fn install_transaction_observer() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    let _ = INSTALLED.get_or_init(|| {
+        crate::drivers::postgres::session::set_transaction_observer(note_transaction);
+    });
+}
+
+fn note_transaction(session_key: &str, in_transaction: bool) {
+    let mut sessions = sessions().lock().unwrap_or_else(|error| error.into_inner());
+    let Some(session) = sessions.get_mut(session_key) else {
+        return;
+    };
+    session.in_transaction = in_transaction;
+    session.saw_transaction |= in_transaction;
+    session.observed = true;
 }
 
 fn sessions() -> &'static Mutex<HashMap<String, Session>> {
@@ -30,6 +88,7 @@ pub fn register(
     tab_id: &str,
     driver: Arc<dyn DatabaseDriver>,
 ) -> String {
+    install_transaction_observer();
     let key = key(owner, connection_id, tab_id);
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     let session = sessions.entry(key.clone()).or_insert_with(|| Session {
@@ -40,6 +99,7 @@ pub fn register(
         active_runs: 0,
         saw_transaction: false,
         in_transaction: false,
+        observed: false,
     });
     session.active_runs += 1;
     key
@@ -56,18 +116,30 @@ pub fn report(
     {
         let key = key(owner, connection_id, tab_id);
         let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(session) = sessions.get_mut(&key) {
+        let outcome = sessions.get_mut(&key).map(|session| {
             session.active_runs = session.active_runs.saturating_sub(1);
-            // Parent tasks may report out of order after the driver releases its lock.
-            // Retain tabs that used a transaction until explicit tab/session cleanup.
-            session.in_transaction = in_transaction;
-            session.saw_transaction |= in_transaction;
-            if session.active_runs == 0 && !session.saw_transaction {
-                sessions.remove(&key);
+            // A driver observation was recorded under the session lock. A report
+            // that arrives late must not replace it with an older flag.
+            if !session.observed {
+                session.in_transaction = in_transaction;
+                session.saw_transaction |= in_transaction;
             }
+            let visible = session.in_transaction;
+            let remove = session.active_runs == 0 && !session.saw_transaction;
+            (visible, remove)
+        });
+        let Some((visible, remove)) = outcome else {
+            drop(sessions);
+            emit_state(runtime, owner, tab_id, in_transaction);
+            return;
+        };
+        if remove {
+            sessions.remove(&key);
         }
+        drop(sessions);
+        emit_state(runtime, owner, tab_id, visible);
+        return;
     }
-    emit_state(runtime, owner, tab_id, in_transaction);
 }
 
 fn emit_state(runtime: &RuntimeContext, owner: Option<Uuid>, tab_id: &str, in_transaction: bool) {
@@ -112,9 +184,17 @@ fn take_matching(owner: Option<Uuid>, connection_id: Option<&str>) -> Vec<(Strin
         .collect()
 }
 
+fn connection_run_active(owner: Option<Uuid>, connection_id: &str) -> bool {
+    connection_runs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(owner, connection_id.to_string()))
+        .is_some_and(|count| *count > 0)
+}
+
 /// A query is in flight, or the last report left a transaction open.
 pub fn connection_busy(owner: Option<Uuid>, connection_id: &str) -> bool {
-    sessions()
+    let session_busy = sessions()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .values()
@@ -122,11 +202,12 @@ pub fn connection_busy(owner: Option<Uuid>, connection_id: &str) -> bool {
             session.owner == owner
                 && session.connection_id == connection_id
                 && (session.active_runs > 0 || session.in_transaction)
-        })
+        });
+    session_busy || connection_run_active(owner, connection_id)
 }
 
 pub fn connection_has_active_run(owner: Option<Uuid>, connection_id: &str) -> bool {
-    sessions()
+    let session_busy = sessions()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .values()
@@ -134,7 +215,8 @@ pub fn connection_has_active_run(owner: Option<Uuid>, connection_id: &str) -> bo
             session.owner == owner
                 && session.connection_id == connection_id
                 && session.active_runs > 0
-        })
+        });
+    session_busy || connection_run_active(owner, connection_id)
 }
 
 /// Roll back pinned sessions for one window and connection.

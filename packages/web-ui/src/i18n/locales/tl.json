@@ -140,14 +140,14 @@
     "duration5": "5 minuto",
     "duration15": "15 minuto",
     "confirmTitle": "Pansamantalang payagan ang pagsulat",
-    "confirmBody": "Ang pagsulat ay sa window na ito lamang. Nananatiling read-only ang naka-save na koneksyon, at magsasara ang karagdagang session kapag natapos ang oras.",
+    "confirmBody": "Ang pagsulat ay sa window na ito lamang. Nananatiling read-only ang naka-save na koneksyon. Magsasara ang karagdagang session kapag natapos ang oras, maliban kung may query o transaksyon na bukas pa.",
     "confirmProduction": "Produksyon ang koneksyong ito. Hihiling pa rin ng kumpirmasyon ang pagsulat.",
     "confirmAction": "Payagan ang pagsulat",
     "lockNow": "I-lock ngayon",
     "unlockedBanner": "{{name}} — pinapayagan ang pagsulat ({{time}})",
-    "heldBanner": "{{name}} — bukas na transaksyon, naghihintay ang lock",
+    "heldBanner": "{{name}} — may query o transaksyon na bukas pa, naghihintay ang lock",
     "rollbackAndLock": "I-roll back at i-lock",
-    "heldHint": "May bukas na transaksyon na pinapanatili ang pagsulat. I-roll back ito para i-lock, o tapusin muna ito.",
+    "heldHint": "May tumatakbong query o bukas na transaksyon na pinapanatili ang pagsulat. Ihinto ang query o i-roll back ang transaksyon para i-lock.",
     "closeDialog": "Isara"
   },
   "textStats": {

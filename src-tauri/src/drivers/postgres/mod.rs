@@ -1405,6 +1405,10 @@ pub async fn execute_batch_in_session(
     }
 
     let client = in_flight.client.take().expect("set above");
+    if let Some(id) = session_id {
+        // Still holding `slot`, so this observation cannot race the next run.
+        session::observe_transaction(id, in_transaction);
+    }
     match slot.as_mut() {
         Some(slot) if in_transaction => {
             slot.pin(client, requested_db.to_string());

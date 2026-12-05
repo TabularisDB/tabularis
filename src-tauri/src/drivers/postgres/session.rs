@@ -237,6 +237,23 @@ pub async fn release_all() {
     }
 }
 
+static TRANSACTION_OBSERVER: OnceLock<fn(&str, bool)> = OnceLock::new();
+
+/// Installed by the query-session layer. Invoked while this session's lock is held.
+pub fn set_transaction_observer(observer: fn(&str, bool)) {
+    let _ = TRANSACTION_OBSERVER.set(observer);
+}
+
+/// Publish the transaction flag before the session lock is released.
+///
+/// Callers report after the lock drops. Recording here keeps a later, slower
+/// report from overwriting a newer run.
+pub fn observe_transaction(session_id: &str, in_transaction: bool) {
+    if let Some(observer) = TRANSACTION_OBSERVER.get() {
+        observer(session_id, in_transaction);
+    }
+}
+
 /// Whether `session_id` currently holds a pinned connection.
 pub async fn is_pinned(session_id: &str) -> bool {
     let slot = sessions().lock().await.get(session_id).cloned();

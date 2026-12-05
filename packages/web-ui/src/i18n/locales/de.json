@@ -136,14 +136,14 @@
     "duration5": "5 Minuten",
     "duration15": "15 Minuten",
     "confirmTitle": "Schreibzugriff vorübergehend erlauben",
-    "confirmBody": "Der Schreibzugriff gilt nur für dieses Fenster. Die gespeicherte Verbindung bleibt schreibgeschützt, und die zusätzliche Sitzung wird geschlossen, wenn die Zeit abläuft.",
+    "confirmBody": "Der Schreibzugriff gilt nur für dieses Fenster. Die gespeicherte Verbindung bleibt schreibgeschützt. Die zusätzliche Sitzung wird geschlossen, wenn die Zeit abläuft, außer eine Abfrage oder Transaktion ist noch offen.",
     "confirmProduction": "Dies ist eine Produktionsverbindung. Schreibvorgänge fragen weiterhin nach einer Bestätigung.",
     "confirmAction": "Schreibzugriff erlauben",
     "lockNow": "Jetzt sperren",
     "unlockedBanner": "{{name}} — Schreibzugriff erlaubt ({{time}})",
-    "heldBanner": "{{name}} — offene Transaktion, die Sperre wartet",
+    "heldBanner": "{{name}} — Abfrage oder Transaktion noch offen, die Sperre wartet",
     "rollbackAndLock": "Zurückrollen und sperren",
-    "heldHint": "Eine offene Transaktion hält den Schreibzugriff offen. Rollen Sie sie zurück, um zu sperren, oder schließen Sie sie zuerst ab.",
+    "heldHint": "Eine laufende Abfrage oder eine offene Transaktion hält den Schreibzugriff offen. Stoppen Sie die Abfrage oder rollen Sie die Transaktion zurück, um zu sperren.",
     "closeDialog": "Schließen"
   },
   "textStats": {

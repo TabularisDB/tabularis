@@ -140,14 +140,14 @@
     "duration5": "5 phút",
     "duration15": "15 phút",
     "confirmTitle": "Cho phép ghi tạm thời",
-    "confirmBody": "Việc ghi chỉ ở cửa sổ này. Kết nối đã lưu vẫn chỉ đọc và phiên bổ sung đóng khi hết thời gian.",
+    "confirmBody": "Việc ghi chỉ ở cửa sổ này. Kết nối đã lưu vẫn chỉ đọc. Phiên bổ sung đóng khi hết thời gian, trừ khi một truy vấn hoặc giao dịch vẫn đang mở.",
     "confirmProduction": "Đây là kết nối production. Thao tác ghi vẫn yêu cầu xác nhận.",
     "confirmAction": "Cho phép ghi",
     "lockNow": "Khóa ngay",
     "unlockedBanner": "{{name}} — được phép ghi ({{time}})",
-    "heldBanner": "{{name}} — giao dịch đang mở, khóa đang chờ",
+    "heldBanner": "{{name}} — truy vấn hoặc giao dịch vẫn đang mở, khóa đang chờ",
     "rollbackAndLock": "Hoàn tác và khóa",
-    "heldHint": "Một giao dịch đang mở giữ quyền ghi. Hãy hoàn tác để khóa hoặc hoàn tất giao dịch trước.",
+    "heldHint": "Một truy vấn đang chạy hoặc giao dịch đang mở giữ quyền ghi. Hãy dừng truy vấn hoặc hoàn tác giao dịch để khóa.",
     "closeDialog": "Đóng"
   },
   "textStats": {

@@ -140,14 +140,14 @@
       "duration5": "5 分鐘",
       "duration15": "15 分鐘",
       "confirmTitle": "暫時允許寫入",
-      "confirmBody": "寫入只在此視窗有效。已儲存的連線仍為唯讀，時間結束後會關閉額外的工作階段。",
+      "confirmBody": "寫入只在此視窗有效。已儲存的連線仍為唯讀。時間結束後會關閉額外的工作階段，除非查詢或交易仍未結束。",
       "confirmProduction": "這是生產連線。寫入仍會要求確認。",
       "confirmAction": "允許寫入",
       "lockNow": "立即鎖定",
       "unlockedBanner": "{{name}} — 允許寫入 ({{time}})",
-      "heldBanner": "{{name}} — 有未完成的交易，鎖定正在等待",
+      "heldBanner": "{{name}} — 查詢或交易尚未結束，鎖定正在等待",
       "rollbackAndLock": "復原並鎖定",
-      "heldHint": "未完成的交易讓寫入保持可用。復原後即可鎖定，或先完成該交易。",
+      "heldHint": "執行中的查詢或未完成的交易讓寫入保持可用。停止查詢或復原交易後即可鎖定。",
       "closeDialog": "關閉"
     },
     "textStats": {

@@ -299,6 +299,9 @@ pub async fn execute_query(
     query_session_id: Option<String>,
     database: Option<String>,
 ) -> Result<QueryResult, String> {
+    let _connection_run = query_session_id
+        .is_none()
+        .then(|| super::query_sessions::begin_connection_run(scope.session_id, &connection_id));
     log::info!(
         "Executing query on connection: {} | Query: {}",
         connection_id,
@@ -463,6 +466,9 @@ pub async fn execute_query_batch(
     batch_id: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<BatchStatementResult>, String> {
+    let _connection_run = query_session_id
+        .is_none()
+        .then(|| super::query_sessions::begin_connection_run(scope.session_id, &connection_id));
     log::info!(
         "Executing query batch on connection: {} | {} statement(s)",
         connection_id,

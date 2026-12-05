@@ -136,14 +136,14 @@
     "duration5": "5 minutos",
     "duration15": "15 minutos",
     "confirmTitle": "Permitir escrituras temporalmente",
-    "confirmBody": "Las escrituras quedan solo en esta ventana. La conexión guardada sigue en solo lectura y la sesión adicional se cierra al terminar el tiempo.",
+    "confirmBody": "Las escrituras quedan solo en esta ventana. La conexión guardada sigue en solo lectura. La sesión adicional se cierra al terminar el tiempo, salvo que una consulta o transacción siga abierta.",
     "confirmProduction": "Esta es una conexión de producción. Las escrituras siguen pidiendo confirmación.",
     "confirmAction": "Permitir escrituras",
     "lockNow": "Bloquear ahora",
     "unlockedBanner": "{{name}} — escrituras permitidas ({{time}})",
-    "heldBanner": "{{name}} — transacción abierta, el bloqueo espera",
+    "heldBanner": "{{name}} — consulta o transacción abierta, el bloqueo espera",
     "rollbackAndLock": "Revertir y bloquear",
-    "heldHint": "Una transacción abierta mantiene las escrituras disponibles. Reviértala para bloquear o termínela primero.",
+    "heldHint": "Una consulta en curso o una transacción abierta mantiene las escrituras. Detenga la consulta o revierta la transacción para bloquear.",
     "closeDialog": "Cerrar"
   },
   "textStats": {

@@ -1,10 +1,12 @@
 import {afterEach, describe, expect, it} from 'vitest';
 import {
     applyWriteUnlockStatus,
+    bumpWriteUnlockEpoch,
     clearWriteUnlockForTest,
     formatUnlockRemaining,
     isTemporaryWriteUnlocked,
     tabularisWindowId,
+    writeUnlockEpoch,
     writeUnlockSnapshot,
     writeUnlockStatus,
 } from '@/utils/writeUnlock';
@@ -42,5 +44,12 @@ describe('temporary write unlock state', () => {
             remaining_seconds: 0,
         });
         expect(isTemporaryWriteUnlocked('connection')).toBe(false);
+    });
+
+    it('bumps the epoch when a grant or lock replaces a poll', () => {
+        expect(writeUnlockEpoch('connection')).toBe(0);
+        bumpWriteUnlockEpoch('connection');
+        expect(writeUnlockEpoch('connection')).toBe(1);
+        expect(tabularisWindowId.length).toBeGreaterThan(8);
     });
 });

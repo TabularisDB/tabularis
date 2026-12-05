@@ -1,4 +1,4 @@
-import {useEffect, useId, useState} from 'react';
+import {useEffect, useId, useRef, useState, type KeyboardEvent} from 'react';
 import {useTranslation} from 'react-i18next';
 import {X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
@@ -6,6 +6,7 @@ import {useSettings} from '@/hooks/useSettings';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {
     applyWriteUnlockStatus,
+    bumpWriteUnlockEpoch,
     WRITE_UNLOCK_MINUTES,
     type WriteUnlockMinutes,
 } from '@/utils/writeUnlock';
@@ -27,12 +28,38 @@ export function TemporaryWriteUnlockModal({
     const client = useTabularisClient();
     const {settings} = useSettings();
     const titleId = useId();
+    const dialogRef = useRef<HTMLDivElement>(null);
     const [minutes, setMinutes] = useState<WriteUnlockMinutes>(5);
     const [error, setError] = useState<string | null>(null);
     const [pending, setPending] = useState(false);
     const [remaining, setRemaining] = useState(
         production && settings.safetyConfirmationDelayEnabled ? 5 : 0,
     );
+
+    useEffect(() => {
+        const opener = document.activeElement;
+        dialogRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+        return () => {
+            if (opener instanceof HTMLElement) opener.focus();
+        };
+    }, []);
+
+    const containFocus = (event: KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Tab' || !dialogRef.current) return;
+        const items = dialogRef.current.querySelectorAll<HTMLElement>(
+            'button, input, [href], [tabindex]:not([tabindex="-1"])',
+        );
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    };
 
     useEffect(() => {
         if (remaining <= 0) return;
@@ -47,6 +74,7 @@ export function TemporaryWriteUnlockModal({
         try {
             const status = await client.call('grant_temporary_writes', {connectionId, minutes});
             applyWriteUnlockStatus(connectionId, status);
+            bumpWriteUnlockEpoch(connectionId);
             onClose();
         } catch (caught) {
             setError(caught instanceof Error ? caught.message : String(caught));
@@ -57,9 +85,11 @@ export function TemporaryWriteUnlockModal({
     return (
         <Modal isOpen onClose={onClose} closeOnBackdrop>
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={titleId}
+                onKeyDown={containFocus}
                 className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] overflow-hidden flex flex-col"
             >
                 <div className="flex items-center justify-between p-4 border-b border-default bg-base">
@@ -98,6 +128,7 @@ export function TemporaryWriteUnlockModal({
                                     type="radio"
                                     name="temporary-write-duration"
                                     checked={minutes === choice}
+                                    autoFocus={choice === 5}
                                     onChange={() => setMinutes(choice)}
                                     className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                                 />
