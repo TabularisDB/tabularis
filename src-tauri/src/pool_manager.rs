@@ -1628,6 +1628,42 @@ async fn close_pools_with_prefix<P: PoolClose>(
     }
 }
 
+/// Close the writable pools of a saved connection and leave its `read_only:`
+/// pools in place. A temporary write grant uses the writable key and has to
+/// drop that session when it ends.
+pub async fn close_writable_pools_for_connection_id(driver: &str, connection_id: &str) {
+    let prefix = connection_pool_prefix(driver, connection_id);
+    match driver {
+        "mysql" => close_writable_pools(&MYSQL_POOLS, &prefix, "MySQL").await,
+        "postgres" => close_writable_pools(&POSTGRES_POOLS, &prefix, "PostgreSQL").await,
+        "sqlite" => close_writable_pools(&SQLITE_POOLS, &prefix, "SQLite").await,
+        _ => {}
+    }
+}
+
+async fn close_writable_pools<P: PoolClose>(
+    pools: &Arc<RwLock<HashMap<String, P>>>,
+    prefix: &str,
+    label: &str,
+) {
+    let removed = {
+        let mut pools = pools.write().await;
+        let keys: Vec<String> = pools
+            .keys()
+            .filter(|key| key.starts_with(prefix))
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|key| pools.remove(&key).map(|pool| (key, pool)))
+            .collect::<Vec<_>>()
+    };
+    for (key, pool) in removed {
+        log::info!("Closing writable {label} connection pool (key: {key})");
+        pool.close_pool().await;
+        log::info!("Writable {label} connection pool closed (key: {key})");
+    }
+}
+
 /// Close every pool belonging to a saved connection, including the
 /// per-database override pools created while browsing multiple databases.
 ///

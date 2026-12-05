@@ -11,8 +11,21 @@ use crate::persistence;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, Window};
 use uuid::Uuid;
+
+pub(crate) fn in_caller_window<'a, R, T>(
+    window: &'a Window<R>,
+    work: impl std::future::Future<Output = T> + 'a,
+) -> impl std::future::Future<Output = T> + 'a
+where
+    R: Runtime,
+{
+    crate::application::read_only::scope(
+        crate::application::read_only::Caller::desktop(window.label().to_string()),
+        work,
+    )
+}
 
 #[tauri::command]
 pub async fn get_connection_metadata<R: Runtime>(
@@ -717,18 +730,22 @@ pub async fn get_routine_parameters<R: Runtime>(
 
 #[tauri::command]
 pub async fn routine_debug<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     version: u32,
     command: crate::routine_debug::DebugCommand,
 ) -> Result<crate::routine_debug::DebugResponse, String> {
-    crate::application::routine_debug::execute(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        version,
-        command,
-    )
+    in_caller_window(&window, async move {
+        crate::application::routine_debug::execute(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            version,
+            command,
+        )
+        .await
+    })
     .await
 }
 
@@ -857,6 +874,7 @@ pub async fn get_routine_edit_script<R: Runtime>(
 
 #[tauri::command]
 pub async fn drop_routine<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     routine_name: String,
@@ -865,16 +883,19 @@ pub async fn drop_routine<R: Runtime>(
     database: Option<String>,
     identity_args: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_routine(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        routine_name,
-        routine_type,
-        schema,
-        database,
-        identity_args,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_routine(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            routine_name,
+            routine_type,
+            schema,
+            database,
+            identity_args,
+        )
+        .await
+    })
     .await
 }
 
@@ -908,9 +929,10 @@ async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
         let mut conn_file = persistence::read_connections_file(&conn_path)?;
 
         // Check if any connections have old embedded SSH params
-        let needs_migration = conn_file.connections.iter().any(|c| {
-            c.params.ssh_enabled.unwrap_or(false) && c.params.ssh_connection_id.is_none()
-        });
+        let needs_migration = conn_file
+            .connections
+            .iter()
+            .any(|c| c.params.ssh_enabled.unwrap_or(false) && c.params.ssh_connection_id.is_none());
 
         if !needs_migration {
             return Ok(None);
@@ -1008,8 +1030,7 @@ async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
         }
 
         // Save migrated SSH connections
-        let ssh_json =
-            serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
+        let ssh_json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
         persistence::write_private_file(&ssh_path, ssh_json)?;
 
         // Save migrated connections using new format (preserving groups)
@@ -1407,6 +1428,7 @@ pub async fn get_indexes<R: Runtime>(
 
 #[tauri::command]
 pub async fn delete_record<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -1414,20 +1436,24 @@ pub async fn delete_record<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
-    crate::application::records::delete_record(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        pk_map,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::records::delete_record(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            pk_map,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn update_record<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -1437,17 +1463,20 @@ pub async fn update_record<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
-    crate::application::records::update_record(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        pk_map,
-        col_name,
-        new_val,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::records::update_record(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1555,6 +1584,7 @@ pub async fn load_blob_from_file<R: Runtime>(
 
 #[tauri::command]
 pub async fn insert_record<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -1562,15 +1592,18 @@ pub async fn insert_record<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
-    crate::application::records::insert_record(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        data,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::records::insert_record(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            data,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1584,6 +1617,7 @@ pub async fn cancel_query(
 
 #[tauri::command]
 pub async fn execute_query<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     state: State<'_, std::sync::Arc<QueryCancellationState>>,
     connection_id: String,
@@ -1594,19 +1628,22 @@ pub async fn execute_query<R: Runtime>(
     database: Option<String>,
     session_id: Option<String>,
 ) -> Result<QueryResult, String> {
-    crate::application::queries::execute_query(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        &state,
-        crate::application::queries::QueryRequestScope::DESKTOP,
-        crate::application::queries::QueryResponsePolicy::Unbounded,
-        connection_id,
-        query,
-        limit,
-        page,
-        schema,
-        session_id,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::queries::execute_query(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &state,
+            crate::application::queries::QueryRequestScope::DESKTOP,
+            crate::application::queries::QueryResponsePolicy::Unbounded,
+            connection_id,
+            query,
+            limit,
+            page,
+            schema,
+            session_id,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1668,6 +1705,7 @@ pub async fn release_query_session<R: Runtime>(
 /// `Vec` is still returned at the end for final reconciliation / fallback.
 #[tauri::command]
 pub async fn execute_query_batch<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     state: State<'_, std::sync::Arc<QueryCancellationState>>,
     connection_id: String,
@@ -1679,25 +1717,29 @@ pub async fn execute_query_batch<R: Runtime>(
     batch_id: Option<String>,
     session_id: Option<String>,
 ) -> Result<Vec<BatchStatementResult>, String> {
-    crate::application::queries::execute_query_batch(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        &state,
-        crate::application::queries::QueryRequestScope::DESKTOP,
-        crate::application::queries::QueryResponsePolicy::Unbounded,
-        connection_id,
-        queries,
-        limit,
-        page,
-        schema,
-        session_id,
-        batch_id,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::queries::execute_query_batch(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &state,
+            crate::application::queries::QueryRequestScope::DESKTOP,
+            crate::application::queries::QueryResponsePolicy::Unbounded,
+            connection_id,
+            queries,
+            limit,
+            page,
+            schema,
+            session_id,
+            batch_id,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn explain_query_plan<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     state: State<'_, std::sync::Arc<QueryCancellationState>>,
     connection_id: String,
@@ -1706,16 +1748,19 @@ pub async fn explain_query_plan<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<ExplainQueryOutput, String> {
-    crate::application::queries::explain_query_plan(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        &state,
-        crate::application::queries::QueryRequestScope::DESKTOP,
-        connection_id,
-        query,
-        analyze,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::queries::explain_query_plan(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &state,
+            crate::application::queries::QueryRequestScope::DESKTOP,
+            connection_id,
+            query,
+            analyze,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1744,6 +1789,7 @@ pub async fn preview_dml_changes<R: Runtime>(
 
 #[tauri::command]
 pub async fn count_query<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     query: String,
@@ -1751,15 +1797,71 @@ pub async fn count_query<R: Runtime>(
     database: Option<String>,
     session_id: Option<String>,
 ) -> Result<u64, String> {
-    crate::application::queries::count_query(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        connection_id,
-        query,
-        schema,
-        session_id,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::queries::count_query(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            connection_id,
+            query,
+            schema,
+            session_id,
+            database,
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn grant_temporary_writes<R: Runtime>(
+    window: Window<R>,
+    app: AppHandle<R>,
+    connection_id: String,
+    minutes: u64,
+) -> Result<crate::application::read_only::WriteUnlockStatus, String> {
+    in_caller_window(&window, async move {
+        crate::application::read_only::temporary_write(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &connection_id,
+            crate::application::read_only::WriteUnlockCommand::Grant { minutes },
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn lock_temporary_writes<R: Runtime>(
+    window: Window<R>,
+    app: AppHandle<R>,
+    connection_id: String,
+    rollback: bool,
+) -> Result<crate::application::read_only::WriteUnlockStatus, String> {
+    in_caller_window(&window, async move {
+        crate::application::read_only::temporary_write(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &connection_id,
+            crate::application::read_only::WriteUnlockCommand::Lock { rollback },
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn temporary_write_status<R: Runtime>(
+    window: Window<R>,
+    app: AppHandle<R>,
+    connection_id: String,
+) -> Result<crate::application::read_only::WriteUnlockStatus, String> {
+    in_caller_window(&window, async move {
+        crate::application::read_only::temporary_write(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &connection_id,
+            crate::application::read_only::WriteUnlockCommand::Status,
+        )
+        .await
+    })
     .await
 }
 
@@ -1937,6 +2039,7 @@ pub async fn get_view_definition<R: Runtime>(
 
 #[tauri::command]
 pub async fn create_view<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     view_name: String,
@@ -1944,20 +2047,24 @@ pub async fn create_view<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::create_view(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        view_name,
-        definition,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::create_view(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            view_name,
+            definition,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn alter_view<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     view_name: String,
@@ -1965,34 +2072,41 @@ pub async fn alter_view<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::alter_view(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        view_name,
-        definition,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::alter_view(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            view_name,
+            definition,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn drop_view<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     view_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_view(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        view_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_view(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            view_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -2072,20 +2186,24 @@ pub async fn get_materialized_view_definition<R: Runtime>(
 
 #[tauri::command]
 pub async fn refresh_materialized_view<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     view_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::refresh_materialized_view(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        view_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::refresh_materialized_view(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            view_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -2129,25 +2247,30 @@ pub async fn get_trigger_definition<R: Runtime>(
 
 #[tauri::command]
 pub async fn create_trigger<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     trigger_sql: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::create_trigger(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        trigger_sql,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::create_trigger(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            trigger_sql,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn drop_trigger<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     trigger_name: String,
@@ -2155,15 +2278,18 @@ pub async fn drop_trigger<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_trigger(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        trigger_name,
-        table_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_trigger(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            trigger_name,
+            table_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -2211,56 +2337,68 @@ pub async fn get_db_user_grants<R: Runtime>(
 
 #[tauri::command]
 pub async fn create_db_user<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
     password: String,
 ) -> Result<(), String> {
-    crate::application::database_objects::create_db_user(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        user,
-        host,
-        password,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::create_db_user(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            user,
+            host,
+            password,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn drop_db_user<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_db_user(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        user,
-        host,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_db_user(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            user,
+            host,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn set_db_user_password<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
     password: String,
 ) -> Result<(), String> {
-    crate::application::database_objects::set_db_user_password(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        user,
-        host,
-        password,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::set_db_user_password(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            user,
+            host,
+            password,
+        )
+        .await
+    })
     .await
 }
 
@@ -2283,6 +2421,7 @@ pub async fn get_db_user_privileges<R: Runtime>(
 
 #[tauri::command]
 pub async fn apply_db_user_privileges<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     user: String,
@@ -2292,17 +2431,20 @@ pub async fn apply_db_user_privileges<R: Runtime>(
     privileges: Vec<String>,
     grant: bool,
 ) -> Result<(), String> {
-    crate::application::database_objects::apply_db_user_privileges(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        user,
-        host,
-        database,
-        table,
-        privileges,
-        grant,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::apply_db_user_privileges(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            user,
+            host,
+            database,
+            table,
+            privileges,
+            grant,
+        )
+        .await
+    })
     .await
 }
 
@@ -2492,6 +2634,7 @@ pub async fn get_drop_table_sql<R: Runtime>(
 
 #[tauri::command]
 pub async fn drop_index_action<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -2499,20 +2642,24 @@ pub async fn drop_index_action<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_index(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        index_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_index(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            index_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn drop_foreign_key_action<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -2520,15 +2667,18 @@ pub async fn drop_foreign_key_action<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_foreign_key(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        fk_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_foreign_key(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            fk_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 

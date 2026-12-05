@@ -170,7 +170,7 @@ pub async fn sweep_idle() {
     {
         let now = Instant::now();
         let mut map = sessions().lock().await;
-        map.retain(|_, slot| {
+        map.retain(|session_id, slot| {
             let Ok(mut guard) = slot.try_lock() else {
                 return true;
             };
@@ -179,7 +179,12 @@ pub async fn sweep_idle() {
                 .as_ref()
                 .is_some_and(|s| now.duration_since(s.last_used) > MAX_IDLE)
             {
-                expired.extend(guard.take());
+                if let Some(client) = guard.take() {
+                    // Publish while this slot is still held, before another run
+                    // can pin it and record a newer transaction.
+                    observe_transaction(session_id, false);
+                    expired.push(client);
+                }
             }
             // Only the map holds it and nothing is pinned, so nobody can be waiting on it.
             guard.0.is_some() || Arc::strong_count(slot) > 1
@@ -202,11 +207,28 @@ pub async fn sweep_idle() {
 /// Roll back and release the connection pinned to `session_id`, if any,
 /// after any run still in flight for it finishes.
 ///
-/// Called when the tab closes or the user discards the transaction.
+/// The slot is taken out of the map before waiting, so a later run that
+/// reuses this session id pins a new slot and is not rolled back with the
+/// detached one. Called when the tab closes or grant cleanup discards the
+/// transaction.
 pub async fn release(session_id: &str) {
-    let client = lock(session_id).await.take();
+    let slot = sessions().lock().await.remove(session_id);
+    let Some(slot) = slot else {
+        return;
+    };
+    let mut guard = slot.lock_owned().await;
+    let client = guard.take();
     if let Some(client) = client {
         log::info!("PostgreSQL: releasing pinned session {session_id}");
+        // A replacement run can already occupy this session id. Publishing
+        // closed would clear that run's transaction flag and let expiry roll
+        // its pin back. The map lock plus this detached slot lock keep the
+        // check ordered with `lock()`.
+        let replaced = sessions().lock().await.contains_key(session_id);
+        if !replaced {
+            observe_transaction(session_id, false);
+        }
+        drop(guard);
         rollback_and_release(client).await;
     }
 }
@@ -234,6 +256,23 @@ pub async fn release_all() {
     log::info!("PostgreSQL: releasing {} pinned session(s)", clients.len());
     for client in clients {
         rollback_and_release(client).await;
+    }
+}
+
+static TRANSACTION_OBSERVER: OnceLock<fn(&str, bool)> = OnceLock::new();
+
+/// Installed by the query-session layer. Invoked while this session's lock is held.
+pub fn set_transaction_observer(observer: fn(&str, bool)) {
+    let _ = TRANSACTION_OBSERVER.set(observer);
+}
+
+/// Publish the transaction flag before the session lock is released.
+///
+/// Callers report after the lock drops. Recording here keeps a later, slower
+/// report from overwriting a newer run.
+pub fn observe_transaction(session_id: &str, in_transaction: bool) {
+    if let Some(observer) = TRANSACTION_OBSERVER.get() {
+        observer(session_id, in_transaction);
     }
 }
 

@@ -13,9 +13,9 @@ pub mod config;
 pub mod connection_appearance;
 pub mod connection_import_commands;
 pub mod connection_window;
-pub mod data_files;
 #[cfg(test)]
 mod connection_window_tests;
+pub mod data_files;
 pub mod database_backup;
 pub mod dump_commands;
 #[cfg(feature = "e2e-testing")]
@@ -465,6 +465,9 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::explain_query_plan,
             commands::preview_dml_changes,
             commands::count_query,
+            commands::grant_temporary_writes,
+            commands::lock_temporary_writes,
+            commands::temporary_write_status,
             commands::cancel_query,
             commands::get_views,
             commands::get_view_definition,

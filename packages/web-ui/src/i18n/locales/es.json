@@ -129,7 +129,22 @@
     "description": "Bloquea las escrituras en esta conexión. Los scripts de inicio se omiten en este modo.",
     "unsupported": "Este controlador no admite consultas protegidas de solo lectura.",
     "writeBlocked": "Esta conexión es de solo lectura. Desactiva este modo en su configuración para permitir escrituras.",
-    "banner": "{{name}} — solo lectura"
+    "banner": "{{name}} — solo lectura",
+    "allowWrites": "Permitir escrituras",
+    "durationLabel": "Duración",
+    "duration1": "1 minuto",
+    "duration5": "5 minutos",
+    "duration15": "15 minutos",
+    "confirmTitle": "Permitir escrituras temporalmente",
+    "confirmBody": "Las escrituras quedan solo en esta ventana. La conexión guardada sigue en solo lectura. La sesión adicional se cierra al terminar el tiempo, salvo que una consulta o transacción siga abierta.",
+    "confirmProduction": "Esta es una conexión de producción. Las escrituras siguen pidiendo confirmación.",
+    "confirmAction": "Permitir escrituras",
+    "lockNow": "Bloquear ahora",
+    "unlockedBanner": "{{name}} — escrituras permitidas ({{time}})",
+    "heldBanner": "{{name}} — consulta o transacción abierta, el bloqueo espera",
+    "rollbackAndLock": "Revertir y bloquear",
+    "heldHint": "Una consulta en curso o una transacción abierta mantiene las escrituras. Detenga la consulta o revierta la transacción para bloquear.",
+    "closeDialog": "Cerrar"
   },
   "textStats": {
     "characters": "Caracteres: {{count}}",
