@@ -187,6 +187,37 @@ describe('notebookChart', () => {
             expect(data[0].values.value).toBe(0);
         });
 
+        it('should not throw when a selected value cannot be coerced', () => {
+            const result = makeResult({
+                columns: ['region', 'value'],
+                rows: [
+                    ['West', {toString: 1}],
+                    ['East', 5],
+                ],
+            });
+            const config: CellChartConfig = {
+                type: 'bar',
+                labelColumn: 'region',
+                valueColumns: ['value'],
+            };
+            const data = transformResultToChartData(result, config);
+            expect(data[0].values.value).toBe(0);
+            expect(data[1].values.value).toBe(5);
+        });
+
+        it('should not throw when a category label cannot be coerced', () => {
+            const result = makeResult({
+                columns: ['region', 'value'],
+                rows: [[{toString: 1}, 7]],
+            });
+            const config: CellChartConfig = {
+                type: 'bar',
+                labelColumn: 'region',
+                valueColumns: ['value'],
+            };
+            expect(transformResultToChartData(result, config)[0].category).toBe('');
+        });
+
         it('should keep the category label when a value column is also named label', () => {
             const result = makeResult({
                 columns: ['region', 'label'],
@@ -213,6 +244,43 @@ describe('notebookChart', () => {
             };
             const data = transformResultToChartData(result, config);
             expect(data[0]).toEqual({category: 'West', values: {__chartCategory: 7}});
+        });
+
+        it('should keep the category label and value when a value column is named __proto__', () => {
+            const result = makeResult({
+                columns: ['region', '__proto__'],
+                rows: [['West', 7]],
+            });
+            const config: CellChartConfig = {
+                type: 'bar',
+                labelColumn: 'region',
+                valueColumns: ['__proto__'],
+            };
+            const data = transformResultToChartData(result, config);
+            expect(data[0].category).toBe('West');
+            expect(data[0].values['__proto__']).toBe(7);
+            expect(Object.keys(data[0].values)).toEqual(['__proto__']);
+        });
+
+        it.each([
+            ...Object.getOwnPropertyNames(Object.prototype),
+            'prototype',
+            'category',
+            'values',
+        ])('should keep a series value for a column named %s', (alias) => {
+            const result = makeResult({
+                columns: ['region', alias],
+                rows: [['West', 7]],
+            });
+            const config: CellChartConfig = {
+                type: 'bar',
+                labelColumn: 'region',
+                valueColumns: [alias],
+            };
+            const data = transformResultToChartData(result, config);
+            expect(data[0].category).toBe('West');
+            expect(data[0].values[alias]).toBe(7);
+            expect(Object.keys(data[0].values)).toEqual([alias]);
         });
 
         it('should handle null label values', () => {
