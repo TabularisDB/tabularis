@@ -77,14 +77,18 @@ describe('GridEditConflictModal', () => {
             />,
         );
 
-        const overwriteButtons = screen.getAllByRole('button', {name: 'dataGrid.conflict.actionOverwrite'});
+        const overwriteButtons = screen.getAllByRole('button', {
+            name: 'dataGrid.conflict.actionOverwrite',
+        });
         expect(overwriteButtons[0]).not.toBeDisabled();
         expect(overwriteButtons[1]).toBeDisabled();
 
         fireEvent.click(overwriteButtons[0]);
         expect(overwriteButtons[0]).toHaveAttribute('aria-pressed', 'true');
 
-        const discardButtons = screen.getAllByRole('button', {name: 'dataGrid.conflict.actionDiscard'});
+        const discardButtons = screen.getAllByRole('button', {
+            name: 'dataGrid.conflict.actionDiscard',
+        });
         fireEvent.click(discardButtons[1]);
         expect(discardButtons[1]).toHaveAttribute('aria-pressed', 'true');
 

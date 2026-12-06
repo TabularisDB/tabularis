@@ -4469,7 +4469,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
         }
 
-        if (pendingRowUpdates.length === 0 && deletions.length === 0 && insertions.length === 0) return;
+        if (pendingRowUpdates.length === 0 && deletions.length === 0 && insertions.length === 0)
+            return;
 
         // Production safety: grid edits are writes, confirm before committing.
         if (!(await guardProductionWrite(activeConnectionId))) return;
@@ -4580,11 +4581,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     if (res.rows.length === 0) {
                         return {deleted: true, row: null};
                     }
-                    const serverRow = buildRowOriginalValues(
-                        res.columns,
-                        res.rows[0],
-                        res.columns,
-                    );
+                    const serverRow = buildRowOriginalValues(res.columns, res.rows[0], res.columns);
                     return {deleted: false, row: serverRow};
                 } catch {
                     return null;
