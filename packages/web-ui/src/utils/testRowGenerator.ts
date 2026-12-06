@@ -1,0 +1,530 @@
+import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
+import type {ForeignKey, TableColumn} from '@/types/schema';
+import {quoteIdentifier, quoteTableRef} from '@/utils/identifiers';
+import {quoteSqlString, sqlBooleanLiteral} from '@/utils/sqlLiteral';
+import {isDialect, normalizeDialect, type Dialect} from '@/utils/sqlSplitter';
+
+export type DriverRef = string | PluginManifest | DriverCapabilities | null | undefined;
+
+export type GeneratorKind =
+    | 'skip'
+    | 'integer'
+    | 'float'
+    | 'text'
+    | 'email'
+    | 'name'
+    | 'uuid'
+    | 'date'
+    | 'datetime'
+    | 'boolean'
+    | 'enum'
+    | 'foreignKey';
+
+export interface ColumnForeignKeySpec {
+    refTable: string;
+    refColumn: string;
+    refSchema?: string | null;
+    values: unknown[];
+}
+
+export interface ColumnGeneratorConfig {
+    columnName: string;
+    dataType: string;
+    nullable: boolean;
+    isAutoIncrement: boolean;
+    isGenerated: boolean;
+    kind: GeneratorKind;
+    /** Percentage 0..100 for NULL values when nullable is true. */
+    nullRatio: number;
+    intMin: number;
+    intMax: number;
+    floatMin: number;
+    floatMax: number;
+    floatDecimals: number;
+    dateMin: string;
+    dateMax: string;
+    enumValues: string[];
+    maxLength?: number;
+    foreignKey?: ColumnForeignKeySpec;
+}
+
+export interface GeneratedRowsOptions {
+    columns: ColumnGeneratorConfig[];
+    rowCount: number;
+    seed?: string | number;
+}
+
+export interface BuildInsertStatementsOptions {
+    tableName: string;
+    schema?: string | null;
+    columns: ColumnGeneratorConfig[];
+    rows: Record<string, unknown>[];
+    driver: DriverRef;
+    batchSize?: number;
+}
+
+export interface TransactionStatements {
+    begin: string | null;
+    commit: string;
+    rollback: string;
+}
+
+const DEFAULT_BATCH_SIZE = 100;
+const FIRST_NAMES = [
+    'Alice',
+    'Liam',
+    'Elena',
+    'Noah',
+    'Maya',
+    'Lucas',
+    'Sofia',
+    'Ethan',
+    'Clara',
+    'Mateo',
+];
+const LAST_NAMES = [
+    'Novak',
+    'Mercer',
+    'Ivanova',
+    'Bennett',
+    'Kowalski',
+    'Sato',
+    'Morales',
+    'Fischer',
+    'Petrov',
+    'Lindqvist',
+];
+const SAMPLE_WORDS = [
+    'alpha',
+    'beacon',
+    'cedar',
+    'delta',
+    'ember',
+    'falcon',
+    'granite',
+    'harbor',
+    'indigo',
+    'jasper',
+    'kestrel',
+    'lumen',
+    'meadow',
+    'nexus',
+    'orchid',
+    'prism',
+];
+const DEFAULT_DATE_MIN = '2020-01-01';
+const DEFAULT_DATE_MAX = '2026-12-31';
+
+/** Resolves the declared SQL dialect for a built-in driver string or plugin capabilities. */
+export function resolveDeclaredDialect(driver: DriverRef): Dialect {
+    if (typeof driver === 'object' && driver !== null) {
+        const caps = 'capabilities' in driver ? driver.capabilities : driver;
+        const ext = caps?.sql_syntax?.extends;
+        if (isDialect(ext)) return ext;
+        if (isDialect(caps?.sql_dialect)) return caps.sql_dialect;
+        if ('id' in driver && typeof driver.id === 'string') {
+            return normalizeDialect(driver.id);
+        }
+        return 'postgres';
+    }
+    return normalizeDialect(driver ?? 'postgres');
+}
+
+/** Deterministic FNV-1a 32-bit hash for string seeds, combined with Mulberry32 PRNG. */
+export function createPrng(seed?: string | number): () => number {
+    let state: number;
+    if (seed !== undefined && seed !== '') {
+        const text = String(seed);
+        let hash = 2166136261;
+        for (let i = 0; i < text.length; i += 1) {
+            hash ^= text.charCodeAt(i);
+            hash = Math.imul(hash, 16777619);
+        }
+        state = hash >>> 0 || 1;
+    } else {
+        state = Math.floor(Math.random() * 0xffffffff) >>> 0 || 1;
+    }
+
+    return () => {
+        state = (state + 0x6d2b79f5) | 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+/** Extracts allowed string literals from enum('a','b') / set('a','b') column declarations. */
+export function parseEnumValues(typeString: string): string[] {
+    const match = /^\s*(?:enum|set)\s*\((.+)\)\s*$/i.exec(typeString);
+    if (!match?.[1]) return [];
+    const values: string[] = [];
+    const literalPattern = /'((?:[^'\\]|''|\\.)*)'/g;
+    let found = literalPattern.exec(match[1]);
+    while (found !== null) {
+        values.push(found[1].replace(/''/g, "'").replace(/\\'/g, "'"));
+        found = literalPattern.exec(match[1]);
+    }
+    return values;
+}
+
+function inferKindFromTypeAndName(
+    col: TableColumn,
+    enumValues: string[],
+): Exclude<GeneratorKind, 'skip' | 'foreignKey'> {
+    if (enumValues.length > 0) return 'enum';
+    const rawType = (col.full_type ?? col.data_type).toLowerCase();
+    const baseType = col.data_type.toLowerCase();
+    const name = col.name.toLowerCase();
+
+    if (
+        baseType === 'bool' ||
+        baseType === 'boolean' ||
+        rawType.includes('tinyint(1)') ||
+        baseType === 'bit'
+    ) {
+        return 'boolean';
+    }
+    if (baseType.includes('uuid') || /(^|_)(uuid|guid)(_|$)/.test(name)) {
+        return 'uuid';
+    }
+    if (
+        rawType.includes('datetime') ||
+        rawType.includes('timestamp') ||
+        rawType.includes('timestamptz')
+    ) {
+        return 'datetime';
+    }
+    if (baseType === 'date') {
+        return 'date';
+    }
+    if (
+        /(^|_)(int|integer|bigint|smallint|tinyint|mediumint|int2|int4|int8|serial|bigserial|smallserial)/.test(
+            baseType,
+        ) ||
+        baseType.includes('int')
+    ) {
+        return 'integer';
+    }
+    if (
+        rawType.includes('decimal') ||
+        rawType.includes('numeric') ||
+        rawType.includes('float') ||
+        rawType.includes('double') ||
+        rawType.includes('real') ||
+        rawType.includes('money')
+    ) {
+        return 'float';
+    }
+    if (name.includes('email') || name.includes('e_mail')) {
+        return 'email';
+    }
+    if (
+        name === 'name' ||
+        name === 'username' ||
+        name === 'full_name' ||
+        name === 'fullname' ||
+        name === 'first_name' ||
+        name === 'last_name' ||
+        name === 'author'
+    ) {
+        return 'name';
+    }
+    return 'text';
+}
+
+/** Suggests a column generator configuration from column schema and foreign keys. */
+export function suggestColumnGenerator(
+    col: TableColumn,
+    foreignKeys: readonly ForeignKey[] = [],
+    fkValuesByColumn: Readonly<Record<string, unknown[]>> = {},
+): ColumnGeneratorConfig {
+    const enumValues = parseEnumValues(col.full_type ?? col.data_type);
+    const fk = foreignKeys.find(
+        (candidate) => candidate.column_name.toLowerCase() === col.name.toLowerCase(),
+    );
+    const isGenerated = col.is_generated === true;
+    const isSkippedBySchema = col.is_auto_increment || isGenerated;
+
+    let kind: GeneratorKind;
+    if (isSkippedBySchema) {
+        kind = 'skip';
+    } else if (fk) {
+        kind = 'foreignKey';
+    } else {
+        kind = inferKindFromTypeAndName(col, enumValues);
+    }
+
+    return {
+        columnName: col.name,
+        dataType: col.full_type ?? col.data_type,
+        nullable: col.is_nullable,
+        isAutoIncrement: col.is_auto_increment,
+        isGenerated,
+        kind,
+        nullRatio: col.is_nullable && !isSkippedBySchema ? 10 : 0,
+        intMin: 1,
+        intMax: 10000,
+        floatMin: 0,
+        floatMax: 1000,
+        floatDecimals: col.numeric_scale ?? 2,
+        dateMin: DEFAULT_DATE_MIN,
+        dateMax: DEFAULT_DATE_MAX,
+        enumValues,
+        maxLength: col.character_maximum_length,
+        ...(fk
+            ? {
+                  foreignKey: {
+                      refTable: fk.ref_table,
+                      refColumn: fk.ref_column,
+                      refSchema: fk.ref_schema,
+                      values: fkValuesByColumn[col.name] ?? [],
+                  },
+              }
+            : {}),
+    };
+}
+
+function randomInt(rng: () => number, min: number, max: number): number {
+    const lo = Math.ceil(Math.min(min, max));
+    const hi = Math.floor(Math.max(min, max));
+    return Math.floor(rng() * (hi - lo + 1)) + lo;
+}
+
+function formatUuidV4(rng: () => number): string {
+    const bytes = new Uint8Array(16);
+    for (let i = 0; i < 16; i += 1) {
+        bytes[i] = Math.floor(rng() * 256);
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0'));
+    return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10, 16).join('')}`;
+}
+
+function parseDateMs(isoDate: string, fallback: string): number {
+    const parsed = Date.parse(isoDate);
+    if (Number.isFinite(parsed)) return parsed;
+    return Date.parse(fallback);
+}
+
+function generateValueForColumn(
+    col: ColumnGeneratorConfig,
+    rowIndex: number,
+    rng: () => number,
+): unknown {
+    if (col.kind === 'skip') return undefined;
+
+    if (col.kind === 'foreignKey') {
+        const parentValues = col.foreignKey?.values ?? [];
+        if (parentValues.length === 0) {
+            return col.nullable ? null : undefined;
+        }
+        const picked = parentValues[Math.floor(rng() * parentValues.length)];
+        if (col.nullable && col.nullRatio > 0 && rng() * 100 < col.nullRatio) {
+            return null;
+        }
+        return picked;
+    }
+
+    if (col.nullable && col.nullRatio > 0 && rng() * 100 < col.nullRatio) {
+        return null;
+    }
+
+    switch (col.kind) {
+        case 'integer':
+            return randomInt(rng, col.intMin, col.intMax);
+        case 'float': {
+            const lo = Math.min(col.floatMin, col.floatMax);
+            const hi = Math.max(col.floatMin, col.floatMax);
+            const decimals = Math.max(0, Math.min(8, Math.trunc(col.floatDecimals)));
+            const value = lo + rng() * (hi - lo);
+            return Number(value.toFixed(decimals));
+        }
+        case 'boolean':
+            return rng() >= 0.5;
+        case 'uuid':
+            return formatUuidV4(rng);
+        case 'date': {
+            const lo = parseDateMs(col.dateMin, DEFAULT_DATE_MIN);
+            const hi = parseDateMs(col.dateMax, DEFAULT_DATE_MAX);
+            const ts = Math.min(lo, hi) + rng() * Math.abs(hi - lo);
+            return new Date(ts).toISOString().slice(0, 10);
+        }
+        case 'datetime': {
+            const lo = parseDateMs(col.dateMin, DEFAULT_DATE_MIN);
+            const hi = parseDateMs(col.dateMax, DEFAULT_DATE_MAX);
+            const ts = Math.min(lo, hi) + rng() * Math.abs(hi - lo);
+            return new Date(ts).toISOString().slice(0, 19).replace('T', ' ');
+        }
+        case 'email': {
+            const first = FIRST_NAMES[Math.floor(rng() * FIRST_NAMES.length)].toLowerCase();
+            const last = LAST_NAMES[Math.floor(rng() * LAST_NAMES.length)].toLowerCase();
+            const suffix = randomInt(rng, 10, 999);
+            const email = `${first}.${last}${suffix}@example.com`;
+            return col.maxLength && col.maxLength > 0 ? email.slice(0, col.maxLength) : email;
+        }
+        case 'name': {
+            const first = FIRST_NAMES[Math.floor(rng() * FIRST_NAMES.length)];
+            const last = LAST_NAMES[Math.floor(rng() * LAST_NAMES.length)];
+            const fullName = `${first} ${last}`;
+            return col.maxLength && col.maxLength > 0 ? fullName.slice(0, col.maxLength) : fullName;
+        }
+        case 'enum': {
+            if (col.enumValues.length === 0) return 'value';
+            return col.enumValues[Math.floor(rng() * col.enumValues.length)];
+        }
+        case 'text':
+        default: {
+            const w1 = SAMPLE_WORDS[Math.floor(rng() * SAMPLE_WORDS.length)];
+            const w2 = SAMPLE_WORDS[Math.floor(rng() * SAMPLE_WORDS.length)];
+            const text = `${w1}_${w2}_${rowIndex + 1}`;
+            return col.maxLength && col.maxLength > 0 ? text.slice(0, col.maxLength) : text;
+        }
+    }
+}
+
+/** Generates `rowCount` test rows using the column configs and optional deterministic seed. */
+export function generateTestRows({
+    columns,
+    rowCount,
+    seed,
+}: GeneratedRowsOptions): Record<string, unknown>[] {
+    const count = Math.max(0, Math.trunc(rowCount));
+    const rng = createPrng(seed);
+    const activeColumns = columns.filter((col) => col.kind !== 'skip');
+    const rows: Record<string, unknown>[] = [];
+
+    for (let i = 0; i < count; i += 1) {
+        const row: Record<string, unknown> = {};
+        for (const col of activeColumns) {
+            const value = generateValueForColumn(col, i, rng);
+            if (value !== undefined) {
+                row[col.columnName] = value;
+            }
+        }
+        rows.push(row);
+    }
+    return rows;
+}
+
+/** Formats a single JS value as a SQL literal matching the driver's declared dialect & syntax. */
+export function formatGeneratedSqlLiteral(value: unknown, driver: DriverRef): string {
+    if (value === null || value === undefined) return 'NULL';
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? String(value) : 'NULL';
+    }
+    if (typeof value === 'boolean') {
+        return sqlBooleanLiteral(value, driver);
+    }
+    if (typeof value === 'object') {
+        return quoteSqlString(JSON.stringify(value), driver);
+    }
+    return quoteSqlString(String(value), driver);
+}
+
+/** Returns transaction control SQL appropriate for the driver's declared SQL dialect. */
+export function transactionStatementsForDriver(driver: DriverRef): TransactionStatements {
+    const dialect = resolveDeclaredDialect(driver);
+    switch (dialect) {
+        case 'mssql':
+            return {
+                begin: 'BEGIN TRANSACTION',
+                commit: 'COMMIT TRANSACTION',
+                rollback: 'ROLLBACK TRANSACTION',
+            };
+        case 'mysql':
+            return {
+                begin: 'START TRANSACTION',
+                commit: 'COMMIT',
+                rollback: 'ROLLBACK',
+            };
+        case 'oracle':
+            return {
+                begin: null,
+                commit: 'COMMIT',
+                rollback: 'ROLLBACK',
+            };
+        case 'postgres':
+        case 'sqlite':
+        case 'generic':
+        default:
+            return {
+                begin: 'BEGIN',
+                commit: 'COMMIT',
+                rollback: 'ROLLBACK',
+            };
+    }
+}
+
+/**
+ * Builds batched multi-row INSERT statements following the driver's declared
+ * `identifier_quote`, `sql_dialect` and `sql_syntax`.
+ */
+export function buildBatchInsertStatements({
+    tableName,
+    schema,
+    columns,
+    rows,
+    driver,
+    batchSize = DEFAULT_BATCH_SIZE,
+}: BuildInsertStatementsOptions): string[] {
+    if (rows.length === 0) return [];
+    const targetColumns = columns.filter((col) => col.kind !== 'skip' && col.columnName in rows[0]);
+    if (targetColumns.length === 0) return [];
+
+    const size = Math.max(1, Math.trunc(batchSize));
+    const tableSql = quoteTableRef(tableName, driver, schema ?? undefined);
+    const columnListSql = targetColumns
+        .map((col) => quoteIdentifier(col.columnName, driver))
+        .join(', ');
+    const dialect = resolveDeclaredDialect(driver);
+
+    const rowTuples = rows.map(
+        (row) =>
+            `(${targetColumns
+                .map((col) => formatGeneratedSqlLiteral(row[col.columnName], driver))
+                .join(', ')})`,
+    );
+
+    const statements: string[] = [];
+    for (let i = 0; i < rowTuples.length; i += size) {
+        const chunk = rowTuples.slice(i, i + size);
+        if (dialect === 'oracle') {
+            const intoClauses = chunk
+                .map((tuple) => `INTO ${tableSql} (${columnListSql}) VALUES ${tuple}`)
+                .join(' ');
+            statements.push(`INSERT ALL ${intoClauses} SELECT 1 FROM DUAL`);
+        } else {
+            statements.push(
+                `INSERT INTO ${tableSql} (${columnListSql}) VALUES ${chunk.join(', ')}`,
+            );
+        }
+    }
+    return statements;
+}
+
+/** Builds a SELECT query to sample up to `limit` distinct existing values of a parent FK column. */
+export function buildForeignKeySampleQuery(
+    fk: ForeignKey,
+    driver: DriverRef,
+    sourceSchema?: string | null,
+    resolvedRefSchema?: string | null,
+    limit = 100,
+): string {
+    const schema =
+        resolvedRefSchema !== undefined
+            ? resolvedRefSchema
+            : (fk.ref_schema ?? sourceSchema ?? undefined);
+    const tableSql = quoteTableRef(fk.ref_table, driver, schema);
+    const colSql = quoteIdentifier(fk.ref_column, driver);
+    const dialect = resolveDeclaredDialect(driver);
+    const n = Math.max(1, Math.trunc(limit));
+
+    if (dialect === 'mssql') {
+        return `SELECT DISTINCT TOP ${n} ${colSql} FROM ${tableSql} WHERE ${colSql} IS NOT NULL`;
+    }
+    if (dialect === 'oracle') {
+        return `SELECT DISTINCT ${colSql} FROM ${tableSql} WHERE ${colSql} IS NOT NULL FETCH FIRST ${n} ROWS ONLY`;
+    }
+    return `SELECT DISTINCT ${colSql} FROM ${tableSql} WHERE ${colSql} IS NOT NULL LIMIT ${n}`;
+}
