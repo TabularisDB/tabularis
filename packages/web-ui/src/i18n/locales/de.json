@@ -2360,6 +2360,12 @@
       "runAll": "Alle ausführen",
       "runAllTooltip": "Alle aktiven SQL-Zellen in Abhängigkeitsreihenfolge ausführen",
       "runCell": "Zelle ausführen",
+      "connection": {
+        "label": "Zellenverbindung",
+        "notebook": "Notebook-Verbindung",
+        "closed": "{{name}} (nicht geöffnet)",
+        "missing": "Fehlende Verbindung"
+      },
       "execution": {
         "runAffected": "Betroffene Zellen ausführen",
         "busy": "Das Notebook wird bereits ausgeführt.",
@@ -2371,6 +2377,8 @@
         "missing": "{{cell}} verweist auf {{reference}}. Der Verweis muss auf eine nicht leere SQL-Zelle zeigen.",
         "disabled": "{{cell}} benötigt {{reference}}, aber diese Zelle ist deaktiviert. Aktiviere sie und versuche es erneut.",
         "guardDenied": "Die Abfrage wurde nicht freigegeben.",
+        "connectionMissing": "Die Verbindung dieser Zelle existiert nicht mehr. Wähle eine andere Verbindung für die Zelle.",
+        "connectionClosed": "Öffne die Verbindung {{name}}, um diese Zelle auszuführen.",
         "unconfirmedWrite": "Das Ergebnis des Schreibvorgangs ist unklar. Prüfe die Datenbank, bevor du diese Zelle erneut ausführst.",
         "blockedBy": "wurde blockiert durch",
         "changed": "wurde übersprungen, weil sie bearbeitet, deaktiviert oder entfernt wurde."
@@ -2531,6 +2539,7 @@
           "reorder": "Zellen neu angeordnet",
           "renameCell": "Zelle {{n}} umbenannt",
           "schemaCell": "Datenbank geändert (Zelle {{n}})",
+          "connectionCell": "Verbindung geändert (Zelle {{n}})",
           "chartCell": "Diagramm geändert (Zelle {{n}})",
           "kpiCell": "KPI geändert (Zelle {{n}})",
           "parallelCell": "Parallel umgeschaltet (Zelle {{n}})",

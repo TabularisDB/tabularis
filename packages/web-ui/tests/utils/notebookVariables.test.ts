@@ -761,3 +761,38 @@ describe('notebookVariables with disabled cells', () => {
         expect(findUnresolvedDependencies('SELECT {{cell_1}}, {{cell_2}}', cells)).toEqual([1]);
     });
 });
+
+describe('notebookVariables across connections', () => {
+    // The source cell ran on a PostgreSQL connection; the consumer runs on MySQL.
+    const source = makeCell({
+        id: 'pg',
+        content: 'SELECT id, path FROM files',
+        result: {columns: ['id', 'path'], rows: [[1, String.raw`C:\tmp\a'b`]], affected_rows: 0},
+    });
+
+    it('writes the result as literal rows in the consumer dialect, not the source SQL', () => {
+        const mysql = {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities;
+        const resolved = resolveQueryVariables(
+            'SELECT * FROM {{cell_1}}',
+            [source],
+            variableOptionsForDriver(mysql, 'mysql'),
+        );
+        expect(resolved.unresolvedRefs).toEqual([]);
+        expect(resolved.sql).toBe(
+            `WITH cell_1 AS (\n  SELECT 1 AS \`id\`, '${String.raw`C:\\tmp\\a''b`}' AS \`path\`\n)\nSELECT * FROM cell_1`,
+        );
+        expect(resolved.sql).not.toContain(source.content);
+    });
+
+    it('writes the same result for a plugin connection with its own identifier quote', () => {
+        const resolved = resolveQueryVariables(
+            'SELECT * FROM {{cell_1}}',
+            [source],
+            variableOptionsForDriver(
+                {sql_dialect: 'generic', identifier_quote: '['} as DriverCapabilities,
+                'plugin',
+            ),
+        );
+        expect(resolved.sql).toContain('1 AS [id]');
+    });
+});

@@ -1,7 +1,12 @@
 import {describe, expect, it} from 'vitest';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
-import {buildNotebookExecutionPlan, type NotebookRunRequest} from '@/utils/notebookExecutionPlan';
+import {
+    buildNotebookExecutionPlan,
+    type NotebookCellTarget,
+    type NotebookRunRequest,
+} from '@/utils/notebookExecutionPlan';
 import {resolveParams} from '@/utils/notebookParams';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 const result = {columns: ['n'], rows: [[1]], affected_rows: 0};
 const sql = (id: string, content = 'SELECT 1', extra?: Partial<NotebookCell>): NotebookCell => ({
@@ -195,5 +200,96 @@ describe('buildNotebookExecutionPlan', () => {
             });
         }
         expect(build(cells)).toMatchObject({kind: 'ready', plan: {steps: [], skipped: 1}});
+    });
+});
+
+describe('buildNotebookExecutionPlan with per-cell connections', () => {
+    const postgres = resolveSqlSyntax({sql_dialect: 'postgres'});
+    const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+    const targets: Record<string, NotebookCellTarget> = {
+        home: {connectionId: 'home', syntax: postgres},
+        warehouse: {connectionId: 'warehouse', syntax: mysql},
+    };
+    const targetFor = (cell: NotebookCell) => targets[cell.connectionId ?? 'home'];
+
+    it('gives each connection its own lane, so parallel reads on two connections batch', () => {
+        const planned = buildNotebookExecutionPlan({
+            cells: [
+                sql('a', 'SELECT 1', {isParallel: true}),
+                sql('b', 'SELECT 2', {isParallel: true, connectionId: 'warehouse'}),
+            ],
+            request: {mode: 'all'},
+            prepare: (text) => ({sql: text, errors: []}),
+            targetFor,
+        });
+        expect(planned.kind).toBe('ready');
+        if (planned.kind !== 'ready') return;
+        const [a, b] = planned.plan.steps;
+        expect([a.connectionId, b.connectionId]).toEqual(['home', 'warehouse']);
+        expect(a.databaseLane).not.toBe(b.databaseLane);
+        expect([a.canRunInParallel, b.canRunInParallel]).toEqual([true, true]);
+    });
+
+    it('keeps a cross-connection reference as a prerequisite', () => {
+        const planned = buildNotebookExecutionPlan({
+            cells: [sql('a'), sql('b', 'SELECT * FROM {{cell_1}}', {connectionId: 'warehouse'})],
+            request: {mode: 'cell', cellId: 'b'},
+            prepare: (text) => ({sql: text, errors: []}),
+            targetFor,
+        });
+        expect(planned.kind === 'ready' && planned.plan.steps.map(({cell}) => cell.id)).toEqual([
+            'a',
+            'b',
+        ]);
+    });
+
+    it('reads references and parameters with the syntax of the cell connection', () => {
+        const prepared: string[] = [];
+        const planned = buildNotebookExecutionPlan({
+            cells: [
+                sql('a'),
+                // `#` starts a comment in MySQL only.
+                sql('pg', 'SELECT 1 # {{cell_1}}'),
+                sql('my', 'SELECT 1 # {{cell_1}}', {connectionId: 'warehouse'}),
+            ],
+            request: {mode: 'all'},
+            prepare: (text, cell) => {
+                prepared.push(cell.id);
+                return {sql: text, errors: []};
+            },
+            targetFor,
+        });
+        expect(prepared).toEqual(['a', 'pg', 'my']);
+        expect(planned.kind).toBe('ready');
+        if (planned.kind !== 'ready') return;
+        expect(planned.plan.nodes.get(1)?.prerequisites).toEqual([0]);
+        expect(planned.plan.nodes.get(2)?.prerequisites).toEqual([]);
+    });
+
+    it('decides database lanes per connection', () => {
+        const planned = buildNotebookExecutionPlan({
+            cells: [
+                // No default database on `home`: its cells share one lane.
+                sql('h1', 'SELECT 1', {schema: 'a'}),
+                sql('h2', 'SELECT 2'),
+                sql('w1', 'SELECT 3', {schema: 'a', connectionId: 'warehouse'}),
+                sql('w2', 'SELECT 4', {schema: 'b', connectionId: 'warehouse'}),
+            ],
+            request: {mode: 'all'},
+            prepare: (text) => ({sql: text, errors: []}),
+            targetFor: (cell) =>
+                cell.connectionId
+                    ? {connectionId: 'warehouse', schemaIsDatabase: true, syntax: mysql}
+                    : {connectionId: 'home', schemaIsDatabase: true, syntax: mysql},
+        });
+        expect(planned.kind).toBe('ready');
+        if (planned.kind !== 'ready') return;
+        const lanes = planned.plan.steps.map(({databaseLane}) => JSON.parse(databaseLane));
+        expect(lanes).toEqual([
+            ['home', null],
+            ['home', null],
+            ['warehouse', 'a'],
+            ['warehouse', 'b'],
+        ]);
     });
 });

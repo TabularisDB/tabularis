@@ -88,6 +88,7 @@ export interface NotebookCell {
     content: string;
     name?: string; // Optional display name shown in header and outline
     schema?: string; // SQL only: per-cell database override
+    connectionId?: string; // SQL only: per-cell connection override (absent = notebook connection)
     result?: QueryResult | null;
     error?: string;
     executionTime?: number | null;
@@ -127,6 +128,8 @@ export interface NotebookFile {
         content: string;
         name?: string;
         schema?: string;
+        /** SQL only: the connection the cell runs on, when it is not the notebook's. */
+        connectionId?: string;
         chartConfig?: CellChartConfig | null;
         isParallel?: boolean;
         isDisabled?: boolean;

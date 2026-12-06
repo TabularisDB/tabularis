@@ -226,6 +226,7 @@ describe('NotebookView typed parameters', () => {
         expect(fixtures.guardQuery).toHaveBeenCalledExactlyOnceWith(
             expected,
             expect.any(AbortSignal),
+            connectionId,
         );
         expect(savedCell('q').error).toBeUndefined();
     });
@@ -243,8 +244,8 @@ describe('NotebookView typed parameters', () => {
         await click('Run source');
         await click('Run use');
         expect(fixtures.guardQuery.mock.calls).toEqual([
-            [literal, expect.any(AbortSignal)],
-            [expanded, expect.any(AbortSignal)],
+            [literal, expect.any(AbortSignal), connectionId],
+            [expanded, expect.any(AbortSignal), connectionId],
         ]);
         expect(mockInvoke.mock.calls).toEqual(
             [literal, expanded].map((query) => [

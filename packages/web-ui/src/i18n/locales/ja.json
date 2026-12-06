@@ -2368,6 +2368,12 @@
       "runAll": "すべて実行",
       "runAllTooltip": "有効な SQL セルを依存関係に従って実行",
       "runCell": "セルを実行",
+      "connection": {
+        "label": "セルの接続",
+        "notebook": "ノートブックの接続",
+        "closed": "{{name}}（未接続）",
+        "missing": "存在しない接続"
+      },
       "execution": {
         "runAffected": "影響を受けるセルを実行",
         "busy": "ノートブックはすでに実行中です。",
@@ -2379,6 +2385,8 @@
         "missing": "{{cell}} が {{reference}} を参照しています。参照先には空でない SQL セルを指定してください。",
         "disabled": "{{cell}} の前提セル {{reference}} が無効です。有効にしてから再試行してください。",
         "guardDenied": "クエリは承認されませんでした。",
+        "connectionMissing": "このセルの接続は存在しません。セルに別の接続を選択してください。",
+        "connectionClosed": "このセルを実行するには、接続 {{name}} を開いてください。",
         "unconfirmedWrite": "書き込みの結果を確認できませんでした。このセルを再実行する前にデータベースを確認してください。",
         "blockedBy": "をブロックした前提セル:",
         "changed": "は編集、無効化、または削除されたためスキップされました。"
@@ -2539,6 +2547,7 @@
           "reorder": "セルを並べ替え",
           "renameCell": "セル {{n}} の名前を変更",
           "schemaCell": "データベースを変更（セル {{n}}）",
+          "connectionCell": "接続を変更（セル {{n}}）",
           "chartCell": "チャートを変更（セル {{n}}）",
           "kpiCell": "KPI を変更（セル {{n}}）",
           "parallelCell": "並列を切り替え（セル {{n}}）",

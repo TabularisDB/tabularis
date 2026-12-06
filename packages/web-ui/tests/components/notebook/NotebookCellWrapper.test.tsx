@@ -8,6 +8,7 @@ import {NotebookCellWrapper} from '@/components/notebook/NotebookCellWrapper';
 import {duplicateCell} from '@/utils/notebook';
 import type {SqlCellEditor} from '@/components/notebook/SqlCellEditor';
 import type {VisualExplainViewProps} from '@/components/explain/VisualExplainView';
+import {chooseOption, openSelect, optionLabels} from '../../support/select';
 
 vi.mock('@/hooks/useTabularisClient', () => import('../../support/tauriBackedHooks'));
 vi.mock('@/hooks/usePlatformCapabilities', () => import('../../support/tauriBackedHooks'));
@@ -541,5 +542,88 @@ describe('NotebookCellWrapper enable/disable toggle', () => {
         expect(screen.queryByRole('button', {name: disableLabel})).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: enableLabel})).not.toBeInTheDocument();
         expect(screen.queryByText('editor.notebook.cellDisabled')).not.toBeInTheDocument();
+    });
+});
+
+describe('NotebookCellWrapper connection picker', () => {
+    const label = 'editor.notebook.connection.label';
+    const options = [{id: 'warehouse', name: 'Warehouse'}];
+
+    beforeEach(() => {
+        database.getConnectionData.mockReset().mockReturnValue(undefined);
+    });
+
+    it('stays hidden while no other connection is open', () => {
+        render(
+            <NotebookCellWrapper
+                {...makeProps()}
+                connectionOptions={[]}
+                onConnectionChange={vi.fn()}
+            />,
+        );
+        expect(screen.queryByRole('button', {name: label})).not.toBeInTheDocument();
+    });
+
+    it('defaults to the notebook connection and picks another one from the listbox', () => {
+        const onConnectionChange = vi.fn();
+        render(
+            <NotebookCellWrapper
+                {...makeProps()}
+                connectionOptions={options}
+                onConnectionChange={onConnectionChange}
+            />,
+        );
+        const trigger = screen.getByRole('button', {name: label});
+        expect(trigger).toHaveTextContent('editor.notebook.connection.notebook');
+        expect(trigger).not.toHaveAttribute('aria-invalid');
+        openSelect(trigger);
+        expect(optionLabels()).toEqual(['editor.notebook.connection.notebook', 'Warehouse']);
+        fireEvent.click(screen.getByRole('option', {name: 'Warehouse'}));
+        expect(onConnectionChange).toHaveBeenCalledExactlyOnceWith('warehouse');
+    });
+
+    it('goes back to the notebook connection', () => {
+        const onConnectionChange = vi.fn();
+        const props = makeProps();
+        render(
+            <NotebookCellWrapper
+                {...props}
+                cell={{...props.cell, connectionId: 'warehouse'}}
+                connectionOptions={options}
+                onConnectionChange={onConnectionChange}
+            />,
+        );
+        const trigger = screen.getByRole('button', {name: label});
+        expect(trigger).toHaveTextContent('Warehouse');
+        chooseOption(trigger, 'editor.notebook.connection.notebook');
+        expect(onConnectionChange).toHaveBeenCalledExactlyOnceWith('');
+    });
+
+    it('shows a deleted connection as an invalid choice instead of another connection', () => {
+        const props = makeProps();
+        render(
+            <NotebookCellWrapper
+                {...props}
+                cell={{...props.cell, connectionId: 'gone'}}
+                connectionOptions={[]}
+                connectionProblem="missing"
+                onConnectionChange={vi.fn()}
+            />,
+        );
+        const trigger = screen.getByRole('button', {name: label});
+        expect(trigger).toHaveTextContent('editor.notebook.connection.missing');
+        expect(trigger).toHaveAttribute('aria-invalid', 'true');
+    });
+
+    it('offers no picker on Markdown cells', () => {
+        render(
+            <NotebookCellWrapper
+                {...makeProps()}
+                cell={{id: 'md', type: 'markdown', content: '# Notes'}}
+                connectionOptions={options}
+                onConnectionChange={vi.fn()}
+            />,
+        );
+        expect(screen.queryByRole('button', {name: label})).not.toBeInTheDocument();
     });
 });

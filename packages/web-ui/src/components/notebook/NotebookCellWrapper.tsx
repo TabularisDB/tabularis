@@ -4,6 +4,7 @@ import type {CellChartConfig} from '@/types/notebook';
 import {useDatabase} from '@/hooks/useDatabase';
 import {supportsExplain} from '@/utils/driverCapabilities';
 import type {ResolvedQuery} from '@/utils/notebookVariables';
+import type {CellConnectionProblem} from '@/utils/notebookCellConnection';
 import {restoreFromHistory, getHistorySize} from '@/utils/notebookHistory';
 import {isCellIncludedInReport} from '@/utils/notebook';
 import {NotebookCellHeader} from './NotebookCellHeader';
@@ -32,6 +33,11 @@ interface NotebookCellWrapperProps {
     activeSchema?: string;
     selectedDatabases?: string[];
     onSchemaChange?: (schema: string) => void;
+    /** Other open connections the cell can run on. */
+    connectionOptions?: ReadonlyArray<{id: string; name: string}>;
+    connectionProblem?: CellConnectionProblem;
+    /** `''` runs the cell on the notebook connection again. */
+    onConnectionChange?: (connectionId: string) => void;
     isDragging?: boolean;
     dragHandleProps?: {
         onDragStart: (e: React.DragEvent) => void;
@@ -60,6 +66,9 @@ export function NotebookCellWrapper({
     activeSchema,
     selectedDatabases,
     onSchemaChange,
+    connectionOptions,
+    connectionProblem,
+    onConnectionChange,
     isDragging,
     dragHandleProps,
 }: NotebookCellWrapperProps) {
@@ -113,6 +122,10 @@ export function NotebookCellWrapper({
                 activeSchema={activeSchema}
                 selectedDatabases={selectedDatabases}
                 onSchemaChange={onSchemaChange}
+                cellConnectionId={cell.connectionId}
+                connectionOptions={connectionOptions}
+                connectionProblem={connectionProblem}
+                onConnectionChange={cell.type === 'sql' ? onConnectionChange : undefined}
                 dragHandleProps={dragHandleProps}
                 isParallel={cell.isParallel}
                 onToggleParallel={
