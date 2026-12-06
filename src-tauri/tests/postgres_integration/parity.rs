@@ -310,6 +310,7 @@ fn plugin_manifest() -> PluginManifest {
             sql_syntax: None,
             table_export: None,
             table_import: None,
+            optimistic_concurrency: false,
         },
         is_builtin: false,
         engine: Some("postgresql".to_string()),
