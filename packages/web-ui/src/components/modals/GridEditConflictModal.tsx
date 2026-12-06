@@ -1,4 +1,4 @@
-import {useEffect, useId, useState} from 'react';
+import {useId, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, Loader2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
@@ -53,16 +53,18 @@ export const GridEditConflictModal = ({
     const {t} = useTranslation();
     const titleId = useId();
     const descriptionId = useId();
-    const [resolutions, setResolutions] = useState<Record<string, RowConflictResolution>>({});
+    const conflictsKey = `${isOpen ? 'open' : 'closed'}:${conflicts.map((conflict) => conflict.rowKey).join('|')}`;
+    const [selectionState, setSelectionState] = useState<{
+        key: string;
+        map: Record<string, RowConflictResolution>;
+    }>({key: '', map: {}});
 
-    useEffect(() => {
-        if (!isOpen) return;
-        const initial: Record<string, RowConflictResolution> = {};
-        for (const conflict of conflicts) {
-            initial[conflict.rowKey] = 'skip';
-        }
-        setResolutions(initial);
-    }, [isOpen, conflicts]);
+    const resolutions: Record<string, RowConflictResolution> = {};
+    for (const conflict of conflicts) {
+        const stored =
+            selectionState.key === conflictsKey ? selectionState.map[conflict.rowKey] : undefined;
+        resolutions[conflict.rowKey] = stored ?? 'skip';
+    }
 
     const setAll = (choice: RowConflictResolution) => {
         const next: Record<string, RowConflictResolution> = {};
@@ -70,11 +72,17 @@ export const GridEditConflictModal = ({
             next[conflict.rowKey] =
                 choice === 'overwrite' && conflict.kind === 'deleted' ? 'skip' : choice;
         }
-        setResolutions(next);
+        setSelectionState({key: conflictsKey, map: next});
     };
 
     const handleRowChoice = (rowKey: string, choice: RowConflictResolution) => {
-        setResolutions((prev) => ({...prev, [rowKey]: choice}));
+        setSelectionState((prev) => ({
+            key: conflictsKey,
+            map: {
+                ...(prev.key === conflictsKey ? prev.map : {}),
+                [rowKey]: choice,
+            },
+        }));
     };
 
     return (
