@@ -13,6 +13,9 @@ import type {DefaultSortDirection, ResultGridDensity} from '@/contexts/SettingsC
 import {isTextColumn} from './text';
 import {formatSqlIdentifier} from './identifiers';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
+import {optionsFor, type DialectOptions} from './sqlSplitter';
+import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
+import {resolveSqlSyntax} from './sqlSyntax';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
 export const USE_DEFAULT_SENTINEL = '__USE_DEFAULT__';
@@ -571,81 +574,10 @@ interface ParsedIdentifierPath {
     end: number;
 }
 
-interface SqlCommentMask {
-    text: string;
-    trailingLineCommentAtEnd: boolean;
-}
-
-function maskSqlComments(source: string): SqlCommentMask {
-    const masked = source.split('');
-    let quoteEnd: string | null = null;
-    let trailingLineCommentAtEnd = false;
-
-    let index = 0;
-    while (index < source.length) {
-        const char = source[index];
-        if (quoteEnd) {
-            if (char === quoteEnd) {
-                if (source[index + 1] === quoteEnd) {
-                    index += 2;
-                } else {
-                    quoteEnd = null;
-                    index += 1;
-                }
-            } else {
-                index += 1;
-            }
-            continue;
-        }
-
-        if (char === '-' && source[index + 1] === '-') {
-            const start = index;
-            index += 2;
-            while (index < source.length && source[index] !== '\n' && source[index] !== '\r') {
-                index += 1;
-            }
-            trailingLineCommentAtEnd = index === source.length;
-            for (let commentIndex = start; commentIndex < index; commentIndex += 1) {
-                masked[commentIndex] = ' ';
-            }
-            continue;
-        }
-
-        if (char === '/' && source[index + 1] === '*') {
-            const start = index;
-            let depth = 1;
-            index += 2;
-            while (index < source.length && depth > 0) {
-                if (source[index] === '/' && source[index + 1] === '*') {
-                    depth += 1;
-                    index += 2;
-                } else if (source[index] === '*' && source[index + 1] === '/') {
-                    depth -= 1;
-                    index += 2;
-                } else {
-                    index += 1;
-                }
-            }
-            for (let commentIndex = start; commentIndex < index; commentIndex += 1) {
-                if (source[commentIndex] !== '\n' && source[commentIndex] !== '\r') {
-                    masked[commentIndex] = ' ';
-                }
-            }
-            continue;
-        }
-
-        if (char === '"' || char === '`' || char === "'") {
-            quoteEnd = char;
-            index += 1;
-        } else if (char === '[') {
-            quoteEnd = ']';
-            index += 1;
-        } else {
-            index += 1;
-        }
-    }
-
-    return {text: masked.join(''), trailingLineCommentAtEnd};
+function getSortDialectOptions(
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): DialectOptions {
+    return typeof driver === 'string' ? optionsFor(driver) : resolveSqlSyntax(driver).options;
 }
 
 function splitSortTermRanges(sortClause: string): Array<{start: number; end: number}> {
@@ -816,9 +748,12 @@ function parseSortTerm(raw: string, maskedRaw: string): ParsedSortTerm | null {
     };
 }
 
-function parseSortClause(sortClause: string | undefined): SortClauseTerm[] {
+function parseSortClause(
+    sortClause: string | undefined,
+    dialectOptions: DialectOptions,
+): SortClauseTerm[] {
     if (!sortClause) return [];
-    const maskedClause = maskSqlComments(sortClause).text;
+    const maskedClause = maskSqlComments(sortClause, dialectOptions).text;
 
     return splitSortTermRanges(maskedClause)
         .map(({start, end}) => {
@@ -877,10 +812,11 @@ function resolveSortTermColumn(term: ParsedSortTerm, lookup: SortColumnLookup): 
 function resolveSortClause(
     columnNames: readonly string[],
     sortClause: string | undefined,
+    dialectOptions: DialectOptions,
     additionalColumnName?: string,
 ): ResolvedSortClause {
     const lookup = prepareSortColumnLookup(columnNames, additionalColumnName);
-    const terms = parseSortClause(sortClause);
+    const terms = parseSortClause(sortClause, dialectOptions);
     const columnByTerm: (string | null)[] = [];
     const byColumn = new Map<string, {direction: SortDirection; priority: number}>();
     let priority = 0;
@@ -931,33 +867,9 @@ function updateSortTermDirection(
     return `${term.raw.slice(0, leadingWhitespace)}${updated}${term.raw.slice(rawEnd)}`;
 }
 
-function getTrailingLineCommentEnding(sortClause: string): string | null {
-    const trailingWhitespaceStart = sortClause.trimEnd().length;
-    const trailingWhitespace = sortClause.slice(trailingWhitespaceStart);
-    const lineBreakOffset = trailingWhitespace.search(/[\r\n]/);
-    if (lineBreakOffset === -1) return null;
-
-    const lineBreakStart = trailingWhitespaceStart + lineBreakOffset;
-    if (!maskSqlComments(sortClause.slice(0, lineBreakStart)).trailingLineCommentAtEnd) {
-        return null;
-    }
-
-    if (sortClause.startsWith('\r\n', lineBreakStart)) return '\r\n';
-    return sortClause[lineBreakStart];
-}
-
-function trimSortTermPreservingLineComment(sortTerm: string): string {
-    const trimmed = sortTerm.trim();
-    const lineCommentEnding = getTrailingLineCommentEnding(sortTerm);
-    if (lineCommentEnding) return `${trimmed}${lineCommentEnding}`;
-    return maskSqlComments(trimmed).trailingLineCommentAtEnd ? `${trimmed}\n` : trimmed;
-}
-
-function joinSortTerms(terms: readonly SortClauseTerm[]): string {
+function joinSortTerms(terms: readonly SortClauseTerm[], dialectOptions: DialectOptions): string {
     const joined = terms.map((term) => term.raw).join(',');
-    const trimmed = joined.trim();
-    const lineCommentEnding = getTrailingLineCommentEnding(joined);
-    return lineCommentEnding ? `${trimmed}${lineCommentEnding}` : trimmed;
+    return trimSqlPreservingTrailingLineComment(joined, dialectOptions);
 }
 
 /**
@@ -970,10 +882,15 @@ export function getColumnSortState(
     columnName: string,
     sortClause: string | undefined,
     columnNames: readonly string[] = [columnName],
+    driver?: string | PluginManifest | DriverCapabilities | null,
 ): SortDirection {
     return (
-        resolveSortClause(columnNames, sortClause, columnName).byColumn.get(columnName)
-            ?.direction ?? null
+        resolveSortClause(
+            columnNames,
+            sortClause,
+            getSortDialectOptions(driver),
+            columnName,
+        ).byColumn.get(columnName)?.direction ?? null
     );
 }
 
@@ -982,10 +899,15 @@ export function getColumnSortPriority(
     columnName: string,
     sortClause: string | undefined,
     columnNames: readonly string[] = [columnName],
+    driver?: string | PluginManifest | DriverCapabilities | null,
 ): number | null {
     return (
-        resolveSortClause(columnNames, sortClause, columnName).byColumn.get(columnName)?.priority ??
-        null
+        resolveSortClause(
+            columnNames,
+            sortClause,
+            getSortDialectOptions(driver),
+            columnName,
+        ).byColumn.get(columnName)?.priority ?? null
     );
 }
 
@@ -993,11 +915,12 @@ export function getColumnSortPriority(
 export function getColumnSortInfo(
     columnNames: readonly string[],
     sortClause: string | undefined,
+    driver?: string | PluginManifest | DriverCapabilities | null,
 ): {
     byColumn: Map<string, {direction: SortDirection; priority: number}>;
     termCount: number;
 } {
-    const resolved = resolveSortClause(columnNames, sortClause);
+    const resolved = resolveSortClause(columnNames, sortClause, getSortDialectOptions(driver));
     return {
         byColumn: resolved.byColumn,
         termCount: resolved.terms.filter((term) => term.active).length,
@@ -1016,7 +939,8 @@ export function updateSortClause(
     driver?: string | PluginManifest | DriverCapabilities | null,
     columnNames: readonly string[] = [columnName],
 ): string {
-    const terms = parseSortClause(currentSortClause);
+    const dialectOptions = getSortDialectOptions(driver);
+    const terms = parseSortClause(currentSortClause, dialectOptions);
     const lookup = prepareSortColumnLookup(columnNames, columnName);
     const columnByTerm = terms.map((term) =>
         term.active && term.parsed ? resolveSortTermColumn(term.parsed, lookup) : null,
@@ -1036,8 +960,9 @@ export function updateSortClause(
     if (!additive) {
         if (nextDirection === null) return '';
         if (activeIndex !== -1) {
-            return trimSortTermPreservingLineComment(
+            return trimSqlPreservingTrailingLineComment(
                 updateSortTermDirection(terms[activeIndex], nextDirection),
+                dialectOptions,
             );
         }
         return `${formatSqlIdentifier(columnName, driver)} ${nextDirection.toUpperCase()}`;
@@ -1049,7 +974,7 @@ export function updateSortClause(
         const source = currentSortClause ?? '';
         if (!source.trim()) return newTerm;
 
-        const commentMask = maskSqlComments(source);
+        const commentMask = maskSqlComments(source, dialectOptions);
         if (!terms.some((term) => term.active)) {
             const separator = commentMask.trailingLineCommentAtEnd
                 ? '\n'
@@ -1063,7 +988,10 @@ export function updateSortClause(
     }
 
     if (nextDirection === null) {
-        return joinSortTerms(terms.filter((_, index) => columnByTerm[index] !== columnName));
+        return joinSortTerms(
+            terms.filter((_, index) => columnByTerm[index] !== columnName),
+            dialectOptions,
+        );
     }
 
     const activeTerm = terms[activeIndex];

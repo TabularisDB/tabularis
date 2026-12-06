@@ -2120,8 +2120,8 @@ export const DataGrid = React.memo(function DataGrid({
     const coreRowModel = useMemo(() => getCoreRowModel(), []);
 
     const sortClauseInfo = useMemo(
-        () => getColumnSortInfo(columns, sortClause),
-        [columns, sortClause],
+        () => getColumnSortInfo(columns, sortClause, copyDriver),
+        [columns, sortClause, copyDriver],
     );
 
     const tableColumns = React.useMemo(

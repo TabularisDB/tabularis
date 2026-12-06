@@ -1,4 +1,5 @@
 import {describe, it, expect, vi} from 'vitest';
+import type {DriverCapabilities} from '@/types/plugins';
 import {
     formatCellValue,
     getColumnSortState,
@@ -617,6 +618,24 @@ describe('dataGrid utils', () => {
             expect(info.termCount).toBe(2);
         });
 
+        it('ignores sort-like text inside nested PostgreSQL block comments', () => {
+            const clause = `name ASC /* outer, id DESC
+    /* inner, age ASC */
+    still outer
+*/, id DESC`;
+            const info = getColumnSortInfo(['name', 'id', 'age'], clause, 'postgres');
+
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['id', {direction: 'desc', priority: 2}],
+                ]),
+            );
+            expect(info.termCount).toBe(2);
+            expect(getColumnSortPriority('id', clause, ['name', 'id', 'age'], 'postgres')).toBe(2);
+            expect(getColumnSortState('age', clause, ['name', 'id', 'age'], 'postgres')).toBeNull();
+        });
+
         it('parses line comments with CRLF endings', () => {
             const info = getColumnSortInfo(['name', 'id'], 'name ASC -- comment\r\n, id DESC');
 
@@ -628,6 +647,72 @@ describe('dataGrid utils', () => {
             );
             expect(info.termCount).toBe(2);
         });
+
+        it('uses MySQL/MariaDB comment rules from driver capabilities', () => {
+            const capabilities: DriverCapabilities = {
+                schemas: false,
+                views: false,
+                routines: false,
+                file_based: false,
+                folder_based: false,
+                identifier_quote: '`',
+                alter_primary_key: false,
+                sql_dialect: 'mysql',
+            };
+            const clause = 'balance--1 ASC, id DESC';
+            const info = getColumnSortInfo(['balance', 'id'], clause, capabilities);
+
+            expect(info.byColumn).toEqual(new Map([['id', {direction: 'desc', priority: 2}]]));
+            expect(info.termCount).toBe(2);
+            expect(getColumnSortState('id', clause, ['balance', 'id'], capabilities)).toBe('desc');
+            expect(getColumnSortPriority('id', clause, ['balance', 'id'], capabilities)).toBe(2);
+            expect(
+                updateSortClause(clause, 'id', true, 'desc', capabilities, ['balance', 'id']),
+            ).toBe('balance--1 ASC, id ASC');
+
+            const opaqueSubtraction = getColumnSortInfo(
+                ['id'],
+                'balance - (1) ASC, id DESC',
+                capabilities,
+            );
+            expect(opaqueSubtraction.byColumn.get('id')).toEqual({
+                direction: 'desc',
+                priority: 2,
+            });
+            expect(opaqueSubtraction.termCount).toBe(2);
+
+            const commented = getColumnSortInfo(
+                ['name', 'id'],
+                'name DESC -- ignore, id DESC\n, id ASC',
+                capabilities,
+            );
+            expect(commented.byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'desc', priority: 1}],
+                    ['id', {direction: 'asc', priority: 2}],
+                ]),
+            );
+            expect(commented.termCount).toBe(2);
+        });
+
+        it.each(['postgres', 'sqlite', 'mssql'])(
+            'keeps unconditional -- comment semantics for %s',
+            (dialect) => {
+                const info = getColumnSortInfo(
+                    ['name', 'id'],
+                    'name-- ignore, id DESC\n, id ASC',
+                    dialect,
+                );
+
+                expect(info.byColumn).toEqual(
+                    new Map([
+                        ['name', {direction: 'asc', priority: 1}],
+                        ['id', {direction: 'asc', priority: 2}],
+                    ]),
+                );
+                expect(info.termCount).toBe(2);
+            },
+        );
     });
 
     describe('updateSortClause', () => {
