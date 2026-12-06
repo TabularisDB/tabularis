@@ -414,6 +414,35 @@ WHERE id = 1`;
             expect(classifyDangerousQuery('SELECT 1 -- DROP TABLE users')).toBe(null);
         });
 
+        it('keeps WHERE detection intact when strings contain -- or trailing backslashes', () => {
+            expect(
+                classifyDangerousQuery("UPDATE files SET note = 'run with --force' WHERE id = 1"),
+            ).toBe(null);
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE files SET name = 'report--final.csv', note = 'ask where it went'",
+                ),
+            ).toBe('no-where');
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE files SET dir = 'C:\\temp\\', note = 'ask where it went'",
+                ),
+            ).toBe('no-where');
+            expect(
+                classifyDangerousQuery("UPDATE files SET dir = 'C:\\\\', note = 'ok' WHERE id = 1"),
+            ).toBe(null);
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE files SET note = 'a' -- comment with 'unclosed quote\nWHERE id = 1",
+                ),
+            ).toBe(null);
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE files SET note = 'it\\'s ok', body = 'ask where it went'",
+                ),
+            ).toBe('no-where');
+        });
+
         it('classifies the statement that EXPLAIN ANALYZE runs', () => {
             expect(classifyDangerousQuery('EXPLAIN ANALYZE DELETE FROM orders')).toBe('no-where');
             expect(classifyDangerousQuery('explain analyse delete from orders')).toBe('no-where');
@@ -581,6 +610,7 @@ describe('isReadOnlyQuery', () => {
         expect(isReadOnlyQuery("SELECT 'DROP TABLE users' AS threat")).toBe(true);
         expect(isReadOnlyQuery('/* UPDATE t */ SELECT 1')).toBe(true);
         expect(isReadOnlyQuery("SELECT ';DELETE FROM t;' FROM dual")).toBe(true);
+        expect(isReadOnlyQuery("SELECT 'a--b'; DELETE FROM t")).toBe(false);
     });
 
     it('flags a PRAGMA that sets a value or does work', () => {

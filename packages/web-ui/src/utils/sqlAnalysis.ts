@@ -94,20 +94,24 @@ export const parseTablesFromQuery = (sql: string): Map<string, ParsedTableRef> |
     return tableMap.size > 0 ? tableMap : null;
 };
 
-// Strips comments and quoted literals so the keyword/depth scan below never
-// matches text that only looks like SQL because it's inside a string or a
-// comment. With `backslashEscapes` a backslash escapes the next quote (MySQL's
-// default string escaping); without it a backslash is an ordinary character and
-// a quote always closes the string (PostgreSQL's default standard strings). The
-// dialect is unknown here, so a caller can lex both ways and treat a keyword
-// that either reading exposes as real.
+// Tokenizes comments and quoted literals left-to-right in a single pass so `--`
+// inside a string never strips the rest of the line, and `'..."` inside a
+// comment never breaks subsequent string scanning. With `backslashEscapes` a
+// backslash escapes the next character (MySQL's default); without it a backslash
+// is an ordinary character and a quote always closes the string unless doubled
+// (SQLite and PostgreSQL standard strings).
+const STRIP_WITH_BACKSLASH_RE =
+    /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^'\\]|\\[\s\S]|'')*'|"(?:[^"\\]|\\[\s\S]|"")*"|`(?:[^`]|``)*`/g;
+const STRIP_STANDARD_STRINGS_RE =
+    /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`/g;
+
 const stripCommentsAndLiterals = (sql: string, backslashEscapes = true): string =>
-    sql
-        .replace(/--[^\n]*/g, ' ')
-        .replace(/\/\*[\s\S]*?\*\//g, ' ')
-        .replace(backslashEscapes ? /'(?:[^'\\]|\\.|'')*'/g : /'(?:[^']|'')*'/g, "''")
-        .replace(backslashEscapes ? /"(?:[^"\\]|\\.|"")*"/g : /"(?:[^"]|"")*"/g, '""')
-        .replace(/`(?:[^`]|``)*`/g, '``');
+    sql.replace(backslashEscapes ? STRIP_WITH_BACKSLASH_RE : STRIP_STANDARD_STRINGS_RE, (token) => {
+        if (token[0] === "'") return "''";
+        if (token[0] === '"') return '""';
+        if (token[0] === '`') return '``';
+        return ' ';
+    });
 
 const CTE_STATEMENT_KEYWORDS = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE']);
 
@@ -233,12 +237,7 @@ function executedStatement(cleaned: string): string {
     return analyze ? head.slice(analyze[0].length) : trimmed;
 }
 
-// Classifies a single statement's danger, or null when it is safe to run
-// without confirmation. Handles the same edge cases as the WHERE detection:
-// comments, string literals, data-modifying CTEs, and statements run by
-// EXPLAIN ANALYZE.
-export const classifyDangerousQuery = (sql: string): DangerousQueryKind | null => {
-    const cleaned = executedStatement(stripCommentsAndLiterals(sql));
+function classifyCleanedQuery(cleaned: string): DangerousQueryKind | null {
     // The dialect is unknown here. No dialect can start a statement with `#`,
     // so when nothing else precedes the keyword, read a leading `#` line as the
     // MySQL comment it would be rather than letting it hide a DROP.
@@ -254,7 +253,17 @@ export const classifyDangerousQuery = (sql: string): DangerousQueryKind | null =
         return 'no-where';
     }
     return null;
-};
+}
+
+// Classifies a single statement's danger, or null when it is safe to run
+// without confirmation. Handles the same edge cases as the WHERE detection:
+// comments, string literals, data-modifying CTEs, and statements run by
+// EXPLAIN ANALYZE. Because the SQL dialect is unknown here, string literals are
+// lexed both with and without backslash escapes and only a WHERE found under
+// both readings counts as safe.
+export const classifyDangerousQuery = (sql: string): DangerousQueryKind | null =>
+    classifyCleanedQuery(executedStatement(stripCommentsAndLiterals(sql))) ??
+    classifyCleanedQuery(executedStatement(stripCommentsAndLiterals(sql, false)));
 
 // True when a statement should be gated behind a confirmation dialog.
 export const isDangerousQuery = (sql: string): boolean => classifyDangerousQuery(sql) !== null;
