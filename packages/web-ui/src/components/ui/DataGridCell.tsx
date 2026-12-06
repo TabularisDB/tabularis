@@ -5,6 +5,7 @@ import {ExternalLink, Eye, EyeOff} from 'lucide-react';
 import {MASKED_PLACEHOLDER} from '@/utils/columnMasking';
 import {
     formatCellValue,
+    formatEpochDateTime,
     resolveInsertionCellDisplay,
     resolveExistingCellDisplay,
     getCellStateClass,
@@ -266,14 +267,17 @@ export function DataGridCell({
         isInsertion,
     });
 
+    // An integer column shown as date/time (#693) renders the date and keeps
+    // the raw integer in the tooltip. Null and non-integer values fall through.
+    const dateTimeText = ctx.dateTimeColIndices.has(colIndex)
+        ? formatEpochDateTime(displayValue)
+        : null;
     // Format once and reuse for both the title tooltip and
     // the rendered content (previously formatted twice).
-    const formattedDisplay = formatCellValue(
-        displayValue,
-        nullLabel,
-        colTypeForCell,
-        columnLengthMap?.get(colName),
-    );
+    const formattedDisplay =
+        dateTimeText ??
+        formatCellValue(displayValue, nullLabel, colTypeForCell, columnLengthMap?.get(colName));
+    const tooltipText = dateTimeText === null ? formattedDisplay : String(displayValue);
 
     return (
         <td
@@ -322,7 +326,7 @@ export function DataGridCell({
             className={`px-4 ${cellDensityClass} text-sm border-b border-r border-default last:border-r-0 font-result ${isEditing ? (isFrozen ? '' : editingPositionClass) : `whitespace-nowrap truncate ${widthClassName}`} ${frozenClass} ${boundaryClass} ${fkForPreview ? 'cursor-pointer' : 'cursor-text'} ${formatClass ? '' : stateClass} ${selectedColIndices.has(colIndex) || isInRange ? 'bg-accent-primary/15' : ''} ${focusClass} ${FIND_MATCH_CELL_CLASS} ${formatClass} ${className}`}
             title={
                 // The hover tooltip would leak the real value of a masked cell.
-                !isEditing && !isMasked ? truncateCellPreview(formattedDisplay).text : ''
+                !isEditing && !isMasked ? truncateCellPreview(tooltipText).text : ''
             }
         >
             {isMasked ? (

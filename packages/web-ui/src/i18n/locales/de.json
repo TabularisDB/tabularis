@@ -1804,6 +1804,7 @@
     "selectColumn": "Spalte auswählen",
     "deselectColumn": "Spalte abwählen",
     "freezeThroughColumn": "Bis zu dieser Spalte fixieren",
+    "showAsDateTime": "Als Datum/Uhrzeit anzeigen",
     "unfreezeColumns": "Spaltenfixierung aufheben",
     "freezeThroughRow": "Bis zu dieser Zeile fixieren",
     "unfreezeRows": "Zeilenfixierung aufheben",

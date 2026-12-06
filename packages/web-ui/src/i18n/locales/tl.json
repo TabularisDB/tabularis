@@ -1836,6 +1836,7 @@
     "selectColumn": "Piliin ang Column",
     "deselectColumn": "Alisin ang Pagpili ng Column",
     "freezeThroughColumn": "I-freeze hanggang sa column na ito",
+    "showAsDateTime": "Ipakita bilang petsa/oras",
     "unfreezeColumns": "I-unfreeze ang mga column",
     "freezeThroughRow": "I-freeze hanggang sa row na ito",
     "unfreezeRows": "I-unfreeze ang mga row",

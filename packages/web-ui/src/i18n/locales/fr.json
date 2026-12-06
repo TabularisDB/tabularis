@@ -1844,6 +1844,7 @@
     "selectColumn": "Sélectionner la colonne",
     "deselectColumn": "Désélectionner la colonne",
     "freezeThroughColumn": "Figer jusqu’à cette colonne",
+    "showAsDateTime": "Afficher comme date/heure",
     "unfreezeColumns": "Libérer les colonnes",
     "freezeThroughRow": "Figer jusqu’à cette ligne",
     "unfreezeRows": "Libérer les lignes",

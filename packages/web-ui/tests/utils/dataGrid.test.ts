@@ -4,6 +4,11 @@ import {
     getColumnSortState,
     calculateSelectionRange,
     toggleSetValue,
+    EPOCH_MILLISECONDS_THRESHOLD,
+    formatEpochDateTime,
+    hasOnlyIntegerValues,
+    isIntegerColumnType,
+    toSafeInteger,
     isZebraStripedRow,
     getDataGridRowHeight,
     getDataGridCellDensityClass,
@@ -2141,5 +2146,121 @@ describe('countSelectionSummaryCandidateCells', () => {
 
         expect(underBudget).toBe(MAX_SELECTION_SUMMARY_CELLS);
         expect(overBudget).toBe(MAX_SELECTION_SUMMARY_CELLS + 1);
+    });
+});
+
+describe('integer date/time display (#693)', () => {
+    // Expected text comes from local Date parts, so the tests pass in any time zone.
+    const local = new Date(2024, 0, 15, 10, 30, 45);
+    const ms = local.getTime();
+
+    describe('formatEpochDateTime', () => {
+        it('reads integers below the threshold as seconds', () => {
+            expect(formatEpochDateTime(ms / 1000)).toBe('2024-01-15 10:30:45');
+        });
+
+        it('reads integers at or above the threshold as milliseconds', () => {
+            expect(formatEpochDateTime(ms)).toBe('2024-01-15 10:30:45');
+            const atThreshold = new Date(EPOCH_MILLISECONDS_THRESHOLD);
+            expect(formatEpochDateTime(EPOCH_MILLISECONDS_THRESHOLD)).toBe(
+                formatEpochDateTime(Math.floor(atThreshold.getTime() / 1000)),
+            );
+        });
+
+        it('pads months, days and times to two digits', () => {
+            const early = new Date(2001, 1, 3, 4, 5, 6).getTime();
+            expect(formatEpochDateTime(early / 1000)).toBe('2001-02-03 04:05:06');
+        });
+
+        it('accepts integers sent as strings of digits', () => {
+            expect(formatEpochDateTime(String(ms / 1000))).toBe('2024-01-15 10:30:45');
+        });
+
+        it('formats negative integers as times before 1970', () => {
+            const before = new Date(1960, 5, 1, 12, 0, 0).getTime();
+            expect(formatEpochDateTime(before / 1000)).toBe('1960-06-01 12:00:00');
+            expect(formatEpochDateTime(-EPOCH_MILLISECONDS_THRESHOLD)).toMatch(
+                /^1966-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/,
+            );
+        });
+
+        it('returns null for null and undefined', () => {
+            expect(formatEpochDateTime(null)).toBeNull();
+            expect(formatEpochDateTime(undefined)).toBeNull();
+        });
+
+        it('returns null for values that are not integers', () => {
+            expect(formatEpochDateTime(1.5)).toBeNull();
+            expect(formatEpochDateTime('1.5')).toBeNull();
+            expect(formatEpochDateTime('2024-01-15')).toBeNull();
+            expect(formatEpochDateTime('')).toBeNull();
+            expect(formatEpochDateTime(true)).toBeNull();
+            expect(formatEpochDateTime({})).toBeNull();
+            expect(formatEpochDateTime(Number.NaN)).toBeNull();
+            expect(formatEpochDateTime(Number.MAX_SAFE_INTEGER + 2)).toBeNull();
+        });
+
+        it('returns null outside the Date range', () => {
+            expect(formatEpochDateTime(9e15)).toBeNull();
+        });
+    });
+
+    describe('toSafeInteger', () => {
+        it('returns safe integers from numbers and digit strings', () => {
+            expect(toSafeInteger(42)).toBe(42);
+            expect(toSafeInteger(-7)).toBe(-7);
+            expect(toSafeInteger('123')).toBe(123);
+            expect(toSafeInteger('-123')).toBe(-123);
+        });
+
+        it('returns null for other values', () => {
+            expect(toSafeInteger(4.2)).toBeNull();
+            expect(toSafeInteger(' 1')).toBeNull();
+            expect(toSafeInteger('99999999999999999999')).toBeNull();
+            expect(toSafeInteger(null)).toBeNull();
+        });
+    });
+
+    describe('hasOnlyIntegerValues', () => {
+        it('is true when every non-null value is an integer', () => {
+            expect(hasOnlyIntegerValues([1, null, '2', undefined])).toBe(true);
+        });
+
+        it('is false with a non-integer value or no value', () => {
+            expect(hasOnlyIntegerValues([1, 2.5])).toBe(false);
+            expect(hasOnlyIntegerValues([1, 'abc'])).toBe(false);
+            expect(hasOnlyIntegerValues([null, null])).toBe(false);
+            expect(hasOnlyIntegerValues([])).toBe(false);
+        });
+    });
+
+    describe('isIntegerColumnType', () => {
+        it.each([
+            'INTEGER',
+            'int',
+            'INT(11) UNSIGNED',
+            'bigint',
+            'smallint',
+            'tinyint(1)',
+            'mediumint',
+            'int4',
+            'int8',
+            'serial',
+            'bigserial',
+            'UInt64',
+        ])('accepts %s', (type) => {
+            expect(isIntegerColumnType(type)).toBe(true);
+        });
+
+        it.each(['interval', 'point', 'numeric(10,2)', 'real', 'text', 'timestamp', ''])(
+            'rejects %s',
+            (type) => {
+                expect(isIntegerColumnType(type)).toBe(false);
+            },
+        );
+
+        it('rejects a missing type', () => {
+            expect(isIntegerColumnType(undefined)).toBe(false);
+        });
     });
 });

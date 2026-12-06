@@ -1769,6 +1769,7 @@
     "selectColumn": "열 선택",
     "deselectColumn": "열 선택 해제",
     "freezeThroughColumn": "이 열까지 고정",
+    "showAsDateTime": "날짜/시간으로 표시",
     "unfreezeColumns": "열 고정 해제",
     "freezeThroughRow": "이 행까지 고정",
     "unfreezeRows": "행 고정 해제",

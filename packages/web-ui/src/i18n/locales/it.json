@@ -1871,6 +1871,7 @@
     "selectColumn": "Seleziona Colonna",
     "deselectColumn": "Deseleziona Colonna",
     "freezeThroughColumn": "Blocca fino a questa colonna",
+    "showAsDateTime": "Mostra come data/ora",
     "unfreezeColumns": "Sblocca le colonne",
     "freezeThroughRow": "Blocca fino a questa riga",
     "unfreezeRows": "Sblocca le righe",

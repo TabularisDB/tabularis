@@ -186,6 +186,7 @@ import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
+import {useDateTimeColumns} from '@/hooks/useDateTimeColumns';
 import {notifyQueryFinished} from '@/utils/queryNotification';
 import {
     buildSyncPayload,
@@ -692,6 +693,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
+        activeTab?.id ?? null,
+        activeTab?.result?.columns ?? [],
+    );
+    // Integer columns shown as date/time in the active tab's grid (#693).
+    const resultDateTimeColumns = useDateTimeColumns(
         activeTab?.id ?? null,
         activeTab?.result?.columns ?? [],
     );
@@ -7335,6 +7341,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 hiddenColumns={resultHiddenColumns.hidden}
                                                 onHiddenColumnsChange={
                                                     resultHiddenColumns.setHidden
+                                                }
+                                                dateTimeColumns={resultDateTimeColumns.dateTime}
+                                                onDateTimeColumnsChange={
+                                                    resultDateTimeColumns.setDateTime
                                                 }
                                             />
                                         </div>
