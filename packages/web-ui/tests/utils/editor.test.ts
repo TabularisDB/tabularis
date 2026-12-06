@@ -1009,14 +1009,26 @@ describe('editor', () => {
                     'id',
                 ]),
             ],
-        ])('reconstructs LIMIT safely after a %s sort update', (_, sortClause) => {
-            const result = reconstructTableQuery(
-                createMockTab({sortClause, limitClause: 100}),
-                'postgres',
-            );
+        ])('reconstructs LIMIT safely after a %s sort update', (action, sortClause) => {
+            const tab = createMockTab({sortClause, limitClause: 100});
+            const result = reconstructTableQuery(tab, 'postgres');
+            const wrapped = reconstructTableQuery(tab, 'postgres', {wrapLimitSubquery: true});
 
             expect(result).toContain('-- preserve\n');
-            expect(result).toMatch(/-- preserve\n(?:, id ASC)? LIMIT 100$/);
+            expect(wrapped).toContain('-- preserve\n');
+            if (action === 'additive click') {
+                expect(result).toContain('-- preserve\n, id ASC LIMIT 100');
+                expect(wrapped).toContain('-- preserve\n, id ASC LIMIT 100) AS limited_subset');
+                expect(result.indexOf(', id ASC')).toBeLessThan(result.indexOf('LIMIT 100'));
+                expect(wrapped.indexOf(', id ASC')).toBeLessThan(wrapped.indexOf('LIMIT 100'));
+                expect(wrapped.indexOf('LIMIT 100')).toBeLessThan(
+                    wrapped.indexOf(') AS limited_subset'),
+                );
+            } else {
+                expect(result).toContain('-- preserve\n LIMIT 100');
+                expect(wrapped).toContain('-- preserve\n LIMIT 100) AS limited_subset');
+                expect(result).not.toContain(', id ASC');
+            }
         });
 
         it.each([false, true])(

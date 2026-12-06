@@ -1829,6 +1829,41 @@ describe('DataGrid column selection', () => {
         expect(onSort).toHaveBeenCalledWith('id', {additive: true});
     });
 
+    it.each([
+        ['Enter', {key: 'Enter'}],
+        ['Space', {key: ' '}],
+    ])('sort button uses %s for primary sorting exactly once', (_, keyEvent) => {
+        const {container, onSort} = renderGrid();
+        const sortButton = screen.getAllByLabelText('dataGrid.sortByAsc')[0];
+
+        fireEvent.keyDown(sortButton, keyEvent);
+
+        expect(onSort).toHaveBeenCalledTimes(1);
+        expect(onSort).toHaveBeenCalledWith('id', {additive: false});
+        expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
+    });
+
+    it('sort button preserves Shift+Enter as one additive sort action', () => {
+        const {container, onSort} = renderGrid();
+        const sortButton = screen.getAllByLabelText('dataGrid.sortByAsc')[0];
+
+        fireEvent.keyDown(sortButton, {key: 'Enter', shiftKey: true});
+
+        expect(onSort).toHaveBeenCalledTimes(1);
+        expect(onSort).toHaveBeenCalledWith('id', {additive: true});
+        expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
+    });
+
+    it('does not activate the parent header for unrelated keys in a nested control', () => {
+        const {container, onSort} = renderGrid();
+        const sortButton = screen.getAllByLabelText('dataGrid.sortByAsc')[0];
+
+        fireEvent.keyDown(sortButton, {key: 'Escape'});
+
+        expect(onSort).not.toHaveBeenCalled();
+        expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
+    });
+
     it('shows accessible numeric priorities when multiple columns are sorted', () => {
         const {container} = renderGrid(vi.fn(), 'id ASC, name DESC');
         const priorityButtons = container.querySelectorAll(

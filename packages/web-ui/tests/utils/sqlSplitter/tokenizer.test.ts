@@ -5,6 +5,7 @@ import {GOOGLESQL} from '../../../../../tests/fixtures/sql-syntax/googlesql';
 
 const PG = dialectOptions('postgres');
 const MY = dialectOptions('mysql');
+const SQ = dialectOptions('sqlite');
 const MS = dialectOptions('mssql');
 const OR = dialectOptions('oracle');
 // GoogleSQL as a plugin declares it: the `sql_syntax` descriptor fixture.
@@ -22,6 +23,17 @@ describe('scanToken', () => {
         it('emits eoln for newline', () => {
             const t = scanToken('\n', 0, PG, freshState());
             expect(t).toEqual({kind: 'eoln', length: 1});
+        });
+
+        it.each([
+            ['LF', '\n', 1],
+            ['CRLF', '\r\n', 2],
+            ['standalone CR', '\r', 1],
+        ])('emits one EOL token for %s', (_, lineEnding, length) => {
+            expect(scanToken(lineEnding, 0, PG, freshState())).toEqual({
+                kind: 'eoln',
+                length,
+            });
         });
 
         it('emits data for letters', () => {
@@ -45,6 +57,54 @@ describe('scanToken', () => {
             const src = '-- trailing';
             const t = scanToken(src, 0, PG, freshState());
             expect(t).toEqual({kind: 'lineComment', length: src.length});
+        });
+
+        it.each(['\n', '\r\n', '\r'])(
+            'ends a line comment before the %s line ending',
+            (lineEnding) => {
+                const src = `-- comment${lineEnding}next`;
+                const comment = scanToken(src, 0, PG, freshState());
+
+                expect(comment).toEqual({kind: 'lineComment', length: '-- comment'.length});
+                expect(scanToken(src, comment?.length ?? 0, PG, freshState())).toEqual({
+                    kind: 'eoln',
+                    length: lineEnding.length,
+                });
+            },
+        );
+
+        it('requires whitespace after MySQL comment markers', () => {
+            expect(scanToken('--1', 0, MY, freshState())).toEqual({kind: 'data', length: 1});
+            expect(scanToken('-- ', 0, MY, freshState())).toEqual({
+                kind: 'lineComment',
+                length: 3,
+            });
+            expect(scanToken('--', 0, MY, freshState())).toEqual({kind: 'data', length: 1});
+        });
+
+        it.each([
+            ['LF', '--\n', 2, 1],
+            ['CRLF', '--\r\n', 2, 2],
+        ])('accepts a line ending after MySQL -- for %s', (_, source, commentLength, eolLength) => {
+            expect(scanToken(source, 0, MY, freshState())).toEqual({
+                kind: 'lineComment',
+                length: commentLength,
+            });
+            expect(scanToken(source, commentLength, MY, freshState())).toEqual({
+                kind: 'eoln',
+                length: eolLength,
+            });
+        });
+
+        it.each([
+            ['PostgreSQL', PG],
+            ['SQLite', SQ],
+            ['SQL Server', MS],
+        ])('preserves unconditional -- comment semantics for %s', (_, options) => {
+            expect(scanToken('--', 0, options, freshState())).toEqual({
+                kind: 'lineComment',
+                length: 2,
+            });
         });
 
         it('consumes block comments', () => {

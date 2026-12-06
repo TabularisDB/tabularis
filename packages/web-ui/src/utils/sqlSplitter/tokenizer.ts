@@ -25,8 +25,11 @@ export function scanToken(
 
     const ch = source[position];
 
+    if (ch === '\r') {
+        return {kind: 'eoln', length: source[position + 1] === '\n' ? 2 : 1};
+    }
     if (ch === '\n') return {kind: 'eoln', length: 1};
-    if (ch === ' ' || ch === '\t' || ch === '\r') {
+    if (ch === ' ' || ch === '\t') {
         return {kind: 'whitespace', length: 1};
     }
 
@@ -100,23 +103,20 @@ export function scanComment(
     const ch = source[position];
 
     if (options.lineComments && ch === '-' && source[position + 1] === '-') {
-        // MySQL/MariaDB require a whitespace (or EOF) after `--` for it to
-        // be a comment; otherwise it is the binary subtraction operator
-        // (e.g. `SELECT 1--1` → 2). Other dialects accept `--` regardless.
+        // MySQL/MariaDB require whitespace after `--`; otherwise it is the
+        // binary subtraction operator (e.g. `SELECT 1--1` → 2). Other
+        // dialects accept `--` regardless.
         if (options.lineCommentRequiresSpace) {
             const after = source[position + 2];
             if (
-                after !== undefined &&
-                after !== ' ' &&
-                after !== '\t' &&
-                after !== '\n' &&
-                after !== '\r'
+                after === undefined ||
+                (after !== ' ' && after !== '\t' && after !== '\n' && after !== '\r')
             ) {
                 return {kind: 'data', length: 1};
             }
         }
         let end = position + 2;
-        while (end < source.length && source[end] !== '\n') end++;
+        while (end < source.length && source[end] !== '\n' && source[end] !== '\r') end++;
         return {kind: 'lineComment', length: end - position};
     }
 
@@ -124,7 +124,7 @@ export function scanComment(
         // MySQL/MariaDB `#` starts a comment anywhere outside a string,
         // with no whitespace requirement (unlike `--`).
         let end = position + 1;
-        while (end < source.length && source[end] !== '\n') end++;
+        while (end < source.length && source[end] !== '\n' && source[end] !== '\r') end++;
         return {kind: 'lineComment', length: end - position};
     }
 

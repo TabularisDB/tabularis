@@ -1,10 +1,5 @@
 import {scanToken, type TokenizerState} from './tokenizer';
-import type {DialectOptions, QuoteRule} from './index';
-
-const ADDITIONAL_IDENTIFIER_QUOTES: readonly QuoteRule[] = [
-    {open: '`', close: '`', doubleClose: true, kind: 'identifier'},
-    {open: '[', close: ']', doubleClose: true, kind: 'identifier'},
-];
+import type {DialectOptions} from './index';
 
 export interface SqlCommentSpan {
     readonly start: number;
@@ -21,16 +16,11 @@ export function maskSqlComments(source: string, options: DialectOptions): SqlCom
     const masked = source.split('');
     const lineCommentSpans: SqlCommentSpan[] = [];
     const state: TokenizerState = {delimiter: '', lineLeading: false};
-    const quotes = [...options.quotes];
-    for (const quote of ADDITIONAL_IDENTIFIER_QUOTES) {
-        if (!quotes.some((existing) => existing.open === quote.open)) quotes.push(quote);
-    }
-    const scannerOptions = quotes.length === options.quotes.length ? options : {...options, quotes};
     let trailingLineCommentAtEnd = false;
     let index = 0;
 
     while (index < source.length) {
-        const token = scanToken(source, index, scannerOptions, state);
+        const token = scanToken(source, index, options, state);
         if (!token) break;
 
         const end = index + token.length;

@@ -360,7 +360,7 @@ describe('dataGrid utils', () => {
         it('should handle column names with special regex characters', () => {
             expect(getColumnSortState('col.name', 'col.name ASC')).toBeNull();
             expect(getColumnSortState('col.name', '"col.name" ASC')).toBe('asc');
-            expect(getColumnSortState('col[name]', 'col[name] DESC')).toBe('desc');
+            expect(getColumnSortState('col[name]', '"col[name]" DESC')).toBe('desc');
         });
 
         it('should handle sort clause with whitespace variations', () => {
@@ -376,17 +376,25 @@ describe('dataGrid utils', () => {
 
         it('should parse quoted identifiers containing spaces and commas', () => {
             expect(getColumnSortState('first, last', '"first, last" DESC, id ASC')).toBe('desc');
-            expect(getColumnSortState('Full Name', '`Full Name` ASC')).toBe('asc');
+            expect(getColumnSortState('Full Name', '`Full Name` ASC', ['Full Name'], 'mysql')).toBe(
+                'asc',
+            );
         });
 
         it('should parse escaped quote characters in quoted identifiers', () => {
             expect(getColumnSortState('say "hi"', '"say ""hi""" DESC')).toBe('desc');
-            expect(getColumnSortState('say `hi`', '`say ``hi``` ASC')).toBe('asc');
+            expect(getColumnSortState('say `hi`', '`say ``hi``` ASC', ['say `hi`'], 'mysql')).toBe(
+                'asc',
+            );
         });
 
         it('should parse SQL Server bracket identifiers with escaped closing brackets', () => {
-            expect(getColumnSortState('col]name', '[col]]name] DESC')).toBe('desc');
-            expect(getColumnSortState('col, name', '[col, name] DESC, id ASC')).toBe('desc');
+            expect(getColumnSortState('col]name', '[col]]name] DESC', ['col]name'], 'mssql')).toBe(
+                'desc',
+            );
+            expect(
+                getColumnSortState('col, name', '[col, name] DESC, id ASC', ['col, name'], 'mssql'),
+            ).toBe('desc');
         });
 
         it('matches quoted qualified identifiers against their final component', () => {
@@ -397,10 +405,18 @@ describe('dataGrid utils', () => {
         it('matches qualified identifiers with PostgreSQL, MySQL, and SQL Server quoting', () => {
             expect(getColumnSortState('id', '"public"."users"."id" ASC')).toBe('asc');
             expect(getColumnSortState('users', '"public"."users"."id" ASC')).toBeNull();
-            expect(getColumnSortState('id', '`public`.`users`.`id` DESC')).toBe('desc');
-            expect(getColumnSortState('public', '`public`.`users`.`id` DESC')).toBeNull();
-            expect(getColumnSortState('id', '[public].[users].[id] ASC')).toBe('asc');
-            expect(getColumnSortState('users', '[public].[users].[id] ASC')).toBeNull();
+            expect(getColumnSortState('id', '`public`.`users`.`id` DESC', ['id'], 'mysql')).toBe(
+                'desc',
+            );
+            expect(
+                getColumnSortState('public', '`public`.`users`.`id` DESC', ['public'], 'mysql'),
+            ).toBeNull();
+            expect(getColumnSortState('id', '[public].[users].[id] ASC', ['id'], 'mssql')).toBe(
+                'asc',
+            );
+            expect(
+                getColumnSortState('users', '[public].[users].[id] ASC', ['users'], 'mssql'),
+            ).toBeNull();
         });
 
         it('preserves escaped quotes and dots inside qualified identifiers', () => {
@@ -408,10 +424,20 @@ describe('dataGrid utils', () => {
                 getColumnSortState('id"quoted', '"schema.with.dot"."users"."id""quoted" DESC'),
             ).toBe('desc');
             expect(
-                getColumnSortState('id`quoted', '`schema.with.dot`.`users`.`id``quoted` ASC'),
+                getColumnSortState(
+                    'id`quoted',
+                    '`schema.with.dot`.`users`.`id``quoted` ASC',
+                    ['id`quoted'],
+                    'mysql',
+                ),
             ).toBe('asc');
             expect(
-                getColumnSortState('id]quoted', '[schema.with.dot].[users].[id]]quoted] DESC'),
+                getColumnSortState(
+                    'id]quoted',
+                    '[schema.with.dot].[users].[id]]quoted] DESC',
+                    ['id]quoted'],
+                    'mssql',
+                ),
             ).toBe('desc');
             expect(
                 getColumnSortState('users', '"schema.with.dot"."users"."id""quoted" DESC'),
@@ -588,12 +614,17 @@ describe('dataGrid utils', () => {
             expect(info.termCount).toBe(2);
         });
 
-        it.each(['"odd--name"', '`odd--name`', '[odd--name]'])(
-            'does not treat comment markers inside strings or %s as comments',
-            (quotedIdentifier) => {
+        it.each([
+            ['"odd--name"', 'postgres'],
+            ['`odd--name`', 'mysql'],
+            ['[odd--name]', 'mssql'],
+        ])(
+            'does not treat comment markers inside %s as comments for %s',
+            (quotedIdentifier, dialect) => {
                 const info = getColumnSortInfo(
                     ['odd--name', 'id'],
                     `COALESCE('--, id DESC', value) ASC, ${quotedIdentifier} DESC, id ASC`,
+                    dialect,
                 );
 
                 expect(info.byColumn).toEqual(
@@ -648,6 +679,18 @@ describe('dataGrid utils', () => {
             expect(info.termCount).toBe(2);
         });
 
+        it('parses a line comment followed by another sort key with standalone CR', () => {
+            const info = getColumnSortInfo(['name', 'id'], 'name ASC -- comment\r, id DESC');
+
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['id', {direction: 'desc', priority: 2}],
+                ]),
+            );
+            expect(info.termCount).toBe(2);
+        });
+
         it('uses MySQL/MariaDB comment rules from driver capabilities', () => {
             const capabilities: DriverCapabilities = {
                 schemas: false,
@@ -681,6 +724,18 @@ describe('dataGrid utils', () => {
             });
             expect(opaqueSubtraction.termCount).toBe(2);
 
+            const quotedSubtractionName = getColumnSortInfo(
+                ['balance--1', 'id'],
+                '`balance--1` DESC, id ASC',
+                capabilities,
+            );
+            expect(quotedSubtractionName.byColumn).toEqual(
+                new Map([
+                    ['balance--1', {direction: 'desc', priority: 1}],
+                    ['id', {direction: 'asc', priority: 2}],
+                ]),
+            );
+
             const commented = getColumnSortInfo(
                 ['name', 'id'],
                 'name DESC -- ignore, id DESC\n, id ASC',
@@ -694,6 +749,43 @@ describe('dataGrid utils', () => {
             );
             expect(commented.termCount).toBe(2);
         });
+
+        it.each(['mysql', 'mariadb'])(
+            'preserves %s subtraction and recognizes -- comments only with required whitespace',
+            (dialect) => {
+                const subtraction = getColumnSortInfo(
+                    ['balance--1', 'id'],
+                    'balance--1 ASC, id DESC',
+                    dialect,
+                );
+                expect(subtraction.byColumn).toEqual(
+                    new Map([['id', {direction: 'desc', priority: 2}]]),
+                );
+                expect(subtraction.termCount).toBe(2);
+                expect(
+                    updateSortClause('balance--1 ASC, id DESC', 'id', true, 'desc', dialect, [
+                        'balance',
+                        'id',
+                    ]),
+                ).toBe('balance--1 ASC, id ASC');
+
+                const comment = getColumnSortInfo(
+                    ['name', 'id'],
+                    'name ASC -- , id DESC\n, id ASC',
+                    dialect,
+                );
+                expect(comment.byColumn).toEqual(
+                    new Map([
+                        ['name', {direction: 'asc', priority: 1}],
+                        ['id', {direction: 'asc', priority: 2}],
+                    ]),
+                );
+
+                const bareMarker = getColumnSortInfo(['name', 'id'], 'name ASC --', dialect);
+                expect(bareMarker.byColumn).toEqual(new Map());
+                expect(bareMarker.termCount).toBe(1);
+            },
+        );
 
         it.each(['postgres', 'sqlite', 'mssql'])(
             'keeps unconditional -- comment semantics for %s',
@@ -713,6 +805,52 @@ describe('dataGrid utils', () => {
                 expect(info.termCount).toBe(2);
             },
         );
+
+        it('does not split PostgreSQL array expressions at bracket commas', () => {
+            const info = getColumnSortInfo(
+                ['id', 'name'],
+                'ARRAY[1, 2, 3] DESC, id DESC, name ASC',
+                'postgres',
+            );
+
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['id', {direction: 'desc', priority: 2}],
+                    ['name', {direction: 'asc', priority: 3}],
+                ]),
+            );
+            expect(info.termCount).toBe(3);
+        });
+
+        it('keeps SQL Server bracket-quoted commas inside one identifier', () => {
+            const info = getColumnSortInfo(
+                ['id, other', 'id'],
+                '[id, other] DESC, id ASC',
+                'mssql',
+            );
+
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['id, other', {direction: 'desc', priority: 1}],
+                    ['id', {direction: 'asc', priority: 2}],
+                ]),
+            );
+            expect(info.termCount).toBe(2);
+        });
+
+        it('keeps tagged and untagged PostgreSQL dollar-quoted expressions opaque', () => {
+            for (const literal of ['$tag$hello, id ASC$tag$', '$$hello, id ASC$$']) {
+                const info = getColumnSortInfo(
+                    ['id', 'name'],
+                    `some_function(${literal}) DESC, name ASC`,
+                    'postgres',
+                );
+
+                expect(info.byColumn).toEqual(new Map([['name', {direction: 'asc', priority: 2}]]));
+                expect(info.termCount).toBe(2);
+                expect(info.byColumn.has('id')).toBe(false);
+            }
+        });
     });
 
     describe('updateSortClause', () => {
@@ -976,9 +1114,42 @@ describe('dataGrid utils', () => {
             expect(updateSortClause('"First, Last" ASC, id DESC', 'first, last', true, 'asc')).toBe(
                 '"First, Last" DESC, id DESC',
             );
-            expect(updateSortClause('`say ``hi``` ASC, id DESC', 'say `hi`', true, 'asc')).toBe(
-                '`say ``hi``` DESC, id DESC',
+            expect(
+                updateSortClause('`say ``hi``` ASC, id DESC', 'say `hi`', true, 'asc', 'mysql'),
+            ).toBe('`say ``hi``` DESC, id DESC');
+        });
+
+        it('preserves dollar-quoted expressions while adding, cycling, and removing sort keys', () => {
+            const expression = 'some_function($tag$hello, id ASC$tag$) DESC';
+            const source = `${expression}, id ASC, name DESC`;
+            const columnNames = ['id', 'name', 'age'];
+
+            const added = updateSortClause(
+                `${expression}, name ASC`,
+                'age',
+                true,
+                'asc',
+                'postgres',
+                columnNames,
             );
+            expect(added).toBe(`${expression}, name ASC, age ASC`);
+            expect(getColumnSortPriority('age', added, columnNames, 'postgres')).toBe(3);
+
+            const cycled = updateSortClause(
+                `${expression}, name ASC`,
+                'name',
+                true,
+                'asc',
+                'postgres',
+                columnNames,
+            );
+            expect(cycled).toBe(`${expression}, name DESC`);
+
+            const changed = updateSortClause(source, 'id', true, 'asc', 'postgres', columnNames);
+            expect(changed).toBe(`${expression}, id DESC, name DESC`);
+            const removed = updateSortClause(changed, 'id', true, 'asc', 'postgres', columnNames);
+            expect(removed).toBe(`${expression}, name DESC`);
+            expect(getColumnSortPriority('name', removed, columnNames, 'postgres')).toBe(2);
         });
 
         it('matches unambiguous case-insensitive names and qualified SQL identifiers', () => {

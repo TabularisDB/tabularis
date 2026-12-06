@@ -117,7 +117,11 @@ import {
     estimateIdentityValueLength,
     MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH,
 } from '@/utils/dataGrid';
-import {isTypingTarget, isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
+import {
+    isTypingTarget,
+    isTextCompositionKeyEvent,
+    onActivationKey,
+} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
 import {useSettings} from '@/hooks/useSettings';
 import {getNullDisplayLabel} from '@/utils/nullDisplay';
@@ -1134,7 +1138,7 @@ export const DataGrid = React.memo(function DataGrid({
     // column, Cmd/Ctrl+click toggles it, Shift+click range-selects from the
     // anchor. Sorting lives on the header's sort button.
     const handleColumnHeaderSelect = useCallback(
-        (index: number, event: React.MouseEvent) => {
+        (index: number, event: React.MouseEvent | React.KeyboardEvent) => {
             setFocusedCell(null);
             setCellRange(null);
             onForeignKeyHidePanel?.();
@@ -2178,15 +2182,10 @@ export const DataGrid = React.memo(function DataGrid({
                                     e.stopPropagation();
                                     handleColumnHeaderSelectRef.current(index, e);
                                 }}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        handleColumnHeaderSelectRef.current(
-                                            index,
-                                            e as unknown as React.MouseEvent,
-                                        );
-                                    }
-                                }}
+                                onKeyDown={onActivationKey(
+                                    (e: React.KeyboardEvent<HTMLDivElement>) =>
+                                        handleColumnHeaderSelectRef.current(index, e),
+                                )}
                                 title={hasMetadataTooltip ? undefined : t('dataGrid.selectColumn')}
                             >
                                 <span className="truncate">{colName}</span>
@@ -2203,6 +2202,12 @@ export const DataGrid = React.memo(function DataGrid({
                                                 : accessibleSortButtonLabel
                                         }
                                         onClick={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            onSort(colName, {additive: e.shiftKey});
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key !== 'Enter' && e.key !== ' ') return;
                                             e.preventDefault();
                                             e.stopPropagation();
                                             onSort(colName, {additive: e.shiftKey});

@@ -14,6 +14,7 @@ import {isTextColumn} from './text';
 import {formatSqlIdentifier} from './identifiers';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {optionsFor, type DialectOptions} from './sqlSplitter';
+import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
 import {resolveSqlSyntax} from './sqlSyntax';
 
@@ -577,37 +578,44 @@ interface ParsedIdentifierPath {
 function getSortDialectOptions(
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
 ): DialectOptions {
-    return typeof driver === 'string' ? optionsFor(driver) : resolveSqlSyntax(driver).options;
+    return typeof driver === 'string'
+        ? optionsFor(driver.toLowerCase() === 'mariadb' ? 'mysql' : driver)
+        : resolveSqlSyntax(driver).options;
 }
 
-function splitSortTermRanges(sortClause: string): Array<{start: number; end: number}> {
+function splitSortTermRanges(
+    sortClause: string,
+    dialectOptions: DialectOptions,
+): Array<{start: number; end: number}> {
     const terms: Array<{start: number; end: number}> = [];
+    const nonCodeSpans = collectNonCodeSpans(sortClause, dialectOptions);
+    let nonCodeIndex = 0;
     let start = 0;
-    let quoteEnd: string | null = null;
     let parenthesisDepth = 0;
+    let bracketDepth = 0;
 
     for (let index = 0; index < sortClause.length; index += 1) {
-        const char = sortClause[index];
-        if (quoteEnd) {
-            if (char === quoteEnd) {
-                if (sortClause[index + 1] === quoteEnd) {
-                    index += 1;
-                } else {
-                    quoteEnd = null;
-                }
-            }
+        let nonCodeSpan = nonCodeSpans[nonCodeIndex];
+        while (nonCodeSpan && nonCodeSpan.end <= index) {
+            nonCodeIndex += 1;
+            nonCodeSpan = nonCodeSpans[nonCodeIndex];
+        }
+        if (nonCodeSpan && nonCodeSpan.start <= index) {
+            index = nonCodeSpan.end - 1;
+            nonCodeIndex += 1;
             continue;
         }
 
-        if (char === '"' || char === '`' || char === "'") {
-            quoteEnd = char;
-        } else if (char === '[') {
-            quoteEnd = ']';
-        } else if (char === '(') {
+        const char = sortClause[index];
+        if (char === '(') {
             parenthesisDepth += 1;
         } else if (char === ')' && parenthesisDepth > 0) {
             parenthesisDepth -= 1;
-        } else if (char === ',' && parenthesisDepth === 0) {
+        } else if (char === '[') {
+            bracketDepth += 1;
+        } else if (char === ']' && bracketDepth > 0) {
+            bracketDepth -= 1;
+        } else if (char === ',' && parenthesisDepth === 0 && bracketDepth === 0) {
             terms.push({start, end: index});
             start = index + 1;
         }
@@ -617,7 +625,11 @@ function splitSortTermRanges(sortClause: string): Array<{start: number; end: num
     return terms;
 }
 
-function parseIdentifierPath(term: string, startIndex: number): ParsedIdentifierPath | null {
+function parseIdentifierPath(
+    term: string,
+    startIndex: number,
+    dialectOptions: DialectOptions,
+): ParsedIdentifierPath | null {
     const parts: string[] = [];
     let index = startIndex;
 
@@ -625,26 +637,36 @@ function parseIdentifierPath(term: string, startIndex: number): ParsedIdentifier
         while (/\s/.test(term[index] ?? '')) index += 1;
         if (index >= term.length) return null;
 
-        const opening = term[index];
-        const closing = opening === '[' ? ']' : opening;
         let part = '';
+        const identifierQuote = dialectOptions.quotes.find(
+            (quote) => quote.kind === 'identifier' && term.startsWith(quote.open, index),
+        );
 
-        if (opening === '"' || opening === '`' || opening === '[') {
-            index += 1;
+        if (identifierQuote) {
+            index += identifierQuote.open.length;
             let closed = false;
             while (index < term.length) {
-                const char = term[index];
-                if (char === closing) {
-                    if (term[index + 1] === closing) {
-                        part += closing;
-                        index += 2;
+                if (
+                    identifierQuote.escape !== undefined &&
+                    term[index] === identifierQuote.escape &&
+                    index + 1 < term.length
+                ) {
+                    part += term[index + 1];
+                    index += 2;
+                } else if (term.startsWith(identifierQuote.close, index)) {
+                    if (
+                        identifierQuote.doubleClose &&
+                        term.startsWith(identifierQuote.close, index + identifierQuote.close.length)
+                    ) {
+                        part += identifierQuote.close;
+                        index += identifierQuote.close.length * 2;
                     } else {
-                        index += 1;
+                        index += identifierQuote.close.length;
                         closed = true;
                         break;
                     }
                 } else {
-                    part += char;
+                    part += term[index];
                     index += 1;
                 }
             }
@@ -654,7 +676,14 @@ function parseIdentifierPath(term: string, startIndex: number): ParsedIdentifier
             while (index < term.length && !/[\s.]/.test(term[index])) index += 1;
             if (start === index) return null;
             part = term.slice(start, index);
-            if (/[(),'"`=<>!+*/%|&:;]/.test(part)) return null;
+            if (
+                /[(),'"`=<>!+*/%|&:;]/.test(part) ||
+                part.includes('-') ||
+                part.includes('[') ||
+                part.includes(']')
+            ) {
+                return null;
+            }
         }
 
         parts.push(part);
@@ -676,7 +705,11 @@ function skipWhitespace(term: string, index: number): number {
     return index;
 }
 
-function parseSortTerm(raw: string, maskedRaw: string): ParsedSortTerm | null {
+function parseSortTerm(
+    raw: string,
+    maskedRaw: string,
+    dialectOptions: DialectOptions,
+): ParsedSortTerm | null {
     const rawStart = raw.length - raw.trimStart().length;
     const rawEnd = raw.trimEnd().length;
     const maskedBody = maskedRaw.slice(rawStart, rawEnd);
@@ -685,7 +718,7 @@ function parseSortTerm(raw: string, maskedRaw: string): ParsedSortTerm | null {
 
     const term = maskedBody.slice(leadingCodeOffset).trimEnd();
     const positionOffset = leadingCodeOffset;
-    const identifier = parseIdentifierPath(term, 0);
+    const identifier = parseIdentifierPath(term, 0, dialectOptions);
     if (!identifier) return null;
 
     let cursor = identifier.end;
@@ -703,7 +736,7 @@ function parseSortTerm(raw: string, maskedRaw: string): ParsedSortTerm | null {
             if (hasCollation || directionStart !== null || hasNullOrdering) return null;
             const collationStart = skipWhitespace(term, tokenStart + 'collate'.length);
             if (collationStart === tokenStart + 'collate'.length) return null;
-            const collation = parseIdentifierPath(term, collationStart);
+            const collation = parseIdentifierPath(term, collationStart, dialectOptions);
             if (!collation) return null;
             cursor = collation.end;
             hasCollation = true;
@@ -755,7 +788,7 @@ function parseSortClause(
     if (!sortClause) return [];
     const maskedClause = maskSqlComments(sortClause, dialectOptions).text;
 
-    return splitSortTermRanges(maskedClause)
+    return splitSortTermRanges(sortClause, dialectOptions)
         .map(({start, end}) => {
             const raw = sortClause.slice(start, end);
             const maskedRaw = maskedClause.slice(start, end);
@@ -764,7 +797,7 @@ function parseSortClause(
                 start,
                 end,
                 active: maskedRaw.trim().length > 0,
-                parsed: parseSortTerm(raw, maskedRaw),
+                parsed: parseSortTerm(raw, maskedRaw, dialectOptions),
             };
         })
         .filter((term) => term.raw.trim().length > 0);
