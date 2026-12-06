@@ -4,6 +4,7 @@ import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
 import {TableToolbar} from '../../../src/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
+import type {DriverCapabilities} from '../../../src/types/plugins';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
 import {chooseOption, openSelect, selectTriggers} from '../../support/select';
 import {AUTO_REFRESH_INTERVALS} from '../../../src/utils/autoRefresh';
@@ -33,6 +34,67 @@ registerActivePlatformCapabilities({
 vi.mock('../../../src/hooks/useDatabase', () => ({
     useDatabase: vi.fn(),
 }));
+
+const identifierAutocompleteCases: {
+    name: string;
+    activeDriver: string;
+    activeCapabilities?: DriverCapabilities;
+    columnName: string;
+    prefix: string;
+    quote: string;
+    closingQuote: string;
+}[] = [
+    {
+        name: 'MySQL reserved word',
+        activeDriver: 'mysql',
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '`',
+        closingQuote: '`',
+    },
+    {
+        name: 'MySQL whitespace identifier',
+        activeDriver: 'mysql',
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '`',
+        closingQuote: '`',
+    },
+    {
+        name: 'SQLite reserved word',
+        activeDriver: 'sqlite',
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '"',
+        closingQuote: '"',
+    },
+    {
+        name: 'SQLite whitespace identifier',
+        activeDriver: 'sqlite',
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '"',
+        closingQuote: '"',
+    },
+    {
+        name: 'SQL Server reserved word',
+        activeDriver: 'mssql-plugin',
+        activeCapabilities: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '[',
+        closingQuote: ']',
+    },
+    {
+        name: 'SQL Server whitespace identifier',
+        activeDriver: 'mssql-plugin',
+        activeCapabilities: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '[',
+        closingQuote: ']',
+    },
+];
 
 describe('TableToolbar', () => {
     const mockOnUpdate = vi.fn();
@@ -295,6 +357,47 @@ describe('TableToolbar', () => {
 
         expect(mockOnUpdate).toHaveBeenCalledWith('', '"Status" DESC', undefined);
     });
+
+    it.each(identifierAutocompleteCases)(
+        'generates driver-quoted ORDER BY SQL for $name',
+        ({activeDriver, activeCapabilities, columnName, prefix, quote, closingQuote}) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver,
+                activeCapabilities,
+            } as ReturnType<typeof useDatabase>);
+
+            render(
+                <TableToolbar
+                    {...defaultProps}
+                    columnMetadata={[
+                        {
+                            name: columnName,
+                            data_type: 'varchar',
+                            is_pk: false,
+                            is_nullable: true,
+                            is_auto_increment: false,
+                        },
+                    ]}
+                />,
+            );
+
+            const sortInput = screen.getByPlaceholderText('created_at DESC');
+            fireEvent.change(sortInput, {
+                target: {
+                    value: `${prefix} DESC`,
+                    selectionStart: prefix.length,
+                    selectionEnd: prefix.length,
+                },
+            });
+            fireEvent.mouseDown(screen.getByRole('option'));
+
+            const expectedSort = `${quote}${columnName}${closingQuote} DESC`;
+            expect(sortInput).toHaveValue(expectedSort);
+
+            fireEvent.keyDown(sortInput, {key: 'Enter'});
+            expect(mockOnUpdate).toHaveBeenCalledWith('', expectedSort, undefined);
+        },
+    );
 
     it('calls onUpdate when pressing Enter in limit input', () => {
         render(<TableToolbar {...defaultProps} />);

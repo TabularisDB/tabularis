@@ -725,25 +725,43 @@ function parseSortClause(sortClause: string | undefined): SortClauseTerm[] {
         .filter((term) => term.raw.trim().length > 0);
 }
 
-function sortTermMatchesColumn(term: ParsedSortTerm, columnName: string): boolean {
-    const normalizedColumn = columnName.toLowerCase();
-    const trimmedColumn = columnName.trim();
-    const parsedColumn = parseIdentifierPath(trimmedColumn, 0);
-    const requestedColumn =
-        parsedColumn?.end === trimmedColumn.length
-            ? (parsedColumn.parts[parsedColumn.parts.length - 1] ?? columnName)
-            : columnName;
+function resolveSortTermColumn(
+    term: ParsedSortTerm,
+    columnNames: readonly string[],
+): string | null {
     const sortColumn = term.identifierParts[term.identifierParts.length - 1];
+    if (sortColumn === undefined) return null;
 
-    return (
-        sortColumn?.toLowerCase() === normalizedColumn ||
-        sortColumn?.toLowerCase() === requestedColumn.toLowerCase()
+    const candidates = [...new Set(columnNames)];
+    const exactMatches = candidates.filter((name) => name === sortColumn);
+    if (exactMatches.length > 0) return exactMatches.length === 1 ? exactMatches[0] : null;
+
+    const normalizedSortColumn = sortColumn.toLowerCase();
+    const fallbackMatches = candidates.filter(
+        (name) => name.toLowerCase() === normalizedSortColumn,
     );
+    return fallbackMatches.length === 1 ? fallbackMatches[0] : null;
 }
 
-function findSortTermIndex(terms: SortClauseTerm[], columnName: string): number {
+function sortTermMatchesColumn(
+    term: ParsedSortTerm,
+    columnName: string,
+    columnNames: readonly string[] = [columnName],
+): boolean {
+    const candidates = columnNames.includes(columnName)
+        ? columnNames
+        : [...columnNames, columnName];
+    return resolveSortTermColumn(term, candidates) === columnName;
+}
+
+function findSortTermIndex(
+    terms: SortClauseTerm[],
+    columnName: string,
+    columnNames: readonly string[] = [columnName],
+): number {
     return terms.findIndex(
-        (term) => term.parsed !== null && sortTermMatchesColumn(term.parsed, columnName),
+        (term) =>
+            term.parsed !== null && sortTermMatchesColumn(term.parsed, columnName, columnNames),
     );
 }
 
@@ -780,9 +798,10 @@ function updateSortTermDirection(
 export function getColumnSortState(
     columnName: string,
     sortClause: string | undefined,
+    columnNames: readonly string[] = [columnName],
 ): SortDirection {
     const terms = parseSortClause(sortClause);
-    const index = findSortTermIndex(terms, columnName);
+    const index = findSortTermIndex(terms, columnName, columnNames);
     return index === -1 ? null : (terms[index].parsed?.direction ?? null);
 }
 
@@ -790,8 +809,9 @@ export function getColumnSortState(
 export function getColumnSortPriority(
     columnName: string,
     sortClause: string | undefined,
+    columnNames: readonly string[] = [columnName],
 ): number | null {
-    const index = findSortTermIndex(parseSortClause(sortClause), columnName);
+    const index = findSortTermIndex(parseSortClause(sortClause), columnName, columnNames);
     return index === -1 ? null : index + 1;
 }
 
@@ -807,7 +827,7 @@ export function getColumnSortInfo(
     const info = new Map<string, {direction: SortDirection; priority: number}>();
 
     for (const columnName of columnNames) {
-        const index = findSortTermIndex(terms, columnName);
+        const index = findSortTermIndex(terms, columnName, columnNames);
         if (index === -1) continue;
 
         const parsed = terms[index].parsed;
@@ -827,9 +847,10 @@ export function updateSortClause(
     additive: boolean,
     defaultSortDirection: DefaultSortDirection = 'asc',
     driver?: string | PluginManifest | DriverCapabilities | null,
+    columnNames: readonly string[] = [columnName],
 ): string {
     const terms = parseSortClause(currentSortClause);
-    const activeIndex = findSortTermIndex(terms, columnName);
+    const activeIndex = findSortTermIndex(terms, columnName, columnNames);
     const currentDirection =
         activeIndex === -1 ? null : (terms[activeIndex].parsed?.direction ?? null);
     const nextDirection =
@@ -860,7 +881,9 @@ export function updateSortClause(
     if (nextDirection === null) {
         return terms
             .filter(
-                (term) => term.parsed === null || !sortTermMatchesColumn(term.parsed, columnName),
+                (term) =>
+                    term.parsed === null ||
+                    !sortTermMatchesColumn(term.parsed, columnName, columnNames),
             )
             .map((term) => term.raw.trim())
             .join(', ');

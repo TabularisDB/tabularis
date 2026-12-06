@@ -45,6 +45,7 @@ import {
     MAX_SELECTION_SUMMARY_VALUE_LENGTH,
     MAX_SELECTION_SUMMARY_PARSE_CHARACTERS,
 } from '@/utils/dataGrid';
+import type {DriverCapabilities} from '@/types/plugins';
 import {rowsToCSV, rowsToCSVWithHeaders} from '@/utils/clipboard';
 
 describe('createDataGridResultCommands', () => {
@@ -331,8 +332,8 @@ describe('dataGrid utils', () => {
             expect(getColumnSortState('Name', 'NAME desc')).toBe('desc');
         });
 
-        it('should handle qualified column names (table.column)', () => {
-            expect(getColumnSortState('users.name', 'users.name ASC')).toBe('asc');
+        it('treats result-column names as literals when sorting qualified SQL identifiers', () => {
+            expect(getColumnSortState('users.name', 'users.name ASC')).toBeNull();
             expect(getColumnSortState('name', 'users.name DESC')).toBe('desc');
         });
 
@@ -356,7 +357,8 @@ describe('dataGrid utils', () => {
         });
 
         it('should handle column names with special regex characters', () => {
-            expect(getColumnSortState('col.name', 'col.name ASC')).toBe('asc');
+            expect(getColumnSortState('col.name', 'col.name ASC')).toBeNull();
+            expect(getColumnSortState('col.name', '"col.name" ASC')).toBe('asc');
             expect(getColumnSortState('col[name]', 'col[name] DESC')).toBe('desc');
         });
 
@@ -386,8 +388,8 @@ describe('dataGrid utils', () => {
             expect(getColumnSortState('col, name', '[col, name] DESC, id ASC')).toBe('desc');
         });
 
-        it('should match quoted qualified identifiers and retain suffix matching', () => {
-            expect(getColumnSortState('users.name', '"users"."name" DESC')).toBe('desc');
+        it('matches quoted qualified identifiers against their final component', () => {
+            expect(getColumnSortState('users.name', '"users"."name" DESC')).toBeNull();
             expect(getColumnSortState('name', '"users"."name" DESC')).toBe('desc');
         });
 
@@ -413,6 +415,38 @@ describe('dataGrid utils', () => {
             expect(
                 getColumnSortState('users', '"schema.with.dot"."users"."id""quoted" DESC'),
             ).toBeNull();
+        });
+
+        it('prefers exact header matches and rejects ambiguous case-insensitive fallback', () => {
+            const columns = ['Name', 'name'];
+            const exact = getColumnSortInfo(columns, '"Name" ASC');
+
+            expect(exact.byColumn).toEqual(new Map([['Name', {direction: 'asc', priority: 1}]]));
+            expect(getColumnSortState('Name', '"Name" ASC', columns)).toBe('asc');
+            expect(getColumnSortState('name', '"Name" ASC', columns)).toBeNull();
+            expect(getColumnSortPriority('Name', '"Name" ASC', columns)).toBe(1);
+            expect(getColumnSortPriority('name', '"Name" ASC', columns)).toBeNull();
+            expect(getColumnSortInfo(columns, 'NAME ASC').byColumn.size).toBe(0);
+        });
+
+        it('treats dotted headers literally while matching qualified SQL by its final part', () => {
+            const columns = ['a.b', 'b', 'users.id', 'id'];
+
+            expect(getColumnSortInfo(['a.b', 'b'], 'b ASC').byColumn).toEqual(
+                new Map([['b', {direction: 'asc', priority: 1}]]),
+            );
+            expect(getColumnSortInfo(columns, 'users.id ASC').byColumn).toEqual(
+                new Map([['id', {direction: 'asc', priority: 1}]]),
+            );
+            expect(getColumnSortInfo(columns, '"users.id" ASC').byColumn).toEqual(
+                new Map([['users.id', {direction: 'asc', priority: 1}]]),
+            );
+            expect(getColumnSortInfo(columns, '"users"."id" ASC').byColumn).toEqual(
+                new Map([['id', {direction: 'asc', priority: 1}]]),
+            );
+            expect(getColumnSortPriority('users.id', 'users.id ASC', columns)).toBeNull();
+            expect(getColumnSortPriority('users.id', '"users.id" ASC', columns)).toBe(1);
+            expect(getColumnSortPriority('id', '"users"."id" ASC', columns)).toBe(1);
         });
 
         it('does not recognize columns inside unsupported SQL expressions', () => {
@@ -509,6 +543,13 @@ describe('dataGrid utils', () => {
                 ]),
                 termCount: 2,
             });
+        });
+
+        it('resolves case-insensitive fallback only when a header match is unambiguous', () => {
+            expect(getColumnSortInfo(['name', 'age'], 'NAME DESC').byColumn).toEqual(
+                new Map([['name', {direction: 'desc', priority: 1}]]),
+            );
+            expect(getColumnSortInfo(['Name', 'name'], 'NAME DESC').byColumn.size).toBe(0);
         });
     });
 
@@ -664,13 +705,55 @@ describe('dataGrid utils', () => {
             );
         });
 
-        it('matches column names case-insensitively and recognizes qualified identifiers', () => {
+        it('matches unambiguous case-insensitive names and qualified SQL identifiers', () => {
             expect(updateSortClause('users.name ASC, id DESC', 'NAME', true, 'asc')).toBe(
                 'users.name DESC, id DESC',
             );
-            expect(updateSortClause('users.name ASC, id DESC', 'users.name', true, 'asc')).toBe(
-                'users.name DESC, id DESC',
+            expect(
+                updateSortClause('users.name ASC, id DESC', 'users.name', true, 'asc', 'postgres'),
+            ).toBe('users.name ASC, id DESC, "users.name" ASC');
+        });
+
+        it('does not toggle a case-colliding column and sorts each exact header independently', () => {
+            const columnNames = ['Name', 'name'];
+            const lowerClick = updateSortClause(
+                '"Name" ASC',
+                'name',
+                false,
+                'asc',
+                'postgres',
+                columnNames,
             );
+            expect(lowerClick).toBe('name ASC');
+
+            const bothSorted = updateSortClause(
+                '"Name" ASC',
+                'name',
+                true,
+                'asc',
+                'postgres',
+                columnNames,
+            );
+            expect(bothSorted).toBe('"Name" ASC, name ASC');
+            expect(updateSortClause(bothSorted, 'Name', true, 'asc', 'postgres', columnNames)).toBe(
+                '"Name" DESC, name ASC',
+            );
+        });
+
+        it('updates qualified and literal dotted headers according to their exact identity', () => {
+            const columns = ['users.id', 'id'];
+            expect(
+                updateSortClause('users.id ASC', 'users.id', true, 'asc', 'postgres', columns),
+            ).toBe('users.id ASC, "users.id" ASC');
+            expect(
+                updateSortClause('"users.id" ASC', 'users.id', true, 'asc', 'postgres', columns),
+            ).toBe('"users.id" DESC');
+            expect(
+                updateSortClause('"users"."id" ASC', 'users.id', true, 'asc', 'postgres', columns),
+            ).toBe('"users"."id" ASC, "users.id" ASC');
+            expect(
+                updateSortClause('"users"."id" ASC', 'id', true, 'asc', 'postgres', columns),
+            ).toBe('"users"."id" DESC');
         });
 
         it('formats newly added identifiers with the active driver', () => {
@@ -688,6 +771,17 @@ describe('dataGrid utils', () => {
             );
             expect(updateSortClause('', 'First Name', false, 'asc', 'mssql')).toBe(
                 '"First Name" ASC',
+            );
+        });
+
+        it('uses configured identifier quoting from driver capabilities', () => {
+            const capabilities = {
+                identifier_quote: '[',
+                sql_dialect: 'mssql',
+            } as DriverCapabilities;
+
+            expect(updateSortClause('', 'First Name', false, 'asc', capabilities)).toBe(
+                '[First Name] ASC',
             );
         });
     });

@@ -404,4 +404,14 @@ describe('quoteIdentifierIfNeeded', () => {
             '`my table`',
         );
     });
+
+    it('uses the canonical formatter for configured SQL Server quoting', () => {
+        const sqlServer = pluginManifest({identifier_quote: '[', sql_dialect: 'mssql'});
+
+        expect(quoteIdentifierIfNeeded('order', sqlServer)).toBe('[order]');
+        expect(quoteIdentifierIfNeeded('First Name', sqlServer)).toBe('[First Name]');
+        expect(quoteIdentifierIfNeeded('First Name', sqlServer)).toBe(
+            formatSqlIdentifier('First Name', sqlServer),
+        );
+    });
 });

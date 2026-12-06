@@ -4213,6 +4213,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 additive,
                 defaultDir,
                 activeCapabilities ?? activeDriver,
+                activeTab.result?.columns ?? [],
             );
 
             handleToolbarUpdate(activeTab.filterClause || '', newSort, activeTab.limitClause);

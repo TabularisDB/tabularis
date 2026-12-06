@@ -225,9 +225,7 @@ export function quoteIdentifierIfNeeded(
     identifier: string,
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
 ): string {
-    return identifierNeedsQuoting(identifier, driver)
-        ? quoteIdentifier(identifier, driver)
-        : identifier;
+    return formatSqlIdentifier(identifier, driver);
 }
 
 /**
