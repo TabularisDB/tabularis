@@ -551,6 +551,83 @@ describe('dataGrid utils', () => {
             );
             expect(getColumnSortInfo(['Name', 'name'], 'NAME DESC').byColumn.size).toBe(0);
         });
+
+        it('prepares the column lookup once for many headers and sort terms', () => {
+            const columns = Array.from({length: 1_000}, (_, index) => `Column${index}`);
+            const clause = Array.from({length: 5}, (_, index) => `column${index} DESC`).join(', ');
+            const lowerCaseSpy = vi.spyOn(String.prototype, 'toLowerCase');
+            let lowerCaseCalls = 0;
+            let info: ReturnType<typeof getColumnSortInfo> | null = null;
+
+            try {
+                info = getColumnSortInfo(columns, clause);
+                lowerCaseCalls = lowerCaseSpy.mock.calls.length;
+            } finally {
+                lowerCaseSpy.mockRestore();
+            }
+
+            expect(lowerCaseCalls).toBeLessThan(2_000);
+            expect(info?.byColumn.size).toBe(5);
+            expect(info?.byColumn.get('Column0')).toEqual({direction: 'desc', priority: 1});
+            expect(info?.byColumn.get('Column4')).toEqual({direction: 'desc', priority: 5});
+        });
+
+        it('ignores line comments when resolving headers and counting priorities', () => {
+            const info = getColumnSortInfo(
+                ['name', 'id', 'age'],
+                'name ASC -- fake, id DESC\n, age ASC',
+            );
+
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['age', {direction: 'asc', priority: 2}],
+                ]),
+            );
+            expect(info.termCount).toBe(2);
+        });
+
+        it.each(['"odd--name"', '`odd--name`', '[odd--name]'])(
+            'does not treat comment markers inside strings or %s as comments',
+            (quotedIdentifier) => {
+                const info = getColumnSortInfo(
+                    ['odd--name', 'id'],
+                    `COALESCE('--, id DESC', value) ASC, ${quotedIdentifier} DESC, id ASC`,
+                );
+
+                expect(info.byColumn).toEqual(
+                    new Map([
+                        ['odd--name', {direction: 'desc', priority: 2}],
+                        ['id', {direction: 'asc', priority: 3}],
+                    ]),
+                );
+                expect(info.termCount).toBe(3);
+            },
+        );
+
+        it('does not treat commas or identifiers inside block comments as sort terms', () => {
+            const info = getColumnSortInfo(['name', 'id'], 'name /* fake, id DESC */ ASC, id DESC');
+
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['id', {direction: 'desc', priority: 2}],
+                ]),
+            );
+            expect(info.termCount).toBe(2);
+        });
+
+        it('parses line comments with CRLF endings', () => {
+            const info = getColumnSortInfo(['name', 'id'], 'name ASC -- comment\r\n, id DESC');
+
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['id', {direction: 'desc', priority: 2}],
+                ]),
+            );
+            expect(info.termCount).toBe(2);
+        });
     });
 
     describe('updateSortClause', () => {
@@ -563,6 +640,101 @@ describe('dataGrid utils', () => {
             expect(updateSortClause('name ASC', 'id', true, 'asc')).toBe('name ASC, id ASC');
             expect(updateSortClause('name ASC, id DESC', 'age', true, 'desc')).toBe(
                 'name ASC, id DESC, age DESC',
+            );
+        });
+
+        it('appends outside a trailing line comment without a final newline', () => {
+            const clause = '"name" ASC -- preserve this comment';
+            const updated = updateSortClause(clause, 'id', true, 'asc');
+
+            expect(updated).toBe(`${clause}\n, id ASC`);
+            expect(getColumnSortInfo(['name', 'id'], updated)).toEqual({
+                byColumn: new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['id', {direction: 'asc', priority: 2}],
+                ]),
+                termCount: 2,
+            });
+        });
+
+        it('appends after an existing line-comment newline', () => {
+            const clause = '"name" ASC -- preserve this comment\n';
+            const updated = updateSortClause(clause, 'id', true, 'asc');
+
+            expect(updated).toBe(`${clause}, id ASC`);
+            expect(getColumnSortInfo(['name', 'id'], updated).byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['id', {direction: 'asc', priority: 2}],
+                ]),
+            );
+        });
+
+        it('cycles a sort direction without consuming its trailing comment', () => {
+            const clause = '"name" ASC -- preserve, id DESC\n, id DESC';
+            const updated = updateSortClause(clause, 'name', true, 'asc');
+
+            expect(updated).toBe('"name" DESC -- preserve, id DESC\n, id DESC');
+            expect(getColumnSortInfo(['name', 'id'], updated).byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'desc', priority: 1}],
+                    ['id', {direction: 'desc', priority: 2}],
+                ]),
+            );
+        });
+
+        it.each(['\n', '\r\n'])(
+            'preserves %s when a normal click cycles a term with a trailing line comment',
+            (lineEnding) => {
+                const clause = `"name" ASC -- preserve this comment${lineEnding}`;
+                const updated = updateSortClause(clause, 'name', false, 'asc');
+                const followingSql = `${updated}SELECT 1`;
+
+                expect(updated).toBe(`"name" DESC -- preserve this comment${lineEnding}`);
+                expect(followingSql).toContain(`${lineEnding}SELECT 1`);
+                expect(getColumnSortInfo(['name'], updated)).toEqual({
+                    byColumn: new Map([['name', {direction: 'desc', priority: 1}]]),
+                    termCount: 1,
+                });
+            },
+        );
+
+        it('adds a newline when the updated line comment previously reached end-of-input', () => {
+            const clause = '"name" ASC -- preserve this comment';
+            const updated = updateSortClause(clause, 'name', false, 'asc');
+            const followingSql = `${updated}SELECT 1`;
+
+            expect(updated).toBe('"name" DESC -- preserve this comment\n');
+            expect(followingSql).toContain('\nSELECT 1');
+            expect(getColumnSortInfo(['name'], updated).byColumn).toEqual(
+                new Map([['name', {direction: 'desc', priority: 1}]]),
+            );
+        });
+
+        it('keeps identifiers in comments out of the sort state and priority map', () => {
+            const clause = 'name ASC -- id DESC, age NULLS LAST\n, age ASC';
+            const info = getColumnSortInfo(['name', 'id', 'age'], clause);
+
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['age', {direction: 'asc', priority: 2}],
+                ]),
+            );
+            expect(info.termCount).toBe(2);
+        });
+
+        it('preserves CRLF line endings when appending after the final term', () => {
+            const clause = 'name ASC -- comment\r\n, id DESC';
+            const updated = updateSortClause(clause, 'age', true, 'asc');
+
+            expect(updated).toBe(`${clause}, age ASC`);
+            expect(getColumnSortInfo(['name', 'id', 'age'], updated).byColumn).toEqual(
+                new Map([
+                    ['name', {direction: 'asc', priority: 1}],
+                    ['id', {direction: 'desc', priority: 2}],
+                    ['age', {direction: 'asc', priority: 3}],
+                ]),
             );
         });
 
@@ -677,6 +849,25 @@ describe('dataGrid utils', () => {
             expect(getColumnSortPriority('name', updated)).toBe(1);
             expect(getColumnSortPriority('age', updated)).toBe(2);
         });
+
+        it.each(['\n', '\r\n'])(
+            'preserves the final %s after removing a secondary key with a commented primary',
+            (lineEnding) => {
+                const primary = `"name" ASC -- preserve this comment${lineEnding}`;
+                const clause = `${primary}, id DESC`;
+                const updated = updateSortClause(clause, 'id', true, 'asc');
+                const followingSql = `${updated}SELECT 1`;
+
+                expect(updated).toBe(primary);
+                expect(updated.endsWith(lineEnding)).toBe(true);
+                expect(updated).not.toContain(', id DESC');
+                expect(followingSql).toContain(`${lineEnding}SELECT 1`);
+                expect(getColumnSortInfo(['name', 'id'], updated)).toEqual({
+                    byColumn: new Map([['name', {direction: 'asc', priority: 1}]]),
+                    termCount: 1,
+                });
+            },
+        );
 
         it('recalculates priority after removing a secondary key following an opaque term', () => {
             const clause = "COALESCE(name, '') ASC, id ASC, age DESC";

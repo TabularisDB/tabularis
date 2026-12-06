@@ -549,7 +549,21 @@ interface ParsedSortTerm {
 
 interface SortClauseTerm {
     raw: string;
+    start: number;
+    end: number;
+    active: boolean;
     parsed: ParsedSortTerm | null;
+}
+
+interface SortColumnLookup {
+    exact: Map<string, string>;
+    caseInsensitive: Map<string, {columnName: string; ambiguous: boolean}>;
+}
+
+interface ResolvedSortClause {
+    terms: SortClauseTerm[];
+    columnByTerm: (string | null)[];
+    byColumn: Map<string, {direction: SortDirection; priority: number}>;
 }
 
 interface ParsedIdentifierPath {
@@ -557,8 +571,85 @@ interface ParsedIdentifierPath {
     end: number;
 }
 
-function splitSortTerms(sortClause: string): string[] {
-    const terms: string[] = [];
+interface SqlCommentMask {
+    text: string;
+    trailingLineCommentAtEnd: boolean;
+}
+
+function maskSqlComments(source: string): SqlCommentMask {
+    const masked = source.split('');
+    let quoteEnd: string | null = null;
+    let trailingLineCommentAtEnd = false;
+
+    let index = 0;
+    while (index < source.length) {
+        const char = source[index];
+        if (quoteEnd) {
+            if (char === quoteEnd) {
+                if (source[index + 1] === quoteEnd) {
+                    index += 2;
+                } else {
+                    quoteEnd = null;
+                    index += 1;
+                }
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+
+        if (char === '-' && source[index + 1] === '-') {
+            const start = index;
+            index += 2;
+            while (index < source.length && source[index] !== '\n' && source[index] !== '\r') {
+                index += 1;
+            }
+            trailingLineCommentAtEnd = index === source.length;
+            for (let commentIndex = start; commentIndex < index; commentIndex += 1) {
+                masked[commentIndex] = ' ';
+            }
+            continue;
+        }
+
+        if (char === '/' && source[index + 1] === '*') {
+            const start = index;
+            let depth = 1;
+            index += 2;
+            while (index < source.length && depth > 0) {
+                if (source[index] === '/' && source[index + 1] === '*') {
+                    depth += 1;
+                    index += 2;
+                } else if (source[index] === '*' && source[index + 1] === '/') {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            for (let commentIndex = start; commentIndex < index; commentIndex += 1) {
+                if (source[commentIndex] !== '\n' && source[commentIndex] !== '\r') {
+                    masked[commentIndex] = ' ';
+                }
+            }
+            continue;
+        }
+
+        if (char === '"' || char === '`' || char === "'") {
+            quoteEnd = char;
+            index += 1;
+        } else if (char === '[') {
+            quoteEnd = ']';
+            index += 1;
+        } else {
+            index += 1;
+        }
+    }
+
+    return {text: masked.join(''), trailingLineCommentAtEnd};
+}
+
+function splitSortTermRanges(sortClause: string): Array<{start: number; end: number}> {
+    const terms: Array<{start: number; end: number}> = [];
     let start = 0;
     let quoteEnd: string | null = null;
     let parenthesisDepth = 0;
@@ -585,12 +676,12 @@ function splitSortTerms(sortClause: string): string[] {
         } else if (char === ')' && parenthesisDepth > 0) {
             parenthesisDepth -= 1;
         } else if (char === ',' && parenthesisDepth === 0) {
-            terms.push(sortClause.slice(start, index));
+            terms.push({start, end: index});
             start = index + 1;
         }
     }
 
-    terms.push(sortClause.slice(start));
+    terms.push({start, end: sortClause.length});
     return terms;
 }
 
@@ -653,8 +744,15 @@ function skipWhitespace(term: string, index: number): number {
     return index;
 }
 
-function parseSortTerm(raw: string): ParsedSortTerm | null {
-    const term = raw.trim();
+function parseSortTerm(raw: string, maskedRaw: string): ParsedSortTerm | null {
+    const rawStart = raw.length - raw.trimStart().length;
+    const rawEnd = raw.trimEnd().length;
+    const maskedBody = maskedRaw.slice(rawStart, rawEnd);
+    const leadingCodeOffset = maskedBody.search(/\S/);
+    if (leadingCodeOffset === -1) return null;
+
+    const term = maskedBody.slice(leadingCodeOffset).trimEnd();
+    const positionOffset = leadingCodeOffset;
     const identifier = parseIdentifierPath(term, 0);
     if (!identifier) return null;
 
@@ -712,57 +810,96 @@ function parseSortTerm(raw: string): ParsedSortTerm | null {
     return {
         identifierParts: identifier.parts,
         direction,
-        directionStart,
-        directionEnd,
-        directionInsertionIndex,
+        directionStart: directionStart === null ? null : directionStart + positionOffset,
+        directionEnd: directionEnd === null ? null : directionEnd + positionOffset,
+        directionInsertionIndex: directionInsertionIndex + positionOffset,
     };
 }
 
 function parseSortClause(sortClause: string | undefined): SortClauseTerm[] {
     if (!sortClause) return [];
-    return splitSortTerms(sortClause)
-        .map((raw) => ({raw, parsed: parseSortTerm(raw)}))
+    const maskedClause = maskSqlComments(sortClause).text;
+
+    return splitSortTermRanges(maskedClause)
+        .map(({start, end}) => {
+            const raw = sortClause.slice(start, end);
+            const maskedRaw = maskedClause.slice(start, end);
+            return {
+                raw,
+                start,
+                end,
+                active: maskedRaw.trim().length > 0,
+                parsed: parseSortTerm(raw, maskedRaw),
+            };
+        })
         .filter((term) => term.raw.trim().length > 0);
 }
 
-function resolveSortTermColumn(
-    term: ParsedSortTerm,
+function prepareSortColumnLookup(
     columnNames: readonly string[],
-): string | null {
+    additionalColumnName?: string,
+): SortColumnLookup {
+    const exact = new Map<string, string>();
+    const caseInsensitive = new Map<string, {columnName: string; ambiguous: boolean}>();
+
+    const addColumn = (columnName: string): void => {
+        exact.set(columnName, columnName);
+        const normalized = columnName.toLowerCase();
+        const existing = caseInsensitive.get(normalized);
+        if (!existing) {
+            caseInsensitive.set(normalized, {columnName, ambiguous: false});
+        } else if (existing.columnName !== columnName) {
+            existing.ambiguous = true;
+        }
+    };
+
+    for (const columnName of columnNames) {
+        addColumn(columnName);
+    }
+    if (additionalColumnName !== undefined && !exact.has(additionalColumnName)) {
+        addColumn(additionalColumnName);
+    }
+
+    return {exact, caseInsensitive};
+}
+
+function resolveSortTermColumn(term: ParsedSortTerm, lookup: SortColumnLookup): string | null {
     const sortColumn = term.identifierParts[term.identifierParts.length - 1];
     if (sortColumn === undefined) return null;
 
-    const candidates = [...new Set(columnNames)];
-    const exactMatches = candidates.filter((name) => name === sortColumn);
-    if (exactMatches.length > 0) return exactMatches.length === 1 ? exactMatches[0] : null;
+    const exactMatch = lookup.exact.get(sortColumn);
+    if (exactMatch !== undefined) return exactMatch;
 
-    const normalizedSortColumn = sortColumn.toLowerCase();
-    const fallbackMatches = candidates.filter(
-        (name) => name.toLowerCase() === normalizedSortColumn,
-    );
-    return fallbackMatches.length === 1 ? fallbackMatches[0] : null;
+    const fallbackMatch = lookup.caseInsensitive.get(sortColumn.toLowerCase());
+    return fallbackMatch && !fallbackMatch.ambiguous ? fallbackMatch.columnName : null;
 }
 
-function sortTermMatchesColumn(
-    term: ParsedSortTerm,
-    columnName: string,
-    columnNames: readonly string[] = [columnName],
-): boolean {
-    const candidates = columnNames.includes(columnName)
-        ? columnNames
-        : [...columnNames, columnName];
-    return resolveSortTermColumn(term, candidates) === columnName;
-}
+function resolveSortClause(
+    columnNames: readonly string[],
+    sortClause: string | undefined,
+    additionalColumnName?: string,
+): ResolvedSortClause {
+    const lookup = prepareSortColumnLookup(columnNames, additionalColumnName);
+    const terms = parseSortClause(sortClause);
+    const columnByTerm: (string | null)[] = [];
+    const byColumn = new Map<string, {direction: SortDirection; priority: number}>();
+    let priority = 0;
 
-function findSortTermIndex(
-    terms: SortClauseTerm[],
-    columnName: string,
-    columnNames: readonly string[] = [columnName],
-): number {
-    return terms.findIndex(
-        (term) =>
-            term.parsed !== null && sortTermMatchesColumn(term.parsed, columnName, columnNames),
-    );
+    for (const term of terms) {
+        if (!term.active) {
+            columnByTerm.push(null);
+            continue;
+        }
+
+        priority += 1;
+        const columnName = term.parsed ? resolveSortTermColumn(term.parsed, lookup) : null;
+        columnByTerm.push(columnName);
+        if (columnName !== null && !byColumn.has(columnName)) {
+            byColumn.set(columnName, {direction: term.parsed?.direction ?? null, priority});
+        }
+    }
+
+    return {terms, columnByTerm, byColumn};
 }
 
 function updateSortTermDirection(
@@ -770,23 +907,57 @@ function updateSortTermDirection(
     direction: Exclude<SortDirection, null>,
 ): string {
     const parsed = term.parsed;
-    if (!parsed) return term.raw.trim();
+    if (!parsed) return term.raw;
 
-    const raw = term.raw.trim();
+    const leadingWhitespace = term.raw.length - term.raw.trimStart().length;
+    const trailingWhitespace = term.raw.length - term.raw.trimEnd().length;
+    const rawEnd = term.raw.length - trailingWhitespace;
+    const raw = term.raw.slice(leadingWhitespace, rawEnd);
     const formattedDirection = direction.toUpperCase();
+    let updated: string;
     if (parsed.directionStart !== null && parsed.directionEnd !== null) {
-        return (
+        updated =
             raw.slice(0, parsed.directionStart) +
             formattedDirection +
-            raw.slice(parsed.directionEnd)
-        );
+            raw.slice(parsed.directionEnd);
+    } else {
+        const before = raw.slice(0, parsed.directionInsertionIndex);
+        const after = raw.slice(parsed.directionInsertionIndex);
+        const spaceBefore = before && !/\s$/.test(before) ? ' ' : '';
+        const spaceAfter = after && !/^\s/.test(after) ? ' ' : '';
+        updated = `${before}${spaceBefore}${formattedDirection}${spaceAfter}${after}`;
     }
 
-    const before = raw.slice(0, parsed.directionInsertionIndex);
-    const after = raw.slice(parsed.directionInsertionIndex);
-    const spaceBefore = before && !/\s$/.test(before) ? ' ' : '';
-    const spaceAfter = after && !/^\s/.test(after) ? ' ' : '';
-    return `${before}${spaceBefore}${formattedDirection}${spaceAfter}${after}`;
+    return `${term.raw.slice(0, leadingWhitespace)}${updated}${term.raw.slice(rawEnd)}`;
+}
+
+function getTrailingLineCommentEnding(sortClause: string): string | null {
+    const trailingWhitespaceStart = sortClause.trimEnd().length;
+    const trailingWhitespace = sortClause.slice(trailingWhitespaceStart);
+    const lineBreakOffset = trailingWhitespace.search(/[\r\n]/);
+    if (lineBreakOffset === -1) return null;
+
+    const lineBreakStart = trailingWhitespaceStart + lineBreakOffset;
+    if (!maskSqlComments(sortClause.slice(0, lineBreakStart)).trailingLineCommentAtEnd) {
+        return null;
+    }
+
+    if (sortClause.startsWith('\r\n', lineBreakStart)) return '\r\n';
+    return sortClause[lineBreakStart];
+}
+
+function trimSortTermPreservingLineComment(sortTerm: string): string {
+    const trimmed = sortTerm.trim();
+    const lineCommentEnding = getTrailingLineCommentEnding(sortTerm);
+    if (lineCommentEnding) return `${trimmed}${lineCommentEnding}`;
+    return maskSqlComments(trimmed).trailingLineCommentAtEnd ? `${trimmed}\n` : trimmed;
+}
+
+function joinSortTerms(terms: readonly SortClauseTerm[]): string {
+    const joined = terms.map((term) => term.raw).join(',');
+    const trimmed = joined.trim();
+    const lineCommentEnding = getTrailingLineCommentEnding(joined);
+    return lineCommentEnding ? `${trimmed}${lineCommentEnding}` : trimmed;
 }
 
 /**
@@ -800,9 +971,10 @@ export function getColumnSortState(
     sortClause: string | undefined,
     columnNames: readonly string[] = [columnName],
 ): SortDirection {
-    const terms = parseSortClause(sortClause);
-    const index = findSortTermIndex(terms, columnName, columnNames);
-    return index === -1 ? null : (terms[index].parsed?.direction ?? null);
+    return (
+        resolveSortClause(columnNames, sortClause, columnName).byColumn.get(columnName)
+            ?.direction ?? null
+    );
 }
 
 /** Returns the 1-based position of a column in the sort clause, or null when absent. */
@@ -811,8 +983,10 @@ export function getColumnSortPriority(
     sortClause: string | undefined,
     columnNames: readonly string[] = [columnName],
 ): number | null {
-    const index = findSortTermIndex(parseSortClause(sortClause), columnName, columnNames);
-    return index === -1 ? null : index + 1;
+    return (
+        resolveSortClause(columnNames, sortClause, columnName).byColumn.get(columnName)?.priority ??
+        null
+    );
 }
 
 /** Parses the clause once and returns sort state and priority for the requested columns. */
@@ -823,18 +997,11 @@ export function getColumnSortInfo(
     byColumn: Map<string, {direction: SortDirection; priority: number}>;
     termCount: number;
 } {
-    const terms = parseSortClause(sortClause);
-    const info = new Map<string, {direction: SortDirection; priority: number}>();
-
-    for (const columnName of columnNames) {
-        const index = findSortTermIndex(terms, columnName, columnNames);
-        if (index === -1) continue;
-
-        const parsed = terms[index].parsed;
-        if (parsed) info.set(columnName, {direction: parsed.direction, priority: index + 1});
-    }
-
-    return {byColumn: info, termCount: terms.length};
+    const resolved = resolveSortClause(columnNames, sortClause);
+    return {
+        byColumn: resolved.byColumn,
+        termCount: resolved.terms.filter((term) => term.active).length,
+    };
 }
 
 /**
@@ -850,7 +1017,11 @@ export function updateSortClause(
     columnNames: readonly string[] = [columnName],
 ): string {
     const terms = parseSortClause(currentSortClause);
-    const activeIndex = findSortTermIndex(terms, columnName, columnNames);
+    const lookup = prepareSortColumnLookup(columnNames, columnName);
+    const columnByTerm = terms.map((term) =>
+        term.active && term.parsed ? resolveSortTermColumn(term.parsed, lookup) : null,
+    );
+    const activeIndex = columnByTerm.findIndex((resolvedColumn) => resolvedColumn === columnName);
     const currentDirection =
         activeIndex === -1 ? null : (terms[activeIndex].parsed?.direction ?? null);
     const nextDirection =
@@ -865,35 +1036,40 @@ export function updateSortClause(
     if (!additive) {
         if (nextDirection === null) return '';
         if (activeIndex !== -1) {
-            return updateSortTermDirection(terms[activeIndex], nextDirection);
+            return trimSortTermPreservingLineComment(
+                updateSortTermDirection(terms[activeIndex], nextDirection),
+            );
         }
         return `${formatSqlIdentifier(columnName, driver)} ${nextDirection.toUpperCase()}`;
     }
 
     if (activeIndex === -1) {
         const identifierSql = formatSqlIdentifier(columnName, driver);
-        return [
-            ...terms.map((term) => term.raw.trim()),
-            `${identifierSql} ${defaultSortDirection.toUpperCase()}`,
-        ].join(', ');
+        const newTerm = `${identifierSql} ${defaultSortDirection.toUpperCase()}`;
+        const source = currentSortClause ?? '';
+        if (!source.trim()) return newTerm;
+
+        const commentMask = maskSqlComments(source);
+        if (!terms.some((term) => term.active)) {
+            const separator = commentMask.trailingLineCommentAtEnd
+                ? '\n'
+                : /\s$/.test(source)
+                  ? ''
+                  : ' ';
+            return `${source}${separator}${newTerm}`;
+        }
+
+        return `${source}${commentMask.trailingLineCommentAtEnd ? '\n, ' : ', '}${newTerm}`;
     }
 
     if (nextDirection === null) {
-        return terms
-            .filter(
-                (term) =>
-                    term.parsed === null ||
-                    !sortTermMatchesColumn(term.parsed, columnName, columnNames),
-            )
-            .map((term) => term.raw.trim())
-            .join(', ');
+        return joinSortTerms(terms.filter((_, index) => columnByTerm[index] !== columnName));
     }
 
-    return terms
-        .map((term, index) =>
-            index === activeIndex ? updateSortTermDirection(term, nextDirection) : term.raw.trim(),
-        )
-        .join(', ');
+    const activeTerm = terms[activeIndex];
+    const updatedTerm = updateSortTermDirection(activeTerm, nextDirection);
+    const source = currentSortClause ?? '';
+    return `${source.slice(0, activeTerm.start)}${updatedTerm}${source.slice(activeTerm.end)}`;
 }
 
 /**
