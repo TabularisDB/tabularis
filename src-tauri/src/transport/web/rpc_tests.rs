@@ -2045,7 +2045,8 @@ async fn routes_data_editing_and_blob_commands_through_the_shared_application_ap
                 "table": "files",
                 "pkMap": {"id": 1},
                 "colName": "payload",
-                "newVal": "BLOB_UPLOAD_REF:4:application/octet-stream:00000000-0000-4000-8000-000000000000"
+                "newVal": "BLOB_UPLOAD_REF:4:application/octet-stream:00000000-0000-4000-8000-000000000000",
+                "expectedValues": {"name": "Alice"}
             }),
         ),
         (

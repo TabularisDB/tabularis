@@ -441,6 +441,11 @@
           "default": false,
           "description": "true when the driver honours query_timeout_secs (stops a statement on the server once the limit passes). Shows the query-timeout field in the connection modal. Defaults to false."
         },
+        "optimistic_concurrency": {
+          "type": "boolean",
+          "default": false,
+          "description": "true when the driver enforces expected_values in update_record and returns 0 rows affected on conflict or deletion. Defaults to false."
+        },
         "alter_column": {
           "type": "boolean",
           "default": false,

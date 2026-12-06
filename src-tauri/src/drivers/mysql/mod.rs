@@ -971,12 +971,25 @@ pub async fn update_record(
     new_val: serde_json::Value,
     max_blob_size: u64,
 ) -> Result<u64, String> {
+    update_record_with_expected(params, table, pk_map, col_name, new_val, None, max_blob_size).await
+}
+
+pub async fn update_record_with_expected(
+    params: &ConnectionParams,
+    table: &str,
+    pk_map: &HashMap<String, serde_json::Value>,
+    col_name: &str,
+    new_val: serde_json::Value,
+    expected_values: Option<&HashMap<String, serde_json::Value>>,
+    max_blob_size: u64,
+) -> Result<u64, String> {
     let pool = get_mysql_pool(params).await?;
     // Behind a prepared-statement-less bastion every value is inlined as an
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
-    let float_columns = get_float_columns(&pool, text, table, pk_map).await;
-    let pk_pairs = build_mysql_pk_where(pk_map, &float_columns)?;
+    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values);
+    let float_columns = get_float_columns(&pool, text, table, &where_map).await;
+    let pk_pairs = build_mysql_pk_where(&where_map, &float_columns)?;
 
     let mut qb = sqlx::QueryBuilder::new(format!(
         "UPDATE `{}` SET `{}` = ",
@@ -2090,6 +2103,7 @@ impl MysqlDriver {
                     column_stats: false,
                     query_classification: false,
                     query_timeout: true,
+                    optimistic_concurrency: true,
                     alter_column: true,
                     create_foreign_keys: true,
                     no_connection_required: false,
@@ -2643,6 +2657,29 @@ impl DatabaseDriver for MysqlDriver {
         max_blob_size: u64,
     ) -> Result<u64, String> {
         update_record(params, table, pk_map, col_name, new_val, max_blob_size).await
+    }
+
+    async fn update_record_with_expected(
+        &self,
+        params: &crate::models::ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        _schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        update_record_with_expected(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            expected_values,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(

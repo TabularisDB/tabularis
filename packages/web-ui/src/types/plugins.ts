@@ -98,6 +98,10 @@ export interface DriverCapabilities {
      * once the limit passes. Shows the query-timeout field in the connection
      * modal. Built-in PostgreSQL sets this; plugins opt in. Defaults to false. */
     query_timeout?: boolean;
+    /** Honours expected_values on update_record and returns 0 affected rows when
+     * loaded values changed or the row was deleted on the server. Built-in
+     * PostgreSQL, MySQL and SQLite set this; plugins opt in. Defaults to false. */
+    optimistic_concurrency?: boolean;
     // DDL capabilities (optional, default to false when not present)
     alter_column?: boolean;
     create_foreign_keys?: boolean;

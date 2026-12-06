@@ -1,0 +1,348 @@
+import type {TableColumn} from '@/types/editor';
+import type {DriverCapabilities} from '@/types/plugins';
+import {isBlobWireFormat} from './blob';
+import {USE_DEFAULT_SENTINEL} from './dataGrid';
+import {speaksGenericSql} from './driverCapabilities';
+import {quoteIdentifier, quoteTableRef} from './identifiers';
+import {buildKeylessUpdatePlan, isComparableColumn} from './rowIdentity';
+import {quoteSqlString, sqlBooleanLiteral} from './sqlLiteral';
+
+export interface CellEditConflict {
+    colName: string;
+    originalValue: unknown;
+    editedValue: unknown;
+    serverValue: unknown;
+}
+
+export type RowConflictResolution = 'overwrite' | 'discard' | 'skip';
+
+export interface RowEditConflict {
+    rowKey: string;
+    pkVal: Record<string, unknown>;
+    kind: 'modified' | 'deleted' | 'unknown';
+    cells: CellEditConflict[];
+    allChanges: Record<string, unknown>;
+}
+
+export interface OptimisticUpdateStep {
+    colName: string;
+    newVal: unknown;
+    expectedValues?: Record<string, unknown>;
+}
+
+export interface PendingRowSaveInput {
+    rowKey: string;
+    pkVal: Record<string, unknown>;
+    changes: Record<string, unknown>;
+    originalValues: Record<string, unknown>;
+}
+
+export interface InspectedServerRow {
+    deleted: boolean;
+    row: Record<string, unknown> | null;
+}
+
+export interface SaveGridEditsBatchResult {
+    savedRowKeys: string[];
+    conflicts: RowEditConflict[];
+}
+
+function findColumnMeta(
+    columnsMeta: readonly TableColumn[] | null | undefined,
+    colName: string,
+): TableColumn | undefined {
+    if (!columnsMeta || columnsMeta.length === 0) return undefined;
+    const exact = columnsMeta.find((c) => c.name === colName);
+    if (exact) return exact;
+    const lower = colName.toLowerCase();
+    return columnsMeta.find((c) => c.name.toLowerCase() === lower);
+}
+
+/**
+ * Returns true when `value` and its column metadata can be safely compared for
+ * equality in a SQL `WHERE` predicate (`col = value` or `col IS NULL`).
+ *
+ * Non-comparable types (JSON/JSONB, BLOB/binary, geometric, hstore, composite
+ * structured types, float/double) and structured wire objects/arrays fall back
+ * safely to PK-only updates so drivers never error or trigger false conflicts.
+ */
+export function isOptimisticComparableValue(
+    value: unknown,
+    column?: Pick<TableColumn, 'data_type' | 'character_maximum_length'>,
+): boolean {
+    if (value === undefined) return false;
+    if (column && !isComparableColumn(column as TableColumn)) return false;
+    if (value === null) return true;
+    if (typeof value === 'object') return false;
+    if (typeof value === 'string' && isBlobWireFormat(value)) return false;
+    return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+}
+
+/**
+ * Reads the loaded grid values for `colNames` from one result row.
+ * Falls back to case-insensitive column name lookup if exact case misses.
+ */
+export function buildRowOriginalValues(
+    resultColumns: readonly string[],
+    row: readonly unknown[],
+    colNames: readonly string[],
+): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const colName of colNames) {
+        let idx = resultColumns.indexOf(colName);
+        if (idx === -1) {
+            const lower = colName.toLowerCase();
+            idx = resultColumns.findIndex((c) => c.toLowerCase() === lower);
+        }
+        if (idx !== -1) {
+            out[colName] = row[idx];
+        }
+    }
+    return out;
+}
+
+/**
+ * Builds sequential optimistic `update_record` steps for one row, threading
+ * already-written comparable values across multi-column edits in that row.
+ */
+export function planOptimisticRowUpdates(
+    pkVal: Record<string, unknown>,
+    originalValues: Record<string, unknown>,
+    changes: Record<string, unknown>,
+    columnsMeta?: readonly TableColumn[] | null,
+): OptimisticUpdateStep[] {
+    const currentExpected: Record<string, unknown> = {};
+    for (const colName of Object.keys(changes)) {
+        if (colName in pkVal) continue;
+        const origVal = originalValues[colName];
+        const colMeta = findColumnMeta(columnsMeta, colName);
+        if (isOptimisticComparableValue(origVal, colMeta)) {
+            currentExpected[colName] = origVal;
+        }
+    }
+
+    const isOpaque = (value: unknown) => value === USE_DEFAULT_SENTINEL;
+    const entries = Object.entries(changes).sort(
+        (a, b) => Number(isOpaque(a[1])) - Number(isOpaque(b[1])),
+    );
+
+    return entries.map(([colName, newVal]) => {
+        const expectedValues =
+            Object.keys(currentExpected).length > 0 ? {...currentExpected} : undefined;
+        const step: OptimisticUpdateStep = {colName, newVal, expectedValues};
+        if (colName in currentExpected) {
+            const colMeta = findColumnMeta(columnsMeta, colName);
+            if (isOpaque(newVal) || !isOptimisticComparableValue(newVal, colMeta)) {
+                delete currentExpected[colName];
+            } else {
+                currentExpected[colName] = newVal;
+            }
+        }
+        return step;
+    });
+}
+
+function formatPkSqlCondition(
+    colName: string,
+    value: unknown,
+    driver?: string | DriverCapabilities | null,
+): string | null {
+    const quotedCol = quoteIdentifier(colName, driver);
+    if (value === null) return `${quotedCol} IS NULL`;
+    if (typeof value === 'boolean') return `${quotedCol} = ${sqlBooleanLiteral(value, driver)}`;
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? `${quotedCol} = ${value}` : null;
+    }
+    if (typeof value === 'string') return `${quotedCol} = ${quoteSqlString(value, driver)}`;
+    return null;
+}
+
+/**
+ * Builds a single-row `SELECT *` statement for SQL drivers to inspect current
+ * server values when a save conflict occurs (or preflighting plugins that lack
+ * native `optimistic_concurrency`). Returns null when `pkMap` is empty or
+ * contains non-literal values.
+ */
+export function buildSelectRowByPkSql(
+    tableName: string,
+    pkMap: Record<string, unknown>,
+    driver?: string | DriverCapabilities | null,
+    schema?: string | null,
+): string | null {
+    const entries = Object.entries(pkMap).sort(([a], [b]) => a.localeCompare(b));
+    if (entries.length === 0) return null;
+
+    const conditions: string[] = [];
+    for (const [colName, val] of entries) {
+        const cond = formatPkSqlCondition(colName, val, driver);
+        if (!cond) return null;
+        conditions.push(cond);
+    }
+
+    const tableRef = quoteTableRef(tableName, driver, schema);
+    return `SELECT * FROM ${tableRef} WHERE ${conditions.join(' AND ')} LIMIT 1`;
+}
+
+/**
+ * Compares a loaded grid cell value against a freshly fetched server cell
+ * value when preflighting drivers without native `optimistic_concurrency`.
+ */
+export function valuesEqualForConflictCheck(
+    loadedVal: unknown,
+    serverVal: unknown,
+    column?: Pick<TableColumn, 'data_type' | 'character_maximum_length'>,
+): boolean {
+    if (!isOptimisticComparableValue(loadedVal, column)) return true;
+    if (loadedVal === serverVal) return true;
+    if (loadedVal === null || serverVal === null) return false;
+    if (
+        (typeof loadedVal === 'number' || typeof loadedVal === 'string') &&
+        (typeof serverVal === 'number' || typeof serverVal === 'string')
+    ) {
+        return String(loadedVal) === String(serverVal);
+    }
+    return false;
+}
+
+export function buildRowEditConflict(params: {
+    rowKey: string;
+    pkVal: Record<string, unknown>;
+    changes: Record<string, unknown>;
+    originalValues: Record<string, unknown>;
+    inspected: InspectedServerRow | null;
+}): RowEditConflict {
+    const {rowKey, pkVal, changes, originalValues, inspected} = params;
+    const kind: RowEditConflict['kind'] = inspected
+        ? inspected.deleted
+            ? 'deleted'
+            : 'modified'
+        : 'unknown';
+
+    const cells: CellEditConflict[] = Object.entries(changes).map(([colName, editedValue]) => {
+        const originalValue = originalValues[colName];
+        const serverValue =
+            inspected && !inspected.deleted && inspected.row ? inspected.row[colName] : undefined;
+        return {colName, originalValue, editedValue, serverValue};
+    });
+
+    return {
+        rowKey,
+        pkVal,
+        kind,
+        cells,
+        allChanges: {...changes},
+    };
+}
+
+/**
+ * Executes a batch of pending row updates with optimistic concurrency checks.
+ *
+ * Non-conflicting rows commit immediately and are listed in `savedRowKeys`; any
+ * row whose update affects 0 rows (or preflight detects a change/deletion on a
+ * driver without native `optimistic_concurrency`) is inspected and returned in
+ * `conflicts` so it is never silently treated as saved.
+ */
+export async function saveGridEditsWithConflictHandling(params: {
+    rows: readonly PendingRowSaveInput[];
+    isKeyless: boolean;
+    capabilities?: DriverCapabilities | null;
+    columnsMeta?: readonly TableColumn[] | null;
+    runUpdate: (step: {
+        pkMap: Record<string, unknown>;
+        colName: string;
+        newVal: unknown;
+        expectedValues?: Record<string, unknown>;
+    }) => Promise<number>;
+    inspectRow?: (pkVal: Record<string, unknown>) => Promise<InspectedServerRow | null>;
+}): Promise<SaveGridEditsBatchResult> {
+    const {rows, isKeyless, capabilities, columnsMeta, runUpdate, inspectRow} = params;
+    const nativeOptimistic = capabilities?.optimistic_concurrency === true;
+    const canSqlInspect = speaksGenericSql(capabilities);
+
+    const savedRowKeys: string[] = [];
+    const conflicts: RowEditConflict[] = [];
+
+    for (const row of rows) {
+        // For SQL plugins without native optimistic_concurrency support, inspect the
+        // server row up front before issuing unguarded UPDATE statements.
+        if (!nativeOptimistic && !isKeyless && canSqlInspect && inspectRow) {
+            const inspected = await inspectRow(row.pkVal);
+            if (inspected?.deleted) {
+                conflicts.push(
+                    buildRowEditConflict({
+                        rowKey: row.rowKey,
+                        pkVal: row.pkVal,
+                        changes: row.changes,
+                        originalValues: row.originalValues,
+                        inspected,
+                    }),
+                );
+                continue;
+            }
+            if (inspected?.row) {
+                const changedOnServer = Object.keys(row.changes).some((colName) => {
+                    const colMeta = findColumnMeta(columnsMeta, colName);
+                    return !valuesEqualForConflictCheck(
+                        row.originalValues[colName],
+                        inspected.row![colName],
+                        colMeta,
+                    );
+                });
+                if (changedOnServer) {
+                    conflicts.push(
+                        buildRowEditConflict({
+                            rowKey: row.rowKey,
+                            pkVal: row.pkVal,
+                            changes: row.changes,
+                            originalValues: row.originalValues,
+                            inspected,
+                        }),
+                    );
+                    continue;
+                }
+            }
+        }
+
+        const steps = isKeyless
+            ? buildKeylessUpdatePlan(row.pkVal, row.changes).map((step) => ({
+                  pkMap: step.pkMap,
+                  colName: step.colName,
+                  newVal: step.newVal,
+                  expectedValues: undefined,
+              }))
+            : planOptimisticRowUpdates(row.pkVal, row.originalValues, row.changes, columnsMeta).map(
+                  (step) => ({
+                      pkMap: row.pkVal,
+                      colName: step.colName,
+                      newVal: step.newVal,
+                      expectedValues: step.expectedValues,
+                  }),
+              );
+
+        let zeroAffected = false;
+        for (const step of steps) {
+            const affected = await runUpdate(step);
+            if (affected === 0) {
+                zeroAffected = true;
+                break;
+            }
+        }
+
+        if (zeroAffected) {
+            const inspected = inspectRow ? await inspectRow(row.pkVal) : null;
+            conflicts.push(
+                buildRowEditConflict({
+                    rowKey: row.rowKey,
+                    pkVal: row.pkVal,
+                    changes: row.changes,
+                    originalValues: row.originalValues,
+                    inspected,
+                }),
+            );
+        } else {
+            savedRowKeys.push(row.rowKey);
+        }
+    }
+
+    return {savedRowKeys, conflicts};
+}

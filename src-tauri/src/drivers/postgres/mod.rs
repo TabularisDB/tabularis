@@ -839,6 +839,30 @@ pub async fn update_record(
     schema: &str,
     max_blob_size: u64,
 ) -> Result<u64, String> {
+    update_record_with_expected(
+        params,
+        table,
+        pk_map,
+        col_name,
+        new_val,
+        None,
+        schema,
+        max_blob_size,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn update_record_with_expected(
+    params: &ConnectionParams,
+    table: &str,
+    pk_map: &HashMap<String, serde_json::Value>,
+    col_name: &str,
+    new_val: serde_json::Value,
+    expected_values: Option<&HashMap<String, serde_json::Value>>,
+    schema: &str,
+    max_blob_size: u64,
+) -> Result<u64, String> {
     let pool = get_postgres_pool(params).await?;
     let column_data_type = match get_column_data_type(&pool, schema, table, col_name).await {
         Ok(data_type) => data_type,
@@ -893,8 +917,10 @@ pub async fn update_record(
         bound_params.push(param);
     }
 
-    let pk_types = get_pk_column_types(&pool, schema, table, pk_map).await;
-    let (predicate, pk_params) = build_pk_map_predicate(pk_map, &pk_types, bound_params.len() + 1)?;
+    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values);
+    let where_types = get_pk_column_types(&pool, schema, table, &where_map).await;
+    let (predicate, pk_params) =
+        build_pk_map_predicate(&where_map, &where_types, bound_params.len() + 1)?;
     query.push_str(" WHERE ");
     query.push_str(&predicate);
     bound_params.extend(pk_params);
@@ -2364,6 +2390,7 @@ impl PostgresDriver {
                     column_stats: false,
                     query_classification: false,
                     query_timeout: true,
+                    optimistic_concurrency: true,
                     alter_column: true,
                     create_foreign_keys: true,
                     no_connection_required: false,
@@ -2903,6 +2930,30 @@ impl DatabaseDriver for PostgresDriver {
             pk_map,
             col_name,
             new_val,
+            self.resolve_schema(schema),
+            max_blob_size,
+        )
+        .await
+    }
+
+    async fn update_record_with_expected(
+        &self,
+        params: &crate::models::ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        update_record_with_expected(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            expected_values,
             self.resolve_schema(schema),
             max_blob_size,
         )

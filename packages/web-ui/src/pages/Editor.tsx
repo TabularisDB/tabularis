@@ -49,6 +49,15 @@ import {
 import {TONE_SOFT_BG_CLASS, TONE_TEXT_CLASS, tint} from '@/utils/tones';
 import {buildKeylessUpdatePlan, resolveRowIdentity} from '@/utils/rowIdentity';
 import {
+    buildRowOriginalValues,
+    buildSelectRowByPkSql,
+    saveGridEditsWithConflictHandling,
+    type InspectedServerRow,
+    type PendingRowSaveInput,
+    type RowConflictResolution,
+    type RowEditConflict,
+} from '@/utils/gridConflicts';
+import {
     getTableDataChangeScope,
     isMultiDatabaseCapable,
     usesMultiDatabaseLayout,
@@ -148,6 +157,7 @@ import {QuerySelectionModal} from '@/components/modals/QuerySelectionModal';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExplainSelectionModal} from '@/components/modals/ExplainSelectionModal';
 import {DmlPreviewModal} from '@/components/modals/DmlPreviewModal';
+import {GridEditConflictModal} from '@/components/modals/GridEditConflictModal';
 import {useTabSwitcher} from '@/hooks/useTabSwitcher';
 import {TabSwitcherModal} from '@/components/modals/TabSwitcherModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -414,6 +424,19 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         isOpen: boolean;
         message: string;
     }>({isOpen: false, message: ''});
+
+    const [gridConflictState, setGridConflictState] = useState<{
+        isOpen: boolean;
+        tabId: string;
+        connectionId: string;
+        tableName: string;
+        schema?: string;
+        database?: string;
+        isKeyless: boolean;
+        savedCount: number;
+        conflicts: RowEditConflict[];
+        busy: boolean;
+    } | null>(null);
 
     const [exportState, setExportState] = useState<{
         isOpen: boolean;
@@ -4321,7 +4344,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const pkColumns = rowIdentity?.columns ?? null;
         const hasPkColumns = !!(pkColumns && pkColumns.length > 0);
         const isKeyless = rowIdentity?.isKeyless ?? false;
-        const updates: {pkVal: Record<string, unknown>; colName: string; newVal: unknown}[] = [];
+        const pendingRowUpdates: PendingRowSaveInput[] = [];
         const deletions: Record<string, unknown>[] = [];
         const insertions: {tempId: string; data: Record<string, unknown>}[] = [];
 
@@ -4341,18 +4364,39 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         }
 
         if (hasPkColumns && pkColumns && pendingChanges) {
+            const loadedRowByKey = new Map<string, unknown[]>();
+            if (activeTab.result) {
+                const pkIndices = pkColumns.map((c) => activeTab.result!.columns.indexOf(c));
+                if (pkIndices.every((i) => i !== -1)) {
+                    for (const row of activeTab.result.rows) {
+                        const key = serializePkKey(buildPkMap(pkColumns, row, pkIndices));
+                        if (!loadedRowByKey.has(key)) loadedRowByKey.set(key, row);
+                    }
+                }
+            }
+
             for (const [pkKey, rowData] of Object.entries(pendingChanges)) {
                 // Apply filter if selection exists (and applyToAll is false)
                 if (hasSelection && !selectedPkSet.has(pkKey)) continue;
 
                 const {pkOriginalValue, changes} = rowData;
-                for (const [colName, newVal] of Object.entries(changes)) {
-                    updates.push({
-                        pkVal: pkOriginalValue as Record<string, unknown>,
-                        colName,
-                        newVal,
-                    });
-                }
+                const pkVal = pkOriginalValue as Record<string, unknown>;
+                const rowKey = serializePkKey(pkVal);
+                const loadedRow = loadedRowByKey.get(rowKey);
+                const originalValues =
+                    loadedRow && activeTab.result
+                        ? buildRowOriginalValues(
+                              activeTab.result.columns,
+                              loadedRow,
+                              Object.keys(changes),
+                          )
+                        : {};
+                pendingRowUpdates.push({
+                    rowKey,
+                    pkVal,
+                    changes,
+                    originalValues,
+                });
             }
         }
 
@@ -4425,7 +4469,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
         }
 
-        if (updates.length === 0 && deletions.length === 0 && insertions.length === 0) return;
+        if (pendingRowUpdates.length === 0 && deletions.length === 0 && insertions.length === 0) return;
 
         // Production safety: grid edits are writes, confirm before committing.
         if (!(await guardProductionWrite(activeConnectionId))) return;
@@ -4499,67 +4543,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }
             }
 
-            // Updates
-            if (updates.length > 0) {
-                if (isKeyless) {
-                    // Without a primary key the WHERE clause matches every identity
-                    // column, so each UPDATE invalidates the previous values used to
-                    // address the row. Group changes per row and run them in order,
-                    // threading the already-applied values into each WHERE map.
-                    const updatesByRow = new Map<
-                        string,
-                        {pkVal: Record<string, unknown>; changes: Record<string, unknown>}
-                    >();
-                    for (const u of updates) {
-                        const rowKey = serializePkKey(u.pkVal);
-                        const entry = updatesByRow.get(rowKey) ?? {
-                            pkVal: u.pkVal,
-                            changes: {},
-                        };
-                        entry.changes[u.colName] = u.newVal;
-                        updatesByRow.set(rowKey, entry);
-                    }
-
-                    promises.push(
-                        ...Array.from(updatesByRow.values()).map(async (row) => {
-                            const plan = buildKeylessUpdatePlan(row.pkVal, row.changes);
-                            for (const step of plan) {
-                                const affected = await client.call('update_record', {
-                                    connectionId: activeConnectionId,
-                                    table: activeTable,
-                                    pkMap: step.pkMap,
-                                    colName: step.colName,
-                                    newVal: step.newVal,
-                                    ...dataChangeScope,
-                                });
-                                if (affected === 0) {
-                                    throw new Error(
-                                        t('dataGrid.keylessRowNotFound', {
-                                            column: step.colName,
-                                            defaultValue:
-                                                'No row matched the original values while updating "{{column}}". The table has no primary key and its data may have changed — refresh and retry.',
-                                        }),
-                                    );
-                                }
-                            }
-                        }),
-                    );
-                } else {
-                    promises.push(
-                        ...updates.map((u) =>
-                            client.call('update_record', {
-                                connectionId: activeConnectionId,
-                                table: activeTable,
-                                pkMap: u.pkVal,
-                                colName: u.colName,
-                                newVal: u.newVal,
-                                ...dataChangeScope,
-                            }),
-                        ),
-                    );
-                }
-            }
-
             // Insertions
             if (insertions.length > 0) {
                 promises.push(
@@ -4576,13 +4559,67 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             await Promise.all(promises);
 
-            // Remove processed changes from state
+            const inspectServerRow = async (
+                pkVal: Record<string, unknown>,
+            ): Promise<InspectedServerRow | null> => {
+                const sql = buildSelectRowByPkSql(
+                    activeTable,
+                    pkVal,
+                    activeCapabilities ?? activeConnection?.driver,
+                    dataChangeScope.schema,
+                );
+                if (!sql) return null;
+                try {
+                    const res = await client.call('execute_query', {
+                        connectionId: activeConnectionId,
+                        query: sql,
+                        limit: 1,
+                        page: 1,
+                        ...dataChangeScope,
+                    });
+                    if (res.rows.length === 0) {
+                        return {deleted: true, row: null};
+                    }
+                    const serverRow = buildRowOriginalValues(
+                        res.columns,
+                        res.rows[0],
+                        res.columns,
+                    );
+                    return {deleted: false, row: serverRow};
+                } catch {
+                    return null;
+                }
+            };
+
+            const batchResult =
+                pendingRowUpdates.length > 0
+                    ? await saveGridEditsWithConflictHandling({
+                          rows: pendingRowUpdates,
+                          isKeyless,
+                          capabilities: activeCapabilities,
+                          columnsMeta: activeTab.columnMetadata,
+                          runUpdate: (step) =>
+                              client.call('update_record', {
+                                  connectionId: activeConnectionId,
+                                  table: activeTable,
+                                  pkMap: step.pkMap,
+                                  colName: step.colName,
+                                  newVal: step.newVal,
+                                  ...(step.expectedValues
+                                      ? {expectedValues: step.expectedValues}
+                                      : {}),
+                                  ...dataChangeScope,
+                              }),
+                          inspectRow: inspectServerRow,
+                      })
+                    : {savedRowKeys: [], conflicts: []};
+
+            // Remove processed changes from state; keep conflicting rows pending
             const newPendingChanges = {...(pendingChanges || {})};
             const newPendingDeletions = {...(pendingDeletions || {})};
             const newPendingInsertions = {...(pendingInsertions || {})};
 
-            // Partial cleanup - remove only processed changes
-            updates.forEach((u) => delete newPendingChanges[serializePkKey(u.pkVal)]);
+            batchResult.savedRowKeys.forEach((rowKey) => delete newPendingChanges[rowKey]);
             deletions.forEach(
                 (d) => delete newPendingDeletions[serializePkKey(d as Record<string, unknown>)],
             );
@@ -4600,6 +4637,29 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 Object.keys(newPendingDeletions).length > 0 ? newPendingDeletions : undefined;
             const remainingInsertions =
                 Object.keys(newPendingInsertions).length > 0 ? newPendingInsertions : undefined;
+
+            if (batchResult.conflicts.length > 0) {
+                updateTab(activeTab.id, {
+                    isLoading: false,
+                    pendingChanges: remainingChanges,
+                    pendingDeletions: remainingDeletions,
+                    pendingInsertions: remainingInsertions,
+                });
+                setGridConflictState({
+                    isOpen: true,
+                    tabId: activeTab.id,
+                    connectionId: activeConnectionId,
+                    tableName: activeTable,
+                    schema: dataChangeScope.schema,
+                    database: dataChangeScope.database,
+                    isKeyless,
+                    savedCount:
+                        batchResult.savedRowKeys.length + deletions.length + insertions.length,
+                    conflicts: batchResult.conflicts,
+                    busy: false,
+                });
+                return;
+            }
 
             // Refresh query preserving remaining pending changes. Passing no `sql`
             // makes runQuery re-run the exact statement that produced the current
@@ -4644,7 +4704,106 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         showAlert,
         rowIdentity,
         guardProductionWrite,
+        updateTab,
+        activeConnection?.driver,
     ]);
+
+    const handleResolveGridConflicts = useCallback(
+        async (resolutions: Record<string, RowConflictResolution>) => {
+            const state = gridConflictState;
+            if (!state) return;
+            setGridConflictState((prev) => (prev ? {...prev, busy: true} : null));
+
+            const scope = {
+                ...(state.schema ? {schema: state.schema} : {}),
+                ...(state.database ? {database: state.database} : {}),
+            };
+            const clearedRowKeys: string[] = [];
+            const failedErrors: string[] = [];
+
+            try {
+                for (const conflict of state.conflicts) {
+                    const action = resolutions[conflict.rowKey] ?? 'skip';
+                    if (action === 'discard') {
+                        clearedRowKeys.push(conflict.rowKey);
+                    } else if (action === 'overwrite' && conflict.kind !== 'deleted') {
+                        const steps = state.isKeyless
+                            ? buildKeylessUpdatePlan(conflict.pkVal, conflict.allChanges).map(
+                                  (s) => ({pkMap: s.pkMap, colName: s.colName, newVal: s.newVal}),
+                              )
+                            : Object.entries(conflict.allChanges).map(([colName, newVal]) => ({
+                                  pkMap: conflict.pkVal,
+                                  colName,
+                                  newVal,
+                              }));
+                        let rowOk = true;
+                        for (const step of steps) {
+                            const affected = await client.call('update_record', {
+                                connectionId: state.connectionId,
+                                table: state.tableName,
+                                pkMap: step.pkMap,
+                                colName: step.colName,
+                                newVal: step.newVal,
+                                ...scope,
+                            });
+                            if (affected === 0) {
+                                rowOk = false;
+                                failedErrors.push(
+                                    `${Object.values(conflict.pkVal).join(',')}: 0 rows affected`,
+                                );
+                                break;
+                            }
+                        }
+                        if (rowOk) {
+                            clearedRowKeys.push(conflict.rowKey);
+                        }
+                    }
+                }
+
+                const targetTab = tabsRef.current.find((candidate) => candidate.id === state.tabId);
+                const nextPending = {...(targetTab?.pendingChanges || {})};
+                for (const key of clearedRowKeys) {
+                    delete nextPending[key];
+                }
+                const remainingChanges =
+                    Object.keys(nextPending).length > 0 ? nextPending : undefined;
+
+                setGridConflictState(null);
+
+                if (failedErrors.length > 0) {
+                    showAlert(t('dataGrid.conflict.immediateZeroAffected'), {
+                        title: t('common.error'),
+                        kind: 'warning',
+                    });
+                }
+
+                if (targetTab) {
+                    runQuery(
+                        undefined,
+                        targetTab.page,
+                        targetTab.id,
+                        undefined,
+                        undefined,
+                        undefined,
+                        undefined,
+                        {
+                            pendingChanges: remainingChanges,
+                            pendingDeletions: targetTab.pendingDeletions,
+                            pendingInsertions: targetTab.pendingInsertions,
+                        },
+                    );
+                }
+            } catch (e) {
+                console.error('Conflict resolution failed:', e);
+                setGridConflictState((prev) => (prev ? {...prev, busy: false} : null));
+                showAlert(t('dataGrid.updateFailed') + String(e), {
+                    title: t('common.error'),
+                    kind: 'error',
+                });
+            }
+        },
+        [gridConflictState, client, runQuery, showAlert, t],
+    );
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
     useEffect(() => {
@@ -7497,6 +7656,38 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     openExplainForQuery(q);
                 }}
                 onClose={() => setIsExplainSelectionOpen(false)}
+            />
+            <GridEditConflictModal
+                isOpen={gridConflictState?.isOpen ?? false}
+                conflicts={gridConflictState?.conflicts ?? []}
+                savedCount={gridConflictState?.savedCount ?? 0}
+                busy={gridConflictState?.busy ?? false}
+                onClose={() => {
+                    const state = gridConflictState;
+                    setGridConflictState(null);
+                    if (state && state.savedCount > 0) {
+                        const targetTab = tabsRef.current.find(
+                            (candidate) => candidate.id === state.tabId,
+                        );
+                        if (targetTab) {
+                            runQuery(
+                                undefined,
+                                targetTab.page,
+                                targetTab.id,
+                                undefined,
+                                undefined,
+                                undefined,
+                                undefined,
+                                {
+                                    pendingChanges: targetTab.pendingChanges,
+                                    pendingDeletions: targetTab.pendingDeletions,
+                                    pendingInsertions: targetTab.pendingInsertions,
+                                },
+                            );
+                        }
+                    }
+                }}
+                onResolve={handleResolveGridConflicts}
             />
             <DmlPreviewModal
                 isOpen={isDmlPreviewOpen}
