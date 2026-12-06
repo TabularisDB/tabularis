@@ -1,11 +1,12 @@
 import {useLayoutEffect, useState, useCallback} from 'react';
 import {act, fireEvent, render, screen} from '@testing-library/react';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
 import type {Tab, QueryResult} from '@/types/editor';
+import {preloadChartOnPointerEnter} from '../helpers/resultChart';
 
 const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
@@ -237,6 +238,15 @@ const expectGridOnlyActions = (present: boolean) => {
 
 const chartButton = () => screen.getByRole('button', {name: 'editor.resultChart.viewChart'});
 const gridButton = () => screen.getByRole('button', {name: 'editor.resultChart.viewGrid'});
+
+beforeAll(async () => {
+    const {unmount} = render(<Harness initialTabs={[consoleTab()]} />);
+    try {
+        await preloadChartOnPointerEnter(chartButton());
+    } finally {
+        unmount();
+    }
+}, 30_000);
 
 describe('Editor result grid/chart toggle', () => {
     beforeEach(() => {
