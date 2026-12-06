@@ -971,7 +971,16 @@ pub async fn update_record(
     new_val: serde_json::Value,
     max_blob_size: u64,
 ) -> Result<u64, String> {
-    update_record_with_expected(params, table, pk_map, col_name, new_val, None, max_blob_size).await
+    update_record_with_expected(
+        params,
+        table,
+        pk_map,
+        col_name,
+        new_val,
+        None,
+        max_blob_size,
+    )
+    .await
 }
 
 pub async fn update_record_with_expected(
@@ -987,7 +996,7 @@ pub async fn update_record_with_expected(
     // Behind a prepared-statement-less bastion every value is inlined as an
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
-    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values);
+    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
     let float_columns = get_float_columns(&pool, text, table, &where_map).await;
     let pk_pairs = build_mysql_pk_where(&where_map, &float_columns)?;
 

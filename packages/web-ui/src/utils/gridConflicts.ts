@@ -42,9 +42,15 @@ export interface InspectedServerRow {
     row: Record<string, unknown> | null;
 }
 
+export interface RowSaveError {
+    rowKey: string;
+    message: string;
+}
+
 export interface SaveGridEditsBatchResult {
     savedRowKeys: string[];
     conflicts: RowEditConflict[];
+    errors: RowSaveError[];
 }
 
 function findColumnMeta(
@@ -261,34 +267,22 @@ export async function saveGridEditsWithConflictHandling(params: {
 
     const savedRowKeys: string[] = [];
     const conflicts: RowEditConflict[] = [];
+    const errors: RowSaveError[] = [];
 
     for (const row of rows) {
-        // For SQL plugins without native optimistic_concurrency support, inspect the
-        // server row up front before issuing unguarded UPDATE statements.
-        if (!nativeOptimistic && !isKeyless && canSqlInspect && inspectRow) {
-            const inspected = await inspectRow(row.pkVal);
-            if (inspected?.deleted) {
-                conflicts.push(
-                    buildRowEditConflict({
+        try {
+            // For SQL plugins without native optimistic_concurrency support, inspect the
+            // server row up front before issuing unguarded UPDATE statements.
+            if (!nativeOptimistic && !isKeyless && canSqlInspect && inspectRow) {
+                const inspected = await inspectRow(row.pkVal);
+                if (!inspected) {
+                    errors.push({
                         rowKey: row.rowKey,
-                        pkVal: row.pkVal,
-                        changes: row.changes,
-                        originalValues: row.originalValues,
-                        inspected,
-                    }),
-                );
-                continue;
-            }
-            if (inspected?.row) {
-                const changedOnServer = Object.keys(row.changes).some((colName) => {
-                    const colMeta = findColumnMeta(columnsMeta, colName);
-                    return !valuesEqualForConflictCheck(
-                        row.originalValues[colName],
-                        inspected.row![colName],
-                        colMeta,
-                    );
-                });
-                if (changedOnServer) {
+                        message: 'Unable to inspect server row state before saving',
+                    });
+                    continue;
+                }
+                if (inspected.deleted) {
                     conflicts.push(
                         buildRowEditConflict({
                             rowKey: row.rowKey,
@@ -300,49 +294,79 @@ export async function saveGridEditsWithConflictHandling(params: {
                     );
                     continue;
                 }
+                if (inspected.row) {
+                    const changedOnServer = Object.keys(row.changes).some((colName) => {
+                        const colMeta = findColumnMeta(columnsMeta, colName);
+                        return !valuesEqualForConflictCheck(
+                            row.originalValues[colName],
+                            inspected.row![colName],
+                            colMeta,
+                        );
+                    });
+                    if (changedOnServer) {
+                        conflicts.push(
+                            buildRowEditConflict({
+                                rowKey: row.rowKey,
+                                pkVal: row.pkVal,
+                                changes: row.changes,
+                                originalValues: row.originalValues,
+                                inspected,
+                            }),
+                        );
+                        continue;
+                    }
+                }
             }
-        }
 
-        const steps = isKeyless
-            ? buildKeylessUpdatePlan(row.pkVal, row.changes).map((step) => ({
-                  pkMap: step.pkMap,
-                  colName: step.colName,
-                  newVal: step.newVal,
-                  expectedValues: undefined,
-              }))
-            : planOptimisticRowUpdates(row.pkVal, row.originalValues, row.changes, columnsMeta).map(
-                  (step) => ({
+            const steps = isKeyless
+                ? buildKeylessUpdatePlan(row.pkVal, row.changes).map((step) => ({
+                      pkMap: step.pkMap,
+                      colName: step.colName,
+                      newVal: step.newVal,
+                      expectedValues: undefined,
+                  }))
+                : planOptimisticRowUpdates(
+                      row.pkVal,
+                      row.originalValues,
+                      row.changes,
+                      columnsMeta,
+                  ).map((step) => ({
                       pkMap: row.pkVal,
                       colName: step.colName,
                       newVal: step.newVal,
                       expectedValues: step.expectedValues,
-                  }),
-              );
+                  }));
 
-        let zeroAffected = false;
-        for (const step of steps) {
-            const affected = await runUpdate(step);
-            if (affected === 0) {
-                zeroAffected = true;
-                break;
+            let zeroAffected = false;
+            for (const step of steps) {
+                const affected = await runUpdate(step);
+                if (affected === 0) {
+                    zeroAffected = true;
+                    break;
+                }
             }
-        }
 
-        if (zeroAffected) {
-            const inspected = inspectRow ? await inspectRow(row.pkVal) : null;
-            conflicts.push(
-                buildRowEditConflict({
-                    rowKey: row.rowKey,
-                    pkVal: row.pkVal,
-                    changes: row.changes,
-                    originalValues: row.originalValues,
-                    inspected,
-                }),
-            );
-        } else {
-            savedRowKeys.push(row.rowKey);
+            if (zeroAffected) {
+                const inspected = inspectRow ? await inspectRow(row.pkVal) : null;
+                conflicts.push(
+                    buildRowEditConflict({
+                        rowKey: row.rowKey,
+                        pkVal: row.pkVal,
+                        changes: row.changes,
+                        originalValues: row.originalValues,
+                        inspected,
+                    }),
+                );
+            } else {
+                savedRowKeys.push(row.rowKey);
+            }
+        } catch (error) {
+            errors.push({
+                rowKey: row.rowKey,
+                message: error instanceof Error ? error.message : String(error),
+            });
         }
     }
 
-    return {savedRowKeys, conflicts};
+    return {savedRowKeys, conflicts, errors};
 }

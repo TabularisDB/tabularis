@@ -917,7 +917,7 @@ pub async fn update_record_with_expected(
         bound_params.push(param);
     }
 
-    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values);
+    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
     let where_types = get_pk_column_types(&pool, schema, table, &where_map).await;
     let (predicate, pk_params) =
         build_pk_map_predicate(&where_map, &where_types, bound_params.len() + 1)?;

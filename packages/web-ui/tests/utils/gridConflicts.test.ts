@@ -313,6 +313,62 @@ describe('gridConflicts', () => {
             expect(result.savedRowKeys).toEqual(['{"id":1}']);
             expect(result.conflicts).toHaveLength(1);
             expect(result.conflicts[0]?.kind).toBe('deleted');
+            expect(result.errors).toEqual([]);
+        });
+
+        it('continues independent rows after a row error and refuses unguarded updates if inspection fails', async () => {
+            const runUpdate = vi.fn(async ({pkMap}) => {
+                if (pkMap['id'] === 1) throw new Error('constraint violation');
+                return 1;
+            });
+
+            const nativeRes = await saveGridEditsWithConflictHandling({
+                rows: [
+                    {
+                        rowKey: '{"id":1}',
+                        pkVal: {id: 1},
+                        changes: {name: 'Bad'},
+                        originalValues: {name: 'Alice'},
+                    },
+                    {
+                        rowKey: '{"id":2}',
+                        pkVal: {id: 2},
+                        changes: {name: 'Good'},
+                        originalValues: {name: 'Bob'},
+                    },
+                ],
+                isKeyless: false,
+                capabilities: nativeCaps,
+                columnsMeta: [col('id', 'integer'), col('name', 'text')],
+                runUpdate,
+            });
+            expect(nativeRes.savedRowKeys).toEqual(['{"id":2}']);
+            expect(nativeRes.errors).toEqual([
+                {rowKey: '{"id":1}', message: 'constraint violation'},
+            ]);
+
+            const pluginRunUpdate = vi.fn(async () => 1);
+            const pluginRes = await saveGridEditsWithConflictHandling({
+                rows: [
+                    {
+                        rowKey: '{"id":1}',
+                        pkVal: {id: 1},
+                        changes: {name: 'Edit'},
+                        originalValues: {name: 'Alice'},
+                    },
+                ],
+                isKeyless: false,
+                capabilities: {
+                    sql_dialect: 'postgres',
+                    optimistic_concurrency: false,
+                } as DriverCapabilities,
+                columnsMeta: [col('id', 'integer'), col('name', 'text')],
+                runUpdate: pluginRunUpdate,
+                inspectRow: async () => null,
+            });
+            expect(pluginRunUpdate).not.toHaveBeenCalled();
+            expect(pluginRes.savedRowKeys).toEqual([]);
+            expect(pluginRes.errors).toHaveLength(1);
         });
     });
 });

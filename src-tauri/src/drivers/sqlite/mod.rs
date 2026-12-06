@@ -513,7 +513,16 @@ pub async fn update_record(
     new_val: serde_json::Value,
     max_blob_size: u64,
 ) -> Result<u64, String> {
-    update_record_with_expected(params, table, pk_map, col_name, new_val, None, max_blob_size).await
+    update_record_with_expected(
+        params,
+        table,
+        pk_map,
+        col_name,
+        new_val,
+        None,
+        max_blob_size,
+    )
+    .await
 }
 
 pub async fn update_record_with_expected(
@@ -567,7 +576,7 @@ pub async fn update_record_with_expected(
         _ => return Err("Unsupported Value type".into()),
     }
 
-    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values);
+    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
     qb.push(" WHERE ");
     sqlite_push_pk_where(&mut qb, &where_map)?;
 
