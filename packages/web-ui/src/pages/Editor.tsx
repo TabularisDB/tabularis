@@ -4566,7 +4566,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const sql = buildSelectRowByPkSql(
                     activeTable,
                     pkVal,
-                    activeCapabilities ?? activeConnection?.driver,
+                    activeCapabilities ?? activeDriver ?? undefined,
                     dataChangeScope.schema,
                 );
                 if (!sql) return null;
@@ -4702,7 +4702,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         rowIdentity,
         guardProductionWrite,
         updateTab,
-        activeConnection?.driver,
+        activeDriver,
     ]);
 
     const handleResolveGridConflicts = useCallback(
