@@ -2589,6 +2589,7 @@
       "includedInReport": "Inclus dans le rapport",
       "excludedFromReport": "Exclu du rapport",
       "reportOutdated": "Obsolète",
+      "refreshOutdatedResult": "Réexécutez cette cellule pour utiliser les entrées actuelles.",
       "reportNoOutput": "Aucune sortie pour le moment. Exécutez le notebook pour charger les résultats.",
       "reportEmpty": "Aucune cellule n’est incluse dans ce rapport.",
       "scalarRef": {

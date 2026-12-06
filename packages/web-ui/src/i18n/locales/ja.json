@@ -2559,6 +2559,7 @@
       "includedInReport": "レポートに含まれています",
       "excludedFromReport": "レポートから除外されています",
       "reportOutdated": "古い結果",
+      "refreshOutdatedResult": "現在の入力を使用するには、このセルを再実行してください。",
       "reportNoOutput": "まだ出力がありません。ノートブックを実行して結果を読み込んでください。",
       "reportEmpty": "このレポートに含まれるセルがありません。",
       "scalarRef": {
