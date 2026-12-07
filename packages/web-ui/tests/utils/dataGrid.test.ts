@@ -2248,6 +2248,9 @@ describe('integer date/time display (#693)', () => {
             'serial',
             'bigserial',
             'UInt64',
+            'BIG INT',
+            'UNSIGNED BIG INT',
+            'unsigned integer',
         ])('accepts %s', (type) => {
             expect(isIntegerColumnType(type)).toBe(true);
         });

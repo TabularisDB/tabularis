@@ -521,12 +521,16 @@ export const EPOCH_MILLISECONDS_THRESHOLD = 1e11;
 
 const INTEGER_TEXT = /^-?\d+$/;
 
-/** True when `type` is an integer SQL type (INTEGER, BIGINT, int4, INT(11) UNSIGNED, ...). */
+const INTEGER_COLUMN_TYPE =
+    /^\s*(?:unsigned\s+)?(?:u?int\d*|integer|(?:tiny|small|medium|big)\s*int|(?:small|big)?serial\d*)\b/i;
+
+/**
+ * True when `type` is an integer SQL type (INTEGER, BIGINT, int4, INT(11)
+ * UNSIGNED, ...). SQLite keeps declared spellings such as `BIG INT` and
+ * `UNSIGNED BIG INT`, so a space and a leading UNSIGNED are allowed.
+ */
 export function isIntegerColumnType(type: string | undefined): boolean {
-    if (!type) return false;
-    return /^\s*(?:u?int\d*|integer|(?:tiny|small|medium|big)int|(?:small|big)?serial\d*)\b/i.test(
-        type,
-    );
+    return !!type && INTEGER_COLUMN_TYPE.test(type);
 }
 
 /** The safe integer that `value` holds (a number or a string of digits), or null. */
