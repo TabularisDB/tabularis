@@ -201,9 +201,10 @@ export function resolveFlatMultiDbTabDatabase(
  * selected database. Running on none made MySQL answer "No database selected"
  * until the same database was picked again (#1674).
  *
- * Other layouts keep the tab's schema. `selectedSchemas`, when passed, is the
- * sidebar's schema list: a schema removed from it is not used, so a query
- * follows the default schema that is still listed.
+ * Other layouts keep the tab's schema, including a foreign-key target that
+ * was never picked in the schema list. `selectedSchemas`, when passed, is
+ * only the fallback for a tab that has no schema of its own. A schema the
+ * user removed is cleared from the tab first.
  */
 export function resolveTabQuerySchema(
     tab: TabDatabaseTarget | null | undefined,
@@ -216,9 +217,7 @@ export function resolveTabQuerySchema(
         return resolveFlatMultiDbTabDatabase(tab, selectedDatabases, activeSchema) ?? activeSchema;
     }
     const explicit = tab?.schema || undefined;
-    if (explicit && (selectedSchemas === undefined || selectedSchemas.includes(explicit))) {
-        return explicit;
-    }
+    if (explicit) return explicit;
     if (selectedSchemas !== undefined) {
         if (activeSchema && selectedSchemas.includes(activeSchema)) return activeSchema;
         return selectedSchemas[0];

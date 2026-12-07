@@ -548,11 +548,12 @@ describe('resolveTabQuerySchema', () => {
         ).toBe('analytics_db');
     });
 
-    it('ignores a schema that was removed from the sidebar', () => {
+    it('keeps an explicit schema that was not picked in the sidebar', () => {
         expect(resolveTabQuerySchema({schema: 'secret'}, false, [], 'public', ['public'])).toBe(
-            'public',
+            'secret',
         );
-        expect(resolveTabQuerySchema({schema: 'secret'}, false, [], null, [])).toBeUndefined();
+        expect(resolveTabQuerySchema(undefined, false, [], 'public', ['public'])).toBe('public');
+        expect(resolveTabQuerySchema(undefined, false, [], null, [])).toBeUndefined();
     });
 
     it('uses the tab database when it only has `database` (saved query, restored tab)', () => {

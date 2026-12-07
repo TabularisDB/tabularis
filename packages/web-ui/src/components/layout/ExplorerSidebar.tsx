@@ -1004,19 +1004,31 @@ export const ExplorerSidebar = ({
         database ? nestedDatabaseDataMap[database]?.activeSchema : activeSchema;
 
     const retargetActiveTab = (name: string, database?: string) => {
-        if (!activeTab) return;
+        // Split view can show another connection beside the active tab.
+        if (!activeTab || activeTab.connectionId !== activeConnectionId) return;
         const adoptsDefault =
             activeTab.type === 'console' ||
             activeTab.type === 'notebook' ||
             activeTab.type === 'query_builder';
         if (!adoptsDefault) return;
+        // The rows on the tab were read under its previous target. Drop them
+        // with the pending edits so a later submit cannot write them there.
+        const droppedGrid = {
+            pendingChanges: undefined,
+            pendingDeletions: undefined,
+            pendingInsertions: undefined,
+            result: undefined,
+        };
         if (usesMultiDatabaseLayout(activeCapabilities, selectedDatabases)) {
             if (!selectedDatabases.includes(name)) return;
-            updateTab(activeTab.id, selectFlatMultiDbTabDatabase(name));
+            updateTab(activeTab.id, {...selectFlatMultiDbTabDatabase(name), ...droppedGrid});
             return;
         }
         if (activeCapabilities?.schemas === true) {
-            updateTab(activeTab.id, database ? {schema: name, database} : {schema: name});
+            updateTab(activeTab.id, {
+                ...(database ? {schema: name, database} : {schema: name}),
+                ...droppedGrid,
+            });
         }
     };
 

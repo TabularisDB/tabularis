@@ -120,6 +120,21 @@ fn schema_selection_and_preferences_are_scoped_to_database() {
         get_schema_preference(&runtime, "connection", Some("two".into())),
         Some("legacy".into())
     );
+    set_schema_preference(
+        &runtime,
+        "connection".into(),
+        String::new(),
+        Some("one".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        get_schema_preference(&runtime, "connection", Some("one".into())),
+        None
+    );
+    assert_eq!(
+        get_schema_preference(&runtime, "connection", Some("two".into())),
+        Some("legacy".into())
+    );
     set_selected_schemas(
         &runtime,
         "connection".into(),

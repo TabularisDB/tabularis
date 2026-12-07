@@ -988,6 +988,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [activeTabType, activeTabQuery, selectableQueries]);
 
     const tabsRef = useRef<Tab[]>([]);
+    // Previous sidebar selection, so a schema is cleared only after the user
+    // removes it. A foreign-key tab can target a schema that was never selected.
+    const previousScopeSelectionRef = useRef<{
+        schemas: string[] | null;
+        nested: Record<string, string[] | null>;
+    }>({schemas: null, nested: {}});
     const activeTabIdRef = useRef<string | null>(null);
     const activeConnectionIdRef = useRef(activeConnectionId);
     const pendingTabCloseActionRef = useRef<(() => void) | null>(null);
@@ -1267,39 +1273,78 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         detachedTabIdsRef.current = detachedTabIds;
     }, [tabs, activeTabId, activeConnectionId, detachedTabIds]);
 
-    // A database or schema removed from the sidebar must leave the tabs that
-    // were still pointed at it, or the next run keeps using it.
+    // A database or schema the user removed from the sidebar must leave the
+    // tabs that were still pointed at it. Pending edits and the loaded rows
+    // go with it, so they cannot be submitted under the fallback scope.
     useEffect(() => {
+        const previous = previousScopeSelectionRef.current;
+        const ownsTab = (tab: Tab) =>
+            !activeConnectionId || tab.connectionId === activeConnectionId;
+        const forgetScope = (
+            tabId: string,
+            partial: {schema?: undefined; database?: undefined},
+        ) => {
+            updateTab(tabId, {
+                ...partial,
+                pendingChanges: undefined,
+                pendingDeletions: undefined,
+                pendingInsertions: undefined,
+                result: undefined,
+            });
+        };
+
         if (isMultiDb) {
             const selected = new Set(selectedDatabases);
             for (const tab of tabsRef.current) {
+                if (!ownsTab(tab)) continue;
                 const name = tab.schema || tab.database || '';
                 if (name && !selected.has(name)) {
-                    updateTab(tab.id, {schema: undefined, database: undefined});
+                    forgetScope(tab.id, {schema: undefined, database: undefined});
                 }
             }
             return;
         }
         if (activeCapabilities?.schemas !== true) return;
+
         const schemas = selectedSchemas ?? [];
         const selectionKnown = schemas.length > 0 || needsSchemaSelection === true;
-        for (const tab of tabsRef.current) {
-            if (tab.database) {
-                const nested = nestedDatabaseDataMap?.[tab.database];
-                if (!nested) continue;
-                const allowed = nested.selectedSchemas ?? [];
-                const known = allowed.length > 0 || nested.needsSchemaSelection;
-                if (known && tab.schema && !allowed.includes(tab.schema)) {
-                    updateTab(tab.id, {schema: undefined});
+        if (selectionKnown) {
+            const prev = previous.schemas;
+            previous.schemas = schemas;
+            if (prev) {
+                const removed = new Set(prev.filter((name) => !schemas.includes(name)));
+                for (const tab of tabsRef.current) {
+                    if (!ownsTab(tab) || tab.database) continue;
+                    if (tab.schema && removed.has(tab.schema)) {
+                        forgetScope(tab.id, {schema: undefined});
+                    }
                 }
-                continue;
             }
-            if (selectionKnown && tab.schema && !schemas.includes(tab.schema)) {
-                updateTab(tab.id, {schema: undefined});
+        }
+
+        const seenDatabases = new Set<string>();
+        for (const tab of tabsRef.current) {
+            if (!ownsTab(tab) || !tab.database || seenDatabases.has(tab.database)) continue;
+            seenDatabases.add(tab.database);
+            const nested = nestedDatabaseDataMap?.[tab.database];
+            if (!nested) continue;
+            const allowed = nested.selectedSchemas ?? [];
+            const known = allowed.length > 0 || nested.needsSchemaSelection;
+            if (!known) continue;
+            const prev = previous.nested[tab.database];
+            previous.nested[tab.database] = allowed;
+            if (!prev) continue;
+            const removed = new Set(prev.filter((name) => !allowed.includes(name)));
+            for (const nestedTab of tabsRef.current) {
+                if (!ownsTab(nestedTab) || nestedTab.database !== tab.database) continue;
+                if (nestedTab.schema && removed.has(nestedTab.schema)) {
+                    forgetScope(nestedTab.id, {schema: undefined});
+                }
             }
         }
     }, [
         activeCapabilities?.schemas,
+        activeConnectionId,
         isMultiDb,
         needsSchemaSelection,
         nestedDatabaseDataMap,

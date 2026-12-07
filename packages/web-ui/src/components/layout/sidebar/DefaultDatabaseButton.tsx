@@ -39,8 +39,3 @@ export const DefaultDatabaseButton = ({
         </button>
     );
 };
-
-export const defaultDatabaseNameClass = (isDefault: boolean) =>
-    isDefault
-        ? 'text-sm font-semibold text-primary truncate'
-        : 'text-sm font-medium text-secondary truncate';

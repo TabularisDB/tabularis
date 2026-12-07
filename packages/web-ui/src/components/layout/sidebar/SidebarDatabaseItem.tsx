@@ -15,7 +15,8 @@ import {
     X,
 } from 'lucide-react';
 import {Accordion} from './Accordion';
-import {DefaultDatabaseButton, defaultDatabaseNameClass} from './DefaultDatabaseButton';
+import {DefaultDatabaseButton} from './DefaultDatabaseButton';
+import {defaultDatabaseNameClass} from './defaultDatabaseName';
 import {MetadataErrorIndicator} from './MetadataErrorIndicator';
 import {SidebarTableItem} from './SidebarTableItem';
 import {TableFilterInput} from './TableFilterInput';

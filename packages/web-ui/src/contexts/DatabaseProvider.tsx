@@ -36,6 +36,9 @@ import type {TypedCommandCaller} from '@/api/contract';
 /** Label of the main window; Tauri defaults to this when none is configured. */
 const MAIN_WINDOW_LABEL = 'main';
 
+const defaultChoiceKey = (connectionId: string, database?: string) =>
+    database ? `${connectionId}::${database}` : connectionId;
+
 /**
  * Routine metadata is optional for the object explorer. A server-side metadata
  * failure must not prevent tables and views from loading or trigger an endless
@@ -138,6 +141,9 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     openConnectionIdsRef.current = openConnectionIds;
     const connectionDataMapRef = useRef(connectionDataMap);
     connectionDataMapRef.current = connectionDataMap;
+    // Bumped when the user sets or clears a default, so a schema-selection
+    // save that started earlier cannot persist over that choice.
+    const defaultChoiceRevisionRef = useRef<Record<string, number>>({});
     const connectionAttemptsRef = useRef(new Map<string, symbol>());
     const prevActiveExtRef = useRef<string[] | undefined>(undefined);
 
@@ -885,6 +891,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 selectedSchemas: newSchemas,
                 needsSchemaSelection: false,
             });
+            const seenDefault = defaultChoiceRevisionRef.current[defaultChoiceKey(connId)] ?? 0;
 
             try {
                 await client.call('set_selected_schemas', {
@@ -905,7 +912,12 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             if (!currentData.activeSchema || !newSchemas.includes(currentData.activeSchema)) {
                 const nextSchema = newSchemas[0] || null;
                 updateConnectionData(connId, {activeSchema: nextSchema});
-                persistSchemaPreference(connId, nextSchema);
+                if (
+                    (defaultChoiceRevisionRef.current[defaultChoiceKey(connId)] ?? 0) ===
+                    seenDefault
+                ) {
+                    persistSchemaPreference(connId, nextSchema);
+                }
             }
         },
         [
@@ -1176,6 +1188,8 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 needsSchemaSelection: false,
                 activeSchema: nextSchema,
             });
+            const seenDefault =
+                defaultChoiceRevisionRef.current[defaultChoiceKey(connId, database)] ?? 0;
 
             try {
                 await client.call('set_selected_schemas', {
@@ -1194,7 +1208,11 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 }
             }
 
-            if (activeSchemaNeedsChange) {
+            if (
+                activeSchemaNeedsChange &&
+                (defaultChoiceRevisionRef.current[defaultChoiceKey(connId, database)] ?? 0) ===
+                    seenDefault
+            ) {
                 persistSchemaPreference(connId, nextSchema, database);
             }
         },
@@ -1402,6 +1420,10 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             const connId = targetConnectionId ?? activeConnectionId;
             if (!connId) return;
             if (!connectionDataMap[connId]) return;
+
+            const choiceKey = defaultChoiceKey(connId, database);
+            defaultChoiceRevisionRef.current[choiceKey] =
+                (defaultChoiceRevisionRef.current[choiceKey] ?? 0) + 1;
 
             if (database) {
                 updateNestedDatabaseData(connId, database, {activeSchema: name});
