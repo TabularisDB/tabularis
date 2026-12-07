@@ -148,26 +148,59 @@ export function findOutdatedNotebookResults({
         return node;
     };
 
+    // The prerequisites of a cell whose own inputs match, or null when its own
+    // result is not current. Prerequisites are checked by isCurrent.
+    const ownPrerequisites = (index: number): number[] | null => {
+        const cell = cells[index];
+        if (!cell || cell.type !== 'sql' || !cell.result || cell.error || cell.isLoading) {
+            return null;
+        }
+        // Without recorded inputs there is nothing to compare: skip preparing the SQL.
+        if (!runInputs.has(cell.result)) return null;
+        const node = nodeAt(index);
+        return node.paramErrors === 0 && matchesNotebookRunInputs(node, cells, context)
+            ? node.prerequisites
+            : null;
+    };
+
     const current = new Map<number, boolean>();
     const visiting = new Set<number>();
-    const isCurrent = (index: number): boolean => {
-        const known = current.get(index);
-        if (known !== undefined) return known;
-        const cell = cells[index];
-        // A reference cycle has no current output.
-        if (!cell || visiting.has(index)) return false;
-        if (cell.type !== 'sql' || !cell.result || cell.error || cell.isLoading) return false;
-        // Without recorded inputs there is nothing to compare: skip preparing the SQL.
-        if (!runInputs.has(cell.result)) return false;
-        visiting.add(index);
-        const node = nodeAt(index);
-        const result =
-            node.paramErrors === 0 &&
-            matchesNotebookRunInputs(node, cells, context) &&
-            node.prerequisites.every(isCurrent);
-        visiting.delete(index);
-        current.set(index, result);
-        return result;
+    // A depth-first walk with an explicit stack: a long chain of references
+    // must not exhaust the call stack while the notebook renders.
+    const isCurrent = (start: number): boolean => {
+        const stack: Array<{index: number; prerequisites: number[]; next: number}> = [];
+        // The result of `index` when it is known now, else undefined after
+        // pushing it onto the stack.
+        const enter = (index: number): boolean | undefined => {
+            const known = current.get(index);
+            if (known !== undefined) return known;
+            // A reference cycle has no current output.
+            if (visiting.has(index)) return false;
+            const prerequisites = ownPrerequisites(index);
+            if (!prerequisites) {
+                current.set(index, false);
+                return false;
+            }
+            visiting.add(index);
+            stack.push({index, prerequisites, next: 0});
+            return undefined;
+        };
+
+        let last = enter(start);
+        while (stack.length) {
+            const frame = stack[stack.length - 1];
+            const done =
+                last === false ? false : frame.next >= frame.prerequisites.length ? true : null;
+            if (done === null) {
+                last = enter(frame.prerequisites[frame.next++]);
+                continue;
+            }
+            stack.pop();
+            visiting.delete(frame.index);
+            current.set(frame.index, done);
+            last = done;
+        }
+        return last ?? false;
     };
 
     const outdated = new Set<string>();

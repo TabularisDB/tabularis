@@ -155,6 +155,22 @@ describe('findOutdatedNotebookResults', () => {
         ).toEqual(new Set(['unknown', 'a', 'b']));
     });
 
+    it('checks a very long chain of forward references without a stack overflow', () => {
+        const length = 50_000;
+        const notebook: Notebook = {
+            params: [],
+            // Each cell reads the next one, so cell 1 depends on the whole chain.
+            cells: Array.from({length}, (_, i) =>
+                sql(`c${i}`, i === length - 1 ? 'SELECT 1' : `SELECT * FROM {{cell_${i + 2}}}`),
+            ),
+        };
+        for (let i = length - 1; i >= 0; i--) run(notebook, i);
+        expect(outdated(notebook)).toEqual(new Set());
+
+        notebook.cells[length - 1] = {...notebook.cells[length - 1], content: 'SELECT 2'};
+        expect(outdated(notebook).size).toBe(length);
+    });
+
     it('does not mark running, failed or never-run cells', () => {
         const result: QueryResult = {columns: ['id'], rows: [], affected_rows: 0};
         expect(
