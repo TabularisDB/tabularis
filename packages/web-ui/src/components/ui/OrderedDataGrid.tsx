@@ -61,21 +61,31 @@ export function OrderedDataGrid({
         [order, onHiddenColumnsChange],
     );
 
-    // The grid remounts with a new order, so its horizontal scroll position is
-    // read when the order changes and handed to the new grid.
-    const scrollLeft = useRef(0);
-    const [carriedLeft, setCarriedLeft] = useState<number>();
-    const {onScrollLeftChange} = rest;
+    // The grid remounts with a new order, so its scroll position is read when
+    // the order changes and handed to the new grid. The caller's own offset is
+    // not enough: the order lives in a store, so a reorder can re-render this
+    // grid without re-rendering the caller that holds the offset, and a
+    // detached results window holds none.
+    const scroll = useRef({top: 0, left: 0});
+    const [carried, setCarried] = useState<{top: number; left: number}>();
+    const {onScrollTopChange, onScrollLeftChange} = rest;
+    const handleScrollTopChange = useCallback(
+        (top: number) => {
+            scroll.current.top = top;
+            onScrollTopChange?.(top);
+        },
+        [onScrollTopChange],
+    );
     const handleScrollLeftChange = useCallback(
         (left: number) => {
-            scrollLeft.current = left;
+            scroll.current.left = left;
             onScrollLeftChange?.(left);
         },
         [onScrollLeftChange],
     );
     const changeOrder = useCallback(
         (next: ColumnOrder) => {
-            setCarriedLeft(scrollLeft.current);
+            setCarried({...scroll.current});
             onColumnOrderChange?.(next);
         },
         [onColumnOrderChange],
@@ -113,14 +123,14 @@ export function OrderedDataGrid({
     }, [columns.length, changeOrder]);
 
     // Selection, focus and widths are kept by screen position, so a new order
-    // starts the grid afresh. Callers already hand the vertical scroll position
-    // back in (initialScrollTop), as they do when the grid remounts on a tab
-    // switch; the horizontal one is carried over here, for this remount only.
+    // starts the grid afresh, at the scroll position it had.
     return (
         <DataGrid
             key={order ? order.join(',') : 'result-order'}
             {...rest}
-            initialScrollLeft={carriedLeft ?? rest.initialScrollLeft}
+            initialScrollTop={carried?.top ?? rest.initialScrollTop}
+            onScrollTopChange={handleScrollTopChange}
+            initialScrollLeft={carried?.left ?? rest.initialScrollLeft}
             onScrollLeftChange={handleScrollLeftChange}
             columns={view ? view.columns : columns}
             data={view ? view.data : data}

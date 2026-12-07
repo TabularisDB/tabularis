@@ -79,6 +79,8 @@ vi.mock('@tauri-apps/api/event', () => ({
     listen: vi.fn().mockResolvedValue(vi.fn()),
 }));
 
+const scrollToOffset = vi.hoisted(() => vi.fn());
+
 // JSDOM has no layout: render every row.
 vi.mock('@tanstack/react-virtual', () => ({
     useVirtualizer: ({count}: {count: number}) => {
@@ -93,7 +95,7 @@ vi.mock('@tanstack/react-virtual', () => ({
             getVirtualItems: () => items,
             getTotalSize: () => count * 35,
             scrollToIndex: vi.fn(),
-            scrollToOffset: vi.fn(),
+            scrollToOffset,
         };
     },
 }));
@@ -567,11 +569,12 @@ describe('OrderedDataGrid in the transposed layout and with frozen columns (#170
     });
 });
 
-describe('OrderedDataGrid keeps the horizontal scroll position across a new order (#1709)', () => {
+describe('OrderedDataGrid keeps the scroll position across a new order (#1709)', () => {
     const scrollTo = vi.fn();
 
     beforeEach(() => {
         scrollTo.mockClear();
+        scrollToOffset.mockClear();
         // jsdom has no Element.scrollTo.
         Element.prototype.scrollTo = scrollTo as unknown as typeof Element.prototype.scrollTo;
     });
@@ -587,6 +590,12 @@ describe('OrderedDataGrid keeps the horizontal scroll position across a new orde
     function scrollRightTo(container: HTMLElement, left: number) {
         const el = scroller(container);
         Object.defineProperty(el, 'scrollLeft', {value: left, configurable: true});
+        fireEvent.scroll(el);
+    }
+
+    function scrollDownTo(container: HTMLElement, top: number) {
+        const el = scroller(container);
+        Object.defineProperty(el, 'scrollTop', {value: top, configurable: true});
         fireEvent.scroll(el);
     }
 
@@ -632,6 +641,50 @@ describe('OrderedDataGrid keeps the horizontal scroll position across a new orde
         scrollRightTo(container, 0);
         dragHeader(container, 3, 1);
         expect(scrollTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('hands the vertical offset on although the caller holds none, in both layouts', () => {
+        // A reorder re-renders the grid from the order store alone, so a caller
+        // that keeps the offset in a ref hands in what it had at its last render.
+        for (const transposed of [false, true]) {
+            scrollTo.mockClear();
+            scrollToOffset.mockClear();
+            const {container, unmount} = render(<OrderHost transposed={transposed} />);
+            scrollDownTo(container, 275);
+            dragHeader(container, 3, 1);
+            if (transposed) expect(scrollTo).toHaveBeenCalledWith({top: 275});
+            else expect(scrollToOffset).toHaveBeenCalledWith(275);
+            unmount();
+        }
+    });
+
+    it('prefers the vertical offset it carried over the stale one of the caller', () => {
+        const {container} = render(<OrderHost initialScrollTop={40} />);
+        expect(scrollToOffset).toHaveBeenLastCalledWith(40);
+        scrollDownTo(container, 275);
+        dragHeader(container, 3, 1);
+        expect(scrollToOffset).toHaveBeenLastCalledWith(275);
+    });
+
+    it('keeps a carried vertical offset of zero instead of falling back to the caller one', () => {
+        const {container} = render(<OrderHost initialScrollTop={40} />);
+        expect(scrollToOffset).toHaveBeenCalledTimes(1);
+        scrollDownTo(container, 0);
+        dragHeader(container, 3, 1);
+        expect(scrollToOffset).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not scroll vertically a grid that was not scrolled', () => {
+        const {container} = render(<OrderHost />);
+        dragHeader(container, 3, 1);
+        expect(scrollToOffset).not.toHaveBeenCalled();
+    });
+
+    it('still reports the vertical offset to the caller', () => {
+        const onScrollTopChange = vi.fn();
+        const {container} = render(<OrderHost onScrollTopChange={onScrollTopChange} />);
+        scrollDownTo(container, 90);
+        expect(onScrollTopChange).toHaveBeenLastCalledWith(90);
     });
 
     it('still reports the offset to the caller, and restores the one it hands in', () => {
