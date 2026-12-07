@@ -1310,6 +1310,7 @@ msgstr "Authentication Type"
 msgid "Auto"
 msgstr "Auto"
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Auto (System)"
 msgstr "Auto (System)"
@@ -1918,6 +1919,7 @@ msgstr "Choose whether to dump table structure, data, or both."
 msgid "Choose which connection these overrides apply to."
 msgstr "Choose which connection these overrides apply to."
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Choose your preferred language. 'Auto' will use your system language."
 msgstr "Choose your preferred language. 'Auto' will use your system language."
@@ -2413,6 +2415,10 @@ msgstr "Connect an eligible ChatGPT Plus or Pro account to use your plan for Tab
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connect Tabularis to Claude Desktop, Cursor, and more"
 msgstr "Connect Tabularis to Claude Desktop, Cursor, and more"
+
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
+msgid "Connect the Tolgee Tools browser extension to start suggesting translations."
+msgstr "Connect the Tolgee Tools browser extension to start suggesting translations."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connect through a Unix socket on this machine instead of Host and Port."
@@ -4647,6 +4653,10 @@ msgstr "Execution History"
 msgid "Exit Fullscreen"
 msgstr "Exit Fullscreen"
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
+msgid "Exit translation mode"
+msgstr "Exit translation mode"
+
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgctxt "aiApproval"
 msgid "Expand"
@@ -5787,6 +5797,10 @@ msgstr "History retention cap ({maxStored}) reached; the prior comparison window
 msgid "History..."
 msgstr "History..."
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
+msgid "Hold Alt or Option and click a highlighted label to suggest a translation."
+msgstr "Hold Alt or Option and click a highlighted label to suggest a translation."
+
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Horizontal"
 msgstr "Horizontal"
@@ -6486,6 +6500,7 @@ msgstr "Kubernetes port-forward failed"
 msgid "Label"
 msgstr "Label"
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Language"
 msgstr "Language"
@@ -6742,6 +6757,7 @@ msgstr "Local package"
 msgid "Local system timezone"
 msgstr "Local system timezone"
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Localization"
 msgstr "Localization"
@@ -10465,6 +10481,7 @@ msgstr "Search in"
 msgid "Search in {name}"
 msgstr "Search in {name}"
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Search languages..."
 msgstr "Search languages..."
@@ -10509,6 +10526,7 @@ msgstr "Search tables, views, routines, triggers..."
 msgid "Search themes"
 msgstr "Search themes"
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Search timezones..."
 msgstr "Search timezones..."
@@ -12590,10 +12608,12 @@ msgstr "Timeout"
 msgid "Timestamp"
 msgstr "Timestamp"
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Timezone"
 msgstr "Timezone"
 
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Timezone used to display timestamps and exports. 'Auto' follows your system timezone."
 msgstr "Timezone used to display timestamps and exports. 'Auto' follows your system timezone."
@@ -12765,6 +12785,10 @@ msgstr "Transform to Lowercase"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Transform to Uppercase"
 msgstr "Transform to Uppercase"
+
+#: packages/web-ui/src/components/settings/LocalizationTab.tsx
+msgid "Translate in context"
+msgstr "Translate in context"
 
 #: packages/web-ui/src/components/settings/TranslationUpdateSettings.tsx
 msgid "Translation updates"

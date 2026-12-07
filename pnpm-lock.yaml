@@ -330,6 +330,10 @@ importers:
         version: 5.9.3
 
   packages/web-ui:
+    dependencies:
+      '@tolgee/web':
+        specifier: 7.4.0
+        version: 7.4.0
     devDependencies:
       '@tailwindcss/postcss':
         specifier: ^4.2.2
@@ -1668,6 +1672,12 @@ packages:
     engines: {node: '>=12', npm: '>=6'}
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
+
+  '@tolgee/core@7.4.0':
+    resolution: {integrity: sha512-JU/19WXyY7Kvthz76lipyyETaZMxhxwtaptbGO7Dt+sMBTh1M9Ya5h6pz/LN2XynR2jjL86y4RkLf3Llq3fQqg==}
+
+  '@tolgee/web@7.4.0':
+    resolution: {integrity: sha512-B52b5w8/nCsfRHs3FE+CjSbrr6G4dwXpwH/3pJhyXSb33MCMmcx5a6bKCW011Z5x4CiBxxB5MqjCcWnlff1C+Q==}
 
   '@ts-morph/common@0.29.1':
     resolution: {integrity: sha512-P6hGYQ+taPsxmoY4svs0uFNiaLdOPDE+F5FqTBwoA76x8HmEggQXbEhSo78ZsyrGzUxbQfdr/5P7lHYUHF0r2Q==}
@@ -6021,6 +6031,12 @@ snapshots:
   '@testing-library/user-event@14.6.8(@testing-library/dom@10.4.1)':
     dependencies:
       '@testing-library/dom': 10.4.1
+
+  '@tolgee/core@7.4.0': {}
+
+  '@tolgee/web@7.4.0':
+    dependencies:
+      '@tolgee/core': 7.4.0
 
   '@ts-morph/common@0.29.1':
     dependencies:

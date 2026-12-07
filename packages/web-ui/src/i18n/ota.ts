@@ -1,5 +1,7 @@
 import PO from 'pofile';
+import {compileMessageOrThrow} from '@lingui/message-utils/compileMessage';
 import {generateMessageId} from '@lingui/message-utils/generateMessageId';
+import type {Messages} from '@lingui/core';
 import {i18n} from './lingui';
 
 // Tolgee Content Delivery (public CDN, no auth) — serves <base>/<lng>.po (ICU).
@@ -80,7 +82,8 @@ export async function refreshFromCdn(
         return; // malformed payload — keep the bundled catalog
     }
 
-    const messages: Record<string, string> = {};
+    const messages: Messages = {};
+    const legacy: Record<string, string> = {};
     for (const item of parsed.items) {
         if (!item.msgid || item.obsolete || item.flags.fuzzy) continue;
         if (item.msgid_plural || item.msgstr.length > 1) continue; // plural -> bundled
@@ -88,11 +91,17 @@ export async function refreshFromCdn(
         if (!value) continue; // untranslated -> keep bundled fallback
         // The runtime id is the hash of (source msgid, context) — matches the
         // compiled catalog, verified for plain + context entries in the spike.
-        messages[generateMessageId(item.msgid, item.msgctxt ?? '')] = value;
+        const id = generateMessageId(item.msgid, item.msgctxt ?? '');
+        try {
+            messages[id] = compileMessageOrThrow(value);
+        } catch {
+            continue; // malformed translation — retain the bundled entry
+        }
+        if (applyLegacy) legacy[id] = value;
     }
 
     if (Object.keys(messages).length === 0 || !isOtaEnabled()) return;
     i18n.load(locale, messages);
     if (i18n.locale === locale) i18n.activate(locale);
-    applyLegacy?.(messages);
+    applyLegacy?.(legacy);
 }

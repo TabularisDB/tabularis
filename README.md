@@ -457,6 +457,10 @@ pnpm tauri build
 
 ### Translations
 
+[![Translate with Tolgee](https://docs.tolgee.io/img/badges/translate-with-tolgee.svg)](https://app.tolgee.io/projects/32587/community)
+
+To try suggesting translations in Tabularis Web, open **Settings → Localization → Translate in context**. Connect the [Tolgee Tools browser extension](https://docs.tolgee.io/translate-with-tolgee) to the page, then hold **Alt** or **Option** and click a localization label or description.
+
 New UI strings use [Lingui](https://lingui.dev) macros. Write them in English:
 
 ```tsx

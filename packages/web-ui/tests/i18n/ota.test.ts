@@ -80,6 +80,27 @@ describe('refreshFromCdn', () => {
         await refreshFromCdn(LOC);
         expect(i18n._(id('Close'))).toBe(id('Close'));
     });
+
+    it('compiles downloaded ICU placeholders and keeps bundled text for invalid messages', async () => {
+        i18n.load(LOC, {[id('Cancel')]: 'Bundled cancel'});
+        const body = po([
+            'msgid ""',
+            'msgstr "Content-Type: text/plain; charset=UTF-8\\n"',
+            '',
+            'msgid "Hello, {name}!"',
+            'msgstr "Welcome, {name}!"',
+            '',
+            'msgid "Cancel"',
+            'msgstr "{broken"',
+            '',
+        ]);
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok: true, text: async () => body}));
+
+        await refreshFromCdn(LOC);
+
+        expect(i18n._(id('Hello, {name}!'), {name: 'Lin'})).toBe('Welcome, Lin!');
+        expect(i18n._(id('Cancel'))).toBe('Bundled cancel');
+    });
 });
 
 it('overlays a Tolgee translation on existing keyed UI strings', async () => {

@@ -1,13 +1,17 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, join} from 'node:path';
+import {compileMessageOrThrow} from '@lingui/message-utils/compileMessage';
 import PO from 'pofile';
+
+import {SUPPORTED_LANGUAGES} from '../../packages/web-ui/src/i18n/language.ts';
+import {legacyMessages} from '../../packages/web-ui/src/i18n/legacyMessages.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '../..');
 const OLD = join(ROOT, 'packages/web-ui/src/i18n/locales');
 const CAT = join(ROOT, 'packages/web-ui/src/locales');
-const LOCALES = ['it', 'es', 'zh', 'fr', 'de', 'ja', 'ru'];
+const LOCALES = SUPPORTED_LANGUAGES.map(({id}) => id).filter((locale) => locale !== 'en');
 const CONTEXT_DELIM = '\x04';
 
 function flatten(obj, prefix = '', out = {}) {
@@ -20,13 +24,21 @@ function flatten(obj, prefix = '', out = {}) {
     return out;
 }
 
-const enJson = flatten(JSON.parse(readFileSync(join(OLD, 'en.json'), 'utf8')));
+const en = JSON.parse(readFileSync(join(OLD, 'en.json'), 'utf8'));
+const enJson = flatten(en);
 const oldLocale = Object.fromEntries(
     LOCALES.map((l) => [l, flatten(JSON.parse(readFileSync(join(OLD, `${l}.json`), 'utf8')))]),
 );
 const manifest = JSON.parse(
     readFileSync(join(ROOT, 'packages/web-ui/src/i18n/tolgeeMigrationManifest.json'), 'utf8'),
 );
+
+const byMessage = new Map();
+for (const {key, message, context} of legacyMessages(en, manifest)) {
+    const identity = message + CONTEXT_DELIM + (context ?? '');
+    if (!byMessage.has(identity)) byMessage.set(identity, []);
+    byMessage.get(identity).push(key);
+}
 
 // SchemaModal was hand-converted in the Task-1 spike (not by the codemod), so its
 // messages never reached the manifest. Bridge them here.
@@ -81,7 +93,7 @@ const i18nTokens = (s) => [...s.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1
 // Map an i18next translation's {{name}} placeholders to the Lingui names used by the
 // catalog msgid, by positional correspondence of the English source.
 function buildNameMap(enMsgid, enKey) {
-    const lui = tokens(enMsgid);
+    const lui = [...new Set(tokens(enMsgid))];
     const i18 = i18nTokens(enJson[enKey] ?? '');
     const map = {};
     const seen = [];
@@ -110,10 +122,18 @@ function parsePlural(msgid) {
     return {countVar, formTokens};
 }
 
-// Resolve, for a locale, the first original key that actually has a translation.
-function pickKey(keys, loc) {
-    for (const k of keys) if (oldLocale[loc][k] != null && oldLocale[loc][k] !== '') return k;
-    return null;
+function keyedTranslation(msgid, keys, locale) {
+    const translations = new Set();
+    for (const key of keys) {
+        const text = oldLocale[locale][key];
+        if (typeof text !== 'string' || !text || /\$t\(/.test(text)) continue;
+        const translation = applyNameMap(text, buildNameMap(msgid, key));
+        if (tokens(translation).some((token) => !tokens(msgid).includes(token))) continue;
+        if (/[{}]/.test(translation.replace(/\{\w+\}/g, ''))) continue;
+        translations.add(translation);
+    }
+    // The same English message can carry different meanings in different UI contexts.
+    if (translations.size === 1) return translations.values().next().value;
 }
 
 const I18N_PLURAL_CATS = ['zero', 'one', 'two', 'few', 'many', 'other'];
@@ -127,10 +147,12 @@ function backfillLocale(loc) {
                 unmatched = 0;
             const misses = [];
             for (const item of po.items) {
-                if (!item.msgid) continue;
+                if (!item.msgid || item.obsolete || item.flags.fuzzy || item.msgstr.some(Boolean))
+                    continue;
                 const key = skeleton(item.msgid) + CONTEXT_DELIM + (item.msgctxt || '');
                 const entry = index.get(key);
-                if (!entry) {
+                const exact = byMessage.get(item.msgid + CONTEXT_DELIM + (item.msgctxt || ''));
+                if (!entry && !exact) {
                     unmatched++;
                     if (misses.length < 8)
                         misses.push(
@@ -139,7 +161,7 @@ function backfillLocale(loc) {
                     continue;
                 }
 
-                if (entry.kind === 'plural' || /,\s*plural\s*,/.test(item.msgid)) {
+                if (entry?.kind === 'plural') {
                     const {countVar, formTokens} = parsePlural(item.msgid);
                     const stem = entry.stem;
                     const parts = [];
@@ -157,28 +179,45 @@ function backfillLocale(loc) {
                             ti++;
                             return `{${tok}}`;
                         });
-                        parts.push(`${cat} {${text}}`);
+                        parts.push(`${cat === 'zero' ? '=0' : cat} {${text}}`);
                     }
-                    if (!parts.length) {
+                    if (!parts.some((part) => part.startsWith('other {'))) {
                         empty++;
                         continue;
                     }
-                    item.msgstr = [`{${countVar}, plural, ${parts.join(' ')}}`];
+                    const translation = `{${countVar}, plural, ${parts.join(' ')}}`;
+                    try {
+                        compileMessageOrThrow(translation);
+                    } catch {
+                        empty++;
+                        continue;
+                    }
+                    item.msgstr = [translation];
                     filled++;
                     continue;
                 }
 
-                const ok = pickKey(entry.originalKeys, loc);
-                if (!ok) {
+                // Prefer the keys previously associated with this catalog identity.
+                const original = entry?.originalKeys.filter(
+                    (key) => skeleton(applyNameMap(enJson[key] ?? '', {})) === skeleton(item.msgid),
+                );
+                const translation =
+                    keyedTranslation(item.msgid, original ?? [], loc) ??
+                    keyedTranslation(item.msgid, exact ?? [], loc);
+                if (!translation) {
                     empty++;
                     continue;
                 }
-                const translation = oldLocale[loc][ok];
-                const map = buildNameMap(item.msgid, ok);
-                item.msgstr = [applyNameMap(translation, map)];
+                try {
+                    compileMessageOrThrow(translation);
+                } catch {
+                    empty++;
+                    continue;
+                }
+                item.msgstr = [translation];
                 filled++;
             }
-            writeFileSync(join(CAT, `${loc}/messages.po`), po.toString());
+            if (filled) writeFileSync(join(CAT, `${loc}/messages.po`), po.toString());
             resolve({loc, filled, empty, unmatched, misses, total: po.items.length});
         });
     });

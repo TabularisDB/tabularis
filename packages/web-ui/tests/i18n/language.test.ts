@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {getAiExplanationLanguage, resolveAutoLanguage} from '@/i18n/language';
-import {SUPPORTED_LANGUAGES} from '@/i18n/config';
+import {SUPPORTED_LANGUAGES} from '@/i18n/language';
 
 describe('language', () => {
     describe('resolveAutoLanguage', () => {
