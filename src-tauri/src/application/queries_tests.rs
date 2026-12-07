@@ -347,3 +347,202 @@ async fn a_script_whose_ddl_failed_raises_nothing() {
     assert!(results[0].error.is_some(), "the duplicate CREATE fails");
     assert_eq!(events.schema_changes().len(), after_create);
 }
+
+/// Live PostgreSQL, set up like the driver's own `live_pg_` tests:
+///
+///   docker run -d -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:16
+///   TABULARIS_TEST_PG=1 cargo test --lib -- --ignored live_pg_
+///
+/// `TABULARIS_TEST_PG_{HOST,PORT,USER,PASSWORD,DB}` override the defaults.
+async fn live_pg_runtime(dir: &std::path::Path) -> Option<(RuntimeContext, Arc<Recorded>)> {
+    if std::env::var("TABULARIS_TEST_PG").is_err() {
+        eprintln!("skipping: set TABULARIS_TEST_PG=1 to run this test");
+        return None;
+    }
+    let var = |name: &str, default: &str| {
+        std::env::var(format!("TABULARIS_TEST_PG_{name}")).unwrap_or_else(|_| default.to_string())
+    };
+    crate::drivers::registry::register_driver(crate::drivers::postgres::PostgresDriver::new())
+        .await;
+    let saved = serde_json::json!({
+        "groups": [],
+        "connections": [{
+            "id": "pg-1",
+            "name": "scratch",
+            "params": {
+                "driver": "postgres",
+                "host": var("HOST", "localhost"),
+                "port": var("PORT", "55432").parse::<u16>().unwrap(),
+                "username": var("USER", "postgres"),
+                "password": var("PASSWORD", "postgres"),
+                "database": var("DB", "postgres")
+            }
+        }]
+    });
+    let paths = crate::runtime::paths::FixedRuntimePaths::new(dir.to_path_buf(), dir.to_path_buf());
+    std::fs::write(
+        crate::runtime::paths::RuntimePaths::connections_file(&paths),
+        saved.to_string(),
+    )
+    .unwrap();
+    let events = Arc::new(Recorded::default());
+    let runtime = RuntimeContext::new(
+        Arc::new(paths),
+        events.clone(),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    Some((runtime, events))
+}
+
+/// Runs `sql` on the pinned connection of tab `tab`.
+async fn pg_run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResult, String> {
+    execute_query(
+        runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "pg-1".to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        Some(tab.to_string()),
+        None,
+    )
+    .await
+}
+
+/// Whether `table` exists as seen from a tab that is not in the transaction,
+/// which is what a refreshing Explorer would see.
+async fn pg_visible_to_others(runtime: &RuntimeContext, table: &str) -> bool {
+    let result = pg_run(
+        runtime,
+        "observer",
+        &format!("SELECT to_regclass('public.{table}') IS NOT NULL"),
+    )
+    .await
+    .unwrap();
+    result.rows[0][0] == serde_json::json!(true)
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_pg_schema_changed_waits_for_commit_or_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, events)) = live_pg_runtime(dir.path()).await else {
+        return;
+    };
+    let tab = "tab-commit-rollback";
+    let count = || events.schema_changes().len();
+    for table in [
+        "tabularis_1787_auto",
+        "tabularis_1787_commit",
+        "tabularis_1787_rollback",
+        "tabularis_1787_failed",
+        "tabularis_1787_tab_a",
+    ] {
+        pg_run(
+            &runtime,
+            "cleanup",
+            &format!("DROP TABLE IF EXISTS {table}"),
+        )
+        .await
+        .unwrap();
+    }
+    let baseline = count();
+
+    // DDL outside a transaction is announced at once, and already visible.
+    pg_run(&runtime, tab, "CREATE TABLE tabularis_1787_auto (id int)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 1, "autocommit DDL announces at once");
+    assert!(pg_visible_to_others(&runtime, "tabularis_1787_auto").await);
+
+    // COMMIT: held while the transaction is open, announced once it ends.
+    pg_run(&runtime, tab, "BEGIN").await.unwrap();
+    pg_run(&runtime, tab, "CREATE TABLE tabularis_1787_commit (id int)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 1, "held while the transaction is open");
+    assert!(
+        !pg_visible_to_others(&runtime, "tabularis_1787_commit").await,
+        "other connections cannot see it yet, so a refresh now would miss it"
+    );
+    pg_run(&runtime, tab, "COMMIT").await.unwrap();
+    assert_eq!(count(), baseline + 2, "announced once the transaction ends");
+    assert!(
+        pg_visible_to_others(&runtime, "tabularis_1787_commit").await,
+        "a refresh at this moment sees the table"
+    );
+
+    // ROLLBACK: announced as well, and the table really is gone.
+    pg_run(&runtime, tab, "BEGIN").await.unwrap();
+    pg_run(
+        &runtime,
+        tab,
+        "CREATE TABLE tabularis_1787_rollback (id int)",
+    )
+    .await
+    .unwrap();
+    assert_eq!(count(), baseline + 2, "held again");
+    pg_run(&runtime, tab, "ROLLBACK").await.unwrap();
+    assert_eq!(count(), baseline + 3, "announced after the rollback");
+    assert!(
+        !pg_visible_to_others(&runtime, "tabularis_1787_rollback").await,
+        "the refresh reads a catalogue without the table, so no ghost row stays"
+    );
+
+    // A transaction with no DDL announces nothing.
+    pg_run(&runtime, tab, "BEGIN").await.unwrap();
+    pg_run(&runtime, tab, "SELECT 1").await.unwrap();
+    pg_run(&runtime, tab, "COMMIT").await.unwrap();
+    assert_eq!(count(), baseline + 3, "no DDL, no event");
+
+    // A failed statement does not release the change; the rollback does.
+    pg_run(&runtime, tab, "BEGIN").await.unwrap();
+    pg_run(&runtime, tab, "CREATE TABLE tabularis_1787_failed (id int)")
+        .await
+        .unwrap();
+    assert!(
+        pg_run(&runtime, tab, "SELECT * FROM tabularis_1787_missing")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        count(),
+        baseline + 3,
+        "still held after the failed statement"
+    );
+    pg_run(&runtime, tab, "ROLLBACK").await.unwrap();
+    assert_eq!(count(), baseline + 4);
+    assert!(!pg_visible_to_others(&runtime, "tabularis_1787_failed").await);
+
+    // One tab ending its transaction does not release another tab's change.
+    pg_run(&runtime, "tab-a", "BEGIN").await.unwrap();
+    pg_run(
+        &runtime,
+        "tab-a",
+        "CREATE TABLE tabularis_1787_tab_a (id int)",
+    )
+    .await
+    .unwrap();
+    pg_run(&runtime, "tab-b", "BEGIN").await.unwrap();
+    pg_run(&runtime, "tab-b", "SELECT 1").await.unwrap();
+    pg_run(&runtime, "tab-b", "COMMIT").await.unwrap();
+    assert_eq!(count(), baseline + 4, "tab b says nothing about tab a");
+    pg_run(&runtime, "tab-a", "COMMIT").await.unwrap();
+    assert_eq!(count(), baseline + 5);
+
+    for table in [
+        "tabularis_1787_auto",
+        "tabularis_1787_commit",
+        "tabularis_1787_tab_a",
+    ] {
+        pg_run(&runtime, "cleanup", &format!("DROP TABLE {table}"))
+            .await
+            .unwrap();
+    }
+}
