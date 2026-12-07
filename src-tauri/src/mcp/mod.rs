@@ -82,55 +82,7 @@ impl CallAudit {
 
 /// MCP-mode equivalent of `expand_ssh_connection_params` — no AppHandle needed.
 /// Loads SSH credentials from the config file and keychain directly.
-async fn expand_ssh_params_for_mcp(
-    params: &ConnectionParams,
-) -> Result<ConnectionParams, JsonRpcError> {
-    let mut expanded = params.clone();
-
-    if !params.ssh_enabled.unwrap_or(false) {
-        return Ok(expanded);
-    }
-
-    let ssh_id = match &params.ssh_connection_id {
-        Some(id) => id.clone(),
-        None => return Ok(expanded), // legacy inline SSH fields already present
-    };
-
-    let ssh_path = paths::get_app_config_dir().join("ssh_connections.json");
-    if !ssh_path.exists() {
-        return Err(JsonRpcError {
-            code: -32000,
-            message: format!("SSH connection {} not found", ssh_id),
-            data: None,
-        });
-    }
-
-    let content = tokio::task::spawn_blocking({
-        let p = ssh_path.clone();
-        move || std::fs::read_to_string(p).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| JsonRpcError {
-        code: -32000,
-        message: e.to_string(),
-        data: None,
-    })?
-    .map_err(|e| JsonRpcError {
-        code: -32000,
-        message: e,
-        data: None,
-    })?;
-
-    let mut ssh: SshConnection = serde_json::from_str::<Vec<SshConnection>>(&content)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|s| s.id == ssh_id)
-        .ok_or_else(|| JsonRpcError {
-            code: -32000,
-            message: format!("SSH connection {} not found", ssh_id),
-            data: None,
-        })?;
-
+async fn hydrate_ssh_profile_for_mcp(ssh: &mut SshConnection) -> Result<(), JsonRpcError> {
     if ssh.auth_type.is_none() {
         ssh.auth_type = Some(
             if ssh
@@ -177,6 +129,90 @@ async fn expand_ssh_params_for_mcp(
             }
         }
     }
+    Ok(())
+}
+
+async fn expand_ssh_params_for_mcp(
+    params: &ConnectionParams,
+) -> Result<ConnectionParams, JsonRpcError> {
+    let mut expanded = params.clone();
+
+    if !params.ssh_enabled.unwrap_or(false) {
+        return Ok(expanded);
+    }
+
+    let ssh_id = match &params.ssh_connection_id {
+        Some(id) => id.clone(),
+        None => return Ok(expanded), // legacy inline SSH fields already present
+    };
+
+    let ssh_path = paths::get_app_config_dir().join("ssh_connections.json");
+    if !ssh_path.exists() {
+        return Err(JsonRpcError {
+            code: -32000,
+            message: format!("SSH connection {} not found", ssh_id),
+            data: None,
+        });
+    }
+
+    let content = tokio::task::spawn_blocking({
+        let p = ssh_path.clone();
+        move || std::fs::read_to_string(p).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e.to_string(),
+        data: None,
+    })?
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e,
+        data: None,
+    })?;
+
+    let mut all_ssh = serde_json::from_str::<Vec<SshConnection>>(&content).unwrap_or_default();
+    let target_index = all_ssh
+        .iter()
+        .position(|s| s.id == ssh_id)
+        .ok_or_else(|| JsonRpcError {
+            code: -32000,
+            message: format!("SSH connection {} not found", ssh_id),
+            data: None,
+        })?;
+
+    hydrate_ssh_profile_for_mcp(&mut all_ssh[target_index]).await?;
+    let jump_ids: Vec<String> = crate::application::tunnels::resolve_ssh_jump_chain(
+        Some(&all_ssh[target_index].id),
+        all_ssh[target_index].jump_host_id.as_deref(),
+        &all_ssh,
+    )
+    .map_err(|message| JsonRpcError {
+        code: -32000,
+        message,
+        data: None,
+    })?
+    .into_iter()
+    .map(|hop| hop.id)
+    .collect();
+
+    for hop_id in &jump_ids {
+        if let Some(hop_profile) = all_ssh.iter_mut().find(|s| &s.id == hop_id) {
+            hydrate_ssh_profile_for_mcp(hop_profile).await?;
+        }
+    }
+
+    let ssh = all_ssh[target_index].clone();
+    expanded.ssh_jump_chain = crate::application::tunnels::resolve_ssh_jump_chain(
+        Some(&ssh.id),
+        ssh.jump_host_id.as_deref(),
+        &all_ssh,
+    )
+    .map_err(|message| JsonRpcError {
+        code: -32000,
+        message,
+        data: None,
+    })?;
 
     expanded.ssh_host = Some(ssh.host);
     expanded.ssh_port = Some(ssh.port);
@@ -187,6 +223,7 @@ async fn expand_ssh_params_for_mcp(
     expanded.ssh_password = ssh.password;
     expanded.ssh_key_file = ssh.key_file;
     expanded.ssh_key_passphrase = ssh.key_passphrase;
+    expanded.ssh_allow_passphrase_prompt = ssh.allow_passphrase_prompt;
 
     Ok(expanded)
 }

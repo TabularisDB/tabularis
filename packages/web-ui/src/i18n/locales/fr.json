@@ -1712,6 +1712,12 @@
     "manageDesc": "Tunnels SSH réutilisables pour vos connexions aux bases de données. Les mots de passe et phrases secrètes sont stockés dans le trousseau du système.",
     "deleteInUse_one": "Elle est utilisée par {{count}} connexion enregistrée, qui ne passera plus par ce tunnel.",
     "deleteInUse_other": "Elle est utilisée par {{count}} connexions enregistrées, qui ne passeront plus par ce tunnel.",
+    "jumpHost": "Hôte de rebond (Bastion)",
+    "jumpHostNone": "Aucun (Connexion directe)",
+    "jumpHostHint": "Facultatif. Acheminer cette connexion SSH via un autre profil SSH enregistré.",
+    "viaJumpHost": "Via {{chain}}",
+    "deleteBlockedByJumpHost": "Impossible de supprimer tant qu'utilisé comme hôte de rebond par : {{names}}",
+    "jumpHostUnavailable": "Indisponible",
     "errors": {
       "connectionRequired": "Sélectionnez une connexion SSH ou configurez-en une en ligne",
       "connectionMissing": "La connexion SSH sélectionnée n’existe plus",

@@ -664,7 +664,27 @@ fn apply_export_payload_locked(
         }
     }
 
+    // Validate merged SSH jump-host links before writing any secrets or files.
+    {
+        let mut candidate_ssh = current_ssh.clone();
+        for mut connection in payload.ssh_connections.clone() {
+            connection.jump_host_id =
+                crate::application::tunnels::normalize_optional_id(connection.jump_host_id);
+            if let Some(existing) = candidate_ssh
+                .iter_mut()
+                .find(|existing| existing.id == connection.id)
+            {
+                *existing = connection;
+            } else {
+                candidate_ssh.push(connection);
+            }
+        }
+        crate::application::tunnels::validate_all_ssh_jump_chains(&candidate_ssh)?;
+    }
+
     for mut connection in payload.ssh_connections {
+        connection.jump_host_id =
+            crate::application::tunnels::normalize_optional_id(connection.jump_host_id);
         persist_imported_ssh_secrets(runtime, credential_cache, &mut connection)?;
         if let Some(existing) = current_ssh
             .iter_mut()

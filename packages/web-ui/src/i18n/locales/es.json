@@ -1705,6 +1705,12 @@
     "manageDesc": "Túneles SSH reutilizables para tus conexiones de base de datos. Las contraseñas y frases de acceso se guardan en el llavero del sistema.",
     "deleteInUse_one": "La usa {{count}} conexión guardada, que dejará de conectarse a través de este túnel.",
     "deleteInUse_other": "La usan {{count}} conexiones guardadas, que dejarán de conectarse a través de este túnel.",
+    "jumpHost": "Host de salto (Bastión)",
+    "jumpHostNone": "Ninguno (Conexión directa)",
+    "jumpHostHint": "Opcional. Enruta esta conexión SSH a través de otro perfil SSH guardado.",
+    "viaJumpHost": "Vía {{chain}}",
+    "deleteBlockedByJumpHost": "No se puede eliminar mientras lo usen como host de salto: {{names}}",
+    "jumpHostUnavailable": "No disponible",
     "errors": {
       "connectionRequired": "Selecciona una conexión SSH o configura una en línea",
       "connectionMissing": "La conexión SSH seleccionada ya no existe",

@@ -272,6 +272,7 @@ mod tests {
         Some(TunnelLease {
             key: "user@bastion:22:db->5432".into(),
             generation,
+            parent_hops: Vec::new(),
         })
     }
 

@@ -1688,6 +1688,12 @@
     "savedInKeychain": "パスワードをシステムのキーチェーンに保存しました",
     "manageDesc": "データベース接続で再利用できるSSHトンネルです。パスワードとパスフレーズはシステムのキーチェーンに保存されます。",
     "deleteInUse_other": "この接続は{{count}}件の保存済みデータベース接続で使用されており、削除するとこのトンネル経由で接続できなくなります。",
+    "jumpHost": "ジャンプホスト (Bastion)",
+    "jumpHostNone": "なし (直接接続)",
+    "jumpHostHint": "任意。保存済みの別の SSH プロファイル経由でこの SSH 接続をルーティングします。",
+    "viaJumpHost": "経由: {{chain}}",
+    "deleteBlockedByJumpHost": "次のプロファイルがジャンプホストとして使用しているため削除できません: {{names}}",
+    "jumpHostUnavailable": "利用不可",
     "errors": {
       "connectionRequired": "SSH 接続を選択するか、インラインで設定してください",
       "connectionMissing": "選択された SSH 接続は存在しません",

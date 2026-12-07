@@ -1745,6 +1745,12 @@
     "manageDesc": "Reusable SSH tunnels for your database connections. Passwords and passphrases are stored in the system keychain.",
     "deleteInUse_one": "It is used by {{count}} saved database connection, which will no longer connect through this tunnel.",
     "deleteInUse_other": "It is used by {{count}} saved database connections, which will no longer connect through this tunnel.",
+    "jumpHost": "Jump Host (Bastion)",
+    "jumpHostNone": "None (Direct connection)",
+    "jumpHostHint": "Optional. Route this SSH connection through another saved SSH profile.",
+    "viaJumpHost": "Via {{chain}}",
+    "deleteBlockedByJumpHost": "Cannot delete while used as a jump host by: {{names}}",
+    "jumpHostUnavailable": "Unavailable",
     "errors": {
       "connectionRequired": "Select an SSH connection or configure one inline",
       "connectionMissing": "The selected SSH connection no longer exists",

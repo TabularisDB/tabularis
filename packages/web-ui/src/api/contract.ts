@@ -238,6 +238,7 @@ export interface SshConnection {
     key_passphrase?: string;
     allow_passphrase_prompt?: boolean;
     save_in_keychain?: boolean;
+    jump_host_id?: string;
 }
 
 export type SshConnectionInput = Partial<Omit<SshConnection, 'id' | 'name'>>;

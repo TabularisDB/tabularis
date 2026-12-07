@@ -52,7 +52,12 @@ import {useSettings} from '@/hooks/useSettings';
 import {usePluginSlotRegistry} from '@/hooks/usePluginSlotRegistry';
 import {Modal} from '@/components/ui/Modal';
 import {SqlEditorWrapper} from '@/components/ui/SqlEditorWrapper';
-import {loadSshConnections, testSshConnection, type SshConnection} from '@/utils/ssh';
+import {
+    loadSshConnections,
+    testSshConnection,
+    formatJumpChainLabel,
+    type SshConnection,
+} from '@/utils/ssh';
 import {
     loadK8sConnections,
     getK8sContexts,
@@ -4461,23 +4466,37 @@ export const NewConnectionModal = ({
                                     searchable={false}
                                 />
                             </div>
-                            {formData.ssh_connection_id && (
-                                <div className="space-y-1">
-                                    <FieldInput
-                                        label={t('newConnection.sshUserOverride')}
-                                        value={formData.ssh_user}
-                                        onChange={(v) => updateSshField('ssh_user', v || undefined)}
-                                        placeholder={
-                                            sshConnections.find(
-                                                (conn) => conn.id === formData.ssh_connection_id,
-                                            )?.user || 'user'
-                                        }
-                                    />
-                                    <p className="text-[11px] text-muted">
-                                        {t('newConnection.sshUserOverrideHint')}
-                                    </p>
-                                </div>
-                            )}
+                            {formData.ssh_connection_id &&
+                                (() => {
+                                    const selectedSsh = sshConnections.find(
+                                        (conn) => conn.id === formData.ssh_connection_id,
+                                    );
+                                    const jumpChain = selectedSsh
+                                        ? formatJumpChainLabel(selectedSsh, sshConnections)
+                                        : null;
+                                    return (
+                                        <div className="space-y-1">
+                                            {jumpChain && (
+                                                <p className="text-[11px] text-accent">
+                                                    {t('sshConnections.viaJumpHost', {
+                                                        chain: jumpChain,
+                                                    })}
+                                                </p>
+                                            )}
+                                            <FieldInput
+                                                label={t('newConnection.sshUserOverride')}
+                                                value={formData.ssh_user}
+                                                onChange={(v) =>
+                                                    updateSshField('ssh_user', v || undefined)
+                                                }
+                                                placeholder={selectedSsh?.user || 'user'}
+                                            />
+                                            <p className="text-[11px] text-muted">
+                                                {t('newConnection.sshUserOverrideHint')}
+                                            </p>
+                                        </div>
+                                    );
+                                })()}
                             <button
                                 type="button"
                                 onClick={() => setIsSshModalOpen(true)}

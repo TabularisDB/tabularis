@@ -1734,6 +1734,12 @@
         "manageDesc": "可在資料庫連線中重複使用的 SSH 隧道。密碼和口令儲存在系統鑰匙圈中。",
         "deleteInUse_one": "有 {{count}} 個已儲存的資料庫連線正在使用它，這些連線將無法再透過此通道連線。",
         "deleteInUse_other": "有 {{count}} 個已儲存的資料庫連線正在使用它，刪除後這些連線將不再通過此隧道連線。",
+        "jumpHost": "跳板機 (Bastion)",
+        "jumpHostNone": "無（直接連線）",
+        "jumpHostHint": "選填。透過另一個已儲存的 SSH 設定檔轉發此 SSH 連線。",
+        "viaJumpHost": "經由 {{chain}}",
+        "deleteBlockedByJumpHost": "無法刪除，因為以下設定檔正將其作為跳板機使用：{{names}}",
+        "jumpHostUnavailable": "無法使用",
         "errors": {
             "connectionRequired": "請選擇一個 SSH 連線或內嵌設定",
             "connectionMissing": "所選的 SSH 連線已不存在",

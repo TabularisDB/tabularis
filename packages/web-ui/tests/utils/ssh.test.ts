@@ -4,6 +4,9 @@ import {
     validateSshConnection,
     formatSshConnectionString,
     testSshConnection,
+    getAvailableJumpHosts,
+    formatJumpChainLabel,
+    MAX_SSH_JUMP_HOPS,
     type SshConnection,
 } from '@/utils/ssh';
 
@@ -500,6 +503,52 @@ describe('ssh', () => {
                 }),
             });
             expect(result).toBe('SSH connection successful');
+        });
+    });
+
+    describe('jump host helpers', () => {
+        const makeProfile = (id: string, name: string, jump_host_id?: string): SshConnection => ({
+            id,
+            name,
+            host: `${id}.internal`,
+            port: 22,
+            user: 'deploy',
+            auth_type: 'ssh_key',
+            jump_host_id,
+        });
+
+        it('excludes self, cyclic descendants, and candidates exceeding max hops', () => {
+            const a = makeProfile('a', 'Outer');
+            const b = makeProfile('b', 'Mid', 'a');
+            const c = makeProfile('c', 'Inner', 'b');
+            const d = makeProfile('d', 'Standalone');
+
+            // Editing `a`: cannot pick `a` (self), `b` or `c` (would create cycle), only `d`
+            expect(getAvailableJumpHosts([a, b, c, d], 'a').map((p) => p.id)).toEqual(['d']);
+            // Editing `b`: cannot pick `b` (self) or `c` (cycle), can pick `a` or `d`
+            expect(getAvailableJumpHosts([a, b, c, d], 'b').map((p) => p.id)).toEqual(['a', 'd']);
+
+            // Max hops guard: chain of 5 hops means a new profile cannot jump through hop-5
+            const chain: SshConnection[] = [];
+            for (let i = 0; i <= MAX_SSH_JUMP_HOPS; i++) {
+                chain.push(makeProfile(`h${i}`, `Hop ${i}`, i > 0 ? `h${i - 1}` : undefined));
+            }
+            const availableForNew = getAvailableJumpHosts(chain, null).map((p) => p.id);
+            expect(availableForNew).toContain('h0');
+            expect(availableForNew).toContain(`h${MAX_SSH_JUMP_HOPS - 1}`);
+            expect(availableForNew).not.toContain(`h${MAX_SSH_JUMP_HOPS}`);
+        });
+
+        it('formats jump chain outermost-first and returns null for direct profiles', () => {
+            const outer = makeProfile('outer', 'Corp Bastion');
+            const mid = makeProfile('mid', 'Region Gate', 'outer');
+            const inner = makeProfile('inner', 'DB Gate', 'mid');
+
+            expect(formatJumpChainLabel(outer, [outer, mid, inner])).toBeNull();
+            expect(formatJumpChainLabel(mid, [outer, mid, inner])).toBe('Corp Bastion');
+            expect(formatJumpChainLabel(inner, [outer, mid, inner])).toBe(
+                'Corp Bastion \u2192 Region Gate',
+            );
         });
     });
 });

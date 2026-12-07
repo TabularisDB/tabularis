@@ -40,15 +40,20 @@ vi.mock('lucide-react', () => ({
     Search: () => null,
 }));
 
-vi.mock('@/utils/ssh', () => ({
-    loadSshConnections: () => sshMocks.loadSshConnections(),
-    saveSshConnection: (name: string, ssh: unknown) => sshMocks.saveSshConnection(name, ssh),
-    updateSshConnection: (id: string, name: string, ssh: unknown) =>
-        sshMocks.updateSshConnection(id, name, ssh),
-    deleteSshConnection: (id: string) => sshMocks.deleteSshConnection(id),
-    testSshConnection: (ssh: unknown, options: unknown) => sshMocks.testSshConnection(ssh, options),
-    validateSshConnection: sshMocks.validateSshConnection,
-}));
+vi.mock('@/utils/ssh', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/utils/ssh')>();
+    return {
+        ...actual,
+        loadSshConnections: () => sshMocks.loadSshConnections(),
+        saveSshConnection: (name: string, ssh: unknown) => sshMocks.saveSshConnection(name, ssh),
+        updateSshConnection: (id: string, name: string, ssh: unknown) =>
+            sshMocks.updateSshConnection(id, name, ssh),
+        deleteSshConnection: (id: string) => sshMocks.deleteSshConnection(id),
+        testSshConnection: (ssh: unknown, options: unknown) =>
+            sshMocks.testSshConnection(ssh, options),
+        validateSshConnection: sshMocks.validateSshConnection,
+    };
+});
 
 const CONNECTIONS: SshConnection[] = [
     {
@@ -190,5 +195,112 @@ describe('SshConnectionsManager', () => {
         fireEvent.click(screen.getByTitle('sshConnections.delete'));
         await screen.findByText('sshConnections.confirmDelete');
         expect(screen.queryByText(/deleteInUse/)).not.toBeInTheDocument();
+    });
+
+    it('renders jump-host chain on cards and blocks deleting referenced jump hosts', async () => {
+        const bastion: SshConnection = {
+            id: 'ssh-bastion',
+            name: 'Corp Bastion',
+            host: 'bastion.internal',
+            port: 22,
+            user: 'jump',
+            auth_type: 'ssh_key',
+        };
+        const target: SshConnection = {
+            id: 'ssh-target',
+            name: 'Prod DB Gate',
+            host: 'db-gate.internal',
+            port: 22,
+            user: 'dbuser',
+            auth_type: 'password',
+            jump_host_id: 'ssh-bastion',
+        };
+        sshMocks.loadSshConnections.mockResolvedValue([bastion, target]);
+
+        render(<SshConnectionsManager />);
+        expect(await screen.findByText('Corp Bastion')).toBeInTheDocument();
+        expect(screen.getByText('Prod DB Gate')).toBeInTheDocument();
+        expect(screen.getByText('sshConnections.viaJumpHost')).toBeInTheDocument();
+
+        const blockedBtn = screen.getByRole('button', {
+            name: 'sshConnections.deleteBlockedByJumpHost',
+        });
+        expect(blockedBtn).toHaveAttribute('aria-disabled', 'true');
+        expect(blockedBtn).not.toBeDisabled();
+
+        // Clicking a blocked delete button surfaces the reason inline without opening ConfirmModal.
+        fireEvent.click(blockedBtn);
+        expect(screen.getByText('sshConnections.deleteBlockedByJumpHost')).toBeInTheDocument();
+        expect(screen.queryByText('sshConnections.confirmDelete')).not.toBeInTheDocument();
+
+        const allowedBtn = screen.getByRole('button', {name: 'sshConnections.delete'});
+        expect(allowedBtn).not.toHaveAttribute('aria-disabled');
+    });
+
+    it('preserves an unavailable saved jump_host_id as a labeled option when editing', async () => {
+        const broken: SshConnection = {
+            id: 'ssh-broken',
+            name: 'Broken Gate',
+            host: 'gate.internal',
+            port: 22,
+            user: 'deploy',
+            auth_type: 'password',
+            jump_host_id: 'deleted-bastion-id',
+        };
+        sshMocks.loadSshConnections.mockResolvedValue([broken]);
+
+        render(<SshConnectionsManager />);
+        await screen.findByText('Broken Gate');
+        fireEvent.click(screen.getByTitle('sshConnections.edit'));
+
+        expect(
+            screen.getByRole('button', {name: 'sshConnections.jumpHostUnavailable'}),
+        ).toBeInTheDocument();
+    });
+
+    it('saves selected jump_host_id when creating a profile', async () => {
+        sshMocks.validateSshConnection.mockReturnValue({isValid: true});
+        sshMocks.saveSshConnection.mockResolvedValue({
+            id: 'ssh-2',
+            name: 'DB Gate',
+            host: 'db-gate.internal',
+            port: 22,
+            user: 'deploy',
+            auth_type: 'password',
+            jump_host_id: 'ssh-1',
+        });
+
+        render(<SshConnectionsManager />);
+        await screen.findByText('Prod bastion');
+
+        fireEvent.click(screen.getByText('sshConnections.createNew'));
+        fireEvent.change(screen.getByPlaceholderText('sshConnections.namePlaceholder'), {
+            target: {value: 'DB Gate'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('example.com'), {
+            target: {value: 'db-gate.internal'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('username'), {
+            target: {value: 'deploy'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.sshPasswordPlaceholder'), {
+            target: {value: 'secret'},
+        });
+
+        // Open jump-host Select and choose Prod bastion
+        fireEvent.click(screen.getByRole('button', {name: 'sshConnections.jumpHostNone'}));
+        fireEvent.click(screen.getByText('Prod bastion (deploy@bastion.example.com:22)'));
+
+        fireEvent.click(screen.getByRole('button', {name: 'sshConnections.save'}));
+
+        await waitFor(() => {
+            expect(sshMocks.saveSshConnection).toHaveBeenCalledWith(
+                'DB Gate',
+                expect.objectContaining({
+                    host: 'db-gate.internal',
+                    jump_host_id: 'ssh-1',
+                }),
+            );
+        });
     });
 });

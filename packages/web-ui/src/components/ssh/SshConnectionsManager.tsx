@@ -8,6 +8,8 @@ import {
     deleteSshConnection,
     testSshConnection,
     validateSshConnection,
+    getAvailableJumpHosts,
+    formatJumpChainLabel,
     type SshConnection,
 } from '@/utils/ssh';
 import {toErrorMessage} from '@/utils/errors';
@@ -217,6 +219,7 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
                 key_passphrase: formData.key_passphrase,
                 allow_passphrase_prompt: formData.allow_passphrase_prompt,
                 save_in_keychain: formData.save_in_keychain,
+                jump_host_id: formData.jump_host_id || undefined,
             };
 
             if (editingId) {
@@ -245,7 +248,7 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
         } catch (error) {
             console.error('Failed to save SSH connection:', error);
             setTestStatus('error');
-            setTestMessage(t('sshConnections.failSave'));
+            setTestMessage(toErrorMessage(error) || t('sshConnections.failSave'));
         }
     };
 
@@ -326,13 +329,47 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
         }
     };
 
+    const availableJumpHosts = getAvailableJumpHosts(connections, editingId);
+    const selectedJumpHostId = formData.jump_host_id?.trim() || '';
+    const selectedJumpHostMissing =
+        selectedJumpHostId !== '' &&
+        !availableJumpHosts.some((conn) => conn.id === selectedJumpHostId);
+    const staleJumpHost = selectedJumpHostMissing
+        ? connections.find((conn) => conn.id === selectedJumpHostId)
+        : undefined;
+    const jumpHostOptions = [
+        '',
+        ...(selectedJumpHostMissing ? [selectedJumpHostId] : []),
+        ...availableJumpHosts.map((conn) => conn.id),
+    ];
+    const jumpHostLabels: Record<string, string> = {
+        '': t('sshConnections.jumpHostNone'),
+        ...(selectedJumpHostMissing
+            ? {
+                  [selectedJumpHostId]: staleJumpHost
+                      ? `${staleJumpHost.name} (${t('sshConnections.jumpHostUnavailable')})`
+                      : t('sshConnections.jumpHostUnavailable'),
+              }
+            : {}),
+        ...Object.fromEntries(
+            availableJumpHosts.map((conn) => [
+                conn.id,
+                `${conn.name} (${conn.user}@${conn.host}:${conn.port})`,
+            ]),
+        ),
+    };
+
     return (
         <>
             {!isCreating ? (
                 <>
                     <div className="mb-4">
                         <button
-                            onClick={() => setIsCreating(true)}
+                            onClick={() => {
+                                setTestStatus('idle');
+                                setTestMessage('');
+                                setIsCreating(true);
+                            }}
                             className="flex items-center gap-2 px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium transition-colors"
                         >
                             <Plus size={16} />
@@ -340,70 +377,111 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
                         </button>
                     </div>
 
+                    {testStatus === 'error' && testMessage && (
+                        <div className="mb-4 p-3 rounded-lg flex items-start gap-2 text-sm border bg-accent-error/10 text-accent-error border-accent-error/25">
+                            <X size={16} className="mt-0.5 shrink-0" />
+                            <span>{testMessage}</span>
+                        </div>
+                    )}
+
                     <div className="space-y-2">
                         {connections.length === 0 ? (
                             <div className="text-center py-8 text-sm text-muted">
                                 {t('sshConnections.noConnections')}
                             </div>
                         ) : (
-                            connections.map((conn) => (
-                                <div
-                                    key={conn.id}
-                                    className="flex items-center justify-between p-3 bg-elevated border border-default rounded-lg hover:border-accent-primary/60 transition-colors"
-                                >
-                                    <div className="min-w-0">
-                                        <div className="text-sm font-semibold text-primary truncate">
-                                            {conn.name}
-                                        </div>
-                                        <div className="text-xs text-muted">
-                                            {conn.user}@{conn.host}:{conn.port}
-                                        </div>
-                                        {conn.key_file && (
-                                            <div className="text-xs text-muted mt-1 truncate">
-                                                {t('sshConnections.keyFile')}: {conn.key_file}
+                            connections.map((conn) => {
+                                const jumpChain = formatJumpChainLabel(conn, connections);
+                                const dependentNames = connections
+                                    .filter((c) => c.id !== conn.id && c.jump_host_id === conn.id)
+                                    .map((c) => c.name);
+                                const deleteBlocked = dependentNames.length > 0;
+                                const deleteLabel = deleteBlocked
+                                    ? t('sshConnections.deleteBlockedByJumpHost', {
+                                          names: dependentNames.join(', '),
+                                      })
+                                    : t('sshConnections.delete');
+                                return (
+                                    <div
+                                        key={conn.id}
+                                        className="flex items-center justify-between p-3 bg-elevated border border-default rounded-lg hover:border-accent-primary/60 transition-colors"
+                                    >
+                                        <div className="min-w-0">
+                                            <div className="text-sm font-semibold text-primary truncate">
+                                                {conn.name}
                                             </div>
-                                        )}
-                                    </div>
-                                    <div className="flex gap-1 shrink-0">
-                                        <button
-                                            onClick={() => handleQuickTest(conn)}
-                                            disabled={testingConnectionId === conn.id}
-                                            className={`p-2 rounded-lg transition-colors disabled:opacity-50 ${
-                                                testResults[conn.id] === 'success'
-                                                    ? 'text-accent-success bg-accent-success/20'
-                                                    : testResults[conn.id] === 'error'
-                                                      ? 'text-accent-error bg-accent-error/20'
-                                                      : 'text-accent-success hover:bg-accent-success/10'
-                                            }`}
-                                            title={t('sshConnections.quickTest')}
-                                        >
-                                            {testingConnectionId === conn.id ? (
-                                                <Loader2 size={16} className="animate-spin" />
-                                            ) : testResults[conn.id] === 'success' ? (
-                                                <Check size={16} />
-                                            ) : testResults[conn.id] === 'error' ? (
-                                                <XCircle size={16} />
-                                            ) : (
-                                                <Zap size={16} />
+                                            <div className="text-xs text-muted">
+                                                {conn.user}@{conn.host}:{conn.port}
+                                            </div>
+                                            {jumpChain && (
+                                                <div className="text-xs text-accent mt-1 truncate">
+                                                    {t('sshConnections.viaJumpHost', {
+                                                        chain: jumpChain,
+                                                    })}
+                                                </div>
                                             )}
-                                        </button>
-                                        <button
-                                            onClick={() => handleEdit(conn)}
-                                            className="p-2 text-accent hover:bg-accent-primary/10 rounded-lg transition-colors"
-                                            title={t('sshConnections.edit')}
-                                        >
-                                            <Edit2 size={16} />
-                                        </button>
-                                        <button
-                                            onClick={() => requestDelete(conn.id)}
-                                            className="p-2 text-accent-error hover:bg-accent-error/10 rounded-lg transition-colors"
-                                            title={t('sshConnections.delete')}
-                                        >
-                                            <Trash2 size={16} />
-                                        </button>
+                                            {conn.key_file && (
+                                                <div className="text-xs text-muted mt-1 truncate">
+                                                    {t('sshConnections.keyFile')}: {conn.key_file}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div className="flex gap-1 shrink-0">
+                                            <button
+                                                onClick={() => handleQuickTest(conn)}
+                                                disabled={testingConnectionId === conn.id}
+                                                className={`p-2 rounded-lg transition-colors disabled:opacity-50 ${
+                                                    testResults[conn.id] === 'success'
+                                                        ? 'text-accent-success bg-accent-success/20'
+                                                        : testResults[conn.id] === 'error'
+                                                          ? 'text-accent-error bg-accent-error/20'
+                                                          : 'text-accent-success hover:bg-accent-success/10'
+                                                }`}
+                                                title={t('sshConnections.quickTest')}
+                                            >
+                                                {testingConnectionId === conn.id ? (
+                                                    <Loader2 size={16} className="animate-spin" />
+                                                ) : testResults[conn.id] === 'success' ? (
+                                                    <Check size={16} />
+                                                ) : testResults[conn.id] === 'error' ? (
+                                                    <XCircle size={16} />
+                                                ) : (
+                                                    <Zap size={16} />
+                                                )}
+                                            </button>
+                                            <button
+                                                onClick={() => handleEdit(conn)}
+                                                className="p-2 text-accent hover:bg-accent-primary/10 rounded-lg transition-colors"
+                                                title={t('sshConnections.edit')}
+                                            >
+                                                <Edit2 size={16} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    if (deleteBlocked) {
+                                                        setTestStatus('error');
+                                                        setTestMessage(deleteLabel);
+                                                        return;
+                                                    }
+                                                    requestDelete(conn.id);
+                                                }}
+                                                aria-disabled={deleteBlocked || undefined}
+                                                aria-label={deleteLabel}
+                                                className={clsx(
+                                                    'p-2 text-accent-error rounded-lg transition-colors',
+                                                    deleteBlocked
+                                                        ? 'opacity-40 cursor-not-allowed'
+                                                        : 'hover:bg-accent-error/10',
+                                                )}
+                                                title={deleteLabel}
+                                            >
+                                                <Trash2 size={16} />
+                                            </button>
+                                        </div>
                                     </div>
-                                </div>
-                            ))
+                                );
+                            })
                         )}
                     </div>
                 </>
@@ -439,6 +517,20 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
                         onChange={(val) => updateField('user', val)}
                         placeholder="username"
                     />
+
+                    <div className="flex flex-col">
+                        <label className={LabelClass}>{t('sshConnections.jumpHost')}</label>
+                        <Select
+                            value={selectedJumpHostId}
+                            options={jumpHostOptions}
+                            labels={jumpHostLabels}
+                            onChange={(val) => updateField('jump_host_id', val || undefined)}
+                            searchable={false}
+                        />
+                        <span className="text-xs text-muted mt-1">
+                            {t('sshConnections.jumpHostHint')}
+                        </span>
+                    </div>
 
                     <div className="flex flex-col">
                         <label className={LabelClass}>{t('sshConnections.authType')}</label>

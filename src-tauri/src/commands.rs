@@ -539,6 +539,7 @@ mod tests {
                 key_passphrase: None,
                 allow_passphrase_prompt: None,
                 save_in_keychain: Some(save_in_keychain),
+                jump_host_id: None,
             }
         }
 

@@ -110,6 +110,7 @@ pub fn apply(
     };
     let mut group_ids: HashMap<String, String> = HashMap::new();
     let mut profile_ids: HashMap<String, String> = HashMap::new();
+    let mut ssh_ids: HashMap<String, String> = HashMap::new();
     // Original payload group ids to preserve verbatim (with their ancestor
     // chain) for connections that keep their source group.
     let mut keep_original: HashSet<String> = HashSet::new();
@@ -180,14 +181,17 @@ pub fn apply(
                 .insert(new_conn.id.clone(), secrets.clone());
         }
 
-        // Remap the linked SSH record to a fresh id so the copy doesn't share
-        // (and later clobber) the original's keychain entry.
+        // Remap the linked SSH record (and any jump-host chain it depends on)
+        // to fresh ids so copies never share or clobber the originals' keychain entries.
         if let Some(old_ssh_id) = new_conn.params.ssh_connection_id.clone() {
-            if let Some(ssh) = payload.ssh_connections.iter().find(|s| s.id == old_ssh_id) {
-                let mut ssh_clone = ssh.clone();
-                ssh_clone.id = new_id();
-                new_conn.params.ssh_connection_id = Some(ssh_clone.id.clone());
-                out.ssh_connections.push(ssh_clone);
+            if let Some(remapped_id) = remap_ssh_chain(
+                &old_ssh_id,
+                &payload.ssh_connections,
+                &mut ssh_ids,
+                &mut out.ssh_connections,
+                &mut HashSet::new(),
+            ) {
+                new_conn.params.ssh_connection_id = Some(remapped_id);
             }
         }
 
@@ -251,6 +255,34 @@ fn include_group_chains(
             }
         }
     }
+}
+
+fn remap_ssh_chain(
+    old_id: &str,
+    source: &[crate::models::SshConnection],
+    ssh_ids: &mut HashMap<String, String>,
+    out: &mut Vec<crate::models::SshConnection>,
+    visiting: &mut HashSet<String>,
+) -> Option<String> {
+    if let Some(existing) = ssh_ids.get(old_id) {
+        return Some(existing.clone());
+    }
+    if !visiting.insert(old_id.to_string()) {
+        return None;
+    }
+    let ssh = source.iter().find(|s| s.id == old_id)?;
+    let remapped_jump = ssh
+        .jump_host_id
+        .as_deref()
+        .and_then(|jump_id| remap_ssh_chain(jump_id, source, ssh_ids, out, visiting));
+    let fresh_id = new_id();
+    let mut ssh_clone = ssh.clone();
+    ssh_clone.id = fresh_id.clone();
+    ssh_clone.jump_host_id = remapped_jump;
+    ssh_ids.insert(old_id.to_string(), fresh_id.clone());
+    out.push(ssh_clone);
+    visiting.remove(old_id);
+    Some(fresh_id)
 }
 
 #[cfg(test)]
@@ -489,6 +521,7 @@ mod tests {
             key_passphrase: None,
             allow_passphrase_prompt: None,
             save_in_keychain: Some(false),
+            jump_host_id: None,
         });
 
         let out = apply(&p, &[res(0, "import")], &[]);
@@ -498,6 +531,64 @@ mod tests {
         assert_eq!(
             out.connections[0].params.ssh_connection_id.as_ref(),
             Some(new_ssh_id)
+        );
+    }
+
+    #[test]
+    fn apply_remaps_ssh_jump_host_chain_with_fresh_ids() {
+        let mut c = conn("c1", "db", "db.internal", "app", None);
+        c.params.ssh_connection_id = Some("ssh-target".into());
+        let mut p = payload(vec![], vec![c]);
+        p.ssh_connections.push(SshConnection {
+            id: "ssh-bastion".into(),
+            name: "bastion".into(),
+            host: "bastion.internal".into(),
+            port: 22,
+            user: "deploy".into(),
+            auth_type: Some("password".into()),
+            password: None,
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: None,
+            save_in_keychain: Some(false),
+            jump_host_id: None,
+        });
+        p.ssh_connections.push(SshConnection {
+            id: "ssh-target".into(),
+            name: "target".into(),
+            host: "db-gate.internal".into(),
+            port: 22,
+            user: "deploy".into(),
+            auth_type: Some("password".into()),
+            password: None,
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: None,
+            save_in_keychain: Some(false),
+            jump_host_id: Some("ssh-bastion".into()),
+        });
+
+        let out = apply(&p, &[res(0, "import")], &[]);
+        assert_eq!(out.ssh_connections.len(), 2);
+        let imported_bastion = out
+            .ssh_connections
+            .iter()
+            .find(|s| s.name == "bastion")
+            .unwrap();
+        let imported_target = out
+            .ssh_connections
+            .iter()
+            .find(|s| s.name == "target")
+            .unwrap();
+        assert_ne!(imported_bastion.id, "ssh-bastion");
+        assert_ne!(imported_target.id, "ssh-target");
+        assert_eq!(
+            imported_target.jump_host_id.as_deref(),
+            Some(imported_bastion.id.as_str())
+        );
+        assert_eq!(
+            out.connections[0].params.ssh_connection_id.as_deref(),
+            Some(imported_target.id.as_str())
         );
     }
 }

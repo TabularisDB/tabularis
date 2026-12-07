@@ -1646,6 +1646,12 @@
     "savedInKeychain": "密码已保存到系统密钥链",
     "manageDesc": "可在数据库连接中复用的 SSH 隧道。密码和口令保存在系统钥匙串中。",
     "deleteInUse_other": "有 {{count}} 个已保存的数据库连接正在使用它，删除后这些连接将不再通过此隧道连接。",
+    "jumpHost": "跳板机 (Bastion)",
+    "jumpHostNone": "无（直接连接）",
+    "jumpHostHint": "可选。通过另一个已保存的 SSH 配置文件转发此 SSH 连接。",
+    "viaJumpHost": "经由 {{chain}}",
+    "deleteBlockedByJumpHost": "无法删除，因为以下配置文件正将其用作跳板机：{{names}}",
+    "jumpHostUnavailable": "不可用",
     "errors": {
       "connectionRequired": "请选择一个 SSH 连接或内联配置",
       "connectionMissing": "所选的 SSH 连接已不存在",
