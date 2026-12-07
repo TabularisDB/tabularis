@@ -64,7 +64,7 @@ export function OrderedDataGrid({
     // The grid remounts with a new order, so its horizontal scroll position is
     // read when the order changes and handed to the new grid.
     const scrollLeft = useRef(0);
-    const [carriedLeft, setCarriedLeft] = useState(0);
+    const [carriedLeft, setCarriedLeft] = useState<number>();
     const {onScrollLeftChange} = rest;
     const handleScrollLeftChange = useCallback(
         (left: number) => {
@@ -120,7 +120,7 @@ export function OrderedDataGrid({
         <DataGrid
             key={order ? order.join(',') : 'result-order'}
             {...rest}
-            initialScrollLeft={carriedLeft || rest.initialScrollLeft}
+            initialScrollLeft={carriedLeft ?? rest.initialScrollLeft}
             onScrollLeftChange={handleScrollLeftChange}
             columns={view ? view.columns : columns}
             data={view ? view.data : data}

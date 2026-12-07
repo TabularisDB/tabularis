@@ -626,6 +626,14 @@ describe('OrderedDataGrid keeps the horizontal scroll position across a new orde
         expect(scrollTo).not.toHaveBeenCalled();
     });
 
+    it('keeps a carried offset of zero instead of falling back to the caller one', () => {
+        const {container} = render(<OrderHost initialScrollLeft={200} />);
+        expect(scrollTo).toHaveBeenCalledTimes(1);
+        scrollRightTo(container, 0);
+        dragHeader(container, 3, 1);
+        expect(scrollTo).toHaveBeenCalledTimes(1);
+    });
+
     it('still reports the offset to the caller, and restores the one it hands in', () => {
         const onScrollLeftChange = vi.fn();
         const {container} = render(
