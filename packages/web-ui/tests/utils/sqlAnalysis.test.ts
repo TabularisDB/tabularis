@@ -441,6 +441,26 @@ WHERE id = 1`;
                     "UPDATE files SET note = 'it\\'s ok', body = 'ask where it went'",
                 ),
             ).toBe('no-where');
+            // Nested PostgreSQL block comments must not close early on an inner `*/`
+            // and expose a commented-out WHERE.
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE users SET active = 0 /* outer /* '--' */ WHERE id = 1 */",
+                ),
+            ).toBe('no-where');
+            expect(
+                classifyDangerousQuery(
+                    'UPDATE users SET active = 0 /* outer /* nested */ still comment */ WHERE id = 1',
+                ),
+            ).toBe(null);
+            // Quotes inside SQLite/MSSQL bracket identifiers must not open string
+            // literals that consume a following block comment and expose WHERE.
+            expect(
+                classifyDangerousQuery("UPDATE [O'Reilly] SET active = 0 /* don't forget WHERE */"),
+            ).toBe('no-where');
+            expect(classifyDangerousQuery("UPDATE [O'Reilly] SET active = 0 WHERE id = 1")).toBe(
+                null,
+            );
         });
 
         it('classifies the statement that EXPLAIN ANALYZE runs', () => {
@@ -676,5 +696,8 @@ describe('isReadOnlyQuery', () => {
         expect(isReadOnlyQuery('SELECT $$ insert into $$')).toBe(false);
         expect(isReadOnlyQuery('SELECT [into] FROM t')).toBe(false);
         expect(isReadOnlyQuery('SELECT 1 # into')).toBe(false);
+        // A quote inside a MySQL `#` comment ends at the newline, so a subsequent
+        // write statement in the batch stays visible.
+        expect(isReadOnlyQuery("SELECT 1 # '\n; DELETE FROM t; -- ")).toBe(false);
     });
 });
