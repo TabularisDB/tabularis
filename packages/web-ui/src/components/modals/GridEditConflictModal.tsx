@@ -5,6 +5,7 @@ import {Modal} from '@/components/ui/Modal';
 import type {RowConflictResolution, RowEditConflict} from '@/utils/gridConflicts';
 
 interface GridEditConflictModalProps {
+    batchId?: string | number;
     isOpen: boolean;
     conflicts: RowEditConflict[];
     savedCount: number;
@@ -43,6 +44,7 @@ function formatPkSummary(pkVal: Record<string, unknown>): string {
 }
 
 export const GridEditConflictModal = ({
+    batchId,
     isOpen,
     conflicts,
     savedCount,
@@ -53,7 +55,7 @@ export const GridEditConflictModal = ({
     const {t} = useTranslation();
     const titleId = useId();
     const descriptionId = useId();
-    const conflictsKey = `${isOpen ? 'open' : 'closed'}:${conflicts.map((conflict) => conflict.rowKey).join('|')}`;
+    const conflictsKey = `${batchId ?? ''}:${isOpen ? 'open' : 'closed'}:${conflicts.map((conflict) => conflict.rowKey).join('|')}`;
     const [selectionState, setSelectionState] = useState<{
         key: string;
         map: Record<string, RowConflictResolution>;

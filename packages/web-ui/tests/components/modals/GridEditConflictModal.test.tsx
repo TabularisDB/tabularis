@@ -120,4 +120,59 @@ describe('GridEditConflictModal', () => {
         fireEvent.click(screen.getByRole('button', {name: 'common.cancel'}));
         expect(onClose).toHaveBeenCalledTimes(1);
     });
+
+    it('resets per-row selections when batchId changes even with identical row keys', () => {
+        const {rerender} = render(
+            <GridEditConflictModal
+                batchId={1}
+                isOpen
+                conflicts={conflicts}
+                savedCount={0}
+                onClose={onClose}
+                onResolve={onResolve}
+            />,
+        );
+
+        const overwriteButtons = screen.getAllByRole('button', {
+            name: 'dataGrid.conflict.actionOverwrite',
+        });
+        fireEvent.click(overwriteButtons[0]);
+        expect(overwriteButtons[0]).toHaveAttribute('aria-pressed', 'true');
+
+        // Re-render with the same batchId while busy — selection must persist.
+        rerender(
+            <GridEditConflictModal
+                batchId={1}
+                isOpen
+                conflicts={conflicts}
+                savedCount={0}
+                busy
+                onClose={onClose}
+                onResolve={onResolve}
+            />,
+        );
+        expect(
+            screen.getAllByRole('button', {name: 'dataGrid.conflict.actionOverwrite'})[0],
+        ).toHaveAttribute('aria-pressed', 'true');
+
+        // New batchId with identical conflicts — selection must reset to skip.
+        rerender(
+            <GridEditConflictModal
+                batchId={2}
+                isOpen
+                conflicts={conflicts}
+                savedCount={0}
+                onClose={onClose}
+                onResolve={onResolve}
+            />,
+        );
+        expect(
+            screen.getAllByRole('button', {name: 'dataGrid.conflict.actionOverwrite'})[0],
+        ).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.conflict.applyResolutions'}));
+        expect(onResolve).toHaveBeenCalledWith({
+            '{"id":2}': 'skip',
+            '{"id":3}': 'skip',
+        });
+    });
 });

@@ -1,7 +1,7 @@
 import type {TableColumn} from '@/types/editor';
 import type {DriverCapabilities} from '@/types/plugins';
 import {isBlobWireFormat} from './blob';
-import {USE_DEFAULT_SENTINEL} from './dataGrid';
+import {buildPkMap, serializePkKey, USE_DEFAULT_SENTINEL} from './dataGrid';
 import {speaksGenericSql} from './driverCapabilities';
 import {quoteIdentifier, quoteTableRef} from './identifiers';
 import {buildKeylessUpdatePlan, isComparableColumn} from './rowIdentity';
@@ -105,6 +105,70 @@ export function buildRowOriginalValues(
         }
     }
     return out;
+}
+
+/**
+ * Captures a cell's loaded value at edit-staging time so subsequent grid
+ * refreshes (e.g. after Skip or mixed-success dismissal) cannot overwrite the
+ * expected original value with newer server state. Existing captured columns
+ * are never overwritten until explicitly released.
+ */
+export function captureStagedOriginalValue(params: {
+    tabOriginals: Map<string, Record<string, unknown>>;
+    rowKey: string;
+    pkVal: Record<string, unknown>;
+    colName: string;
+    result?: {columns: string[]; rows: unknown[][]} | null;
+    keyColumns?: string[] | null;
+}): void {
+    const {tabOriginals, rowKey, pkVal, colName, result, keyColumns} = params;
+    let rowOrig = tabOriginals.get(rowKey);
+    if (rowOrig && Object.prototype.hasOwnProperty.call(rowOrig, colName)) {
+        return;
+    }
+    if (!result) return;
+
+    const keyCols = keyColumns && keyColumns.length > 0 ? keyColumns : Object.keys(pkVal);
+    if (keyCols.length === 0) return;
+
+    const keyIndices = keyCols.map((c) => result.columns.indexOf(c));
+    if (keyIndices.some((i) => i === -1)) return;
+
+    const loadedRow = result.rows.find(
+        (row) => serializePkKey(buildPkMap(keyCols, row, keyIndices)) === rowKey,
+    );
+    if (!loadedRow) return;
+
+    const values = buildRowOriginalValues(result.columns, loadedRow, [colName]);
+    if (!Object.prototype.hasOwnProperty.call(values, colName)) return;
+
+    if (!rowOrig) {
+        rowOrig = {};
+        tabOriginals.set(rowKey, rowOrig);
+    }
+    rowOrig[colName] = values[colName];
+}
+
+/**
+ * Releases cached original value(s) for a row or column when a staged edit is
+ * discarded, saved, or overwritten.
+ */
+export function releaseStagedOriginalValue(
+    tabOriginals: Map<string, Record<string, unknown>> | undefined,
+    rowKey: string,
+    colName?: string,
+): void {
+    if (!tabOriginals) return;
+    if (colName === undefined) {
+        tabOriginals.delete(rowKey);
+        return;
+    }
+    const rowOrig = tabOriginals.get(rowKey);
+    if (!rowOrig) return;
+    delete rowOrig[colName];
+    if (Object.keys(rowOrig).length === 0) {
+        tabOriginals.delete(rowKey);
+    }
 }
 
 /**

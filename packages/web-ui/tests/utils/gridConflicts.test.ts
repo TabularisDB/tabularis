@@ -4,8 +4,10 @@ import type {DriverCapabilities} from '@/types/plugins';
 import {
     buildRowOriginalValues,
     buildSelectRowByPkSql,
+    captureStagedOriginalValue,
     isOptimisticComparableValue,
     planOptimisticRowUpdates,
+    releaseStagedOriginalValue,
     saveGridEditsWithConflictHandling,
     valuesEqualForConflictCheck,
 } from '@/utils/gridConflicts';
@@ -369,6 +371,50 @@ describe('gridConflicts', () => {
             expect(pluginRunUpdate).not.toHaveBeenCalled();
             expect(pluginRes.savedRowKeys).toEqual([]);
             expect(pluginRes.errors).toHaveLength(1);
+        });
+    });
+
+    describe('captureStagedOriginalValue and releaseStagedOriginalValue', () => {
+        it('preserves initially captured values across grid refreshes until released', () => {
+            const tabOriginals = new Map<string, Record<string, unknown>>();
+            const rowKey = '{"id":1}';
+
+            // Initial grid load has Alice ('A'). User stages edit to Bob ('B').
+            captureStagedOriginalValue({
+                tabOriginals,
+                rowKey,
+                pkVal: {id: 1},
+                colName: 'name',
+                result: {columns: ['id', 'name'], rows: [[1, 'Alice']]},
+                keyColumns: ['id'],
+            });
+            expect(tabOriginals.get(rowKey)).toEqual({name: 'Alice'});
+
+            // Grid refreshes after Skip or mixed-success dismissal showing server value 'Carol' ('C').
+            // Re-staging or inspecting must NOT overwrite original 'Alice' with 'Carol'.
+            captureStagedOriginalValue({
+                tabOriginals,
+                rowKey,
+                pkVal: {id: 1},
+                colName: 'name',
+                result: {columns: ['id', 'name'], rows: [[1, 'Carol']]},
+                keyColumns: ['id'],
+            });
+            expect(tabOriginals.get(rowKey)).toEqual({name: 'Alice'});
+
+            // Explicit discard releases the cached column so future edits rebase onto Carol.
+            releaseStagedOriginalValue(tabOriginals, rowKey, 'name');
+            expect(tabOriginals.has(rowKey)).toBe(false);
+
+            captureStagedOriginalValue({
+                tabOriginals,
+                rowKey,
+                pkVal: {id: 1},
+                colName: 'name',
+                result: {columns: ['id', 'name'], rows: [[1, 'Carol']]},
+                keyColumns: ['id'],
+            });
+            expect(tabOriginals.get(rowKey)).toEqual({name: 'Carol'});
         });
     });
 });

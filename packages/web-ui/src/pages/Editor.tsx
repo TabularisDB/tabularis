@@ -51,6 +51,8 @@ import {buildKeylessUpdatePlan, resolveRowIdentity} from '@/utils/rowIdentity';
 import {
     buildRowOriginalValues,
     buildSelectRowByPkSql,
+    captureStagedOriginalValue,
+    releaseStagedOriginalValue,
     saveGridEditsWithConflictHandling,
     type InspectedServerRow,
     type PendingRowSaveInput,
@@ -1623,6 +1625,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (!backgroundRefresh) {
                     scrollTopByTabIdRef.current.delete(targetTabId);
                     clearEntryScrollTops(targetTabId);
+                    if (!preservePendingChanges?.pendingChanges) {
+                        pendingOriginalValuesRef.current.delete(targetTabId);
+                    }
                 }
 
                 const shouldRecordHistory =
@@ -3741,7 +3746,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Functional update: rapid successive calls (e.g. a multi-cell paste)
             // must each see the previous call's result, not a stale snapshot.
             updateTab(tabId, (currentTab) => {
-                const pkKey = serializePkKey(pkVal as Record<string, unknown>);
+                const pkObj = pkVal as Record<string, unknown>;
+                const pkKey = serializePkKey(pkObj);
                 const currentPending = currentTab.pendingChanges || {};
                 const rowEntry = currentPending[pkKey] || {
                     pkOriginalValue: pkVal,
@@ -3754,7 +3760,32 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (value === undefined) {
                     // Remove change
                     delete newChanges[colName];
+                    releaseStagedOriginalValue(
+                        pendingOriginalValuesRef.current.get(tabId),
+                        pkKey,
+                        colName,
+                    );
                 } else {
+                    // Capture original column value when staging so refreshes or
+                    // Skip resolution cannot overwrite the expected value later.
+                    let originalsMap = pendingOriginalValuesRef.current.get(tabId);
+                    if (!originalsMap) {
+                        originalsMap = new Map();
+                        pendingOriginalValuesRef.current.set(tabId, originalsMap);
+                    }
+                    const keyCols = resolveRowIdentity(
+                        currentTab.pkColumns,
+                        currentTab.columnMetadata,
+                        currentTab.result?.columns,
+                    )?.columns;
+                    captureStagedOriginalValue({
+                        tabOriginals: originalsMap,
+                        rowKey: pkKey,
+                        pkVal: pkObj,
+                        colName,
+                        result: currentTab.result,
+                        keyColumns: keyCols,
+                    });
                     // Update change
                     newChanges[colName] = value;
                 }
@@ -4677,12 +4708,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     pendingOriginalValuesRef.current.set(activeTab.id, originalsMap);
                 }
                 for (const conflict of batchResult.conflicts) {
-                    if (!originalsMap.has(conflict.rowKey)) {
-                        const orig: Record<string, unknown> = {};
-                        for (const cell of conflict.cells) {
-                            orig[cell.colName] = cell.originalValue;
+                    const existing = originalsMap.get(conflict.rowKey) ?? {};
+                    let updated = false;
+                    for (const cell of conflict.cells) {
+                        if (!Object.prototype.hasOwnProperty.call(existing, cell.colName)) {
+                            existing[cell.colName] = cell.originalValue;
+                            updated = true;
                         }
-                        originalsMap.set(conflict.rowKey, orig);
+                    }
+                    if (!originalsMap.has(conflict.rowKey) || updated) {
+                        originalsMap.set(conflict.rowKey, existing);
                     }
                 }
                 updateTab(activeTab.id, {
@@ -5078,6 +5113,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 Date.now(),
                 {coalesce: false},
             );
+            pendingOriginalValuesRef.current.delete(activeTab.id);
             updateActiveTab({
                 pendingChanges: undefined,
                 pendingDeletions: undefined,
@@ -5112,10 +5148,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const newPendingDeletions = {...(pendingDeletions || {})};
         const newPendingInsertions = {...(pendingInsertions || {})};
 
+        const tabOriginals = pendingOriginalValuesRef.current.get(activeTab.id);
         // Rollback changes and deletions (for existing rows)
         selectedPkSet.forEach((pk) => {
             delete newPendingChanges[pk];
             delete newPendingDeletions[pk];
+            tabOriginals?.delete(pk);
         });
 
         // Rollback insertions (for new rows)
@@ -7726,6 +7764,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             />
             <GridEditConflictModal
                 key={gridConflictState?.batchId ?? 0}
+                batchId={gridConflictState?.batchId}
                 isOpen={gridConflictState?.isOpen ?? false}
                 conflicts={gridConflictState?.conflicts ?? []}
                 savedCount={gridConflictState?.savedCount ?? 0}
