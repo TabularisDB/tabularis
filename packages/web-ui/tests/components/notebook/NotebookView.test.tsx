@@ -3158,6 +3158,30 @@ describe('NotebookView', () => {
             },
         );
 
+        it('fails a cell whose connection closes while it waits for confirmation', async () => {
+            openWarehouse();
+            const guard = Promise.withResolvers<boolean>();
+            fixtures.guardQuery.mockReturnValueOnce(guard.promise);
+            const view = renderNotebook({
+                cells: [sqlCell('remote', 'SELECT 1', {connectionId: warehouse})],
+            });
+            await click('Run remote');
+            expect(fixtures.guardQuery).toHaveBeenCalledTimes(1);
+
+            fixtures.database.connectionDataMap = {
+                [warehouse]: {
+                    ...fixtures.database.connectionDataMap[warehouse],
+                    isConnected: false,
+                },
+            };
+            fixtures.database.openConnectionIds = [connectionId];
+            view.rerender(notebookView());
+            await act(async () => guard.resolve(true));
+
+            expect(mockInvoke).not.toHaveBeenCalled();
+            expect(savedCell('remote').error).toBe('editor.notebook.execution.connectionClosed');
+        });
+
         it('applies the read-only policy of the cell connection, not the notebook one', async () => {
             openWarehouse({read_only: true});
             fixtures.database.connections.push({

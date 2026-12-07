@@ -599,6 +599,22 @@ describe('NotebookCellWrapper connection picker', () => {
         expect(onConnectionChange).toHaveBeenCalledExactlyOnceWith('');
     });
 
+    it('shows an override equal to the notebook connection as the notebook connection', () => {
+        const props = makeProps();
+        render(
+            <NotebookCellWrapper
+                {...props}
+                cell={{...props.cell, connectionId: 'home'}}
+                notebookConnectionId="home"
+                connectionOptions={options}
+                onConnectionChange={vi.fn()}
+            />,
+        );
+        const trigger = screen.getByRole('button', {name: label});
+        expect(trigger).toHaveTextContent('editor.notebook.connection.notebook');
+        expect(trigger).not.toHaveAttribute('aria-invalid');
+    });
+
     it('shows a deleted connection as an invalid choice instead of another connection', () => {
         const props = makeProps();
         render(

@@ -399,6 +399,48 @@ describe('NotebookView typed parameters', () => {
         await waitFor(() => expect(executedQueries()).toEqual(['SELECT * FROM orders']));
     });
 
+    it('allows typed parameters when a cell runs on a connection that takes them', async () => {
+        fixtures.database.activeCapabilities = {sql_dialect: 'mssql'};
+        const other = {
+            connections: [{id: 'lite', name: 'Lite', params: {driver: 'sqlite', database: 'l'}}],
+            connectionDataMap: {
+                lite: {
+                    driver: 'sqlite',
+                    capabilities: sqliteDriver,
+                    isConnected: true,
+                    selectedDatabases: [],
+                    activeSchema: null,
+                },
+            },
+            openConnectionIds: [connectionId, 'lite'],
+        };
+        Object.assign(fixtures.database, other);
+        try {
+            renderNotebook({
+                params: typedParams,
+                cells: [
+                    sqlCell('home', 'SELECT @name'),
+                    sqlCell('lite', 'SELECT @name', {connectionId: 'lite'}),
+                ],
+            });
+            expect(row('tbl').getByRole('button', {name: `${K}.type`})).toBeEnabled();
+
+            // Each cell still checks typed parameters against its own connection.
+            await click('Run home');
+            expect(savedCell('home').error).toBe(`${K}.errors.unsupported @name`);
+            expect(mockInvoke).not.toHaveBeenCalled();
+
+            await click('Run lite');
+            await waitFor(() =>
+                expect(executedQueries()).toEqual([String.raw`SELECT 'O''Brien \ x'`]),
+            );
+        } finally {
+            for (const key of Object.keys(other)) {
+                delete (fixtures.database as Record<string, unknown>)[key];
+            }
+        }
+    });
+
     it('drops the drafts of a notebook that an import replaces', async () => {
         renderNotebook({
             params: [{name: 'limit', value: '10', type: 'number'}],

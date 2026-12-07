@@ -150,8 +150,6 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             }),
         [activeCapabilities, activeDriver, connectionId, effectiveSchema, selectedDatabases],
     );
-    // Lets notebook parameters skip `@name` inside string literals and comments.
-    const typedParamsSupported = supportsTypedParams(notebookTarget.syntax);
     /** Where a SQL cell runs. Never falls back to the notebook connection. */
     const resolveTarget = useCallback(
         (cell: NotebookCell) => {
@@ -230,6 +228,11 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     // Undo/redo history (autosave means edits are otherwise irreversible).
     const [history, setHistory] = useState<NotebookHistory>(createHistory);
     const historyRef = useRef<NotebookHistory>(history);
+    // The current connection state, for checks made after an await in a run.
+    const resolveTargetRef = useRef(resolveTarget);
+    useEffect(() => {
+        resolveTargetRef.current = resolveTarget;
+    }, [resolveTarget]);
     const isActiveRef = useRef(isActive);
     const [showHistory, setShowHistory] = useState(false);
     const canUndo = history.past.length > 0;
@@ -269,6 +272,13 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     }, [tab.notebookId, tab.title]);
 
     const cells = notebook?.cells ?? [];
+    // Typed parameters can be edited when any SQL cell runs on a connection
+    // that supports them. Each cell still checks its own connection on run.
+    const typedParamsSupported =
+        supportsTypedParams(notebookTarget.syntax) ||
+        cells.some(
+            (cell) => cell.type === 'sql' && supportsTypedParams(resolveTarget(cell).syntax),
+        );
     const focusedCell = cells.find((cell) => cell.id === focusedCellId);
     const focusedTarget = focusedCell ? resolveTarget(focusedCell) : notebookTarget;
     const completionTarget = focusedTarget.problem ? notebookTarget : focusedTarget;
@@ -645,6 +655,10 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                                 };
                             }
                             if (hasUnconfirmedWrite()) return failUnconfirmed();
+                            // The connection can close while the cell waits for the
+                            // guard or for an earlier cell. Check it again before sending.
+                            if (resolveTargetRef.current(cell).problem)
+                                return failBeforeSend(describeConnectionProblem(cell));
 
                             patchRuntime(id, () => ({error: undefined, result: null}));
                             const start = performance.now();
@@ -1309,6 +1323,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                                     }
                                     connectionOptions={connectionOptions}
                                     connectionProblem={targets[index].problem}
+                                    notebookConnectionId={connectionId}
                                     onConnectionChange={(id) =>
                                         // A database name belongs to the old connection.
                                         updateCell(cell.id, {

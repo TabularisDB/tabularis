@@ -36,6 +36,11 @@ interface NotebookCellWrapperProps {
     /** Other open connections the cell can run on. */
     connectionOptions?: ReadonlyArray<{id: string; name: string}>;
     connectionProblem?: CellConnectionProblem;
+    /**
+     * The notebook's own connection. A cell override equal to it, as after an
+     * import into that connection, shows as the notebook connection.
+     */
+    notebookConnectionId?: string;
     /** `''` runs the cell on the notebook connection again. */
     onConnectionChange?: (connectionId: string) => void;
     isDragging?: boolean;
@@ -68,6 +73,7 @@ export function NotebookCellWrapper({
     onSchemaChange,
     connectionOptions,
     connectionProblem,
+    notebookConnectionId,
     onConnectionChange,
     isDragging,
     dragHandleProps,
@@ -122,7 +128,9 @@ export function NotebookCellWrapper({
                 activeSchema={activeSchema}
                 selectedDatabases={selectedDatabases}
                 onSchemaChange={onSchemaChange}
-                cellConnectionId={cell.connectionId}
+                cellConnectionId={
+                    cell.connectionId === notebookConnectionId ? undefined : cell.connectionId
+                }
                 connectionOptions={connectionOptions}
                 connectionProblem={connectionProblem}
                 onConnectionChange={cell.type === 'sql' ? onConnectionChange : undefined}
