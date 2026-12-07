@@ -1784,7 +1784,9 @@
         "waiting": "正在等待您的安全金鑰 — 觸控以確認。"
     },
     "dateInput": {
-        "useShownValue": "使用此值"
+        "useShownValue": "使用此值",
+        "day": "日",
+        "month": "月"
     },
     "dataGrid": {
         "columnVisibility": {

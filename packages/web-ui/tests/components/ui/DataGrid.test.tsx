@@ -1186,7 +1186,9 @@ describe('DataGrid keyboard editing', () => {
 
             fireEvent.click(cellAt(container, 0, 1));
             fireEvent.keyDown(gridOf(container), {key: 'Enter'});
-            fireEvent.keyDown(container.querySelector('td select')!, {key: 'Enter'});
+            fireEvent.keyDown(container.querySelector('td button[aria-haspopup="listbox"]')!, {
+                key: 'Enter',
+            });
 
             expect(onPendingChange).toHaveBeenCalledTimes(1);
             expect(onPendingChange).toHaveBeenCalledWith({id: 1}, 'due', '2026-09-27');

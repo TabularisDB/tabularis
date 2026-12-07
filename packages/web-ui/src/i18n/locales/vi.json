@@ -1778,7 +1778,9 @@
     "waiting": "Đang chờ khóa bảo mật — chạm vào khóa để xác nhận."
   },
   "dateInput": {
-    "useShownValue": "Dùng giá trị này"
+    "useShownValue": "Dùng giá trị này",
+    "day": "Ngày",
+    "month": "Tháng"
   },
   "dataGrid": {
     "jumpToColumn": "Nhảy tới cột",

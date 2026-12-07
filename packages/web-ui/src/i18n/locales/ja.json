@@ -1738,7 +1738,9 @@
     "waiting": "セキュリティキーを待っています — タッチして確認してください。"
   },
   "dateInput": {
-    "useShownValue": "この値を使用"
+    "useShownValue": "この値を使用",
+    "day": "日",
+    "month": "月"
   },
   "dataGrid": {
     "jumpToColumn": "列に移動",

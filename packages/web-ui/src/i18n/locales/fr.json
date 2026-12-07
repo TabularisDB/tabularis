@@ -1762,7 +1762,9 @@
     "waiting": "En attente de votre clé de sécurité — touchez-la pour confirmer."
   },
   "dateInput": {
-    "useShownValue": "Utiliser cette valeur"
+    "useShownValue": "Utiliser cette valeur",
+    "day": "Jour",
+    "month": "Mois"
   },
   "dataGrid": {
     "jumpToColumn": "Aller à la colonne",

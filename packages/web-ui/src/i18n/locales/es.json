@@ -1755,7 +1755,9 @@
     "waiting": "Esperando tu llave de seguridad — tócala para confirmar."
   },
   "dateInput": {
-    "useShownValue": "Usar este valor"
+    "useShownValue": "Usar este valor",
+    "day": "Día",
+    "month": "Mes"
   },
   "dataGrid": {
     "jumpToColumn": "Ir a columna",
