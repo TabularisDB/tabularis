@@ -236,6 +236,12 @@ export interface DatabaseContextType {
     loadDatabaseData: (database: string, connectionId?: string) => Promise<void>;
     refreshDatabaseData: (database: string, connectionId?: string) => Promise<void>;
     setSelectedDatabases: (databases: string[], connectionId?: string) => void;
+    /**
+     * Sets the default unqualified names resolve against. For MySQL that is a
+     * database. For PostgreSQL it is a schema, and `database` scopes it to one
+     * database. `null` clears it.
+     */
+    setDefaultDatabase: (name: string | null, database?: string, connectionId?: string) => void;
     /** Fetches the schema list for one database of a schema-based multi-db
      * connection and its saved schema selection/preference (scoped to that
      * database — see `schema_storage_key` on the backend). No-op if already

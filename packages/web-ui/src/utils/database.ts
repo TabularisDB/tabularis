@@ -157,20 +157,37 @@ interface TabDatabaseTarget {
 }
 
 /**
+ * A database name that is still part of the sidebar selection.
+ *
+ * An empty selection has nothing to check, so a name is kept (a query tab
+ * opened before any database was picked, or a call with no list).
+ */
+function isListedDatabase(name: string | null | undefined, selectedDatabases: string[]): boolean {
+    return !!name && (selectedDatabases.length === 0 || selectedDatabases.includes(name));
+}
+
+/**
  * The database a tab runs on in the flat multi-database layout
  * (`usesMultiDatabaseLayout`), for the tab title and the toolbar selector.
  *
  * That layout keeps the tab's database in `schema`, but a tab opened from a
  * saved query or a history entry before #1114 (and restored from storage)
  * may carry it in `database` only, which the backend still runs the query on.
- * Reading both keeps what the tab shows on the database it runs on; only a
- * tab with neither falls back to the first selected database.
+ * Reading both keeps what the tab shows on the database it runs on. A name
+ * removed in Manage Databases is skipped, so MySQL stops resolving unqualified
+ * tables in a database that is no longer in the sidebar. The tab then uses
+ * `defaultSchema` when that schema is still listed, and otherwise the first
+ * selected database.
  */
 export function resolveFlatMultiDbTabDatabase(
     tab: TabDatabaseTarget | null | undefined,
     selectedDatabases: string[],
+    defaultSchema?: string | null,
 ): string | undefined {
-    return tab?.schema || tab?.database || selectedDatabases[0] || undefined;
+    const explicit = tab?.schema || tab?.database || '';
+    if (isListedDatabase(explicit, selectedDatabases)) return explicit;
+    if (isListedDatabase(defaultSchema, selectedDatabases)) return defaultSchema ?? undefined;
+    return selectedDatabases[0] || undefined;
 }
 
 /**
@@ -180,21 +197,33 @@ export function resolveFlatMultiDbTabDatabase(
  * In the flat multi-database layout this is the database the toolbar selector
  * shows (`resolveFlatMultiDbTabDatabase`), so a tab that carries no database
  * of its own (a console opened from the keyboard shortcut or the empty editor)
- * runs on the database it displays instead of on none, which made MySQL answer
- * "No database selected" until the same database was picked again (#1674).
- * Other layouts keep the tab's schema, falling back to the connection's
- * active schema.
+ * runs on the default schema when one is set, and otherwise on the first
+ * selected database. Running on none made MySQL answer "No database selected"
+ * until the same database was picked again (#1674).
+ *
+ * Other layouts keep the tab's schema. `selectedSchemas`, when passed, is the
+ * sidebar's schema list: a schema removed from it is not used, so a query
+ * follows the default schema that is still listed.
  */
 export function resolveTabQuerySchema(
     tab: TabDatabaseTarget | null | undefined,
     isMultiDb: boolean,
     selectedDatabases: string[],
     activeSchema: string | null | undefined,
+    selectedSchemas?: readonly string[],
 ): string | null | undefined {
     if (isMultiDb) {
-        return resolveFlatMultiDbTabDatabase(tab, selectedDatabases) ?? activeSchema;
+        return resolveFlatMultiDbTabDatabase(tab, selectedDatabases, activeSchema) ?? activeSchema;
     }
-    return tab?.schema ?? activeSchema;
+    const explicit = tab?.schema || undefined;
+    if (explicit && (selectedSchemas === undefined || selectedSchemas.includes(explicit))) {
+        return explicit;
+    }
+    if (selectedSchemas !== undefined) {
+        if (activeSchema && selectedSchemas.includes(activeSchema)) return activeSchema;
+        return selectedSchemas[0];
+    }
+    return explicit ?? activeSchema;
 }
 
 /**

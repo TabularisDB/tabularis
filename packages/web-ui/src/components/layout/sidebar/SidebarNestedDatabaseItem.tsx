@@ -64,6 +64,8 @@ interface SidebarNestedDatabaseItemProps {
     onCreateTable: (schema: string, database: string) => void;
     onCreateView: (schema: string, database: string) => void;
     onCreateTrigger: (schema: string, database: string) => void;
+    /** Sets or clears the default schema inside this database. */
+    onSetDefaultSchema?: (schema: string | null) => void;
     /** Creates a schema in this database (`CREATE SCHEMA`). */
     onCreateSchema?: () => void;
     /** Optional dump/import entry points — mirror SidebarDatabaseItem's props,
@@ -118,6 +120,7 @@ export const SidebarNestedDatabaseItem = ({
     onCreateTable,
     onCreateView,
     onCreateTrigger,
+    onSetDefaultSchema,
     onCreateSchema,
     onDump,
     onImport,
@@ -581,6 +584,7 @@ export const SidebarNestedDatabaseItem = ({
                                     onCreateTrigger={() =>
                                         onCreateTrigger(schemaName, databaseName)
                                     }
+                                    onSetDefaultSchema={onSetDefaultSchema}
                                     showTriggers={showTriggers}
                                 />
                             ))}

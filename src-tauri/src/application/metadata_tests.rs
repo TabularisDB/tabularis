@@ -87,6 +87,13 @@ fn persists_schema_preferences_per_connection() {
         get_schema_preference(&runtime, "connection-2", None).as_deref(),
         Some("analytics")
     );
+
+    set_schema_preference(&runtime, "connection-1".into(), "   ".into(), None).unwrap();
+    assert_eq!(get_schema_preference(&runtime, "connection-1", None), None);
+    assert_eq!(
+        get_schema_preference(&runtime, "connection-2", None).as_deref(),
+        Some("analytics")
+    );
 }
 
 #[test]

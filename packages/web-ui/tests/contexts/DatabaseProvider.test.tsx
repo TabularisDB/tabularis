@@ -454,6 +454,142 @@ describe('DatabaseProvider', () => {
         });
     });
 
+    it('restores a saved default schema that is still in the sidebar', async () => {
+        const twoDbConnection = [
+            {
+                id: 'conn-two',
+                name: 'Two DB MySQL',
+                params: {driver: 'mysql', host: 'localhost', database: ['firstdb', 'seconddb']},
+            },
+        ];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_connections') return Promise.resolve(twoDbConnection);
+            if (cmd === 'get_driver_manifest') return Promise.resolve(mockMysqlManifest);
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'register_active_connection') return Promise.resolve(undefined);
+            if (cmd === 'get_available_databases') return Promise.resolve(['firstdb', 'seconddb']);
+            if (cmd === 'get_schema_preference') return Promise.resolve('seconddb');
+            if (cmd === 'get_tables') return Promise.resolve(mockTables);
+            if (cmd === 'get_views') return Promise.resolve(mockViews);
+            if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
+            if (cmd === 'get_triggers') return Promise.resolve([]);
+            if (cmd === 'set_window_title') return Promise.resolve(undefined);
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+
+        const {result} = renderHook(() => useDatabase(), {wrapper});
+
+        await act(async () => {
+            await result.current.connect('conn-two');
+        });
+
+        await waitFor(() => {
+            expect(result.current.activeSchema).toBe('seconddb');
+        });
+    });
+
+    it('drops a saved default schema that is no longer in the sidebar', async () => {
+        const twoDbConnection = [
+            {
+                id: 'conn-two',
+                name: 'Two DB MySQL',
+                params: {driver: 'mysql', host: 'localhost', database: ['firstdb', 'seconddb']},
+            },
+        ];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_connections') return Promise.resolve(twoDbConnection);
+            if (cmd === 'get_driver_manifest') return Promise.resolve(mockMysqlManifest);
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'register_active_connection') return Promise.resolve(undefined);
+            if (cmd === 'get_available_databases') return Promise.resolve(['firstdb', 'seconddb']);
+            if (cmd === 'get_schema_preference') return Promise.resolve('sample_sales');
+            if (cmd === 'set_schema_preference') return Promise.resolve(undefined);
+            if (cmd === 'get_tables') return Promise.resolve(mockTables);
+            if (cmd === 'get_views') return Promise.resolve(mockViews);
+            if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
+            if (cmd === 'get_triggers') return Promise.resolve([]);
+            if (cmd === 'set_window_title') return Promise.resolve(undefined);
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+
+        const {result} = renderHook(() => useDatabase(), {wrapper});
+
+        await act(async () => {
+            await result.current.connect('conn-two');
+        });
+
+        await waitFor(() => {
+            expect(result.current.selectedDatabases).toEqual(['firstdb', 'seconddb']);
+        });
+        expect(result.current.activeSchema).toBeNull();
+        expect(invoke).toHaveBeenCalledWith('set_schema_preference', {
+            connectionId: 'conn-two',
+            schema: '',
+        });
+    });
+
+    it('clears the default database when that database is deselected', async () => {
+        const twoDbConnection = [
+            {
+                id: 'conn-two',
+                name: 'Two DB MySQL',
+                params: {driver: 'mysql', host: 'localhost', database: ['firstdb', 'seconddb']},
+            },
+        ];
+
+        vi.mocked(invoke).mockImplementation((cmd: string) => {
+            if (cmd === 'get_connections') return Promise.resolve(twoDbConnection);
+            if (cmd === 'get_driver_manifest') return Promise.resolve(mockMysqlManifest);
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'register_active_connection') return Promise.resolve(undefined);
+            if (cmd === 'get_available_databases') return Promise.resolve(['firstdb', 'seconddb']);
+            if (cmd === 'set_schema_preference') return Promise.resolve(undefined);
+            if (cmd === 'set_selected_databases') return Promise.resolve(undefined);
+            if (cmd === 'get_tables') return Promise.resolve(mockTables);
+            if (cmd === 'get_views') return Promise.resolve(mockViews);
+            if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
+            if (cmd === 'get_triggers') return Promise.resolve([]);
+            if (cmd === 'set_window_title') return Promise.resolve(undefined);
+            return Promise.reject(new Error(`Unexpected command: ${cmd}`));
+        });
+
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+
+        const {result} = renderHook(() => useDatabase(), {wrapper});
+
+        await act(async () => {
+            await result.current.connect('conn-two');
+        });
+
+        await waitFor(() => {
+            expect(result.current.selectedDatabases).toEqual(['firstdb', 'seconddb']);
+        });
+
+        act(() => {
+            result.current.setDefaultDatabase('seconddb');
+        });
+        expect(result.current.activeSchema).toBe('seconddb');
+
+        act(() => {
+            result.current.setSelectedDatabases(['firstdb']);
+        });
+        expect(result.current.activeSchema).toBeNull();
+        expect(result.current.selectedDatabases).toEqual(['firstdb']);
+        expect(invoke).toHaveBeenCalledWith('set_schema_preference', {
+            connectionId: 'conn-two',
+            schema: '',
+        });
+    });
+
     it('should keep object browsing available when routine metadata fails', async () => {
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
         vi.mocked(invoke).mockImplementation((cmd: string) => {

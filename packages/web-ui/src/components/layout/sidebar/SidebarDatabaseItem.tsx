@@ -15,6 +15,7 @@ import {
     X,
 } from 'lucide-react';
 import {Accordion} from './Accordion';
+import {DefaultDatabaseButton, defaultDatabaseNameClass} from './DefaultDatabaseButton';
 import {MetadataErrorIndicator} from './MetadataErrorIndicator';
 import {SidebarTableItem} from './SidebarTableItem';
 import {TableFilterInput} from './TableFilterInput';
@@ -73,6 +74,8 @@ interface SidebarDatabaseItemProps {
     onDump?: (database: string) => void;
     onImport?: (database: string) => void;
     onViewDiagram?: (database: string) => void;
+    /** Sets or clears this database as the connection's default database. */
+    onSetDefaultDatabase?: (database: string | null) => void;
     capabilities?: DriverCapabilities | null;
 }
 
@@ -106,6 +109,7 @@ export const SidebarDatabaseItem = ({
     onDump,
     onImport,
     onViewDiagram,
+    onSetDefaultDatabase,
     capabilities,
 }: SidebarDatabaseItemProps) => {
     const {t} = useTranslation();
@@ -170,6 +174,7 @@ export const SidebarDatabaseItem = ({
     const itemCount = isLoaded
         ? formatObjectCount(tables.length, views.length, routines.length, triggers.length)
         : '';
+    const isDefaultDatabase = activeSchema === databaseName;
 
     // Pinned objects that still exist, filtered like the table list (#1306). Items here
     // pass `schema={databaseName}` without a database, and the pins use the same scope.
@@ -249,7 +254,7 @@ export const SidebarDatabaseItem = ({
                                 : 'text-muted group-hover/db:text-accent shrink-0'
                         }
                     />
-                    <span className="text-sm font-medium text-secondary truncate">
+                    <span className={defaultDatabaseNameClass(isDefaultDatabase)}>
                         {databaseName}
                     </span>
                     {isLoaded && (
@@ -259,6 +264,14 @@ export const SidebarDatabaseItem = ({
                     )}
                 </div>
                 <div className="flex items-center gap-0.5 shrink-0">
+                    {onSetDefaultDatabase && (
+                        <DefaultDatabaseButton
+                            isDefault={isDefaultDatabase}
+                            onToggle={() =>
+                                onSetDefaultDatabase(isDefaultDatabase ? null : databaseName)
+                            }
+                        />
+                    )}
                     {onImport && (
                         <button
                             onClick={(e) => {

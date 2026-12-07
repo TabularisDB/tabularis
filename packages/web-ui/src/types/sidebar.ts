@@ -8,4 +8,4 @@ export type ContextMenuData =
     | {tableName: string; schema?: string; database?: string; objectDetails?: SchemaObjectDetails}
     | (RoutineInfo & {schema?: string; database?: string})
     | QueryHistoryEntry
-    | {schema: string};
+    | {schema: string; database?: string};

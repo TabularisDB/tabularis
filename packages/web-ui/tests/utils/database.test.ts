@@ -525,11 +525,34 @@ describe('resolveTabQuerySchema', () => {
         );
     });
 
-    it('follows the selector rather than the connection-level active schema', () => {
-        expect(resolveTabQuerySchema({}, true, selected, 'analytics_db')).toBe('main_db');
-        expect(resolveTabQuerySchema({schema: 'analytics_db'}, true, selected, 'main_db')).toBe(
-            'analytics_db',
+    it('uses the default schema when the tab has not chosen a database', () => {
+        expect(resolveTabQuerySchema({}, true, selected, 'analytics_db')).toBe('analytics_db');
+        expect(resolveFlatMultiDbTabDatabase({}, selected, 'analytics_db')).toBe('analytics_db');
+    });
+
+    it('keeps an explicit tab database ahead of the default schema', () => {
+        expect(resolveTabQuerySchema({schema: 'main_db'}, true, selected, 'analytics_db')).toBe(
+            'main_db',
         );
+    });
+
+    it('ignores a database that was removed from the sidebar', () => {
+        expect(
+            resolveTabQuerySchema({schema: 'sample_sales'}, true, selected, 'sample_sales'),
+        ).toBe('main_db');
+        expect(resolveTabQuerySchema({schema: 'sample_sales'}, true, selected, null)).toBe(
+            'main_db',
+        );
+        expect(
+            resolveFlatMultiDbTabDatabase({schema: 'sample_sales'}, selected, 'analytics_db'),
+        ).toBe('analytics_db');
+    });
+
+    it('ignores a schema that was removed from the sidebar', () => {
+        expect(resolveTabQuerySchema({schema: 'secret'}, false, [], 'public', ['public'])).toBe(
+            'public',
+        );
+        expect(resolveTabQuerySchema({schema: 'secret'}, false, [], null, [])).toBeUndefined();
     });
 
     it('uses the tab database when it only has `database` (saved query, restored tab)', () => {

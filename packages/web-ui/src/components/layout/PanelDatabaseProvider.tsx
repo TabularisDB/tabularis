@@ -54,6 +54,8 @@ export const PanelDatabaseProvider = ({connectionId, children}: Props) => {
                     sharedContext.refreshDatabaseData(database, connectionId),
                 setSelectedDatabases: (databases: string[]) =>
                     sharedContext.setSelectedDatabases(databases, connectionId),
+                setDefaultDatabase: (name: string | null, database?: string) =>
+                    sharedContext.setDefaultDatabase(name, database, connectionId),
             }}
         >
             {children}
