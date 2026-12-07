@@ -310,6 +310,8 @@ pub async fn execute_query(
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
+    let schema_change =
+        super::schema_changes::changes_schema(&sanitized_query, &driver.manifest().capabilities);
 
     let effective_limit = response_limit(policy, limit);
     let driver_session = query_session_id.as_deref().map(|id| {
@@ -356,6 +358,15 @@ pub async fn execute_query(
                 .session_in_transaction(id)
                 .await
                 .unwrap_or(false);
+            // A failed run changed nothing, but it can end the transaction that
+            // was holding an earlier change back.
+            let announce = super::query_sessions::settle_schema_change(
+                scope.session_id,
+                &connection_id,
+                query_session_id.as_deref(),
+                false,
+                in_transaction,
+            );
             super::query_sessions::report(
                 runtime,
                 scope.session_id,
@@ -363,11 +374,21 @@ pub async fn execute_query(
                 query_session_id.as_deref(),
                 in_transaction,
             );
+            if announce {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
         }
     }
 
     match result {
         Ok(Ok((query_result, in_transaction))) => {
+            let announce = super::query_sessions::settle_schema_change(
+                scope.session_id,
+                &connection_id,
+                query_session_id.as_deref(),
+                schema_change,
+                in_transaction,
+            );
             super::query_sessions::report(
                 runtime,
                 scope.session_id,
@@ -375,6 +396,9 @@ pub async fn execute_query(
                 query_session_id.as_deref(),
                 in_transaction,
             );
+            if announce {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
             enforce_response_size(policy, &query_result)?;
             log::info!(
                 "Query executed successfully, returned {} rows",
@@ -483,6 +507,10 @@ pub async fn execute_query_batch(
     for query in &sanitized_queries {
         super::read_only::validate_query(driver.as_ref(), &params, query).await?;
     }
+    let schema_change_per_statement: Vec<bool> = sanitized_queries
+        .iter()
+        .map(|query| super::schema_changes::changes_schema(query, &driver.manifest().capabilities))
+        .collect();
 
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
@@ -554,6 +582,13 @@ pub async fn execute_query_batch(
                 .session_in_transaction(id)
                 .await
                 .unwrap_or(false);
+            let announce = super::query_sessions::settle_schema_change(
+                scope.session_id,
+                &connection_id,
+                query_session_id.as_deref(),
+                false,
+                in_transaction,
+            );
             super::query_sessions::report(
                 runtime,
                 scope.session_id,
@@ -561,11 +596,26 @@ pub async fn execute_query_batch(
                 query_session_id.as_deref(),
                 in_transaction,
             );
+            if announce {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
         }
     }
 
     match result {
         Ok(Ok((batch_results, in_transaction))) => {
+            // One event per batch: a statement counts when it ran without error.
+            let ran_ddl = schema_change_per_statement
+                .iter()
+                .zip(&batch_results)
+                .any(|(schema_change, statement)| *schema_change && statement.result.is_some());
+            let announce = super::query_sessions::settle_schema_change(
+                scope.session_id,
+                &connection_id,
+                query_session_id.as_deref(),
+                ran_ddl,
+                in_transaction,
+            );
             super::query_sessions::report(
                 runtime,
                 scope.session_id,
@@ -573,6 +623,9 @@ pub async fn execute_query_batch(
                 query_session_id.as_deref(),
                 in_transaction,
             );
+            if announce {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
             enforce_response_size(policy, &batch_results)?;
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
                 if let Some(database) = dropped {
@@ -893,6 +946,14 @@ fn emit_database_dropped(
         "database": database,
     });
     let _ = emit_event(&*runtime.events, session_id, "database-dropped", payload);
+}
+
+/// Tells open Explorers that objects on this connection were added, renamed or
+/// removed. The payload names only the connection: each client refreshes the
+/// layout it shows, which it knows better than the statement does.
+fn emit_schema_changed(runtime: &RuntimeContext, session_id: Option<Uuid>, connection_id: &str) {
+    let payload = serde_json::json!({"connectionId": connection_id});
+    let _ = emit_event(&*runtime.events, session_id, "schema-changed", payload);
 }
 
 fn emit_query_status(

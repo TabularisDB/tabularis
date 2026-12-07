@@ -2263,6 +2263,67 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
         };
     }, [client]);
 
+    // Reloads the object lists the Explorer already shows for `connId`. Anything
+    // not loaded yet is left alone: it is fetched fresh when first expanded.
+    const refreshLoadedObjects = async (connId: string) => {
+        const data = connectionDataMap[connId];
+        if (!data) return;
+
+        const jobs: Promise<unknown>[] = [];
+        for (const [schema, schemaData] of Object.entries(data.schemaDataMap)) {
+            if (schemaData.isLoaded) jobs.push(refreshSchemaData(schema, connId));
+        }
+        for (const [database, databaseData] of Object.entries(data.databaseDataMap)) {
+            if (databaseData.isLoaded) jobs.push(refreshDatabaseData(database, connId));
+        }
+        for (const [database, nested] of Object.entries(data.nestedDatabaseDataMap)) {
+            for (const [schema, schemaData] of Object.entries(nested.schemaDataMap)) {
+                if (schemaData.isLoaded) {
+                    jobs.push(refreshNestedSchemaData(database, schema, connId));
+                }
+            }
+        }
+
+        // A flat connection keeps its objects at the top level, with no schema or
+        // database layer above them.
+        const isFlat =
+            !data.capabilities?.schemas &&
+            data.selectedDatabases.length === 0 &&
+            !data.allDatabasesMode;
+        if (isFlat) {
+            jobs.push(
+                refreshTables(connId),
+                refreshViews(connId),
+                refreshRoutines(connId),
+                refreshTriggers(connId),
+            );
+        }
+        await Promise.all(jobs);
+    };
+    // Same reason as `refreshDatabaseSelectionRef`: the helpers above are rebuilt
+    // on every state change, and the subscription below must outlive them.
+    const refreshLoadedObjectsRef = useRef(refreshLoadedObjects);
+    refreshLoadedObjectsRef.current = refreshLoadedObjects;
+
+    // DDL run from a SQL console moves the schema without the Explorer noticing.
+    // The backend reports it once the statement is visible to other connections:
+    // after it succeeds, or after the transaction around it ends (#1787). A
+    // refresh only reads, so every window may act on it, unlike `database-dropped`
+    // below, which rewrites the saved selection.
+    useEffect(() => {
+        const unlisten = client.subscribe('schema-changed', (payload) => {
+            const {connectionId} = payload;
+            if (!connectionDataMapRef.current[connectionId]) return;
+            clearAutocompleteCache(connectionId);
+            refreshLoadedObjectsRef.current(connectionId).catch((error) => {
+                console.error('Failed to refresh after a schema change:', error);
+            });
+        });
+        return () => {
+            unlisten.then((fn) => fn());
+        };
+    }, [client]);
+
     // A `DROP DATABASE` that succeeded inside the app leaves the stored selection
     // stale; the backend now says so instead of making the user press refresh
     // (#525).

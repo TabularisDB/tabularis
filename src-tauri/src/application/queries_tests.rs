@@ -164,3 +164,186 @@ async fn cancellation_slots_are_isolated_by_session_and_request() {
     task_b.abort();
     let _ = task_b.await;
 }
+
+/// Records every event the host raises, scoped or broadcast.
+#[derive(Default)]
+struct Recorded(std::sync::Mutex<Vec<(String, serde_json::Value)>>);
+
+impl crate::runtime::events::RuntimeEvents for Recorded {
+    fn emit(&self, event: &str, payload: serde_json::Value) -> Result<(), String> {
+        self.0.lock().unwrap().push((event.to_string(), payload));
+        Ok(())
+    }
+
+    fn emit_to(&self, _: Uuid, event: &str, payload: serde_json::Value) -> Result<(), String> {
+        self.emit(event, payload)
+    }
+}
+
+impl Recorded {
+    fn schema_changes(&self) -> Vec<serde_json::Value> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(event, _)| event == "schema-changed")
+            .map(|(_, payload)| payload.clone())
+            .collect()
+    }
+}
+
+/// A runtime with one saved SQLite connection named `conn-1` over a scratch file.
+async fn sqlite_runtime(dir: &std::path::Path) -> (RuntimeContext, Arc<Recorded>) {
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let database = dir.join("scratch.db");
+    std::fs::File::create(&database).unwrap();
+    let saved = serde_json::json!({
+        "groups": [],
+        "connections": [{
+            "id": "conn-1",
+            "name": "scratch",
+            "params": {"driver": "sqlite", "database": database.to_string_lossy()}
+        }]
+    });
+    let paths = crate::runtime::paths::FixedRuntimePaths::new(dir.to_path_buf(), dir.to_path_buf());
+    std::fs::write(
+        crate::runtime::paths::RuntimePaths::connections_file(&paths),
+        saved.to_string(),
+    )
+    .unwrap();
+    let events = Arc::new(Recorded::default());
+    let runtime = RuntimeContext::new(
+        Arc::new(paths),
+        events.clone(),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    (runtime, events)
+}
+
+async fn run(runtime: &RuntimeContext, sql: &str) -> Result<QueryResult, String> {
+    execute_query(
+        runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_console_ddl_statement_raises_schema_changed_for_its_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+
+    run(&runtime, "CREATE TABLE made_in_console (id INTEGER)")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        events.schema_changes(),
+        vec![serde_json::json!({"connectionId": "conn-1"})]
+    );
+}
+
+#[tokio::test]
+async fn reads_and_writes_do_not_raise_schema_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE t (id INTEGER)").await.unwrap();
+    let after_create = events.schema_changes().len();
+
+    run(&runtime, "INSERT INTO t VALUES (1)").await.unwrap();
+    run(&runtime, "SELECT * FROM t").await.unwrap();
+
+    assert_eq!(events.schema_changes().len(), after_create);
+}
+
+#[tokio::test]
+async fn a_failed_ddl_statement_raises_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE t (id INTEGER)").await.unwrap();
+    let after_create = events.schema_changes().len();
+
+    // The table already exists, so this fails and changes nothing.
+    assert!(run(&runtime, "CREATE TABLE t (id INTEGER)").await.is_err());
+
+    assert_eq!(events.schema_changes().len(), after_create);
+}
+
+#[tokio::test]
+async fn a_script_with_ddl_raises_one_event_for_the_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+
+    let results = execute_query_batch(
+        &runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        vec![
+            "CREATE TABLE a (id INTEGER)".to_string(),
+            "CREATE TABLE b (id INTEGER)".to_string(),
+            "INSERT INTO a VALUES (1)".to_string(),
+        ],
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(results.iter().all(|statement| statement.result.is_some()));
+    assert_eq!(events.schema_changes().len(), 1);
+}
+
+#[tokio::test]
+async fn a_script_whose_ddl_failed_raises_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE a (id INTEGER)").await.unwrap();
+    let after_create = events.schema_changes().len();
+
+    let results = execute_query_batch(
+        &runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        vec![
+            "CREATE TABLE a (id INTEGER)".to_string(),
+            "SELECT * FROM a".to_string(),
+        ],
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(results[0].error.is_some(), "the duplicate CREATE fails");
+    assert_eq!(events.schema_changes().len(), after_create);
+}

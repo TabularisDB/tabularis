@@ -3,6 +3,8 @@ import {renderHook, waitFor, act} from '@testing-library/react';
 import {DatabaseProvider} from '@/contexts/DatabaseProvider';
 import {ToastContext} from '@/contexts/ToastContext';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {clearAutocompleteCache} from '@/utils/autocomplete';
 import {invoke, isTauri} from '@tauri-apps/api/core';
 import React from 'react';
 
@@ -1444,5 +1446,171 @@ describe('DatabaseProvider', () => {
                 ]);
             },
         );
+    });
+
+    describe('schema-changed (#1787)', () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+
+        const pgConnections = [
+            {
+                id: 'pg-conn',
+                name: 'Local Postgres',
+                params: {driver: 'postgres', host: 'localhost', database: 'mydb'},
+            },
+        ];
+        const nestedConnections = [
+            {
+                id: 'pg-nested-conn',
+                name: 'Multi-DB Postgres',
+                params: {
+                    driver: 'postgres',
+                    host: 'localhost',
+                    database: ['analytics', 'reporting'],
+                },
+            },
+        ];
+
+        /** The handler the provider registered for `schema-changed`. */
+        const schemaChangedHandler = () => {
+            const call = vi
+                .mocked(useTabularisClient().subscribe)
+                .mock.calls.find(([name]) => name === 'schema-changed');
+            expect(call, 'the provider subscribes to schema-changed').toBeDefined();
+            return call![1] as (payload: {connectionId: string}) => void;
+        };
+
+        const answers = (tables: () => unknown[], extra: Record<string, unknown> = {}) =>
+            vi.mocked(invoke).mockImplementation((cmd: string) => {
+                if (cmd === 'get_connections')
+                    return Promise.resolve(extra.connections ?? mockConnections);
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
+                if (cmd === 'get_driver_manifest')
+                    return extra.manifest
+                        ? Promise.resolve(extra.manifest)
+                        : Promise.reject(new Error('no manifest'));
+                if (cmd === 'get_available_databases')
+                    return Promise.resolve(['analytics', 'reporting']);
+                if (cmd === 'get_schemas') return Promise.resolve(['public']);
+                if (cmd === 'get_selected_schemas') return Promise.resolve(['public']);
+                if (cmd === 'get_schema_preference') return Promise.resolve('public');
+                if (cmd === 'get_tables') return Promise.resolve(tables());
+                if (cmd === 'get_views') return Promise.resolve(mockViews);
+                if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
+                if (cmd === 'set_window_title') return Promise.resolve(undefined);
+                if (cmd === 'disconnect_connection') return Promise.resolve(undefined);
+                if (cmd === 'register_active_connection') return Promise.resolve(undefined);
+                return Promise.resolve(undefined);
+            });
+
+        it('reloads the lists of a flat connection and drops its autocomplete cache', async () => {
+            let tables: unknown[] = mockTables;
+            answers(() => tables);
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() => expect(result.current.tables).toHaveLength(3));
+
+            tables = [...mockTables, {name: 'created_in_console'}];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'conn-123'});
+            });
+
+            await waitFor(() => expect(result.current.tables).toHaveLength(4));
+            expect(result.current.tables.map((t) => t.name)).toContain('created_in_console');
+            expect(clearAutocompleteCache).toHaveBeenCalledWith('conn-123');
+        });
+
+        it('reloads each schema the Explorer has already loaded', async () => {
+            let tables: unknown[] = [{name: 'users'}];
+            answers(() => tables, {connections: pgConnections, manifest: mockPostgresManifest});
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.schemaDataMap['public']?.isLoaded).toBe(true),
+            );
+
+            tables = [{name: 'users'}, {name: 'created_in_console'}];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-conn'});
+            });
+
+            await waitFor(() =>
+                expect(result.current.schemaDataMap['public']?.tables).toHaveLength(2),
+            );
+        });
+
+        it('reloads each schema loaded under a nested database', async () => {
+            let tables: unknown[] = [{name: 'events'}];
+            answers(() => tables, {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(
+                    result.current.nestedDatabaseDataMap['analytics']?.schemaDataMap['public']
+                        ?.isLoaded,
+                ).toBe(true),
+            );
+
+            tables = [{name: 'events'}, {name: 'created_in_console'}];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+
+            await waitFor(() =>
+                expect(
+                    result.current.nestedDatabaseDataMap['analytics']?.schemaDataMap['public']
+                        ?.tables,
+                ).toHaveLength(2),
+            );
+        });
+
+        it('reloads each database a multi-database connection has loaded', async () => {
+            let tables: unknown[] = [{name: 'users'}];
+            answers(() => tables, {manifest: mockMysqlManifest});
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() =>
+                expect(result.current.databaseDataMap['testdb']?.isLoaded).toBe(true),
+            );
+
+            tables = [{name: 'users'}, {name: 'created_in_console'}];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'conn-123'});
+            });
+
+            await waitFor(() =>
+                expect(result.current.databaseDataMap['testdb']?.tables).toHaveLength(2),
+            );
+        });
+
+        it('ignores a connection this window does not have open', async () => {
+            answers(() => mockTables);
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() => expect(result.current.tables).toHaveLength(3));
+            vi.mocked(invoke).mockClear();
+            vi.mocked(clearAutocompleteCache).mockClear();
+
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'someone-elses-connection'});
+            });
+
+            expect(invoke).not.toHaveBeenCalled();
+            expect(clearAutocompleteCache).not.toHaveBeenCalled();
+        });
     });
 });

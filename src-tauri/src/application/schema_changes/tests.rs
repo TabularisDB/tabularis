@@ -1,0 +1,132 @@
+use super::*;
+
+fn sql() -> DriverCapabilities {
+    DriverCapabilities::default()
+}
+
+#[test]
+fn ddl_statements_change_the_schema() {
+    for query in [
+        "CREATE TABLE audit_test (id INTEGER PRIMARY KEY, name TEXT)",
+        "ALTER TABLE audit_test RENAME TO audit_renamed",
+        "DROP TABLE audit_renamed",
+        "create view v as select 1",
+        "CREATE INDEX idx ON t (a)",
+        "TRUNCATE TABLE t",
+    ] {
+        assert!(changes_schema(query, &sql()), "{query}");
+    }
+}
+
+#[test]
+fn reads_writes_and_transaction_control_do_not() {
+    for query in [
+        "SELECT * FROM audit_test",
+        "WITH x AS (SELECT 1) SELECT * FROM x",
+        "INSERT INTO t VALUES (1)",
+        "UPDATE t SET a = 1",
+        "DELETE FROM t",
+        "BEGIN",
+        "COMMIT",
+        "ROLLBACK",
+        "",
+    ] {
+        assert!(!changes_schema(query, &sql()), "{query}");
+    }
+}
+
+#[test]
+fn a_payload_with_several_statements_is_not_guessed_at() {
+    assert!(!changes_schema(
+        "CREATE TABLE a (id INT); DROP TABLE b",
+        &sql()
+    ));
+}
+
+#[test]
+fn ddl_text_inside_a_literal_or_comment_does_not_count() {
+    assert!(!changes_schema("SELECT 'CREATE TABLE x (id INT)'", &sql()));
+    assert!(!changes_schema("-- DROP TABLE t\nSELECT 1", &sql()));
+}
+
+#[test]
+fn a_driver_with_its_own_query_language_never_raises_the_event() {
+    let capabilities = DriverCapabilities {
+        query_classification: true,
+        ..DriverCapabilities::default()
+    };
+    assert!(!changes_schema("CREATE TABLE a (id INT)", &capabilities));
+}
+
+#[test]
+fn ddl_outside_a_transaction_is_announced_at_once() {
+    assert_eq!(
+        settle(false, true, false),
+        Settled {
+            emit: true,
+            pending: false
+        }
+    );
+}
+
+#[test]
+fn a_run_that_changed_nothing_announces_nothing() {
+    assert_eq!(
+        settle(false, false, false),
+        Settled {
+            emit: false,
+            pending: false
+        }
+    );
+}
+
+#[test]
+fn ddl_inside_a_transaction_is_held_back() {
+    assert_eq!(
+        settle(false, true, true),
+        Settled {
+            emit: false,
+            pending: true
+        }
+    );
+}
+
+#[test]
+fn a_held_change_survives_runs_that_stay_in_the_transaction() {
+    assert_eq!(
+        settle(true, false, true),
+        Settled {
+            emit: false,
+            pending: true
+        }
+    );
+}
+
+#[test]
+fn committing_releases_a_held_change() {
+    assert_eq!(
+        settle(true, false, false),
+        Settled {
+            emit: true,
+            pending: false
+        }
+    );
+}
+
+#[test]
+fn ddl_in_the_run_that_ends_the_transaction_is_announced_once() {
+    assert_eq!(
+        settle(false, true, false),
+        Settled {
+            emit: true,
+            pending: false
+        }
+    );
+    assert_eq!(
+        settle(true, true, false),
+        Settled {
+            emit: true,
+            pending: false
+        }
+    );
+}

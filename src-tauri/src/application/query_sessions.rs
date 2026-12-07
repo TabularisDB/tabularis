@@ -12,6 +12,9 @@ struct Session {
     driver: Arc<dyn DatabaseDriver>,
     active_runs: usize,
     saw_transaction: bool,
+    /// DDL ran inside a transaction that is still open, so `schema-changed`
+    /// has not gone out yet (see `schema_changes::settle`).
+    pending_schema_change: bool,
 }
 
 fn sessions() -> &'static Mutex<HashMap<String, Session>> {
@@ -38,9 +41,36 @@ pub fn register(
         driver,
         active_runs: 0,
         saw_transaction: false,
+        pending_schema_change: false,
     });
     session.active_runs += 1;
     key
+}
+
+/// Records a finished run on its tab and says whether `schema-changed` is due.
+///
+/// Call it before [`report`], which may drop a tab that never used a
+/// transaction. A run without a tab session, or one whose session is gone,
+/// cannot be inside a transaction we track, so its change is announced at once.
+pub fn settle_schema_change(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    ran_ddl: bool,
+    in_transaction: bool,
+) -> bool {
+    let Some(tab_id) = tab_id else {
+        return ran_ddl;
+    };
+    let key = key(owner, connection_id, tab_id);
+    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(session) = sessions.get_mut(&key) else {
+        return ran_ddl;
+    };
+    let settled =
+        super::schema_changes::settle(session.pending_schema_change, ran_ddl, in_transaction);
+    session.pending_schema_change = settled.pending;
+    settled.emit
 }
 
 pub fn report(
