@@ -144,8 +144,12 @@ export function compactSql(sql: string, dialect?: DialectInput, range?: CompactS
             gap = token.kind === 'lineComment' || LINE_DELIMITERS.has(token.kind) ? '\n' : '';
         } else if (position < rangeStart || tokenEnd > rangeEnd) {
             // Cut by an edge of the range: keep the part inside as written.
+            const delimiter = LINE_DELIMITERS.has(token.kind);
+            // A range ending inside a batch separator must still start its line.
+            if (delimiter && position >= rangeStart) owe('\n');
             emit(sql.slice(Math.max(position, rangeStart), Math.min(tokenEnd, rangeEnd)));
-            if (token.kind === 'lineComment') owe('\n');
+            // One starting inside it keeps what follows on a new line.
+            if (token.kind === 'lineComment' || (delimiter && tokenEnd <= rangeEnd)) owe('\n');
             endsInToken = tokenEnd > rangeEnd;
         } else {
             const text = sql.slice(position, tokenEnd);
@@ -207,7 +211,14 @@ export function compactSql(sql: string, dialect?: DialectInput, range?: CompactS
     const head = keepsSeparator(leading, before) ? leading : '';
     if (endsInToken) return head + out;
     if (rangeEnd < sql.length) {
-        const next = scanToken(sql, rangeEnd, options, {...state});
+        // Indentation before a separator or literal does not hide it.
+        const lookahead = {...state};
+        let at = rangeEnd;
+        let next = scanToken(sql, at, options, lookahead);
+        while (next?.kind === 'whitespace') {
+            at += next.length;
+            next = scanToken(sql, at, options, lookahead);
+        }
         // A string literal right after the range continues one inside or
         // before it across the line break.
         if (lastKind === 'string' && lineBreakSince && next?.kind === 'string') owe('\n');

@@ -278,8 +278,40 @@ describe('sqlCompact', () => {
                 const delimiter = 'SELECT 1;\nDELIMITER //\nSELECT 2//';
                 const afterDelimiter = delimiter.indexOf('//') + 2;
                 expect(
-                    compactSql(delimiter, 'mysql', {start: afterDelimiter, end: afterDelimiter + 1}),
+                    compactSql(delimiter, 'mysql', {
+                        start: afterDelimiter,
+                        end: afterDelimiter + 1,
+                    }),
                 ).toBe('\n');
+            });
+
+            it('should keep the line break before an indented batch separator', () => {
+                const sql = 'SELECT 1\n  GO\nSELECT 2';
+                const start = sql.indexOf('\n');
+                expect(compactSql(sql, 'mssql', {start, end: start + 1})).toBe('\n');
+                expect(compactSql(sql, 'mssql', {start: 0, end: start + 1})).toBe('SELECT 1\n');
+            });
+
+            it('should not break the batch when a range holds only whitespace', () => {
+                const apply = (sql: string, start: number, end: number) =>
+                    sql.slice(0, start) + compactSql(sql, 'mssql', {start, end}) + sql.slice(end);
+                const blank = 'SELECT 1\n\nGO\nSELECT 2';
+                expect(apply(blank, 8, 9)).toBe('SELECT 1\nGO\nSELECT 2');
+                expect(apply(blank, 9, 10)).toBe('SELECT 1\nGO\nSELECT 2');
+                const indented = 'SELECT 1\n  GO\nSELECT 2';
+                expect(apply(indented, 8, 9)).toBe(indented);
+            });
+
+            it('should keep the line break when a range ends inside a batch separator', () => {
+                const sql = 'SELECT 1\nGO\nSELECT 2';
+                const end = sql.indexOf('GO') + 1;
+                expect(compactSql(sql, 'mssql', {start: 0, end})).toBe('SELECT 1\nG');
+            });
+
+            it('should not add a line break inside a separator cut by the range start', () => {
+                const sql = 'SELECT 1\nGO\nSELECT 2';
+                const start = sql.indexOf('GO') + 1;
+                expect(compactSql(sql, 'mssql', {start, end: sql.length})).toBe('O\nSELECT 2');
             });
         });
     });
