@@ -15,13 +15,13 @@ on:
   push:
     branches: [main]
     paths:
-      - 'src/**'
+      - 'packages/web-ui/src/**'
       - 'lingui.config.ts'
       - '.github/workflows/i18n-catalogs.yml'
   pull_request:
     branches: [main]
     paths:
-      - 'src/**'
+      - 'packages/web-ui/src/**'
       - 'lingui.config.ts'
       - '.github/workflows/i18n-catalogs.yml'
 
@@ -46,7 +46,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'pnpm'
 
       - name: Install dependencies
@@ -61,5 +61,5 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add src/locales
+          git add packages/web-ui/src/locales
           git diff --staged --quiet || (git commit -m "chore(i18n): refresh message catalogs [skip ci]" && git push)

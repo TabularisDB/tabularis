@@ -1,7 +1,11 @@
+mod command;
+
+pub use command::{validate_k8s_path, K8sCommandOptions};
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,6 +14,8 @@ use std::time::{Duration, Instant};
 const K8S_TUNNEL_TIMEOUT_SECS: u64 = 15;
 const K8S_CONNECT_RETRY_MS: u64 = 200;
 const LOG_BUFFER_INITIAL_CAPACITY: usize = 64;
+const PORT_REUSE_GRACE: Duration = Duration::from_secs(1);
+const PORT_REUSE_POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone)]
 pub struct K8sTunnel {
@@ -17,10 +23,130 @@ pub struct K8sTunnel {
     child: Arc<Mutex<Child>>,
 }
 
-pub static TUNNELS: OnceLock<Mutex<HashMap<String, K8sTunnel>>> = OnceLock::new();
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct K8sTunnelKey {
+    context: String,
+    namespace: String,
+    resource_type: String,
+    resource_name: String,
+    port: u16,
+    kubectl: command::KubectlSelection,
+    kubeconfig: command::KubeconfigSelection,
+}
 
-pub fn get_tunnels() -> &'static Mutex<HashMap<String, K8sTunnel>> {
+pub static TUNNELS: OnceLock<Mutex<HashMap<K8sTunnelKey, K8sTunnel>>> = OnceLock::new();
+
+pub fn get_tunnels() -> &'static Mutex<HashMap<K8sTunnelKey, K8sTunnel>> {
     TUNNELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn stop_all_tunnels() {
+    let tunnels = {
+        let mut tunnels = get_tunnels()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        tunnels
+            .drain()
+            .map(|(_, tunnel)| tunnel)
+            .collect::<Vec<_>>()
+    };
+
+    for tunnel in tunnels {
+        tunnel.stop();
+    }
+}
+
+/// Allocate a local TCP port for kubectl port-forward.
+///
+/// When `preferred` is set (replacing a dead tunnel), require that port so
+/// existing connection pools that still point at it keep working. If the bind
+/// fails, return an error. Callers retain the preferred port across failed
+/// respawns by leaving the dead map entry until
+/// [`insert_tunnel`] succeeds (see [`reuse_or_discard_dead`]).
+pub(crate) fn allocate_local_port(preferred: Option<u16>) -> Result<u16, String> {
+    if let Some(port) = preferred {
+        let listener = bind_preferred_port(port, PORT_REUSE_GRACE).map_err(|e| {
+            format!(
+                "Failed to reuse local port {} for Kubernetes tunnel: {}",
+                port, e
+            )
+        })?;
+        return Ok(listener.local_addr().unwrap().port());
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| {
+        let err = format!("Failed to find free local port: {}", e);
+        eprintln!("[K8s Tunnel Error] {}", err);
+        err
+    })?;
+    Ok(listener.local_addr().unwrap().port())
+}
+
+/// Bind `port` on loopback, retrying while it is in use until `grace` ends.
+///
+/// A child process started by another thread can hold a just-closed socket for
+/// a moment: it owns copies of the parent's descriptors until it execs, and on
+/// macOS close-on-exec is set only after the socket is created, so a child
+/// spawned in between keeps it until it exits.
+fn bind_preferred_port(port: u16, grace: Duration) -> std::io::Result<TcpListener> {
+    let deadline = Instant::now() + grace;
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline =>
+            {
+                thread::sleep(PORT_REUSE_POLL)
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Look up a cached tunnel for `key`.
+///
+/// - `Ok(local_port)` — an alive tunnel can be reused as-is.
+/// - `Err(Some(previous_local_port))` — a dead entry is still cached; callers
+///   should respawn on that port so existing pools stay valid. The dead entry
+///   is left in place until [`insert_tunnel`] replaces it, so a failed respawn
+///   still remembers the previous port on the next attempt.
+/// - `Err(None)` — nothing cached; allocate a fresh ephemeral port.
+pub fn reuse_or_discard_dead(key: &K8sTunnelKey) -> Result<u16, Option<u16>> {
+    let tunnels = get_tunnels().lock().unwrap();
+    match tunnels.get(key) {
+        Some(tunnel) if tunnel.is_alive() => Ok(tunnel.local_port),
+        Some(tunnel) => {
+            let previous = tunnel.local_port;
+            log::info!(
+                "Cached K8s tunnel on port {} is dead; keeping map entry until replacement is inserted",
+                previous
+            );
+            Err(Some(previous))
+        }
+        None => Err(None),
+    }
+}
+
+/// Publish `tunnel` for `key` and return the cached local port.
+///
+/// Keep an already-live tunnel when concurrent creators race to publish.
+/// Stop the redundant child and return the surviving port to every caller.
+pub fn insert_tunnel(key: K8sTunnelKey, tunnel: K8sTunnel) -> u16 {
+    let mut tunnels = get_tunnels().lock().unwrap();
+    if let Some(existing) = tunnels.get(&key).filter(|existing| existing.is_alive()) {
+        let local_port = existing.local_port;
+        log::debug!(
+            "Reusing concurrently created K8s tunnel on port {}; stopping redundant tunnel on port {}",
+            local_port,
+            tunnel.local_port
+        );
+        tunnel.stop();
+        return local_port;
+    }
+    let local_port = tunnel.local_port;
+    if let Some(displaced) = tunnels.insert(key, tunnel) {
+        displaced.stop();
+    }
+    local_port
 }
 
 impl K8sTunnel {
@@ -34,32 +160,26 @@ impl K8sTunnel {
         resource_type: &str,
         resource_name: &str,
         remote_port: u16,
+        options: &K8sCommandOptions,
+        preferred_local_port: Option<u16>,
     ) -> Result<Self, String> {
-        println!(
+        eprintln!(
             "[K8s Tunnel] New request: context={}, namespace={}, {}/{}:{}",
             context, namespace, resource_type, resource_name, remote_port
         );
 
         // Verify kubectl is available
-        Self::verify_kubectl()?;
+        Self::verify_kubectl(options)?;
 
-        // Allocate a free local port
-        let local_port = {
-            let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| {
-                let err = format!("Failed to find free local port: {}", e);
-                eprintln!("[K8s Tunnel Error] {}", err);
-                err
-            })?;
-            listener.local_addr().unwrap().port()
-        };
-        println!("[K8s Tunnel] Assigned local port: {}", local_port);
+        // Require the previous local port when replacing a dead tunnel so
+        // cached pools never point at a different endpoint after a respawn.
+        let local_port = allocate_local_port(preferred_local_port)?;
+        eprintln!("[K8s Tunnel] Assigned local port: {}", local_port);
 
         // Build the kubectl port-forward command
         let port_forward_spec = format!("{}:{}", local_port, remote_port);
         let resource = format!("{}/{}", resource_type, resource_name);
-
-        let mut args = Vec::with_capacity(10);
-        args.extend([
+        let args = [
             "port-forward",
             "--context",
             context,
@@ -67,20 +187,21 @@ impl K8sTunnel {
             namespace,
             &resource,
             &port_forward_spec,
-        ]);
+        ];
 
-        println!("[K8s Tunnel] Executing: kubectl {:?}", args);
+        eprintln!(
+            "[K8s Tunnel] Executing: {} {:?}",
+            options.kubectl_label(),
+            args
+        );
 
-        let mut child = Command::new("kubectl")
-            .args(&args)
+        let mut child = command::kubectl_command(options)
+            .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| {
-                let err = format!(
-                    "Failed to launch kubectl: {}. Ensure 'kubectl' is in PATH.",
-                    e
-                );
+            .map_err(|error| {
+                let err = command::kubectl_spawn_error(options, &error);
                 eprintln!("[K8s Tunnel Error] {}", err);
                 err
             })?;
@@ -96,7 +217,7 @@ impl K8sTunnel {
                 for line in reader.lines() {
                     if let Ok(l) = line {
                         #[cfg(debug_assertions)]
-                        println!("[K8s kubectl Out] {}", l);
+                        eprintln!("[K8s kubectl Out] {}", l);
                         if let Ok(mut g) = log.lock() {
                             g.push(l);
                         }
@@ -147,7 +268,7 @@ impl K8sTunnel {
             // Try connecting to the local port
             match TcpStream::connect(format!("127.0.0.1:{}", local_port)) {
                 Ok(_) => {
-                    println!(
+                    eprintln!(
                         "[K8s Tunnel] Tunnel established successfully on port {}",
                         local_port
                     );
@@ -182,37 +303,33 @@ impl K8sTunnel {
     pub fn stop(&self) {
         if let Ok(mut c) = self.child.lock() {
             let _ = c.kill();
-            println!(
-                "[K8s Tunnel] Stopped tunnel on port {}",
-                self.local_port
-            );
+            eprintln!("[K8s Tunnel] Stopped tunnel on port {}", self.local_port);
         }
     }
 
-    /// Check that kubectl is available in PATH.
-    fn verify_kubectl() -> Result<(), String> {
-        let output = Command::new("kubectl")
-            .arg("version")
-            .arg("--client")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| {
-                format!(
-                    "kubectl not found: {}. Please install kubectl and ensure it is in PATH.",
-                    e
-                )
-            })?;
-
-        if !output.status.success() {
-            return Err("kubectl version check failed. Please verify your kubectl installation.".to_string());
+    /// A kubectl port-forward dies when the pod restarts, the network drops, or
+    /// credentials expire. A cached tunnel therefore goes stale on its own, so
+    /// reuse has to prove the process is still running rather than trust the map.
+    pub fn is_alive(&self) -> bool {
+        match self.child.lock() {
+            Ok(mut c) => matches!(c.try_wait(), Ok(None)),
+            Err(_) => false,
         }
+    }
 
-        Ok(())
+    /// Check that kubectl is available.
+    fn verify_kubectl(options: &K8sCommandOptions) -> Result<(), String> {
+        command::run_kubectl(
+            &["version", "--client"],
+            options,
+            "kubectl version check failed. Please verify your kubectl installation",
+        )
+        .map(|_| ())
     }
 }
 
-/// Build a deterministic tunnel map key from K8s parameters.
+/// Build a deterministic, collision-safe tunnel map key from K8s parameters
+/// and the effective command selections.
 #[inline]
 pub fn build_tunnel_key(
     context: &str,
@@ -220,93 +337,81 @@ pub fn build_tunnel_key(
     resource_type: &str,
     resource_name: &str,
     port: u16,
-) -> String {
-    format!(
-        "{}:{}:{}/{}:{}",
-        context, namespace, resource_type, resource_name, port
-    )
+    options: &K8sCommandOptions,
+) -> K8sTunnelKey {
+    K8sTunnelKey {
+        context: context.to_string(),
+        namespace: namespace.to_string(),
+        resource_type: resource_type.to_string(),
+        resource_name: resource_name.to_string(),
+        port,
+        kubectl: options.kubectl_selection(),
+        kubeconfig: options.kubeconfig_selection(),
+    }
 }
 
 /// Test a K8s connection by verifying context and namespace reachability.
 pub fn test_k8s_connection(
     context: &str,
     namespace: &str,
+    options: &K8sCommandOptions,
 ) -> Result<String, String> {
-    println!(
+    eprintln!(
         "[K8s Test] Testing connection: context={}, namespace={}",
         context, namespace
     );
 
-    K8sTunnel::verify_kubectl()?;
+    K8sTunnel::verify_kubectl(options)?;
 
-    let output = Command::new("kubectl")
-        .args(["--context", context, "get", "namespace", namespace, "-o", "name"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Failed to execute kubectl: {}", e))?;
+    let output = command::run_kubectl(
+        &[
+            "--context",
+            context,
+            "get",
+            "namespace",
+            namespace,
+            "-o",
+            "name",
+        ],
+        options,
+        "K8s connection test failed",
+    )?;
 
-    if output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        println!("[K8s Test] Connection successful: {}", stdout);
-        Ok(format!(
-            "Kubernetes connection to context '{}' namespace '{}' verified successfully!",
-            context, namespace
-        ))
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let err = format!("K8s connection test failed: {}", stderr.trim());
-        eprintln!("[K8s Test Error] {}", err);
-        Err(err)
-    }
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    eprintln!("[K8s Test] Connection successful: {}", stdout);
+    Ok(format!(
+        "Kubernetes connection to context '{}' namespace '{}' verified successfully!",
+        context, namespace
+    ))
 }
 
 /// List available kubectl contexts from kubeconfig.
-pub fn get_k8s_contexts() -> Result<Vec<String>, String> {
-    let output = Command::new("kubectl")
-        .args(["config", "get-contexts", "-o", "name"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Failed to execute kubectl: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Failed to list K8s contexts: {}", stderr.trim()));
-    }
+pub fn get_k8s_contexts(options: &K8sCommandOptions) -> Result<Vec<String>, String> {
+    let output = command::run_kubectl(
+        &["config", "get-contexts", "-o", "name"],
+        options,
+        "Failed to list K8s contexts",
+    )?;
 
     let contexts = parse_lines(&String::from_utf8_lossy(&output.stdout));
-    println!("[K8s Discovery] Found {} contexts", contexts.len());
+    eprintln!("[K8s Discovery] Found {} contexts", contexts.len());
     Ok(contexts)
 }
 
 /// List namespaces in a given kubectl context.
-pub fn get_k8s_namespaces(context: &str) -> Result<Vec<String>, String> {
-    let output = Command::new("kubectl")
-        .args([
-            "--context",
-            context,
-            "get",
-            "namespaces",
-            "-o",
-            "name",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Failed to execute kubectl: {}", e))?;
+pub fn get_k8s_namespaces(
+    context: &str,
+    options: &K8sCommandOptions,
+) -> Result<Vec<String>, String> {
+    let output = command::run_kubectl(
+        &["--context", context, "get", "namespaces", "-o", "name"],
+        options,
+        &format!("Failed to list namespaces in context '{}'", context),
+    )?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "Failed to list namespaces in context '{}': {}",
-            context,
-            stderr.trim()
-        ));
-    }
-
-    let namespaces = parse_lines_with_prefix(&String::from_utf8_lossy(&output.stdout), "namespace/");
-    println!(
+    let namespaces =
+        parse_lines_with_prefix(&String::from_utf8_lossy(&output.stdout), "namespace/");
+    eprintln!(
         "[K8s Discovery] Found {} namespaces in context '{}'",
         namespaces.len(),
         context
@@ -319,6 +424,7 @@ pub fn get_k8s_resources(
     context: &str,
     namespace: &str,
     resource_type: &str,
+    options: &K8sCommandOptions,
 ) -> Result<Vec<String>, String> {
     // Validate resource type
     if resource_type != "service" && resource_type != "pod" {
@@ -328,8 +434,8 @@ pub fn get_k8s_resources(
         ));
     }
 
-    let output = Command::new("kubectl")
-        .args([
+    let output = command::run_kubectl(
+        &[
             "--context",
             context,
             "--namespace",
@@ -338,26 +444,17 @@ pub fn get_k8s_resources(
             resource_type,
             "-o",
             "name",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Failed to execute kubectl: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "Failed to list {} in context '{}' namespace '{}': {}",
-            resource_type,
-            context,
-            namespace,
-            stderr.trim()
-        ));
-    }
+        ],
+        options,
+        &format!(
+            "Failed to list {} in context '{}' namespace '{}'",
+            resource_type, context, namespace
+        ),
+    )?;
 
     let prefix = format!("{}/", resource_type);
     let resources = parse_lines_with_prefix(&String::from_utf8_lossy(&output.stdout), &prefix);
-    println!(
+    eprintln!(
         "[K8s Discovery] Found {} {} in context '{}' namespace '{}'",
         resources.len(),
         resource_type,
@@ -373,6 +470,7 @@ pub fn get_k8s_resource_ports(
     namespace: &str,
     resource_type: &str,
     resource_name: &str,
+    options: &K8sCommandOptions,
 ) -> Result<Vec<u16>, String> {
     if resource_type != "service" {
         return Err(format!(
@@ -381,8 +479,8 @@ pub fn get_k8s_resource_ports(
         ));
     }
 
-    let output = Command::new("kubectl")
-        .args([
+    let output = command::run_kubectl(
+        &[
             "--context",
             context,
             "--namespace",
@@ -392,25 +490,17 @@ pub fn get_k8s_resource_ports(
             resource_name,
             "-o",
             "jsonpath={.spec.ports[*].port}",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("Failed to execute kubectl: {}", e))?;
+        ],
+        options,
+        &format!(
+            "Failed to list ports for {} '{}' in context '{}' namespace '{}'",
+            resource_type, resource_name, context, namespace
+        ),
+    )?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "Failed to list ports for {} '{}' in context '{}' namespace '{}': {}",
-            resource_type,
-            resource_name,
-            context,
-            namespace,
-            stderr.trim()
-        ));
-    }
-
-    Ok(parse_resource_ports(&String::from_utf8_lossy(&output.stdout)))
+    Ok(parse_resource_ports(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
 }
 
 /// Parse newline-separated output into a list of trimmed, non-empty strings.
@@ -441,145 +531,4 @@ fn parse_resource_ports(output: &str) -> Vec<u16> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    mod build_tunnel_key_tests {
-        use super::*;
-
-        #[test]
-        fn test_basic_key_format() {
-            let key = build_tunnel_key(
-                "my-cluster",
-                "default",
-                "service",
-                "my-db",
-                3306,
-            );
-            assert_eq!(key, "my-cluster:default:service/my-db:3306");
-        }
-
-        #[test]
-        fn test_pod_resource_type() {
-            let key = build_tunnel_key(
-                "prod-cluster",
-                "database",
-                "pod",
-                "mysql-0",
-                5432,
-            );
-            assert_eq!(key, "prod-cluster:database:pod/mysql-0:5432");
-        }
-
-        #[test]
-        fn test_empty_context() {
-            let key = build_tunnel_key("", "default", "service", "db", 80);
-            assert_eq!(key, ":default:service/db:80");
-        }
-
-        #[test]
-        fn test_special_characters() {
-            let key = build_tunnel_key(
-                "gke_project_us-central1_cluster",
-                "my-namespace",
-                "service",
-                "my-db-svc",
-                3306,
-            );
-            assert_eq!(
-                key,
-                "gke_project_us-central1_cluster:my-namespace:service/my-db-svc:3306"
-            );
-        }
-    }
-
-    mod parse_lines_tests {
-        use super::*;
-
-        #[test]
-        fn test_basic_lines() {
-            let output = "line1\nline2\nline3\n";
-            let result = parse_lines(output);
-            assert_eq!(result, vec!["line1", "line2", "line3"]);
-        }
-
-        #[test]
-        fn test_empty_output() {
-            let result = parse_lines("");
-            assert!(result.is_empty());
-        }
-
-        #[test]
-        fn test_whitespace_handling() {
-            let output = "  line1  \n\n  line2  \n";
-            let result = parse_lines(output);
-            assert_eq!(result, vec!["line1", "line2"]);
-        }
-    }
-
-    mod parse_lines_with_prefix_tests {
-        use super::*;
-
-        #[test]
-        fn test_namespace_prefix() {
-            let output = "namespace/default\nnamespace/kube-system\nnamespace/my-ns\n";
-            let result = parse_lines_with_prefix(output, "namespace/");
-            assert_eq!(result, vec!["default", "kube-system", "my-ns"]);
-        }
-
-        #[test]
-        fn test_service_prefix() {
-            let output = "service/my-db\nservice/api-gateway\n";
-            let result = parse_lines_with_prefix(output, "service/");
-            assert_eq!(result, vec!["my-db", "api-gateway"]);
-        }
-
-        #[test]
-        fn test_pod_prefix() {
-            let output = "pod/mysql-0\npod/mysql-1\n";
-            let result = parse_lines_with_prefix(output, "pod/");
-            assert_eq!(result, vec!["mysql-0", "mysql-1"]);
-        }
-
-        #[test]
-        fn test_no_match_returns_full_line() {
-            let output = "something/else\n";
-            let result = parse_lines_with_prefix(output, "namespace/");
-            assert_eq!(result, vec!["something/else"]);
-        }
-
-        #[test]
-        fn test_empty_output() {
-            let result = parse_lines_with_prefix("", "namespace/");
-            assert!(result.is_empty());
-        }
-    }
-
-    mod parse_resource_ports_tests {
-        use super::*;
-
-        #[test]
-        fn test_single_port() {
-            let result = parse_resource_ports("5432");
-            assert_eq!(result, vec![5432]);
-        }
-
-        #[test]
-        fn test_multiple_ports() {
-            let result = parse_resource_ports("80 443 5432");
-            assert_eq!(result, vec![80, 443, 5432]);
-        }
-
-        #[test]
-        fn test_ignores_invalid_values() {
-            let result = parse_resource_ports("abc 3306 70000 8123");
-            assert_eq!(result, vec![3306, 8123]);
-        }
-
-        #[test]
-        fn test_empty_output() {
-            let result = parse_resource_ports("");
-            assert!(result.is_empty());
-        }
-    }
-}
+mod tests;

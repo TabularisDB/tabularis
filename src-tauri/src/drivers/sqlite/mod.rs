@@ -2,6 +2,7 @@ pub mod export;
 pub mod extract;
 pub mod types;
 
+mod cancel;
 mod explain;
 
 #[cfg(test)]
@@ -21,6 +22,54 @@ pub use explain::explain_query;
 // Helper function to escape double quotes in identifiers for SQLite
 fn escape_identifier(name: &str) -> String {
     name.replace('"', "\"\"")
+}
+
+fn sqlite_column_from_row(row: &sqlx::sqlite::SqliteRow) -> Option<TableColumn> {
+    let pk: i32 = row.try_get("pk").unwrap_or(0);
+    let notnull: i32 = row.try_get("notnull").unwrap_or(0);
+    // PRAGMA table_xinfo returns NULL for a column without a default, but it
+    // reaches us as an empty string. A real `DEFAULT ''` is reported quoted
+    // (`''`), so an empty value always means "no default".
+    let dflt_value: Option<String> = row
+        .try_get::<Option<String>, _>("dflt_value")
+        .ok()
+        .flatten()
+        .filter(|value| !value.is_empty());
+    let hidden: i32 = row.try_get("hidden").unwrap_or(0);
+    if hidden == 1 {
+        return None;
+    }
+
+    Some(TableColumn {
+        name: row.try_get("name").unwrap_or_default(),
+        data_type: row.try_get("type").unwrap_or_default(),
+        is_pk: pk > 0,
+        is_nullable: notnull == 0,
+        is_auto_increment: false,
+        is_generated: hidden == 2 || hidden == 3,
+        // PRAGMA reports the default as SQL already.
+        default_sql: dflt_value.clone(),
+        default_value: dflt_value,
+        character_maximum_length: None,
+        numeric_precision: None,
+        numeric_scale: None,
+        comment: None,
+        // `type` from PRAGMA table_xinfo is already the declared type
+        // (`VARCHAR(255)`, `DECIMAL(10,2)`), so there is nothing to add.
+        full_type: None,
+        on_update: None,
+    })
+}
+
+async fn is_generated_column(
+    params: &ConnectionParams,
+    table: &str,
+    column: &str,
+) -> Result<bool, String> {
+    Ok(get_columns(params, table)
+        .await?
+        .iter()
+        .any(|col| col.name == column && col.is_generated))
 }
 
 pub async fn get_schemas(_params: &ConnectionParams) -> Result<Vec<String>, String> {
@@ -45,6 +94,7 @@ pub async fn get_tables(params: &ConnectionParams) -> Result<Vec<TableInfo>, Str
         .iter()
         .map(|r| TableInfo {
             name: r.try_get("name").unwrap_or_default(),
+            comment: None,
         })
         .collect();
     log::debug!(
@@ -61,37 +111,15 @@ pub async fn get_columns(
 ) -> Result<Vec<TableColumn>, String> {
     let pool = get_sqlite_pool(params).await?;
 
-    // PRAGMA table_info doesn't explicitly say "AUTO_INCREMENT"
-    // But INTEGER PRIMARY KEY is implicitly so in sqlite.
-    // Also if 'pk' > 0 and type is INTEGER.
-    let query = format!("PRAGMA table_info('{}')", table_name);
-
-    let rows = sqlx::query(&query)
+    // Table-valued PRAGMAs accept bound names, including quotes and semicolons,
+    // without allowing them to become additional SQL statements.
+    let rows = sqlx::query("SELECT * FROM pragma_table_xinfo(?1)")
+        .bind(table_name)
         .fetch_all(&pool)
         .await
         .map_err(|e| e.to_string())?;
 
-    Ok(rows
-        .iter()
-        .map(|r| {
-            let pk: i32 = r.try_get("pk").unwrap_or(0);
-            let notnull: i32 = r.try_get("notnull").unwrap_or(0);
-            let dtype: String = r.try_get("type").unwrap_or_default();
-            let dflt_value: Option<String> = r.try_get("dflt_value").ok();
-
-            let _is_auto = pk > 0 && dtype.to_uppercase().contains("INT");
-
-            TableColumn {
-                name: r.try_get("name").unwrap_or_default(),
-                data_type: r.try_get("type").unwrap_or_default(),
-                is_pk: pk > 0,
-                is_nullable: notnull == 0,
-                is_auto_increment: false,
-                default_value: dflt_value,
-                character_maximum_length: None,
-            }
-        })
-        .collect())
+    Ok(rows.iter().filter_map(sqlite_column_from_row).collect())
 }
 
 pub async fn get_routines(_params: &ConnectionParams) -> Result<Vec<RoutineInfo>, String> {
@@ -120,8 +148,8 @@ pub async fn get_foreign_keys(
 ) -> Result<Vec<ForeignKey>, String> {
     let pool = get_sqlite_pool(params).await?;
 
-    let query = format!("PRAGMA foreign_key_list('{}')", table_name);
-    let rows = sqlx::query(&query)
+    let rows = sqlx::query("SELECT * FROM pragma_foreign_key_list(?1)")
+        .bind(table_name)
         .fetch_all(&pool)
         .await
         .map_err(|e| e.to_string())?;
@@ -131,6 +159,9 @@ pub async fn get_foreign_keys(
         .iter()
         .map(|r| {
             let id: i32 = r.try_get("id").unwrap_or(0);
+            // PRAGMA foreign_key_list "seq" is 0-based position within the FK;
+            // store it 1-based to match the postgres/mysql ordinal convention (#840).
+            let seq: i32 = r.try_get("seq").unwrap_or(0);
             ForeignKey {
                 name: format!(
                     "fk_{}_{}",
@@ -140,8 +171,10 @@ pub async fn get_foreign_keys(
                 column_name: r.try_get("from").unwrap_or_default(),
                 ref_table: r.try_get("table").unwrap_or_default(),
                 ref_column: r.try_get("to").unwrap_or_default(),
+                ref_schema: None,
                 on_update: r.try_get("on_update").ok(),
                 on_delete: r.try_get("on_delete").ok(),
+                seq_in_fk: Some(seq + 1),
             }
         })
         .collect())
@@ -157,29 +190,13 @@ pub async fn get_all_columns_batch(
     let mut result: HashMap<String, Vec<TableColumn>> = HashMap::new();
 
     for table_name in table_names {
-        let query = format!("PRAGMA table_info('{}')", table_name);
-        let rows = sqlx::query(&query)
+        let rows = sqlx::query("SELECT * FROM pragma_table_xinfo(?1)")
+            .bind(table_name)
             .fetch_all(&pool)
             .await
             .map_err(|e| e.to_string())?;
 
-        let columns: Vec<TableColumn> = rows
-            .iter()
-            .map(|r| {
-                let pk: i32 = r.try_get("pk").unwrap_or(0);
-                let notnull: i32 = r.try_get("notnull").unwrap_or(0);
-                let dflt_value: Option<String> = r.try_get("dflt_value").ok();
-                TableColumn {
-                    name: r.try_get("name").unwrap_or_default(),
-                    data_type: r.try_get("type").unwrap_or_default(),
-                    is_pk: pk > 0,
-                    is_nullable: notnull == 0,
-                    is_auto_increment: false, // SQLite doesn't expose this via table_info easily, typically AUTOINCREMENT on INTEGER PRIMARY KEY
-                    default_value: dflt_value,
-                    character_maximum_length: None,
-                }
-            })
-            .collect();
+        let columns: Vec<TableColumn> = rows.iter().filter_map(sqlite_column_from_row).collect();
 
         result.insert(table_name.clone(), columns);
     }
@@ -197,8 +214,8 @@ pub async fn get_all_foreign_keys_batch(
     let mut result: HashMap<String, Vec<ForeignKey>> = HashMap::new();
 
     for table_name in table_names {
-        let query = format!("PRAGMA foreign_key_list('{}')", table_name);
-        let rows = sqlx::query(&query)
+        let rows = sqlx::query("SELECT * FROM pragma_foreign_key_list(?1)")
+            .bind(table_name)
             .fetch_all(&pool)
             .await
             .map_err(|e| e.to_string())?;
@@ -207,6 +224,7 @@ pub async fn get_all_foreign_keys_batch(
             .iter()
             .map(|r| {
                 let id: i32 = r.try_get("id").unwrap_or(0);
+                let seq: i32 = r.try_get("seq").unwrap_or(0);
                 ForeignKey {
                     name: format!(
                         "fk_{}_{}",
@@ -216,8 +234,10 @@ pub async fn get_all_foreign_keys_batch(
                     column_name: r.try_get("from").unwrap_or_default(),
                     ref_table: r.try_get("table").unwrap_or_default(),
                     ref_column: r.try_get("to").unwrap_or_default(),
+                    ref_schema: None,
                     on_update: r.try_get("on_update").ok(),
                     on_delete: r.try_get("on_delete").ok(),
+                    seq_in_fk: Some(seq + 1),
                 }
             })
             .collect();
@@ -234,11 +254,29 @@ pub async fn get_indexes(
 ) -> Result<Vec<Index>, String> {
     let pool = get_sqlite_pool(params).await?;
 
-    let list_query = format!("PRAGMA index_list('{}')", table_name);
-    let indexes = sqlx::query(&list_query)
+    use std::collections::HashMap;
+
+    let indexes = sqlx::query("SELECT * FROM pragma_index_list(?1)")
+        .bind(table_name)
         .fetch_all(&pool)
         .await
         .map_err(|e| e.to_string())?;
+
+    // Expression columns come back from PRAGMA index_info with a NULL name;
+    // their text lives only in the CREATE INDEX DDL, so fetch it to recover them.
+    let ddl_rows =
+        sqlx::query("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1")
+            .bind(table_name)
+            .fetch_all(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+    let mut index_sql: HashMap<String, String> = HashMap::new();
+    for row in &ddl_rows {
+        let name: String = row.try_get("name").unwrap_or_default();
+        if let Ok(Some(sql)) = row.try_get::<Option<String>, _>("sql") {
+            index_sql.insert(name, sql);
+        }
+    }
 
     let mut result = Vec::new();
 
@@ -247,19 +285,36 @@ pub async fn get_indexes(
         let unique: i32 = idx_row.try_get("unique").unwrap_or(0);
         let origin: String = idx_row.try_get("origin").unwrap_or_default(); // pk for primary key
 
-        let info_query = format!("PRAGMA index_info('{}')", name);
-        let info_rows = sqlx::query(&info_query)
+        let info_rows = sqlx::query("SELECT * FROM pragma_index_info(?1)")
+            .bind(&name)
             .fetch_all(&pool)
             .await
             .map_err(|e| e.to_string())?;
 
+        let parsed_columns = index_sql
+            .get(&name)
+            .map(|sql| parse_sqlite_index_columns(sql));
+
         for info in info_rows {
+            let seqno: i32 = info.try_get("seqno").unwrap_or(0);
+            let col_name = info.try_get::<Option<String>, _>("name").ok().flatten();
+            let is_expression = col_name.is_none();
+            let column_name = if is_expression {
+                parsed_columns
+                    .as_ref()
+                    .and_then(|cols| cols.get(seqno as usize))
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                col_name.unwrap_or_default()
+            };
             result.push(Index {
                 name: name.clone(),
-                column_name: info.try_get("name").unwrap_or_default(),
+                column_name,
                 is_unique: unique > 0,
                 is_primary: origin == "pk",
-                seq_in_index: info.try_get::<i32, _>("seqno").unwrap_or(0),
+                seq_in_index: seqno,
+                is_expression,
             });
         }
     }
@@ -267,34 +322,148 @@ pub async fn get_indexes(
     Ok(result)
 }
 
+/// Extract top-level column/expression tokens from a `CREATE INDEX` column
+/// list, e.g. `... ON t (a, lower(b))` -> `["a", "lower(b)"]`.
+pub(super) fn parse_sqlite_index_columns(sql: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut started = false;
+
+    for ch in sql.chars() {
+        if let Some(q) = quote {
+            if started {
+                current.push(ch);
+            }
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' | '`' => {
+                quote = Some(ch);
+                if started {
+                    current.push(ch);
+                }
+            }
+            '[' => {
+                quote = Some(']');
+                if started {
+                    current.push(ch);
+                }
+            }
+            '(' => {
+                depth += 1;
+                if depth == 1 {
+                    started = true; // column list opens; skip the '(' itself
+                } else {
+                    current.push(ch);
+                }
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    let t = current.trim();
+                    if !t.is_empty() {
+                        tokens.push(t.to_string());
+                    }
+                    break;
+                }
+                current.push(ch);
+            }
+            ',' if depth == 1 => {
+                let t = current.trim();
+                if !t.is_empty() {
+                    tokens.push(t.to_string());
+                }
+                current.clear();
+            }
+            _ => {
+                if started {
+                    current.push(ch);
+                }
+            }
+        }
+    }
+
+    tokens
+}
+
+fn sqlite_push_pk_val(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    val: &serde_json::Value,
+) -> Result<(), String> {
+    match val {
+        serde_json::Value::Number(n) => {
+            if n.is_i64() {
+                qb.push_bind(n.as_i64());
+            } else {
+                qb.push_bind(n.as_f64());
+            }
+        }
+        serde_json::Value::String(s) => {
+            if let Some(n) = parse_unsafe_bigint_string(s) {
+                qb.push_bind(n);
+            } else {
+                qb.push_bind(s.clone());
+            }
+        }
+        serde_json::Value::Bool(b) => {
+            qb.push_bind(*b);
+        }
+        _ => return Err("Unsupported PK type".into()),
+    }
+    Ok(())
+}
+
+fn sqlite_push_pk_where(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    pk_map: &HashMap<String, serde_json::Value>,
+) -> Result<(), String> {
+    if pk_map.is_empty() {
+        return Err("pk_map must not be empty".into());
+    }
+    let mut pairs: Vec<(&String, &serde_json::Value)> = pk_map.iter().collect();
+    pairs.sort_by_key(|(k, _)| k.as_str());
+    let mut first = true;
+    for (col, val) in &pairs {
+        if !first {
+            qb.push(" AND ");
+        }
+        // Keyless tables identify rows by all comparable columns, so the map
+        // may legitimately carry NULLs — `= NULL` never matches, use IS NULL.
+        if val.is_null() {
+            qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
+        } else {
+            qb.push(format!("\"{}\" = ", escape_identifier(col)));
+            sqlite_push_pk_val(qb, val)?;
+        }
+        first = false;
+    }
+    Ok(())
+}
+
 pub async fn save_blob_column_to_file(
     params: &ConnectionParams,
     table: &str,
     col_name: &str,
-    pk_col: &str,
-    pk_val: serde_json::Value,
+    pk_map: &HashMap<String, serde_json::Value>,
     file_path: &str,
 ) -> Result<(), String> {
     let pool = get_sqlite_pool(params).await?;
-
-    let query = format!(
-        "SELECT \"{}\" FROM \"{}\" WHERE \"{}\" = ?",
-        col_name, table, pk_col
-    );
-
-    let row = match pk_val {
-        serde_json::Value::Number(n) => {
-            if n.is_i64() {
-                sqlx::query(&query).bind(n.as_i64()).fetch_one(&pool).await
-            } else {
-                sqlx::query(&query).bind(n.as_f64()).fetch_one(&pool).await
-            }
-        }
-        serde_json::Value::String(s) => sqlx::query(&query).bind(s).fetch_one(&pool).await,
-        _ => return Err("Unsupported PK type".into()),
-    }
-    .map_err(|e| e.to_string())?;
-
+    let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+        "SELECT \"{}\" FROM \"{}\" WHERE ",
+        escape_identifier(col_name),
+        escape_identifier(table)
+    ));
+    sqlite_push_pk_where(&mut qb, pk_map)?;
+    let row = qb
+        .build()
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = row.try_get(0).map_err(|e| e.to_string())?;
     std::fs::write(file_path, bytes).map_err(|e| e.to_string())
 }
@@ -303,29 +472,20 @@ pub async fn fetch_blob_column_as_data_url(
     params: &ConnectionParams,
     table: &str,
     col_name: &str,
-    pk_col: &str,
-    pk_val: serde_json::Value,
+    pk_map: &HashMap<String, serde_json::Value>,
 ) -> Result<String, String> {
     let pool = get_sqlite_pool(params).await?;
-
-    let query = format!(
-        "SELECT \"{}\" FROM \"{}\" WHERE \"{}\" = ?",
-        col_name, table, pk_col
-    );
-
-    let row = match pk_val {
-        serde_json::Value::Number(n) => {
-            if n.is_i64() {
-                sqlx::query(&query).bind(n.as_i64()).fetch_one(&pool).await
-            } else {
-                sqlx::query(&query).bind(n.as_f64()).fetch_one(&pool).await
-            }
-        }
-        serde_json::Value::String(s) => sqlx::query(&query).bind(s).fetch_one(&pool).await,
-        _ => return Err("Unsupported PK type".into()),
-    }
-    .map_err(|e| e.to_string())?;
-
+    let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+        "SELECT \"{}\" FROM \"{}\" WHERE ",
+        escape_identifier(col_name),
+        escape_identifier(table)
+    ));
+    sqlite_push_pk_where(&mut qb, pk_map)?;
+    let row = qb
+        .build()
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
     let bytes: Vec<u8> = row.try_get(0).map_err(|e| e.to_string())?;
     Ok(crate::drivers::common::encode_blob_full(&bytes))
 }
@@ -333,40 +493,37 @@ pub async fn fetch_blob_column_as_data_url(
 pub async fn delete_record(
     params: &ConnectionParams,
     table: &str,
-    pk_col: &str,
-    pk_val: serde_json::Value,
+    pk_map: &HashMap<String, serde_json::Value>,
 ) -> Result<u64, String> {
     let pool = get_sqlite_pool(params).await?;
-
-    let query = format!("DELETE FROM \"{}\" WHERE \"{}\" = ?", table, pk_col);
-
-    let result = match pk_val {
-        serde_json::Value::Number(n) => {
-            if n.is_i64() {
-                sqlx::query(&query).bind(n.as_i64()).execute(&pool).await
-            } else {
-                sqlx::query(&query).bind(n.as_f64()).execute(&pool).await
-            }
-        }
-        serde_json::Value::String(s) => sqlx::query(&query).bind(s).execute(&pool).await,
-        _ => return Err("Unsupported PK type".into()),
-    };
-
-    result.map(|r| r.rows_affected()).map_err(|e| e.to_string())
+    let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
+        "DELETE FROM \"{}\" WHERE ",
+        escape_identifier(table)
+    ));
+    sqlite_push_pk_where(&mut qb, pk_map)?;
+    let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
+    Ok(result.rows_affected())
 }
 
 pub async fn update_record(
     params: &ConnectionParams,
     table: &str,
-    pk_col: &str,
-    pk_val: serde_json::Value,
+    pk_map: &HashMap<String, serde_json::Value>,
     col_name: &str,
     new_val: serde_json::Value,
     max_blob_size: u64,
 ) -> Result<u64, String> {
+    if is_generated_column(params, table, col_name).await? {
+        return Err(format!("Cannot update generated column: {col_name}"));
+    }
+
     let pool = get_sqlite_pool(params).await?;
 
-    let mut qb = sqlx::QueryBuilder::new(format!("UPDATE \"{}\" SET \"{}\" = ", table, col_name));
+    let mut qb = sqlx::QueryBuilder::new(format!(
+        "UPDATE \"{}\" SET \"{}\" = ",
+        escape_identifier(table),
+        escape_identifier(col_name)
+    ));
 
     match new_val {
         serde_json::Value::Number(n) => {
@@ -377,18 +534,13 @@ pub async fn update_record(
             }
         }
         serde_json::Value::String(s) => {
-            // Check for special sentinel value to use DEFAULT
             if s == "__USE_DEFAULT__" {
                 qb.push("DEFAULT");
             } else if let Some(bytes) =
                 crate::drivers::common::decode_blob_wire_format(&s, max_blob_size)
             {
-                // Blob wire format: decode to raw bytes so the DB stores binary data,
-                // not the internal wire format string.
                 qb.push_bind(bytes);
             } else if let Some(n) = parse_unsafe_bigint_string(&s) {
-                // Bigints outside JS safe range come back from the UI as strings
-                // (see drivers::common::i64_to_json). Bind them as native i64.
                 qb.push_bind(n);
             } else {
                 qb.push_bind(s);
@@ -403,28 +555,10 @@ pub async fn update_record(
         _ => return Err("Unsupported Value type".into()),
     }
 
-    qb.push(format!(" WHERE \"{}\" = ", pk_col));
+    qb.push(" WHERE ");
+    sqlite_push_pk_where(&mut qb, pk_map)?;
 
-    match pk_val {
-        serde_json::Value::Number(n) => {
-            if n.is_i64() {
-                qb.push_bind(n.as_i64());
-            } else {
-                qb.push_bind(n.as_f64());
-            }
-        }
-        serde_json::Value::String(s) => {
-            if let Some(n) = parse_unsafe_bigint_string(&s) {
-                qb.push_bind(n);
-            } else {
-                qb.push_bind(s);
-            }
-        }
-        _ => return Err("Unsupported PK type".into()),
-    }
-
-    let query = qb.build();
-    let result = query.execute(&pool).await.map_err(|e| e.to_string())?;
+    let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
     Ok(result.rows_affected())
 }
 
@@ -435,11 +569,20 @@ pub async fn insert_record(
     max_blob_size: u64,
 ) -> Result<u64, String> {
     let pool = get_sqlite_pool(params).await?;
+    let generated_columns: std::collections::HashSet<String> = get_columns(params, table)
+        .await?
+        .into_iter()
+        .filter(|col| col.is_generated)
+        .map(|col| col.name)
+        .collect();
 
     let mut cols = Vec::new();
     let mut vals = Vec::new();
 
     for (k, v) in data {
+        if generated_columns.contains(&k) {
+            return Err(format!("Cannot insert into generated column: {k}"));
+        }
         cols.push(format!("\"{}\"", k));
         vals.push(v);
     }
@@ -502,7 +645,20 @@ pub async fn get_table_ddl(params: &ConnectionParams, table_name: &str) -> Resul
         .fetch_one(&pool)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(format!("{};", row.0))
+    // The table's own indexes; those SQLite creates for PRIMARY KEY and
+    // UNIQUE constraints have no SQL and come with the table.
+    let indexes: Vec<(String,)> = sqlx::query_as(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name",
+    )
+    .bind(table_name)
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut ddl = format!("{};", row.0);
+    for (index,) in indexes {
+        ddl.push_str(&format!("\n{index};"));
+    }
+    Ok(ddl)
 }
 
 /// Executes one statement against an already-acquired SQLite connection.
@@ -529,6 +685,9 @@ async fn exec_on_sqlite_conn(
             affected_rows: exec_result.rows_affected(),
             truncated: false,
             pagination: None,
+            additional_results: None,
+            server_time_ms: None,
+            fetch_time_ms: None,
         });
     }
 
@@ -536,11 +695,33 @@ async fn exec_on_sqlite_conn(
     let mut pagination: Option<Pagination> = None;
     let final_query: String;
     let mut manual_limit = limit;
+    // Set when the page is taken while reading rows instead of by a page
+    // clause: rows of earlier pages to skip, and rows to keep.
+    let mut rows_to_skip = 0usize;
+    let mut rows_to_keep: Option<usize> = None;
 
     if is_select && limit.is_some() {
         let l = limit.unwrap();
+        let rules = crate::drivers::common::ScanRules {
+            hash_comments: false,
+            line_comment_requires_space: false,
+            backslash_escapes: false,
+            // `LIMIT -1 OFFSET <n>` skips rows without a cap.
+            negative_limit_unbounded: true,
+        };
 
-        final_query = crate::drivers::common::build_paginated_query(query, l, page);
+        if crate::drivers::common::has_unread_row_limit(query, rules) {
+            // `LIMIT 2+3`, `LIMIT 5 OFFSET 1+1`: SQLite takes any scalar
+            // expression there, and a page clause after it would be a second
+            // LIMIT. The query runs as written, so its count, offset and
+            // errors stay SQLite's own.
+            final_query = query.to_string();
+            rows_to_skip = crate::drivers::common::calculate_offset(page, l) as usize;
+            // +1 for has_more detection, as in the page clause.
+            rows_to_keep = Some(l as usize + 1);
+        } else {
+            final_query = crate::drivers::common::build_paginated_query_for(query, l, page, rules);
+        }
 
         pagination = Some(Pagination {
             page,
@@ -555,6 +736,8 @@ async fn exec_on_sqlite_conn(
     }
 
     // Streaming
+    let start_instant = std::time::Instant::now();
+    let mut server_time_ms: Option<f64> = None;
     let mut rows_stream = sqlx::query(&final_query).fetch(&mut *conn);
 
     let mut columns: Vec<String> = Vec::new();
@@ -564,10 +747,18 @@ async fn exec_on_sqlite_conn(
     use futures::stream::StreamExt;
 
     while let Some(result) = rows_stream.next().await {
+        if server_time_ms.is_none() {
+            server_time_ms = Some(start_instant.elapsed().as_secs_f64() * 1000.0);
+        }
         match result {
             Ok(row) => {
                 if columns.is_empty() {
                     columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+                }
+
+                if rows_to_skip > 0 {
+                    rows_to_skip -= 1;
+                    continue;
                 }
 
                 if let Some(l) = manual_limit {
@@ -583,10 +774,17 @@ async fn exec_on_sqlite_conn(
                     json_row.push(val);
                 }
                 json_rows.push(json_row);
+
+                if rows_to_keep.is_some_and(|keep| json_rows.len() >= keep) {
+                    break;
+                }
             }
             Err(e) => return Err(e.to_string()),
         }
     }
+
+    let (server_time, fetch_time) =
+        crate::drivers::common::calculate_query_timing_from_start(start_instant, server_time_ms);
 
     // Apply LIMIT +1 result: if we got page_size+1 rows, has_more=true
     if let Some(ref mut p) = pagination {
@@ -604,7 +802,18 @@ async fn exec_on_sqlite_conn(
         affected_rows: 0,
         truncated,
         pagination,
+        additional_results: None,
+        server_time_ms: server_time,
+        fetch_time_ms: fetch_time,
     })
+}
+
+/// Takes a pooled connection for one run, with the progress handler that
+/// lets the query timeout and Stop interrupt it.
+async fn acquire_sqlite_run(params: &ConnectionParams) -> Result<cancel::InFlight, String> {
+    let pool = get_sqlite_pool(params).await?;
+    let conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    cancel::InFlight::new(conn).await
 }
 
 pub async fn execute_query(
@@ -613,15 +822,52 @@ pub async fn execute_query(
     limit: Option<u32>,
     page: u32,
 ) -> Result<QueryResult, String> {
-    let pool = get_sqlite_pool(params).await?;
-    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
-    exec_on_sqlite_conn(&mut *conn, query, limit, page).await
+    let mut run = acquire_sqlite_run(params).await?;
+    let outcome = run
+        .exec_within_query_timeout(params, query, limit, page)
+        .await?;
+    run.release().await;
+    outcome
+}
+
+/// Runs one statement with `PRAGMA query_only` on, inside a transaction that
+/// is always rolled back, so SQLite rejects any write the statement attempts.
+///
+/// The connection goes back to the pool only once the transaction is closed
+/// and `query_only` is off again; otherwise it is closed.
+pub async fn execute_read_only_query(
+    params: &ConnectionParams,
+    query: &str,
+    limit: Option<u32>,
+    page: u32,
+) -> Result<QueryResult, String> {
+    use sqlx::Executor as _;
+    let mut run = acquire_sqlite_run(params).await?;
+    run.conn()
+        .execute(sqlx::raw_sql("PRAGMA query_only = ON; BEGIN"))
+        .await
+        .map_err(|e| e.to_string())?;
+    let outcome = run
+        .exec_within_query_timeout(params, query, limit, page)
+        .await?;
+    let cleanup = if params.read_only {
+        "ROLLBACK"
+    } else {
+        "ROLLBACK; PRAGMA query_only = OFF"
+    };
+    match run.conn().execute(sqlx::raw_sql(cleanup)).await {
+        Ok(_) => run.release().await,
+        Err(e) => log::warn!("SQLite: resetting after a read-only query failed: {e}"),
+    }
+    outcome
 }
 
 /// Runs a sequence of statements on a single pooled connection so
 /// `BEGIN`/`COMMIT` and temporary-table visibility survive across
 /// statements. SQLite has no user variables, but transactions and temp
 /// tables still require a stable connection.
+///
+/// The query timeout applies to each statement on its own.
 pub async fn execute_batch(
     params: &ConnectionParams,
     queries: &[String],
@@ -629,18 +875,51 @@ pub async fn execute_batch(
     page: u32,
     on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
 ) -> Result<Vec<crate::models::BatchStatementResult>, String> {
-    let pool = get_sqlite_pool(params).await?;
-    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    let mut run = acquire_sqlite_run(params).await?;
     let mut results = Vec::with_capacity(queries.len());
+    let mut stopped = false;
     for (idx, q) in queries.iter().enumerate() {
         let start = std::time::Instant::now();
-        let outcome = exec_on_sqlite_conn(&mut *conn, q, limit, page).await;
+        let outcome = run
+            .exec_within_query_timeout(params, q, limit, page)
+            .await?;
+        stopped = matches!(&outcome, Err(e) if cancel::is_stopped(e));
         let res = crate::models::BatchStatementResult::from_outcome(start, outcome);
         if let Some(cb) = on_progress {
             cb(idx, &res);
         }
         results.push(res);
+        if stopped {
+            // SQLite rolls back an open transaction when it stops a write, so
+            // running on would continue in autocommit.
+            for idx in idx + 1..queries.len() {
+                let res = crate::models::BatchStatementResult::from_outcome(
+                    std::time::Instant::now(),
+                    Err("Not run: an earlier statement was stopped by the query timeout".into()),
+                );
+                if let Some(cb) = on_progress {
+                    cb(idx, &res);
+                }
+                results.push(res);
+            }
+            break;
+        }
     }
+    if stopped {
+        // A stopped read can leave the batch's transaction open, and its
+        // COMMIT never ran. Roll it back rather than pool a connection that
+        // holds the write lock; close the connection if that fails.
+        use sqlx::Executor as _;
+        match run.conn().execute(sqlx::raw_sql("ROLLBACK")).await {
+            Ok(_) => {}
+            Err(e) if e.to_string().contains("no transaction is active") => {}
+            Err(e) => {
+                log::warn!("SQLite: rolling back after a stopped batch failed: {e}");
+                return Ok(results);
+            }
+        }
+    }
+    run.release().await;
     Ok(results)
 }
 
@@ -733,34 +1012,20 @@ pub async fn get_view_columns(
 ) -> Result<Vec<TableColumn>, String> {
     let pool = get_sqlite_pool(params).await?;
 
-    let query = format!("PRAGMA table_info('{}')", view_name);
-
-    let rows = sqlx::query(&query)
+    let rows = sqlx::query("SELECT * FROM pragma_table_xinfo(?1)")
+        .bind(view_name)
         .fetch_all(&pool)
         .await
         .map_err(|e| e.to_string())?;
 
-    Ok(rows
-        .iter()
-        .map(|r| {
-            let pk: i32 = r.try_get("pk").unwrap_or(0);
-            let notnull: i32 = r.try_get("notnull").unwrap_or(0);
-            let dflt_value: Option<String> = r.try_get("dflt_value").ok();
-            TableColumn {
-                name: r.try_get("name").unwrap_or_default(),
-                data_type: r.try_get("type").unwrap_or_default(),
-                is_pk: pk > 0,
-                is_nullable: notnull == 0,
-                is_auto_increment: false,
-                default_value: dflt_value,
-                character_maximum_length: None,
-            }
-        })
-        .collect())
+    Ok(rows.iter().filter_map(sqlite_column_from_row).collect())
 }
 
 pub async fn get_triggers(params: &ConnectionParams) -> Result<Vec<TriggerInfo>, String> {
-    log::debug!("SQLite: Fetching triggers for database: {}", params.database);
+    log::debug!(
+        "SQLite: Fetching triggers for database: {}",
+        params.database
+    );
     let pool = get_sqlite_pool(params).await?;
     let rows = sqlx::query(
         "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger' ORDER BY name ASC",
@@ -818,13 +1083,11 @@ pub async fn get_trigger_definition(
     trigger_name: &str,
 ) -> Result<String, String> {
     let pool = get_sqlite_pool(params).await?;
-    let row = sqlx::query(
-        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name = ?",
-    )
-    .bind(trigger_name)
-    .fetch_one(&pool)
-    .await
-    .map_err(|e| format!("Failed to get trigger definition: {}", e))?;
+    let row = sqlx::query("SELECT sql FROM sqlite_master WHERE type='trigger' AND name = ?")
+        .bind(trigger_name)
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| format!("Failed to get trigger definition: {}", e))?;
     let sql: String = row.try_get("sql").unwrap_or_default();
     Ok(sql)
 }
@@ -838,10 +1101,7 @@ pub async fn create_trigger(params: &ConnectionParams, trigger_sql: &str) -> Res
     Ok(())
 }
 
-pub async fn drop_trigger(
-    params: &ConnectionParams,
-    trigger_name: &str,
-) -> Result<(), String> {
+pub async fn drop_trigger(params: &ConnectionParams, trigger_name: &str) -> Result<(), String> {
     let pool = get_sqlite_pool(params).await?;
     let sql = format!(
         "DROP TRIGGER IF EXISTS \"{}\"",
@@ -858,7 +1118,9 @@ pub async fn drop_trigger(
 // Plugin wrapper
 // ============================================================
 
-use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities, PluginManifest, SqlDialect};
+use crate::drivers::driver_trait::{
+    DatabaseDriver, DriverCapabilities, PluginManifest, SqlDialect,
+};
 use async_trait::async_trait;
 use std::collections::HashMap;
 
@@ -877,32 +1139,62 @@ impl SqliteDriver {
                 default_port: None,
                 capabilities: DriverCapabilities {
                     schemas: false,
+                    single_database: false,
                     views: true,
+                    materialized_views: false,
                     routines: false,
+                    routine_management: false,
+                    routine_debug: None,
                     file_based: true,
                     folder_based: false,
+                    // sqlx pools several connections; each would get its own `:memory:` database.
+                    in_memory: false,
+                    data_files: Vec::new(),
                     connection_string: false,
                     connection_string_example: String::new(),
+                    connection_string_examples: Vec::new(),
+                    connection_uri: false,
+                    connection_uri_schemes: Vec::new(),
+                    socks5_proxy: false,
                     identifier_quote: "\"".into(),
                     alter_primary_key: true,
                     auto_increment_keyword: "AUTOINCREMENT".into(),
                     serial_type: String::new(),
                     inline_pk: true,
+                    table_query_templates: false,
+                    column_comments: false,
+                    drop_table_sql: false,
+                    column_stats: false,
+                    query_classification: false,
+                    query_timeout: true,
                     alter_column: false,
                     create_foreign_keys: false,
                     no_connection_required: false,
                     manage_tables: true,
+                    explain: true,
                     readonly: false,
+                    read_only_queries: true,
+                    table_export: None,
+                    table_import: None,
                     triggers: true,
                     supports_ssl: false,
-                    sql_dialect: SqlDialect::Sqlite,
+                    user_management: false,
+                    unix_socket: false,
+                    sql_dialect: Some(SqlDialect::Sqlite),
+                    sql_syntax: None,
                 },
                 is_builtin: true,
+                engine: Some("sqlite".to_string()),
+                paradigms: vec!["sql".to_string()],
                 default_username: String::new(),
                 color: "#06b6d4".to_string(),
                 icon: "sqlite".to_string(),
                 settings: vec![],
                 ui_extensions: None,
+                explain_parsers: None,
+                connection_fields: None,
+                type_mappings: std::collections::HashMap::new(),
+                deprecated: None,
             },
         }
     }
@@ -1078,6 +1370,8 @@ impl DatabaseDriver for SqliteDriver {
         params: &crate::models::ConnectionParams,
         routine_name: &str,
         _schema: Option<&str>,
+        /* SQLite has no stored routines at all, let alone overloaded ones */
+        _identity_args: Option<&str>,
     ) -> Result<Vec<crate::models::RoutineParameter>, String> {
         get_routine_parameters(params, routine_name).await
     }
@@ -1088,6 +1382,7 @@ impl DatabaseDriver for SqliteDriver {
         routine_name: &str,
         routine_type: &str,
         _schema: Option<&str>,
+        _identity_args: Option<&str>,
     ) -> Result<String, String> {
         get_routine_definition(params, routine_name, routine_type).await
     }
@@ -1140,6 +1435,17 @@ impl DatabaseDriver for SqliteDriver {
         execute_query(params, query, limit, page).await
     }
 
+    async fn execute_read_only_query(
+        &self,
+        params: &crate::models::ConnectionParams,
+        query: &str,
+        limit: Option<u32>,
+        page: u32,
+        _schema: Option<&str>,
+    ) -> Result<crate::models::QueryResult, String> {
+        execute_read_only_query(params, query, limit, page).await
+    }
+
     async fn execute_batch(
         &self,
         params: &crate::models::ConnectionParams,
@@ -1158,7 +1464,7 @@ impl DatabaseDriver for SqliteDriver {
         query: &str,
         _analyze: bool,
         _schema: Option<&str>,
-    ) -> Result<crate::models::ExplainPlan, String> {
+    ) -> Result<crate::models::ExplainQueryOutput, String> {
         explain_query(params, query).await
     }
 
@@ -1177,34 +1483,23 @@ impl DatabaseDriver for SqliteDriver {
         &self,
         params: &crate::models::ConnectionParams,
         table: &str,
-        pk_col: &str,
-        pk_val: serde_json::Value,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
         col_name: &str,
         new_val: serde_json::Value,
         _schema: Option<&str>,
         max_blob_size: u64,
     ) -> Result<u64, String> {
-        update_record(
-            params,
-            table,
-            pk_col,
-            pk_val,
-            col_name,
-            new_val,
-            max_blob_size,
-        )
-        .await
+        update_record(params, table, pk_map, col_name, new_val, max_blob_size).await
     }
 
     async fn delete_record(
         &self,
         params: &crate::models::ConnectionParams,
         table: &str,
-        pk_col: &str,
-        pk_val: serde_json::Value,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
         _schema: Option<&str>,
     ) -> Result<u64, String> {
-        delete_record(params, table, pk_col, pk_val).await
+        delete_record(params, table, pk_map).await
     }
 
     async fn save_blob_to_file(
@@ -1212,12 +1507,11 @@ impl DatabaseDriver for SqliteDriver {
         params: &crate::models::ConnectionParams,
         table: &str,
         col_name: &str,
-        pk_col: &str,
-        pk_val: serde_json::Value,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
         _schema: Option<&str>,
         file_path: &str,
     ) -> Result<(), String> {
-        save_blob_column_to_file(params, table, col_name, pk_col, pk_val, file_path).await
+        save_blob_column_to_file(params, table, col_name, pk_map, file_path).await
     }
 
     async fn fetch_blob_as_data_url(
@@ -1225,11 +1519,10 @@ impl DatabaseDriver for SqliteDriver {
         params: &crate::models::ConnectionParams,
         table: &str,
         col_name: &str,
-        pk_col: &str,
-        pk_val: serde_json::Value,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
         _schema: Option<&str>,
     ) -> Result<String, String> {
-        fetch_blob_column_as_data_url(params, table, col_name, pk_col, pk_val).await
+        fetch_blob_column_as_data_url(params, table, col_name, pk_map).await
     }
 
     async fn get_create_table_sql(
@@ -1333,6 +1626,7 @@ impl DatabaseDriver for SqliteDriver {
 
     async fn get_create_foreign_key_sql(
         &self,
+        _params: &crate::models::ConnectionParams,
         _table: &str,
         _fk_name: &str,
         _column: &str,
@@ -1343,6 +1637,15 @@ impl DatabaseDriver for SqliteDriver {
         _schema: Option<&str>,
     ) -> Result<Vec<String>, String> {
         Err("SQLite does not support adding foreign keys to existing tables. Foreign keys must be defined at table creation time.".into())
+    }
+
+    async fn get_table_ddl(
+        &self,
+        params: &crate::models::ConnectionParams,
+        table: &str,
+        _schema: Option<&str>,
+    ) -> Result<String, String> {
+        get_table_ddl(params, table).await
     }
 
     async fn drop_index(

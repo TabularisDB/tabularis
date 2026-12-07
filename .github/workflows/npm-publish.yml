@@ -1,0 +1,246 @@
+name: Publish npm packages
+
+# Publishes the public workspace packages under packages/* to npm.
+#
+# Trigger: every push to main (a merged PR is a push to main). The `detect`
+# job compares each package.json version with the versions already on the
+# npm registry and only the packages whose version is NOT on npm get
+# published. Bumping "version" in a package.json is therefore the only
+# release action needed; pushes that don't change a version are no-ops.
+#
+# Auth: `NPM_TOKEN` repository secret (granular access token, publish scope
+# on the @tabularis packages, "bypass 2FA" enabled). Provenance attestations
+# are attached via OIDC (`id-token: write`), which is why the publish job
+# needs that permission even though it authenticates with the token.
+#
+# Manual runs: `workflow_dispatch` re-runs the same detection (useful to
+# retry after a transient failure); tick `dry_run` to build and pack
+# without uploading anything.
+#
+# Version bumps come from release-please (last job). It reads the
+# Conventional Commit titles that land on main and keeps one release PR open
+# per package with releasable changes: `fix` bumps the patch, `feat` the
+# minor, and below 1.0.0 a breaking change also bumps the minor. `chore`,
+# `ci`, `docs`, `test`, ... never bump. Merging a release PR changes the
+# version, so the jobs above publish it. Config: release-please-config.json
+# and .release-please-manifest.json at the repo root.
+#
+# No GitHub releases are created: they would replace the app's "latest"
+# release that the updater reads. release-please still needs to know where
+# each package was last released, so after publishing the `tag` job pushes a
+# plain git tag (`create-plugin-v0.4.3`, never matching release.yml's `v*`)
+# and marks the merged release PR `autorelease: tagged`. Without that label
+# swap release-please stops opening new release PRs.
+#
+# Requires "Allow GitHub Actions to create and approve pull requests" in the
+# repository Actions settings.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/**'
+      - 'pnpm-lock.yaml'
+      - 'release-please-config.json'
+      - '.release-please-manifest.json'
+      - '.github/workflows/npm-publish.yml'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and pack without publishing to npm'
+        type: boolean
+        default: false
+
+# Never run two publishes at once, never cancel one that is uploading.
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Detect unpublished versions
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    outputs:
+      packages: ${{ steps.detect.outputs.packages }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare workspace versions with the npm registry
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          publish='[]'
+          {
+            echo '## npm publish plan'
+            echo
+            echo '| Package | Version | On npm | Action |'
+            echo '|---|---|---|---|'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for manifest in packages/*/package.json; do
+            dir=$(dirname "$manifest")
+            name=$(jq -r '.name' "$manifest")
+            version=$(jq -r '.version' "$manifest")
+            private=$(jq -r '.private // false' "$manifest")
+
+            if [ "$private" = "true" ]; then
+              echo "$name is private, skipping"
+              echo "| $name | $version | - | private, skipped |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            # `npm view <pkg> versions --json` returns an array, a bare string
+            # when only one version exists, and E404 when the package has
+            # never been published. Anything else is a real error.
+            if published=$(npm view "$name" versions --json 2>npm-view.err); then
+              :
+            elif grep -q 'E404' npm-view.err; then
+              published='[]'
+            else
+              cat npm-view.err >&2
+              echo "::error::npm view failed for $name"
+              exit 1
+            fi
+
+            if echo "$published" | jq -e --arg v "$version" '[.] | flatten | index($v) != null' >/dev/null; then
+              echo "$name@$version already on npm, skipping"
+              echo "| $name | $version | yes | skipped |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "$name@$version not on npm, will publish"
+              echo "| $name | $version | no | **publish** |" >> "$GITHUB_STEP_SUMMARY"
+              publish=$(echo "$publish" | jq -c --arg n "$name" --arg v "$version" --arg d "$dir" \
+                '. + [{name: $n, version: $v, dir: $d}]')
+            fi
+          done
+
+          echo "packages=$publish" >> "$GITHUB_OUTPUT"
+          echo "plan: $publish"
+
+  publish:
+    name: Publish ${{ matrix.package.name }}@${{ matrix.package.version }}
+    needs: detect
+    if: needs.detect.outputs.packages != '[]'
+    # npm provenance only supports GitHub-hosted runners.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # npm provenance attestation
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        package: ${{ fromJson(needs.detect.outputs.packages) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `prepublishOnly` in each package runs clean + build (+ check:sync for
+      # plugin-api), so the tarball is always built from this checkout.
+      # --no-git-checks: the runner is on a detached HEAD, not a branch.
+      - name: Publish ${{ matrix.package.name }}
+        working-directory: ${{ matrix.package.dir }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: 'true'
+        run: |
+          set -euo pipefail
+          pnpm publish --access public --no-git-checks ${{ inputs.dry_run && '--dry-run' || '' }}
+          {
+            if [ "${{ inputs.dry_run }}" = "true" ]; then
+              echo "- dry run: ${{ matrix.package.name }}@${{ matrix.package.version }} packed, not uploaded"
+            else
+              echo "- published ${{ matrix.package.name }}@${{ matrix.package.version }}: https://www.npmjs.com/package/${{ matrix.package.name }}/v/${{ matrix.package.version }}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  tag:
+    name: Tag released versions
+    needs: [detect, publish]
+    # Also after a partial failure: tag whatever did reach npm.
+    if: ${{ !cancelled() && needs.detect.outputs.packages != '[]' && !inputs.dry_run }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: write # push tags
+      issues: write # relabel the release PR
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # find the commit that bumped each version
+
+      - name: Tag versions and mark release PRs as tagged
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGES: ${{ needs.detect.outputs.packages }}
+        run: |
+          set -euo pipefail
+          echo "$PACKAGES" | jq -c '.[]' | while read -r pkg; do
+            name=$(jq -r '.name' <<<"$pkg")
+            version=$(jq -r '.version' <<<"$pkg")
+            dir=$(jq -r '.dir' <<<"$pkg")
+            component=$(basename "$dir")
+            tag="$component-v$version"
+
+            if ! npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "::warning::$name@$version is not on npm, not tagging"
+              continue
+            fi
+
+            # The tag marks where release-please starts collecting commits for
+            # the next release, so it goes on the commit that set the version,
+            # not on HEAD (they differ when this runs from workflow_dispatch).
+            sha=$(git log -1 --format=%H -G'"version"' -- "$dir/package.json")
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              echo "$tag already exists"
+            else
+              git tag "$tag" "$sha"
+              git push origin "refs/tags/$tag"
+              echo "- tagged $tag at ${sha:0:7}" >> "$GITHUB_STEP_SUMMARY"
+            fi
+
+            title="chore($component): release $version"
+            gh pr list --state merged --label "autorelease: pending" --json number,title \
+              --jq ".[] | select(.title == \"$title\") | .number" |
+              while read -r number; do
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$number/labels/autorelease:%20pending" >/dev/null
+                gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/labels" -f 'labels[]=autorelease: tagged' >/dev/null
+                echo "- marked #$number as tagged" >> "$GITHUB_STEP_SUMMARY"
+              done
+          done
+
+  release-please:
+    name: Update release PRs
+    needs: [detect, publish, tag]
+    # Runs after publish/tag so a just-merged release PR is already marked
+    # tagged; otherwise release-please would refuse to open new release PRs.
+    if: ${{ !cancelled() && !inputs.dry_run }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: write # release branches
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true

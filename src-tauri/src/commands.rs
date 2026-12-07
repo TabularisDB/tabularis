@@ -1,22 +1,13 @@
 use std::collections::HashMap;
-use std::fs;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
 use tokio::task::AbortHandle;
 use urlencoding::encode;
-use uuid::Uuid;
 
 use crate::credential_cache;
-use crate::keychain_utils;
 use crate::models::{
-    BatchStatementResult, ColumnDefinition, ConnectionGroup, ConnectionParams, ConnectionsFile,
-    ExplainPlan, ExportPayload, ForeignKey, Index, K8sConnection, K8sConnectionInput, QueryResult,
-    RoutineInfo, RoutineParameter, SavedConnection, SshConnection, SshConnectionInput, SshTestParams,
-    TableColumn, TableInfo, TestConnectionRequest, TriggerInfo,
+    BatchStatementResult, ConnectionGroup, ConnectionParams, QueryResult, SavedConnection,
 };
-use crate::persistence;
-use crate::ssh_tunnel::{get_tunnels, SshTunnel};
 
 // Constants
 /// Resolve the driver from the registry or return a descriptive error.
@@ -83,122 +74,7 @@ pub(crate) fn unregister_abort_handle(
     }
 }
 
-/// Trims trailing semicolons and normalises Unicode smart quotes that some
-/// editors insert when the user pastes a query. Called on every query the
-/// UI hands off to a driver.
-fn sanitize_user_query(query: &str) -> String {
-    query
-        .trim()
-        .trim_end_matches(';')
-        .replace('\u{2018}', "'")
-        .replace('\u{2019}', "'")
-        .replace('\u{201C}', "\"")
-        .replace('\u{201D}', "\"")
-}
-
 // --- Persistence Helpers ---
-
-/// Load a single SSH connection by ID, fetching only its credentials from
-/// keychain (via the in-memory cache). This is O(1) keychain calls versus the
-/// O(N) behaviour of `get_ssh_connections`, which loads every saved SSH
-/// connection and retrieves credentials for each one.
-async fn get_ssh_connection_by_id<R: Runtime>(
-    app: &AppHandle<R>,
-    ssh_id: &str,
-) -> Result<SshConnection, String> {
-    let path = get_ssh_config_path(app)?;
-    if !path.exists() {
-        return Err(format!("SSH connection with ID {} not found", ssh_id));
-    }
-
-    // File I/O off the Tokio executor thread
-    let content = tokio::task::spawn_blocking({
-        let path = path.clone();
-        move || std::fs::read_to_string(path).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    let mut ssh = serde_json::from_str::<Vec<SshConnection>>(&content)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|s| s.id == ssh_id)
-        .ok_or_else(|| format!("SSH connection with ID {} not found", ssh_id))?;
-
-    // Backward compat: determine auth_type if absent (mirrors get_ssh_connections logic)
-    if ssh.auth_type.is_none() {
-        ssh.auth_type = Some(
-            if ssh
-                .key_file
-                .as_ref()
-                .map_or(false, |k| !k.trim().is_empty())
-            {
-                "ssh_key".to_string()
-            } else {
-                "password".to_string()
-            },
-        );
-    }
-
-    // Fetch credentials only for this connection, via the in-memory cache.
-    // On a warm cache hit this is a HashMap lookup (nanoseconds); on a cold miss
-    // it calls keychain once per credential and then caches the result.
-    if ssh.save_in_keychain.unwrap_or(false) {
-        // Clone the Arc out of the Tauri State so the closure owns it ('static bound)
-        let cache = app
-            .state::<std::sync::Arc<crate::credential_cache::CredentialCache>>()
-            .inner()
-            .clone();
-        let id = ssh.id.clone();
-        let (pwd_r, pass_r) = tokio::task::spawn_blocking(move || {
-            let pwd = credential_cache::get_ssh_password_cached(&cache, &id);
-            let pass = credential_cache::get_ssh_key_passphrase_cached(&cache, &id);
-            (pwd, pass)
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-
-        if let Ok(v) = pwd_r {
-            if !v.trim().is_empty() {
-                ssh.password = Some(v);
-            }
-        }
-        if let Ok(v) = pass_r {
-            if !v.trim().is_empty() {
-                ssh.key_passphrase = Some(v);
-            }
-        }
-    }
-
-    Ok(ssh)
-}
-
-pub async fn expand_ssh_connection_params<R: Runtime>(
-    app: &AppHandle<R>,
-    params: &ConnectionParams,
-) -> Result<ConnectionParams, String> {
-    let mut expanded_params = params.clone();
-
-    // If ssh_connection_id is set and SSH is enabled, load the SSH connection and merge it
-    if params.ssh_enabled.unwrap_or(false) {
-        if let Some(ssh_id) = &params.ssh_connection_id {
-            // Use targeted lookup instead of loading all SSH connections:
-            // this calls keychain only for this specific connection (O(1)),
-            // and results are backed by the in-memory credential cache.
-            let ssh_conn = get_ssh_connection_by_id(app, ssh_id).await?;
-
-            // Populate legacy SSH fields from the SSH connection
-            expanded_params.ssh_host = Some(ssh_conn.host.clone());
-            expanded_params.ssh_port = Some(ssh_conn.port);
-            expanded_params.ssh_user = Some(ssh_conn.user.clone());
-            expanded_params.ssh_password = ssh_conn.password.clone();
-            expanded_params.ssh_key_file = ssh_conn.key_file.clone();
-            expanded_params.ssh_key_passphrase = ssh_conn.key_passphrase.clone();
-        }
-    }
-
-    Ok(expanded_params)
-}
 
 /// Check if a string option is empty or contains only whitespace.
 #[inline]
@@ -207,155 +83,35 @@ fn is_empty_or_whitespace(s: &Option<String>) -> bool {
     s.as_ref().map(|p| p.trim().is_empty()).unwrap_or(true)
 }
 
-/// Build the SSH tunnel map key for caching tunnels.
-#[inline]
-fn build_tunnel_map_key(
-    ssh_user: &str,
-    ssh_host: &str,
-    ssh_port: u16,
-    remote_host: &str,
-    remote_port: u16,
-) -> String {
-    crate::ssh_tunnel::build_tunnel_key(ssh_user, ssh_host, ssh_port, remote_host, remote_port)
-}
-
-/// Resolve K8s tunnel params synchronously (no saved-connection lookup; uses inline fields only).
-fn resolve_k8s_params(params: &ConnectionParams) -> Result<ConnectionParams, String> {
-    let context = params
-        .k8s_context
-        .as_deref()
-        .ok_or("Missing K8s context")?;
-    let namespace = params
-        .k8s_namespace
-        .as_deref()
-        .ok_or("Missing K8s namespace")?;
-    let resource_type = params
-        .k8s_resource_type
-        .as_deref()
-        .ok_or("Missing K8s resource type")?;
-    let resource_name = params
-        .k8s_resource_name
-        .as_deref()
-        .ok_or("Missing K8s resource name")?;
-    let port = params.k8s_port.ok_or("Missing K8s port")?;
-
-    let map_key = crate::k8s_tunnel::build_tunnel_key(
-        context, namespace, resource_type, resource_name, port,
-    );
-
-    // Check for existing tunnel
-    {
-        let tunnels = crate::k8s_tunnel::get_tunnels().lock().unwrap();
-        if let Some(tunnel) = tunnels.get(&map_key) {
-            log::debug!("Reusing existing K8s tunnel on port {}", tunnel.local_port);
-            let mut new_params = params.clone();
-            new_params.k8s_enabled = Some(false);
-            new_params.host = Some("127.0.0.1".to_string());
-            new_params.port = Some(tunnel.local_port);
-            return Ok(new_params);
-        }
-    }
-
-    log::info!(
-        "Creating new K8s tunnel for {}/{} in {}:{} (context: {})",
-        resource_type, resource_name, namespace, port, context
-    );
-
-    let tunnel = crate::k8s_tunnel::K8sTunnel::new(
-        context, namespace, resource_type, resource_name, port,
-    )
-    .map_err(|e| {
-        eprintln!("[Connection Error] K8s Tunnel setup failed: {}", e);
-        e
-    })?;
-
-    let local_port = tunnel.local_port;
-    log::info!("K8s tunnel created successfully on port {}", local_port);
-
-    {
-        let mut tunnels = crate::k8s_tunnel::get_tunnels().lock().unwrap();
-        tunnels.insert(map_key, tunnel);
-    }
-
-    let mut new_params = params.clone();
-    new_params.k8s_enabled = Some(false);
-    new_params.host = Some("127.0.0.1".to_string());
-    new_params.port = Some(local_port);
-    Ok(new_params)
-}
-
 pub fn resolve_connection_params(params: &ConnectionParams) -> Result<ConnectionParams, String> {
-    // K8s and SSH are mutually exclusive
-    if params.k8s_enabled.unwrap_or(false) && params.ssh_enabled.unwrap_or(false) {
-        return Err(
-            "Kubernetes and SSH tunnel cannot both be enabled for the same connection".to_string()
-        );
-    }
+    crate::application::tunnels::resolve_expanded_connection_params(params, None)
+}
 
-    // Handle K8s tunnel
-    if params.k8s_enabled.unwrap_or(false) {
-        return resolve_k8s_params(params);
-    }
+#[cfg(test)]
+fn resolve_k8s_params(params: &ConnectionParams) -> Result<ConnectionParams, String> {
+    crate::application::tunnels::resolve_k8s_params(params)
+}
 
-    // Handle SSH tunnel (existing logic)
-    if !params.ssh_enabled.unwrap_or(false) {
-        return Ok(params.clone());
-    }
+#[cfg(test)]
+fn resolve_ssm_params(params: &ConnectionParams) -> Result<ConnectionParams, String> {
+    crate::application::tunnels::resolve_ssm_params(params)
+}
 
-    let ssh_host = params.ssh_host.as_deref().ok_or("Missing SSH Host")?;
-    let ssh_port = params.ssh_port.unwrap_or(22);
-    let ssh_user = params.ssh_user.as_deref().ok_or("Missing SSH User")?;
-    let remote_host = params.host.as_deref().unwrap_or("localhost");
-    let remote_port = params.port.unwrap_or(DEFAULT_MYSQL_PORT);
-
-    let map_key = build_tunnel_map_key(ssh_user, ssh_host, ssh_port, remote_host, remote_port);
-
-    // Check for existing tunnel
-    {
-        let tunnels = get_tunnels().lock().unwrap();
-        if let Some(tunnel) = tunnels.get(&map_key) {
-            log::debug!("Reusing existing SSH tunnel on port {}", tunnel.local_port);
-            let mut new_params = params.clone();
-            new_params.host = Some("127.0.0.1".to_string());
-            new_params.port = Some(tunnel.local_port);
-            return Ok(new_params);
-        }
-    }
-
-    // Create new tunnel
-    log::info!(
-        "Creating new SSH tunnel for {}@{}:{}",
-        ssh_user,
-        ssh_host,
-        ssh_port
-    );
-    let tunnel = SshTunnel::new(
-        ssh_host,
-        ssh_port,
-        ssh_user,
-        params.ssh_password.as_deref(),
-        params.ssh_key_file.as_deref(),
-        params.ssh_key_passphrase.as_deref(),
-        remote_host,
-        remote_port,
-    )
-    .map_err(|e| {
-        eprintln!("[Connection Error] SSH Tunnel setup failed: {}", e);
-        e
-    })?;
-
-    let local_port = tunnel.local_port;
-    log::info!("SSH tunnel created successfully on port {}", local_port);
-
-    {
-        let mut tunnels = get_tunnels().lock().unwrap();
-        tunnels.insert(map_key, tunnel);
-    }
-
-    let mut new_params = params.clone();
-    new_params.host = Some("127.0.0.1".to_string());
-    new_params.port = Some(local_port);
-    Ok(new_params)
+/// Resolve params for closing a pool without respawning tunnels.
+///
+/// `build_connection_key` uses `connection_id` (plus driver/database/TLS), not
+/// the tunnel's local port, so closing never needs a live SSH tunnel, SSM
+/// session, or kubectl port-forward. Disabling all tunnel types here means a
+/// dead bastion / unreachable cluster cannot prevent pool cleanup (#1065).
+pub(crate) fn params_for_pool_close(
+    params: &ConnectionParams,
+    connection_id: &str,
+) -> Result<ConnectionParams, String> {
+    let mut for_close = params.clone();
+    for_close.k8s_enabled = Some(false);
+    for_close.ssh_enabled = Some(false);
+    for_close.ssm_enabled = Some(false);
+    resolve_connection_params_with_id(&for_close, connection_id)
 }
 
 /// Resolve connection params and set connection_id for stable pooling
@@ -363,1404 +119,96 @@ pub fn resolve_connection_params_with_id(
     params: &ConnectionParams,
     connection_id: &str,
 ) -> Result<ConnectionParams, String> {
-    let mut resolved = resolve_connection_params(params)?;
-    resolved.connection_id = Some(connection_id.to_string());
-    Ok(resolved)
+    let mut with_id = params.clone();
+    with_id.connection_id = Some(connection_id.to_string());
+    resolve_connection_params(&with_id)
 }
 
-pub fn get_config_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    if !config_dir.exists() {
-        fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
-    }
-    Ok(config_dir.join("connections.json"))
+fn runtime_connection_uri(params: &ConnectionParams) -> Option<&str> {
+    params
+        .connection_uri
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
 }
 
-pub fn get_ssh_config_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    if !config_dir.exists() {
-        fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
-    }
-    Ok(config_dir.join("ssh_connections.json"))
-}
-
-pub fn find_connection_by_id<R: Runtime>(
-    app: &AppHandle<R>,
-    id: &str,
-) -> Result<SavedConnection, String> {
-    let conn_cache =
-        app.state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>();
-
-    let mut conn = match conn_cache.lookup(id) {
-        crate::connection_cache::CacheLookup::Hit(c) => c,
-        crate::connection_cache::CacheLookup::Miss => {
-            return Err("Connection not found".to_string())
-        }
-        crate::connection_cache::CacheLookup::Cold => {
-            let path = get_config_path(app)?;
-            let conn_file = persistence::load_connections_file(&path).unwrap_or_default();
-            conn_cache.populate(&conn_file.connections);
-            conn_file
-                .connections
-                .into_iter()
-                .find(|c| c.id == id)
-                .ok_or_else(|| "Connection not found".to_string())?
-        }
-    };
-
-    // Load passwords from keychain if needed, via the in-memory cache.
-    // On a warm cache hit this is a HashMap lookup (nanoseconds); on a cold miss
-    // it calls keychain once and caches the result for all subsequent reads.
-    if conn.params.save_in_keychain.unwrap_or(false) {
-        let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-        match credential_cache::get_db_password_cached(&cache, &conn.id) {
-            Ok(pwd) => conn.params.password = Some(pwd),
-            Err(e) => eprintln!(
-                "[Keyring Error] Failed to get DB password for {}: {}",
-                conn.id, e
-            ),
-        }
-        if conn.params.ssh_enabled.unwrap_or(false) {
-            if let Ok(ssh_pwd) = credential_cache::get_ssh_password_cached(&cache, &conn.id) {
-                if !ssh_pwd.trim().is_empty() {
-                    conn.params.ssh_password = Some(ssh_pwd);
-                }
-            }
-            if let Ok(ssh_passphrase) =
-                credential_cache::get_ssh_key_passphrase_cached(&cache, &conn.id)
-            {
-                if !ssh_passphrase.trim().is_empty() {
-                    conn.params.ssh_key_passphrase = Some(ssh_passphrase);
-                }
-            }
-        }
-    }
-
-    Ok(conn)
-}
-
-/// Write the connections file and invalidate the in-memory connection cache so
-/// the next `find_connection_by_id` call re-reads fresh data from disk.
-fn save_connections_and_invalidate<R: Runtime>(
-    app: &AppHandle<R>,
-    path: &std::path::Path,
-    file: &crate::models::ConnectionsFile,
+/// Re-attach the URI a saved connection needs at runtime, from the session
+/// cache or the keychain.
+pub(crate) fn restore_runtime_connection_uri(
+    cache: &credential_cache::CredentialCache,
+    connection_id: &str,
+    params: &mut ConnectionParams,
 ) -> Result<(), String> {
-    persistence::save_connections_file(path, file)?;
-    app.state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>()
-        .invalidate();
-    Ok(())
+    if runtime_connection_uri(params).is_some() {
+        return Ok(());
+    }
+
+    let stored_in_keychain = params.connection_uri_in_keychain.unwrap_or(false);
+    match credential_cache::get_connection_uri_cached(cache, connection_id, stored_in_keychain) {
+        Ok(Some(connection_uri)) => {
+            params.connection_uri = Some(connection_uri);
+            Ok(())
+        }
+        Ok(None) if stored_in_keychain => {
+            Err("Stored connection URI is unavailable in the OS keychain".to_string())
+        }
+        Ok(None) => Ok(()),
+        Err(_) => Err("Failed to read the stored connection URI from the OS keychain".to_string()),
+    }
+}
+
+/// Merge a list of incoming groups into an existing list, preserving hierarchy
+/// and repairing any `parent_id` that points to a group id not present in the
+/// union (i.e. neither in the existing list nor in the incoming batch).
+///
+/// Behaviour:
+/// - Existing groups with the same id are overwritten by the incoming one
+///   (so renames / re-ordering / new parent_id from the JSON win).
+/// - Missing parents are demoted to root (`parent_id = None`) rather than
+///   being rejected, so a partially-malformed JSON still imports successfully
+///   and the user keeps most of their tree.
+/// - The merge is idempotent: running it twice on the same input is a no-op.
+pub(crate) fn merge_groups(existing: &mut Vec<ConnectionGroup>, incoming: Vec<ConnectionGroup>) {
+    for new_group in incoming {
+        if let Some(existing_group) = existing.iter_mut().find(|g| g.id == new_group.id) {
+            *existing_group = new_group;
+        } else {
+            existing.push(new_group);
+        }
+    }
+
+    // Build the set of every group id we now have (post-merge) so we can
+    // detect parent_ids that no longer point anywhere. Collected into an
+    // owned set to release the immutable borrow before we mutate existing.
+    let known_ids: std::collections::HashSet<String> =
+        existing.iter().map(|g| g.id.clone()).collect();
+    for g in existing.iter_mut() {
+        if let Some(parent) = g.parent_id.as_deref() {
+            if !known_ids.contains(parent) {
+                g.parent_id = None;
+            }
+        }
+    }
 }
 
 // --- Commands ---
 
-#[tauri::command]
-pub async fn get_connection_by_id<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-) -> Result<SavedConnection, String> {
-    find_connection_by_id(&app, &id)
-}
-
-#[tauri::command]
-pub async fn get_schemas<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-) -> Result<Vec<String>, String> {
-    log::info!("Fetching schemas for connection: {}", connection_id);
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_schemas(&params).await
-}
-
-#[tauri::command]
-pub async fn get_available_databases<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-) -> Result<Vec<String>, String> {
-    log::info!(
-        "Fetching available databases for connection: {}",
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_databases(&params).await
-}
-
-#[tauri::command]
-pub async fn get_routines<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    schema: Option<String>,
-) -> Result<Vec<RoutineInfo>, String> {
-    log::info!("Fetching routines for connection: {}", connection_id);
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_routines(&params, schema.as_deref()).await
-}
-
-#[tauri::command]
-pub async fn get_routine_parameters<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    routine_name: String,
-    schema: Option<String>,
-) -> Result<Vec<RoutineParameter>, String> {
-    log::info!(
-        "Fetching routine parameters for: {} on connection: {}",
-        routine_name,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_routine_parameters(&params, &routine_name, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn get_routine_definition<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    routine_name: String,
-    routine_type: String, // "PROCEDURE" or "FUNCTION" - mainly for MySQL SHOW CREATE
-    schema: Option<String>,
-) -> Result<String, String> {
-    log::info!(
-        "Fetching routine definition for: {} ({}) on connection: {}",
-        routine_name,
-        routine_type,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_routine_definition(&params, &routine_name, &routine_type, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn get_schema_snapshot<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    schema: Option<String>,
-) -> Result<Vec<crate::models::TableSchema>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_schema_snapshot(&params, schema.as_deref()).await
-}
-
-#[tauri::command]
-pub async fn save_connection<R: Runtime>(
-    app: AppHandle<R>,
-    name: String,
-    params: ConnectionParams,
-    detect_json_in_text_columns: Option<bool>,
-) -> Result<SavedConnection, String> {
-    log::info!("Saving new connection: {}", name);
-
-    let path = get_config_path(&app)?;
-    let mut conn_file = persistence::load_connections_file(&path).unwrap_or_default();
-
-    let id = Uuid::new_v4().to_string();
-    let mut params_to_save = params.clone();
-
-    if params.save_in_keychain.unwrap_or(false) {
-        log::debug!("Storing passwords in keychain for connection: {}", name);
-        let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-        if let Some(pwd) = &params.password {
-            keychain_utils::set_db_password(&id, pwd)?;
-            credential_cache::set_db_password_cached(&cache, &id, pwd);
-        }
-        if params.ssh_enabled.unwrap_or(false) {
-            if let Some(ssh_pwd) = &params.ssh_password {
-                keychain_utils::set_ssh_password(&id, ssh_pwd)?;
-                credential_cache::set_ssh_password_cached(&cache, &id, ssh_pwd);
-            }
-            if let Some(ssh_passphrase) = &params.ssh_key_passphrase {
-                if !ssh_passphrase.trim().is_empty() {
-                    keychain_utils::set_ssh_key_passphrase(&id, ssh_passphrase)?;
-                    credential_cache::set_ssh_key_passphrase_cached(&cache, &id, ssh_passphrase);
-                }
-            }
-        }
-        params_to_save.password = None;
-        params_to_save.ssh_password = None;
-        params_to_save.ssh_key_passphrase = None;
-    }
-
-    let new_conn = SavedConnection {
-        id: id.clone(),
-        name: name.clone(),
-        params: params_to_save,
-        group_id: None,
-        sort_order: None,
-        detect_json_in_text_columns,
-        appearance: None,
-    };
-    conn_file.connections.push(new_conn.clone());
-    save_connections_and_invalidate(&app, &path, &conn_file)?;
-
-    log::info!("Connection saved successfully: {} (ID: {})", name, id);
-
-    let mut returned_conn = new_conn;
-    returned_conn.params = params; // Return with password for frontend state
-    Ok(returned_conn)
-}
-
-#[tauri::command]
-pub async fn delete_connection<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), String> {
-    log::info!("Deleting connection: {}", id);
-
-    let path = get_config_path(&app)?;
-    if !path.exists() {
-        return Ok(());
-    }
-
-    let mut conn_file = persistence::load_connections_file(&path)?;
-
-    // Capture the appearance before retain so we can cascade-delete the icon file.
-    let appearance_to_delete = conn_file
-        .connections
-        .iter()
-        .find(|c| c.id == id)
-        .and_then(|c| c.appearance.clone());
-
-    let initial_count = conn_file.connections.len();
-    conn_file.connections.retain(|c| c.id != id);
-    let deleted = conn_file.connections.len() < initial_count;
-
-    // Attempt to remove passwords from keychain (ignore if not found)
-    keychain_utils::delete_db_password(&id).ok();
-    keychain_utils::delete_ssh_password(&id).ok();
-    keychain_utils::delete_ssh_key_passphrase(&id).ok();
-    // Invalidate the in-memory cache for this connection
-    let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-    credential_cache::invalidate_all_for_connection(&cache, &id);
-
-    save_connections_and_invalidate(&app, &path, &conn_file)?;
-
-    // Cascade-delete the custom icon file if the connection used one.
-    if let Ok(app_data) = app.path().app_data_dir() {
-        let _ = crate::connection_appearance::cascade_delete_if_image(
-            &app_data,
-            appearance_to_delete.as_ref(),
-        );
-    }
-
-    // Clean up query history for this connection
-    if let Err(e) = crate::query_history::remove_history_for_connection(&app, &id).await {
-        log::warn!("Failed to remove query history for connection {}: {}", id, e);
-    }
-
-    if deleted {
-        log::info!("Connection deleted successfully: {}", id);
-    } else {
-        log::warn!("Connection not found for deletion: {}", id);
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn update_connection<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-    name: String,
-    params: ConnectionParams,
-    detect_json_in_text_columns: Option<bool>,
-) -> Result<SavedConnection, String> {
-    let path = get_config_path(&app)?;
-    let mut conn_file = persistence::load_connections_file(&path)?;
-
-    let conn_idx = conn_file
-        .connections
-        .iter()
-        .position(|c| c.id == id)
-        .ok_or("Connection not found")?;
-
-    let mut params_to_save = params.clone();
-
-    let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-    if params.save_in_keychain.unwrap_or(false) {
-        if let Some(pwd) = &params.password {
-            keychain_utils::set_db_password(&id, pwd)?;
-            credential_cache::set_db_password_cached(&cache, &id, pwd);
-        }
-        if params.ssh_enabled.unwrap_or(false) {
-            if let Some(ssh_pwd) = &params.ssh_password {
-                keychain_utils::set_ssh_password(&id, ssh_pwd)?;
-                credential_cache::set_ssh_password_cached(&cache, &id, ssh_pwd);
-            }
-            if let Some(ssh_passphrase) = &params.ssh_key_passphrase {
-                if !ssh_passphrase.trim().is_empty() {
-                    keychain_utils::set_ssh_key_passphrase(&id, ssh_passphrase)?;
-                    credential_cache::set_ssh_key_passphrase_cached(&cache, &id, ssh_passphrase);
-                }
-            }
-        } else {
-            keychain_utils::delete_ssh_password(&id).ok();
-            keychain_utils::delete_ssh_key_passphrase(&id).ok();
-            credential_cache::invalidate_ssh_password(&cache, &id);
-            credential_cache::invalidate_ssh_key_passphrase(&cache, &id);
-        }
-        params_to_save.password = None;
-        params_to_save.ssh_password = None;
-        params_to_save.ssh_key_passphrase = None;
-    } else {
-        keychain_utils::delete_db_password(&id).ok();
-        keychain_utils::delete_ssh_password(&id).ok();
-        keychain_utils::delete_ssh_key_passphrase(&id).ok();
-        credential_cache::invalidate_all_for_connection(&cache, &id);
-    }
-
-    // Preserve existing group_id and sort_order from the original connection
-    let original_group_id = conn_file.connections[conn_idx].group_id.clone();
-    let original_sort_order = conn_file.connections[conn_idx].sort_order;
-    let original_db_selection = conn_file.connections[conn_idx].params.database.clone();
-    // Preserve user's appearance customization across edits
-    let original_appearance = conn_file.connections[conn_idx].appearance.clone();
-
-    let updated = SavedConnection {
-        id: id.clone(),
-        name,
-        params: params_to_save,
-        group_id: original_group_id,
-        sort_order: original_sort_order,
-        detect_json_in_text_columns,
-        appearance: original_appearance,
-    };
-
-    conn_file.connections[conn_idx] = updated.clone();
-
-    save_connections_and_invalidate(&app, &path, &conn_file)?;
-
-    // On single→multi transition, associate existing favorites/history (with no
-    // database set) to the original single database name.
-    if let Some(previous_db) = crate::models::single_db_before_multi_transition(
-        &original_db_selection,
-        &params.database,
-    ) {
-        if let Err(e) = crate::saved_queries::backfill_missing_database_for_connection(
-            &app,
-            &id,
-            &previous_db,
-        ) {
-            log::warn!(
-                "Failed to backfill saved query database for {}: {}",
-                id,
-                e
-            );
-        }
-        if let Err(e) = crate::query_history::backfill_missing_database_for_connection(
-            &app,
-            &id,
-            &previous_db,
-        )
-        .await
-        {
-            log::warn!(
-                "Failed to backfill query history database for {}: {}",
-                id,
-                e
-            );
-        }
-    }
-
-    let mut returned_conn = updated;
-    returned_conn.params = params;
-    Ok(returned_conn)
-}
-
-/// Pure, testable core of `set_connection_appearance`.
-/// Mutates `file` in place; does not touch disk or Tauri state.
-fn set_appearance_impl(
-    file: &mut ConnectionsFile,
-    id: &str,
-    appearance: Option<crate::models::ConnectionAppearance>,
-) -> Result<(), String> {
-    let conn = file
-        .connections
-        .iter_mut()
-        .find(|c| c.id == id)
-        .ok_or("Connection not found")?;
-    conn.appearance = appearance;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn set_connection_appearance<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-    appearance: Option<crate::models::ConnectionAppearance>,
-) -> Result<(), String> {
-    let path = get_config_path(&app)?;
-    let mut conn_file = persistence::load_connections_file(&path)?;
-    set_appearance_impl(&mut conn_file, &id, appearance)?;
-    save_connections_and_invalidate(&app, &path, &conn_file)?;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn duplicate_connection<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-) -> Result<SavedConnection, String> {
-    let path = get_config_path(&app)?;
-    let mut conn_file = persistence::load_connections_file(&path)?;
-
-    let original_idx = conn_file
-        .connections
-        .iter()
-        .position(|c| c.id == id)
-        .ok_or("Connection not found")?;
-    let mut original = conn_file.connections[original_idx].clone();
-
-    let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-
-    // Recover passwords if in keychain (via cache for fast repeat access)
-    if original.params.save_in_keychain.unwrap_or(false) {
-        if let Ok(pwd) = credential_cache::get_db_password_cached(&cache, &original.id) {
-            original.params.password = Some(pwd);
-        }
-        if original.params.ssh_enabled.unwrap_or(false) {
-            if let Ok(ssh_pwd) = credential_cache::get_ssh_password_cached(&cache, &original.id) {
-                if !ssh_pwd.trim().is_empty() {
-                    original.params.ssh_password = Some(ssh_pwd);
-                }
-            }
-            if let Ok(ssh_passphrase) =
-                credential_cache::get_ssh_key_passphrase_cached(&cache, &original.id)
-            {
-                if !ssh_passphrase.trim().is_empty() {
-                    original.params.ssh_key_passphrase = Some(ssh_passphrase);
-                }
-            }
-        }
-    }
-
-    let new_id = Uuid::new_v4().to_string();
-    let mut new_params = original.params.clone();
-
-    // Save passwords to new keychain entries if enabled
-    if new_params.save_in_keychain.unwrap_or(false) {
-        if let Some(pwd) = &new_params.password {
-            keychain_utils::set_db_password(&new_id, pwd)?;
-            credential_cache::set_db_password_cached(&cache, &new_id, pwd);
-        }
-        if new_params.ssh_enabled.unwrap_or(false) {
-            if let Some(ssh_pwd) = &new_params.ssh_password {
-                keychain_utils::set_ssh_password(&new_id, ssh_pwd)?;
-                credential_cache::set_ssh_password_cached(&cache, &new_id, ssh_pwd);
-            }
-            if let Some(ssh_passphrase) = &new_params.ssh_key_passphrase {
-                if !ssh_passphrase.trim().is_empty() {
-                    keychain_utils::set_ssh_key_passphrase(&new_id, ssh_passphrase)?;
-                    credential_cache::set_ssh_key_passphrase_cached(
-                        &cache,
-                        &new_id,
-                        ssh_passphrase,
-                    );
-                }
-            }
-        }
-        new_params.password = None;
-        new_params.ssh_password = None;
-        new_params.ssh_key_passphrase = None;
-    }
-
-    // Copy the icon file so the duplicate owns its own copy.
-    // If the original has an Image icon, the duplicate must not share the same file path —
-    // deleting either connection would otherwise cascade-delete the shared file and break
-    // the other connection's icon. We copy the file; on failure we drop the icon rather
-    // than sharing the path.
-    let new_appearance = {
-        let mut app_earance = original.appearance.clone();
-        if let Some(ref mut a) = app_earance {
-            if let Some(crate::models::IconOverride::Image { ref path }) = a.icon.clone() {
-                if let Ok(app_data) = app.path().app_data_dir() {
-                    match crate::connection_appearance::copy_icon_for_duplicate(&app_data, path, &new_id) {
-                        Ok(new_path) => {
-                            a.icon = Some(crate::models::IconOverride::Image { path: new_path });
-                        }
-                        Err(_) => {
-                            // Couldn't copy — drop the icon to avoid sharing
-                            a.icon = None;
-                            if a.accent_color.is_none() {
-                                app_earance = None;
-                            }
-                        }
-                    }
-                } else {
-                    // Can't determine app_data_dir — drop icon to avoid sharing
-                    a.icon = None;
-                    if a.accent_color.is_none() {
-                        app_earance = None;
-                    }
-                }
-            }
-        }
-        app_earance
-    };
-
-    let new_conn = SavedConnection {
-        id: new_id,
-        name: format!("{} (Copy)", original.name),
-        params: new_params,
-        group_id: original.group_id.clone(), // Copy to same group as original
-        sort_order: None,                    // Will be placed at end of group
-        detect_json_in_text_columns: original.detect_json_in_text_columns,
-        appearance: new_appearance,
-    };
-
-    conn_file.connections.push(new_conn.clone());
-
-    save_connections_and_invalidate(&app, &path, &conn_file)?;
-
-    let mut returned_conn = new_conn;
-    // Return with passwords for frontend consistency
-    if returned_conn.params.save_in_keychain.unwrap_or(false) {
-        // We can just use the values from `original.params` as they are identical (unless we cleared them in new_params)
-        // Actually original.params holds the clear text now.
-        returned_conn.params.password = original.params.password;
-        returned_conn.params.ssh_password = original.params.ssh_password;
-        returned_conn.params.ssh_key_passphrase = original.params.ssh_key_passphrase;
-    }
-
-    Ok(returned_conn)
-}
-
-#[tauri::command]
-pub async fn get_connections<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<Vec<SavedConnection>, String> {
-    // Run migration if needed
-    migrate_ssh_connections(&app).await.ok();
-
-    let path = get_config_path(&app)?;
-    // Use persistence function that handles both old and new formats
-    persistence::load_connections(&path)
-}
-
 // ==================== SSH Connection Management ====================
 
-/// Migrates old embedded SSH connections to separate SSH connection entries
-async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let conn_path = get_config_path(app)?;
-    if !conn_path.exists() {
-        return Ok(()); // Nothing to migrate
-    }
-
-    // Load connections using persistence (handles both old and new formats)
-    let mut conn_file = persistence::load_connections_file(&conn_path)?;
-    let connections = &conn_file.connections;
-
-    // Check if any connections have old embedded SSH params
-    let needs_migration = connections
-        .iter()
-        .any(|c| c.params.ssh_enabled.unwrap_or(false) && c.params.ssh_connection_id.is_none());
-
-    if !needs_migration {
-        return Ok(()); // No migration needed
-    }
-
-    println!("[Migration] Starting SSH connections migration...");
-
-    let ssh_path = get_ssh_config_path(app)?;
-    let mut ssh_connections: Vec<SshConnection> = if ssh_path.exists() {
-        let ssh_content = fs::read_to_string(&ssh_path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&ssh_content).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
-    let mut migrated_connections = Vec::new();
-    let mut ssh_connection_map: HashMap<String, String> = HashMap::new(); // (ssh_key -> ssh_id)
-
-    for mut conn in conn_file.connections.clone() {
-        if conn.params.ssh_enabled.unwrap_or(false) && conn.params.ssh_connection_id.is_none() {
-            // Extract SSH params
-            if let (Some(host), Some(user)) = (&conn.params.ssh_host, &conn.params.ssh_user) {
-                let port = conn.params.ssh_port.unwrap_or(22);
-                let key_file = conn.params.ssh_key_file.clone().unwrap_or_default();
-
-                // Create unique key for this SSH config
-                let ssh_key = format!("{}:{}:{}:{}", host, port, user, key_file);
-
-                // Check if we already created an SSH connection for this config
-                let ssh_id = if let Some(existing_id) = ssh_connection_map.get(&ssh_key) {
-                    existing_id.clone()
-                } else {
-                    // Create new SSH connection
-                    let new_ssh_id = Uuid::new_v4().to_string();
-                    let ssh_name = format!("{}@{}", user, host);
-
-                    // Migrate credentials from connection keychain to SSH keychain
-                    if conn.params.save_in_keychain.unwrap_or(false) {
-                        if let Ok(ssh_pwd) = keychain_utils::get_ssh_password(&conn.id, &conn.name)
-                        {
-                            if !ssh_pwd.trim().is_empty() {
-                                keychain_utils::set_ssh_password(&new_ssh_id, &ssh_pwd).ok();
-                            }
-                        }
-                        if let Ok(ssh_pass) =
-                            keychain_utils::get_ssh_key_passphrase(&conn.id, &conn.name)
-                        {
-                            if !ssh_pass.trim().is_empty() {
-                                keychain_utils::set_ssh_key_passphrase(&new_ssh_id, &ssh_pass).ok();
-                            }
-                        }
-                    }
-
-                    let new_ssh_conn = SshConnection {
-                        id: new_ssh_id.clone(),
-                        name: ssh_name,
-                        host: host.clone(),
-                        port,
-                        user: user.clone(),
-                        auth_type: Some(if !key_file.is_empty() {
-                            "ssh_key".to_string()
-                        } else {
-                            "password".to_string()
-                        }),
-                        password: None,
-                        key_file: if key_file.is_empty() {
-                            None
-                        } else {
-                            Some(key_file.clone())
-                        },
-                        key_passphrase: None,
-                        save_in_keychain: conn.params.save_in_keychain,
-                    };
-
-                    ssh_connections.push(new_ssh_conn);
-                    ssh_connection_map.insert(ssh_key, new_ssh_id.clone());
-                    new_ssh_id
-                };
-
-                // Update connection to reference the SSH connection
-                conn.params.ssh_connection_id = Some(ssh_id);
-                // Clear old embedded SSH params
-                conn.params.ssh_host = None;
-                conn.params.ssh_port = None;
-                conn.params.ssh_user = None;
-                conn.params.ssh_password = None;
-                conn.params.ssh_key_file = None;
-                conn.params.ssh_key_passphrase = None;
-            }
-        }
-
-        migrated_connections.push(conn);
-    }
-
-    // Save migrated SSH connections
-    let ssh_json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
-    fs::write(ssh_path, ssh_json).map_err(|e| e.to_string())?;
-
-    // Save migrated connections using new format (preserving groups)
-    conn_file.connections = migrated_connections;
-    save_connections_and_invalidate(app, &conn_path, &conn_file)?;
-
-    println!(
-        "[Migration] Successfully migrated {} SSH connections",
-        ssh_connections.len()
-    );
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn get_ssh_connections<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<Vec<SshConnection>, String> {
-    let path = get_ssh_config_path(&app)?;
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-
-    // File I/O off the Tokio executor thread
-    let content = tokio::task::spawn_blocking({
-        let path = path.clone();
-        move || std::fs::read_to_string(path).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    let mut ssh_connections: Vec<SshConnection> =
-        serde_json::from_str(&content).unwrap_or_default();
-
-    // Backward compatibility: determine auth_type if missing
-    for ssh in &mut ssh_connections {
-        if ssh.auth_type.is_none() {
-            ssh.auth_type = Some(
-                if ssh
-                    .key_file
-                    .as_ref()
-                    .map_or(false, |k| !k.trim().is_empty())
-                {
-                    "ssh_key".to_string()
-                } else {
-                    "password".to_string()
-                },
-            );
-        }
-    }
-
-    // Fetch credentials for all connections that use keychain, in a single
-    // spawn_blocking call. The cache is checked first (HashMap lookup), so
-    // subsequent calls (e.g. from the UI refreshing the list) are near-instant.
-    let ids_needing_creds: Vec<String> = ssh_connections
-        .iter()
-        .filter(|s| s.save_in_keychain.unwrap_or(false))
-        .map(|s| s.id.clone())
-        .collect();
-
-    if !ids_needing_creds.is_empty() {
-        // Clone the Arc out of the Tauri State so the closure owns it ('static bound)
-        let cache = app
-            .state::<std::sync::Arc<crate::credential_cache::CredentialCache>>()
-            .inner()
-            .clone();
-        let credentials = tokio::task::spawn_blocking(move || {
-            ids_needing_creds
-                .into_iter()
-                .map(|id| {
-                    let pwd = credential_cache::get_ssh_password_cached(&cache, &id);
-                    let pass = credential_cache::get_ssh_key_passphrase_cached(&cache, &id);
-                    (id, pwd, pass)
-                })
-                .collect::<Vec<_>>()
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-
-        for (id, pwd_r, pass_r) in credentials {
-            if let Some(ssh) = ssh_connections.iter_mut().find(|s| s.id == id) {
-                if let Ok(pwd) = pwd_r {
-                    if !pwd.trim().is_empty() {
-                        ssh.password = Some(pwd);
-                    }
-                }
-                if let Ok(pass) = pass_r {
-                    if !pass.trim().is_empty() {
-                        ssh.key_passphrase = Some(pass);
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(ssh_connections)
-}
-
-#[tauri::command]
-pub async fn save_ssh_connection<R: Runtime>(
-    app: AppHandle<R>,
-    name: String,
-    ssh: SshConnectionInput,
-) -> Result<SshConnection, String> {
-    let path = get_ssh_config_path(&app)?;
-    let mut ssh_connections: Vec<SshConnection> = if path.exists() {
-        let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&content).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
-    let id = Uuid::new_v4().to_string();
-    let ssh_to_save = SshConnection {
-        id: id.clone(),
-        name: name.clone(),
-        host: ssh.host,
-        port: ssh.port,
-        user: ssh.user,
-        auth_type: Some(ssh.auth_type.clone()),
-        password: if ssh.save_in_keychain.unwrap_or(false) {
-            let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-            if let Some(pwd) = &ssh.password {
-                keychain_utils::set_ssh_password(&id, pwd)?;
-                credential_cache::set_ssh_password_cached(&cache, &id, pwd);
-            }
-            None
-        } else {
-            ssh.password.clone()
-        },
-        key_file: ssh.key_file.clone(),
-        key_passphrase: if ssh.save_in_keychain.unwrap_or(false) {
-            let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-            if let Some(passphrase) = &ssh.key_passphrase {
-                if !passphrase.trim().is_empty() {
-                    keychain_utils::set_ssh_key_passphrase(&id, passphrase)?;
-                    credential_cache::set_ssh_key_passphrase_cached(&cache, &id, passphrase);
-                }
-            }
-            None
-        } else {
-            ssh.key_passphrase.clone()
-        },
-        save_in_keychain: ssh.save_in_keychain,
-    };
-
-    ssh_connections.push(ssh_to_save.clone());
-    let json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())?;
-
-    let mut returned_ssh = ssh_to_save;
-    returned_ssh.password = ssh.password;
-    returned_ssh.key_passphrase = ssh.key_passphrase;
-    Ok(returned_ssh)
-}
-
-#[tauri::command]
-pub async fn update_ssh_connection<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-    name: String,
-    ssh: SshConnectionInput,
-) -> Result<SshConnection, String> {
-    let path = get_ssh_config_path(&app)?;
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let mut ssh_connections: Vec<SshConnection> =
-        serde_json::from_str(&content).unwrap_or_default();
-
-    let ssh_idx = ssh_connections
-        .iter()
-        .position(|s| s.id == id)
-        .ok_or("SSH connection not found")?;
-
-    let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-    if ssh.save_in_keychain.unwrap_or(false) {
-        if let Some(pwd) = &ssh.password {
-            keychain_utils::set_ssh_password(&id, pwd)?;
-            credential_cache::set_ssh_password_cached(&cache, &id, pwd);
-        }
-        if let Some(passphrase) = &ssh.key_passphrase {
-            if !passphrase.trim().is_empty() {
-                keychain_utils::set_ssh_key_passphrase(&id, passphrase)?;
-                credential_cache::set_ssh_key_passphrase_cached(&cache, &id, passphrase);
-            }
-        }
-    } else {
-        keychain_utils::delete_ssh_password(&id).ok();
-        keychain_utils::delete_ssh_key_passphrase(&id).ok();
-        credential_cache::invalidate_ssh_password(&cache, &id);
-        credential_cache::invalidate_ssh_key_passphrase(&cache, &id);
-    }
-
-    let ssh_to_save = SshConnection {
-        id: id.clone(),
-        name: name.clone(),
-        host: ssh.host,
-        port: ssh.port,
-        user: ssh.user,
-        auth_type: Some(ssh.auth_type.clone()),
-        password: if ssh.save_in_keychain.unwrap_or(false) {
-            None
-        } else {
-            ssh.password.clone()
-        },
-        key_file: ssh.key_file.clone(),
-        key_passphrase: if ssh.save_in_keychain.unwrap_or(false) {
-            None
-        } else {
-            ssh.key_passphrase.clone()
-        },
-        save_in_keychain: ssh.save_in_keychain,
-    };
-
-    ssh_connections[ssh_idx] = ssh_to_save.clone();
-
-    let json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())?;
-
-    let mut returned_ssh = ssh_to_save;
-    returned_ssh.password = ssh.password;
-    returned_ssh.key_passphrase = ssh.key_passphrase;
-    Ok(returned_ssh)
-}
-
-#[tauri::command]
-pub async fn delete_ssh_connection<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-) -> Result<(), String> {
-    let path = get_ssh_config_path(&app)?;
-    if !path.exists() {
-        return Ok(());
-    }
-
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let mut ssh_connections: Vec<SshConnection> =
-        serde_json::from_str(&content).unwrap_or_default();
-
-    ssh_connections.retain(|s| s.id != id);
-
-    // Remove credentials from keychain and invalidate cache
-    keychain_utils::delete_ssh_password(&id).ok();
-    keychain_utils::delete_ssh_key_passphrase(&id).ok();
-    let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
-    credential_cache::invalidate_ssh_password(&cache, &id);
-    credential_cache::invalidate_ssh_key_passphrase(&cache, &id);
-
-    let json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn test_ssh_connection<R: Runtime>(
-    app: AppHandle<R>,
-    ssh: SshTestParams,
-) -> Result<String, String> {
-    use crate::ssh_tunnel;
-
-    // Resolve password using same logic as database connections
-    let resolved_password = resolve_ssh_test_password(
-        ssh.password.as_deref(),
-        ssh.connection_id.as_deref(),
-        |conn_id| {
-            let path = get_ssh_config_path(&app).ok()?;
-            if !path.exists() {
-                return None;
-            }
-            let content = fs::read_to_string(path).ok()?;
-            let connections: Vec<SshConnection> =
-                serde_json::from_str(&content).unwrap_or_default();
-            connections.into_iter().find(|c| c.id == conn_id)
-        },
-        |conn_id| keychain_utils::get_ssh_password(conn_id, ""),
-    );
-
-    // Resolve passphrase using same logic
-    let resolved_passphrase = resolve_ssh_test_credential(
-        ssh.key_passphrase.as_deref(),
-        ssh.connection_id.as_deref(),
-        |conn_id| {
-            let path = get_ssh_config_path(&app).ok()?;
-            if !path.exists() {
-                return None;
-            }
-            let content = fs::read_to_string(path).ok()?;
-            let connections: Vec<SshConnection> =
-                serde_json::from_str(&content).unwrap_or_default();
-            connections.into_iter().find(|c| c.id == conn_id)
-        },
-        |conn_id| keychain_utils::get_ssh_key_passphrase(conn_id, ""),
-        |conn| {
-            conn.key_passphrase
-                .as_ref()
-                .filter(|p| !p.trim().is_empty())
-                .cloned()
-        },
-    );
-
-    ssh_tunnel::test_ssh_connection(
-        &ssh.host,
-        ssh.port,
-        &ssh.user,
-        resolved_password.as_deref(),
-        ssh.key_file.as_deref(),
-        resolved_passphrase.as_deref(),
-    )
-}
+// ==================== PostgreSQL Plugin SSL Mode Migration ====================
+//
+// The shared, path-based migration logic lives in `connection_migrations`
+// (also callable from the standalone `--mcp` server process, which has no
+// `AppHandle`). This is a thin wrapper: resolve the path, run the shared
+// core, and invalidate the connection cache only if it actually rewrote
+// something.
 
 // ---------------------------------------------------------------------------
 // Kubernetes Connections
 // ---------------------------------------------------------------------------
 
-/// Load K8s connections synchronously from the config file.
-fn load_k8s_connections_sync<R: Runtime>(
-    app: &AppHandle<R>,
-) -> Result<Vec<K8sConnection>, String> {
-    let path = get_k8s_config_path(app)?;
-    if !path.exists() {
-        return Ok(vec![]);
-    }
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    Ok(serde_json::from_str(&content).unwrap_or_default())
-}
-
-/// Get the path to the k8s_connections.json file.
-fn get_k8s_config_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| format!("Failed to get config dir: {}", e))?;
-    if !config_dir.exists() {
-        fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
-    }
-    Ok(config_dir.join("k8s_connections.json"))
-}
-
-#[tauri::command]
-pub async fn get_k8s_connections<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<Vec<K8sConnection>, String> {
-    let path = get_k8s_config_path(&app)?;
-    if !path.exists() {
-        return Ok(vec![]);
-    }
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let connections: Vec<K8sConnection> =
-        serde_json::from_str(&content).unwrap_or_default();
-    Ok(connections)
-}
-
-#[tauri::command]
-pub async fn save_k8s_connection<R: Runtime>(
-    app: AppHandle<R>,
-    k8s: K8sConnectionInput,
-) -> Result<K8sConnection, String> {
-    let path = get_k8s_config_path(&app)?;
-    let mut connections: Vec<K8sConnection> = if path.exists() {
-        let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&content).unwrap_or_default()
-    } else {
-        vec![]
-    };
-
-    let id = Uuid::new_v4().to_string();
-    let connection = K8sConnection {
-        id: id.clone(),
-        name: k8s.name,
-        context: k8s.context,
-        namespace: k8s.namespace,
-        resource_type: k8s.resource_type,
-        resource_name: k8s.resource_name,
-        port: k8s.port,
-    };
-
-    connections.push(connection.clone());
-    let json =
-        serde_json::to_string_pretty(&connections).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())?;
-
-    Ok(connection)
-}
-
-#[tauri::command]
-pub async fn update_k8s_connection<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-    k8s: K8sConnectionInput,
-) -> Result<K8sConnection, String> {
-    let path = get_k8s_config_path(&app)?;
-    let mut connections: Vec<K8sConnection> = if path.exists() {
-        let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&content).unwrap_or_default()
-    } else {
-        return Err("No K8s connections file found".to_string());
-    };
-
-    let idx = connections
-        .iter()
-        .position(|c| c.id == id)
-        .ok_or_else(|| format!("K8s connection with ID {} not found", id))?;
-
-    let connection = K8sConnection {
-        id: id.clone(),
-        name: k8s.name,
-        context: k8s.context,
-        namespace: k8s.namespace,
-        resource_type: k8s.resource_type,
-        resource_name: k8s.resource_name,
-        port: k8s.port,
-    };
-
-    connections[idx] = connection.clone();
-    let json =
-        serde_json::to_string_pretty(&connections).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())?;
-
-    Ok(connection)
-}
-
-#[tauri::command]
-pub async fn delete_k8s_connection<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-) -> Result<(), String> {
-    let path = get_k8s_config_path(&app)?;
-    let mut connections: Vec<K8sConnection> = if path.exists() {
-        let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&content).unwrap_or_default()
-    } else {
-        return Ok(());
-    };
-
-    connections.retain(|c| c.id != id);
-    let json =
-        serde_json::to_string_pretty(&connections).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())?;
-
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn test_k8s_connection_cmd<R: Runtime>(
-    _app: AppHandle<R>,
-    context: String,
-    namespace: String,
-) -> Result<String, String> {
-    crate::k8s_tunnel::test_k8s_connection(&context, &namespace)
-}
-
-#[tauri::command]
-pub async fn get_k8s_contexts_cmd<R: Runtime>(
-    _app: AppHandle<R>,
-) -> Result<Vec<String>, String> {
-    crate::k8s_tunnel::get_k8s_contexts()
-}
-
-#[tauri::command]
-pub async fn get_k8s_namespaces_cmd<R: Runtime>(
-    _app: AppHandle<R>,
-    context: String,
-) -> Result<Vec<String>, String> {
-    crate::k8s_tunnel::get_k8s_namespaces(&context)
-}
-
-#[tauri::command]
-pub async fn get_k8s_resources_cmd<R: Runtime>(
-    _app: AppHandle<R>,
-    context: String,
-    namespace: String,
-    resource_type: String,
-) -> Result<Vec<String>, String> {
-    crate::k8s_tunnel::get_k8s_resources(&context, &namespace, &resource_type)
-}
-
-#[tauri::command]
-pub async fn get_k8s_resource_ports_cmd<R: Runtime>(
-    _app: AppHandle<R>,
-    context: String,
-    namespace: String,
-    resource_type: String,
-    resource_name: String,
-) -> Result<Vec<u16>, String> {
-    crate::k8s_tunnel::get_k8s_resource_ports(
-        &context,
-        &namespace,
-        &resource_type,
-        &resource_name,
-    )
-}
-
-/// Expand K8s connection params by loading saved config and creating/reusing a tunnel.
-pub async fn expand_k8s_connection_params<R: Runtime>(
-    app: &AppHandle<R>,
-    params: &ConnectionParams,
-) -> Result<ConnectionParams, String> {
-    if !params.k8s_enabled.unwrap_or(false) {
-        return Ok(params.clone());
-    }
-
-    // Mutual exclusion: K8s and SSH cannot both be active
-    if params.ssh_enabled.unwrap_or(false) {
-        return Err(
-            "Kubernetes and SSH tunnel cannot both be enabled for the same connection".to_string()
-        );
-    }
-
-    // Resolve K8s params from saved connection if using connection_id
-    let (context, namespace, resource_type, resource_name, port) =
-        if let Some(k8s_id) = &params.k8s_connection_id {
-            let k8s_conn = get_k8s_connection_by_id(app, k8s_id).await?;
-            (
-                k8s_conn.context,
-                k8s_conn.namespace,
-                k8s_conn.resource_type,
-                k8s_conn.resource_name,
-                k8s_conn.port,
-            )
-        } else {
-            let ctx = params
-                .k8s_context
-                .as_deref()
-                .ok_or("Missing K8s context")?
-                .to_string();
-            let ns = params
-                .k8s_namespace
-                .as_deref()
-                .ok_or("Missing K8s namespace")?
-                .to_string();
-            let rt = params
-                .k8s_resource_type
-                .as_deref()
-                .ok_or("Missing K8s resource type")?
-                .to_string();
-            let rn = params
-                .k8s_resource_name
-                .as_deref()
-                .ok_or("Missing K8s resource name")?
-                .to_string();
-            let p = params.k8s_port.ok_or("Missing K8s port")?;
-            (ctx, ns, rt, rn, p)
-        };
-
-    let _remote_host = params.host.as_deref().unwrap_or("localhost");
-    let _remote_port = params.port.unwrap_or(DEFAULT_MYSQL_PORT);
-
-    let map_key = crate::k8s_tunnel::build_tunnel_key(
-        &context,
-        &namespace,
-        &resource_type,
-        &resource_name,
-        port,
-    );
-
-    // Check for existing tunnel
-    {
-        let tunnels = crate::k8s_tunnel::get_tunnels().lock().unwrap();
-        if let Some(tunnel) = tunnels.get(&map_key) {
-            log::debug!(
-                "Reusing existing K8s tunnel on port {}",
-                tunnel.local_port
-            );
-            let mut new_params = params.clone();
-            new_params.k8s_enabled = Some(false);
-            new_params.host = Some("127.0.0.1".to_string());
-            new_params.port = Some(tunnel.local_port);
-            return Ok(new_params);
-        }
-    }
-
-    // Create new tunnel
-    log::info!(
-        "Creating new K8s tunnel for {}/{} in {}:{} (context: {})",
-        resource_type,
-        resource_name,
-        namespace,
-        port,
-        context
-    );
-
-    let tunnel = crate::k8s_tunnel::K8sTunnel::new(
-        &context,
-        &namespace,
-        &resource_type,
-        &resource_name,
-        port,
-    )
-    .map_err(|e| {
-        eprintln!("[Connection Error] K8s Tunnel setup failed: {}", e);
-        e
-    })?;
-
-    let local_port = tunnel.local_port;
-    log::info!("K8s tunnel created successfully on port {}", local_port);
-
-    {
-        let mut tunnels = crate::k8s_tunnel::get_tunnels().lock().unwrap();
-        tunnels.insert(map_key, tunnel);
-    }
-
-    let mut new_params = params.clone();
-    new_params.k8s_enabled = Some(false);
-    new_params.host = Some("127.0.0.1".to_string());
-    new_params.port = Some(local_port);
-    Ok(new_params)
-}
-
-/// Load a K8s connection by ID from the config file.
-async fn get_k8s_connection_by_id<R: Runtime>(
-    app: &AppHandle<R>,
-    k8s_id: &str,
-) -> Result<K8sConnection, String> {
-    let path = get_k8s_config_path(app)?;
-    if !path.exists() {
-        return Err(format!("K8s connection with ID {} not found", k8s_id));
-    }
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let connections: Vec<K8sConnection> =
-        serde_json::from_str(&content).unwrap_or_default();
-    connections
-        .into_iter()
-        .find(|c| c.id == k8s_id)
-        .ok_or_else(|| format!("K8s connection with ID {} not found", k8s_id))
-}
-
-#[tauri::command]
-pub async fn test_connection<R: Runtime>(
-    app: AppHandle<R>,
-    request: TestConnectionRequest,
-) -> Result<String, String> {
-    log::info!(
-        "Testing connection to database: {}",
-        request.params.database
-    );
-
-    let mut expanded_params = expand_ssh_connection_params(&app, &request.params).await?;
-    expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-
-    if request.params.password.is_none() && expanded_params.password.is_none() {
-        let saved_conn = match &request.connection_id {
-            Some(id) => find_connection_by_id(&app, id).ok(),
-            None => None,
-        };
-        expanded_params.password =
-            resolve_test_connection_password(&request.params, saved_conn.as_ref(), |conn_id| {
-                keychain_utils::get_db_password(conn_id, "")
-            });
-    }
-
-    let resolved_params = if let Some(conn_id) = &request.connection_id {
-        resolve_connection_params_with_id(&expanded_params, conn_id)?
-    } else {
-        resolve_connection_params(&expanded_params)?
-    };
-    log::debug!(
-        "Test connection params: Host={:?}, Port={:?}",
-        resolved_params.host,
-        resolved_params.port
-    );
-
-    let drv = driver_for(&resolved_params.driver).await?;
-
-    // For file-based drivers, verify the database file exists before attempting connection
-    if drv.manifest().capabilities.file_based {
-        let db_path = std::path::Path::new(resolved_params.database.primary());
-        if !db_path.exists() {
-            return Err(format!(
-                "Database file not found: {}",
-                resolved_params.database
-            ));
-        }
-    }
-
-    drv.test_connection(&resolved_params).await?;
-
-    log::info!(
-        "Connection test successful for database: {}",
-        request.params.database
-    );
-    Ok("Connection successful!".to_string())
-}
+// ---------------------------------------------------------------------------
+// AWS SSM
+// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -1778,6 +226,103 @@ mod tests {
         }
     }
 
+    #[test]
+    fn resolve_leaves_network_database_names_untouched() {
+        let params = ConnectionParams {
+            database: DatabaseSelection::Single("'quoted_schema'".to_string()),
+            ..base_params()
+        };
+
+        let resolved = resolve_connection_params(&params).expect("resolve");
+        assert_eq!(resolved.database.primary(), "'quoted_schema'");
+    }
+
+    #[test]
+    fn params_for_pool_close_disables_all_tunnel_types() {
+        // Pool keys depend on connection_id, not the tunnel's local port, so
+        // closing a pool must never respawn an SSH/SSM/K8s tunnel (#1065).
+        // Verify that all three are forced off regardless of the input.
+        let params = ConnectionParams {
+            k8s_enabled: Some(true),
+            ssh_enabled: Some(true),
+            ssm_enabled: Some(true),
+            ssh_host: Some("bastion".to_string()),
+            ssh_port: Some(22),
+            ssh_user: Some("user".to_string()),
+            ..base_params()
+        };
+
+        let resolved = params_for_pool_close(&params, "conn-1").expect("resolve");
+        assert_eq!(resolved.k8s_enabled, Some(false));
+        assert_eq!(resolved.ssh_enabled, Some(false));
+        assert_eq!(resolved.ssm_enabled, Some(false));
+        // connection_id is set for stable pool keying.
+        assert_eq!(resolved.connection_id.as_deref(), Some("conn-1"));
+    }
+
+    #[test]
+    fn resolve_sanitizes_local_path_driver_databases() {
+        let driver = "__test_resolve_local_path_driver__";
+        crate::drivers::registry::set_local_path_driver(driver, true);
+        let params = ConnectionParams {
+            driver: driver.to_string(),
+            host: None,
+            port: None,
+            database: DatabaseSelection::Single(r#""file:///tmp/my%20data.db""#.to_string()),
+            ..Default::default()
+        };
+
+        let resolved = resolve_connection_params(&params);
+        crate::drivers::registry::set_local_path_driver(driver, false);
+        assert_eq!(
+            resolved.expect("resolve").database.primary(),
+            "/tmp/my data.db"
+        );
+    }
+
+    #[test]
+    fn restores_the_exact_connection_uri_from_the_session_cache() {
+        let cache = credential_cache::CredentialCache::default();
+        let sentinel =
+            "mongodb+srv://fixture-user:fixture-password@cluster.example.invalid/app?x=a%2Fb";
+        credential_cache::set_connection_uri_cached(&cache, "conn-1", sentinel);
+        let mut params = base_params();
+
+        restore_runtime_connection_uri(&cache, "conn-1", &mut params)
+            .expect("restore cached connection URI");
+
+        assert_eq!(params.connection_uri.as_deref(), Some(sentinel));
+    }
+
+    #[test]
+    fn params_saved_before_the_uri_field_existed_remain_usable() {
+        let cache = credential_cache::CredentialCache::default();
+        let mut params = base_params();
+
+        restore_runtime_connection_uri(&cache, "legacy-conn", &mut params)
+            .expect("legacy params remain usable");
+
+        assert_eq!(params.connection_uri, None);
+        assert_eq!(params.host.as_deref(), Some("localhost"));
+    }
+
+    #[test]
+    fn deleting_a_connection_clears_its_cached_uri() {
+        let cache = credential_cache::CredentialCache::default();
+        credential_cache::set_connection_uri_cached(
+            &cache,
+            "conn-1",
+            "mongodb+srv://cluster.example.invalid/app",
+        );
+
+        credential_cache::invalidate_all_for_connection(&cache, "conn-1");
+
+        assert_eq!(
+            credential_cache::get_connection_uri_cached(&cache, "conn-1", false).unwrap(),
+            None
+        );
+    }
+
     fn saved_conn(id: &str, password: Option<&str>, save_in_keychain: bool) -> SavedConnection {
         SavedConnection {
             id: id.to_string(),
@@ -1787,10 +332,14 @@ mod tests {
                 save_in_keychain: Some(save_in_keychain),
                 ..base_params()
             },
+            plugin_secret_keys: Vec::new(),
             group_id: None,
             sort_order: None,
             detect_json_in_text_columns: None,
             appearance: None,
+            tag_ids: None,
+            environment: None,
+            managed: false,
         }
     }
 
@@ -1813,13 +362,19 @@ mod tests {
             id: "conn-1".to_string(),
             name: "Old Name".to_string(),
             params: base_params(),
+            plugin_secret_keys: Vec::new(),
             group_id: Some("group-a".to_string()),
             sort_order: Some(3),
             detect_json_in_text_columns: None,
             appearance: Some(ConnectionAppearance {
                 accent_color: Some("#ff0000".to_string()),
-                icon: Some(IconOverride::Emoji { value: "🐘".to_string() }),
+                icon: Some(IconOverride::Emoji {
+                    value: "🐘".to_string(),
+                }),
             }),
+            tag_ids: None,
+            environment: None,
+            managed: false,
         };
 
         // Simulate the pattern used in update_connection after the fix.
@@ -1829,109 +384,22 @@ mod tests {
             id: existing.id.clone(),
             name: "New Name".to_string(),
             params: base_params(),
+            plugin_secret_keys: Vec::new(),
             group_id: existing.group_id.clone(),
             sort_order: existing.sort_order,
             detect_json_in_text_columns: None,
             appearance: original_appearance,
+            tag_ids: None,
+            environment: None,
+            managed: false,
         };
 
-        let app = updated.appearance.as_ref().expect("appearance must be preserved");
+        let app = updated
+            .appearance
+            .as_ref()
+            .expect("appearance must be preserved");
         assert_eq!(app.accent_color.as_deref(), Some("#ff0000"));
         assert!(matches!(&app.icon, Some(IconOverride::Emoji { value }) if value == "🐘"));
-    }
-
-    /// Helper: build a minimal ConnectionsFile with one connection.
-    fn one_conn_file(id: &str, appearance: Option<crate::models::ConnectionAppearance>) -> ConnectionsFile {
-        let conn = SavedConnection {
-            id: id.to_string(),
-            name: "Test".to_string(),
-            params: base_params(),
-            group_id: None,
-            sort_order: None,
-            detect_json_in_text_columns: None,
-            appearance,
-        };
-        ConnectionsFile {
-            groups: vec![],
-            connections: vec![conn],
-        }
-    }
-
-    #[test]
-    fn set_connection_appearance_updates_existing() {
-        use crate::models::{ConnectionAppearance, IconOverride};
-
-        let mut file = one_conn_file("conn-1", None);
-        let new_appearance = ConnectionAppearance {
-            accent_color: Some("#00ff00".to_string()),
-            icon: Some(IconOverride::Emoji { value: "🦀".to_string() }),
-        };
-
-        set_appearance_impl(&mut file, "conn-1", Some(new_appearance)).unwrap();
-
-        let app = file.connections[0].appearance.as_ref().expect("appearance must be set");
-        assert_eq!(app.accent_color.as_deref(), Some("#00ff00"));
-        assert!(matches!(&app.icon, Some(IconOverride::Emoji { value }) if value == "🦀"));
-    }
-
-    #[test]
-    fn set_connection_appearance_clears_with_none() {
-        use crate::models::{ConnectionAppearance, IconOverride};
-
-        let existing_appearance = ConnectionAppearance {
-            accent_color: Some("#ff0000".to_string()),
-            icon: Some(IconOverride::Pack { id: "server".to_string() }),
-        };
-        let mut file = one_conn_file("conn-2", Some(existing_appearance));
-
-        set_appearance_impl(&mut file, "conn-2", None).unwrap();
-
-        assert!(file.connections[0].appearance.is_none());
-    }
-
-    #[test]
-    fn set_connection_appearance_errors_on_missing_id() {
-        let mut file = one_conn_file("conn-real", None);
-
-        let result = set_appearance_impl(&mut file, "conn-does-not-exist", None);
-
-        assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), "Connection not found");
-    }
-
-    #[test]
-    fn test_resolve_password_prefers_request() {
-        let mut params = base_params();
-        params.password = Some("from_request".to_string());
-        let result = resolve_test_connection_password(&params, None, |_| Ok("kc".to_string()));
-        assert_eq!(result, Some("from_request".to_string()));
-    }
-
-    #[test]
-    fn test_resolve_password_from_keychain() {
-        let params = base_params();
-        let saved = saved_conn("id1", None, true);
-        let result =
-            resolve_test_connection_password(&params, Some(&saved), |_| Ok("kc".to_string()));
-        assert_eq!(result, Some("kc".to_string()));
-    }
-
-    #[test]
-    fn test_resolve_password_from_saved_when_not_keychain() {
-        let params = base_params();
-        let saved = saved_conn("id1", Some("stored"), false);
-        let result =
-            resolve_test_connection_password(&params, Some(&saved), |_| Ok("kc".to_string()));
-        assert_eq!(result, Some("stored".to_string()));
-    }
-
-    #[test]
-    fn test_resolve_password_fallback_to_saved_when_keychain_empty() {
-        let params = base_params();
-        let saved = saved_conn("id1", Some("stored"), true);
-        let result =
-            resolve_test_connection_password(&params, Some(&saved), |_| Ok("  ".to_string()));
-        assert_eq!(result, Some("stored".to_string()));
     }
 
     mod build_connection_url_tests {
@@ -2069,6 +537,7 @@ mod tests {
                 password: password.map(|p| p.to_string()),
                 key_file: None,
                 key_passphrase: None,
+                allow_passphrase_prompt: None,
                 save_in_keychain: Some(save_in_keychain),
             }
         }
@@ -2169,6 +638,55 @@ mod tests {
         }
     }
 
+    mod apply_inline_ssh_secret_fallback_tests {
+        use super::*;
+
+        fn params_with_ssh(password: Option<&str>, passphrase: Option<&str>) -> ConnectionParams {
+            ConnectionParams {
+                ssh_password: password.map(|p| p.to_string()),
+                ssh_key_passphrase: passphrase.map(|p| p.to_string()),
+                ..Default::default()
+            }
+        }
+
+        #[test]
+        fn fills_both_secrets_from_saved_params() {
+            let params = params_with_ssh(Some("pwd"), Some("phrase"));
+            let (password, passphrase) = apply_inline_ssh_secret_fallback(None, None, &params);
+            assert_eq!(password, Some("pwd".to_string()));
+            assert_eq!(passphrase, Some("phrase".to_string()));
+        }
+
+        #[test]
+        fn resolved_secrets_keep_priority_over_saved() {
+            let params = params_with_ssh(Some("saved_pwd"), Some("saved_phrase"));
+            let (password, passphrase) = apply_inline_ssh_secret_fallback(
+                Some("request_pwd".to_string()),
+                Some("request_phrase".to_string()),
+                &params,
+            );
+            assert_eq!(password, Some("request_pwd".to_string()));
+            assert_eq!(passphrase, Some("request_phrase".to_string()));
+        }
+
+        #[test]
+        fn blank_saved_secrets_are_ignored() {
+            let params = params_with_ssh(Some("   "), Some(""));
+            let (password, passphrase) = apply_inline_ssh_secret_fallback(None, None, &params);
+            assert_eq!(password, None);
+            assert_eq!(passphrase, None);
+        }
+
+        #[test]
+        fn fills_only_missing_secret() {
+            let params = params_with_ssh(Some("saved_pwd"), Some("saved_phrase"));
+            let (password, passphrase) =
+                apply_inline_ssh_secret_fallback(Some("request_pwd".to_string()), None, &params);
+            assert_eq!(password, Some("request_pwd".to_string()));
+            assert_eq!(passphrase, Some("saved_phrase".to_string()));
+        }
+    }
+
     mod is_empty_or_whitespace_tests {
         use super::*;
 
@@ -2253,6 +771,63 @@ mod tests {
             let result = resolve_connection_params(&params);
             assert!(result.is_err());
             assert!(result.unwrap_err().contains("SSH User"));
+        }
+    }
+
+    mod resolve_ssm_params_tests {
+        use super::*;
+
+        fn create_ssm_params(target: &str) -> ConnectionParams {
+            ConnectionParams {
+                driver: "mysql".to_string(),
+                host: Some("db.internal".to_string()),
+                port: Some(3306),
+                username: Some("root".to_string()),
+                database: DatabaseSelection::Single("testdb".to_string()),
+                ssm_enabled: Some(true),
+                ssm_target: Some(target.to_string()),
+                ..Default::default()
+            }
+        }
+
+        #[test]
+        fn test_ssm_requires_target() {
+            let mut params = create_ssm_params("i-0abc");
+            params.ssm_target = Some("   ".to_string());
+            let result = resolve_ssm_params(&params);
+            assert!(result.is_err());
+            assert!(result.unwrap_err().contains("AWS SSM target"));
+        }
+
+        #[test]
+        fn test_ssm_and_ssh_mutual_exclusion() {
+            let mut params = create_ssm_params("i-0abc");
+            params.ssh_enabled = Some(true);
+            let result = resolve_connection_params(&params);
+            assert!(result.is_err());
+            assert!(result
+                .unwrap_err()
+                .contains("SSH and AWS SSM tunnels cannot both be enabled"));
+        }
+
+        #[test]
+        fn test_ssm_and_k8s_mutual_exclusion() {
+            let mut params = create_ssm_params("i-0abc");
+            params.k8s_enabled = Some(true);
+            let result = resolve_connection_params(&params);
+            assert!(result.is_err());
+            assert!(result
+                .unwrap_err()
+                .contains("Kubernetes and AWS SSM tunnels cannot both be enabled"));
+        }
+
+        #[test]
+        fn test_disabled_ssm_leaves_params_untouched() {
+            let mut params = create_ssm_params("i-0abc");
+            params.ssm_enabled = Some(false);
+            let result = resolve_connection_params(&params).unwrap();
+            assert_eq!(result.host, Some("db.internal".to_string()));
+            assert_eq!(result.port, Some(3306));
         }
     }
 
@@ -2472,7 +1047,9 @@ mod tests {
 
             {
                 let remaining = state.handles.lock().unwrap();
-                let slot = remaining.get("conn-1").expect("slot kept while B in flight");
+                let slot = remaining
+                    .get("conn-1")
+                    .expect("slot kept while B in flight");
                 assert_eq!(slot.len(), 1);
                 assert!(Arc::ptr_eq(&slot[0], &handle_b));
             }
@@ -2577,350 +1154,339 @@ mod tests {
             assert!(state.handles.lock().unwrap().get("conn-1").is_none());
         }
     }
-}
 
-#[tauri::command]
-pub async fn list_databases<R: Runtime>(
-    app: AppHandle<R>,
-    request: TestConnectionRequest,
-) -> Result<Vec<String>, String> {
-    let mut expanded_params = expand_ssh_connection_params(&app, &request.params).await?;
-    expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
+    // -------------------------------------------------------------------
+    // Cascade-delete helpers
+    // -------------------------------------------------------------------
 
-    if request.params.password.is_none() && expanded_params.password.is_none() {
-        let saved_conn = match &request.connection_id {
-            Some(id) => find_connection_by_id(&app, id).ok(),
-            None => None,
+    fn group(id: &str, parent: Option<&str>) -> ConnectionGroup {
+        ConnectionGroup {
+            id: id.to_string(),
+            name: id.to_string(),
+            collapsed: false,
+            sort_order: 0,
+            parent_id: parent.map(|p| p.to_string()),
+        }
+    }
+
+    fn conn(id: &str, group_id: Option<&str>) -> SavedConnection {
+        let mut c = saved_conn(id, None, false);
+        c.group_id = group_id.map(|g| g.to_string());
+        c
+    }
+
+    #[test]
+    fn collect_group_subtree_returns_root_only_for_leaf() {
+        let groups = vec![group("a", None), group("b", None)];
+        let subtree = crate::models::collect_group_subtree(&groups, "a");
+        assert_eq!(subtree, std::collections::HashSet::from(["a".to_string()]));
+    }
+
+    #[test]
+    fn collect_group_subtree_walks_full_descendant_chain() {
+        // Tree:
+        //   root
+        //   ├── child1
+        //   │   └── grand1
+        //   │       └── great1
+        //   └── child2
+        //   other (unrelated)
+        let groups = vec![
+            group("root", None),
+            group("child1", Some("root")),
+            group("grand1", Some("child1")),
+            group("great1", Some("grand1")),
+            group("child2", Some("root")),
+            group("other", None),
+        ];
+        let subtree = crate::models::collect_group_subtree(&groups, "root");
+        assert_eq!(
+            subtree,
+            std::collections::HashSet::from([
+                "root".to_string(),
+                "child1".to_string(),
+                "grand1".to_string(),
+                "great1".to_string(),
+                "child2".to_string(),
+            ])
+        );
+        assert!(!subtree.contains("other"));
+    }
+
+    #[test]
+    fn collect_group_subtree_for_subgroup_does_not_include_siblings() {
+        // Tree:
+        //   root
+        //   ├── keep
+        //   └── drop
+        let groups = vec![
+            group("root", None),
+            group("keep", Some("root")),
+            group("drop", Some("root")),
+        ];
+        let subtree = crate::models::collect_group_subtree(&groups, "drop");
+        assert_eq!(
+            subtree,
+            std::collections::HashSet::from(["drop".to_string()])
+        );
+        assert!(!subtree.contains("root"));
+        assert!(!subtree.contains("keep"));
+    }
+
+    #[test]
+    fn collect_group_subtree_for_unknown_id_is_singleton() {
+        let groups = vec![group("a", None)];
+        let subtree = crate::models::collect_group_subtree(&groups, "missing");
+        assert_eq!(
+            subtree,
+            std::collections::HashSet::from(["missing".to_string()])
+        );
+    }
+
+    #[test]
+    fn cascade_delete_removes_parent_descendants_and_connections() {
+        // Mirrors what the command does after the helper returns: groups
+        // and connections not in the subtree must survive untouched.
+        let groups = vec![
+            group("root", None),
+            group("child", Some("root")),
+            group("grand", Some("child")),
+            group("sibling", None),
+        ];
+        let connections = vec![
+            conn("c1", Some("root")),
+            conn("c2", Some("child")),
+            conn("c3", Some("grand")),
+            conn("c4", Some("sibling")),
+            conn("c5", None),
+        ];
+        let to_delete = crate::models::collect_group_subtree(&groups, "root");
+
+        let groups_after: Vec<_> = groups
+            .iter()
+            .filter(|g| !to_delete.contains(&g.id))
+            .cloned()
+            .collect();
+        let conns_after: Vec<_> = connections
+            .iter()
+            .filter(|c| !c.group_id.as_ref().is_some_and(|g| to_delete.contains(g)))
+            .cloned()
+            .collect();
+
+        assert_eq!(groups_after, vec![group("sibling", None)]);
+        assert_eq!(
+            conns_after.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+            vec!["c4".to_string(), "c5".to_string()],
+        );
+    }
+
+    #[test]
+    fn cascade_delete_subgroup_leaves_parent_and_other_subgroups_alone() {
+        let groups = vec![
+            group("root", None),
+            group("keep", Some("root")),
+            group("drop", Some("root")),
+            group("grand", Some("drop")),
+        ];
+        let connections = vec![
+            conn("c1", Some("root")),
+            conn("c2", Some("drop")),
+            conn("c3", Some("grand")),
+            conn("c4", Some("keep")),
+        ];
+        let to_delete = crate::models::collect_group_subtree(&groups, "drop");
+
+        let groups_after: Vec<_> = groups
+            .iter()
+            .filter(|g| !to_delete.contains(&g.id))
+            .cloned()
+            .collect();
+        let conns_after: Vec<_> = connections
+            .iter()
+            .filter(|c| !c.group_id.as_ref().is_some_and(|g| to_delete.contains(g)))
+            .cloned()
+            .collect();
+
+        assert_eq!(
+            groups_after,
+            vec![group("root", None), group("keep", Some("root"))],
+        );
+        assert_eq!(
+            conns_after.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+            vec!["c1".to_string(), "c4".to_string()],
+        );
+    }
+
+    #[test]
+    fn ddl_database_override_targets_the_browsed_database() {
+        let mut params = base_params();
+        params.database =
+            DatabaseSelection::Multiple(vec!["first".to_string(), "second".to_string()]);
+        apply_ddl_database_override(&mut params, Some("second".to_string()));
+        assert_eq!(
+            params.database,
+            DatabaseSelection::Single("second".to_string())
+        );
+    }
+
+    fn saved(params: ConnectionParams) -> SavedConnection {
+        SavedConnection {
+            id: "conn-1".to_string(),
+            name: "Conn".to_string(),
+            params,
+            group_id: None,
+            sort_order: None,
+            detect_json_in_text_columns: None,
+            appearance: None,
+            tag_ids: None,
+            environment: None,
+            plugin_secret_keys: Vec::new(),
+            managed: false,
+        }
+    }
+
+    #[test]
+    fn sql_builder_params_never_resolve_tunnels() {
+        // Resolving any of these would fail (no SSH host, no SSM target, no
+        // K8s context) or open a tunnel; the builders must skip it entirely.
+        for (ssh, ssm, k8s) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let params = ConnectionParams {
+                driver: "test-plugin".to_string(),
+                host: Some("db.internal".to_string()),
+                port: Some(5432),
+                ssh_enabled: Some(ssh),
+                ssm_enabled: Some(ssm),
+                k8s_enabled: Some(k8s),
+                ..base_params()
+            };
+            let built = sql_builder_params(&saved(params), Some("analytics".to_string()));
+            assert_eq!(built.host.as_deref(), Some("db.internal"));
+            assert_eq!(built.port, Some(5432));
+            assert_eq!(built.connection_id.as_deref(), Some("conn-1"));
+            assert_eq!(
+                built.database,
+                DatabaseSelection::Single("analytics".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn sql_builder_params_keep_saved_database_without_override() {
+        let built = sql_builder_params(&saved(base_params()), None);
+        assert_eq!(
+            built.database,
+            DatabaseSelection::Single("testdb".to_string())
+        );
+        assert_eq!(built.host.as_deref(), Some("localhost"));
+    }
+
+    #[test]
+    fn sql_builder_secrets_bind_keychain_values() {
+        let mut params = ConnectionParams {
+            save_in_keychain: Some(true),
+            connection_uri_in_keychain: Some(true),
+            ..base_params()
         };
-        expanded_params.password =
-            resolve_test_connection_password(&request.params, saved_conn.as_ref(), |conn_id| {
-                keychain_utils::get_db_password(conn_id, "")
-            });
+        apply_sql_builder_secrets(
+            &mut params,
+            "conn-1",
+            |stored| {
+                assert!(stored);
+                Ok(Some("plugin://token@host".to_string()))
+            },
+            || Ok("pw".to_string()),
+        );
+        assert_eq!(
+            params.connection_uri.as_deref(),
+            Some("plugin://token@host")
+        );
+        assert_eq!(params.password.as_deref(), Some("pw"));
     }
 
-    let resolved_params = if let Some(conn_id) = &request.connection_id {
-        resolve_connection_params_with_id(&expanded_params, conn_id)?
-    } else {
-        resolve_connection_params(&expanded_params)?
-    };
+    #[test]
+    fn sql_builder_secrets_tolerate_keychain_failures() {
+        let mut params = ConnectionParams {
+            save_in_keychain: Some(true),
+            connection_uri_in_keychain: Some(true),
+            ..base_params()
+        };
+        apply_sql_builder_secrets(
+            &mut params,
+            "conn-1",
+            |_| Err("keychain locked".to_string()),
+            || Err("keychain locked".to_string()),
+        );
+        assert_eq!(params.connection_uri, None);
+        assert_eq!(params.password, None);
 
-    #[cfg(debug_assertions)]
-    log::debug!(
-        "[List Databases] Resolved Params: Host={:?}, Port={:?}, Username={:?}",
-        resolved_params.host,
-        resolved_params.port,
-        resolved_params.username,
-    );
-
-    let drv = driver_for(&resolved_params.driver).await?;
-    drv.get_databases(&resolved_params).await
-}
-
-#[tauri::command]
-pub async fn get_tables<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    schema: Option<String>,
-) -> Result<Vec<TableInfo>, String> {
-    log::info!("Fetching tables for connection: {}", connection_id);
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    log::debug!(
-        "Getting tables from {} database: {}",
-        saved_conn.params.driver,
-        params.database
-    );
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv.get_tables(&params, schema.as_deref()).await;
-
-    match &result {
-        Ok(tables) => log::info!("Retrieved {} tables from {}", tables.len(), params.database),
-        Err(e) => log::error!("Failed to get tables from {}: {}", params.database, e),
+        let mut missing_uri = ConnectionParams {
+            connection_uri_in_keychain: Some(true),
+            ..base_params()
+        };
+        apply_sql_builder_secrets(
+            &mut missing_uri,
+            "conn-1",
+            |_| Ok(None),
+            || panic!("password not stored in the keychain"),
+        );
+        assert_eq!(missing_uri.connection_uri, None);
     }
 
-    result
-}
-
-#[tauri::command]
-pub async fn get_columns<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table_name: String,
-    schema: Option<String>,
-) -> Result<Vec<TableColumn>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_columns(&params, &table_name, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn get_foreign_keys<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table_name: String,
-    schema: Option<String>,
-) -> Result<Vec<ForeignKey>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_foreign_keys(&params, &table_name, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn get_indexes<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table_name: String,
-    schema: Option<String>,
-) -> Result<Vec<Index>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_indexes(&params, &table_name, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn delete_record<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    pk_col: String,
-    pk_val: serde_json::Value,
-    schema: Option<String>,
-    database: Option<String>,
-) -> Result<u64, String> {
-    log::info!(
-        "Executing query on connection: {} | Query: DELETE FROM {} WHERE {} = {}",
-        connection_id,
-        table,
-        pk_col,
-        pk_val
-    );
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let mut params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    if let Some(db) = database {
-        params.database = crate::models::DatabaseSelection::Single(db);
+    #[test]
+    fn sql_builder_secrets_skip_iam_passwords_and_runtime_uris() {
+        let mut params = ConnectionParams {
+            save_in_keychain: Some(true),
+            use_iam_auth: Some(true),
+            connection_uri: Some("plugin://inline".to_string()),
+            password: Some("iam-token".to_string()),
+            ..base_params()
+        };
+        apply_sql_builder_secrets(
+            &mut params,
+            "conn-1",
+            |_| panic!("runtime URI must not be replaced"),
+            || panic!("IAM tokens never come from the keychain"),
+        );
+        assert_eq!(params.connection_uri.as_deref(), Some("plugin://inline"));
+        assert_eq!(params.password.as_deref(), Some("iam-token"));
     }
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.delete_record(&params, &table, &pk_col, pk_val, schema.as_deref())
-        .await
-}
 
-#[tauri::command]
-pub async fn update_record<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    pk_col: String,
-    pk_val: serde_json::Value,
-    col_name: String,
-    new_val: serde_json::Value,
-    schema: Option<String>,
-    database: Option<String>,
-) -> Result<u64, String> {
-    log::info!(
-        "Executing query on connection: {} | Query: UPDATE {} SET {} = {} WHERE {} = {}",
-        connection_id,
-        table,
-        col_name,
-        new_val,
-        pk_col,
-        pk_val
-    );
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let mut params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    if let Some(db) = database {
-        params.database = crate::models::DatabaseSelection::Single(db);
+    #[test]
+    fn ddl_database_override_ignores_missing_or_empty_values() {
+        let mut params = base_params();
+        apply_ddl_database_override(&mut params, None);
+        assert_eq!(
+            params.database,
+            DatabaseSelection::Single("testdb".to_string())
+        );
+        apply_ddl_database_override(&mut params, Some(String::new()));
+        assert_eq!(
+            params.database,
+            DatabaseSelection::Single("testdb".to_string())
+        );
     }
-    let max_blob_size = crate::config::get_max_blob_size(&app);
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.update_record(
-        &params,
-        &table,
-        &pk_col,
-        pk_val,
-        &col_name,
-        new_val,
-        schema.as_deref(),
-        max_blob_size,
-    )
-    .await
-}
-
-#[tauri::command]
-pub async fn save_blob_to_file<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    col_name: String,
-    pk_col: String,
-    pk_val: serde_json::Value,
-    file_path: String,
-    schema: Option<String>,
-) -> Result<(), String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.save_blob_to_file(
-        &params,
-        &table,
-        &col_name,
-        &pk_col,
-        pk_val,
-        schema.as_deref(),
-        &file_path,
-    )
-    .await
-}
-
-/// Fetches a BLOB column from the database and returns it as a data: URL for image preview.
-/// Same query logic as save_blob_to_file but returns the data in-memory instead of writing to disk.
-#[tauri::command]
-pub async fn fetch_blob_as_data_url<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    col_name: String,
-    pk_col: String,
-    pk_val: serde_json::Value,
-    schema: Option<String>,
-) -> Result<String, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let wire = drv
-        .fetch_blob_as_data_url(
-            &params,
-            &table,
-            &col_name,
-            &pk_col,
-            pk_val,
-            schema.as_deref(),
-        )
-        .await?;
-    // Convert the BLOB wire format to a data: URL
-    // wire format: "BLOB:<size>:<mime>:<base64>"
-    if !wire.starts_with("BLOB:") {
-        return Err("Invalid BLOB wire format".into());
-    }
-    let after_prefix = &wire[5..]; // skip "BLOB:"
-    let size_end = after_prefix.find(':').ok_or("Invalid BLOB wire format")?;
-    let after_size = &after_prefix[size_end + 1..];
-    let mime_end = after_size.find(':').ok_or("Invalid BLOB wire format")?;
-    let mime = &after_size[..mime_end];
-    if !mime.starts_with("image/") {
-        return Err(format!("Not an image: {}", mime));
-    }
-    let base64_payload = &after_size[mime_end + 1..];
-    Ok(format!("data:{};base64,{}", mime, base64_payload))
 }
 
 /// Detects the MIME type of base64-encoded binary data using magic-byte analysis
 /// and returns the canonical blob wire format: "BLOB:<size>:<mime>:<base64>".
 /// Called by the frontend after the user selects a file to upload.
-#[tauri::command]
 pub fn detect_blob_mime(base64_data: String) -> Result<String, String> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(&base64_data)
-        .map_err(|e| format!("Invalid base64: {}", e))?;
-    Ok(crate::drivers::common::encode_blob_full(&bytes))
-}
-
-/// Prepares a file for BLOB upload by returning only metadata and a file reference.
-/// The actual file content is NOT transferred over IPC, avoiding massive string allocations.
-/// The file content will be read directly from disk when needed (e.g., during INSERT/UPDATE).
-/// Returns a special "BLOB_FILE_REF" format that includes file path, size, and MIME type.
-#[tauri::command]
-pub async fn load_blob_from_file<R: Runtime>(
-    app: AppHandle<R>,
-    file_path: String,
-) -> Result<String, String> {
-    use std::io::Read;
-
-    // Read max_blob_size from configuration
-    let max_blob_size = crate::config::get_max_blob_size(&app);
-
-    tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let mut file = std::fs::File::open(&file_path)
-            .map_err(|e| format!("Failed to open file: {}", e))?;
-
-        // Get file size
-        let metadata = file.metadata()
-            .map_err(|e| format!("Failed to get file metadata: {}", e))?;
-        let file_size = metadata.len();
-
-        // Validate file size against maximum allowed
-        if file_size > max_blob_size {
-            return Err(format!(
-                "File size ({} bytes / {:.2}MB) exceeds maximum allowed size ({} bytes / {}MB). Please choose a smaller file.",
-                file_size,
-                file_size as f64 / (1024.0 * 1024.0),
-                max_blob_size,
-                max_blob_size / (1024 * 1024)
-            ));
-        }
-
-        // Read first chunk for MIME detection (only 8KB)
-        let header_size = std::cmp::min(8192, file_size as usize);
-        let mut header = vec![0u8; header_size];
-        file.read_exact(&mut header)
-            .map_err(|e| format!("Failed to read file header: {}", e))?;
-
-        // Detect MIME type
-        let mime = infer::get(&header)
-            .map(|k| k.mime_type())
-            .unwrap_or("application/octet-stream");
-
-        // Return a file reference instead of actual content
-        // Format: "BLOB_FILE_REF:<size>:<mime>:<filepath>"
-        Ok(format!("BLOB_FILE_REF:{}:{}:{}", file_size, mime, file_path))
-    })
-    .await
-    .map_err(|e| format!("Task join error: {}", e))?
+    crate::application::records::detect_blob_mime(&base64_data)
 }
 
 /// Detects the MIME type from a small base64-encoded header (first ~8KB).
 /// Returns only the MIME type string — the frontend constructs the wire format
 /// locally, avoiding a full round-trip of the entire file over IPC.
-#[tauri::command]
 pub fn detect_mime_type(header_base64: String) -> Result<String, String> {
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header_base64)
-        .map_err(|e| format!("Invalid base64: {}", e))?;
-    let mime = infer::get(&bytes)
-        .map(|k| k.mime_type())
-        .unwrap_or("application/octet-stream");
-    Ok(mime.to_string())
+    crate::application::records::detect_mime_type(&header_base64)
 }
 
 /// Gets file statistics (size and MIME type) without reading the entire file.
 /// Used after streaming upload to construct the final wire format.
-#[tauri::command]
 pub fn get_file_stats(file_path: String) -> Result<serde_json::Value, String> {
     use std::io::Read;
 
@@ -2951,7 +1517,6 @@ pub fn get_file_stats(file_path: String) -> Result<serde_json::Value, String> {
 /// Reads a file from disk and returns it as a base64-encoded data URL.
 /// Used for image preview of BLOB_FILE_REF values without requiring frontend FS permissions.
 /// Only available for image files; returns an error for non-image MIME types.
-#[tauri::command]
 pub async fn read_file_as_data_url(file_path: String) -> Result<String, String> {
     use base64::Engine;
     use std::io::Read;
@@ -2986,423 +1551,51 @@ pub async fn read_file_as_data_url(file_path: String) -> Result<String, String> 
     .map_err(|e| format!("Task join error: {}", e))?
 }
 
-#[tauri::command]
-pub async fn insert_record<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    data: std::collections::HashMap<String, serde_json::Value>,
-    schema: Option<String>,
-    database: Option<String>,
-) -> Result<u64, String> {
-    let columns: Vec<&str> = data.keys().map(|k| k.as_str()).collect();
-    log::info!(
-        "Executing query on connection: {} | Query: INSERT INTO {} ({}) VALUES (...)",
-        connection_id,
-        table,
-        columns.join(", ")
-    );
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let mut params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    if let Some(db) = database {
-        params.database = crate::models::DatabaseSelection::Single(db);
-    }
-    let max_blob_size = crate::config::get_max_blob_size(&app);
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.insert_record(&params, &table, data, schema.as_deref(), max_blob_size)
-        .await
-}
-
+#[cfg(test)]
 pub(crate) fn cancel_query_impl(
     state: &QueryCancellationState,
     connection_id: &str,
 ) -> Result<(), String> {
-    let entries = {
-        let mut handles = state.handles.lock().unwrap();
-        handles.remove(connection_id).unwrap_or_default()
-    };
-    if entries.is_empty() {
-        return Err("No running query found".into());
-    }
-    for handle in entries {
-        handle.abort();
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn cancel_query(
-    state: State<'_, QueryCancellationState>,
-    connection_id: String,
-) -> Result<(), String> {
-    cancel_query_impl(&state, &connection_id)
-}
-
-#[tauri::command]
-pub async fn execute_query<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, QueryCancellationState>,
-    connection_id: String,
-    query: String,
-    limit: Option<u32>,
-    page: Option<u32>,
-    schema: Option<String>,
-) -> Result<QueryResult, String> {
-    log::info!(
-        "Executing query on connection: {} | Query: {}",
-        connection_id,
-        query
-    );
-
-    let sanitized_query = sanitize_user_query(&query);
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let task = tokio::spawn(async move {
-        drv.execute_query(
-            &params,
-            &sanitized_query,
-            limit,
-            page.unwrap_or(1),
-            schema.as_deref(),
-        )
-        .await
-    });
-
-    let abort_handle = Arc::new(task.abort_handle());
-    register_abort_handle(&state.handles, connection_id.clone(), abort_handle.clone());
-
-    let result = task.await;
-
-    unregister_abort_handle(&state.handles, &connection_id, &abort_handle);
-
-    match result {
-        Ok(Ok(query_result)) => {
-            log::info!(
-                "Query executed successfully, returned {} rows",
-                query_result.rows.len()
-            );
-            Ok(query_result)
-        }
-        Ok(Err(e)) => {
-            log::error!("Query execution failed: {}", e);
-            Err(e)
-        }
-        Err(_) => {
-            log::warn!("Query was cancelled");
-            Err("Query cancelled".into())
-        }
-    }
-}
-
-/// Payload for the `batch-statement-complete` event, emitted once per
-/// statement the instant it finishes so the frontend can mark that result tab
-/// done in real time instead of waiting for the whole batch. `batch_id` lets a
-/// listener ignore events from other concurrent runs; `index` maps back to the
-/// statement's slot. Borrows the result so no clone of the (potentially large)
-/// row set is needed.
-#[derive(serde::Serialize, Clone)]
-struct BatchStatementEvent<'a> {
-    batch_id: &'a str,
-    index: usize,
-    statement: &'a BatchStatementResult,
-}
-
-/// Runs a sequence of statements that share a single physical database
-/// connection. Use this — not multiple parallel `execute_query` calls —
-/// whenever statements depend on connection-local session state
-/// (`SET @var`, `LAST_INSERT_ID()` / `LASTVAL()`, `BEGIN`/`COMMIT`,
-/// `TEMPORARY TABLE`, `PREPARE`/`EXECUTE`, `SET FOREIGN_KEY_CHECKS = 0`).
-///
-/// The whole batch shares one cancellation handle so `cancel_query`
-/// aborts the entire batch atomically.
-///
-/// When `batch_id` is supplied, a `batch-statement-complete` event is emitted
-/// after each statement so the UI updates result tabs progressively. The full
-/// `Vec` is still returned at the end for final reconciliation / fallback.
-#[tauri::command]
-pub async fn execute_query_batch<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, QueryCancellationState>,
-    connection_id: String,
-    queries: Vec<String>,
-    limit: Option<u32>,
-    page: Option<u32>,
-    schema: Option<String>,
-    batch_id: Option<String>,
-) -> Result<Vec<BatchStatementResult>, String> {
-    log::info!(
-        "Executing query batch on connection: {} | {} statement(s)",
-        connection_id,
-        queries.len()
-    );
-
-    let sanitized_queries: Vec<String> = queries.iter().map(|q| sanitize_user_query(q)).collect();
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-
-    // Build a Tauri-agnostic progress sink the driver invokes per statement.
-    // Each invocation emits one event so result tabs resolve as they finish.
-    let progress: Option<Arc<crate::drivers::driver_trait::BatchProgressFn>> =
-        batch_id.map(|bid| {
-            let app = app.clone();
-            let cb: Arc<crate::drivers::driver_trait::BatchProgressFn> =
-                Arc::new(move |index, statement: &BatchStatementResult| {
-                    let _ = app.emit(
-                        "batch-statement-complete",
-                        BatchStatementEvent {
-                            batch_id: &bid,
-                            index,
-                            statement,
-                        },
-                    );
-                });
-            cb
-        });
-
-    let task = tokio::spawn(async move {
-        drv.execute_batch(
-            &params,
-            &sanitized_queries,
-            limit,
-            page.unwrap_or(1),
-            schema.as_deref(),
-            progress.as_deref(),
-        )
-        .await
-    });
-
-    let abort_handle = Arc::new(task.abort_handle());
-    register_abort_handle(&state.handles, connection_id.clone(), abort_handle.clone());
-
-    let result = task.await;
-
-    unregister_abort_handle(&state.handles, &connection_id, &abort_handle);
-
-    match result {
-        Ok(Ok(batch_results)) => {
-            let success_count = batch_results.iter().filter(|r| r.result.is_some()).count();
-            log::info!(
-                "Batch executed: {} succeeded, {} failed (of {} total)",
-                success_count,
-                batch_results.len() - success_count,
-                batch_results.len()
-            );
-            Ok(batch_results)
-        }
-        Ok(Err(e)) => {
-            log::error!("Batch execution failed at setup: {}", e);
-            Err(e)
-        }
-        Err(_) => {
-            log::warn!("Batch was cancelled");
-            Err("Query cancelled".into())
-        }
-    }
+    crate::application::queries::cancel_registered_queries(state, None, connection_id, None)
 }
 
 // --- Explain Query Plan ---
 
-#[tauri::command]
-pub async fn explain_query_plan<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, QueryCancellationState>,
-    connection_id: String,
-    query: String,
-    analyze: bool,
-    schema: Option<String>,
-) -> Result<ExplainPlan, String> {
-    log::info!(
-        "Explaining query on connection: {} | analyze: {} | Query: {}",
-        connection_id,
-        analyze,
-        query
-    );
-
-    let sanitized_query = sanitize_user_query(&query);
-
-    if !crate::drivers::common::is_explainable_query(&sanitized_query) {
-        return Err(
-            "EXPLAIN is only supported for DML statements (SELECT, INSERT, UPDATE, DELETE, REPLACE). DDL statements like CREATE, DROP, or ALTER cannot be explained."
-                .into(),
-        );
-    }
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let task = tokio::spawn(async move {
-        drv.explain_query(&params, &sanitized_query, analyze, schema.as_deref())
-            .await
-    });
-
-    let abort_handle = Arc::new(task.abort_handle());
-    register_abort_handle(&state.handles, connection_id.clone(), abort_handle.clone());
-
-    let result = task.await;
-
-    unregister_abort_handle(&state.handles, &connection_id, &abort_handle);
-
-    match result {
-        Ok(Ok(plan)) => {
-            log::info!("Explain query completed successfully");
-            Ok(plan)
-        }
-        Ok(Err(e)) => {
-            log::error!("Explain query failed: {}", e);
-            Err(e)
-        }
-        Err(_) => {
-            log::warn!("Explain query was cancelled");
-            Err("Explain query cancelled".into())
-        }
+/// Run a read on the connection pinned to `session_id`, inside its open
+/// transaction, so it sees the tab's uncommitted changes. A savepoint keeps a
+/// failing read from aborting the user's transaction.
+pub(crate) async fn read_in_open_transaction(
+    drv: &dyn crate::drivers::driver_trait::DatabaseDriver,
+    params: &ConnectionParams,
+    query: &str,
+    limit: Option<u32>,
+    page: u32,
+    schema: Option<&str>,
+    session_id: &str,
+) -> Result<QueryResult, String> {
+    let batch = [
+        "SAVEPOINT tabularis_read".to_string(),
+        query.to_string(),
+        "ROLLBACK TO SAVEPOINT tabularis_read".to_string(),
+        "RELEASE SAVEPOINT tabularis_read".to_string(),
+    ];
+    let (results, _) = drv
+        .execute_batch_in_session(params, &batch, limit, page, schema, Some(session_id), None)
+        .await?;
+    // With no transaction open (a stale badge) only the savepoint lines fail; the read still runs.
+    match results.into_iter().nth(1) {
+        Some(BatchStatementResult {
+            result: Some(result),
+            ..
+        }) => Ok(result),
+        Some(BatchStatementResult { error: Some(e), .. }) => Err(e),
+        _ => Err("The statement produced no result".to_string()),
     }
 }
 
 // --- Count Query ---
 
-#[tauri::command]
-pub async fn count_query<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    query: String,
-    schema: Option<String>,
-) -> Result<u64, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let sanitized = query.trim().trim_end_matches(';').to_string();
-
-    let count_q = format!("SELECT COUNT(*) FROM ({}) as count_wrapper", sanitized);
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv
-        .execute_query(&params, &count_q, None, 1, schema.as_deref())
-        .await?;
-
-    let total: u64 = result
-        .rows
-        .first()
-        .and_then(|r| r.first())
-        .and_then(|v| v.as_i64())
-        .map(|n| n as u64)
-        .unwrap_or(0);
-
-    Ok(total)
-}
-
 // --- Window Title Management ---
-
-/// Sets the window title with Wayland workaround
-///
-/// WORKAROUND: This is a temporary fix for tauri-apps/tauri#13749
-/// On Wayland (Linux), the standard `window.setTitle()` API doesn't properly update
-/// the window title in the window manager's title bar due to an upstream dependency issue.
-/// This command directly manipulates the GTK HeaderBar to ensure the title is visible.
-///
-/// See: https://github.com/tauri-apps/tauri/issues/13749
-///
-/// This workaround should be removed once the upstream issue is resolved.
-#[tauri::command]
-pub async fn set_window_title(app: AppHandle, title: String) -> Result<(), String> {
-    // Get the main window
-    let window = app
-        .get_webview_window("main")
-        .ok_or("Failed to get main window")?;
-
-    // Set title using standard Tauri API (works on all platforms)
-    window
-        .set_title(&title)
-        .map_err(|e| format!("Failed to set window title: {}", e))?;
-
-    // Apply Wayland-specific workaround on Linux
-    #[cfg(target_os = "linux")]
-    {
-        use gtk::prelude::{BinExt, Cast, GtkWindowExt, HeaderBarExt};
-        use gtk::{EventBox, HeaderBar};
-
-        // Get the GTK window
-        let gtk_window = window
-            .gtk_window()
-            .map_err(|e| format!("Failed to get GTK window: {}", e))?;
-
-        // Check if we have a custom titlebar (Wayland uses EventBox with HeaderBar)
-        if let Some(titlebar) = gtk_window.titlebar() {
-            // Try to downcast to EventBox (Wayland)
-            if let Ok(event_box) = titlebar.downcast::<EventBox>() {
-                // Get the HeaderBar child and set its title
-                if let Some(child) = event_box.child() {
-                    if let Ok(header_bar) = child.downcast::<HeaderBar>() {
-                        header_bar.set_title(Some(&title));
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn open_er_diagram_window(
-    app: AppHandle,
-    connection_id: String,
-    connection_name: String,
-    database_name: String,
-    focus_table: Option<String>,
-    schema: Option<String>,
-) -> Result<(), String> {
-    use tauri::{WebviewUrl, WebviewWindowBuilder};
-    use urlencoding::encode;
-
-    let schema_suffix = schema
-        .as_deref()
-        .map(|s| format!("/{}", s))
-        .unwrap_or_default();
-    let title = format!(
-        "tabularis - {} ({}{})",
-        database_name, connection_name, schema_suffix
-    );
-    let mut url = format!(
-        "/schema-diagram?connectionId={}&connectionName={}&databaseName={}",
-        encode(&connection_id),
-        encode(&connection_name),
-        encode(&database_name)
-    );
-
-    if let Some(table) = focus_table {
-        url.push_str(&format!("&focusTable={}", encode(&table)));
-    }
-
-    if let Some(s) = &schema {
-        url.push_str(&format!("&schema={}", encode(s)));
-    }
-
-    let _webview = WebviewWindowBuilder::new(&app, "er-diagram", WebviewUrl::App(url.into()))
-        .title(&title)
-        .inner_size(1200.0, 800.0)
-        .center()
-        .build()
-        .map_err(|e| format!("Failed to create ER Diagram window: {}", e))?;
-
-    Ok(())
-}
 
 /// Builds a connection URL for a database driver.
 pub async fn build_connection_url(params: &ConnectionParams) -> Result<String, String> {
@@ -3435,35 +1628,14 @@ pub async fn build_connection_url(params: &ConnectionParams) -> Result<String, S
     }
 }
 
-fn resolve_test_connection_password(
-    params: &ConnectionParams,
-    saved_conn: Option<&SavedConnection>,
-    get_keychain_password: impl Fn(&str) -> Result<String, String>,
-) -> Option<String> {
-    if let Some(pwd) = &params.password {
-        return Some(pwd.clone());
-    }
-
-    let saved = saved_conn?;
-
-    if saved.params.save_in_keychain.unwrap_or(false) {
-        if let Ok(pwd) = get_keychain_password(&saved.id) {
-            if !pwd.trim().is_empty() {
-                return Some(pwd);
-            }
-        }
-    }
-
-    match &saved.params.password {
-        Some(pwd) if !pwd.trim().is_empty() => Some(pwd.clone()),
-        _ => None,
-    }
-}
-
 /// Resolves SSH credential (password or passphrase) for testing
 /// 1. Credential from request params (if provided, even if empty)
 /// 2. Credential from keychain (if save_in_keychain is enabled)
 /// 3. Credential from saved connection (as fallback)
+#[cfg(test)]
+use crate::models::SshConnection;
+
+#[cfg(test)]
 fn resolve_ssh_test_credential(
     request_credential: Option<&str>,
     connection_id: Option<&str>,
@@ -3495,7 +1667,27 @@ fn resolve_ssh_test_credential(
     extract_saved_credential(&saved)
 }
 
+/// Fills SSH secrets that are still unresolved from the inline SSH fields of
+/// a saved database connection (already hydrated from the keychain by
+/// `find_connection_by_id`). Secrets explicitly provided by the request keep
+/// priority; blank saved values are ignored.
+#[cfg(test)]
+fn apply_inline_ssh_secret_fallback(
+    resolved_password: Option<String>,
+    resolved_passphrase: Option<String>,
+    saved_params: &ConnectionParams,
+) -> (Option<String>, Option<String>) {
+    fn non_blank(value: &Option<String>) -> Option<String> {
+        value.as_ref().filter(|v| !v.trim().is_empty()).cloned()
+    }
+    (
+        resolved_password.or_else(|| non_blank(&saved_params.ssh_password)),
+        resolved_passphrase.or_else(|| non_blank(&saved_params.ssh_key_passphrase)),
+    )
+}
+
 /// Helper for backward compatibility - resolves SSH password
+#[cfg(test)]
 fn resolve_ssh_test_password(
     request_password: Option<&str>,
     connection_id: Option<&str>,
@@ -3518,333 +1710,16 @@ fn resolve_ssh_test_password(
 
 // ==================== View Management Commands ====================
 
-#[tauri::command]
-pub async fn get_views<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    schema: Option<String>,
-) -> Result<Vec<crate::models::ViewInfo>, String> {
-    log::info!("Fetching views for connection: {}", connection_id);
+// --- User management (gated by `DriverCapabilities::user_management`) -------
 
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    log::debug!(
-        "Getting views from {} database: {}",
-        saved_conn.params.driver,
-        params.database
-    );
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv.get_views(&params, schema.as_deref()).await;
-
-    match &result {
-        Ok(views) => log::info!("Retrieved {} views from {}", views.len(), params.database),
-        Err(e) => log::error!("Failed to get views from {}: {}", params.database, e),
-    }
-
-    result
-}
-
-#[tauri::command]
-pub async fn get_view_definition<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    view_name: String,
-    schema: Option<String>,
-) -> Result<String, String> {
-    log::info!(
-        "Fetching view definition for: {} on connection: {}",
-        view_name,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv
-        .get_view_definition(&params, &view_name, schema.as_deref())
-        .await;
-
-    match &result {
-        Ok(_) => log::info!("Successfully retrieved view definition for {}", view_name),
-        Err(e) => log::error!("Failed to get view definition for {}: {}", view_name, e),
-    }
-
-    result
-}
-
-#[tauri::command]
-pub async fn create_view<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    view_name: String,
-    definition: String,
-    schema: Option<String>,
-) -> Result<(), String> {
-    log::info!(
-        "Creating view: {} on connection: {}",
-        view_name,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv
-        .create_view(&params, &view_name, &definition, schema.as_deref())
-        .await;
-
-    match &result {
-        Ok(_) => log::info!("Successfully created view: {}", view_name),
-        Err(e) => log::error!("Failed to create view {}: {}", view_name, e),
-    }
-
-    result
-}
-
-#[tauri::command]
-pub async fn alter_view<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    view_name: String,
-    definition: String,
-    schema: Option<String>,
-) -> Result<(), String> {
-    log::info!(
-        "Altering view: {} on connection: {}",
-        view_name,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv
-        .alter_view(&params, &view_name, &definition, schema.as_deref())
-        .await;
-
-    match &result {
-        Ok(_) => log::info!("Successfully altered view: {}", view_name),
-        Err(e) => log::error!("Failed to alter view {}: {}", view_name, e),
-    }
-
-    result
-}
-
-#[tauri::command]
-pub async fn drop_view<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    view_name: String,
-    schema: Option<String>,
-) -> Result<(), String> {
-    log::info!(
-        "Dropping view: {} on connection: {}",
-        view_name,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv.drop_view(&params, &view_name, schema.as_deref()).await;
-
-    match &result {
-        Ok(_) => log::info!("Successfully dropped view: {}", view_name),
-        Err(e) => log::error!("Failed to drop view {}: {}", view_name, e),
-    }
-
-    result
-}
-
-#[tauri::command]
-pub async fn get_view_columns<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    view_name: String,
-    schema: Option<String>,
-) -> Result<Vec<TableColumn>, String> {
-    log::info!(
-        "Fetching view columns for: {} on connection: {}",
-        view_name,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv
-        .get_view_columns(&params, &view_name, schema.as_deref())
-        .await;
-
-    match &result {
-        Ok(columns) => log::info!("Retrieved {} columns for view {}", columns.len(), view_name),
-        Err(e) => log::error!("Failed to get view columns for {}: {}", view_name, e),
-    }
-
-    result
-}
-
-#[tauri::command]
-pub async fn get_triggers<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    schema: Option<String>,
-) -> Result<Vec<TriggerInfo>, String> {
-    log::info!("Fetching triggers for connection: {}", connection_id);
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv.get_triggers(&params, schema.as_deref()).await;
-
-    match &result {
-        Ok(triggers) => log::info!("Retrieved {} triggers", triggers.len()),
-        Err(e) => log::error!("Failed to get triggers: {}", e),
-    }
-
-    result
-}
-
-#[tauri::command]
-pub async fn get_trigger_definition<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    trigger_name: String,
-    table_name: String,
-    schema: Option<String>,
-) -> Result<String, String> {
-    log::info!(
-        "Fetching trigger definition for: {} on connection: {}",
-        trigger_name,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_trigger_definition(&params, &trigger_name, &table_name, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn create_trigger<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    trigger_sql: String,
-    schema: Option<String>,
-) -> Result<(), String> {
-    log::info!("Creating trigger on connection: {}", connection_id);
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv
-        .create_trigger(&params, &trigger_sql, schema.as_deref())
-        .await;
-
-    match &result {
-        Ok(_) => log::info!("Successfully created trigger"),
-        Err(e) => log::error!("Failed to create trigger: {}", e),
-    }
-
-    result
-}
-
-#[tauri::command]
-pub async fn drop_trigger<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    trigger_name: String,
-    table_name: String,
-    schema: Option<String>,
-) -> Result<(), String> {
-    log::info!(
-        "Dropping trigger: {} on connection: {}",
-        trigger_name,
-        connection_id
-    );
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv
-        .drop_trigger(&params, &trigger_name, &table_name, schema.as_deref())
-        .await;
-
-    match &result {
-        Ok(_) => log::info!("Successfully dropped trigger: {}", trigger_name),
-        Err(e) => log::error!("Failed to drop trigger {}: {}", trigger_name, e),
-    }
-
-    result
-}
-
-/// Register a connection as active for health-check pinging.
-#[tauri::command]
-pub async fn register_active_connection(connection_id: String) {
-    crate::health_check::register_connection(connection_id).await;
-}
-
-/// Disconnect from a database connection by closing its connection pool
-#[tauri::command]
-pub async fn disconnect_connection<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-) -> Result<(), String> {
-    log::info!("Disconnecting from connection: {}", connection_id);
-
-    // Unregister from health check before closing the pool.
-    crate::health_check::unregister_connection(&connection_id).await;
-
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    // Close the connection pool
-    crate::pool_manager::close_pool_with_id(&params, Some(&connection_id)).await;
-
-    log::info!(
-        "Successfully disconnected from connection: {}",
-        connection_id
-    );
-    Ok(())
+/// Snapshot of connection ids currently open in the shared backend (across all
+/// windows). Used by each window to render cross-window connection status.
+pub async fn get_active_connections() -> Vec<String> {
+    crate::health_check::active_connections().await
 }
 
 // --- Type Registry ---
 
-#[tauri::command]
 pub async fn get_data_types(driver: String) -> Result<crate::models::DataTypeRegistry, String> {
     log::debug!("Fetching data types for driver: {}", driver);
 
@@ -3854,539 +1729,154 @@ pub async fn get_data_types(driver: String) -> Result<crate::models::DataTypeReg
     Ok(crate::models::DataTypeRegistry { driver, types })
 }
 
-/// Maps generic inferred types (emitted by the clipboard parser) to
-/// driver-specific type names. Returns names in the same order as `kinds`.
-#[tauri::command]
-pub async fn map_inferred_column_types(
-    driver: String,
-    kinds: Vec<String>,
-) -> Result<Vec<String>, String> {
-    let drv = driver_for(&driver).await?;
-    Ok(kinds.iter().map(|k| drv.map_inferred_type(k)).collect())
-}
-
 // --- DDL generation commands ---
 
-#[tauri::command]
-pub async fn get_create_table_sql<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table_name: String,
-    columns: Vec<ColumnDefinition>,
-    schema: Option<String>,
-) -> Result<Vec<String>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_create_table_sql(&table_name, columns, schema.as_deref())
-        .await
+/// Point `params` at the database the user is browsing (multi-database
+/// layouts, #822). An empty or missing override keeps the saved selection.
+pub(crate) fn apply_ddl_database_override(params: &mut ConnectionParams, database: Option<String>) {
+    if let Some(db) = database.filter(|d| !d.is_empty()) {
+        params.database = crate::models::DatabaseSelection::Single(db);
+    }
 }
 
-#[tauri::command]
-pub async fn get_add_column_sql<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    column: ColumnDefinition,
-    schema: Option<String>,
-) -> Result<Vec<String>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_add_column_sql(&table, column, schema.as_deref())
-        .await
+/// Bind the keychain secrets the SQL builders may forward to a plugin (the
+/// connection URI and the database password), without ever failing: a
+/// builder only renders SQL, so a keychain error leaves the secret unset and
+/// the params are bound without it. SSH secrets are not loaded because the
+/// builders never open tunnels.
+pub(crate) fn apply_sql_builder_secrets(
+    params: &mut ConnectionParams,
+    connection_id: &str,
+    connection_uri: impl FnOnce(bool) -> Result<Option<String>, String>,
+    db_password: impl FnOnce() -> Result<String, String>,
+) {
+    if runtime_connection_uri(params).is_none() {
+        let stored_in_keychain = params.connection_uri_in_keychain.unwrap_or(false);
+        match connection_uri(stored_in_keychain) {
+            Ok(Some(uri)) => params.connection_uri = Some(uri),
+            Ok(None) if stored_in_keychain => log::warn!(
+                "Connection URI for {connection_id} is missing from the OS keychain; building SQL without it"
+            ),
+            Ok(None) => {}
+            Err(e) => log::warn!(
+                "Failed to read the connection URI for {connection_id} from the OS keychain; building SQL without it: {e}"
+            ),
+        }
+    }
+    if params.save_in_keychain.unwrap_or(false) && !params.use_iam_auth.unwrap_or(false) {
+        match db_password() {
+            Ok(password) => params.password = Some(password),
+            Err(e) => log::warn!(
+                "Failed to read the DB password for {connection_id} from the OS keychain; building SQL without it: {e}"
+            ),
+        }
+    }
 }
 
-#[tauri::command]
-pub async fn get_alter_column_sql<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    old_column: ColumnDefinition,
-    new_column: ColumnDefinition,
-    schema: Option<String>,
-) -> Result<Vec<String>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_alter_column_sql(&table, old_column, new_column, schema.as_deref())
-        .await
+/// Params forwarded to the plugin SQL builders: the saved params with the
+/// connection id and the browsed `database` applied. SSH/SSM/K8s tunnels and
+/// proxies are never resolved here, so host and port stay as saved: a
+/// preview must not open a tunnel, and must work while the server is
+/// unreachable.
+pub(crate) fn sql_builder_params(
+    saved: &SavedConnection,
+    database: Option<String>,
+) -> ConnectionParams {
+    let mut params = saved.params.clone();
+    crate::application::read_only::prepare_params(&mut params);
+    params.connection_id = Some(saved.id.clone());
+    if crate::drivers::registry::is_local_path_driver(&params.driver) {
+        params.database = crate::fs_path::sanitize_database_selection(&params.database);
+    }
+    apply_ddl_database_override(&mut params, database);
+    params
 }
 
-#[tauri::command]
-pub async fn get_create_index_sql<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    index_name: String,
-    columns: Vec<String>,
-    is_unique: bool,
-    schema: Option<String>,
-) -> Result<Vec<String>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_create_index_sql(&table, &index_name, columns, is_unique, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn get_create_foreign_key_sql<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    fk_name: String,
-    column: String,
-    ref_table: String,
-    ref_column: String,
-    on_delete: Option<String>,
-    on_update: Option<String>,
-    schema: Option<String>,
-) -> Result<Vec<String>, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.get_create_foreign_key_sql(
-        &table,
-        &fk_name,
-        &column,
-        &ref_table,
-        &ref_column,
-        on_delete.as_deref(),
-        on_update.as_deref(),
-        schema.as_deref(),
-    )
-    .await
-}
-
-#[tauri::command]
-pub async fn drop_index_action<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    index_name: String,
-    schema: Option<String>,
-) -> Result<(), String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.drop_index(&params, &table, &index_name, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn drop_foreign_key_action<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    table: String,
-    fk_name: String,
-    schema: Option<String>,
-) -> Result<(), String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    drv.drop_foreign_key(&params, &table, &fk_name, schema.as_deref())
-        .await
-}
-
-#[tauri::command]
 pub async fn get_registered_drivers() -> Vec<crate::drivers::driver_trait::PluginManifest> {
     crate::drivers::registry::list_drivers().await
 }
 
-#[tauri::command]
-pub async fn get_keybindings<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
-    let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let path = config_dir.join("keybindings.json");
-    if !path.exists() {
-        return Ok(serde_json::Value::Object(serde_json::Map::new()));
-    }
-    let content = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&content).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn save_keybindings<R: Runtime>(
-    app: AppHandle<R>,
-    keybindings: serde_json::Value,
-) -> Result<(), String> {
-    let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
-    let path = config_dir.join("keybindings.json");
-    let content = serde_json::to_string_pretty(&keybindings).map_err(|e| e.to_string())?;
-    fs::write(&path, content).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub async fn get_driver_manifest(
     driver_id: String,
-) -> Option<crate::drivers::driver_trait::PluginManifest> {
+) -> Option<crate::plugins::connection_metadata::DriverManifestDetails> {
     crate::drivers::registry::get_driver(&driver_id)
         .await
-        .map(|d| d.manifest().clone())
+        .map(
+            |d| crate::plugins::connection_metadata::DriverManifestDetails {
+                manifest: d.manifest().clone(),
+                connection_metadata: d.has_connection_metadata().then_some(true),
+            },
+        )
 }
 
 // ==================== Connection Groups Management ====================
 
-#[tauri::command]
-pub async fn get_connection_groups<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<Vec<ConnectionGroup>, String> {
-    let path = get_config_path(&app)?;
-    persistence::load_groups(&path)
-}
-
-#[tauri::command]
-pub async fn get_connections_with_groups<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<ConnectionsFile, String> {
-    // Run migration if needed
-    migrate_ssh_connections(&app).await.ok();
-
-    let path = get_config_path(&app)?;
-    persistence::load_connections_file(&path)
-}
-
-#[tauri::command]
-pub async fn create_connection_group<R: Runtime>(
-    app: AppHandle<R>,
-    name: String,
-) -> Result<ConnectionGroup, String> {
-    let path = get_config_path(&app)?;
-    let mut file = persistence::load_connections_file(&path).unwrap_or_default();
-
-    // Calculate next sort_order
-    let max_order = file.groups.iter().map(|g| g.sort_order).max().unwrap_or(-1);
-
-    let group = ConnectionGroup {
-        id: Uuid::new_v4().to_string(),
-        name,
-        collapsed: false,
-        sort_order: max_order + 1,
-    };
-
-    file.groups.push(group.clone());
-    save_connections_and_invalidate(&app, &path, &file)?;
-
-    Ok(group)
-}
-
-#[tauri::command]
-pub async fn update_connection_group<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
-    name: Option<String>,
-    collapsed: Option<bool>,
-    sort_order: Option<i32>,
-) -> Result<ConnectionGroup, String> {
-    let path = get_config_path(&app)?;
-    let mut file = persistence::load_connections_file(&path)?;
-
-    let group = file
-        .groups
-        .iter_mut()
-        .find(|g| g.id == id)
-        .ok_or_else(|| format!("Group with ID {} not found", id))?;
-
-    if let Some(n) = name {
-        group.name = n;
+/// Splits a `/`-separated group path into trimmed, non-empty segments.
+/// Returns an error if the result is empty.
+pub(crate) fn parse_group_path(path: &str) -> Result<Vec<String>, String> {
+    let segments: Vec<String> = path
+        .split('/')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segments.is_empty() {
+        return Err("Group path cannot be empty".to_string());
     }
-    if let Some(c) = collapsed {
-        group.collapsed = c;
-    }
-    if let Some(o) = sort_order {
-        group.sort_order = o;
-    }
-
-    let updated = group.clone();
-    save_connections_and_invalidate(&app, &path, &file)?;
-
-    Ok(updated)
+    Ok(segments)
 }
 
-#[tauri::command]
-pub async fn delete_connection_group<R: Runtime>(
-    app: AppHandle<R>,
-    id: String,
+/// Finds an existing group by case-insensitive name match within a parent's
+/// children, or `None` if no such group exists.
+pub(crate) fn find_child_group<'a>(
+    groups: &'a [ConnectionGroup],
+    name: &str,
+    parent_id: &Option<String>,
+) -> Option<&'a ConnectionGroup> {
+    let name_lower = name.to_lowercase();
+    groups
+        .iter()
+        .find(|g| g.name.to_lowercase() == name_lower && g.parent_id == *parent_id)
+}
+
+/// Reject re-parenting that would create a cycle: `target` must not be a
+/// descendant of `group_id`. Walks up from `target` looking for `group_id`.
+/// Bounded by `groups.len()` to fail-safe against pre-existing data cycles.
+pub(crate) fn reject_if_would_create_cycle(
+    groups: &[ConnectionGroup],
+    group_id: &str,
+    new_parent_id: Option<&str>,
 ) -> Result<(), String> {
-    let path = get_config_path(&app)?;
-    let mut file = persistence::load_connections_file(&path)?;
-
-    // Remove connections from the group (set group_id to None)
-    for conn in &mut file.connections {
-        if conn.group_id.as_ref() == Some(&id) {
-            conn.group_id = None;
-        }
-    }
-
-    // Remove the group
-    file.groups.retain(|g| g.id != id);
-    save_connections_and_invalidate(&app, &path, &file)?;
-
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn move_connection_to_group<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-    group_id: Option<String>,
-    sort_order: Option<i32>,
-) -> Result<SavedConnection, String> {
-    let path = get_config_path(&app)?;
-    let mut file = persistence::load_connections_file(&path)?;
-
-    let conn = file
-        .connections
-        .iter_mut()
-        .find(|c| c.id == connection_id)
-        .ok_or_else(|| format!("Connection with ID {} not found", connection_id))?;
-
-    conn.group_id = group_id;
-    if let Some(order) = sort_order {
-        conn.sort_order = Some(order);
-    }
-
-    let updated = conn.clone();
-    save_connections_and_invalidate(&app, &path, &file)?;
-
-    Ok(updated)
-}
-
-#[tauri::command]
-pub async fn reorder_groups<R: Runtime>(
-    app: AppHandle<R>,
-    group_orders: Vec<(String, i32)>,
-) -> Result<(), String> {
-    let path = get_config_path(&app)?;
-    let mut file = persistence::load_connections_file(&path)?;
-
-    for (group_id, order) in group_orders {
-        if let Some(group) = file.groups.iter_mut().find(|g| g.id == group_id) {
-            group.sort_order = order;
-        }
-    }
-
-    save_connections_and_invalidate(&app, &path, &file)?;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn reorder_connections_in_group<R: Runtime>(
-    app: AppHandle<R>,
-    connection_orders: Vec<(String, i32)>,
-) -> Result<(), String> {
-    let path = get_config_path(&app)?;
-    let mut file = persistence::load_connections_file(&path)?;
-
-    for (conn_id, order) in connection_orders {
-        if let Some(conn) = file.connections.iter_mut().find(|c| c.id == conn_id) {
-            conn.sort_order = Some(order);
-        }
-    }
-
-    save_connections_and_invalidate(&app, &path, &file)?;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn get_server_now<R: Runtime>(
-    app: AppHandle<R>,
-    connection_id: String,
-) -> Result<String, String> {
-    let saved_conn = find_connection_by_id(&app, &connection_id)?;
-    let expanded_params = expand_ssh_connection_params(&app, &saved_conn.params).await?;
-    let expanded_params = expand_k8s_connection_params(&app, &expanded_params).await?;
-    let params = resolve_connection_params_with_id(&expanded_params, &connection_id)?;
-
-    let query = match saved_conn.params.driver.as_str() {
-        "sqlite" => "SELECT datetime('now', 'localtime')",
-        _ => "SELECT NOW()",
+    let Some(target) = new_parent_id else {
+        return Ok(());
     };
-
-    let drv = driver_for(&saved_conn.params.driver).await?;
-    let result = drv.execute_query(&params, query, Some(1), 1, None).await?;
-
-    result
-        .rows
-        .first()
-        .and_then(|row| row.first())
-        .map(|v| match v {
-            serde_json::Value::String(s) => s.clone(),
-            other => other.to_string(),
-        })
-        .ok_or_else(|| "No timestamp returned from server".to_string())
-}
-
-#[tauri::command]
-pub async fn export_connections_payload<R: Runtime>(
-    app: AppHandle<R>,
-) -> Result<ExportPayload, String> {
-    let conn_path = get_config_path(&app)?;
-    let ssh_path = get_ssh_config_path(&app)?;
-
-    let mut conn_file = persistence::load_connections_file(&conn_path)?;
-    let mut ssh_connections = if ssh_path.exists() {
-        let content = fs::read_to_string(&ssh_path).map_err(|e| e.to_string())?;
-        serde_json::from_str::<Vec<SshConnection>>(&content).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
-    let cache = app
-        .state::<std::sync::Arc<crate::credential_cache::CredentialCache>>()
-        .inner()
-        .clone();
-
-    // Resolve passwords for database connections
-    for conn in &mut conn_file.connections {
-        if conn.params.save_in_keychain.unwrap_or(false) {
-            if let Ok(pwd) = credential_cache::get_db_password_cached(&cache, &conn.id) {
-                conn.params.password = Some(pwd);
+    let mut current = Some(target.to_string());
+    let mut visited = std::collections::HashSet::new();
+    let max_steps = groups.len() + 1;
+    for _ in 0..max_steps {
+        match current {
+            Some(node) if node == group_id => {
+                return Err(
+                    "Cannot move a group into one of its own descendants (would create a cycle)"
+                        .to_string(),
+                );
             }
-            if conn.params.ssh_enabled.unwrap_or(false) {
-                if let Ok(ssh_pwd) = credential_cache::get_ssh_password_cached(&cache, &conn.id) {
-                    conn.params.ssh_password = Some(ssh_pwd);
-                }
-                if let Ok(ssh_passphrase) =
-                    credential_cache::get_ssh_key_passphrase_cached(&cache, &conn.id)
-                {
-                    conn.params.ssh_key_passphrase = Some(ssh_passphrase);
-                }
-            }
-        }
-    }
-
-    // Resolve passwords for SSH connections
-    for ssh in &mut ssh_connections {
-        if ssh.save_in_keychain.unwrap_or(false) {
-            if let Ok(pwd) = credential_cache::get_ssh_password_cached(&cache, &ssh.id) {
-                ssh.password = Some(pwd);
-            }
-            if let Ok(passphrase) = credential_cache::get_ssh_key_passphrase_cached(&cache, &ssh.id)
-            {
-                ssh.key_passphrase = Some(passphrase);
-            }
-        }
-    }
-
-    Ok(ExportPayload {
-        version: 1,
-        groups: conn_file.groups,
-        connections: conn_file.connections,
-        ssh_connections,
-        k8s_connections: load_k8s_connections_sync(&app)?,
-    })
-}
-
-#[tauri::command]
-pub async fn import_connections_payload<R: Runtime>(
-    app: AppHandle<R>,
-    payload: ExportPayload,
-) -> Result<(), String> {
-    let conn_path = get_config_path(&app)?;
-    let ssh_path = get_ssh_config_path(&app)?;
-
-    let mut current_file = persistence::load_connections_file(&conn_path).unwrap_or_default();
-    let mut current_ssh = if ssh_path.exists() {
-        let content = fs::read_to_string(&ssh_path).map_err(|e| e.to_string())?;
-        serde_json::from_str::<Vec<SshConnection>>(&content).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-
-    let cache = app
-        .state::<std::sync::Arc<crate::credential_cache::CredentialCache>>()
-        .inner()
-        .clone();
-
-    // Merge groups
-    for new_group in payload.groups {
-        if let Some(existing) = current_file.groups.iter_mut().find(|g| g.id == new_group.id) {
-            *existing = new_group;
-        } else {
-            current_file.groups.push(new_group);
-        }
-    }
-
-    // Merge connections and handle passwords
-    for mut new_conn in payload.connections {
-        // Handle passwords in keychain
-        if new_conn.params.save_in_keychain.unwrap_or(false) {
-            if let Some(pwd) = &new_conn.params.password {
-                keychain_utils::set_db_password(&new_conn.id, pwd)?;
-                credential_cache::set_db_password_cached(&cache, &new_conn.id, pwd);
-            }
-            if new_conn.params.ssh_enabled.unwrap_or(false) {
-                if let Some(ssh_pwd) = &new_conn.params.ssh_password {
-                    keychain_utils::set_ssh_password(&new_conn.id, ssh_pwd)?;
-                    credential_cache::set_ssh_password_cached(&cache, &new_conn.id, ssh_pwd);
-                }
-                if let Some(ssh_passphrase) = &new_conn.params.ssh_key_passphrase {
-                    keychain_utils::set_ssh_key_passphrase(&new_conn.id, ssh_passphrase)?;
-                    credential_cache::set_ssh_key_passphrase_cached(
-                        &cache,
-                        &new_conn.id,
-                        ssh_passphrase,
+            Some(node) => {
+                if !visited.insert(node.clone()) {
+                    return Err(
+                        "Connection-group tree contains a pre-existing cycle; refusing to modify it"
+                            .to_string(),
                     );
                 }
+                current = groups
+                    .iter()
+                    .find(|g| g.id == node)
+                    .and_then(|g| g.parent_id.clone());
             }
-            // Clear passwords from struct before saving to disk
-            new_conn.params.password = None;
-            new_conn.params.ssh_password = None;
-            new_conn.params.ssh_key_passphrase = None;
-        }
-
-        if let Some(existing) = current_file
-            .connections
-            .iter_mut()
-            .find(|c| c.id == new_conn.id)
-        {
-            *existing = new_conn;
-        } else {
-            current_file.connections.push(new_conn);
+            None => return Ok(()),
         }
     }
-
-    // Merge SSH connections and handle passwords
-    for mut new_ssh in payload.ssh_connections {
-        if new_ssh.save_in_keychain.unwrap_or(false) {
-            if let Some(pwd) = &new_ssh.password {
-                keychain_utils::set_ssh_password(&new_ssh.id, pwd)?;
-                credential_cache::set_ssh_password_cached(&cache, &new_ssh.id, pwd);
-            }
-            if let Some(passphrase) = &new_ssh.key_passphrase {
-                keychain_utils::set_ssh_key_passphrase(&new_ssh.id, passphrase)?;
-                credential_cache::set_ssh_key_passphrase_cached(&cache, &new_ssh.id, passphrase);
-            }
-            // Clear passwords from struct before saving to disk
-            new_ssh.password = None;
-            new_ssh.key_passphrase = None;
-        }
-
-        if let Some(existing) = current_ssh.iter_mut().find(|s| s.id == new_ssh.id) {
-            *existing = new_ssh;
-        } else {
-            current_ssh.push(new_ssh);
-        }
-    }
-
-    // Save files
-    save_connections_and_invalidate(&app, &conn_path, &current_file)?;
-    let ssh_json = serde_json::to_string_pretty(&current_ssh).map_err(|e| e.to_string())?;
-    fs::write(ssh_path, ssh_json).map_err(|e| e.to_string())?;
-
-    // Merge K8s connections
-    let k8s_path = get_k8s_config_path(&app)?;
-    let mut current_k8s = load_k8s_connections_sync(&app)?;
-    for new_k8s in payload.k8s_connections {
-        if let Some(existing) = current_k8s.iter_mut().find(|k| k.id == new_k8s.id) {
-            *existing = new_k8s;
-        } else {
-            current_k8s.push(new_k8s);
-        }
-    }
-    let k8s_json = serde_json::to_string_pretty(&current_k8s).map_err(|e| e.to_string())?;
-    fs::write(k8s_path, k8s_json).map_err(|e| e.to_string())?;
-
-    Ok(())
+    Err(
+        "Connection-group tree is deeper than the number of groups; refusing to modify it"
+            .to_string(),
+    )
 }

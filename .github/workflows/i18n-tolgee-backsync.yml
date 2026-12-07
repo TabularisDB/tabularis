@@ -38,7 +38,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'pnpm'
 
       - name: Install dependencies
@@ -47,7 +47,7 @@ jobs:
       - name: Pull translations from Tolgee
         run: >
           npx --yes @tolgee/cli@latest pull
-          --path src/locales
+          --path packages/web-ui/src/locales
           --file-structure-template "{languageTag}/messages.{extension}"
           --languages de es fr it ja ru zh
           --states TRANSLATED REVIEWED
@@ -63,5 +63,5 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add src/locales
+          git add packages/web-ui/src/locales
           git diff --staged --quiet || (git commit -m "chore(i18n): backsync translations from Tolgee [skip ci]" && git push)

@@ -1,6 +1,12 @@
 set shell := ["bash", "-cu"]
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
+# The Windows recipes below are [script] recipes (just 1.44+): each one runs as a
+# single PowerShell script, so variables and multi-line blocks carry across lines.
+# Bypass only applies to this process, so the default Restricted policy doesn't
+# block the temporary .ps1 file just writes.
+set script-interpreter := ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
+
 # ---------------------------------------------------------------------------
 # Cross-platform recipes (only shell-agnostic tooling — cargo, npm).
 # ---------------------------------------------------------------------------
@@ -42,7 +48,9 @@ build-ui:
     fi
 
 [windows]
+[script]
 build-ui:
+    $ErrorActionPreference = "Stop"
     if (Test-Path ui/package.json) {
         Write-Host "Building UI extension..."
         Push-Location ui
@@ -56,63 +64,74 @@ build-ui:
         }
     }
 
-# Build + copy binary, manifest and (if present) UI bundle into Tabularis's plugin folder.
+# Build + copy binary, manifest, and (if present) UI bundle and locales into Tabularis's plugin folder.
+# The binary is looked up in Cargo's real target directory (from `cargo metadata`),
+# so CARGO_TARGET_DIR and `build.target-dir` in Cargo config both work.
 [linux]
 dev-install: build
-    mkdir -p ~/.local/share/tabularis/plugins/${ID}
-    cp target/debug/${BIN_NAME} ~/.local/share/tabularis/plugins/${ID}/
-    cp manifest.json ~/.local/share/tabularis/plugins/${ID}/
-    @if [ -f ui/dist/index.js ]; then \
-        mkdir -p ~/.local/share/tabularis/plugins/${ID}/ui/dist; \
-        cp ui/dist/index.js ~/.local/share/tabularis/plugins/${ID}/ui/dist/; \
-    fi
+    mkdir -p ~/.local/share/tabularis/plugins/drivers/${ID}
+    target_dir="$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"; \
+    cp "$target_dir/debug/${BIN_NAME}" ~/.local/share/tabularis/plugins/drivers/${ID}/
+    cp .tabularium ~/.local/share/tabularis/plugins/drivers/${ID}/
     @if [ -d locales ]; then \
-        cp -r locales ~/.local/share/tabularis/plugins/${ID}/; \
+        mkdir -p ~/.local/share/tabularis/plugins/drivers/${ID}/locales; \
+        cp -r locales/* ~/.local/share/tabularis/plugins/drivers/${ID}/locales/; \
     fi
-    @echo "Installed to ~/.local/share/tabularis/plugins/${ID}"
+    @if [ -f ui/dist/index.js ]; then \
+        mkdir -p ~/.local/share/tabularis/plugins/drivers/${ID}/ui/dist; \
+        cp ui/dist/index.js ~/.local/share/tabularis/plugins/drivers/${ID}/ui/dist/; \
+    fi
+    @echo "Installed to ~/.local/share/tabularis/plugins/drivers/${ID}"
     @echo "Restart Tabularis (or toggle the plugin in Settings) to pick up changes."
 
 [macos]
 dev-install: build
-    mkdir -p "$HOME/Library/Application Support/tabularis/plugins/${ID}"
-    cp target/debug/${BIN_NAME} "$HOME/Library/Application Support/tabularis/plugins/${ID}/"
-    cp manifest.json "$HOME/Library/Application Support/tabularis/plugins/${ID}/"
-    @if [ -f ui/dist/index.js ]; then \
-        mkdir -p "$HOME/Library/Application Support/tabularis/plugins/${ID}/ui/dist"; \
-        cp ui/dist/index.js "$HOME/Library/Application Support/tabularis/plugins/${ID}/ui/dist/"; \
-    fi
+    mkdir -p "$HOME/Library/Application Support/tabularis/plugins/drivers/${ID}"
+    target_dir="$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"; \
+    cp "$target_dir/debug/${BIN_NAME}" "$HOME/Library/Application Support/tabularis/plugins/drivers/${ID}/"
+    cp .tabularium "$HOME/Library/Application Support/tabularis/plugins/drivers/${ID}/"
     @if [ -d locales ]; then \
-        cp -r locales "$HOME/Library/Application Support/tabularis/plugins/${ID}/"; \
+        mkdir -p "$HOME/Library/Application Support/tabularis/plugins/drivers/${ID}/locales"; \
+        cp -r locales/* "$HOME/Library/Application Support/tabularis/plugins/drivers/${ID}/locales/"; \
     fi
-    @echo "Installed to ~/Library/Application Support/tabularis/plugins/${ID}"
+    @if [ -f ui/dist/index.js ]; then \
+        mkdir -p "$HOME/Library/Application Support/tabularis/plugins/drivers/${ID}/ui/dist"; \
+        cp ui/dist/index.js "$HOME/Library/Application Support/tabularis/plugins/drivers/${ID}/ui/dist/"; \
+    fi
+    @echo "Installed to ~/Library/Application Support/tabularis/plugins/drivers/${ID}"
     @echo "Restart Tabularis (or toggle the plugin in Settings) to pick up changes."
 
 [windows]
+[script]
 dev-install: build
-    $dest = Join-Path $env:APPDATA "tabularis\plugins\${ID}"
+    $ErrorActionPreference = "Stop"
+    $dest = Join-Path $env:APPDATA "tabularis\plugins\drivers\${ID}"
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    Copy-Item "target\debug\${BIN_NAME}.exe" $dest
-    Copy-Item "manifest.json" $dest
+    Copy-Item (Join-Path (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory "debug\${BIN_NAME}.exe") $dest
+    Copy-Item ".tabularium" $dest
+    if (Test-Path "locales") {
+        New-Item -ItemType Directory -Force -Path (Join-Path $dest "locales") | Out-Null
+        Copy-Item -Recurse -Force "locales\*" (Join-Path $dest "locales")
+    }
     if (Test-Path "ui\dist\index.js") {
         New-Item -ItemType Directory -Force -Path (Join-Path $dest "ui\dist") | Out-Null
         Copy-Item "ui\dist\index.js" (Join-Path $dest "ui\dist")
     }
-    if (Test-Path "locales") {
-        Copy-Item -Recurse -Force "locales" $dest
-    }
     Write-Host "Installed to $dest"
     Write-Host "Restart Tabularis (or toggle the plugin in Settings) to pick up changes."
 
-# Remove the installed plugin.
+# Remove the kind-scoped development install. Manage old flat copies in Settings.
 [linux]
 uninstall:
-    rm -rf ~/.local/share/tabularis/plugins/${ID}
+    rm -rf ~/.local/share/tabularis/plugins/drivers/${ID}
 
 [macos]
 uninstall:
-    rm -rf "$HOME/Library/Application Support/tabularis/plugins/${ID}"
+    rm -rf "$HOME/Library/Application Support/tabularis/plugins/drivers/${ID}"
 
 [windows]
+[script]
 uninstall:
-    $dest = Join-Path $env:APPDATA "tabularis\plugins\${ID}"
+    $ErrorActionPreference = "Stop"
+    $dest = Join-Path $env:APPDATA "tabularis\plugins\drivers\${ID}"
     if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }

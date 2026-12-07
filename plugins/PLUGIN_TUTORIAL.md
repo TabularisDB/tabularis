@@ -36,7 +36,7 @@ What the flags mean:
 |------|-----|
 | `--db-type=api` | Google Sheets is a REST API, not a network DB. Sets `no_connection_required: true` in the manifest. |
 | `--dir <path>` | Scaffold somewhere outside this tutorial's reading order. |
-| `google-sheets` | The plugin id. Used for the crate name, binary name, manifest `id`, and the install directory. |
+| `google-sheets` | The plugin id. Used for the crate name, binary name, manifest `name` (the registry slug), and the install directory. |
 
 Expected output:
 
@@ -55,7 +55,7 @@ What you got:
 ```
 google-sheets/
 ├── Cargo.toml
-├── manifest.json          ← plugin metadata (id, capabilities, UI extensions…)
+├── .tabularium            ← plugin manifest (identity, capabilities, UI extensions…)
 ├── justfile               ← build / install / test recipes
 ├── README.md
 ├── rust-toolchain.toml
@@ -90,13 +90,16 @@ Should print `Finished` in a few seconds. If it doesn't, stop and open an issue 
 
 ## 2. Declare the driver (3 minutes)
 
-Edit `manifest.json`. The scaffold gives you this:
+Edit `.tabularium`. The scaffold gives you this:
 
 ```json
 {
-  "$schema": "https://tabularis.dev/schemas/plugin-manifest.json",
-  "id": "google-sheets",
-  "name": "Google Sheets",
+  "$schema": "https://registry.tabularis.dev/manifest.schema.json?kind=driver",
+  "name": "google-sheets",
+  "version": "0.1.0",
+  "kind": "driver",
+  "engine": "google-sheets",
+  "paradigms": ["relational"],
   "capabilities": {
     "schemas": false, "views": false, "routines": false,
     "file_based": false, "folder_based": false,
@@ -155,7 +158,7 @@ Replace the default with the three types Sheets actually uses:
 ]
 ```
 
-**Checkpoint:** `cargo check` still passes — `manifest.json` isn't touched by rustc.
+**Checkpoint:** `cargo check` still passes — `.tabularium` isn't touched by rustc.
 
 ---
 
@@ -404,7 +407,7 @@ ui/
     "build:db-field": "vite build --config vite.db-field.config.ts",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": { "@tabularis/plugin-api": "^0.1.0" },
+  "dependencies": { "@tabularis/plugin-api": "^0.4.0" },
   "devDependencies": {
     "@types/react": "^19.0.0",
     "@vitejs/plugin-react": "^5.0.0",
@@ -453,26 +456,17 @@ Slot: `connection-modal.connection_content`. Replaces the default host/port/user
 
 ```tsx
 import { defineSlot } from "@tabularis/plugin-api";
-import type { TypedSlotProps } from "@tabularis/plugin-api";
 import { PLUGIN_ID } from "./styles";
-
-// plugin-api v0.1.0 only declares `{ driver: string }` for this slot, but the
-// host also passes `database` and `onDatabaseChange`. Augment locally.
-type FieldContext = TypedSlotProps<"connection-modal.connection_content">["context"]
-  & { database?: string; onDatabaseChange?: (value: string) => void };
 
 const GoogleSheetsDatabaseField = defineSlot(
   "connection-modal.connection_content",
   ({ context }) => {
-    const c = context as FieldContext;
-    if (c.driver !== PLUGIN_ID) return null;
-    const value = typeof c.database === "string" ? c.database : "";
-    const onChange = c.onDatabaseChange ?? (() => {});
+    if (context.driver !== PLUGIN_ID) return null;
     return (
       <div>
         <label>Spreadsheet ID or URL</label>
-        <input type="text" value={value}
-               onChange={e => onChange(e.target.value)}
+        <input type="text" value={context.database}
+               onChange={e => context.onDatabaseChange(e.target.value)}
                placeholder="https://docs.google.com/spreadsheets/d/… or id" />
       </div>
     );
@@ -481,7 +475,10 @@ const GoogleSheetsDatabaseField = defineSlot(
 export default GoogleSheetsDatabaseField.component;
 ```
 
-The `as FieldContext` cast is a rough edge: `plugin-api@0.1.0` types the slot context too loosely. The host runtime provides more fields than are typed. Future versions of plugin-api should tighten this.
+With `@tabularis/plugin-api` `0.4.0`, the connection-modal context types include
+`database` and the `onDatabaseChange` callback. The callback is recreated in the
+guest and forwarded through a slot-specific host RPC; it is never sent as a
+function through `postMessage`.
 
 ### 6c. `src/google-auth.tsx` — OAuth wizard
 
@@ -490,6 +487,7 @@ Slot: `settings.plugin.before_settings`. A two-step modal wizard using three hoo
 - `usePluginSetting(PLUGIN_ID)` — typed `getSetting` / `setSetting` / `setSettings` for the five settings declared in step 2a.
 - `usePluginModal()` — host-managed modal for the two-step flow (credentials → paste redirect URL).
 - `openUrl(url)` — launches the Google consent URL in the **system browser**. Critical: `window.open` doesn't open external URLs inside a Tauri webview; `openUrl` routes through `@tauri-apps/plugin-opener`.
+- `exchangeGoogleOAuthToken(request)` — exchanges or refreshes tokens through the host's fixed Google endpoint. Guest network requests remain blocked.
 
 The slot component:
 
@@ -522,7 +520,24 @@ const GoogleSheetsOAuth = defineSlot(
 export default GoogleSheetsOAuth.component;
 ```
 
-Inside `OAuthWizard`, `openUrl(buildAuthUrl(clientId))` opens the consent page; `fetch(TOKEN_URL, ...)` exchanges the code; `setSettings({access_token, refresh_token, token_expiry})` persists the tokens — the Rust side reads them on the next `initialize`.
+Inside `OAuthWizard`, `openUrl(buildAuthUrl(clientId))` opens the consent page. Replace direct `fetch(TOKEN_URL, ...)` with the API call below; `setSettings({access_token, refresh_token, token_expiry})` persists the tokens, which the Rust side reads on the next `initialize`:
+
+```ts
+import { exchangeGoogleOAuthToken } from "@tabularis/plugin-api";
+
+const token = await exchangeGoogleOAuthToken({
+  grant_type: "authorization_code",
+  code,
+  client_id: clientId,
+  client_secret: clientSecret,
+  redirect_uri: redirectUri,
+});
+await setSettings({
+  access_token: token.access_token,
+  refresh_token: token.refresh_token,
+  token_expiry: Date.now() + token.expires_in * 1000,
+});
+```
 
 ~330 lines with the full wizard UI and styling. Copy from [`ui/src/google-auth.tsx`](https://github.com/TabularisDB/tabularis-google-sheets-plugin/blob/main/ui/src/google-auth.tsx) in the companion repo.
 
@@ -558,16 +573,16 @@ pnpm --dir ui install
 pnpm --dir ui build
 
 # 3. Copy everything into the plugins folder
-PLUGIN_DIR="$HOME/.local/share/tabularis/plugins/google-sheets"
+PLUGIN_DIR="$HOME/.local/share/tabularis/plugins/drivers/google-sheets"
 mkdir -p "$PLUGIN_DIR/ui/dist"
 cp target/release/google-sheets-plugin "$PLUGIN_DIR/"
-cp manifest.json "$PLUGIN_DIR/"
+cp .tabularium "$PLUGIN_DIR/"
 cp ui/dist/*.js "$PLUGIN_DIR/ui/dist/"
 chmod +x "$PLUGIN_DIR/google-sheets-plugin"
 ```
 
-(macOS: `~/Library/Application Support/tabularis/plugins/google-sheets/`.
-Windows: `%APPDATA%\tabularis\plugins\google-sheets\`.)
+(macOS: `~/Library/Application Support/tabularis/plugins/drivers/google-sheets/`.
+Windows: `%APPDATA%\tabularis\plugins\drivers\google-sheets\`.)
 
 Now:
 
@@ -593,7 +608,8 @@ That's it.
 
 Ruthlessly cut for the 20-minute budget:
 
-- **Release packaging** — the scaffold ships `.github/workflows/release.yml` with a 5-platform matrix. Tag `v0.1.0`, push, collect artifacts. Not reading-order critical.
+- **Release packaging** — the scaffold ships `.github/workflows/release.yml` with a 5-platform matrix. Tag `v0.1.0`, push, collect artifacts. The tag stripped of `v` must equal the manifest `version`, and `.tabularium` must be uploaded as a standalone release asset (GitHub renames it to `default.tabularium` — the registry accepts both). Not reading-order critical.
+- **Publishing to the registry** — submit at [registry.tabularis.dev/submit](https://registry.tabularis.dev/submit); an invalid manifest is rejected with HTTP 422. Full walkthrough: [docs.tabularium.wiki/publishing](https://docs.tabularium.wiki/publishing/).
 - **CRUD via the row editor UI** — covered in the implementation but not explained. Enable by filling in `handlers/crud.rs` (done in step 5) and setting `capabilities.readonly: false` (we did). Once you can edit rows, look at the `row-editor-sidebar.field.after` slot for per-field UI extensions.
 - **DDL generation for the SQL preview** — `get_create_table_sql` is the only one you can implement meaningfully for Sheets. The rest are explicit `-32601` with a clear message.
 - **Typed UI via `@tabularis/plugin-api`** — the scaffold's `--with-ui` mode sets this up with a hello-world button in `data-grid.toolbar.actions`. Worth trying when your second plugin doesn't need two slots.

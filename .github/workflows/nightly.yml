@@ -1,0 +1,173 @@
+name: Nightly
+
+# Signed nightly builds of main. Each nightly gets its OWN tag
+# (nightly-<date>-<sha>) rather than one rolling release, so a follow-up PR can
+# surface them as a selectable "nightly" release channel in the updater.
+#
+# A build happens only when BOTH hold:
+#   * a commit on main passed the `CI` workflow, and
+#   * that green commit hasn't already been shipped as a nightly.
+# We build the last GREEN commit (not necessarily main's tip), so a failing or
+# still-running CI never produces a nightly, and a day with no new tested code
+# produces no release. The prerelease flag keeps nightlies out of Snap/Winget
+# and out of the stable tabularis-bin AUR package (those gate on !prerelease);
+# the `aur` job below publishes them to tabularis-nightly-bin instead.
+on:
+  schedule:
+    - cron: "0 3 * * *" # 03:00 UTC daily
+  workflow_dispatch: {} # manual "build a nightly now"
+
+concurrency:
+  group: nightly
+  # Each platform publishes independently. Finish the current matrix before
+  # the next gate checks its tag, or a scheduled run can cancel the remaining
+  # platforms and then skip because the partially published tag already exists.
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      should_build: ${{ steps.decide.outputs.should_build }}
+      sha: ${{ steps.decide.outputs.sha }}
+      tag: ${{ steps.decide.outputs.tag }}
+      updater_version: ${{ steps.decide.outputs.updater_version }}
+    steps:
+      - name: Decide whether a nightly is due
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Last commit on main whose CI run concluded success. Path filters mean
+          # not every main commit runs CI, so this is the newest *tested* commit,
+          # which is exactly what we want to ship.
+          #
+          # The runs API does NOT return a stable newest-first order once the
+          # `status` filter is on (it has been observed handing back weeks-old
+          # runs first), so never trust `per_page=1`: pull a recent window and
+          # sort by created_at ourselves. Runs on main are created at push
+          # time, so created_at order is main's order for our purposes.
+          since=$(date -u -d '-30 days' +%Y-%m-%d)
+          validated_sha=$(gh api \
+            "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&created=>=$since&per_page=100" \
+            --jq '[.workflow_runs[]] | sort_by(.created_at) | last | .head_sha // ""')
+
+          if [ -z "$validated_sha" ]; then
+            echo "No successful CI run on main — nothing to ship."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Commit shipped by the most recent existing nightly, if any. The old
+          # rolling `nightly` tag has no dash, so `nightly-` never matches it.
+          # Sort by publishedAt: a release's createdAt is the date of the
+          # commit its tag points to, not when the release was made.
+          last_tag=$(gh release list --limit 100 --json tagName,publishedAt \
+            --jq '[.[] | select(.tagName | startswith("nightly-"))]
+                  | sort_by(.publishedAt) | last | .tagName // ""')
+          # The built commit is the short sha in the tag NAME
+          # (nightly-YYYYMMDD-<sha>). Do not resolve the tag itself: older
+          # nightlies were tagged on main's tip rather than the commit built.
+          last_sha="${last_tag##*-}"
+
+          if [ -n "$last_sha" ] && [ "${validated_sha:0:${#last_sha}}" = "$last_sha" ]; then
+            echo "Latest green commit $validated_sha already shipped as $last_tag."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Never ship a commit OLDER than the previous nightly: the updater
+          # would happily offer it (its prerelease counter is higher) and users
+          # would silently downgrade. `behind` = validated_sha is an ancestor of
+          # last_sha; `identical` is covered above; `ahead`/`diverged` build.
+          if [ -n "$last_sha" ]; then
+            rel=$(gh api "repos/$GH_REPO/compare/$last_sha...$validated_sha" --jq '.status // "unknown"' || echo "unknown")
+            if [ "$rel" = "behind" ] || [ "$rel" = "identical" ]; then
+              echo "Latest green commit $validated_sha predates $last_tag ($last_sha); refusing to ship an older build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Relation to previous nightly commit: $rel"
+          fi
+
+          tag="nightly-$(date -u +%Y%m%d)-${validated_sha:0:7}"
+          echo "Building $tag from $validated_sha (previous nightly: ${last_tag:-none})."
+
+          # Nightlies carry the NEXT patch version as their base, so a nightly
+          # supersedes the current stable (SemVer: a prerelease sorts BELOW its
+          # own base, so `0.15.0-<n>` < `0.15.0` and would never be offered;
+          # `0.15.1-<n>` > `0.15.0` and is). Any real next stable (patch, minor,
+          # or major) is >= this base and cleanly supersedes the nightly. A
+          # stable release then "promotes" the channel by shipping that base
+          # without the prerelease suffix.
+          #
+          # The prerelease identifier MUST be a SINGLE NUMERIC value: Tauri's MSI
+          # (WiX) and NSIS bundlers reject non-numeric or multi-part prerelease
+          # identifiers (tauri-apps/tauri#8038, #5286). The human-readable
+          # date/sha lives in the tag (nightly-YYYYMMDD-sha) and the release
+          # name, not here.
+          #
+          # Read the base from the commit we are actually BUILDING, not from
+          # main's tip: if a release bump has landed on main but its CI hasn't
+          # gone green yet, the nightly must still be based on the pre-bump
+          # version, or the upcoming stable would never supersede it.
+          base=$(gh api "repos/$GH_REPO/contents/src-tauri/tauri.conf.json?ref=$validated_sha" \
+            --jq '.content' | base64 -d | jq -r '.version' | cut -d- -f1)
+          IFS=. read -r major minor patch <<<"$base"
+          next="$major.$minor.$((patch + 1))"
+
+          # Counter is scoped to the base: it increments while the base stays
+          # put and restarts at 1 as soon as a stable release moves it (0.17.1-3
+          # -> stable 0.18.0 -> 0.18.1-1). SemVer only compares prerelease
+          # identifiers between versions sharing a base, so restarting is safe;
+          # what matters is that it never goes backwards *within* one base.
+          # Hence max-of-existing + 1, read from the release names this same
+          # workflow writes ("Nightly (v<base>-<n>)").
+          next_re=${next//./\\.}
+          last_n=$(gh release list --limit 200 --json name --jq '.[].name' \
+            | sed -n "s/^Nightly (v${next_re}-\([0-9]\{1,\}\))$/\1/p" \
+            | sort -n | tail -1)
+          updater_version="${next}-$(( ${last_n:-0} + 1 ))"
+
+          {
+            echo "should_build=true"
+            echo "sha=$validated_sha"
+            echo "tag=$tag"
+            echo "updater_version=$updater_version"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: gate
+    if: needs.gate.outputs.should_build == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build.yml
+    secrets: inherit
+    with:
+      # Pin to the exact commit CI validated, so the tag can't drift to a
+      # newer, untested main tip between the gate and the build.
+      ref: ${{ needs.gate.outputs.sha }}
+      tag: ${{ needs.gate.outputs.tag }}
+      release_name: "Nightly (v__VERSION__)"
+      prerelease: true
+      draft: false
+      updater_version: ${{ needs.gate.outputs.updater_version }}
+      # Nightlies double as the daily canary for the sharun-based AppImage
+      # format (tauri PR #12491); releases stay on the official bundler.
+      experimental_appimage: true
+
+  aur:
+    needs: [gate, build]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/aur.yml
+    secrets: inherit
+    with:
+      tag: ${{ needs.gate.outputs.tag }}

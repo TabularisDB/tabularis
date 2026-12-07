@@ -1,25 +1,54 @@
+// ponytail: without `desktop`, helpers used only by `transport::desktop` go
+// unused; silenced here instead of gating each one. The desktop build still
+// reports real dead code.
+#![cfg_attr(not(feature = "desktop"), allow(unused_imports, dead_code))]
+
+// Must stay first: its `eprintln!` replaces the panicking std macro in every
+// module declared below.
+#[macro_use]
+mod stderr;
+
 pub mod ai;
+pub mod ai_assistants;
 pub mod ai_activity;
+#[cfg(test)]
+pub mod ai_activity_lexer_tests;
 #[cfg(test)]
 pub mod ai_activity_tests;
 pub mod ai_approval;
 #[cfg(test)]
 pub mod ai_approval_tests;
 pub mod ai_approval_watcher;
-pub mod ai_commands;
+
 pub mod ai_notebook_export;
 #[cfg(test)]
 pub mod ai_notebook_export_tests;
+pub mod ai_schema_context;
+#[cfg(test)]
+pub mod ai_schema_context_tests;
+pub mod application;
+pub mod askpass;
+pub mod backup;
+pub mod chatgpt;
 pub mod cli;
 pub mod clipboard_import;
 pub mod commands;
+pub mod config;
 pub mod connection_appearance;
 #[cfg(test)]
 pub mod connection_appearance_tests;
-pub mod config;
 pub mod connection_cache;
 #[cfg(test)]
 pub mod connection_cache_tests;
+pub mod connection_import;
+pub mod database_backup;
+
+pub mod connection_migrations;
+#[cfg(test)]
+pub mod connection_migrations_tests;
+pub mod connection_tags;
+pub mod credential_profiles;
+
 pub mod credential_cache;
 pub mod dump_commands; // Added
 #[cfg(test)]
@@ -29,84 +58,125 @@ pub mod explain_import;
 #[cfg(test)]
 pub mod explain_import_tests;
 pub mod export;
+pub mod export_crypto;
 #[cfg(test)]
 pub mod export_import_tests;
+pub mod fs_path;
+#[cfg(test)]
+pub mod fs_path_tests;
+#[cfg(test)]
+pub mod group_tree_tests;
 pub mod health_check;
 pub mod heartbeat;
 #[cfg(test)]
 pub mod heartbeat_tests;
-pub mod json_viewer;
-pub mod keychain_utils;
 pub mod k8s_tunnel;
+pub mod keychain_utils;
+#[cfg(test)]
+pub mod keychain_utils_tests;
 pub mod log_commands;
 pub mod logger;
 pub mod mcp;
 pub mod models;
 #[cfg(test)]
 pub mod models_tests;
-pub mod notebooks;
+
 pub mod paths; // Added
+#[cfg(test)]
+pub mod paths_tests;
 pub mod persistence;
+#[cfg(test)]
+pub mod persistence_tests;
+pub mod plugin_secrets;
 pub mod plugins;
 pub mod pool_manager;
 #[cfg(test)]
 pub mod pool_manager_tests;
 pub mod preferences;
+pub mod proxy;
 pub mod query_history;
 #[cfg(test)]
 pub mod query_history_tests;
+pub mod routine_debug;
+pub mod runtime;
+pub mod sandbox;
+#[cfg(test)]
+pub mod sandbox_tests;
 pub mod saved_queries;
 #[cfg(test)]
 pub mod saved_queries_tests;
+pub mod saved_query_folders;
+#[cfg(test)]
+pub mod saved_query_folders_tests;
+pub mod schema_notes;
+#[cfg(test)]
+pub mod schema_notes_tests;
+pub mod secret_store;
+pub mod sql_database_statements;
+pub mod sql_file;
+#[cfg(test)]
+pub mod sql_file_tests;
+pub mod sqlite_database;
+#[cfg(test)]
+pub mod sqlite_database_tests;
+pub mod ssh_socks5;
 pub mod ssh_tunnel;
-pub mod task_manager;
-pub mod theme_commands;
+pub mod ssm_tunnel;
+pub mod storage_location;
+pub mod table_transfer;
+#[cfg(test)]
+pub mod storage_location_tests;
+
+pub mod table_sql;
+pub mod team_share;
+
 pub mod theme_models;
-pub mod updater;
+pub mod theme_packages;
+pub mod transport;
+pub mod ui_state;
+
+#[cfg(test)]
+pub mod ui_state_tests;
+
+/// Tauri's global runtime in the desktop app; the ambient Tokio runtime of
+/// `tabularis web` and `--mcp` otherwise.
+pub mod async_rt {
+    #[cfg(feature = "desktop")]
+    pub use tauri::async_runtime::{spawn, spawn_blocking, JoinHandle};
+    #[cfg(not(feature = "desktop"))]
+    pub use tokio::task::{spawn, spawn_blocking, JoinHandle};
+}
 pub mod drivers {
     pub mod common;
     pub mod driver_trait;
+    #[cfg(test)]
+    pub mod driver_trait_tests;
     pub mod mysql;
     pub mod postgres;
     pub mod registry;
+    pub mod sql_dialect;
+    #[cfg(test)]
+    pub mod sql_dialect_tests;
+    pub mod sql_syntax;
+    #[cfg(test)]
+    pub mod sql_syntax_tests;
     pub mod sqlite;
 }
 
-use logger::{create_log_buffer, init_logger, SharedLogBuffer};
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::Manager;
+pub use runtime::bootstrap::get_log_buffer;
 
-static DEBUG_MODE: AtomicBool = AtomicBool::new(false);
-
-// Global log buffer for capturing logs
-static LOG_BUFFER: std::sync::OnceLock<SharedLogBuffer> = std::sync::OnceLock::new();
-
-pub fn get_log_buffer() -> SharedLogBuffer {
-    LOG_BUFFER
-        .get()
-        .expect("Log buffer not initialized")
-        .clone()
-}
-
-#[tauri::command]
-fn is_debug_mode() -> bool {
-    DEBUG_MODE.load(Ordering::Relaxed)
-}
-
-#[tauri::command]
-fn open_devtools(window: tauri::WebviewWindow) {
-    window.open_devtools();
-    log::info!("DevTools opened");
-}
-
-#[tauri::command]
-fn close_devtools(window: tauri::WebviewWindow) {
-    window.close_devtools();
-    log::info!("DevTools closed");
+pub(crate) fn is_debug_mode() -> bool {
+    runtime::bootstrap::is_debug_mode()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // When ssh re-executes this binary as its SSH_ASKPASS helper (see the
+    // `askpass` module), serve the prompt and exit without booting the app.
+    askpass::maybe_run_askpass_client();
+
+    runtime::bootstrap::install_process_prerequisites();
+
     // On Linux + Wayland, disable the DMA-BUF renderer in WebKitGTK to prevent
     // "Protocol error dispatching to Wayland display" crashes.
     // This targets the specific protocol causing the error while keeping GPU
@@ -122,352 +192,94 @@ pub fn run() {
 
     let args = cli::parse();
 
+    // The capturing logger writes to stderr, keeping MCP's stdout JSON-RPC
+    // stream clean while providing the same diagnostics in every launch mode.
+    let log_buffer = runtime::bootstrap::initialize_logging(args.debug);
+
+    if let Err(error) = secret_store::install_from_env() {
+        eprintln!("Error: {error}");
+        std::process::exit(1);
+    }
+
+    if let Some(cli::Command::Web(web_args)) = &args.command {
+        let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
+        rt.block_on(async {
+            let web_root =
+                transport::web::static_assets::resolve_web_root(web_args.web_root.as_deref())
+                    .expect("Failed to locate Tabularis Web assets");
+            let web_events = transport::web::events::WebEventBus::default();
+            let runtime_context = runtime::RuntimeContext::new(
+                std::sync::Arc::new(runtime::paths::FixedRuntimePaths::system()),
+                std::sync::Arc::new(web_events.clone()),
+                std::sync::Arc::new(runtime::secrets::KeyringRuntimeSecrets),
+            );
+            let application = runtime::bootstrap::bootstrap_application(
+                runtime_context,
+                runtime::bootstrap::BootstrapOptions::default(),
+            )
+            .await
+            .expect("Failed to bootstrap Tabularis Web services");
+            let application_state =
+                std::sync::Arc::new(runtime::state::ApplicationState::default());
+            let web_data_dir = application.context.paths.data_dir().to_path_buf();
+            let web_plugins_dir = application.context.paths.plugins_dir();
+            let database_backup_scheduler = database_backup::spawn_database_backup_scheduler(
+                application.context.clone(),
+                application_state.dump_cancellation.clone(),
+            );
+            let approval_heartbeat =
+                runtime::lifecycle::start_approval_heartbeat(&application.context);
+            let approval_watcher = ai_approval_watcher::spawn_headless(
+                application.context.clone(),
+                application_state.clone(),
+            );
+            let application_api = std::sync::Arc::new(application::RuntimeApplicationApi::new(
+                application.context,
+                application_state.clone(),
+            ));
+
+            let server_result =
+                transport::web::server::run(transport::web::server::WebServerOptions {
+                    base_path: web_args.base_path.clone(),
+                    trusted_proxies: web_args.trusted_proxies.clone(),
+                    host: web_args.host.clone(),
+                    port: web_args.port,
+                    web_root,
+                    data_dir: web_data_dir,
+                    plugins_dir: web_plugins_dir,
+                    open_browser: !web_args.no_open,
+                    auth: web_args.auth,
+                    public_url: web_args.public_url.clone(),
+                    allowed_origins: web_args.allowed_origins.clone(),
+                    allow_high_risk: web_args.allow_high_risk,
+                    connection_policy: web_args.connection_policy(),
+                    server_file_browser_roots: web_args.server_file_browser_roots.clone(),
+                    application: application_api,
+                    events: web_events,
+                })
+                .await;
+
+            database_backup_scheduler.abort();
+            approval_watcher.abort();
+            drop(approval_heartbeat);
+            runtime::lifecycle::shutdown_headless_runtime(&application_state).await;
+            server_result.expect("Failed to run Tabularis Web server");
+        });
+        return;
+    }
+
     if args.mcp {
-        // Initialize the logger so plugin-loading and driver RPC errors (which
-        // use the `log` crate) are visible. The custom logger writes to stderr
-        // only, leaving the stdout JSON-RPC stream clean.
-        init_logger(create_log_buffer(1000), log::LevelFilter::Info);
         let rt = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
         rt.block_on(mcp::run_mcp_server());
         return;
     }
 
-    // Configure log level based on debug flag
-    // Default to Info level so users can see application logs
-    let log_level = log::LevelFilter::Info;
-
-    // Store debug flag in global state
-    DEBUG_MODE.store(args.debug, Ordering::Relaxed);
-
-    // Create and initialize log buffer - MUST be before sqlx to capture all logs
-    let log_buffer = create_log_buffer(1000);
-    LOG_BUFFER
-        .set(log_buffer.clone())
-        .expect("Failed to initialize log buffer");
-
-    // Initialize custom logger that captures logs to buffer and prints to stderr
-    init_logger(log_buffer.clone(), log_level);
-
-    // Log startup message
-    log::info!("Tabularis application starting...");
-    if args.debug {
-        log::info!("Debug mode enabled - verbose logging active");
-    } else {
-        log::info!("Debug mode disabled - standard logging active");
+    #[cfg(feature = "desktop")]
+    transport::desktop::run(args, log_buffer);
+    #[cfg(not(feature = "desktop"))]
+    {
+        drop(log_buffer);
+        eprintln!("This build has no desktop app. Run `tabularis web` or `tabularis --mcp`.");
+        std::process::exit(2);
     }
-
-    // Install default drivers for sqlx::Any
-    sqlx::any::install_default_drivers();
-
-    tauri::Builder::default()
-        .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(commands::QueryCancellationState::default())
-        .manage(export::ExportCancellationState::default())
-        .manage(dump_commands::DumpCancellationState::default())
-        .manage(log_buffer)
-        .manage(std::sync::Arc::new(
-            credential_cache::CredentialCache::default(),
-        ))
-        .manage(std::sync::Arc::new(
-            connection_cache::ConnectionCache::default(),
-        ))
-        .manage(explain_import::PendingExplainFile::default())
-        .manage(json_viewer::JsonViewerStore::default())
-        .manage(query_history::QueryHistoryState::default())
-        .setup(move |app| {
-            // Read persisted config to know which external plugins are enabled.
-            // `None` means no preference has been saved yet → load all installed plugins.
-            let active_ext_drivers =
-                crate::config::load_config_internal(&app.handle()).active_external_drivers;
-
-            // Register built-in drivers
-            tauri::async_runtime::block_on(async {
-                drivers::registry::register_driver(drivers::mysql::MysqlDriver::new()).await;
-                drivers::registry::register_driver(drivers::postgres::PostgresDriver::new()).await;
-                drivers::registry::register_driver(drivers::sqlite::SqliteDriver::new()).await;
-
-                // Load only enabled external plugins (or all if no preference saved).
-                crate::plugins::manager::load_plugins(&app.handle(), active_ext_drivers.as_deref())
-                    .await;
-            });
-
-            // Start connection health-check ping loop.
-            {
-                let config = crate::config::load_config_internal(&app.handle());
-                let interval = config
-                    .ping_interval
-                    .unwrap_or(health_check::DEFAULT_PING_INTERVAL);
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    health_check::start_ping_loop(handle, interval as u64).await;
-                });
-            }
-
-            // Watch for pending MCP approval requests and run periodic cleanup.
-            ai_approval_watcher::spawn(app.handle().clone());
-
-            // Refresh the GUI heartbeat so the MCP subprocess can detect
-            // when Tabularis is closed and fail fast on approval-gated
-            // queries instead of waiting for the full approval timeout.
-            heartbeat::spawn();
-
-            // Open devtools automatically in debug mode
-            if args.debug {
-                if let Some(window) = app.get_webview_window("main") {
-                    window.open_devtools();
-                    log::info!("DevTools opened (debug mode active)");
-                }
-            }
-
-            // If the user launched with `--explain <FILE>`, spawn the Visual
-            // Explain window and hide the main app window: the CLI flag is
-            // meant to be a dedicated plan viewer, not a full app launch.
-            if let Some(path) = args.explain.clone() {
-                log::info!("CLI --explain received: {path}");
-                if let Err(e) =
-                    explain_import::spawn_visual_explain_window(app, Some(path))
-                {
-                    log::error!("Failed to open Visual Explain window: {e}");
-                }
-                // Close the default main window only AFTER visual-explain is
-                // built — closing the last window would terminate the app.
-                if let Some(main) = app.get_webview_window("main") {
-                    if let Err(e) = main.close() {
-                        log::warn!("Failed to close main window: {e}");
-                    }
-                }
-            }
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            is_debug_mode,
-            open_devtools,
-            close_devtools,
-            commands::get_registered_drivers,
-            commands::get_driver_manifest,
-            commands::get_keybindings,
-            commands::save_keybindings,
-            commands::test_connection,
-            commands::list_databases,
-            commands::save_connection,
-            commands::delete_connection,
-            commands::update_connection,
-            commands::duplicate_connection,
-            commands::get_connections,
-            commands::get_connection_by_id,
-            commands::disconnect_connection,
-            commands::register_active_connection,
-            commands::get_data_types,
-            commands::map_inferred_column_types,
-            // SSH Connections
-            commands::get_ssh_connections,
-            commands::save_ssh_connection,
-            commands::update_ssh_connection,
-            commands::delete_ssh_connection,
-            commands::test_ssh_connection,
-            // K8s Connections
-            commands::get_k8s_connections,
-            commands::save_k8s_connection,
-            commands::update_k8s_connection,
-            commands::delete_k8s_connection,
-            commands::test_k8s_connection_cmd,
-            commands::get_k8s_contexts_cmd,
-            commands::get_k8s_namespaces_cmd,
-            commands::get_k8s_resources_cmd,
-            commands::get_k8s_resource_ports_cmd,
-            // Connection Groups
-            commands::get_connection_groups,
-            commands::get_connections_with_groups,
-            commands::create_connection_group,
-            commands::update_connection_group,
-            commands::delete_connection_group,
-            commands::move_connection_to_group,
-            commands::reorder_groups,
-            commands::reorder_connections_in_group,
-            commands::export_connections_payload,
-            commands::import_connections_payload,
-            commands::get_schemas,
-            commands::get_available_databases,
-            commands::get_tables,
-            commands::get_columns,
-            commands::get_foreign_keys,
-            commands::get_indexes,
-            commands::delete_record,
-            commands::update_record,
-            commands::insert_record,
-            commands::save_blob_to_file,
-            commands::fetch_blob_as_data_url,
-            commands::load_blob_from_file,
-            commands::detect_blob_mime,
-            commands::detect_mime_type,
-            commands::get_file_stats,
-            commands::read_file_as_data_url,
-            commands::execute_query,
-            commands::execute_query_batch,
-            commands::get_server_now,
-            commands::explain_query_plan,
-            commands::count_query,
-            commands::cancel_query,
-            commands::get_views,
-            commands::get_view_definition,
-            commands::create_view,
-            commands::alter_view,
-            commands::drop_view,
-            commands::get_view_columns,
-            commands::set_window_title,
-            commands::open_er_diagram_window,
-            explain_import::load_explain_from_file,
-            explain_import::get_pending_explain_file,
-            explain_import::open_visual_explain_window,
-            export::export_query_to_file,
-            export::cancel_export,
-            saved_queries::get_saved_queries,
-            saved_queries::save_query,
-            saved_queries::update_saved_query,
-            saved_queries::delete_saved_query,
-            query_history::get_query_history,
-            query_history::add_query_history_entry,
-            query_history::delete_query_history_entry,
-            query_history::clear_query_history,
-            // Config
-            config::get_schema_preference,
-            config::set_schema_preference,
-            config::get_selected_schemas,
-            config::set_selected_schemas,
-            config::get_config,
-            config::save_config,
-            config::get_config_json,
-            config::save_config_json,
-            config::relaunch_app,
-            config::set_ai_key,
-            config::delete_ai_key,
-            config::check_ai_key,
-            config::check_ai_key_status,
-            config::get_system_prompt,
-            config::save_system_prompt,
-            config::reset_system_prompt,
-            config::get_explain_prompt,
-            config::save_explain_prompt,
-            config::reset_explain_prompt,
-            config::get_explainplan_prompt,
-            config::save_explainplan_prompt,
-            config::reset_explainplan_prompt,
-            config::get_cellname_prompt,
-            config::save_cellname_prompt,
-            config::reset_cellname_prompt,
-            config::get_tabrename_prompt,
-            config::save_tabrename_prompt,
-            config::reset_tabrename_prompt,
-            // AI
-            ai::generate_ai_query,
-            ai::explain_ai_query,
-            ai::analyze_ai_explain_plan,
-            ai::generate_cell_name,
-            ai::generate_tab_rename,
-            ai::suggest_table_name,
-            ai::get_ai_models,
-            // Clipboard Import
-            clipboard_import::execute_clipboard_import,
-            commands::get_schema_snapshot,
-            // DDL generation
-            commands::get_create_table_sql,
-            commands::get_add_column_sql,
-            commands::get_alter_column_sql,
-            commands::get_create_index_sql,
-            commands::get_create_foreign_key_sql,
-            commands::drop_index_action,
-            commands::drop_foreign_key_action,
-            // Routines
-            commands::get_routines,
-            commands::get_routine_parameters,
-            commands::get_routine_definition,
-            // Triggers
-            commands::get_triggers,
-            commands::get_trigger_definition,
-            commands::create_trigger,
-            commands::drop_trigger,
-            // MCP
-            mcp::install::get_mcp_status,
-            mcp::install::install_mcp_config,
-            // AI Activity / Approvals
-            ai_commands::get_ai_activity,
-            ai_commands::get_ai_sessions,
-            ai_commands::get_ai_session_events,
-            ai_commands::clear_ai_activity,
-            ai_commands::export_ai_activity_json,
-            ai_commands::export_ai_activity_csv,
-            ai_commands::export_ai_session_as_notebook,
-            ai_commands::list_pending_approvals,
-            ai_commands::decide_pending_approval,
-            // Themes
-            theme_commands::get_all_themes,
-            theme_commands::get_theme,
-            theme_commands::save_custom_theme,
-            theme_commands::delete_custom_theme,
-            theme_commands::import_theme,
-            theme_commands::export_theme,
-            // Dump & Import
-            dump_commands::dump_database,
-            dump_commands::cancel_dump,
-            dump_commands::import_database,
-            dump_commands::cancel_import,
-            dump_commands::cancel_dump,
-            // Updater
-            updater::check_for_updates,
-            updater::download_and_install_update,
-            updater::get_installation_source,
-            // Logs
-            log_commands::get_logs,
-            log_commands::clear_logs,
-            log_commands::get_log_settings,
-            log_commands::set_log_enabled,
-            log_commands::set_log_max_size,
-            log_commands::export_logs,
-            log_commands::test_log,
-            // Preferences
-            preferences::save_editor_preferences,
-            preferences::load_editor_preferences,
-            preferences::delete_editor_preferences,
-            preferences::list_all_preferences,
-            // Notebooks
-            notebooks::create_notebook,
-            notebooks::save_notebook,
-            notebooks::load_notebook,
-            notebooks::delete_notebook,
-            notebooks::rename_notebook,
-            notebooks::list_notebooks,
-            // Plugin Registry
-            plugins::commands::fetch_plugin_registry,
-            plugins::commands::install_plugin,
-            plugins::commands::uninstall_plugin,
-            plugins::commands::get_installed_plugins,
-            plugins::commands::disable_plugin,
-            plugins::commands::enable_plugin,
-            plugins::commands::get_plugin_manifest,
-            plugins::commands::get_plugin_dir,
-            plugins::commands::read_plugin_file,
-            plugins::manager::get_plugin_startup_errors,
-            // JSON Viewer
-            json_viewer::open_json_viewer_window,
-            json_viewer::get_json_viewer_session,
-            json_viewer::complete_json_viewer_session,
-            // Task Manager
-            task_manager::get_process_list,
-            task_manager::get_system_stats,
-            task_manager::get_tabularis_children,
-            task_manager::kill_plugin_process,
-            task_manager::restart_plugin_process,
-            task_manager::open_task_manager_window,
-            // Connection Appearance
-            connection_appearance::save_connection_icon,
-            connection_appearance::delete_connection_icon,
-            commands::set_connection_appearance,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
 }

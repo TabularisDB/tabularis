@@ -1,86 +1,88 @@
-<div align="center">
-  <img src="public/logo-sm.png" width="120" height="120" />
-</div>
-
-# tabularis
-
-<p align="center">
-  <strong>An open-source database client for PostgreSQL, MySQL/MariaDB and SQLite.<br />
-  SQL notebooks, visual EXPLAIN, AI and MCP built in. Plugins add everything else.</strong>
-</p>
-
-<p align="center">
-  <strong>README:</strong>
-  <a href="./README.md">English</a> |
-  <a href="./README.it.md">Italiano</a> |
-  <a href="./README.es.md">Español</a> |
-  <a href="./README.zh-CN.md">中文</a> |
-  <a href="./README.fr.md">Français</a> |
-  <a href="./README.de.md">Deutsch</a> |
-  <a href="./README.ja.md">日本語</a> |
-  <a href="./README.ru.md">Русский</a>
-</p>
-
-<p align="center">
-  
-![](https://img.shields.io/github/release/TabularisDB/tabularis.svg?style=flat)
-![](https://img.shields.io/github/stars/TabularisDB/tabularis?style=flat)
-![](https://img.shields.io/github/downloads/TabularisDB/tabularis/total.svg?style=flat)
-![Build & Release](https://github.com/TabularisDB/tabularis/workflows/Release/badge.svg)
-[![Discord](https://img.shields.io/discord/1502944695808950282?color=5865F2&logo=discord&logoColor=white)](https://discord.com/invite/K2hmhfHRSt)
-[![Gitster](https://gitster.dev/api/repositories/badge/cmlko1jr60005ne4yh7i7oy3e)](https://gitster.dev/repo/TabularisDB/tabularis)
 <br />
-<br />
-<a href="https://vercel.com/open-source-program">
-  <img alt="Vercel OSS Program" src="https://vercel.com/oss/program-badge-2026.svg" />
-</a>
-
+<p align="center">
+  <img src=".github/assets/banner-light.png#gh-light-mode-only" alt="Tabularis" width="100%">
+  <img src=".github/assets/banner-dark.png#gh-dark-mode-only" alt="Tabularis" width="100%">
 </p>
 
+# Tabularis
+
+Tabularis is an open-source desktop SQL workspace with 3 built-in database drivers and 30 shipped driver plugins, including DuckDB, ClickHouse, Redis and Firestore. Its built-in MCP server lets Claude, Cursor and Devin (formerly Windsurf) read your schema and run queries in the same app you already use.
+
 <p align="center">
+  <b><a href="https://tabularis.dev">Website</a></b> ·
+  <b><a href="https://tabularis.dev/wiki">Docs</a></b> ·
+  <b><a href="https://tabularis.dev/download">Download</a></b> ·
+  <b><a href="./CHANGELOG.md">Changelog</a></b>
+</p>
+
+<br />
+
+<p align="center">
+  <img src="https://img.shields.io/github/release/TabularisDB/tabularis.svg?style=flat" alt="Release" />
+  <img src="https://img.shields.io/github/stars/TabularisDB/tabularis?style=flat" alt="Stars" />
+  <img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FTabularisDB%2Ftabularis%2Fdownload-stats%2Fdownloads.json&amp;style=flat" alt="Downloads" />
+  <img src="https://github.com/TabularisDB/tabularis/workflows/Release/badge.svg" alt="Build & Release" />
+  <a href="https://www.blacksmith.sh/?utm_source=tabularis&amp;utm_medium=referral&amp;utm_campaign=sponsor"><img src="https://img.shields.io/badge/CI_powered_by-Blacksmith-0B1015?style=flat" height="20" alt="CI powered by Blacksmith" /></a>
+  <a href="https://discord.com/invite/K2hmhfHRSt"><img src="https://img.shields.io/discord/1502944695808950282?color=5865F2&logo=discord&logoColor=white" alt="Discord" /></a>
+  <a href="https://gitster.dev/repo/TabularisDB/tabularis"><img src="https://gitster.dev/api/repositories/badge/cmlko1jr60005ne4yh7i7oy3e" alt="Gitster" /></a>
+  <br />
   <a href="https://snapcraft.io/tabularis"><img src="https://img.shields.io/badge/snap-tabularis-blue?logo=snapcraft" alt="Snap Store" /></a>
   <a href="https://flatpark.org/apps/dev.tabularis.Tabularis/"><img src="https://img.shields.io/badge/flatpak-tabularis-4A90D9?logo=flatpak&logoColor=white" alt="Flatpak (Flatpark)" /></a>
   <a href="https://aur.archlinux.org/packages/tabularis-bin"><img src="https://img.shields.io/badge/AUR-tabularis--bin-1793D1?logo=archlinux&logoColor=white" alt="AUR" /></a>
   <a href="https://winstall.app/apps/Debba.Tabularis"><img src="https://img.shields.io/winget/v/Debba.Tabularis?label=WinGet&logo=windows&color=0078D4" alt="WinGet" /></a>
 </p>
 
+<p align="center">
+  <a href="https://vercel.com/open-source-program"><img alt="Vercel OSS Program" src="https://vercel.com/oss/program-badge-2026.svg" /></a>
+</p>
+
+<p align="center">
+  <sub>
+    <a href="./README.md">English</a> ·
+    <a href="./docs/translations/README.it.md">Italiano</a> ·
+    <a href="./docs/translations/README.es.md">Español</a> ·
+    <a href="./docs/translations/README.zh-CN.md">中文</a> ·
+    <a href="./docs/translations/README.fr.md">Français</a> ·
+    <a href="./docs/translations/README.de.md">Deutsch</a> ·
+    <a href="./docs/translations/README.ja.md">日本語</a> ·
+    <a href="./docs/translations/README.ru.md">Русский</a> ·
+    <a href="./docs/translations/README.tl.md">Tagalog</a> ·
+    <a href="./docs/translations/README.ko.md">한국어</a> ·
+    <a href="./docs/translations/README.pt-BR.md">Português (Brasil)</a>
+  </sub>
+</p>
+
+<br />
+
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis" />
+  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, a desktop SQL workspace, showing its query editor and data grid" />
 </div>
 
 ## Download
 
 ```bash
-winget install Debba.Tabularis                                   # Windows
-brew tap TabularisDB/tabularis && brew install --cask tabularis  # macOS
-sudo snap install tabularis                                      # Linux
+winget install Debba.Tabularis    # Windows
+brew install --cask tabularis     # macOS
+sudo snap install tabularis       # Linux
 ```
 
 Or grab an installer directly:
 
-[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.13.2/tabularis_0.13.2_x64-setup.exe) [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.13.2/tabularis_0.13.2_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.13.2/tabularis_0.13.2_x64.dmg) [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.13.2/tabularis_0.13.2_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.13.2/tabularis_0.13.2_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.13.2/tabularis-0.13.1-1.x86_64.rpm)
+- **Windows:** [![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_x64-setup.exe)
 
-The app UI is available in English, Italian, Spanish, Chinese (Simplified), French, German, Japanese and Russian.
+- **macOS:** [![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_aarch64.dmg) [![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_x64.dmg)
 
-**Discord** — [Join our Discord server](https://discord.com/invite/K2hmhfHRSt) to talk with the maintainers, share feedback, and get help from the community.
+- **Linux:** [![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_amd64.AppImage) [![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_amd64.deb) [![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis-0.35.0-1.x86_64.rpm)
 
-## Why tabularis?
+The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chinese (Traditional), French, German, Japanese, Russian, Korean, Tagalog, Portuguese (Brazilian) and Vietnamese.
 
-|  | **tabularis** | DBeaver CE | TablePlus | Beekeeper Studio |
-|---|---|---|---|---|
-| License | Apache 2.0, free | Apache 2.0, free (Pro is paid) | Commercial | GPLv3 (paid editions) |
-| SQL notebooks (SQL + Markdown cells, cross-cell variables, charts) | ✅ | ❌ | ❌ | ❌ |
-| Built-in MCP server for AI agents | ✅ | ❌ | ❌ | ❌ |
-| Plugins in **any language** (JSON-RPC over stdio) | ✅ | Java/Eclipse plugins | JavaScript plugins | ❌ |
-| AI text-to-SQL with **local models** (Ollama) | ✅ | Cloud-based AI assistant | ❌ | ❌ |
-| Visual EXPLAIN with interactive plan graphs | ✅ | ✅ | ❌ | ❌ |
-| Databases out of the box | 3 (+ any via plugins) | 100+ | 20+ | ~10 |
-
-> Comparison as of June 2026; features in other tools may have changed since. If you need dozens of drivers, use DBeaver — tabularis focuses on doing a few databases well.
+> [!TIP]
+> **Discord:** [Join our Discord server](https://discord.com/invite/K2hmhfHRSt) to talk with the maintainers, share feedback, and get help from the community.
 
 ## Table of Contents
 
 - [Why tabularis?](#why-tabularis)
+  - [Database support](#database-support)
 - [Installation](#installation)
   - [Windows](#windows)
   - [macOS](#macos)
@@ -88,6 +90,7 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Fren
   - [Linux (Flatpak)](#linux-flatpak)
   - [Linux (AppImage)](#linux-appimage)
   - [Arch Linux (AUR)](#arch-linux-aur)
+  - [Solus Linux (eopkg)](#solus-linux-eopkg)
 - [Updates](#updates)
 - [Discord](#discord)
 - [Changelog](#changelog)
@@ -100,30 +103,83 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Fren
   - [Visual Query Builder](#visual-query-builder)
   - [Visual EXPLAIN](#visual-explain)
   - [Data Grid](#data-grid)
-  - [Logging](#logging)
   - [Plugin System](#plugin-system)
-- [Configuration Storage](#configuration-storage)
+  - [Logging](#logging)
+  - [Configuration Storage](#configuration-storage)
   - [AI Features (Optional)](#ai-features-optional)
-  - [MCP Server — AI Agent Integration](#mcp-server--ai-agent-integration)
+  - [MCP Server: AI Agent Integration](#mcp-server-ai-agent-integration)
 - [Tech Stack](#tech-stack)
 - [Development](#development)
 - [Roadmap](#roadmap)
 - [Contributing](#contributing)
-- [Sponsors](#sponsors)
+- [Sponsors and supporters](#sponsors-and-supporters)
 - [Origin Story](#origin-story)
 - [License](#license)
+
+## Why tabularis?
+
+|                                                                    |          **tabularis**           |           DBeaver CE           |     TablePlus      |   Beekeeper Studio    |
+| ------------------------------------------------------------------ | :------------------------------: | :----------------------------: | :----------------: | :-------------------: |
+| License                                                            |         Apache 2.0, free         | Apache 2.0, free (Pro is paid) |     Commercial     | GPLv3 (paid editions) |
+| SQL notebooks (SQL + Markdown cells, cross-cell variables, charts) |                ✅                |               ❌               |         ❌         |          ❌           |
+| Built-in MCP server for AI agents                                  |                ✅                |               ❌               |         ❌         |          ❌           |
+| Plugins in **any language** (JSON-RPC over stdio)                  |                ✅                |      Java/Eclipse plugins      | JavaScript plugins |          ❌           |
+| AI text-to-SQL with **local models** (Ollama)                      |                ✅                |    Cloud-based AI assistant    |         ❌         |          ❌           |
+| Visual EXPLAIN with interactive plan graphs                        |                ✅                |               ✅               |         ❌         |          ❌           |
+| Databases out of the box                                           | 3 built-in + 30 driver plugins |              100+              |        20+         |          ~10          |
+
+> [!NOTE]
+> Comparison as of June 2026; features in other tools may have changed since. If you need dozens of drivers, use DBeaver. Tabularis focuses on doing a few databases well.
+
+### Database support
+
+PostgreSQL, MySQL/MariaDB and SQLite ship built in. Everything else is a plugin. The built-in PostgreSQL driver is deprecated in favour of the [PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin), which Tabularis installs automatically. Current coverage, mirroring the [driver & plugin coverage](https://tabularis.dev/plugins/drivers) on the website:
+
+**Shipped**
+
+| Database                 | Plugin                                                                                          | Database       | Plugin                                                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------- |
+| Google BigQuery          | [tabularis-bigquery-plugin](https://github.com/TabularisDB/tabularis-bigquery-plugin)           | CockroachDB    | [tabularis-cockroachdb-plugin](https://github.com/TabularisDB/tabularis-cockroachdb-plugin)     |
+| ClickHouse               | [tabularis-clickhouse-plugin](https://github.com/TabularisDB/tabularis-clickhouse-plugin)       | LibSQL / Turso | [tabularis-libsql-plugin](https://github.com/TabularisDB/tabularis-libsql-plugin)               |
+| Cloudflare D1            | [tabularis_cloudflare_d1_plugin](https://github.com/josejorge/tabularis_cloudflare_d1_plugin)   | MongoDB        | [tabularis-mongodb-plugin](https://github.com/danielnuld/tabularis-mongodb-plugin)              |
+| Cloudflare D1 (HTTP API) | [cloudflare-tabularis](https://github.com/GabrielMalava/cloudflare-tabularis)                   | MongoDB Atlas  | [tabularis-mongodb-plugin](https://github.com/TabularisDB/tabularis-mongodb-plugin)             |
+| DM / Dameng              | [tabularis-dameng-plugin](https://github.com/haos666/tabularis-dameng-plugin)                   | Oracle         | [tabularis-oracle-plugin](https://github.com/TabularisDB/tabularis-oracle-plugin)               |
+| DuckDB                   | [tabularis-duckdb-plugin](https://github.com/TabularisDB/tabularis-duckdb-plugin)               | Redis (Go)     | [tabularis-redis-plugin-go](https://github.com/gzamboni/tabularis-redis-plugin-go)              |
+| DynamoDB                 | [tabularis-dynamodb-plugin](https://github.com/TabularisDB/tabularis-dynamodb-plugin)           | Redis (Rust)   | [tabularis-redis-plugin](https://github.com/nicholas-papachriston/tabularis-redis-plugin)       |
+| Elasticsearch            | [tabularis-elasticsearch-plugin](https://github.com/TabularisDB/tabularis-elasticsearch-plugin) | SQL Server     | [tabularis-sqlserver-plugin](https://github.com/TabularisDB/tabularis-sqlserver-plugin)         |
+| Firestore                | [firestore-tabularis](https://codeberg.org/NewtTheWolf/firestore-tabularis)                     | CSV Folder     | [tabularis-csv-plugin](https://github.com/TabularisDB/tabularis-csv-plugin)                     |
+| IBM Db2                  | [tabularis-db2-plugin](https://github.com/TabularisDB/tabularis-db2-plugin)                     | Google Sheets  | [tabularis-google-sheets-plugin](https://github.com/TabularisDB/tabularis-google-sheets-plugin) |
+| IBM Informix             | [tabularis-informix-plugin](https://github.com/danielnuld/tabularis-informix-plugin)            | HackerNews     | [tabularis-hackernews-plugin](https://github.com/TabularisDB/tabularis-hackernews-plugin)       |
+| Cassandra / ScyllaDB     | [tabularis-cassandra-plugin](https://github.com/TabularisDB/tabularis-cassandra-plugin)         | Harper         | [tabularis-harper-plugin](https://github.com/HarperFast/tabularis-harper-plugin)                |
+| PostgreSQL               | [tabularis-postgresql-plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin)       | Trino          | [tabularis-trino-plugin](https://github.com/TabularisDB/tabularis-trino-plugin)                 |
+| Meilisearch              | [meilisearch-tabularis](https://github.com/NewtTheWolf/meilisearch-tabularis)                   | OpenSearch     | [tabularis-opensearch-plugin-go](https://github.com/Xrondev/tabularis-opensearch-plugin-go)     |
+| SurrealDB                | [tabularis-surrealdb-plugin](https://github.com/TabularisDB/tabularis-surrealdb-plugin)         | Firebird       | [tabularis-firebird-plugin](https://github.com/TabularisDB/tabularis-firebird-plugin)           |
+
+**On the bounty board**
+
+| Status      | Databases                                                                    |
+| ----------- | ---------------------------------------------------------------------------- |
+| In progress    | InfluxDB                     |
+| Coming soon    | Snowflake                    |
+| Scoped         | Amazon Redshift, TiDB        |
+| Open           | Etcd, SQL Anywhere |
+
+> [!NOTE]
+> **Shipped** drivers are installable from the [plugin registry](https://tabularis.dev/plugins). Everything else is on the [bounty board](https://tabularis.dev/plugins/bounties): claim one, sponsor one, or [request a database](https://github.com/TabularisDB/tabularis/discussions).
+
+Published plugins also include [Neon](https://registry.tabularis.dev/plugins/neon) for cloud database management and [Google Gemini](https://registry.tabularis.dev/plugins/gemini) as an AI assistant, alongside 6 themes. These are separate from the 30 database driver plugins.
 
 ## Installation
 
 ### Windows
 
-#### WinGet (Recommended)
+**WinGet (Recommended)**
 
 ```bash
 winget install Debba.Tabularis
 ```
 
-#### Direct Download
+**Direct Download**
 
 Download the installer from the [Releases page](https://github.com/TabularisDB/tabularis/releases) and run it:
 
@@ -135,15 +191,7 @@ Follow the on-screen instructions to complete the installation.
 
 ### macOS
 
-#### Homebrew (Recommended)
-
-To add our tap, run:
-
-```bash
-brew tap TabularisDB/tabularis
-```
-
-Then install:
+**Homebrew (Recommended)**
 
 ```bash
 brew install --cask tabularis
@@ -151,25 +199,31 @@ brew install --cask tabularis
 
 [![Homebrew](https://img.shields.io/badge/Homebrew-Repository-orange?logo=homebrew)](https://github.com/debba/homebrew-tabularis)
 
-#### Direct Download
+**Direct Download**
 
-When you install tabularis on macOS, you need to allow accessibility access (Privacy & Security) to the tabularis app.
+Builds from **v0.13.1** onward are signed and notarized by Apple, so they open without any extra steps.
 
-If you are upgrading and you already have tabularis on the allowed list you will need to manually remove them before accessibility access can be granted to the new version.
+<details>
+<summary>Notes for releases before v0.13.1</summary>
 
-macOS users who download directly from releases may need to run:
+<br />
 
-```bash
-xattr -c /Applications/tabularis.app
-```
+The notes below only apply to **older releases (before v0.13.1)** downloaded directly:
 
-after copying the app to the Applications directory.
+- You need to allow accessibility access (Privacy & Security) to the tabularis app. If you are upgrading and already have tabularis on the allowed list, remove it manually before accessibility access can be granted to the new version.
+- You may need to run `xattr -c /Applications/tabularis.app` after copying the app to the Applications directory.
+
+</details>
 
 ### Linux (Snap)
 
 ```bash
 sudo snap install tabularis
+sudo snap connect tabularis:password-manager-service   # allow keychain access for saved credentials
 ```
+
+> [!IMPORTANT]
+> The `password-manager-service` interface is not auto-connected by the Snap Store yet. Without it, saving a connection fails with a `Platform secure storage failure` error.
 
 [![Snap Store](https://img.shields.io/badge/snap-tabularis-blue?logo=snapcraft)](https://snapcraft.io/tabularis)
 
@@ -197,6 +251,12 @@ chmod +x tabularis_x.x.x_amd64.AppImage
 yay -S tabularis-bin
 ```
 
+### Solus Linux (eopkg)
+
+```bash
+sudo eopkg it tabularis
+```
+
 ## Updates
 
 Tabularis checks for updates automatically on startup and notifies you when a new version is available. You can also download the latest version directly from the [Releases page](https://github.com/TabularisDB/tabularis/releases).
@@ -205,13 +265,15 @@ Tabularis checks for updates automatically on startup and notifies you when a ne
 
 Join our [Discord server](https://discord.com/invite/K2hmhfHRSt) to talk with the maintainers, share feedback, suggest features, or get help from the community.
 
-## [Changelog](./CHANGELOG.md)
+## Changelog
+
+Every release is documented in [CHANGELOG.md](./CHANGELOG.md).
 
 ## Features
 
 ### Connection Management
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/connections)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/connections)</sub>
 
 - Support for **MySQL/MariaDB**, **PostgreSQL** (with multi-schema support) and **SQLite**, with multi-database selection per connection.
 - Save, manage, and clone connection profiles, with optional secure password storage in the system **Keychain**.
@@ -220,43 +282,46 @@ Join our [Discord server](https://discord.com/invite/K2hmhfHRSt) to talk with th
 
 ### Database Explorer
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/schema-management)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/schema-management)</sub>
 
-- **Tree View:** Browse tables, columns, keys, indexes, views, and stored routines — with inline editing from the sidebar.
+- **Tree View:** Browse tables, columns, keys, indexes, views, and stored routines, with inline editing from the sidebar.
 - **ER Diagram:** Interactive Entity-Relationship visualization (pan, zoom, layout) with selective table diagram generation.
 - **Context Actions:** Show data, count rows, modify schema, duplicate/delete tables.
 - **SQL Dump & Import:** Export and restore databases with a single flow.
+- **Table Export & Import:** Save one table, its structure and rows, as a SQL file and import it into any connection that uses the same driver, from the sidebar or the command palette.
 
 ### SQL Editor
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/editor)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/editor)</sub>
 
 - **Monaco Editor** with syntax highlighting and auto-completion, in a tabbed interface with isolated connections per tab and resizable **split view**.
-- **Multi-Statement Execution:** Run All, Run Selected, or pick individual queries — results appear in separate tabs with independent pagination.
+- **Multi-Statement Execution:** Run All, Run Selected, or pick individual queries. Results appear in separate tabs with independent pagination.
 - **Smart Query Splitting:** Correctly handles stored procedures, functions, and `$$`-delimited blocks.
+- **SQL Files:** Open, edit, and save `.sql`, `.psql`, and `.pgsql` files in editor tabs without executing them.
 - **Saved Queries** and an **AI assist overlay** directly in the editor.
 
 ### SQL Notebooks
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/notebooks)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/notebooks)</sub>
 
 - **Multi-Cell Workspace:** Combine SQL and Markdown cells in a single document, with inline results and bar/line/pie charts.
-- **Cross-Cell Variables:** Reference results from other cells with `{{cellName.columnName}}`, plus global `{{$paramName}}` parameters.
+- **Cross-Cell Variables:** Reference another cell's full result as a table with `{{cell_N}}` (expanded to a CTE at run time), plus global `@paramName` parameters.
+- **Typed Parameters:** A parameter is raw by default (its value is pasted into the SQL as typed) or opts into a type: text, number, boolean, date or a list of options. Typed values are sent as SQL values, edited as drafts and committed together with **Apply**, on PostgreSQL, MySQL/MariaDB and SQLite dialects.
 - **Run All:** Sequential execution with stop-on-error option and completion summary.
 - **Persistence & Export:** Auto-saved as `.tabularis-notebook` files; export as HTML, CSV, or JSON.
 - Outline panel, drag & drop cell reordering, and AI-generated cell names.
 
 ### Keyboard Shortcuts
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/keyboard-shortcuts)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/keyboard-shortcuts)</sub>
 
-- **Built-in shortcuts** for navigation, editor, and data grid actions — platform-aware (`Cmd` on macOS, `Ctrl` on Windows/Linux).
+- **Built-in shortcuts** for navigation, editor, and data grid actions, platform-aware (`Cmd` on macOS, `Ctrl` on Windows/Linux).
 - **Fully customizable:** Remap any non-locked shortcut from **Settings → Keyboard Shortcuts**; overrides persist to `keybindings.json`.
 - Hold `Ctrl+Shift` in the sidebar to reveal numbered badges (1–9) for instant connection switching.
 
 ### Visual Query Builder
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/visual-query-builder)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/visual-query-builder)</sub>
 
 - **Drag-and-Drop:** Build queries visually with ReactFlow.
 - **Visual JOINs:** Connect tables to create relationships.
@@ -265,7 +330,7 @@ Join our [Discord server](https://discord.com/invite/K2hmhfHRSt) to talk with th
 
 ### Visual EXPLAIN
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/visual-explain)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/visual-explain)</sub>
 
 - **Interactive Plan Graphs:** Inspect execution plans as navigable node graphs instead of raw text.
 - **Table, Raw, and AI Views:** Switch between exact node metrics, original database output, and optional AI-assisted analysis.
@@ -274,24 +339,25 @@ Join our [Discord server](https://discord.com/invite/K2hmhfHRSt) to talk with th
 
 ### Data Grid
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/data-grid)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/data-grid)</sub>
 
 - **Inline & Batch Editing:** Modify cells and commit multiple changes at once; create, delete, and multi-select rows.
-- **Export:** Save results as CSV or JSON, or copy selected rows straight to the clipboard.
+- **Export:** Save results as CSV, JSON, NDJSON, Markdown, HTML or Excel (`.xlsx`), or copy selected rows straight to the clipboard. An Excel sheet holds up to 1,048,575 rows below its header; longer results continue on a new sheet that repeats the header.
 - **JSON & JSONB Cells:** Syntax-highlighted in the grid, with a dedicated editor window (Tree / Monaco / Raw modes).
 - **Spatial Data:** Initial GEOMETRY support for MySQL.
 
 ### Plugin System
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/plugins)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/plugins)</sub>
 
 Tabularis is **hackable with an external plugin system**. Plugins are standalone executables that communicate with the app over **JSON-RPC 2.0 via stdin/stdout**, and can be written in any language.
 
-- **Install Plugins:** Browse and install community drivers from **Settings → Available Plugins** — no restart required.
+- **Install Plugins:** Browse and install community drivers from **Settings → Available Plugins**, no restart required.
 - **Manage Drivers:** View all registered drivers (built-in and plugins) in **Settings → Installed Drivers** and uninstall plugins with one click.
 - **Any Database:** Add support for DuckDB, MongoDB, or any other database by writing or installing a plugin.
-- **Plugin Registry:** Official plugins are listed in [`plugins/registry.json`](./plugins/registry.json).
+- **Plugin Registry:** Browse published drivers, themes, cloud integrations and AI assistants in the [Tabularium catalog](https://tabularis.dev/plugins). The app also loads legacy entries from [`plugins/registry.json`](./plugins/registry.json).
 - **Developer Guide:** See [`plugins/PLUGIN_GUIDE.md`](./plugins/PLUGIN_GUIDE.md) to build your own driver in any language.
+- **Declarative themes (development):** **Settings → Appearance** supports local packages (**Import theme → Local package**), previews and personal/VS Code imports without executable plugin activation. See the [theme author guide](./packages/create-plugin/THEMES.md) for the separate `tabularis-theme` CLI, packaging and release gates; public runtime/tooling rollout is not implied by this development feature.
 
 ### Logging
 
@@ -301,19 +367,41 @@ Tabularis is **hackable with an external plugin system**. Plugins are standalone
 
 ### Configuration Storage
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/configuration)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/configuration)</sub>
 
-Configuration is stored in `~/.config/tabularis/` (Linux), `~/Library/Application Support/tabularis/` (macOS), or `%APPDATA%\tabularis\` (Windows): connection profiles, saved queries, app settings (`config.json`), custom themes, and per-connection editor preferences — tabs and queries are restored when you reopen a connection. The wiki covers the full file layout and every `config.json` option, including custom AI model overrides.
+Configuration is stored in `~/.config/tabularis/` (Linux), `~/Library/Application Support/tabularis/` (macOS), or `%APPDATA%\tabularis\` (Windows): connection profiles, saved queries, app settings (`config.json`), custom themes, and per-connection editor preferences. You can move this folder from **Settings > Storage** (or with the `TABULARIS_DATA_DIR` environment variable), for example to an iCloud Drive or Dropbox folder to sync connections across machines; installed plugins always stay local. Tabs and queries are restored when you reopen a connection. The wiki covers the full file layout and every `config.json` option, including custom AI model overrides.
+
+<details>
+<summary>How Follow System works on Linux</summary>
+
+<br />
+
+On Linux, **Follow System** reads the XDG desktop settings portal's `org.freedesktop.appearance/color-scheme` preference and follows its live updates, including GNOME's dark-mode toggle with the standard Adwaita GTK theme. The resolved light/dark theme is applied explicitly to GTK window decorations and the webview. A portal value of `0` (no preference) resolves to light, so switching back to the desktop default cannot reuse the app's previously forced dark theme. If the portal is unavailable or returns an unsupported value, Tabularis falls back to the native window theme, then the browser media query. The default window capability grants `core:window:allow-set-theme` to allow native theme changes. macOS and Windows use native theme notifications. See [the portal specification](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html).
+
+Portal command reads reuse one cached D-Bus connection, while the live watcher keeps its own connection. Failed reads discard the cached connection so the next request can reconnect; failed connection attempts are not cached. The existing two-second command timeout also bounds concurrent requests waiting for the cache.
+
+</details>
 
 ### AI Features (Optional)
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/ai-assistant)
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/ai-assistant)</sub>
 
-Optional Text-to-SQL and query explanation powered by **OpenAI**, **Anthropic**, **MiniMax**, **OpenRouter**, **Ollama** (local models, no API key, full privacy), and any **OpenAI-compatible API** (Groq, Perplexity, Azure OpenAI, LocalAI, ...). Model lists are fetched from your provider and cached locally; custom models can be configured per provider.
+Optional Text-to-SQL and query explanation powered by **OpenAI**, **Anthropic**, **MiniMax**, **OpenRouter**, **Requesty**, **API Route**, **Ollama** (local models, no API key, full privacy), and any **OpenAI-compatible API** (Groq, Perplexity, Azure OpenAI, LocalAI, ...). Model lists are fetched from your provider and cached locally; custom models can be configured per provider.
 
-### MCP Server — AI Agent Integration
+To use [API Route](https://www.api-route.com), open **Settings > AI**, enable AI and select **API Route**. Save your API Route key, refresh the model list and choose a default model. Alternatively, set `API_ROUTE_API_KEY` in the environment of the desktop app or web server. The integration uses `https://global.api-route.com/v1/models` and `/chat/completions`; model access and billing depend on your API Route account. The provider's proxy settings apply to both endpoints. Adding API Route does not change existing provider selections.
 
-> [Full reference on tabularis.dev →](https://tabularis.dev/wiki/mcp-server)
+The existing providers are **built in** and remain available offline. Install
+additional providers, including **Google Gemini**, directly from **Settings → AI**
+with **Install and use**, or manage external packages in the Plugin Center.
+All API-key providers share a declarative HTTP runtime; existing credentials,
+models, endpoints and proxy settings are preserved on upgrade. ChatGPT account
+login remains built in.
+
+To publish a provider, see the [AI assistant package guide](plugins/ai-assistants/README.md).
+
+### MCP Server: AI Agent Integration
+
+<sub>[Full reference on tabularis.dev →](https://tabularis.dev/wiki/mcp-server)</sub>
 
 Tabularis includes a built-in **MCP (Model Context Protocol) server** that lets AI agents read your database schema and execute queries directly from their chat interface.
 
@@ -327,12 +415,15 @@ tabularis --mcp
 
 Once connected, your AI agent can:
 
-| Tool | Description |
-|------|-------------|
-| `list_connections` | List all saved database connections |
-| `list_tables` | List tables in a connection (with optional schema filter) |
-| `describe_table` | Get full schema: columns, indexes, foreign keys |
-| `run_query` | Execute any SQL query and return results |
+| Tool               | Description                                               |
+| ------------------ | --------------------------------------------------------- |
+| `list_connections` | List all saved database connections                       |
+| `list_databases`   | List all databases available for a connection             |
+| `list_tables`      | List tables in a connection (with optional schema filter) |
+| `describe_table`   | Get full schema: columns, indexes, foreign keys           |
+| `run_query`        | Execute any SQL query and return results                  |
+
+Every tool accepts an optional `output_format` argument. JSON is the default, preserving the existing response format for all clients. You can choose JSON or [TOON](https://toonformat.dev/) as the default under **Settings → MCP Server Integration**; a tool call's `output_format` argument overrides that preference. TOON is especially compact for tabular query results passed to an LLM. MCP transport remains JSON-RPC in either mode; only the text inside the tool result changes.
 
 #### Example prompts
 
@@ -344,19 +435,21 @@ Once connected, your AI agent can:
 
 ## Tech Stack
 
-- **Frontend:** React 19, TypeScript, Tailwind CSS v4.
-- **Backend:** Rust, Tauri v2, SQLx.
+| Layer    | Stack                                 |
+| -------- | ------------------------------------- |
+| Frontend | React 19, TypeScript, Tailwind CSS v4 |
+| Backend  | Rust, Tauri v2, SQLx                  |
 
 ## Development
 
-### Setup
+**Setup**
 
 ```bash
 pnpm install
 pnpm tauri dev
 ```
 
-### Build
+**Build**
 
 ```bash
 pnpm tauri build
@@ -364,7 +457,7 @@ pnpm tauri build
 
 ### Translations
 
-The UI is localized with [Lingui](https://lingui.dev), and **you don't need to translate anything to contribute** — just wrap user-facing strings in a Lingui macro and write them in English:
+New UI strings use [Lingui](https://lingui.dev) macros. Write them in English:
 
 ```tsx
 import { useLingui } from "@lingui/react/macro";
@@ -373,21 +466,21 @@ const { t } = useLingui();
 <button>{t`Add Connection`}</button>;
 ```
 
-`pnpm tauri dev` regenerates the message catalogs (`src/locales/<lng>/messages.po`) on save, so new strings appear immediately via HMR. Untranslated strings fall back to English; the actual translations are managed in [Tolgee](https://tolgee.io) and delivered over the air, so they reach users without an app release. See [CONTRIBUTING.md](./CONTRIBUTING.md#translations) for the translator workflow.
+`pnpm tauri dev` regenerates the message catalogs (`packages/web-ui/src/locales/<lng>/messages.po`) on save, so new strings appear immediately via HMR. Untranslated strings fall back to English; the actual translations are managed in [Tolgee](https://tolgee.io) and delivered over the air, so they reach users without an app release. See [CONTRIBUTING.md](./CONTRIBUTING.md#translations) for the translator workflow.
 
 ## Roadmap
 
+- [x] [Plugin registry platform — OAuth publishing, release sync, download analytics](https://github.com/TabularisDB/tabularis/issues/196)
+- [x] [SQL Server driver — implementation roadmap & call for contributors](https://github.com/TabularisDB/tabularis/issues/150)
 - [x] [[Feat]: Allow loading of multiple Databases per connection](https://github.com/TabularisDB/tabularis/issues/47)
+- [x] [Command Palette](https://github.com/TabularisDB/tabularis/issues/25)
 - [x] [JSON/JSONB Editor & Viewer](https://github.com/TabularisDB/tabularis/issues/24)
+- [x] [SQL Formatting / Prettier](https://github.com/TabularisDB/tabularis/issues/23)
 - [x] [Visual Explain Analyze](https://github.com/TabularisDB/tabularis/issues/22)
 - [x] [Plugin System](https://github.com/TabularisDB/tabularis/issues/19)
 - [x] [Query History](https://github.com/TabularisDB/tabularis/issues/18)
-- [ ] [Plugin registry platform — OAuth publishing, release sync, download analytics](https://github.com/TabularisDB/tabularis/issues/196)
 - [ ] [UI design system & visual identity — call for contributors](https://github.com/TabularisDB/tabularis/issues/195)
-- [ ] [SQL Server driver — implementation roadmap & call for contributors](https://github.com/TabularisDB/tabularis/issues/150)
 - [ ] [Feature: Remote Control](https://github.com/TabularisDB/tabularis/issues/46)
-- [ ] [Command Palette](https://github.com/TabularisDB/tabularis/issues/25)
-- [ ] [SQL Formatting / Prettier](https://github.com/TabularisDB/tabularis/issues/23)
 - [ ] [Data Compare / Diff Tool](https://github.com/TabularisDB/tabularis/issues/21)
 - [ ] [Team Collaboration](https://github.com/TabularisDB/tabularis/issues/20)
 - [ ] [Better SQLite Support](https://github.com/TabularisDB/tabularis/issues/17)
@@ -395,21 +488,29 @@ const { t } = useLingui();
 
 ## Contributing
 
-Contributions are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md). Good places to start:
+Contributions are welcome, see [CONTRIBUTING.md](./CONTRIBUTING.md). Good places to start:
 
-- [SQL Server driver — implementation roadmap & call for contributors](https://github.com/TabularisDB/tabularis/issues/150)
-- [UI design system & visual identity — call for contributors](https://github.com/TabularisDB/tabularis/issues/195)
-- Write a driver plugin in any language — see the [Plugin Guide](./plugins/PLUGIN_GUIDE.md)
+- [UI design system & visual identity: call for contributors](https://github.com/TabularisDB/tabularis/issues/195)
+- Write a driver plugin in any language with the [Plugin Guide](./plugins/PLUGIN_GUIDE.md)
 
 <!-- SPONSORS:START -->
 
-## Sponsors
+## Sponsors and supporters
 
-- <a href="https://www.serversmtp.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/sponsors/turbosmtp_compact.png" height="28" alt="turboSMTP" /></a> **[turboSMTP](https://www.serversmtp.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Professional SMTP relay — your emails delivered straight to the inbox, never to spam
-- <a href="https://www.kilo.ai/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/sponsors/kilocode_compact.png" height="28" alt="Kilo Code" /></a> **[Kilo Code](https://www.kilo.ai/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Open source AI coding agent — build, ship, and iterate faster with 500+ models
-- <a href="https://m.do.co/c/f6ab3d158275?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/sponsors/digitalocean_compact.png" height="28" alt="DigitalOcean" /></a> **[DigitalOcean](https://m.do.co/c/f6ab3d158275?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Simple, predictable cloud infrastructure for developers and growing teams.
-- <a href="https://usero.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/sponsors/usero_compact.png" height="28" alt="Usero" /></a> **[Usero](https://usero.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Feedback becomes code. Automatically.
-- <a href="https://devglobe.xyz/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/sponsors/devglobe_compact.png" height="28" alt="DevGlobe" /></a> **[DevGlobe](https://devglobe.xyz/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Connect your IDE, show up on the globe, and showcase your projects to a community of builders.
+- <a href="https://www.serversmtp.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/turbosmtp_compact.png" height="28" alt="turboSMTP" /></a> **[turboSMTP](https://www.serversmtp.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Professional SMTP relay that delivers your emails straight to the inbox, never to spam
+- <a href="https://www.kilo.ai/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/kilocode_compact.png" height="28" alt="Kilo Code" /></a> **[Kilo Code](https://www.kilo.ai/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Open source AI coding agent to build, ship, and iterate faster with 500+ models
+- <a href="https://openai.com/codex/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/openai_compact.png" height="28" alt="OpenAI" /></a> **[OpenAI](https://openai.com/codex/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Supporting Tabularis through the Codex for Open Source program.
+- <a href="https://claude.com/programs/startups?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/anthropic_compact.png" height="28" alt="Anthropic" /></a> **[Anthropic](https://claude.com/programs/startups?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Supporting Tabularis through the Claude for Startups program.
+- <a href="https://neon.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/neon_compact.svg" height="28" alt="Neon" /></a> **[Neon](https://neon.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Managed Postgres with database branching, supporting Tabularis through the Neon Open Source Program.
+- <a href="https://www.blacksmith.sh/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/blacksmith_compact.svg" height="28" alt="Blacksmith" /></a> **[Blacksmith](https://www.blacksmith.sh/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Faster, cheaper GitHub Actions runners, powering the CI behind Tabularis.
+- <a href="https://m.do.co/c/f6ab3d158275?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/digitalocean_compact.png" height="28" alt="DigitalOcean" /></a> **[DigitalOcean](https://m.do.co/c/f6ab3d158275?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Simple, predictable cloud infrastructure for developers and growing teams.
+- <a href="https://vercel.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/vercel_compact.svg" height="28" alt="Vercel" /></a> **[Vercel](https://vercel.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — The platform for the modern web: ship, preview, and scale frontend apps with zero config.
+- <a href="https://usero.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/usero_compact.png" height="28" alt="Usero" /></a> **[Usero](https://usero.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Feedback becomes code. Automatically.
+- <a href="https://devglobe.app/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/devglobe_compact.png" height="28" alt="DevGlobe" /></a> **[DevGlobe](https://devglobe.app/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Connect your IDE, show up on the globe, and showcase your projects to a community of builders.
+- <a href="https://tolgee.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/tolgee_compact.svg" height="28" alt="Tolgee" /></a> **[Tolgee](https://tolgee.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Open-source localization platform to translate your app in context, without the spreadsheet chaos.
+- <a href="https://1password.com/developers?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/1password_compact.png" height="28" alt="1Password" /></a> **[1Password](https://1password.com/developers?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — The password and secrets manager developers trust, free for open-source projects.
+- <a href="https://www.jetbrains.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/jetbrains_compact.png" height="28" alt="JetBrains" /></a> **[JetBrains](https://www.jetbrains.com/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Professional developer tools: IntelliJ IDEA, WebStorm, DataGrip and the rest of the All Products Pack.
+- <a href="https://signpath.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor" target="_blank"><img src="https://tabularis.dev/img/logos/sponsors/signpath_compact.png" height="28" alt="SignPath" /></a> **[SignPath](https://signpath.io/?utm_source=tabularis&utm_medium=referral&utm_campaign=sponsor)** — Code signing for open source: signed Windows releases without the certificate bill.
 
 _[Become a sponsor →](https://tabularis.dev/sponsors)_
 
@@ -417,16 +518,16 @@ _[Become a sponsor →](https://tabularis.dev/sponsors)_
 
 ## Origin Story
 
-Tabularis started as an experiment: how far could AI-assisted development get in building a working tool from scratch? Further than expected — it's now an actively maintained project with regular releases and a plugin ecosystem.
+Tabularis started as an experiment: how far could AI-assisted development get in building a working tool from scratch? Further than expected: it's now an actively maintained project with regular releases and a plugin ecosystem.
 
 ## License
 
-Apache License 2.0
+[Apache License 2.0](./LICENSE)
 
 ---
 
 <p align="center">
-  Like tabularis? <a href="https://github.com/TabularisDB/tabularis">Star the repo</a> ⭐ — it helps the project a lot.
+  Like tabularis? <a href="https://github.com/TabularisDB/tabularis">Star the repo</a> ⭐, it helps the project a lot.
 </p>
 
 <p align="center">

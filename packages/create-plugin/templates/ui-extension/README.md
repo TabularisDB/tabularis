@@ -16,13 +16,11 @@ pnpm build
 - `src/index.tsx` uses `defineSlot("data-grid.toolbar.actions", …)` to contribute a button to the data-grid toolbar.
 - Types for the slot context, hooks, and the `defineSlot` helper come from [`@tabularis/plugin-api`](https://www.npmjs.com/package/@tabularis/plugin-api).
 - React, `react/jsx-runtime`, and `@tabularis/plugin-api` are Vite externals — the host injects them at load time, so nothing is double-bundled.
+- The parent manifest records this bundle's `api_version`; Tabularis skips it before execution if the host contract is incompatible.
 
 ## Translations (i18n)
 
-The host runtime is [Lingui](https://lingui.dev/). Plugin strings live in
-`../locales/<lang>.json` at the **plugin root** (not this `ui/` folder) — `just
-dev-install` copies them next to `manifest.json`, and the host loads them
-automatically.
+Plugin strings live in `../locales/<lang>.json` at the plugin root. `just dev-install` copies them next to `.tabularium`, and the host loads them automatically.
 
 In components, call `usePluginTranslation(pluginId)`:
 
@@ -34,9 +32,7 @@ t("toolbar.greeting", { table: context.tableName });
 
 Authoring rules:
 
-- **Author new keys Lingui/ICU-style** with single-brace `{var}` placeholders.
-- Legacy i18next `{{var}}` placeholders still interpolate, for backwards
-  compatibility.
+- Use `{{var}}` placeholders for interpolation.
 - Resolution order is **active language → English (`en.json`) → the key itself**,
   so a missing translation degrades gracefully.
 

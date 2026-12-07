@@ -20,7 +20,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'src/**'
+      - 'packages/web-ui/src/**'
       - '.tolgeerc.json'
       - '.github/workflows/i18n-tolgee-sync.yml'
   workflow_dispatch:
@@ -37,7 +37,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'pnpm'
 
       - name: Install dependencies
