@@ -232,6 +232,8 @@ const MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS = 250_000;
 /** Bound pending row records and changed-column entries inspected for the summary. */
 const MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS = 10_000;
 
+const COLUMN_DRAG_TYPE = 'application/x-tabularis-column';
+
 type ColumnDragHandlers = {
     draggable?: boolean;
     onMouseDown?: (e: React.MouseEvent) => void;
@@ -329,6 +331,10 @@ interface DataGridProps {
     initialScrollTop?: number;
     /** Reports the scroll container's scrollTop on every scroll, so the caller can persist it. */
     onScrollTopChange?: (scrollTop: number) => void;
+    /** Horizontal scroll position to restore on mount, like `initialScrollTop`. */
+    initialScrollLeft?: number;
+    /** Reports the scroll container's scrollLeft on every scroll. */
+    onScrollLeftChange?: (scrollLeft: number) => void;
     /**
      * True when this mount is caused by a genuine new pending insertion, not
      * just a remount from switching tabs. The caller tracks this itself,
@@ -493,6 +499,8 @@ export const DataGrid = React.memo(function DataGrid({
     onCopyAllRows,
     initialScrollTop,
     onScrollTopChange,
+    initialScrollLeft,
+    onScrollLeftChange,
     scrollToNewInsertion,
     hiddenColumns: hiddenColumnsProp,
     onHiddenColumnsChange,
@@ -643,8 +651,10 @@ export const DataGrid = React.memo(function DataGrid({
                     return;
                 }
                 e.dataTransfer.effectAllowed = 'move';
-                // Firefox starts no drag without data.
-                e.dataTransfer.setData('text/plain', columns[colIndex] ?? '');
+                // Some browsers start no drag without data. A fixed marker under an
+                // own type: the column name stays out of reach of any drop target,
+                // and the column itself is identified by `columnDrag`, not by this.
+                e.dataTransfer.setData(COLUMN_DRAG_TYPE, 'column');
                 setColumnDrag({colIndex, overColIndex: null});
             },
             onDragOver: (e: React.DragEvent) => {
@@ -666,7 +676,7 @@ export const DataGrid = React.memo(function DataGrid({
             },
             onDragEnd: () => setColumnDrag(null),
         });
-    }, [onMoveColumnTo, columnDrag, columns, visibleColIndices]);
+    }, [onMoveColumnTo, columnDrag, visibleColIndices]);
     // The transposed rows are memoized, so they get one object that only
     // changes with the drag state.
     const transposedLabelDrag = useMemo<TransposedLabelDrag>(
@@ -2095,8 +2105,9 @@ export const DataGrid = React.memo(function DataGrid({
     const handleScroll = useCallback(
         (e: React.UIEvent<HTMLDivElement>) => {
             onScrollTopChange?.(e.currentTarget.scrollTop);
+            onScrollLeftChange?.(e.currentTarget.scrollLeft);
         },
-        [onScrollTopChange],
+        [onScrollTopChange, onScrollLeftChange],
     );
 
     // Memoize table data to prevent unnecessary re-renders
@@ -2172,9 +2183,11 @@ export const DataGrid = React.memo(function DataGrid({
                 rowVirtualizer.scrollToOffset(initialScrollTop);
             }
         }
+        if (initialScrollLeft) parentRef.current?.scrollTo({left: initialScrollLeft});
     }, [
         scrollToNewInsertion,
         initialScrollTop,
+        initialScrollLeft,
         tableRows.length,
         rowVirtualizer,
         recordAxisVirtualizer,

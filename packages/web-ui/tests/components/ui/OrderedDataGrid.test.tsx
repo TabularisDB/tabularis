@@ -522,6 +522,19 @@ describe('OrderedDataGrid drag and drop (#1709)', () => {
         fireEvent.mouseDown(headerOf(container, 1));
         expect(fireEvent.dragStart(headerOf(container, 1), {dataTransfer: dragData()})).toBe(true);
     });
+
+    // A drop target outside the grid can read whatever the drag carries.
+    it.each([
+        ['header', false],
+        ['field label', true],
+    ])('puts a fixed marker in the drag of a %s, not the column name', (_, transposed) => {
+        const {container} = render(<OrderHost transposed={transposed} />);
+        const dataTransfer = dragData();
+        fireEvent.dragStart(headerOf(container, 1), {dataTransfer});
+        expect(dataTransfer.setData.mock.calls).toEqual([
+            ['application/x-tabularis-column', 'column'],
+        ]);
+    });
 });
 
 describe('OrderedDataGrid in the transposed layout and with frozen columns (#1709)', () => {
@@ -551,5 +564,75 @@ describe('OrderedDataGrid in the transposed layout and with frozen columns (#170
         expect(cellAt(container, 0, 0)).toHaveClass('sticky');
         expect(cellAt(container, 0, 1)).toHaveClass('sticky');
         expect(cellAt(container, 0, 2)).not.toHaveClass('sticky');
+    });
+});
+
+describe('OrderedDataGrid keeps the horizontal scroll position across a new order (#1709)', () => {
+    const scrollTo = vi.fn();
+
+    beforeEach(() => {
+        scrollTo.mockClear();
+        // jsdom has no Element.scrollTo.
+        Element.prototype.scrollTo = scrollTo as unknown as typeof Element.prototype.scrollTo;
+    });
+
+    afterEach(() => {
+        // @ts-expect-error restoring jsdom, which does not define it
+        delete Element.prototype.scrollTo;
+    });
+
+    const scroller = (container: HTMLElement) =>
+        container.querySelector('table')!.closest<HTMLElement>('[tabindex="0"]')!;
+
+    function scrollRightTo(container: HTMLElement, left: number) {
+        const el = scroller(container);
+        Object.defineProperty(el, 'scrollLeft', {value: left, configurable: true});
+        fireEvent.scroll(el);
+    }
+
+    it('hands the offset to the grid that a header menu move creates', () => {
+        const {container} = render(<OrderHost />);
+        const before = scroller(container);
+        scrollRightTo(container, 420);
+        expect(scrollTo).not.toHaveBeenCalled();
+        fireEvent.contextMenu(headerOf(container, 1));
+        fireEvent.click(menuItem('dataGrid.columnOrder.moveRight'));
+        expect(scroller(container)).not.toBe(before);
+        expect(scrollTo).toHaveBeenCalledWith({left: 420});
+    });
+
+    it('hands the offset to the grid that a drop creates, in the transposed layout too', () => {
+        for (const transposed of [false, true]) {
+            scrollTo.mockClear();
+            const {container, unmount} = render(<OrderHost transposed={transposed} />);
+            scrollRightTo(container, 310);
+            dragHeader(container, 3, 1);
+            expect(scrollTo).toHaveBeenCalledWith({left: 310});
+            unmount();
+        }
+    });
+
+    it('hands over the latest offset, not the first one', () => {
+        const {container} = render(<OrderHost />);
+        scrollRightTo(container, 100);
+        scrollRightTo(container, 640);
+        dragHeader(container, 3, 1);
+        expect(scrollTo).toHaveBeenCalledWith({left: 640});
+    });
+
+    it('does not scroll a grid that was not scrolled', () => {
+        const {container} = render(<OrderHost />);
+        dragHeader(container, 3, 1);
+        expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    it('still reports the offset to the caller, and restores the one it hands in', () => {
+        const onScrollLeftChange = vi.fn();
+        const {container} = render(
+            <OrderHost initialScrollLeft={200} onScrollLeftChange={onScrollLeftChange} />,
+        );
+        expect(scrollTo).toHaveBeenCalledWith({left: 200});
+        scrollRightTo(container, 250);
+        expect(onScrollLeftChange).toHaveBeenLastCalledWith(250);
     });
 });

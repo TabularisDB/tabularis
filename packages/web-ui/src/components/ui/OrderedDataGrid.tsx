@@ -1,4 +1,4 @@
-import {useCallback, useMemo, type ComponentProps} from 'react';
+import {useCallback, useMemo, useRef, useState, type ComponentProps} from 'react';
 import {DataGrid} from './DataGrid';
 import {
     applyColumnOrder,
@@ -61,17 +61,37 @@ export function OrderedDataGrid({
         [order, onHiddenColumnsChange],
     );
 
+    // The grid remounts with a new order, so its horizontal scroll position is
+    // read when the order changes and handed to the new grid.
+    const scrollLeft = useRef(0);
+    const [carriedLeft, setCarriedLeft] = useState(0);
+    const {onScrollLeftChange} = rest;
+    const handleScrollLeftChange = useCallback(
+        (left: number) => {
+            scrollLeft.current = left;
+            onScrollLeftChange?.(left);
+        },
+        [onScrollLeftChange],
+    );
+    const changeOrder = useCallback(
+        (next: ColumnOrder) => {
+            setCarriedLeft(scrollLeft.current);
+            onColumnOrderChange?.(next);
+        },
+        [onColumnOrderChange],
+    );
+
     // The grid names columns by screen position; the order is kept by result column.
     const handleMoveColumn = useCallback(
         (position: number, delta: -1 | 1) => {
             const current = order ?? identityColumnOrder(columns.length);
             const colIndex = current[position];
             if (colIndex === undefined) return;
-            onColumnOrderChange?.(
+            changeOrder(
                 moveVisibleColumnBy(current, hiddenColumns ?? NO_HIDDEN_COLUMNS, colIndex, delta),
             );
         },
-        [order, columns.length, hiddenColumns, onColumnOrderChange],
+        [order, columns.length, hiddenColumns, changeOrder],
     );
     const handleMoveColumnTo = useCallback(
         (position: number, target: number) => {
@@ -84,21 +104,24 @@ export function OrderedDataGrid({
                 colIndex,
                 target,
             );
-            if (next !== current) onColumnOrderChange?.(next);
+            if (next !== current) changeOrder(next);
         },
-        [order, columns.length, hiddenColumns, onColumnOrderChange],
+        [order, columns.length, hiddenColumns, changeOrder],
     );
     const handleResetColumnOrder = useCallback(() => {
-        onColumnOrderChange?.(identityColumnOrder(columns.length));
-    }, [columns.length, onColumnOrderChange]);
+        changeOrder(identityColumnOrder(columns.length));
+    }, [columns.length, changeOrder]);
 
     // Selection, focus and widths are kept by screen position, so a new order
-    // starts the grid afresh. Callers already hand the scroll position back in
-    // (initialScrollTop), as they do when the grid remounts on a tab switch.
+    // starts the grid afresh. Callers already hand the vertical scroll position
+    // back in (initialScrollTop), as they do when the grid remounts on a tab
+    // switch; the horizontal one is carried over here, for this remount only.
     return (
         <DataGrid
             key={order ? order.join(',') : 'result-order'}
             {...rest}
+            initialScrollLeft={carriedLeft || rest.initialScrollLeft}
+            onScrollLeftChange={handleScrollLeftChange}
             columns={view ? view.columns : columns}
             data={view ? view.data : data}
             hiddenColumns={displayHidden}
