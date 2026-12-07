@@ -138,6 +138,7 @@
     "charactersHint": "按 Unicode 码点计数,而非字形簇"
   },
   "common": {
+    "clear": "清除",
     "save": "保存",
     "close": "关闭",
     "resizeColumn": "调整列宽",
@@ -149,6 +150,7 @@
     "disconnect": "断开连接",
     "loading": "加载中...",
     "search": "搜索...",
+    "noResults": "未找到结果",
     "error": "错误",
     "success": "成功",
     "ok": "OK",
@@ -618,7 +620,15 @@
       "title": "Import from App",
       "subtitle": "Import connections from another installed SQL client",
       "previewSubtitle": "Review connections from {{source}}",
-      "notInstalled": "Not installed",
+      "searchLabel": "搜索导入来源",
+      "searchPlaceholder": "搜索应用…",
+      "noSourcesMatch": "没有与搜索匹配的来源。",
+      "viewAllSources": "查看所有支持的导入来源",
+      "groupSourceCount_one": "{{count}} 个应用",
+      "groupSourceCount_other": "{{count}} 个应用",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -1363,6 +1373,8 @@
     "queryExecution": "查询执行",
     "runStatementUnderCursor": "执行光标所在的语句",
     "runStatementUnderCursorDesc": "当脚本包含多条语句时，执行光标所在的语句，而不显示查询选择器。选中文本可执行指定范围。",
+    "editorStatementRunButtons": "语句旁的运行按钮",
+    "editorStatementRunButtonsDesc": "在 SQL 编辑器边栏中每条语句的第一行显示运行按钮。点击即可运行该语句。",
     "safetyConfirmationDelay": "延迟安全确认",
     "safetyConfirmationDelayDesc": "对于破坏性查询和生产环境写入，将确认按钮禁用五秒。",
     "notifyLongQueries": "长查询完成时通知",
@@ -1684,7 +1696,9 @@
     "waiting": "正在等待您的安全密钥 — 触摸以确认。"
   },
   "dateInput": {
-    "useShownValue": "使用此值"
+    "useShownValue": "使用此值",
+    "day": "日",
+    "month": "月"
   },
   "dataGrid": {
     "jumpToColumn": "跳转到列",
@@ -1761,8 +1775,10 @@
     "exportedRows": "已导出 {{count}} 行",
     "selectColumn": "选择列",
     "deselectColumn": "取消选择列",
-    "freezeFirstColumn": "冻结首列",
-    "unfreezeFirstColumn": "取消冻结首列",
+    "freezeThroughColumn": "冻结至此列",
+    "unfreezeColumns": "取消冻结列",
+    "freezeThroughRow": "冻结至此行",
+    "unfreezeRows": "取消冻结行",
     "columnVisibility": {
       "hideColumn": "隐藏列",
       "hideColumns_one": "隐藏 {{count}} 列",
@@ -1779,8 +1795,6 @@
       "hiddenLabel_one": "已隐藏 {{count}} 列",
       "hiddenLabel_other": "已隐藏 {{count}} 列"
     },
-    "freezeFirstRow": "冻结首行",
-    "unfreezeFirstRow": "取消冻结首行",
     "resetColumnWidths": "重置列宽",
     "copySelectedColumns": "复制选中列（{{count}}）",
     "copyRangeN": "复制范围（{{rows}}×{{cols}}）",
@@ -2094,6 +2108,8 @@
     "queryParameters": "查询参数",
     "formatSql": "格式化 SQL",
     "selectCurrentStatement": "选择当前语句",
+    "runStatementOnLine": "运行第 {{line}} 行的语句",
+    "runStatementGutterTooltip": "运行此语句",
     "convertSelectionToSqlList": "将所选内容转换为 SQL 列表",
     "transformToUppercase": "转换为大写",
     "transformToLowercase": "转换为小写",
@@ -2504,7 +2520,29 @@
       "excludedFromReport": "已从报告中排除",
       "reportOutdated": "已过时",
       "reportNoOutput": "尚无输出。请运行笔记本以加载结果。",
-      "reportEmpty": "此报告中未包含任何单元格。"
+      "reportEmpty": "此报告中未包含任何单元格。",
+      "scalarRef": {
+          "syntaxHint": "输入 {{ 插入 SQL 标量值：{{value:cell_1.column}} 或 {{value:alias.column}}",
+          "helpLabel": "帮助",
+          "helpToggle": "切换标量引用语法帮助",
+          "helpDescription": "在 Markdown 中引用单行 SQL 单元格结果。使用 cell_N.column 或唯一单元格别名。",
+          "helpExample": "示例：{{value:cell_1.total}} 或 {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "标量引用建议",
+          "outdatedShort": "已过期",
+          "outdatedTooltip": "引用的 SQL 单元格查询自上次运行后已更改",
+          "notRun": "[{{target}}: 未运行]",
+          "loading": "[{{target}}: 运行中…]",
+          "error": "[{{target}}: 错误]",
+          "noRows": "[{{target}}: 无行]",
+          "multipleRows": "[{{target}}: {{count}} 行（预期 1 行）]",
+          "missingColumn": "[{{target}}: 缺少列 \"{{column}}\"]",
+          "ambiguousColumn": "[{{target}}: 列 \"{{column}}\" 存在歧义]",
+          "missingCell": "[{{target}}: 未找到]",
+          "ambiguousCell": "[{{target}}: 单元格名称存在歧义]",
+          "notSqlCell": "[{{target}}: 不是 SQL 单元格]",
+          "invalid": "[无效引用: {{raw}}]",
+          "cellLabel": "单元格 {{number}}"
+      }
     },
     "querySelection": {
       "title": "选择要执行的查询",
@@ -3587,6 +3625,28 @@
     "diff": "已查看文件的差异",
     "choose": "选择脚本并查看差异后，才能将其包含在提交中。",
     "message": "提交消息"
+  },
+  "linkedFolderSearch": {
+    "title": "在 {{name}} 中搜索",
+    "buttonLabel": "搜索文件夹",
+    "inputPlaceholder": "搜索 SQL 文件…",
+    "clearInput": "清除搜索",
+    "matchCase": "区分大小写",
+    "matchesSummary": "在 {{files}} 中找到 {{matches}}",
+    "matchesCount_one": "{{count}} 处匹配",
+    "matchesCount_other": "{{count}} 处匹配",
+    "filesCount_one": "{{count}} 个文件",
+    "filesCount_other": "{{count}} 个文件",
+    "skippedFiles": "跳过 {{count}} 个文件",
+    "truncatedWarning": "结果已截断（达到上限）",
+    "typeToSearch": "输入内容以在此文件夹的 SQL 文件中搜索",
+    "noMatchesTitle": "未找到匹配项",
+    "noMatchesMessage": "在此文件夹中未找到 \"{{query}}\"。",
+    "resultsListLabel": "搜索结果",
+    "openInEditor": "在编辑器中打开",
+    "selectToPreview": "从列表中选择一项以预览",
+
+    "linesOmitted": "... 已省略 {{count}} 行 ..."
   },
   "aiInline": {
     "title": "AI 行内补全",

@@ -57,6 +57,17 @@ export const computeDropdownPosition = (
     };
 };
 
+/**
+ * Left edge for a menu `width` wide that wants to start at `left`: moved left
+ * just enough to keep its right edge inside the viewport margin, and never past
+ * the left margin. A menu that already fits keeps its place.
+ */
+export const clampMenuLeft = (
+    left: number,
+    width: number,
+    viewportWidth: number = window.innerWidth,
+): number => Math.max(VIEWPORT_MARGIN, Math.min(left, viewportWidth - width - VIEWPORT_MARGIN));
+
 /** Inline style for a `position: fixed` dropdown panel from a computed
  * position: anchored under the trigger, or above it when flipped. */
 export const dropdownPositionStyle = (

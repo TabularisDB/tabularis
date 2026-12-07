@@ -12,6 +12,7 @@ pub mod generic_exports;
 pub mod host_settings;
 pub mod managed_policy;
 pub mod linked_folder_git;
+pub mod linked_folder_search;
 pub mod linked_folders;
 pub mod mcp_host;
 pub mod metadata;
@@ -40,7 +41,7 @@ pub mod ui_state;
 
 pub use api::{
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    RuntimeApplicationApi,
+    RequestLease, RuntimeApplicationApi,
 };
 pub use managed_policy::{
     ConnectionAction, ConnectionCapabilities, ConnectionPolicyMode, ManagedConnectionPolicy,

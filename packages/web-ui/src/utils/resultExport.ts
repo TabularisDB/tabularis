@@ -10,6 +10,24 @@ import {
 export type ResultExportFormat = 'csv' | 'json' | 'ndjson' | 'markdown' | 'sql-insert' | 'html';
 
 /**
+ * Every format the result export menu offers. Excel is binary, so it is not
+ * a `ResultExportFormat` serialised here: the backend writes it for both
+ * scopes (`export_query_to_file` streams the query, `export_rows_to_xlsx`
+ * takes the loaded rows) with the same cell rules.
+ */
+export type EditorExportFormat = ResultExportFormat | 'xlsx';
+
+/** File extension and save-dialog filter for an export format. */
+export function getExportFileType(format: EditorExportFormat): {
+    extension: string;
+    filterName: string;
+} {
+    if (format === 'markdown') return {extension: 'md', filterName: 'Markdown'};
+    if (format === 'xlsx') return {extension: 'xlsx', filterName: 'Excel'};
+    return {extension: format, filterName: format.toUpperCase()};
+}
+
+/**
  * Which rows an export writes: every row of the query, streamed by the
  * backend (`export_query_to_file`), or only the rows loaded in the grid.
  */

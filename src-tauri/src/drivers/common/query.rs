@@ -571,6 +571,29 @@ fn trailing_row_limit_of(query: &str, rules: ScanRules) -> Option<TrailingRowLim
     trailing_row_limit(&tokenize_sql_with_pos(query.trim(), rules), rules)
 }
 
+/// Whether the query ends in a `LIMIT` the scanner cannot read: one whose
+/// count or offset is an expression (`LIMIT 2+3`, `LIMIT 5 OFFSET 1+1`), as
+/// SQLite accepts. [`build_paginated_query_for`] leaves such a clause in
+/// place and appends its own after it, and two LIMITs are a syntax error, so
+/// a driver that can take the page while reading rows runs the query as
+/// written instead.
+///
+/// The clauses are read from the end, so the test is a `LIMIT` keyword left
+/// once the readable ones are taken off: `LIMIT 2*3 OFFSET 4` loses its
+/// `OFFSET 4` and keeps the `LIMIT`.
+pub fn has_unread_row_limit(query: &str, rules: ScanRules) -> bool {
+    let statement = trim_trailing_statement_terminator(query, rules);
+    let base = strip_limit_offset_with(statement, rules);
+    let tokens = tokenize_sql_with_pos(&base, rules);
+    // A sign can be written against the keyword: `LIMIT-1`.
+    tokens.iter().any(|(token, _)| {
+        token
+            .split(['+', '-', '~'])
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("LIMIT"))
+    })
+}
+
 /// The byte offset where the row-locking clauses that end a query start:
 /// `FOR { UPDATE | NO KEY UPDATE | SHARE | KEY SHARE } [OF <table>, ...]
 /// [NOWAIT | SKIP LOCKED]`, possibly repeated, or MySQL's

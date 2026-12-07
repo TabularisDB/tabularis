@@ -1,4 +1,5 @@
 import {toErrorMessage} from '@/utils/errors';
+import {Select} from '@/components/ui/Select';
 import {useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId} from 'react';
 import {useAutoRefresh} from '@/hooks/useAutoRefresh';
 import {hasPendingTableEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
@@ -28,6 +29,8 @@ import {
     resolveExportScope,
     type ExportScope,
     getLoadedRowsExportLimit,
+    getExportFileType,
+    type EditorExportFormat,
     type ResultExportFormat,
 } from '@/utils/resultExport';
 import {serializePkKey, buildPkMap} from '@/utils/dataGrid';
@@ -118,6 +121,7 @@ import {
     Copy,
     FileText,
     FileJson,
+    FileSpreadsheet,
     Maximize2,
     Minimize2,
     ExternalLink,
@@ -225,6 +229,7 @@ import {useKeybindings} from '@/hooks/useKeybindings';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {openSqlFile, saveSqlFile} from '@/utils/sqlFileTransfer';
 import {
+    charColumnToUtf16Column,
     getLinkedFileConflict,
     getLinkedFolderErrorKey,
     readLinkedSqlFile,
@@ -294,12 +299,15 @@ const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     html: 'text/html',
 };
 
-const CHEVRON_SELECT_STYLE: React.CSSProperties = {
-    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
-    backgroundRepeat: 'no-repeat',
-    backgroundPosition: 'right center',
+const COPY_FORMAT_OPTIONS: CopyFormat[] = ['csv', 'json', 'sql-insert', 'sql-update', 'markdown'];
+const COPY_FORMAT_LABELS: Record<CopyFormat, string> = {
+    csv: 'CSV',
+    json: 'JSON',
+    'sql-insert': 'SQL INSERT',
+    'sql-update': 'SQL UPDATE',
+    markdown: 'Markdown',
 };
-
+const CSV_DELIMITER_OPTIONS = [',', ';', '\t', '|'];
 // Execution units: one per `GO` batch on T-SQL, one per statement elsewhere.
 function splitBatchQueries(sql: string, dialect: DialectInput): string[] {
     return splitBatches(sql, dialect).map((statement) => statement.text);
@@ -415,11 +423,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         fileName: string;
         errorMessage?: string;
         warningMessage?: string;
+        /** Whether `cancel_export` can stop this export. */
+        cancellable: boolean;
     }>({
         isOpen: false,
         status: 'exporting',
         rowsProcessed: 0,
         fileName: '',
+        cancellable: false,
     });
 
     const [activeFkQuery, setActiveFkQuery] = useState<{
@@ -1435,7 +1446,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // Skips tab state (which may not have re-rendered yet) when the page
             // size is changed and re-run in the same handler; 0 = no pagination.
             pageSizeOverride?: number,
-            refreshOptions: {background?: boolean; automatic?: boolean} = {},
+            // `fromEditor`: started from the main window's editor (Run, a gutter
+            // button), so it may ask for parameters there even while the tab's
+            // results are shown in a detached window.
+            refreshOptions: {background?: boolean; automatic?: boolean; fromEditor?: boolean} = {},
         ) => {
             const backgroundRefresh = refreshOptions.background === true;
             const automaticRefresh = refreshOptions.automatic === true;
@@ -1520,7 +1534,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     if (missingParams.length > 0) {
                         // The params modal lives in the main window; don't pop it for a run
                         // triggered from a detached window (it would hijack the active tab).
-                        if (!isDetached) {
+                        if (!isDetached || refreshOptions.fromEditor) {
                             setQueryParamsModal({
                                 isOpen: true,
                                 sql: textToRun,
@@ -1653,15 +1667,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             end - start,
                             t('editor.multiResult.resultSetPrefix'),
                         );
-                        updateTab(targetTabId, {
-                            results: entries,
-                            activeResultId: entries[0].id,
-                            result: null,
-                            executionTime: end - start,
-                            isLoading: false,
-                            activeTable: null,
-                            pkColumns: null,
-                        });
+                        // A newer run on this tab owns the displayed result.
+                        if (queryGenerationRef.current[targetTabId] === generation) {
+                            updateTab(targetTabId, {
+                                results: entries,
+                                activeResultId: entries[0].id,
+                                result: null,
+                                executionTime: end - start,
+                                isLoading: false,
+                                activeTable: null,
+                                pkColumns: null,
+                            });
+                        }
                         if (shouldRecordHistory) {
                             addHistoryEntry(
                                 textToRun,
@@ -1714,8 +1731,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         }
                     }
 
+                    // A newer runQuery may have started on this tab while this one was
+                    // in flight (e.g. cursor-driven Run on two different statements back
+                    // to back). Drop this now-stale response instead of clobbering the
+                    // newer one's displayed result/table, and keep pagination, count
+                    // and export on the statement that is shown.
+                    const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
                     const isSameQuery = lastRunQueryRef.current[targetTabId] === textToRun;
-                    lastRunQueryRef.current[targetTabId] = textToRun;
+                    if (!isStaleRun) lastRunQueryRef.current[targetTabId] = textToRun;
                     const resultWithCount =
                         res.pagination &&
                         res.pagination.total_rows === null &&
@@ -1729,12 +1752,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                   },
                               }
                             : res;
-
-                    // A newer runQuery may have started on this tab while this one was
-                    // in flight (e.g. cursor-driven Run on two different statements back
-                    // to back). Drop this now-stale response instead of clobbering the
-                    // newer one's displayed result/table.
-                    const isStaleRun = queryGenerationRef.current[targetTabId] !== generation;
 
                     if (!isStaleRun) {
                         updateTab(targetTabId, (tab) =>
@@ -1931,6 +1948,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             // Entry ids are reused per tab, so drop offsets from the previous run.
             clearEntryScrollTops(targetTabId);
+            // Single runs still in flight must not publish over this batch, and a
+            // newer run on this tab must not be overwritten when the batch ends.
+            const generation = (queryGenerationRef.current[targetTabId] ?? 0) + 1;
+            queryGenerationRef.current[targetTabId] = generation;
+            const isCurrentRun = () => queryGenerationRef.current[targetTabId] === generation;
             const entries = createResultEntries(targetTabId, queries);
 
             setIsResultsCollapsed(false);
@@ -1966,11 +1988,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             historyDb,
                         );
                     }
-                    patchResultEntry(targetTabId, entry.id, {
-                        error: item.error,
-                        executionTime: execTime,
-                        isLoading: false,
-                    });
+                    if (isCurrentRun()) {
+                        patchResultEntry(targetTabId, entry.id, {
+                            error: item.error,
+                            executionTime: execTime,
+                            isLoading: false,
+                        });
+                    }
                     return;
                 }
                 const res = item?.result ?? null;
@@ -1986,6 +2010,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         historyDb,
                     );
                 }
+                if (!isCurrentRun()) return;
                 const snapshot = pageSize && isSnapshotResult(res) ? res : undefined;
                 patchResultEntry(targetTabId, entry.id, {
                     result: snapshot && pageSize ? snapshotPage(snapshot, 1, pageSize) : res,
@@ -2064,13 +2089,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             historyDb,
                         );
                     }
-                    patchResultEntry(targetTabId, entry.id, {
-                        error: message,
-                        executionTime: fallbackElapsed,
-                        isLoading: false,
-                    });
+                    if (isCurrentRun()) {
+                        patchResultEntry(targetTabId, entry.id, {
+                            error: message,
+                            executionTime: fallbackElapsed,
+                            isLoading: false,
+                        });
+                    }
                 });
-                updateTab(targetTabId, {isLoading: false});
+                if (isCurrentRun()) updateTab(targetTabId, {isLoading: false});
                 return;
             } finally {
                 activeQueryRequestIdsRef.current.delete(queryRequestId);
@@ -2088,10 +2115,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const firstResultEntry = batchResults.findIndex(
                 (item) => (item.result?.rows.length ?? 0) > 0,
             );
-            updateTab(targetTabId, {
-                isLoading: false,
-                ...(firstResultEntry >= 0 ? {activeResultId: entries[firstResultEntry].id} : {}),
-            });
+            if (isCurrentRun()) {
+                updateTab(targetTabId, {
+                    isLoading: false,
+                    ...(firstResultEntry >= 0
+                        ? {activeResultId: entries[firstResultEntry].id}
+                        : {}),
+                });
+            }
 
             const failed = batchResults.filter((r) => r?.error).length;
             const succeeded = batchResults.length - failed;
@@ -2341,7 +2372,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                           activeCapabilities ?? activeDriver ?? undefined,
                           {sortOverride: null, limitOverride: null},
                       )
-                    : tab.query;
+                    : // The editor buffer can hold several statements; count the one
+                      // whose result is shown.
+                      (lastRunQueryRef.current[tab.id] ?? tab.query);
             // setIsCountLoading drives the spinner in the main window only; skip it for
             // a count triggered from a detached window (its own window owns its spinner).
             const isDetached = detachedTabIdsRef.current.has(tab.id);
@@ -2365,6 +2398,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     });
                     const latest = tabsRef.current.find((t) => t.id === tab.id) ?? tab;
                     if (!latest.result?.pagination) return;
+                    // Another statement may be shown by now; its total is not this one.
+                    if (
+                        tab.type !== 'table' &&
+                        (lastRunQueryRef.current[tab.id] ?? latest.query) !== countTarget
+                    ) {
+                        return;
+                    }
                     updateTab(tab.id, {
                         result: {
                             ...latest.result,
@@ -2827,6 +2867,27 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ? `${runButtonBase} · ${t('editor.runAll')} (${isMac ? 'Cmd+Shift+Enter' : 'Ctrl+Shift+Enter'})`
             : runButtonBase;
 
+    // A run started in the main window's editor: page 1, and allowed to ask for
+    // parameters even while the tab's results are detached.
+    const runFromEditor = useCallback(
+        (sql: string, tabId?: string) =>
+            runQuery(
+                sql,
+                1,
+                tabId,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                {
+                    fromEditor: true,
+                },
+            ),
+        [runQuery],
+    );
+
     const handleRunAll = useCallback(() => {
         if (!activeTab || activeTab.type === 'plugin-workspace') return;
         // Prefer the live editor content — activeTab.query lags behind by the
@@ -2895,18 +2956,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 if (selectedQueries.length > 1) {
                     runMultipleQueries(selectedQueries);
                 } else {
-                    runQuery(selectedQueries[0] || selectedText!, 1);
+                    runFromEditor(selectedQueries[0] || selectedText!);
                 }
                 return;
             }
             case 'whole':
-                runQuery(queries[0] || fullText, 1);
+                runFromEditor(queries[0] || fullText);
                 return;
             case 'statement': {
                 const statement = getStatementAtCursor(editor, activeDialect);
                 // Only undefined without a model/position; the first statement is
                 // what the cursor resolution would have picked then.
-                runQuery(statement?.text ?? queries[0], 1);
+                runFromEditor(statement?.text ?? queries[0]);
                 return;
             }
             case 'pick':
@@ -2914,7 +2975,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 setIsQuerySelectionModalOpen(true);
                 return;
         }
-    }, [activeTab, activeDialect, runQuery, runMultipleQueries, settings.runStatementUnderCursor]);
+    }, [
+        activeTab,
+        activeDialect,
+        runQuery,
+        runFromEditor,
+        runMultipleQueries,
+        settings.runStatementUnderCursor,
+    ]);
 
     const getEditorCommands = useCallback<NonNullable<CommandScope['getEditorCommands']>>(() => {
         if (!activeTab) return null;
@@ -4877,13 +4945,49 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         });
     }, [activeTab, updateActiveTab, applyToAll, rowIdentity]);
 
+    const applyPendingLocation = useCallback(
+        (
+            editor: Parameters<OnMount>[0],
+            tabId: string,
+            location: {lineNumber: number; columnNumber: number},
+        ) => {
+            const model = editor.getModel();
+            if (!model) return;
+            const {lineNumber, columnNumber} = location;
+            if (lineNumber >= 1 && lineNumber <= model.getLineCount()) {
+                const utf16Column = charColumnToUtf16Column(
+                    model.getLineContent(lineNumber),
+                    columnNumber,
+                );
+                const column = Math.max(
+                    1,
+                    Math.min(utf16Column, model.getLineMaxColumn(lineNumber)),
+                );
+                editor.setPosition({lineNumber, column});
+                editor.revealPositionInCenter({lineNumber, column});
+                editor.focus();
+            }
+            updateTab(tabId, {pendingLocation: undefined});
+        },
+        [updateTab],
+    );
+
+    useEffect(() => {
+        if (!activeTab?.pendingLocation) return;
+        const editor = editorsRef.current[activeTab.id];
+        if (!editor) return;
+        applyPendingLocation(editor, activeTab.id, activeTab.pendingLocation);
+    }, [activeTab?.id, activeTab?.pendingLocation, applyPendingLocation]);
+
     const handleEditorMount = (editor: Parameters<OnMount>[0], monaco: Monaco, tabId: string) => {
         editorsRef.current[tabId] = editor;
         setMonacoInstance(monaco);
         // Focus the editor when a console tab is opened (Ctrl+T / new console).
         // Background tabs mount too, and must not steal focus from the active one.
         const mountedTab = tabsRef.current.find((t) => t.id === tabId);
-        if (mountedTab?.type === 'console' && tabId === activeTabIdRef.current) {
+        if (mountedTab?.pendingLocation) {
+            applyPendingLocation(editor, tabId, mountedTab.pendingLocation);
+        } else if (mountedTab?.type === 'console' && tabId === activeTabIdRef.current) {
             editor.focus();
         }
         editor.addAction({
@@ -5223,6 +5327,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fileName,
                 errorMessage: undefined,
                 warningMessage,
+                cancellable: true,
             });
             setExportMenuOpen(false);
 
@@ -5255,12 +5360,72 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         }
     };
 
-    const handleExportCommon = async (format: ResultExportFormat) => {
+    // Excel is binary, so the loaded rows go to the backend, which writes them
+    // with the same cell rules as the streaming export.
+    const handleExportLoadedRowsXlsx = async (result: QueryResult) => {
+        if (!activeTab) return;
+
+        const {extension, filterName} = getExportFileType('xlsx');
+        try {
+            const warningMessage = getLoadedRowsWarning(result);
+            const fileName = buildExportFileName({
+                tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
+                extension,
+            });
+            const usesNativeSaveTarget =
+                platform.negotiation.environment === 'tauri' &&
+                platform.supports('chooseSaveTarget');
+            const target = usesNativeSaveTarget
+                ? await platform.chooseSaveTarget({
+                      suggestedName: fileName,
+                      filters: [{name: filterName, extensions: [extension]}],
+                  })
+                : null;
+            if (usesNativeSaveTarget && !target) return;
+
+            // The backend writes the loaded rows in one blocking task that
+            // `cancel_export` cannot stop, so the dialog offers no Cancel.
+            setExportState({
+                isOpen: true,
+                status: 'exporting',
+                rowsProcessed: result.rows.length,
+                fileName,
+                errorMessage: undefined,
+                warningMessage,
+                cancellable: false,
+            });
+            setExportMenuOpen(false);
+
+            const generated = await client.call('export_rows_to_xlsx', {
+                columns: result.columns,
+                rows: result.rows,
+                ...(target ? {filePath: target.reference} : {}),
+            });
+            await downloadGeneratedFile(client, platform, generated);
+
+            setExportState((prev) => ({
+                ...prev,
+                status: 'completed',
+            }));
+        } catch (e) {
+            setExportState((prev) => ({
+                ...prev,
+                status: 'error',
+                errorMessage: String(e),
+            }));
+        }
+    };
+
+    const handleExportCommon = async (format: EditorExportFormat) => {
         if (!activeTab || !activeConnectionId || !activeExportResult) return;
 
         const scope = resolveExportScope(activeExportResult, exportScope, canStreamActiveResult);
         if (scope === 'loaded') {
-            await handleExportLoadedRows(activeExportResult, format);
+            if (format === 'xlsx') {
+                await handleExportLoadedRowsXlsx(activeExportResult);
+            } else {
+                await handleExportLoadedRows(activeExportResult, format);
+            }
             return;
         }
 
@@ -5272,7 +5437,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             return;
         }
 
-        const extension = format === 'markdown' ? 'md' : format;
+        const {extension, filterName} = getExportFileType(format);
         const effectiveSchema = activeCapabilities?.schemas === true ? activeTab.schema : undefined;
         const tabForQuery = {...activeTab, schema: effectiveSchema};
         // On a multi-result tab, re-run only the active statement.
@@ -5280,7 +5445,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ? activeResultEntry.query
             : activeTab.type === 'table' && activeTab.activeTable
               ? reconstructTableQuery(tabForQuery, activeCapabilities ?? activeDriver ?? undefined)
-              : activeTab.query;
+              : // The editor buffer can hold several statements; export the one
+                // whose result is shown.
+                (lastRunQueryRef.current[activeTab.id] ?? activeTab.query);
 
         if (!query || !query.trim()) return;
 
@@ -5290,7 +5457,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 extension,
             });
             const filter = {
-                name: format === 'markdown' ? 'Markdown' : format.toUpperCase(),
+                name: filterName,
                 extensions: [extension],
             };
             const usesNativeSaveTarget =
@@ -5311,6 +5478,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fileName,
                 errorMessage: undefined,
                 warningMessage: undefined,
+                cancellable: true,
             });
             setExportMenuOpen(false);
 
@@ -5367,6 +5535,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleExportNDJSON = () => handleExportCommon('ndjson');
     const handleExportMarkdown = () => handleExportCommon('markdown');
     const handleExportHtml = () => handleExportCommon('html');
+    const handleExportXlsx = () => handleExportCommon('xlsx');
 
     const handleRunDropdownToggle = useCallback(() => {
         if (!isRunDropdownOpen) {
@@ -6165,6 +6334,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     <span className="flex-1">HTML</span>
                                     <span className="text-xs text-muted">.html</span>
                                 </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={handleExportXlsx}
+                                    className="flex items-center gap-2.5 text-left px-3 py-2 text-sm text-secondary hover:bg-accent-primary/15 hover:text-accent transition-colors whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                                >
+                                    <FileSpreadsheet size={14} className="shrink-0 opacity-80" />
+                                    <span className="flex-1">Excel</span>
+                                    <span className="text-xs text-muted">.xlsx</span>
+                                </button>
                             </div>
                         )}
                     </div>
@@ -6308,6 +6487,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 }}
                                 onRun={handleRunButton}
                                 onRunAll={handleRunAll}
+                                onRunStatement={
+                                    settings.editorStatementRunButtons !== false && !tab.readOnly
+                                        ? (sql) => runFromEditor(sql, tab.id)
+                                        : undefined
+                                }
                                 onRunContextChange={isActive ? handleRunContextChange : undefined}
                                 onMount={(editor, monaco) =>
                                     handleEditorMount(editor, monaco, tab.id)
@@ -6907,44 +7091,36 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         {!showResultChart && (
                                             <div className="flex items-center gap-1 text-secondary">
                                                 <Copy size={13} className="shrink-0" />
-                                                <select
+                                                <Select
+                                                    variant="inline"
                                                     value={copyFormat}
-                                                    onChange={(e) =>
-                                                        setCopyFormat(e.target.value as CopyFormat)
+                                                    onChange={(value) =>
+                                                        setCopyFormat(value as CopyFormat)
                                                     }
-                                                    className="bg-transparent border-none text-[11px] text-secondary hover:text-primary focus:outline-none cursor-pointer appearance-none pr-3 font-medium uppercase tracking-wide"
-                                                    title={t('settings.copyFormat')}
-                                                    style={CHEVRON_SELECT_STYLE}
-                                                >
-                                                    <option value="csv">CSV</option>
-                                                    <option value="json">JSON</option>
-                                                    <option value="sql-insert">SQL INSERT</option>
-                                                    <option value="sql-update">SQL UPDATE</option>
-                                                    <option value="markdown">Markdown</option>
-                                                </select>
+                                                    ariaLabel={t('settings.copyFormat')}
+                                                    searchable={false}
+                                                    options={COPY_FORMAT_OPTIONS}
+                                                    labels={COPY_FORMAT_LABELS}
+                                                    className="w-auto shrink-0"
+                                                    triggerClassName="uppercase tracking-wide"
+                                                />
                                                 {copyFormat === 'csv' && (
-                                                    <select
+                                                    <Select
+                                                        variant="inline"
                                                         value={csvDelimiter}
-                                                        onChange={(e) =>
-                                                            setCsvDelimiter(e.target.value)
-                                                        }
-                                                        className="bg-transparent border-none text-[11px] text-secondary hover:text-primary focus:outline-none cursor-pointer appearance-none pr-3 font-medium tracking-wide"
-                                                        title={t('settings.csvDelimiter')}
-                                                        style={CHEVRON_SELECT_STYLE}
-                                                    >
-                                                        <option value=",">
-                                                            {t('settings.delimiterComma')}
-                                                        </option>
-                                                        <option value=";">
-                                                            {t('settings.delimiterSemicolon')}
-                                                        </option>
-                                                        <option value={'\t'}>
-                                                            {t('settings.delimiterTab')}
-                                                        </option>
-                                                        <option value="|">
-                                                            {t('settings.delimiterPipe')}
-                                                        </option>
-                                                    </select>
+                                                        onChange={setCsvDelimiter}
+                                                        ariaLabel={t('settings.csvDelimiter')}
+                                                        searchable={false}
+                                                        options={CSV_DELIMITER_OPTIONS}
+                                                        labels={{
+                                                            ',': t('settings.delimiterComma'),
+                                                            ';': t('settings.delimiterSemicolon'),
+                                                            '\t': t('settings.delimiterTab'),
+                                                            '|': t('settings.delimiterPipe'),
+                                                        }}
+                                                        className="w-auto shrink-0"
+                                                        triggerClassName="tracking-wide"
+                                                    />
                                                 )}
                                                 {(copyFormat === 'csv' ||
                                                     copyFormat === 'markdown') && (
@@ -7505,7 +7681,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 fileName={exportState.fileName}
                 errorMessage={exportState.errorMessage}
                 warningMessage={exportState.warningMessage}
-                onCancel={cancelExport}
+                onCancel={exportState.cancellable ? cancelExport : undefined}
                 onClose={closeExportModal}
             />
             <LinkedFileConflictModal
