@@ -1467,3 +1467,88 @@ async fn imported_ssh_secrets_create_and_repair_private_file_permissions() {
             .contains("imported-secret"));
     }
 }
+
+#[tokio::test]
+async fn rejected_ssh_jump_chain_import_does_not_overwrite_existing_db_secret() {
+    let (_temp, runtime, secrets) = fixture();
+    secrets.set("connection-1:db", "original-secret").unwrap();
+    let credential_cache = crate::credential_cache::CredentialCache::default();
+    crate::credential_cache::set_db_password_cached(
+        &credential_cache,
+        "connection-1",
+        "original-secret",
+    );
+
+    let mut payload = export_payload(&runtime, false, None).await.unwrap();
+    payload.connections[0].params.password = Some("imported-secret".to_string());
+    payload.connections[0].params.save_in_keychain = Some(true);
+    // 6-hop chain exceeds MAX_SSH_JUMP_HOPS (5).
+    payload.ssh_connections = (0..=6)
+        .map(|idx| SshConnection {
+            id: format!("hop-{idx}"),
+            name: format!("Hop {idx}"),
+            host: format!("hop-{idx}.internal"),
+            port: 22,
+            user: "deploy".to_string(),
+            auth_type: Some("password".to_string()),
+            password: None,
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: None,
+            save_in_keychain: Some(false),
+            jump_host_id: (idx > 0).then(|| format!("hop-{}", idx - 1)),
+        })
+        .collect();
+
+    let err = apply_export_payload(
+        &runtime,
+        &crate::connection_cache::ConnectionCache::default(),
+        &credential_cache,
+        payload,
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("cannot exceed"), "unexpected error: {err}");
+    assert_eq!(
+        secrets.get("connection-1:db").unwrap().as_deref(),
+        Some("original-secret")
+    );
+    assert_eq!(
+        crate::credential_cache::get_db_password_cached(&credential_cache, "connection-1")
+            .as_deref(),
+        Ok("original-secret")
+    );
+}
+
+#[tokio::test]
+async fn plain_db_import_ignores_unrelated_preexisting_broken_ssh_profile() {
+    let (_temp, runtime, _secrets) = fixture();
+    let broken_ssh = vec![SshConnection {
+        id: "broken-local".to_string(),
+        name: "Broken Local".to_string(),
+        host: "broken.internal".to_string(),
+        port: 22,
+        user: "deploy".to_string(),
+        auth_type: Some("password".to_string()),
+        password: None,
+        key_file: None,
+        key_passphrase: None,
+        allow_passphrase_prompt: None,
+        save_in_keychain: Some(false),
+        jump_host_id: Some("missing-bastion".to_string()),
+    }];
+    save_json(&ssh_path(&runtime), &broken_ssh).unwrap();
+
+    let mut payload = export_payload(&runtime, false, None).await.unwrap();
+    payload.ssh_connections.clear();
+    apply_export_payload(
+        &runtime,
+        &crate::connection_cache::ConnectionCache::default(),
+        &crate::credential_cache::CredentialCache::default(),
+        payload,
+        true,
+    )
+    .await
+    .unwrap();
+}

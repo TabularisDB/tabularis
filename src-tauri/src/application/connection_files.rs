@@ -531,13 +531,15 @@ pub async fn apply_export_payload(
     allow_approval_overrides: bool,
 ) -> Result<(), String> {
     crate::persistence::with_connections_file_exclusive(|| {
-        apply_export_payload_locked(
-            runtime,
-            connection_cache,
-            credential_cache,
-            payload,
-            allow_approval_overrides,
-        )
+        crate::application::tunnels::with_ssh_profiles_exclusive(|| {
+            apply_export_payload_locked(
+                runtime,
+                connection_cache,
+                credential_cache,
+                payload,
+                allow_approval_overrides,
+            )
+        })
     })
 }
 
@@ -604,6 +606,31 @@ fn apply_export_payload_locked(
         }
     }
 
+    // Validate imported SSH jump-host links (and any local profiles whose route
+    // traverses them) before writing any connection credentials or files.
+    if !payload.ssh_connections.is_empty() {
+        let mut candidate_ssh = current_ssh.clone();
+        let mut imported_ids: Vec<String> = Vec::with_capacity(payload.ssh_connections.len());
+        for mut connection in payload.ssh_connections.clone() {
+            connection.jump_host_id =
+                crate::application::tunnels::normalize_optional_id(connection.jump_host_id);
+            imported_ids.push(connection.id.clone());
+            if let Some(existing) = candidate_ssh
+                .iter_mut()
+                .find(|existing| existing.id == connection.id)
+            {
+                *existing = connection;
+            } else {
+                candidate_ssh.push(connection);
+            }
+        }
+        let id_refs: Vec<&str> = imported_ids.iter().map(String::as_str).collect();
+        crate::application::tunnels::validate_affected_ssh_jump_chains_for_ids(
+            &id_refs,
+            &candidate_ssh,
+        )?;
+    }
+
     for mut connection in incoming {
         connection.params.normalize_saved_approval();
         if let Some(profile_id) = connection.params.credential_profile_id.as_deref() {
@@ -662,24 +689,6 @@ fn apply_export_payload_locked(
             }
             current.connections.push(connection);
         }
-    }
-
-    // Validate merged SSH jump-host links before writing any secrets or files.
-    {
-        let mut candidate_ssh = current_ssh.clone();
-        for mut connection in payload.ssh_connections.clone() {
-            connection.jump_host_id =
-                crate::application::tunnels::normalize_optional_id(connection.jump_host_id);
-            if let Some(existing) = candidate_ssh
-                .iter_mut()
-                .find(|existing| existing.id == connection.id)
-            {
-                *existing = connection;
-            } else {
-                candidate_ssh.push(connection);
-            }
-        }
-        crate::application::tunnels::validate_all_ssh_jump_chains(&candidate_ssh)?;
     }
 
     for mut connection in payload.ssh_connections {

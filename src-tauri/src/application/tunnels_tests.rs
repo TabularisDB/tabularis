@@ -1073,7 +1073,8 @@ fn ssh_tunnel_lease_tracks_and_discards_parent_jump_hops() {
     let hop_key = &hop_keys[0];
 
     let hop_tunnel = crate::ssh_tunnel::SshTunnel::russh_for_test(41020, true, None);
-    let leaf_tunnel = crate::ssh_tunnel::SshTunnel::russh_for_test(41021, true, None);
+    let mut leaf_tunnel = crate::ssh_tunnel::SshTunnel::russh_for_test(41021, true, None);
+    leaf_tunnel.parent_hops = vec![(hop_key.clone(), hop_tunnel.generation)];
     cache(hop_key, hop_tunnel.clone());
     cache(&leaf_key, leaf_tunnel.clone());
 
@@ -1089,6 +1090,104 @@ fn ssh_tunnel_lease_tracks_and_discards_parent_jump_hops() {
     assert!(!hop_tunnel.is_alive());
     assert_eq!(cached_port(&leaf_key), None);
     assert_eq!(cached_port(hop_key), None);
+}
+
+#[test]
+fn discard_ssh_tunnel_preserves_shared_and_replaced_parent_hops() {
+    let shared_hop_key = "test-shared-hop-key";
+    let leaf_a_key = "test-shared-leaf-a";
+    let leaf_b_key = "test-shared-leaf-b";
+
+    let hop_gen1 = crate::ssh_tunnel::SshTunnel::russh_for_test(41030, true, None);
+    let mut leaf_a = crate::ssh_tunnel::SshTunnel::russh_for_test(41031, true, None);
+    leaf_a.parent_hops = vec![(shared_hop_key.to_string(), hop_gen1.generation)];
+    let mut leaf_b = crate::ssh_tunnel::SshTunnel::russh_for_test(41032, true, None);
+    leaf_b.parent_hops = vec![(shared_hop_key.to_string(), hop_gen1.generation)];
+
+    cache(shared_hop_key, hop_gen1.clone());
+    cache(leaf_a_key, leaf_a.clone());
+    cache(leaf_b_key, leaf_b.clone());
+
+    // Discarding leaf A must not stop the shared parent hop while leaf B is still live.
+    let lease_a = TunnelLease {
+        key: leaf_a_key.to_string(),
+        generation: leaf_a.generation,
+        parent_hops: leaf_a.parent_hops.clone(),
+    };
+    assert!(discard_ssh_tunnel(&lease_a));
+    assert!(!leaf_a.is_alive());
+    assert!(hop_gen1.is_alive());
+    assert_eq!(cached_port(shared_hop_key), Some(41030));
+
+    // If the parent hop was replaced by a newer generation, discarding leaf B
+    // (which recorded hop_gen1) must not stop hop_gen2.
+    let hop_gen2 = crate::ssh_tunnel::SshTunnel::russh_for_test(41033, true, None);
+    hop_gen1.stop();
+    cache(shared_hop_key, hop_gen2.clone());
+
+    let lease_b = TunnelLease {
+        key: leaf_b_key.to_string(),
+        generation: leaf_b.generation,
+        parent_hops: leaf_b.parent_hops.clone(),
+    };
+    assert!(discard_ssh_tunnel(&lease_b));
+    assert!(!leaf_b.is_alive());
+    assert!(hop_gen2.is_alive());
+    assert_eq!(cached_port(shared_hop_key), Some(41033));
+    forget(shared_hop_key);
+}
+
+#[test]
+fn jump_chain_hop_keys_include_profile_id_for_same_endpoint() {
+    let hop_a = SshJumpHop {
+        id: "profile-a".to_string(),
+        host: "bastion.internal".to_string(),
+        port: 22,
+        user: "deploy".to_string(),
+        password: None,
+        key_file: Some("/tmp/key_a".to_string()),
+        key_passphrase: None,
+        allow_passphrase_prompt: None,
+    };
+    let hop_b = SshJumpHop {
+        id: "profile-b".to_string(),
+        key_file: Some("/tmp/key_b".to_string()),
+        ..hop_a.clone()
+    };
+    let keys_a = jump_chain_hop_keys(&[hop_a], "target.internal", 22, None);
+    let keys_b = jump_chain_hop_keys(&[hop_b], "target.internal", 22, None);
+    assert_ne!(keys_a, keys_b);
+}
+
+#[test]
+fn padded_stored_jump_host_ids_still_block_delete_and_validate_descendants() {
+    let (_temp, runtime) = fixture();
+    let root = save_ssh_connection(&runtime, "Root".to_string(), ssh_input(), false).unwrap();
+    let child = save_ssh_connection(&runtime, "Child".to_string(), ssh_input(), false).unwrap();
+
+    let path = ssh_path(&runtime);
+    let mut stored: Vec<SshConnection> = load_json(&path).unwrap();
+    stored
+        .iter_mut()
+        .find(|c| c.id == child.id)
+        .unwrap()
+        .jump_host_id = Some(format!("  {}  ", root.id));
+    save_json(&path, &stored).unwrap();
+
+    let err = delete_ssh_connection(&runtime, &root.id).unwrap_err();
+    assert!(err.contains("Child"), "expected delete block, got: {err}");
+
+    let mut cycle_update = ssh_input();
+    cycle_update.jump_host_id = Some(child.id.clone());
+    let err = update_ssh_connection(
+        &runtime,
+        root.id.clone(),
+        "Root".to_string(),
+        cycle_update,
+        false,
+    )
+    .unwrap_err();
+    assert!(err.contains("cycle"), "expected cycle error, got: {err}");
 }
 
 #[test]

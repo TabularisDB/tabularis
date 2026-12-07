@@ -253,9 +253,33 @@ describe('SshConnectionsManager', () => {
         await screen.findByText('Broken Gate');
         fireEvent.click(screen.getByTitle('sshConnections.edit'));
 
-        expect(
-            screen.getByRole('button', {name: 'sshConnections.jumpHostUnavailable'}),
-        ).toBeInTheDocument();
+        const jumpSelect = screen.getByLabelText('sshConnections.jumpHost');
+        expect(jumpSelect).toHaveTextContent('sshConnections.jumpHostUnavailable');
+    });
+
+    it('clears and ignores stale SSH test results when the jump host changes', async () => {
+        let resolveFirstTest: ((value: string) => void) | undefined;
+        sshMocks.testSshConnection.mockImplementationOnce(
+            () =>
+                new Promise<string>((resolve) => {
+                    resolveFirstTest = resolve;
+                }),
+        );
+
+        render(<SshConnectionsManager />);
+        await screen.findByText('Prod bastion');
+        fireEvent.click(screen.getByText('sshConnections.createNew'));
+
+        fireEvent.click(screen.getByRole('button', {name: 'newConnection.testConnection'}));
+
+        // Change jump host while the first test is still in flight.
+        fireEvent.click(screen.getByLabelText('sshConnections.jumpHost'));
+        fireEvent.click(screen.getByText('Prod bastion (deploy@bastion.example.com:22)'));
+
+        resolveFirstTest?.('Direct route succeeded');
+        await waitFor(() => {
+            expect(screen.queryByText('Direct route succeeded')).not.toBeInTheDocument();
+        });
     });
 
     it('saves selected jump_host_id when creating a profile', async () => {
@@ -288,7 +312,7 @@ describe('SshConnectionsManager', () => {
         });
 
         // Open jump-host Select and choose Prod bastion
-        fireEvent.click(screen.getByRole('button', {name: 'sshConnections.jumpHostNone'}));
+        fireEvent.click(screen.getByLabelText('sshConnections.jumpHost'));
         fireEvent.click(screen.getByText('Prod bastion (deploy@bastion.example.com:22)'));
 
         fireEvent.click(screen.getByRole('button', {name: 'sshConnections.save'}));

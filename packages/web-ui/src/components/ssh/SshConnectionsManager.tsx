@@ -1,4 +1,4 @@
-import {useState, useEffect, useCallback} from 'react';
+import {useState, useEffect, useCallback, useId, useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Plus, Edit2, Trash2, Check, Loader2, Zap, XCircle, Eye, EyeOff, X} from 'lucide-react';
 import {
@@ -96,6 +96,9 @@ interface SshConnectionsManagerProps {
 export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsManagerProps) {
     const client = useTabularisClient();
     const {t} = useTranslation();
+    const jumpHostSelectId = useId();
+    const jumpHostHintId = useId();
+    const testRequestIdRef = useRef(0);
     const [connections, setConnections] = useState<SshConnection[]>([]);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [isCreating, setIsCreating] = useState(false);
@@ -137,9 +140,15 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
 
     const updateField = (field: keyof SshConnection, value: SshConnection[keyof SshConnection]) => {
         setFormData((prev) => ({...prev, [field]: value}));
+        if (field === 'jump_host_id') {
+            testRequestIdRef.current += 1;
+            setTestStatus('idle');
+            setTestMessage('');
+        }
     };
 
     const resetForm = () => {
+        testRequestIdRef.current += 1;
         setFormData({
             port: 22,
             auth_type: 'password',
@@ -154,6 +163,7 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
     };
 
     const handleTest = async () => {
+        const requestId = ++testRequestIdRef.current;
         setTestStatus('testing');
         setTestMessage('');
 
@@ -188,9 +198,11 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
             }
 
             const result = await testSshConnection(testData, {}, client);
+            if (testRequestIdRef.current !== requestId) return;
             setTestStatus('success');
             setTestMessage(result);
         } catch (error) {
+            if (testRequestIdRef.current !== requestId) return;
             console.error('SSH test failed:', error);
             setTestStatus('error');
             setTestMessage(toErrorMessage(error));
@@ -253,6 +265,9 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
     };
 
     const handleEdit = (conn: SshConnection) => {
+        testRequestIdRef.current += 1;
+        setTestStatus('idle');
+        setTestMessage('');
         // Determine auth_type for backward compatibility
         const auth_type =
             conn.auth_type ||
@@ -519,15 +534,19 @@ export function SshConnectionsManager({confirmOverlayClassName}: SshConnectionsM
                     />
 
                     <div className="flex flex-col">
-                        <label className={LabelClass}>{t('sshConnections.jumpHost')}</label>
+                        <label htmlFor={jumpHostSelectId} className={LabelClass}>
+                            {t('sshConnections.jumpHost')}
+                        </label>
                         <Select
+                            id={jumpHostSelectId}
+                            ariaDescribedBy={jumpHostHintId}
                             value={selectedJumpHostId}
                             options={jumpHostOptions}
                             labels={jumpHostLabels}
                             onChange={(val) => updateField('jump_host_id', val || undefined)}
                             searchable={false}
                         />
-                        <span className="text-xs text-muted mt-1">
+                        <span id={jumpHostHintId} className="text-xs text-muted mt-1">
                             {t('sshConnections.jumpHostHint')}
                         </span>
                     </div>

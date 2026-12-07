@@ -130,10 +130,11 @@ function countOutgoingJumpHops(
     while (currentId) {
         if (visited.has(currentId)) return null;
         visited.add(currentId);
+        const next = byId.get(currentId);
+        if (!next) return null;
         hops += 1;
         if (hops > MAX_SSH_JUMP_HOPS) return null;
-        const next = byId.get(currentId);
-        currentId = next?.jump_host_id?.trim() || undefined;
+        currentId = next.jump_host_id?.trim() || undefined;
     }
     return hops;
 }
@@ -146,7 +147,7 @@ function maxUpstreamDependentsDepth(targetId: string, connections: SshConnection
         const current = queue.shift()!;
         if (current.depth > maxDepth) maxDepth = current.depth;
         for (const conn of connections) {
-            if (conn.jump_host_id === current.id && !visited.has(conn.id)) {
+            if (conn.jump_host_id?.trim() === current.id && !visited.has(conn.id)) {
                 visited.add(conn.id);
                 queue.push({id: conn.id, depth: current.depth + 1});
             }

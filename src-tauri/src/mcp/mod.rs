@@ -213,6 +213,11 @@ async fn expand_ssh_params_for_mcp(
         message,
         data: None,
     })?;
+    // MCP runs headless without the desktop/web askpass UI bridge; disable UI
+    // prompting so agent/unencrypted-key/saved-secret auth still proceeds.
+    for hop in &mut expanded.ssh_jump_chain {
+        hop.allow_passphrase_prompt = Some(false);
+    }
 
     expanded.ssh_host = Some(ssh.host);
     expanded.ssh_port = Some(ssh.port);
@@ -223,7 +228,7 @@ async fn expand_ssh_params_for_mcp(
     expanded.ssh_password = ssh.password;
     expanded.ssh_key_file = ssh.key_file;
     expanded.ssh_key_passphrase = ssh.key_passphrase;
-    expanded.ssh_allow_passphrase_prompt = ssh.allow_passphrase_prompt;
+    expanded.ssh_allow_passphrase_prompt = Some(false);
 
     Ok(expanded)
 }

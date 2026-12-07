@@ -20,6 +20,10 @@ const DESKTOP_ASKPASS_TIMEOUT: Duration = Duration::from_secs(300);
 const DEFAULT_REMOTE_PORT: u16 = 3306;
 pub const MAX_SSH_JUMP_HOPS: usize = 5;
 
+pub(crate) fn normalized_id_ref(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|s| !s.is_empty())
+}
+
 pub(crate) fn normalize_optional_id(value: Option<String>) -> Option<String> {
     value.and_then(|s| {
         let trimmed = s.trim();
@@ -29,6 +33,18 @@ pub(crate) fn normalize_optional_id(value: Option<String>) -> Option<String> {
             Some(trimmed.to_string())
         }
     })
+}
+
+/// Serializes read-validate-write mutations on `ssh_connections.json` and its
+/// keychain entries so concurrent save/update/delete/import calls cannot
+/// clobber one another or restore a deleted bastion.
+pub(crate) fn with_ssh_profiles_exclusive<T>(operation: impl FnOnce() -> T) -> T {
+    static SSH_PROFILES_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = SSH_PROFILES_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    operation()
 }
 
 pub(crate) fn resolve_ssh_jump_chain(
@@ -82,25 +98,23 @@ pub(crate) fn resolve_ssh_jump_chain(
     Ok(chain_innermost_first)
 }
 
-pub(crate) fn validate_all_ssh_jump_chains(all: &[SshConnection]) -> Result<(), String> {
-    for connection in all {
-        resolve_ssh_jump_chain(
-            Some(&connection.id),
-            connection.jump_host_id.as_deref(),
-            all,
-        )?;
-    }
-    Ok(())
-}
-
-fn validate_affected_ssh_jump_chains(edited_id: &str, all: &[SshConnection]) -> Result<(), String> {
+pub(crate) fn validate_affected_ssh_jump_chains_for_ids(
+    edited_ids: &[&str],
+    all: &[SshConnection],
+) -> Result<(), String> {
     let mut affected: HashSet<&str> = HashSet::new();
-    let mut queue: Vec<&str> = vec![edited_id];
-    affected.insert(edited_id);
+    let mut queue: Vec<&str> = Vec::new();
+    for id in edited_ids {
+        if let Some(norm) = normalized_id_ref(Some(id)) {
+            if affected.insert(norm) {
+                queue.push(norm);
+            }
+        }
+    }
 
     while let Some(current) = queue.pop() {
         for connection in all {
-            if connection.jump_host_id.as_deref() == Some(current)
+            if normalized_id_ref(connection.jump_host_id.as_deref()) == Some(current)
                 && affected.insert(connection.id.as_str())
             {
                 queue.push(connection.id.as_str());
@@ -333,21 +347,23 @@ pub fn save_ssh_connection(
 ) -> Result<SshConnection, String> {
     ssh.jump_host_id = normalize_optional_id(ssh.jump_host_id);
     validate_ssh_input(&name, &ssh)?;
-    let path = ssh_path(runtime);
-    let mut connections: Vec<SshConnection> = load_json(&path)?;
-    resolve_ssh_jump_chain(None, ssh.jump_host_id.as_deref(), &connections)?;
-    let id = Uuid::new_v4().to_string();
-    let input_password = ssh.password.clone();
-    let input_passphrase = ssh.key_passphrase.clone();
-    let connection = persist_ssh_input(runtime, id, name, ssh, None)?;
-    connections.push(connection.clone());
-    save_json(&path, &connections)?;
-    Ok(with_input_secrets(
-        redact_ssh(connection, reveal_secrets),
-        reveal_secrets,
-        input_password,
-        input_passphrase,
-    ))
+    with_ssh_profiles_exclusive(|| {
+        let path = ssh_path(runtime);
+        let mut connections: Vec<SshConnection> = load_json(&path)?;
+        resolve_ssh_jump_chain(None, ssh.jump_host_id.as_deref(), &connections)?;
+        let id = Uuid::new_v4().to_string();
+        let input_password = ssh.password.clone();
+        let input_passphrase = ssh.key_passphrase.clone();
+        let connection = persist_ssh_input(runtime, id, name, ssh, None)?;
+        connections.push(connection.clone());
+        save_json(&path, &connections)?;
+        Ok(with_input_secrets(
+            redact_ssh(connection, reveal_secrets),
+            reveal_secrets,
+            input_password,
+            input_passphrase,
+        ))
+    })
 }
 
 pub fn update_ssh_connection(
@@ -359,54 +375,62 @@ pub fn update_ssh_connection(
 ) -> Result<SshConnection, String> {
     ssh.jump_host_id = normalize_optional_id(ssh.jump_host_id);
     validate_ssh_input(&name, &ssh)?;
-    let path = ssh_path(runtime);
-    let mut connections: Vec<SshConnection> = load_json(&path)?;
-    let index = connections
-        .iter()
-        .position(|connection| connection.id == id)
-        .ok_or_else(|| "SSH connection not found".to_string())?;
-    let mut candidate_connections = connections.clone();
-    candidate_connections[index].jump_host_id = ssh.jump_host_id.clone();
-    validate_affected_ssh_jump_chains(&id, &candidate_connections)?;
-    let previous = connections[index].clone();
-    let input_password = ssh.password.clone();
-    let input_passphrase = ssh.key_passphrase.clone();
-    let connection = persist_ssh_input(runtime, id, name, ssh, Some(&previous))?;
-    connections[index] = connection.clone();
-    save_json(&path, &connections)?;
-    Ok(with_input_secrets(
-        redact_ssh(connection, reveal_secrets),
-        reveal_secrets,
-        input_password,
-        input_passphrase,
-    ))
+    with_ssh_profiles_exclusive(|| {
+        let path = ssh_path(runtime);
+        let mut connections: Vec<SshConnection> = load_json(&path)?;
+        let index = connections
+            .iter()
+            .position(|connection| connection.id == id)
+            .ok_or_else(|| "SSH connection not found".to_string())?;
+        let mut candidate_connections = connections.clone();
+        candidate_connections[index].jump_host_id = ssh.jump_host_id.clone();
+        validate_affected_ssh_jump_chains_for_ids(&[id.as_str()], &candidate_connections)?;
+        let previous = connections[index].clone();
+        let input_password = ssh.password.clone();
+        let input_passphrase = ssh.key_passphrase.clone();
+        let connection = persist_ssh_input(runtime, id, name, ssh, Some(&previous))?;
+        connections[index] = connection.clone();
+        save_json(&path, &connections)?;
+        Ok(with_input_secrets(
+            redact_ssh(connection, reveal_secrets),
+            reveal_secrets,
+            input_password,
+            input_passphrase,
+        ))
+    })
 }
 
 pub fn delete_ssh_connection(runtime: &RuntimeContext, id: &str) -> Result<(), String> {
-    let path = ssh_path(runtime);
-    if !path.exists() {
-        return Ok(());
-    }
-    let mut connections: Vec<SshConnection> = load_json(&path)?;
-    let dependents: Vec<String> = connections
-        .iter()
-        .filter(|connection| connection.id != id && connection.jump_host_id.as_deref() == Some(id))
-        .map(|connection| connection.name.clone())
-        .collect();
-    if !dependents.is_empty() {
-        return Err(format!(
-            "Cannot delete SSH profile because it is used as a jump host by: {}",
-            dependents.join(", ")
-        ));
-    }
-    connections.retain(|connection| connection.id != id);
-    runtime
-        .secrets
-        .delete(&secret_account(id, SSH_SECRET_SUFFIX))?;
-    runtime
-        .secrets
-        .delete(&secret_account(id, SSH_PASSPHRASE_SUFFIX))?;
-    save_json(&path, &connections)
+    with_ssh_profiles_exclusive(|| {
+        let path = ssh_path(runtime);
+        if !path.exists() {
+            return Ok(());
+        }
+        let mut connections: Vec<SshConnection> = load_json(&path)?;
+        let target_id = normalized_id_ref(Some(id)).unwrap_or(id);
+        let dependents: Vec<String> = connections
+            .iter()
+            .filter(|connection| {
+                connection.id != target_id
+                    && normalized_id_ref(connection.jump_host_id.as_deref()) == Some(target_id)
+            })
+            .map(|connection| connection.name.clone())
+            .collect();
+        if !dependents.is_empty() {
+            return Err(format!(
+                "Cannot delete SSH profile because it is used as a jump host by: {}",
+                dependents.join(", ")
+            ));
+        }
+        connections.retain(|connection| connection.id != target_id);
+        runtime
+            .secrets
+            .delete(&secret_account(target_id, SSH_SECRET_SUFFIX))?;
+        runtime
+            .secrets
+            .delete(&secret_account(target_id, SSH_PASSPHRASE_SUFFIX))?;
+        save_json(&path, &connections)
+    })
 }
 
 pub async fn test_ssh_connection(
@@ -879,7 +903,11 @@ fn jump_chain_hop_keys(
             host: next_host.to_string(),
             port: next_port,
         };
-        let base = crate::ssh_tunnel::build_tunnel_key(&hop.user, &hop.host, hop.port, &hop_target);
+        let base = format!(
+            "{}|id:{}",
+            crate::ssh_tunnel::build_tunnel_key(&hop.user, &hop.host, hop.port, &hop_target),
+            hop.id
+        );
         let hop_key = if idx == 0 {
             append_proxy_suffix(base, proxy)
         } else {
@@ -982,9 +1010,10 @@ fn open_ssh_jump_chain(
     final_port: u16,
     proxy: Option<&crate::proxy::ProxyEndpoint>,
     hop_askpass: Option<HopAskpassFactory<'_>>,
-) -> Result<(String, u16), String> {
+) -> Result<((String, u16), Vec<(String, u64)>), String> {
     let hop_keys = jump_chain_hop_keys(hops, final_host, final_port, proxy);
     let mut upstream: Option<(String, u16)> = None;
+    let mut opened_hops: Vec<(String, u64)> = Vec::with_capacity(hops.len());
 
     for (idx, (hop, hop_key)) in hops.iter().zip(hop_keys).enumerate() {
         let (next_host, next_port) = hops
@@ -995,6 +1024,7 @@ fn open_ssh_jump_chain(
             host: next_host.to_string(),
             port: next_port,
         };
+        let hop_parents = opened_hops.clone();
 
         let tunnel = open_shared_tunnel(&hop_key, || {
             let (tcp_host, tcp_port) = if idx == 0 {
@@ -1030,7 +1060,7 @@ fn open_ssh_jump_chain(
                 next_host,
                 next_port
             );
-            crate::ssh_tunnel::SshTunnel::new_with_target(
+            let mut hop_tunnel = crate::ssh_tunnel::SshTunnel::new_with_target(
                 &hop.host,
                 hop.port,
                 &hop.user,
@@ -1042,13 +1072,17 @@ fn open_ssh_jump_chain(
                 askpass,
                 tcp_host.as_deref(),
                 tcp_port,
-            )
+            )?;
+            hop_tunnel.parent_hops = hop_parents;
+            Ok(hop_tunnel)
         })?;
 
+        opened_hops.push((hop_key, tunnel.generation));
         upstream = Some(("127.0.0.1".to_string(), tunnel.local_port));
     }
 
-    upstream.ok_or_else(|| "Empty SSH jump-host chain".to_string())
+    let endpoint = upstream.ok_or_else(|| "Empty SSH jump-host chain".to_string())?;
+    Ok((endpoint, opened_hops))
 }
 
 fn open_ssh_tunnel(
@@ -1061,15 +1095,15 @@ fn open_ssh_tunnel(
     let ssh_host = params.ssh_host.as_deref().ok_or("Missing SSH Host")?;
     let ssh_port = params.ssh_port.unwrap_or(22);
     let ssh_user = params.ssh_user.as_deref().ok_or("Missing SSH User")?;
-    let (tcp_host, tcp_port) = if !params.ssh_jump_chain.is_empty() {
-        let (host, port) = open_ssh_jump_chain(
+    let ((tcp_host, tcp_port), parent_hops) = if !params.ssh_jump_chain.is_empty() {
+        let ((host, port), hops) = open_ssh_jump_chain(
             &params.ssh_jump_chain,
             ssh_host,
             ssh_port,
             proxy.as_ref(),
             hop_askpass,
         )?;
-        (Some(host), Some(port))
+        ((Some(host), Some(port)), hops)
     } else if let Some(proxy) = proxy {
         let fwd_port = crate::proxy::ensure_forward(&proxy, ssh_host, ssh_port)?;
         log::info!(
@@ -1078,9 +1112,9 @@ fn open_ssh_tunnel(
             ssh_port,
             fwd_port
         );
-        (Some("127.0.0.1".to_string()), Some(fwd_port))
+        ((Some("127.0.0.1".to_string()), Some(fwd_port)), Vec::new())
     } else {
-        (None, None)
+        ((None, None), Vec::new())
     };
 
     log::info!(
@@ -1090,7 +1124,7 @@ fn open_ssh_tunnel(
         ssh_port
     );
     let allow_prompt = params.ssh_allow_passphrase_prompt.unwrap_or(false);
-    let tunnel = crate::ssh_tunnel::SshTunnel::new_with_target(
+    let mut tunnel = crate::ssh_tunnel::SshTunnel::new_with_target(
         ssh_host,
         ssh_port,
         ssh_user,
@@ -1107,6 +1141,7 @@ fn open_ssh_tunnel(
         eprintln!("[Connection Error] SSH Tunnel setup failed: {}", e);
         e
     })?;
+    tunnel.parent_hops = parent_hops;
     log::info!(
         "SSH tunnel created successfully on port {}",
         tunnel.local_port
@@ -1161,30 +1196,19 @@ pub(crate) fn ssh_tunnel_lease(params: &ConnectionParams) -> Option<TunnelLease>
     if !params.ssh_enabled.unwrap_or(false) || ensure_single_tunnel(params).is_err() {
         return None;
     }
-    let (_, proxy, key) = ssh_tunnel_route(params).ok()?;
+    let (_, _, key) = ssh_tunnel_route(params).ok()?;
     let tunnels = crate::ssh_tunnel::get_tunnels().lock().unwrap();
-    let generation = tunnels.get(&key)?.generation;
-    let parent_hops = if params.ssh_jump_chain.is_empty() {
-        Vec::new()
-    } else if let Some(ssh_host) = params.ssh_host.as_deref() {
-        let ssh_port = params.ssh_port.unwrap_or(22);
-        jump_chain_hop_keys(&params.ssh_jump_chain, ssh_host, ssh_port, proxy.as_ref())
-            .into_iter()
-            .filter_map(|hop_key| tunnels.get(&hop_key).map(|t| (hop_key, t.generation)))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let tunnel = tunnels.get(&key)?;
     Some(TunnelLease {
         key,
-        generation,
-        parent_hops,
+        generation: tunnel.generation,
+        parent_hops: tunnel.parent_hops.clone(),
     })
 }
 
-/// Stops and uncaches the tunnel `lease` names and its leased parent jump hops.
-/// Returns false, touching nothing, when the leaf tunnel was already replaced
-/// or removed.
+/// Stops and uncaches the tunnel `lease` names and any leased parent jump hops
+/// that are no longer referenced by another live cached tunnel. Returns false,
+/// touching nothing, when the leaf tunnel was already replaced or removed.
 pub(crate) fn discard_ssh_tunnel(lease: &TunnelLease) -> bool {
     let mut tunnels = crate::ssh_tunnel::get_tunnels().lock().unwrap();
     if tunnels.get(&lease.key).map(|t| t.generation) != Some(lease.generation) {
@@ -1194,6 +1218,16 @@ pub(crate) fn discard_ssh_tunnel(lease: &TunnelLease) -> bool {
         tunnel.stop();
     }
     for (hop_key, hop_generation) in lease.parent_hops.iter().rev() {
+        let still_shared = tunnels.values().any(|other| {
+            other.is_alive()
+                && other
+                    .parent_hops
+                    .iter()
+                    .any(|(k, g)| k == hop_key && g == hop_generation)
+        });
+        if still_shared {
+            continue;
+        }
         if tunnels.get(hop_key).map(|t| t.generation) == Some(*hop_generation) {
             if let Some(tunnel) = tunnels.remove(hop_key) {
                 tunnel.stop();

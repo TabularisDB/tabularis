@@ -111,6 +111,9 @@ pub struct SshTunnel {
     /// Unique per opened tunnel, so a tunnel replaced under the same cache
     /// key can be told apart from the one a connection used.
     pub generation: u64,
+    /// Ordered `(cache_key, generation)` pairs for any jump-host hops this
+    /// tunnel dialed through when opened.
+    pub(crate) parent_hops: Vec<(String, u64)>,
     backend: TunnelBackend,
 }
 
@@ -342,19 +345,26 @@ impl SshTunnel {
 
         let via_proxy_forward = connect_host != ssh_host || connect_port != ssh_port;
         let destination = if !ssh_user.trim().is_empty() {
-            format!("{}@{}", ssh_user, connect_host)
+            format!("{}@{}", ssh_user, ssh_host)
         } else {
-            connect_host.to_string()
+            ssh_host.to_string()
         };
 
-        if connect_port != DEFAULT_SSH_PORT {
+        if via_proxy_forward || connect_port != DEFAULT_SSH_PORT {
             args.push("-p".to_string());
             args.push(connect_port.to_string());
         }
 
         if via_proxy_forward {
-            // Dial the local proxy forward, but look up host keys under the
-            // real bastion name (and port when non-default).
+            // Keep the logical bastion name as the SSH destination so ~/.ssh/config
+            // Host blocks still match, while routing TCP to the local forward and
+            // checking host keys under the logical bastion identity.
+            args.push("-o".to_string());
+            args.push(format!("Hostname={}", connect_host));
+            args.push("-o".to_string());
+            args.push("ProxyJump=none".to_string());
+            args.push("-o".to_string());
+            args.push("ProxyCommand=none".to_string());
             args.push("-o".to_string());
             args.push(host_key_alias_arg(ssh_host, ssh_port));
         }
@@ -500,6 +510,7 @@ impl SshTunnel {
             local_port,
             socks5_credentials: None,
             generation: next_generation(),
+            parent_hops: Vec::new(),
             backend: TunnelBackend::SystemSsh(child_arc),
         })
     }
@@ -759,6 +770,7 @@ impl SshTunnel {
                 local_port,
                 socks5_credentials,
                 generation: next_generation(),
+                parent_hops: Vec::new(),
                 backend: TunnelBackend::Russh(running),
             }),
             Ok(Err(err)) => Err(err),
@@ -807,6 +819,7 @@ impl SshTunnel {
             local_port,
             socks5_credentials,
             generation: next_generation(),
+            parent_hops: Vec::new(),
             backend: TunnelBackend::Russh(Arc::new(AtomicBool::new(running))),
         }
     }
@@ -933,9 +946,9 @@ fn build_test_ssh_system_args(
     connect_port: u16,
 ) -> Vec<String> {
     let via_forward = connect_host != ssh_host || connect_port != ssh_port;
-    let destination = format!("{}@{}", ssh_user, connect_host);
+    let destination = format!("{}@{}", ssh_user, ssh_host);
 
-    let mut args = Vec::with_capacity(18);
+    let mut args = Vec::with_capacity(24);
     args.extend([
         "-o".to_string(),
         batch_mode_arg(
@@ -950,12 +963,18 @@ fn build_test_ssh_system_args(
         "StrictHostKeyChecking=accept-new".to_string(),
     ]);
 
-    if connect_port != DEFAULT_SSH_PORT {
+    if via_forward || connect_port != DEFAULT_SSH_PORT {
         args.push("-p".to_string());
         args.push(connect_port.to_string());
     }
 
     if via_forward {
+        args.push("-o".to_string());
+        args.push(format!("Hostname={}", connect_host));
+        args.push("-o".to_string());
+        args.push("ProxyJump=none".to_string());
+        args.push("-o".to_string());
+        args.push("ProxyCommand=none".to_string());
         args.push("-o".to_string());
         args.push(host_key_alias_arg(ssh_host, ssh_port));
     }
@@ -1434,6 +1453,7 @@ mod tests {
                 local_port: 0,
                 socks5_credentials: None,
                 generation: next_generation(),
+                parent_hops: Vec::new(),
                 backend: TunnelBackend::SystemSsh(Arc::new(Mutex::new(child))),
             };
             assert!(tunnel.is_alive());
@@ -1713,8 +1733,11 @@ mod tests {
             );
             assert!(args.contains(&"-p".to_string()));
             assert!(args.contains(&"54321".to_string()));
+            assert!(args.contains(&"Hostname=127.0.0.1".to_string()));
+            assert!(args.contains(&"ProxyJump=none".to_string()));
+            assert!(args.contains(&"ProxyCommand=none".to_string()));
             assert!(args.contains(&"HostKeyAlias=db-bastion.internal".to_string()));
-            assert!(args.contains(&"deploy@127.0.0.1".to_string()));
+            assert!(args.contains(&"deploy@db-bastion.internal".to_string()));
         }
 
         #[test]
@@ -1732,7 +1755,9 @@ mod tests {
             );
             assert!(args.contains(&"-p".to_string()));
             assert!(args.contains(&"54321".to_string()));
+            assert!(args.contains(&"Hostname=127.0.0.1".to_string()));
             assert!(args.contains(&"HostKeyAlias=[db-bastion.internal]:2222".to_string()));
+            assert!(args.contains(&"deploy@db-bastion.internal".to_string()));
         }
     }
 }

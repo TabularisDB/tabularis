@@ -189,7 +189,6 @@ pub fn apply(
                 &payload.ssh_connections,
                 &mut ssh_ids,
                 &mut out.ssh_connections,
-                &mut HashSet::new(),
             ) {
                 new_conn.params.ssh_connection_id = Some(remapped_id);
             }
@@ -262,27 +261,52 @@ fn remap_ssh_chain(
     source: &[crate::models::SshConnection],
     ssh_ids: &mut HashMap<String, String>,
     out: &mut Vec<crate::models::SshConnection>,
-    visiting: &mut HashSet<String>,
 ) -> Option<String> {
-    if let Some(existing) = ssh_ids.get(old_id) {
+    let start_id = crate::application::tunnels::normalized_id_ref(Some(old_id))?;
+    if let Some(existing) = ssh_ids.get(start_id) {
         return Some(existing.clone());
     }
-    if !visiting.insert(old_id.to_string()) {
+
+    // Walk iteratively and cap at one hop beyond MAX_SSH_JUMP_HOPS so deep
+    // imports cannot overflow the stack while still preserving an over-limit
+    // chain for downstream validation to reject explicitly.
+    let max_nodes = crate::application::tunnels::MAX_SSH_JUMP_HOPS + 2;
+    let mut chain: Vec<&crate::models::SshConnection> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut current_id = Some(start_id);
+    let mut tail_remapped_jump: Option<String> = None;
+
+    while let Some(id) = current_id {
+        if let Some(existing) = ssh_ids.get(id) {
+            tail_remapped_jump = Some(existing.clone());
+            break;
+        }
+        if !seen.insert(id) || chain.len() >= max_nodes {
+            break;
+        }
+        let Some(ssh) = source.iter().find(|s| s.id == id) else {
+            break;
+        };
+        chain.push(ssh);
+        current_id = crate::application::tunnels::normalized_id_ref(ssh.jump_host_id.as_deref());
+    }
+
+    if chain.is_empty() {
         return None;
     }
-    let ssh = source.iter().find(|s| s.id == old_id)?;
-    let remapped_jump = ssh
-        .jump_host_id
-        .as_deref()
-        .and_then(|jump_id| remap_ssh_chain(jump_id, source, ssh_ids, out, visiting));
-    let fresh_id = new_id();
-    let mut ssh_clone = ssh.clone();
-    ssh_clone.id = fresh_id.clone();
-    ssh_clone.jump_host_id = remapped_jump;
-    ssh_ids.insert(old_id.to_string(), fresh_id.clone());
-    out.push(ssh_clone);
-    visiting.remove(old_id);
-    Some(fresh_id)
+
+    let mut next_jump_id = tail_remapped_jump;
+    for ssh in chain.into_iter().rev() {
+        let fresh_id = new_id();
+        let mut ssh_clone = ssh.clone();
+        ssh_clone.id = fresh_id.clone();
+        ssh_clone.jump_host_id = next_jump_id;
+        ssh_ids.insert(ssh.id.clone(), fresh_id.clone());
+        out.push(ssh_clone);
+        next_jump_id = Some(fresh_id);
+    }
+
+    next_jump_id
 }
 
 #[cfg(test)]
@@ -590,5 +614,49 @@ mod tests {
             out.connections[0].params.ssh_connection_id.as_deref(),
             Some(imported_target.id.as_str())
         );
+    }
+
+    #[test]
+    fn apply_normalizes_padded_jump_host_id_and_preserves_over_limit_chain_for_validation() {
+        let mut c = conn("c1", "db", "db.internal", "app", None);
+        c.params.ssh_connection_id = Some("  ssh-6  ".into());
+        let mut p = payload(vec![], vec![c]);
+        // Build a 6-hop chain (7 profiles: ssh-0 <- ssh-1 <- ... <- ssh-6) with padded jump IDs.
+        for idx in 0..=6 {
+            p.ssh_connections.push(SshConnection {
+                id: format!("ssh-{idx}"),
+                name: format!("hop-{idx}"),
+                host: format!("hop-{idx}.internal"),
+                port: 22,
+                user: "deploy".into(),
+                auth_type: Some("password".into()),
+                password: None,
+                key_file: None,
+                key_passphrase: None,
+                allow_passphrase_prompt: None,
+                save_in_keychain: Some(false),
+                jump_host_id: (idx > 0).then(|| format!("  ssh-{}  ", idx - 1)),
+            });
+        }
+
+        let out = apply(&p, &[res(0, "import")], &[]);
+        assert_eq!(out.ssh_connections.len(), 7);
+        let target_id = out.connections[0]
+            .params
+            .ssh_connection_id
+            .as_deref()
+            .unwrap();
+        let target = out
+            .ssh_connections
+            .iter()
+            .find(|s| s.id == target_id)
+            .unwrap();
+        let err = crate::application::tunnels::resolve_ssh_jump_chain(
+            Some(&target.id),
+            target.jump_host_id.as_deref(),
+            &out.ssh_connections,
+        )
+        .unwrap_err();
+        assert!(err.contains("cannot exceed"), "unexpected error: {err}");
     }
 }

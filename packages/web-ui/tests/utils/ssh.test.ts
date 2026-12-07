@@ -539,6 +539,16 @@ describe('ssh', () => {
             expect(availableForNew).not.toContain(`h${MAX_SSH_JUMP_HOPS}`);
         });
 
+        it('excludes candidates whose jump-host chain references a missing profile', () => {
+            const valid = makeProfile('valid', 'Valid Bastion');
+            const broken = makeProfile('broken', 'Broken Gate', 'missing-id');
+            const downstream = makeProfile('downstream', 'Downstream', 'broken');
+
+            expect(
+                getAvailableJumpHosts([valid, broken, downstream], null).map((p) => p.id),
+            ).toEqual(['valid']);
+        });
+
         it('formats jump chain outermost-first and returns null for direct profiles', () => {
             const outer = makeProfile('outer', 'Corp Bastion');
             const mid = makeProfile('mid', 'Region Gate', 'outer');

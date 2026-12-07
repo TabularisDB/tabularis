@@ -568,6 +568,7 @@ async fn expand_ssh_params_for_mcp_resolves_jump_chain() {
                 "user": "outer-user",
                 "auth_type": "password",
                 "password": "outer-secret",
+                "allow_passphrase_prompt": true,
                 "save_in_keychain": false
             },
             {
@@ -590,6 +591,7 @@ async fn expand_ssh_params_for_mcp_resolves_jump_chain() {
                 "auth_type": "ssh_key",
                 "key_file": "/tmp/gate_key",
                 "jump_host_id": "inner-hop",
+                "allow_passphrase_prompt": true,
                 "save_in_keychain": false
             }
         ]);
@@ -633,6 +635,7 @@ async fn expand_ssh_params_for_mcp_resolves_jump_chain() {
     };
     let expanded = expand_ssh_params_for_mcp(&params).await.unwrap();
     assert_eq!(expanded.ssh_host.as_deref(), Some("gate.example.com"));
+    assert_eq!(expanded.ssh_allow_passphrase_prompt, Some(false));
     assert_eq!(expanded.ssh_jump_chain.len(), 2);
     assert_eq!(expanded.ssh_jump_chain[0].id, "outer-hop");
     assert_eq!(expanded.ssh_jump_chain[0].host, "outer.example.com");
@@ -641,11 +644,19 @@ async fn expand_ssh_params_for_mcp_resolves_jump_chain() {
         expanded.ssh_jump_chain[0].password.as_deref(),
         Some("outer-secret")
     );
+    assert_eq!(
+        expanded.ssh_jump_chain[0].allow_passphrase_prompt,
+        Some(false)
+    );
     assert_eq!(expanded.ssh_jump_chain[1].id, "inner-hop");
     assert_eq!(expanded.ssh_jump_chain[1].host, "inner.example.com");
     assert_eq!(expanded.ssh_jump_chain[1].port, 2202);
     assert_eq!(
         expanded.ssh_jump_chain[1].key_file.as_deref(),
         Some("/tmp/inner_key")
+    );
+    assert_eq!(
+        expanded.ssh_jump_chain[1].allow_passphrase_prompt,
+        Some(false)
     );
 }
