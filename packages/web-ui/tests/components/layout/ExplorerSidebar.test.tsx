@@ -45,7 +45,18 @@ vi.mock('@/hooks/useSecondaryWindows', () => ({
 vi.mock('@/hooks/usePlatformCapabilities', () => ({
     usePlatformCapabilities: () => ({chooseInputFile: vi.fn()}),
 }));
-const sidebarClient = {call: (command: string, request: unknown) => invoke(command, request)};
+const sidebarEvents = vi.hoisted(() => ({
+    schemaChanged: new Set<(payload: {connectionId: string}) => void>(),
+}));
+const sidebarClient = {
+    call: (command: string, request: unknown) => invoke(command, request),
+    subscribe: (event: string, handler: (payload: {connectionId: string}) => void) => {
+        if (event === 'schema-changed') sidebarEvents.schemaChanged.add(handler);
+        return Promise.resolve(() => {
+            sidebarEvents.schemaChanged.delete(handler);
+        });
+    },
+};
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => sidebarClient}));
 vi.mock('react-router-dom', () => ({useNavigate: () => vi.fn()}));
 vi.mock('@/utils/notebookStore', async (importOriginal) => {
@@ -912,6 +923,29 @@ describe('ExplorerSidebar — capabilities threading (issue #614)', () => {
         expect(sidebarItemMocks.sidebarViewItemProps[0].capabilities).toBe(
             databaseState.activeCapabilities,
         );
+    });
+
+    it('re-reads expanded tables when DDL from a console changes the schema (#1787)', async () => {
+        sidebarEvents.schemaChanged.clear();
+        renderSidebar();
+        const latestVersion = () =>
+            sidebarItemMocks.sidebarTableItemProps.at(-1)?.schemaVersion as number;
+        const before = latestVersion();
+        expect(sidebarEvents.schemaChanged.size).toBe(1);
+
+        await act(async () => {
+            sidebarEvents.schemaChanged.forEach((handler) => handler({connectionId: 'c1'}));
+        });
+
+        expect(latestVersion()).toBe(before + 1);
+    });
+
+    it('stops listening for schema changes when it unmounts', () => {
+        sidebarEvents.schemaChanged.clear();
+        const {unmount} = renderSidebar();
+        expect(sidebarEvents.schemaChanged.size).toBe(1);
+        unmount();
+        return waitFor(() => expect(sidebarEvents.schemaChanged.size).toBe(0));
     });
     it.each([true, false])('reports index name copy success: %s', async (succeeds) => {
         const showAlert = vi.fn();

@@ -348,6 +348,98 @@ async fn a_script_whose_ddl_failed_raises_nothing() {
     assert_eq!(events.schema_changes().len(), after_create);
 }
 
+async fn run_in_tab(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResult, String> {
+    execute_query(
+        runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        Some(tab.to_string()),
+        None,
+    )
+    .await
+}
+
+/// SQLite reports no transaction state, so its DDL is announced as it runs. A
+/// rollback then has to be announced too, or the Explorer keeps the table.
+#[tokio::test]
+async fn ending_a_transaction_on_a_driver_without_transaction_state_raises_schema_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    let tab = "ghost-tab";
+
+    run_in_tab(&runtime, tab, "BEGIN").await.unwrap();
+    run_in_tab(&runtime, tab, "CREATE TABLE ghost (id INTEGER)")
+        .await
+        .unwrap();
+    let after_create = events.schema_changes().len();
+    assert_eq!(after_create, 1, "the DDL itself is announced at once");
+
+    run_in_tab(&runtime, tab, "ROLLBACK").await.unwrap();
+    assert_eq!(
+        events.schema_changes().len(),
+        after_create + 1,
+        "the rollback removed the table, so the Explorer must read the catalogue again"
+    );
+
+    run_in_tab(&runtime, tab, "BEGIN").await.unwrap();
+    run_in_tab(&runtime, tab, "COMMIT").await.unwrap();
+    assert_eq!(events.schema_changes().len(), after_create + 2);
+}
+
+#[tokio::test]
+async fn a_script_that_rolls_back_its_ddl_raises_schema_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+
+    execute_query_batch(
+        &runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        vec![
+            "BEGIN".to_string(),
+            "CREATE TABLE ghost (id INTEGER)".to_string(),
+            "ROLLBACK".to_string(),
+        ],
+        None,
+        None,
+        None,
+        Some("script-tab".to_string()),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(events.schema_changes().len(), 1, "one event for the batch");
+}
+
+#[tokio::test]
+async fn a_savepoint_rollback_and_plain_statements_raise_nothing_extra() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    let tab = "savepoint-tab";
+    run_in_tab(&runtime, tab, "BEGIN").await.unwrap();
+    run_in_tab(&runtime, tab, "SAVEPOINT sp").await.unwrap();
+    run_in_tab(&runtime, tab, "ROLLBACK TO sp").await.unwrap();
+
+    assert_eq!(events.schema_changes().len(), 0);
+    run_in_tab(&runtime, tab, "ROLLBACK").await.unwrap();
+}
+
 /// Live PostgreSQL, set up like the driver's own `live_pg_` tests:
 ///
 ///   docker run -d -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:16

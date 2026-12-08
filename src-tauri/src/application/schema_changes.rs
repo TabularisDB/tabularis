@@ -6,7 +6,10 @@
 //! lists. Two questions are answered here, apart from the session registry
 //! and the driver, so both can be tested on their own.
 
-use crate::ai_activity::classify_query_kind_for_capabilities;
+use crate::ai_activity::{
+    classify_query_kind_for_capabilities, has_trailing_statements, lex_profiles_for_capabilities,
+    strip_with_profile,
+};
 use crate::drivers::driver_trait::DriverCapabilities;
 
 /// Whether `sql` is a DDL statement that can add, rename or remove an object.
@@ -21,6 +24,38 @@ use crate::drivers::driver_trait::DriverCapabilities;
 pub fn changes_schema(sql: &str, capabilities: &DriverCapabilities) -> bool {
     !capabilities.query_classification
         && classify_query_kind_for_capabilities(sql, Some(capabilities)) == "ddl"
+}
+
+/// Whether `sql` is a single `COMMIT`, `END` or `ROLLBACK` that ends the whole
+/// transaction (`ROLLBACK TO SAVEPOINT` leaves it open).
+///
+/// A driver that reports no transaction state cannot hold a change back, so
+/// it announces DDL as soon as it runs. If the transaction then rolls back,
+/// the Explorer is left showing an object that was never kept. Ending the
+/// transaction is the moment such a driver must announce again. A driver that
+/// does report the state needs none of this: [`settle`] already releases its
+/// held change.
+pub fn ends_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool {
+    if capabilities.query_classification {
+        return false;
+    }
+    lex_profiles_for_capabilities(Some(capabilities))
+        .iter()
+        .all(|profile| {
+            let stripped = strip_with_profile(sql, profile, false);
+            if has_trailing_statements(&stripped) {
+                return false;
+            }
+            let mut words = stripped
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .filter(|word| !word.is_empty())
+                .map(str::to_ascii_uppercase);
+            match (words.next().as_deref(), words.next().as_deref()) {
+                (Some("COMMIT" | "END"), _) => true,
+                (Some("ROLLBACK"), second) => second != Some("TO"),
+                _ => false,
+            }
+        })
 }
 
 /// What a run leaves behind for its tab, given what the session held before it.

@@ -312,6 +312,8 @@ pub async fn execute_query(
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
     let schema_change =
         super::schema_changes::changes_schema(&sanitized_query, &driver.manifest().capabilities);
+    let ends_transaction =
+        super::schema_changes::ends_transaction(&sanitized_query, &driver.manifest().capabilities);
 
     let effective_limit = response_limit(policy, limit);
     let driver_session = query_session_id.as_deref().map(|id| {
@@ -386,7 +388,9 @@ pub async fn execute_query(
                 scope.session_id,
                 &connection_id,
                 query_session_id.as_deref(),
-                schema_change,
+                schema_change
+                    || (ends_transaction
+                        && !reports_transactions(&session_driver, driver_session.as_deref()).await),
                 in_transaction,
             );
             super::query_sessions::report(
@@ -511,6 +515,12 @@ pub async fn execute_query_batch(
         .iter()
         .map(|query| super::schema_changes::changes_schema(query, &driver.manifest().capabilities))
         .collect();
+    let ends_transaction_per_statement: Vec<bool> = sanitized_queries
+        .iter()
+        .map(|query| {
+            super::schema_changes::ends_transaction(query, &driver.manifest().capabilities)
+        })
+        .collect();
 
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
@@ -609,6 +619,15 @@ pub async fn execute_query_batch(
                 .iter()
                 .zip(&batch_results)
                 .any(|(schema_change, statement)| *schema_change && statement.result.is_some());
+            // A driver that does not report transactions announced its DDL at
+            // once, so ending the transaction is when a rollback must be told.
+            let ended_transaction = ends_transaction_per_statement
+                .iter()
+                .zip(&batch_results)
+                .any(|(ends, statement)| *ends && statement.result.is_some());
+            let ran_ddl = ran_ddl
+                || (ended_transaction
+                    && !reports_transactions(&session_driver, driver_session.as_deref()).await);
             let announce = super::query_sessions::settle_schema_change(
                 scope.session_id,
                 &connection_id,
@@ -954,6 +973,17 @@ fn emit_database_dropped(
 fn emit_schema_changed(runtime: &RuntimeContext, session_id: Option<Uuid>, connection_id: &str) {
     let payload = serde_json::json!({"connectionId": connection_id});
     let _ = emit_event(&*runtime.events, session_id, "schema-changed", payload);
+}
+
+/// Whether the driver tells us if the tab's session is inside a transaction.
+/// One that does not cannot hold a schema change back, see
+/// `schema_changes::ends_transaction`. Asked only after a statement that ends a
+/// transaction, so ordinary runs pay nothing.
+async fn reports_transactions(driver: &Arc<dyn DatabaseDriver>, session: Option<&str>) -> bool {
+    match session {
+        Some(id) => driver.session_in_transaction(id).await.is_some(),
+        None => false,
+    }
 }
 
 fn emit_query_status(

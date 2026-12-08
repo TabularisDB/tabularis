@@ -276,6 +276,41 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     );
 
     /**
+     * Applies a patch to one database's `SchemaData` within a connection's
+     * `databaseDataMap`, reading the current value from the live
+     * `setConnectionDataMap` snapshot. A refresh awaits several requests, and
+     * `schema-changed` can refresh every loaded database at once, so rebuilding
+     * the whole map from a closure captured before the await would let the last
+     * response to land drop every other database's result. Does nothing when the
+     * connection is gone by the time the write lands.
+     */
+    const updateDatabaseData = useCallback(
+        (
+            connectionId: string,
+            database: string,
+            patch: Partial<SchemaData> | ((current: SchemaData) => Partial<SchemaData>),
+        ) => {
+            setConnectionDataMap((prev) => {
+                const connData = prev[connectionId];
+                if (!connData) return prev;
+                const current = connData.databaseDataMap[database] ?? EMPTY_SCHEMA_DATA;
+                const resolvedPatch = typeof patch === 'function' ? patch(current) : patch;
+                return {
+                    ...prev,
+                    [connectionId]: {
+                        ...connData,
+                        databaseDataMap: {
+                            ...connData.databaseDataMap,
+                            [database]: {...current, ...resolvedPatch},
+                        },
+                    },
+                };
+            });
+        },
+        [],
+    );
+
+    /**
      * Applies a patch to one schema's `SchemaData` within a connection's
      * `schemaDataMap`, reading the current value from the live
      * `setConnectionDataMap` snapshot rather than a closure-captured
@@ -765,21 +800,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             const currentData = connectionDataMap[connId];
             if (!currentData) return;
 
-            updateConnectionData(connId, {
-                databaseDataMap: {
-                    ...currentData.databaseDataMap,
-                    [database]: {
-                        ...(currentData.databaseDataMap[database] || {
-                            tables: [],
-                            views: [],
-                            routines: [],
-                            triggers: [],
-                            isLoaded: false,
-                        }),
-                        isLoading: true,
-                    },
-                },
-            });
+            updateDatabaseData(connId, database, {isLoading: true});
 
             try {
                 const [tablesResult, viewsResult, routineMetadata, triggersResult] =
@@ -812,50 +833,25 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                         ),
                     ]);
 
-                const freshData = connectionDataMap[connId];
-                if (freshData) {
-                    updateConnectionData(connId, {
-                        databaseDataMap: {
-                            ...freshData.databaseDataMap,
-                            [database]: {
-                                tables: tablesResult,
-                                views: viewsResult,
-                                routines: routineMetadata.routines,
-                                triggers: triggersResult,
-                                routineError: routineMetadata.error,
-                                isLoading: false,
-                                isLoaded: true,
-                            },
-                        },
-                    });
-                }
+                updateDatabaseData(connId, database, {
+                    tables: tablesResult,
+                    views: viewsResult,
+                    routines: routineMetadata.routines,
+                    triggers: triggersResult,
+                    routineError: routineMetadata.error,
+                    isLoading: false,
+                    isLoaded: true,
+                });
             } catch (e) {
                 console.error(`Failed to refresh database data for ${database}:`, e);
-                const freshData = connectionDataMap[connId];
-                if (freshData) {
-                    updateConnectionData(connId, {
-                        databaseDataMap: {
-                            ...freshData.databaseDataMap,
-                            [database]: {
-                                ...(freshData.databaseDataMap[database] || {
-                                    tables: [],
-                                    views: [],
-                                    routines: [],
-                                    triggers: [],
-                                    isLoaded: false,
-                                }),
-                                isLoading: false,
-                            },
-                        },
-                    });
-                }
+                updateDatabaseData(connId, database, {isLoading: false});
             }
         },
         [
             client,
             activeConnectionId,
             connectionDataMap,
-            updateConnectionData,
+            updateDatabaseData,
             handleRoutineMetadataError,
         ],
     );

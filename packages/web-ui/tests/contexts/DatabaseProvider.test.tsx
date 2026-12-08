@@ -1480,8 +1480,11 @@ describe('DatabaseProvider', () => {
             return call![1] as (payload: {connectionId: string}) => void;
         };
 
-        const answers = (tables: () => unknown[], extra: Record<string, unknown> = {}) =>
-            vi.mocked(invoke).mockImplementation((cmd: string) => {
+        const answers = (
+            tables: (schema?: string) => unknown[],
+            extra: Record<string, unknown> = {},
+        ) =>
+            vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) => {
                 if (cmd === 'get_connections')
                     return Promise.resolve(extra.connections ?? mockConnections);
                 if (cmd === 'open_saved_connection')
@@ -1495,7 +1498,8 @@ describe('DatabaseProvider', () => {
                 if (cmd === 'get_schemas') return Promise.resolve(['public']);
                 if (cmd === 'get_selected_schemas') return Promise.resolve(['public']);
                 if (cmd === 'get_schema_preference') return Promise.resolve('public');
-                if (cmd === 'get_tables') return Promise.resolve(tables());
+                if (cmd === 'get_tables')
+                    return Promise.resolve(tables((args as {schema?: string} | undefined)?.schema));
                 if (cmd === 'get_views') return Promise.resolve(mockViews);
                 if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
                 if (cmd === 'set_window_title') return Promise.resolve(undefined);
@@ -1593,6 +1597,45 @@ describe('DatabaseProvider', () => {
             await waitFor(() =>
                 expect(result.current.databaseDataMap['testdb']?.tables).toHaveLength(2),
             );
+        });
+
+        it('keeps every database refreshed when several finish at once', async () => {
+            // Each refresh used to rebuild the whole database map from the state it
+            // captured before its requests, so the last one to land put every other
+            // database back to its old tables.
+            let created = false;
+            answers(
+                (schema) =>
+                    created ? [{name: `${schema}_old`}, {name: 'made'}] : [{name: `${schema}_old`}],
+                {
+                    manifest: mockMysqlManifest,
+                },
+            );
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() =>
+                expect(result.current.databaseDataMap['testdb']?.isLoaded).toBe(true),
+            );
+            await act(async () => {
+                await result.current.loadDatabaseData('otherdb');
+            });
+            await waitFor(() =>
+                expect(result.current.databaseDataMap['otherdb']?.isLoaded).toBe(true),
+            );
+
+            created = true;
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'conn-123'});
+            });
+
+            await waitFor(() => {
+                expect(result.current.databaseDataMap['testdb']?.tables).toHaveLength(2);
+                expect(result.current.databaseDataMap['otherdb']?.tables).toHaveLength(2);
+            });
+            expect(result.current.databaseDataMap['testdb']?.isLoading).toBe(false);
+            expect(result.current.databaseDataMap['otherdb']?.isLoading).toBe(false);
         });
 
         it('ignores a connection this window does not have open', async () => {
