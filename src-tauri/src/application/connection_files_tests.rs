@@ -1552,3 +1552,173 @@ async fn plain_db_import_ignores_unrelated_preexisting_broken_ssh_profile() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn selected_export_includes_jump_host_chain_transitively_and_round_trips_into_empty_store() {
+    let (_src_temp, src_runtime, _src_secrets) = fixture();
+
+    let bastion = crate::application::tunnels::save_ssh_connection(
+        &src_runtime,
+        "Outer Bastion".to_string(),
+        crate::models::SshConnectionInput {
+            host: "outer.bastion.internal".to_string(),
+            port: 2201,
+            user: "jump-user".to_string(),
+            auth_type: "password".to_string(),
+            password: Some("outer-secret".to_string()),
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: Some(false),
+            save_in_keychain: Some(true),
+            jump_host_id: None,
+        },
+        false,
+    )
+    .unwrap();
+    let gate = crate::application::tunnels::save_ssh_connection(
+        &src_runtime,
+        "DB Gate".to_string(),
+        crate::models::SshConnectionInput {
+            host: "db-gate.internal".to_string(),
+            port: 2222,
+            user: "gate-user".to_string(),
+            auth_type: "password".to_string(),
+            password: Some("gate-secret".to_string()),
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: Some(false),
+            save_in_keychain: Some(true),
+            jump_host_id: Some(bastion.id.clone()),
+        },
+        false,
+    )
+    .unwrap();
+    let _unused = crate::application::tunnels::save_ssh_connection(
+        &src_runtime,
+        "Unused Bastion".to_string(),
+        crate::models::SshConnectionInput {
+            host: "unused.internal".to_string(),
+            port: 22,
+            user: "unused".to_string(),
+            auth_type: "password".to_string(),
+            password: Some("unused-secret".to_string()),
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: Some(false),
+            save_in_keychain: Some(true),
+            jump_host_id: None,
+        },
+        false,
+    )
+    .unwrap();
+
+    let mut file =
+        crate::persistence::load_connections_file(&src_runtime.paths.connections_file()).unwrap();
+    file.connections.push(SavedConnection {
+        id: "db-prod".to_string(),
+        name: "Prod DB".to_string(),
+        params: crate::models::ConnectionParams {
+            driver: "postgres".to_string(),
+            host: Some("db.internal".to_string()),
+            port: Some(5432),
+            database: crate::models::DatabaseSelection::Single("app".to_string()),
+            ssh_enabled: Some(true),
+            ssh_connection_id: Some(gate.id.clone()),
+            ..Default::default()
+        },
+        plugin_secret_keys: Vec::new(),
+        group_id: None,
+        sort_order: None,
+        detect_json_in_text_columns: None,
+        appearance: None,
+        tag_ids: None,
+        environment: None,
+        managed: false,
+    });
+    crate::persistence::save_connections_file(&src_runtime.paths.connections_file(), &file)
+        .unwrap();
+
+    // Selecting only the database connection must transitively export both SSH
+    // profiles (excluding the unrelated one) while stripping secrets when requested.
+    let no_secrets = export_payload(&src_runtime, false, Some(vec!["db-prod".to_string()]))
+        .await
+        .unwrap();
+    assert_eq!(no_secrets.connections.len(), 1);
+    assert_eq!(no_secrets.connections[0].id, "db-prod");
+    assert_eq!(no_secrets.ssh_connections.len(), 2);
+    assert!(no_secrets
+        .ssh_connections
+        .iter()
+        .any(|s| s.id == bastion.id));
+    assert!(no_secrets.ssh_connections.iter().any(|s| s.id == gate.id));
+    assert!(no_secrets
+        .ssh_connections
+        .iter()
+        .all(|s| s.password.is_none() && s.key_passphrase.is_none()));
+
+    // With secrets enabled, export and import into an empty store via the full
+    // Tabularis import pipeline and verify the restored multi-hop SSH route.
+    let with_secrets = export_payload(&src_runtime, true, Some(vec!["db-prod".to_string()]))
+        .await
+        .unwrap();
+    assert_eq!(with_secrets.ssh_connections.len(), 2);
+
+    let dst_temp = tempfile::tempdir().unwrap();
+    let dst_config = dst_temp.path().join("config");
+    let dst_data = dst_temp.path().join("data");
+    fs::create_dir_all(&dst_config).unwrap();
+    fs::create_dir_all(&dst_data).unwrap();
+    let dst_runtime = RuntimeContext::new(
+        Arc::new(FixedRuntimePaths::new(dst_config, dst_data)),
+        Arc::new(NoopRuntimeEvents),
+        Arc::new(TestSecrets::default()),
+    );
+
+    let remapped = tabularis::apply(
+        &with_secrets,
+        &[convert::ImportResolution {
+            index: 0,
+            action: "import".to_string(),
+            replace_existing_id: None,
+            group_id: None,
+            new_group_name: None,
+            new_group_parent_id: None,
+        }],
+        &[],
+    );
+    apply_export_payload(
+        &dst_runtime,
+        &crate::connection_cache::ConnectionCache::default(),
+        &crate::credential_cache::CredentialCache::default(),
+        remapped,
+        true,
+    )
+    .await
+    .unwrap();
+
+    let imported_file =
+        crate::persistence::load_connections_file(&dst_runtime.paths.connections_file()).unwrap();
+    assert_eq!(imported_file.connections.len(), 1);
+    let imported_conn = &imported_file.connections[0];
+    assert_eq!(imported_conn.name, "Prod DB");
+    assert_ne!(
+        imported_conn.params.ssh_connection_id.as_deref(),
+        Some(gate.id.as_str())
+    );
+
+    let expanded =
+        crate::application::tunnels::expand_connection_params(&dst_runtime, &imported_conn.params)
+            .unwrap();
+    assert_eq!(expanded.ssh_host.as_deref(), Some("db-gate.internal"));
+    assert_eq!(expanded.ssh_port, Some(2222));
+    assert_eq!(expanded.ssh_user.as_deref(), Some("gate-user"));
+    assert_eq!(expanded.ssh_password.as_deref(), Some("gate-secret"));
+    assert_eq!(expanded.ssh_jump_chain.len(), 1);
+    assert_eq!(expanded.ssh_jump_chain[0].host, "outer.bastion.internal");
+    assert_eq!(expanded.ssh_jump_chain[0].port, 2201);
+    assert_eq!(expanded.ssh_jump_chain[0].user, "jump-user");
+    assert_eq!(
+        expanded.ssh_jump_chain[0].password.as_deref(),
+        Some("outer-secret")
+    );
+}

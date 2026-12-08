@@ -286,6 +286,44 @@ pub async fn generate_export_file(
     }
 }
 
+fn collect_referenced_ssh_ids(
+    ssh_connections: &[SshConnection],
+    selected: &HashSet<&str>,
+    connections: &[SavedConnection],
+) -> HashSet<String> {
+    let mut kept: HashSet<String> = HashSet::new();
+    let mut queue: Vec<&str> = Vec::new();
+
+    for profile in ssh_connections {
+        if selected.contains(profile.id.as_str()) {
+            queue.push(profile.id.as_str());
+        }
+    }
+    for connection in connections {
+        if let Some(ssh_id) = crate::application::tunnels::normalized_id_ref(
+            connection.params.ssh_connection_id.as_deref(),
+        ) {
+            queue.push(ssh_id);
+        }
+    }
+
+    while let Some(id) = queue.pop() {
+        let Some(profile) = ssh_connections.iter().find(|p| p.id == id) else {
+            continue;
+        };
+        if !kept.insert(profile.id.clone()) {
+            continue;
+        }
+        if let Some(jump_id) =
+            crate::application::tunnels::normalized_id_ref(profile.jump_host_id.as_deref())
+        {
+            queue.push(jump_id);
+        }
+    }
+
+    kept
+}
+
 pub async fn export_payload(
     runtime: &RuntimeContext,
     include_secrets: bool,
@@ -300,7 +338,8 @@ pub async fn export_payload(
         let selected: HashSet<&str> = ids.iter().map(String::as_str).collect();
         file.connections
             .retain(|connection| selected.contains(connection.id.as_str()));
-        ssh_connections.retain(|connection| selected.contains(connection.id.as_str()));
+        let kept_ssh = collect_referenced_ssh_ids(&ssh_connections, &selected, &file.connections);
+        ssh_connections.retain(|connection| kept_ssh.contains(&connection.id));
         k8s_connections.retain(|connection| selected.contains(connection.id.as_str()));
         let kept_groups = crate::models::collect_group_ancestors(
             &file.groups,
