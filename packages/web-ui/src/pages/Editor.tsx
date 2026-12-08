@@ -2,7 +2,7 @@ import {toErrorMessage} from '@/utils/errors';
 import {Select} from '@/components/ui/Select';
 import {useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId} from 'react';
 import {useAutoRefresh} from '@/hooks/useAutoRefresh';
-import {hasPendingTableEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
+import {hasPendingTableEdits, reloadDiscardsEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
 import {useLocation, useNavigate} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import {
@@ -973,6 +973,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // its (now wrong-table) column metadata over the newer run's.
     const queryGenerationRef = useRef<Record<string, number>>({});
     const activeQueryRequestIdsRef = useRef<Set<string>>(new Set());
+    // A reload that would throw away unsaved grid edits waits here for the
+    // user's answer, and `proceed` runs it once they agree (#1793).
+    const [discardRequest, setDiscardRequest] = useState<{proceed: () => void} | null>(null);
     // Stable refs for functions used inside Monaco actions (which capture closures at mount time)
     const runQueryRef = useRef<typeof runQuery>(null!);
     const runMultipleQueriesRef = useRef<typeof runMultipleQueries>(null!);
@@ -1448,7 +1451,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // `fromEditor`: started from the main window's editor (Run, a gutter
             // button), so it may ask for parameters there even while the tab's
             // results are shown in a detached window.
-            refreshOptions: {background?: boolean; automatic?: boolean; fromEditor?: boolean} = {},
+            // `discardConfirmed`: the user already agreed to drop the tab's unsaved
+            // grid edits, so this run does not ask again.
+            refreshOptions: {
+                background?: boolean;
+                automatic?: boolean;
+                fromEditor?: boolean;
+                discardConfirmed?: boolean;
+            } = {},
         ) => {
             const backgroundRefresh = refreshOptions.background === true;
             const automaticRefresh = refreshOptions.automatic === true;
@@ -1457,6 +1467,32 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const originalTab = tabsRef.current.find((t) => t.id === targetTabId);
             if (!originalTab || originalTab.type === 'plugin-workspace') return;
+            // Any other run clears the tab's pending edits below and its undo
+            // history with them. Ask first, before the schedule or the tab is touched.
+            if (
+                reloadDiscardsEdits(originalTab, {
+                    background: backgroundRefresh,
+                    preserving: !!preservePendingChanges,
+                    confirmed: refreshOptions.discardConfirmed,
+                })
+            ) {
+                setDiscardRequest({
+                    proceed: () =>
+                        runQueryRef.current(
+                            sql,
+                            pageNum,
+                            tabId,
+                            paramsOverride,
+                            filterOverride,
+                            sortOverride,
+                            limitOverride,
+                            undefined,
+                            pageSizeOverride,
+                            {...refreshOptions, discardConfirmed: true},
+                        ),
+                });
+                return;
+            }
             const targetConnectionId = originalTab.connectionId;
             const schedule = getAutoRefreshSchedule(targetTabId);
             if (!automaticRefresh) schedule.invalidate();
@@ -2331,26 +2367,35 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const targetTabId = activeTabIdRef.current;
             const tab = tabsRef.current.find((t) => t.id === targetTabId);
             if (!targetTabId || !tab) return;
-            updateTab(targetTabId, {pageSize: newSize});
-            // Keep the first visible row in view when the page size changes
-            const pagination = tab.result?.pagination;
-            const newPage =
-                newSize > 0 && pagination
-                    ? Math.floor(((pagination.page - 1) * pagination.page_size) / newSize) + 1
-                    : 1;
-            // The override carries the new size: tab state won't have re-rendered
-            // into tabsRef by the time runQuery reads it.
-            runQuery(
-                undefined,
-                newPage,
-                targetTabId,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                newSize,
-            );
+            const apply = (discardConfirmed: boolean) => {
+                updateTab(targetTabId, {pageSize: newSize});
+                // Keep the first visible row in view when the page size changes
+                const pagination = tab.result?.pagination;
+                const newPage =
+                    newSize > 0 && pagination
+                        ? Math.floor(((pagination.page - 1) * pagination.page_size) / newSize) + 1
+                        : 1;
+                // The override carries the new size: tab state won't have re-rendered
+                // into tabsRef by the time runQuery reads it.
+                runQuery(
+                    undefined,
+                    newPage,
+                    targetTabId,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    newSize,
+                    {discardConfirmed},
+                );
+            };
+            // As with a new filter, the size is only taken once the run goes ahead.
+            if (reloadDiscardsEdits(tab, {})) {
+                setDiscardRequest({proceed: () => apply(true)});
+                return;
+            }
+            apply(false);
         },
         [runQuery, updateTab],
     );
@@ -3317,16 +3362,42 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleToolbarUpdate = useCallback(
         (filter: string, sort: string, limit: number | undefined) => {
-            if (!activeTabIdRef.current) return;
+            const tabId = activeTabIdRef.current;
+            if (!tabId) return;
 
-            updateTab(activeTabIdRef.current, {
-                filterClause: filter,
-                sortClause: sort,
-                limitClause: limit,
-            });
+            const apply = (discardConfirmed: boolean) => {
+                updateTab(tabId, {
+                    filterClause: filter,
+                    sortClause: sort,
+                    limitClause: limit,
+                });
 
-            // Pass values directly to runQuery to avoid race conditions with ref updates
-            runQuery(undefined, 1, undefined, undefined, filter, sort, limit);
+                // Pass values directly to runQuery to avoid race conditions with ref updates
+                runQuery(
+                    undefined,
+                    1,
+                    tabId,
+                    undefined,
+                    filter,
+                    sort,
+                    limit,
+                    undefined,
+                    undefined,
+                    {discardConfirmed},
+                );
+            };
+            // The new filter or sort belongs to the tab only once it runs, so ask
+            // first: a declined change leaves the tab, and its edits, as they were.
+            if (
+                reloadDiscardsEdits(
+                    tabsRef.current.find((t) => t.id === tabId),
+                    {},
+                )
+            ) {
+                setDiscardRequest({proceed: () => apply(true)});
+                return;
+            }
+            apply(false);
         },
         [updateTab, runQuery],
     );
@@ -7652,6 +7723,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         />
                     );
                 })()}
+            <ConfirmModal
+                isOpen={!!discardRequest}
+                onClose={() => setDiscardRequest(null)}
+                title={t('editor.discardTableEditsTitle')}
+                message={t('editor.discardTableEditsMessage')}
+                confirmLabel={t('editor.discardTableEdits')}
+                onConfirm={() => {
+                    const request = discardRequest;
+                    setDiscardRequest(null);
+                    request?.proceed();
+                }}
+                variant="warning"
+                initialFocus="cancel"
+            />
             <ConfirmModal
                 isOpen={hasPendingSqlFileClose}
                 onClose={cancelPendingTabClosure}
