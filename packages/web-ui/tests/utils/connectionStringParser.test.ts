@@ -249,6 +249,30 @@ describe('connectionStringParser', () => {
             }
         });
 
+        it.each([
+            ['sqlite:///../archive.db', '../archive.db'],
+            ['sqlite:///./app.db', './app.db'],
+            ['sqlite:////srv/db/../archive.db?mode=ro', '/srv/db/../archive.db'],
+            ['sqlite3:///%2E%2E/x%20y.db', '../x y.db'],
+        ])('should keep the dot segments of the SQLite path %s', (connectionString, database) => {
+            const result = parseConnectionString(connectionString, CAPABILITY_DRIVERS);
+            expect(result.success && result.params.database).toBe(database);
+        });
+
+        it('should keep a database named with dot segments', () => {
+            const result = parseConnectionString(
+                'postgres://u@[::1]:5432/..?sslmode=require#x',
+                CAPABILITY_DRIVERS,
+            );
+            expect(result.success && result.params).toMatchObject({
+                host: '::1',
+                port: 5432,
+                username: 'u',
+                database: '..',
+                ssl_mode: 'require',
+            });
+        });
+
         it('should decode URL-encoded characters in credentials', () => {
             const result = parseConnectionString(
                 'mysql://user%40domain:password%23123@host/db',

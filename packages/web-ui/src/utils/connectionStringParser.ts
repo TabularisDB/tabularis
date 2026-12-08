@@ -68,6 +68,23 @@ function decodeUriPart(value: string): string {
 }
 
 /**
+ * The path of a connection string as written, without its leading `/` and
+ * still percent-encoded. `URL.pathname` resolves `.` and `..` segments
+ * (`sqlite:///../app.db` becomes `/app.db`, `postgres://h/..` becomes `/`),
+ * which would name a different file or database.
+ */
+function getRawUrlPath(value: string): string {
+    let rest = value.slice(value.indexOf(':') + 1);
+    const end = rest.search(/[?#]/);
+    if (end !== -1) rest = rest.slice(0, end);
+    if (rest.startsWith('//')) {
+        const slash = rest.indexOf('/', 2);
+        rest = slash === -1 ? '' : rest.slice(slash);
+    }
+    return rest.startsWith('/') ? rest.slice(1) : rest;
+}
+
+/**
  * The host of a parsed URL as the connection form and the drivers expect it.
  * WHATWG `URL.hostname` keeps the brackets around an IPv6 literal
  * (`[::1]`), but the host field holds a bare address and the drivers resolve
@@ -419,7 +436,7 @@ export function parseConnectionString(
     }
 
     if (resolved.local) {
-        const rawPath = url.pathname;
+        const rawPath = getRawUrlPath(trimmed);
         if (!rawPath) {
             return {
                 success: false,
@@ -427,7 +444,7 @@ export function parseConnectionString(
             };
         }
 
-        const database = sanitizeLocalFilePath(decodeUriPart(rawPath.replace(/^\//, '')));
+        const database = sanitizeLocalFilePath(decodeUriPart(rawPath));
         if (!database) {
             return {
                 success: false,
@@ -466,11 +483,7 @@ export function parseConnectionString(
         ? url.searchParams.get('socket')?.trim() || undefined
         : undefined;
 
-    let database = url.pathname;
-    if (database.startsWith('/')) {
-        database = database.slice(1);
-    }
-    database = decodeUriPart(database);
+    const database = decodeUriPart(getRawUrlPath(trimmed));
 
     if (!database) {
         return {

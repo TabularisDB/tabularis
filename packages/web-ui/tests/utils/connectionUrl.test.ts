@@ -438,17 +438,28 @@ describe('connectionUrl', () => {
             expect(parsed.params.password).toBeUndefined();
         });
 
-        it.each(['/home/me/my data#1.db', 'relative/app.sqlite'])(
-            'should give back the same SQLite path for %s',
-            (path) => {
-                const result = buildConnectionUrl(
-                    params({driver: 'sqlite', database: path}),
-                    DRIVERS,
-                );
-                expect(result.success).toBe(true);
-                if (!result.success) return;
-                const parsed = parseConnectionString(result.url, DRIVERS);
-                expect(parsed.success && parsed.params).toEqual({driver: 'sqlite', database: path});
+        it.each([
+            '/home/me/my data#1.db',
+            'relative/app.sqlite',
+            '../archive.db',
+            './app.db',
+            'data/../b.db',
+            '/srv/db/./x/../archive.db',
+        ])('should give back the same SQLite path for %s', (path) => {
+            const result = buildConnectionUrl(params({driver: 'sqlite', database: path}), DRIVERS);
+            expect(result.success).toBe(true);
+            if (!result.success) return;
+            const parsed = parseConnectionString(result.url, DRIVERS);
+            expect(parsed.success && parsed.params).toEqual({driver: 'sqlite', database: path});
+        });
+
+        it.each(['..', '.', 'a..b'])(
+            'should give back the same PostgreSQL database for %j',
+            (database) => {
+                const url = build({host: 'h', database});
+                expect(url).toBe(`postgres://h/${database}`);
+                const parsed = parseConnectionString(url, DRIVERS);
+                expect(parsed.success && parsed.params.database).toBe(database);
             },
         );
     });
