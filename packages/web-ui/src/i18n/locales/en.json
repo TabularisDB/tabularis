@@ -1796,7 +1796,9 @@
     "waiting": "Waiting for your security key — touch it to confirm."
   },
   "dateInput": {
-    "useShownValue": "Use this value"
+    "useShownValue": "Use this value",
+    "day": "Day",
+    "month": "Month"
   },
   "dataGrid": {
     "jumpToColumn": "Jump to column",
@@ -1875,8 +1877,10 @@
     "exportedRows": "Exported {{count}} row(s)",
     "selectColumn": "Select Column",
     "deselectColumn": "Deselect Column",
-    "freezeFirstColumn": "Freeze first column",
-    "unfreezeFirstColumn": "Unfreeze first column",
+    "freezeThroughColumn": "Freeze up to this column",
+    "unfreezeColumns": "Unfreeze columns",
+    "freezeThroughRow": "Freeze up to this row",
+    "unfreezeRows": "Unfreeze rows",
     "columnVisibility": {
       "hideColumn": "Hide column",
       "hideColumns_one": "Hide {{count}} column",
@@ -1893,8 +1897,6 @@
       "hiddenLabel_one": "{{count}} hidden column",
       "hiddenLabel_other": "{{count}} hidden columns"
     },
-    "freezeFirstRow": "Freeze first row",
-    "unfreezeFirstRow": "Unfreeze first row",
     "resetColumnWidths": "Reset column widths",
     "copySelectedColumns": "Copy Selected Columns ({{count}})",
     "copyRangeN": "Copy Range ({{rows}}×{{cols}})",

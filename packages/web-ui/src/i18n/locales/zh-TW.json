@@ -1785,7 +1785,9 @@
         "waiting": "正在等待您的安全金鑰 — 觸控以確認。"
     },
     "dateInput": {
-        "useShownValue": "使用此值"
+        "useShownValue": "使用此值",
+        "day": "日",
+        "month": "月"
     },
     "dataGrid": {
         "columnVisibility": {
@@ -1880,8 +1882,10 @@
         "exportedRows": "已匯出 {{count}} 列",
         "selectColumn": "選擇欄",
         "deselectColumn": "取消選擇欄",
-        "freezeFirstColumn": "凍結首欄",
-        "unfreezeFirstColumn": "取消凍結首欄",
+        "freezeThroughColumn": "凍結至此欄",
+        "unfreezeColumns": "取消凍結欄",
+        "freezeThroughRow": "凍結至此列",
+        "unfreezeRows": "取消凍結列",
         "resetColumnWidths": "重設欄寬",
         "copySelectedColumns": "複製選取欄（{{count}}）",
         "copyRangeN": "複製範圍（{{rows}}×{{cols}}）",

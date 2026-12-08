@@ -150,6 +150,7 @@
     "disconnect": "断开连接",
     "loading": "加载中...",
     "search": "搜索...",
+    "noResults": "未找到结果",
     "error": "错误",
     "success": "成功",
     "ok": "OK",
@@ -1696,7 +1697,9 @@
     "waiting": "正在等待您的安全密钥 — 触摸以确认。"
   },
   "dateInput": {
-    "useShownValue": "使用此值"
+    "useShownValue": "使用此值",
+    "day": "日",
+    "month": "月"
   },
   "dataGrid": {
     "jumpToColumn": "跳转到列",
@@ -1773,8 +1776,10 @@
     "exportedRows": "已导出 {{count}} 行",
     "selectColumn": "选择列",
     "deselectColumn": "取消选择列",
-    "freezeFirstColumn": "冻结首列",
-    "unfreezeFirstColumn": "取消冻结首列",
+    "freezeThroughColumn": "冻结至此列",
+    "unfreezeColumns": "取消冻结列",
+    "freezeThroughRow": "冻结至此行",
+    "unfreezeRows": "取消冻结行",
     "columnVisibility": {
       "hideColumn": "隐藏列",
       "hideColumns_one": "隐藏 {{count}} 列",
@@ -1791,8 +1796,6 @@
       "hiddenLabel_one": "已隐藏 {{count}} 列",
       "hiddenLabel_other": "已隐藏 {{count}} 列"
     },
-    "freezeFirstRow": "冻结首行",
-    "unfreezeFirstRow": "取消冻结首行",
     "resetColumnWidths": "重置列宽",
     "copySelectedColumns": "复制选中列（{{count}}）",
     "copyRangeN": "复制范围（{{rows}}×{{cols}}）",

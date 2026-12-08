@@ -70,15 +70,11 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
                     {t('editor.notebook.chartLabel')}
                 </span>
                 <CompactSelect
+                    ariaLabel={t('editor.notebook.chartLabel')}
                     value={config.labelColumn}
-                    onChange={(e) => onConfigChange({...config, labelColumn: e.target.value})}
-                >
-                    {labelCols.map((col) => (
-                        <option key={col} value={col}>
-                            {col}
-                        </option>
-                    ))}
-                </CompactSelect>
+                    options={labelCols.map((col) => ({value: col, label: col}))}
+                    onChange={(labelColumn) => onConfigChange({...config, labelColumn})}
+                />
             </div>
 
             <div className="flex items-center gap-1.5">
