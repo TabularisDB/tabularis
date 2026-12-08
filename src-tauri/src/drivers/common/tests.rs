@@ -522,6 +522,41 @@ fn test_has_unread_row_limit_is_false_for_a_clause_the_scanner_reads() {
 }
 
 #[test]
+fn test_has_unread_row_limit_for_a_keyword_glued_to_a_dot_or_a_bind_parameter() {
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name, so a leading-dot number or a bind parameter can follow it with
+    // no space.
+    for q in [
+        "SELECT * FROM t LIMIT.5*2",
+        "select * from t limit.5*2",
+        "SELECT * FROM t LIMIT.5*30 OFFSET 2",
+        "SELECT * FROM t LIMIT?1",
+        "SELECT * FROM t LIMIT:n",
+        "SELECT * FROM t LIMIT@n",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_name_that_starts_with_the_keyword() {
+    // `$` and digits continue a name in SQLite, so these are not the keyword.
+    for q in [
+        "SELECT limit$n, limit15 FROM t",
+        "SELECT * FROM t ORDER BY n LIMIT$n",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_reads_the_limit_after_a_union() {
+    let union = "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1";
+    assert!(has_unread_row_limit(&format!("{union} LIMIT 3+12"), SQLITE));
+    assert!(!has_unread_row_limit(&format!("{union} LIMIT 15"), SQLITE));
+}
+
+#[test]
 fn test_build_paginated_query_no_user_limit() {
     let q = "SELECT o.id FROM orders o ORDER BY o.created_at DESC";
     let result = build_paginated_query(q, 100, 1);
