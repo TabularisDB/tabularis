@@ -1184,6 +1184,17 @@ export const NewConnectionModal = ({
         wasSavedRef.current = true;
         await onSave?.();
     }, [onSave]);
+    const creationActionContext = useMemo(
+        () => ({
+            driver,
+            connectionName: name,
+            onConnectionCreated: async () => {
+                await onPluginConnectionCreated();
+                handleClose();
+            },
+        }),
+        [driver, name, onPluginConnectionCreated, handleClose],
+    );
     const setupSlotContext = useMemo(
         () => ({
             driver,
@@ -3533,6 +3544,14 @@ export const NewConnectionModal = ({
                         )}
                     </div>
                 </>
+            )}
+
+            {!isEditing && (
+                <SlotAnchor
+                    name="connection-modal.actions"
+                    context={creationActionContext}
+                    pluginId={driver}
+                />
             )}
 
             {/* Detect JSON in text columns (per-connection opt-in) */}

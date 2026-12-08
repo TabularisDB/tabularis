@@ -3056,6 +3056,37 @@ describe('NewConnectionModal plugin-owned setup', () => {
         return {onSave, onClose, contexts};
     }
 
+    it('mounts an optional driver action inside the standard creation wizard and closes after import', async () => {
+        driverState.setupDeclared = false;
+        const onSave = vi.fn();
+        const onClose = vi.fn();
+        const registry = registryWith({
+            pluginId: 'cloud-provider',
+            slot: 'connection-modal.actions',
+            component: ({context}) => (
+                <button onClick={() => void (context.onConnectionCreated as () => void)()}>
+                    Import {String(context.connectionName)}
+                </button>
+            ),
+        });
+        render(
+            <PluginSlotContext.Provider value={registry}>
+                <NewConnectionModal isOpen onClose={onClose} onSave={onSave} />
+            </PluginSlotContext.Provider>,
+        );
+        expect(screen.queryByRole('button', {name: /^Import /})).not.toBeInTheDocument();
+        pickEngineFromCatalogue();
+        const input = await screen.findByPlaceholderText('newConnection.namePlaceholder');
+        fireEvent.change(input, {target: {value: 'Analytics'}});
+        expect(
+            screen.getByRole('button', {name: 'newConnection.testConnection'}),
+        ).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'Import Analytics'}));
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        expect(onSave).toHaveBeenCalledOnce();
+        expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'save_connection')).toBe(false);
+    });
+
     it('replaces the new connection form and actions with owner setup and refreshes before closing', async () => {
         const {onSave, onClose, contexts} = renderSetup();
         pickEngineFromCatalogue();

@@ -281,7 +281,8 @@ export interface PluginManifest {
      * Used during paste/import to resolve map_inferred_type() locally. */
     type_mappings?: Record<string, string>;
     /** UI slot declarations. External drivers declaring `connection-modal.setup`
-     * own onboarding and hide generic SQL fields even when their UI fails to load. */
+     * own onboarding and hide generic SQL fields even when their UI fails to load.
+     * `connection-modal.actions` adds optional setup actions to the standard creation form. */
     ui_extensions?: UIExtensionManifestEntry[];
     /** Deprecation notice for a built-in driver being retired in favour of a
      * plugin. Absent/undefined for non-deprecated drivers. */
