@@ -557,6 +557,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "接続 URL としてコピー",
+    "connectionUrlCopied": "接続 URL をコピーしました（パスワードは含まれません）",
+    "connectionUrlCopiedTunnel": "接続 URL をコピーしました（パスワードは含まれません）。{{tunnel}} トンネルは URL に含まれません。URL はトンネルから到達するデータベースを指します。",
+    "connectionUrlCopyFailed": "接続 URL をコピーできませんでした",
     "title": "接続",
     "addConnection": "接続を追加",
     "deprecated": "非推奨",

@@ -544,6 +544,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Als Verbindungs-URL kopieren",
+    "connectionUrlCopied": "Verbindungs-URL kopiert (ohne Passwort)",
+    "connectionUrlCopiedTunnel": "Verbindungs-URL kopiert (ohne Passwort). Der {{tunnel}}-Tunnel ist nicht Teil der URL: Sie zeigt auf die Datenbank, wie der Tunnel sie erreicht.",
+    "connectionUrlCopyFailed": "Verbindungs-URL konnte nicht kopiert werden",
     "title": "Verbindungen",
     "addConnection": "Verbindung hinzufügen",
     "deprecated": "Veraltet",
