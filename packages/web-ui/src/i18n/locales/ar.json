@@ -1912,6 +1912,13 @@
     "unfreezeColumns": "إلغاء تثبيت الأعمدة",
     "freezeThroughRow": "تثبيت حتى هذا الصف",
     "unfreezeRows": "إلغاء تثبيت الصفوف",
+    "columnOrder": {
+      "moveLeft": "نقل العمود إلى اليسار",
+      "moveRight": "نقل العمود إلى اليمين",
+      "moveUp": "نقل الحقل إلى الأعلى",
+      "moveDown": "نقل الحقل إلى الأسفل",
+      "reset": "إعادة تعيين ترتيب الأعمدة"
+    },
     "columnVisibility": {
       "hideColumn": "إخفاء العمود",
       "hideColumns_zero": "إخفاء الأعمدة",
