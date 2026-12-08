@@ -6,6 +6,7 @@ const guardState = vi.hoisted(() => ({
     connections: [] as Array<{
         id: string;
         environment?: 'development' | 'staging' | 'production';
+        params?: {driver?: string};
     }>,
     guardProduction: vi.fn(
         async (_connectionId: string | null | undefined, _sql?: string): Promise<boolean> => true,
@@ -99,6 +100,26 @@ describe('useQueryGuards', () => {
 
         await act(async () => {
             result.current.resolve(true);
+            await confirmation;
+        });
+    });
+
+    it('forwards the connection driver to the dangerous-query guard', async () => {
+        guardState.connections = [
+            {id: 'mysql-dev', environment: 'development', params: {driver: 'mysql'}},
+        ];
+        const {result} = renderHook(() => useQueryGuards('mysql-dev'));
+
+        let confirmation!: Promise<boolean>;
+        await act(async () => {
+            confirmation = result.current.guardQuery('UPDATE users SET a = 1 # WHERE id = 1');
+            await Promise.resolve();
+        });
+
+        expect(result.current.pending).toMatchObject({kind: 'no-where', count: 1});
+
+        await act(async () => {
+            result.current.resolve(false);
             await confirmation;
         });
     });

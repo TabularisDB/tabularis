@@ -461,6 +461,38 @@ WHERE id = 1`;
             expect(classifyDangerousQuery("UPDATE [O'Reilly] SET active = 0 WHERE id = 1")).toBe(
                 null,
             );
+            // Multiline bracket identifiers in SQLite/MSSQL follow the same rule.
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE [O'\nReilly] SET active = 0 /* don't forget WHERE */",
+                ),
+            ).toBe('no-where');
+            expect(classifyDangerousQuery("UPDATE [O'\nReilly] SET active = 0 WHERE id = 1")).toBe(
+                null,
+            );
+            // Unterminated nested block comment opening should not swallow a trailing WHERE.
+            expect(
+                classifyDangerousQuery('UPDATE t SET x = 1 /* a /* b */ WHERE id = 1'),
+            ).toBeNull();
+            // PostgreSQL `#` bitwise XOR operator must not comment out a trailing WHERE.
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE t SET note = 'a--b', flags = flags # 1 WHERE id = 7",
+                ),
+            ).toBeNull();
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE t SET note = 'a--b', flags = flags # 1 WHERE id = 7",
+                    'postgres',
+                ),
+            ).toBeNull();
+            // When the driver is explicitly MySQL/MariaDB, inline `#` comments strip to EOL.
+            expect(classifyDangerousQuery('UPDATE t SET a = 1 # WHERE id = 1', 'mysql')).toBe(
+                'no-where',
+            );
+            expect(classifyDangerousQuery('UPDATE t SET a = 1 # WHERE id = 1', 'mariadb')).toBe(
+                'no-where',
+            );
         });
 
         it('classifies the statement that EXPLAIN ANALYZE runs', () => {
@@ -696,6 +728,14 @@ describe('isReadOnlyQuery', () => {
         expect(isReadOnlyQuery('SELECT $$ insert into $$')).toBe(false);
         expect(isReadOnlyQuery('SELECT [into] FROM t')).toBe(false);
         expect(isReadOnlyQuery('SELECT 1 # into')).toBe(false);
+        // Semicolons and `--` inside bracket identifiers do not split or comment out code.
+        expect(isReadOnlyQuery('SELECT [status--; archived] FROM t')).toBe(true);
+        // Unterminated nested block comment openings run to EOF under nested dialects.
+        expect(isReadOnlyQuery('SELECT 1 /* example: SELECT INTO /* note */')).toBe(true);
+        expect(isReadOnlyQuery('SELECT 1 /* ; note /* */')).toBe(true);
+        expect(isReadOnlyQuery('SELECT 1 /* x /* y */ ; DELETE FROM t')).toBe(false);
+        // Known MySQL driver recognizes inline `#` comments as non-code.
+        expect(isReadOnlyQuery('SELECT 1 # into', 'mysql')).toBe(true);
         // A quote inside a MySQL `#` comment ends at the newline, so a subsequent
         // write statement in the batch stays visible.
         expect(isReadOnlyQuery("SELECT 1 # '\n; DELETE FROM t; -- ")).toBe(false);

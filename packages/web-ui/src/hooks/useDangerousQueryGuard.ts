@@ -45,7 +45,7 @@ interface QueuedConfirmation {
  * left pending. Pass `false` to disable this guard when a higher-priority
  * safety prompt handles the action.
  */
-export function useDangerousQueryGuard(enabled = true) {
+export function useDangerousQueryGuard(enabled = true, driver?: string | null) {
     const [pending, setPending] = useState<PendingDangerousQuery | null>(null);
     const queueRef = useRef<QueuedConfirmation[]>([]);
     const nextConfirmationId = useRef(0);
@@ -97,7 +97,7 @@ export function useDangerousQueryGuard(enabled = true) {
             let first: DangerousQueryInfo | null = null;
             let count = 0;
             for (const sql of statements) {
-                const kind = classifyDangerousQuery(sql);
+                const kind = classifyDangerousQuery(sql, driver);
                 if (!kind) continue;
                 count++;
                 if (!first) first = {kind, sql, count: 0};
@@ -106,7 +106,7 @@ export function useDangerousQueryGuard(enabled = true) {
             if (!first) return Promise.resolve(true);
             return requestConfirmation({...first, count}, signal);
         },
-        [enabled, requestConfirmation],
+        [driver, enabled, requestConfirmation],
     );
 
     return {pending, isPending: pending !== null, guardQuery, resolve};

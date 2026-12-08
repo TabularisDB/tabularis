@@ -43,12 +43,13 @@ export function useProductionGuard() {
             if (signal?.aborted) return false;
             if (!connectionId) return true;
             const conn = connections.find((c) => c.id === connectionId);
-            if (conn?.params.read_only && (sql === undefined || !isReadOnlyQuery(sql))) {
+            const driver = conn?.params?.driver;
+            if (conn?.params.read_only && (sql === undefined || !isReadOnlyQuery(sql, driver))) {
                 showAlert(t('readOnly.writeBlocked'), {kind: 'warning'});
                 return false;
             }
             if (conn?.environment !== 'production') return true;
-            if (sql !== undefined && isReadOnlyQuery(sql)) return true;
+            if (sql !== undefined && isReadOnlyQuery(sql, driver)) return true;
             if (snoozedConnectionIds.has(connectionId)) return true;
             // No provider in this window: don't silently block the operation.
             if (!request) return true;

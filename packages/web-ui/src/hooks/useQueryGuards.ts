@@ -19,13 +19,14 @@ interface QueryGuards {
  */
 export function useQueryGuards(connectionId: string | null | undefined): QueryGuards {
     const {connections} = useDatabase();
+    const connection = connections.find((c) => c.id === connectionId);
     const isProduction = isProductionConnection(connections, connectionId);
     const {
         pending,
         isPending,
         guardQuery: guardDangerousQuery,
         resolve,
-    } = useDangerousQueryGuard(!isProduction);
+    } = useDangerousQueryGuard(!isProduction, connection?.params?.driver);
     const guardProductionWrite = useProductionGuard();
 
     const guardQuery = useCallback(
