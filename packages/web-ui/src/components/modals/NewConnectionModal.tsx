@@ -1181,7 +1181,7 @@ export const NewConnectionModal = ({
     }, [cancelInlineK8sWork, onClose, resetK8sPathOverrides]);
 
     const onPluginConnectionCreated = useCallback(async () => {
-        wasSavedRef.current = true;
+        // Plugin imports do not persist the host form’s appearance. Closing discards its draft icons.
         await onSave?.();
     }, [onSave]);
     const creationActionContext = useMemo(

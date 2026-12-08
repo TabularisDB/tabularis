@@ -16,6 +16,8 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
             return reference ? {reference} : null;
         },
         chooseServerPath: vi.fn(),
+        chooseConnectionIcon: async () => 'connection-icons/draft.png',
+        resolveAppAsset: async () => null,
     }),
 }));
 const localAdmin = vi.hoisted(() => vi.fn(() => true));
@@ -394,10 +396,6 @@ vi.mock('@/utils/k8s', () => ({
             ? k8sMocks.getK8sResourcePorts(context, namespace, resourceType, resourceName)
             : k8sMocks.getK8sResourcePorts(context, namespace, resourceType, resourceName, options),
     validateK8sPath: (path: string, kind: string) => k8sMocks.validateK8sPath(path, kind),
-}));
-
-vi.mock('@/components/modals/NewConnectionModal/AppearanceSection', () => ({
-    AppearanceSection: () => null,
 }));
 
 vi.mock('@/components/modals/SshConnectionsModal', () => ({
@@ -3069,7 +3067,7 @@ describe('NewConnectionModal plugin-owned setup', () => {
                 </button>
             ),
         });
-        render(
+        const {unmount} = render(
             <PluginSlotContext.Provider value={registry}>
                 <NewConnectionModal isOpen onClose={onClose} onSave={onSave} />
             </PluginSlotContext.Provider>,
@@ -3081,8 +3079,17 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(
             screen.getByRole('button', {name: 'newConnection.testConnection'}),
         ).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: /appearance/i}));
+        fireEvent.click(screen.getByRole('tab', {name: /image/i}));
+        fireEvent.click(screen.getByRole('button', {name: 'choose image'}));
+        fireEvent.click(await screen.findByRole('button', {name: 'remove image'}));
+        fireEvent.click(screen.getByRole('button', {name: 'newConnection.general'}));
         fireEvent.click(screen.getByRole('button', {name: 'Import Analytics'}));
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        unmount();
+        expect(invoke).toHaveBeenCalledWith('delete_connection_icon', {
+            relativePath: 'connection-icons/draft.png',
+        });
         expect(onSave).toHaveBeenCalledOnce();
         expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'save_connection')).toBe(false);
     });
