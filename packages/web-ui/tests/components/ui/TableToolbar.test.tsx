@@ -305,6 +305,30 @@ describe('TableToolbar', () => {
         expect(screen.getByDisplayValue('100')).toBeInTheDocument();
     });
 
+    it('shows the applied clauses again when resetToken changes, dropping typed text', () => {
+        const props = {
+            ...defaultProps,
+            initialFilter: 'id > 5',
+            initialSort: 'name',
+            initialLimit: 50,
+        };
+        const {rerender} = render(<TableToolbar {...props} resetToken={0} />);
+
+        fireEvent.change(screen.getByDisplayValue('id > 5'), {target: {value: 'id > 490'}});
+        fireEvent.change(screen.getByDisplayValue('name'), {target: {value: 'qty DESC'}});
+        expect(screen.getByDisplayValue('id > 490')).toBeInTheDocument();
+
+        // Same applied clauses, same token: what was typed stays.
+        rerender(<TableToolbar {...props} resetToken={0} />);
+        expect(screen.getByDisplayValue('id > 490')).toBeInTheDocument();
+
+        rerender(<TableToolbar {...props} resetToken={1} />);
+        expect(screen.getByDisplayValue('id > 5')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('name')).toBeInTheDocument();
+        expect(screen.queryByDisplayValue('id > 490')).toBeNull();
+        expect(screen.queryByDisplayValue('qty DESC')).toBeNull();
+    });
+
     it('handles limit input clearing', () => {
         render(<TableToolbar {...defaultProps} initialLimit={50} />);
 

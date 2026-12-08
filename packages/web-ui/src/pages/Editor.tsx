@@ -975,7 +975,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const activeQueryRequestIdsRef = useRef<Set<string>>(new Set());
     // A reload that would throw away unsaved grid edits waits here for the
     // user's answer, and `proceed` runs it once they agree (#1793).
-    const [discardRequest, setDiscardRequest] = useState<{proceed: () => void} | null>(null);
+    const [discardRequest, setDiscardRequest] = useState<{
+        proceed: () => void;
+        cancel?: () => void;
+    } | null>(null);
+    // Bumped when a filter, sort or limit change is declined, so the toolbar
+    // shows what is applied again instead of the text that was turned down.
+    const [toolbarResetToken, setToolbarResetToken] = useState(0);
     // Stable refs for functions used inside Monaco actions (which capture closures at mount time)
     const runQueryRef = useRef<typeof runQuery>(null!);
     const runMultipleQueriesRef = useRef<typeof runMultipleQueries>(null!);
@@ -3394,7 +3400,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     {},
                 )
             ) {
-                setDiscardRequest({proceed: () => apply(true)});
+                setDiscardRequest({
+                    proceed: () => apply(true),
+                    cancel: () => setToolbarResetToken((token) => token + 1),
+                });
                 return;
             }
             apply(false);
@@ -6611,6 +6620,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialFilter={activeTab?.filterClause}
                             initialSort={activeTab?.sortClause}
                             initialLimit={activeTab?.limitClause}
+                            resetToken={toolbarResetToken}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
                             defaultLimit={settings.resultPageSize || 100}
@@ -7725,7 +7735,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 })()}
             <ConfirmModal
                 isOpen={!!discardRequest}
-                onClose={() => setDiscardRequest(null)}
+                onClose={() => {
+                    const request = discardRequest;
+                    setDiscardRequest(null);
+                    request?.cancel?.();
+                }}
                 title={t('editor.discardTableEditsTitle')}
                 message={t('editor.discardTableEditsMessage')}
                 confirmLabel={t('editor.discardTableEdits')}

@@ -28,6 +28,11 @@ interface TableToolbarProps {
     initialFilter?: string;
     initialSort?: string;
     initialLimit?: number | null;
+    /**
+     * Changing this drops what was typed and shows the applied filter, sort and
+     * limit again, for a change the caller turned down.
+     */
+    resetToken?: number;
     placeholderColumn: string;
     placeholderSort: string;
     defaultLimit: number;
@@ -978,7 +983,7 @@ export const TableToolbar = (props: TableToolbarProps) => {
         setAppliedFilters({});
     }, []);
 
-    const stateKey = `${props.initialFilter}-${props.initialSort}-${props.initialLimit}`;
+    const stateKey = `${props.initialFilter}-${props.initialSort}-${props.initialLimit}-${props.resetToken ?? 0}`;
     return (
         <TableToolbarInternal
             key={stateKey}

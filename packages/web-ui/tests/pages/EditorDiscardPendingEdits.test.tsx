@@ -115,10 +115,18 @@ vi.mock('@/components/modals/ConfirmModal', () => ({
 // The real toolbar is too deep to drive here; its `onUpdate` is what applies a
 // filter, a sort or a row limit.
 let toolbarUpdate: ((filter: string, sort: string, limit: number | undefined) => void) | undefined;
+let toolbarResetToken: number | undefined;
 vi.mock('@/components/ui/TableToolbar', () => ({
-    TableToolbar: ({onUpdate}: {onUpdate: typeof toolbarUpdate}) => {
+    TableToolbar: ({
+        onUpdate,
+        resetToken,
+    }: {
+        onUpdate: typeof toolbarUpdate;
+        resetToken?: number;
+    }) => {
         useLayoutEffect(() => {
             toolbarUpdate = onUpdate;
+            toolbarResetToken = resetToken;
         });
         return null;
     },
@@ -335,6 +343,34 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(queries()).toHaveLength(0);
         expect(tab().filterClause).toBe('id > 0');
         expect(tab().pendingChanges).toEqual({'0': {pkOriginalValue: 1, changes: {id: 7}}});
+    });
+
+    it('has the toolbar show the applied clauses again when a filter change is declined, but not otherwise', async () => {
+        render(<Harness initialTabs={[withEdit(initialTab())]} />);
+        const before = toolbarResetToken;
+
+        // Declining paging says nothing about what is typed in the toolbar.
+        act(() => {
+            fireEvent.click(screen.getByLabelText('pagination.nextPage'));
+        });
+        act(() => {
+            fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+        });
+        expect(toolbarResetToken).toBe(before);
+
+        // Declining the filter change discards the text that was turned down.
+        act(() => toolbarUpdate?.('id > 5', 'id DESC', 200));
+        act(() => {
+            fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+        });
+        expect(toolbarResetToken).toBe((before ?? 0) + 1);
+
+        // Agreeing keeps it: the typed text is now the applied filter.
+        act(() => toolbarUpdate?.('id > 5', 'id DESC', 200));
+        await act(async () => {
+            fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+        });
+        expect(toolbarResetToken).toBe((before ?? 0) + 1);
     });
 
     it('asks before a column-header sort', async () => {
