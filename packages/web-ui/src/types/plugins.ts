@@ -113,6 +113,8 @@ export interface DriverCapabilities {
     readonly?: boolean;
     /** Implements the protected execute_read_only_query RPC. Defaults to false. */
     read_only_queries?: boolean;
+    /** Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so tables can be copied row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to false. */
+    table_copy?: boolean;
     /** Offers "Export table to SQL" on table nodes. Defaults to true; non-SQL plugins set false. */
     table_export?: boolean;
     /** Offers "Import table from SQL" on database and schema nodes. Defaults to true; ignored (off) when readonly. */
