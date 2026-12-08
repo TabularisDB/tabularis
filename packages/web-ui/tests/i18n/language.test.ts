@@ -31,6 +31,12 @@ describe('language', () => {
             expect(resolveAutoLanguage('vi')).toBe('vi');
         });
 
+        it('maps regional Arabic system locales to Arabic', () => {
+            expect(resolveAutoLanguage('ar')).toBe('ar');
+            expect(resolveAutoLanguage('ar-SA')).toBe('ar');
+            expect(resolveAutoLanguage('ar_EG')).toBe('ar');
+        });
+
         it('maps Traditional Chinese system locales to Traditional Chinese', () => {
             expect(resolveAutoLanguage('zh-TW')).toBe('zh-TW');
             expect(resolveAutoLanguage('zh_TW')).toBe('zh-TW');
@@ -76,6 +82,7 @@ describe('language', () => {
             expect(getAiExplanationLanguage('auto', 'zh-HK')).toBe('繁體中文');
             expect(getAiExplanationLanguage('auto', 'it-CH')).toBe('Italiano');
             expect(getAiExplanationLanguage('auto', 'vi-VN')).toBe('Tiếng Việt');
+            expect(getAiExplanationLanguage('auto', 'ar-SA')).toBe('العربية');
         });
 
         it('is case- and separator-insensitive', () => {
