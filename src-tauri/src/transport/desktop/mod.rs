@@ -353,6 +353,18 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
                 tauri::WindowEvent::CloseRequested { .. } => {
                     window_placement::persist(window);
                 }
+                // The main window adds items to the macOS menu bar, and their click
+                // handlers run in its webview. Once that webview is gone the items do
+                // nothing, so the app falls back to the default menu.
+                #[cfg(target_os = "macos")]
+                tauri::WindowEvent::Destroyed => {
+                    let app = window.app_handle();
+                    let restored =
+                        tauri::menu::Menu::default(app).and_then(|menu| app.set_menu(menu));
+                    if let Err(e) = restored {
+                        log::warn!("Failed to restore the default menu: {}", e);
+                    }
+                }
                 _ => {}
             }
         })

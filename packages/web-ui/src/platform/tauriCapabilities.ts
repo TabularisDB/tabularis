@@ -85,6 +85,7 @@ export interface TauriPlatformOperations {
     setNativeWindowTheme(theme: NativeWindowTheme | null): Promise<void>;
     setInterfaceScale(factor: number): Promise<void>;
     setAppMenu(sections: readonly AppMenuSectionSpec[]): Promise<void>;
+    focusCurrentWindow(): Promise<void>;
     getSystemIsDark(): Promise<boolean>;
     listenForSystemThemeChanges(onChange: SystemThemeListener): Promise<() => void>;
     currentWindowLabel(): string;
@@ -259,6 +260,18 @@ const toDialogFilters = (filters: ChooseInputFileOptions['filters']) =>
         extensions: [...extensions],
     }));
 
+interface FocusableWindow {
+    show(): Promise<void>;
+    unminimize(): Promise<void>;
+    setFocus(): Promise<void>;
+}
+
+const bringWindowToFront = async (appWindow: FocusableWindow): Promise<void> => {
+    await appWindow.show();
+    await appWindow.unminimize();
+    await appWindow.setFocus();
+};
+
 const openTauriRoute = async (request: OpenRouteRequest): Promise<void> => {
     if (request.target === 'current') {
         globalThis.location.assign(request.route);
@@ -267,9 +280,7 @@ const openTauriRoute = async (request: OpenRouteRequest): Promise<void> => {
 
     const existingWindow = await WebviewWindow.getByLabel(request.label);
     if (existingWindow) {
-        await existingWindow.show();
-        await existingWindow.unminimize();
-        await existingWindow.setFocus();
+        await bringWindowToFront(existingWindow);
         return;
     }
 
@@ -360,6 +371,8 @@ const defaultTauriOperations: TauriPlatformOperations = {
     setNativeWindowTheme: (theme) => getCurrentWindow().setTheme(theme),
     setInterfaceScale: (factor) => getCurrentWebview().setZoom(factor),
     setAppMenu: installTauriAppMenu,
+    // Stays async so a failing getCurrentWindow() rejects instead of throwing to the caller.
+    focusCurrentWindow: async () => bringWindowToFront(getCurrentWindow()),
     getSystemIsDark: getTauriSystemIsDark,
     listenForSystemThemeChanges: listenForTauriSystemThemeChanges,
     currentWindowLabel: () => getCurrentWindow().label,
@@ -610,6 +623,10 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
 
     setAppMenu(sections: readonly AppMenuSectionSpec[]): Promise<void> {
         return this.operations.setAppMenu(sections);
+    }
+
+    focusCurrentWindow(): Promise<void> {
+        return this.operations.focusCurrentWindow();
     }
 
     getSystemIsDark(): Promise<boolean> {
