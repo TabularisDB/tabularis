@@ -81,6 +81,8 @@ when the UI cannot load. It receives `{driver, connectionId, isEditing,
 onConnectionCreated, onClose}`; refresh after import with `onConnectionCreated`,
 then close with `onClose`. Editing keeps host metadata controls and Save.
 
+`connection-modal.actions` adds an optional action to the selected driver’s standard creation form. It receives the driver ID, the current connection name, and an `onConnectionCreated()` callback that refreshes the list and closes the wizard after a successful import.
+
 `connections.actions` mounts provider-owned actions beside Add Connection and supplies
 `onConnectionCreated()`. Use `usePluginAccount(pluginId)` there to store account
 credentials in the host secret store, list safe account metadata, and import a
