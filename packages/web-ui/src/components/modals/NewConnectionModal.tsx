@@ -1186,9 +1186,20 @@ export const NewConnectionModal = ({
     }, [cancelInlineK8sWork, onClose, resetK8sPathOverrides]);
 
     const onPluginConnectionCreated = useCallback(async () => {
-        wasSavedRef.current = true;
+        // Plugin imports do not persist the host form’s appearance. Closing discards its draft icons.
         await onSave?.();
     }, [onSave]);
+    const creationActionContext = useMemo(
+        () => ({
+            driver,
+            connectionName: name,
+            onConnectionCreated: async () => {
+                await onPluginConnectionCreated();
+                handleClose();
+            },
+        }),
+        [driver, name, onPluginConnectionCreated, handleClose],
+    );
     const setupSlotContext = useMemo(
         () => ({
             driver,
@@ -3538,6 +3549,14 @@ export const NewConnectionModal = ({
                         )}
                     </div>
                 </>
+            )}
+
+            {!isEditing && (
+                <SlotAnchor
+                    name="connection-modal.actions"
+                    context={creationActionContext}
+                    pluginId={driver}
+                />
             )}
 
             {/* Detect JSON in text columns (per-connection opt-in) */}

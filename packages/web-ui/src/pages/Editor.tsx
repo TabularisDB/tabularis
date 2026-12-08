@@ -131,7 +131,8 @@ import {
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
 import {TableToolbar} from '@/components/ui/TableToolbar';
-import {DataGrid, type DataGridCommandTarget} from '@/components/ui/DataGrid';
+import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
+import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
 import {ErrorDisplay} from '@/components/ui/ErrorDisplay';
 import {buildFixQueryPrompt} from '@/utils/aiFixPrompt';
@@ -186,6 +187,7 @@ import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
+import {useColumnOrder} from '@/hooks/useColumnOrder';
 import {notifyQueryFinished} from '@/utils/queryNotification';
 import {
     buildSyncPayload,
@@ -692,6 +694,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
+        activeTab?.id ?? null,
+        activeTab?.result?.columns ?? [],
+    );
+    const resultColumnOrder = useColumnOrder(
         activeTab?.id ?? null,
         activeTab?.result?.columns ?? [],
     );
@@ -5358,12 +5364,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (!activeTab) return;
 
         const {extension, filterName} = getExportFileType('xlsx');
+        const warningMessage = getLoadedRowsWarning(result);
+        const fileName = buildExportFileName({
+            tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
+            extension,
+        });
         try {
-            const warningMessage = getLoadedRowsWarning(result);
-            const fileName = buildExportFileName({
-                tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
-                extension,
-            });
             const usesNativeSaveTarget =
                 platform.negotiation.environment === 'tauri' &&
                 platform.supports('chooseSaveTarget');
@@ -5400,11 +5406,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 status: 'completed',
             }));
         } catch (e) {
-            setExportState((prev) => ({
-                ...prev,
+            // The save dialog can fail before the modal opens, so set the whole state.
+            setExportMenuOpen(false);
+            setExportState({
+                isOpen: true,
                 status: 'error',
+                rowsProcessed: result.rows.length,
+                fileName,
                 errorMessage: String(e),
-            }));
+                warningMessage,
+                cancellable: false,
+            });
         }
     };
 
@@ -7252,7 +7264,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         />
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">
-                                            <DataGrid
+                                            <OrderedDataGrid
                                                 ref={dataGridCommandTargetRef}
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}-${Object.keys(activeTab.pendingInsertions || {}).length}`}
                                                 columns={activeTab.result?.columns || []}
@@ -7336,6 +7348,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 onHiddenColumnsChange={
                                                     resultHiddenColumns.setHidden
                                                 }
+                                                columnOrder={resultColumnOrder.order}
+                                                onColumnOrderChange={resultColumnOrder.setOrder}
                                             />
                                         </div>
                                     )}

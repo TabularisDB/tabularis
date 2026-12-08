@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import ar from '@/i18n/locales/ar.json';
 import de from '@/i18n/locales/de.json';
 import en from '@/i18n/locales/en.json';
 import es from '@/i18n/locales/es.json';
@@ -14,6 +15,7 @@ import zh from '@/i18n/locales/zh.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 
 const locales = {
+    ar,
     de,
     en,
     es,
