@@ -48,7 +48,8 @@ fn is_select_into(sql: &str, capabilities: &DriverCapabilities) -> bool {
 /// Whether the statement's own `SELECT` carries an `INTO`, looking past a
 /// leading `WITH` list. Only words outside parentheses count: the bodies of
 /// the common table expressions sit inside them, and the statement they feed
-/// is the first word at the top level that starts one.
+/// is the first word at the top level that starts one. Brackets around the
+/// whole query are looked through.
 fn outer_select_has_into(stripped: &str) -> bool {
     let mut depth = 0usize;
     let mut word = String::new();
@@ -80,6 +81,10 @@ fn outer_select_has_into(stripped: &str) -> bool {
         }
         word.clear();
         match c {
+            // A bracket before the first word wraps the whole query, as in
+            // `(SELECT 1 INTO t)`. It is not nesting, so it does not hide the
+            // words inside it; its closing bracket finds the depth at zero.
+            '(' if !seen_first => {}
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             _ => {}

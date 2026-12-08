@@ -1498,12 +1498,19 @@ describe('DatabaseProvider', () => {
                 if (cmd === 'get_schemas')
                     return Promise.resolve(
                         typeof extra.schemas === 'function'
-                            ? (extra.schemas as (database?: string) => string[])(
-                                  (args as {database?: string} | undefined)?.database,
-                              )
+                            ? (
+                                  extra.schemas as (
+                                      database?: string,
+                                  ) => string[] | Promise<string[]>
+                              )((args as {database?: string} | undefined)?.database)
                             : ['public'],
                     );
-                if (cmd === 'get_selected_schemas') return Promise.resolve(['public']);
+                if (cmd === 'get_selected_schemas')
+                    return Promise.resolve(
+                        typeof extra.selected === 'function'
+                            ? (extra.selected as () => string[] | Promise<string[]>)()
+                            : ['public'],
+                    );
                 if (cmd === 'get_schema_preference') return Promise.resolve('public');
                 if (cmd === 'get_tables')
                     return Promise.resolve(tables((args as {schema?: string} | undefined)?.schema));
@@ -1614,6 +1621,114 @@ describe('DatabaseProvider', () => {
             const nested = result.current.nestedDatabaseDataMap['analytics'];
             expect(nested?.selectedSchemas).toEqual(['public']);
             expect(nested?.needsSchemaSelection).toBe(false);
+        });
+
+        it('keeps a newer schema list when an older Refresh of the database finishes last', async () => {
+            let schemas = ['public'];
+            let releaseSelection: (() => void) | undefined;
+            let holdSelection = false;
+            answers(() => [{name: 'events'}], {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+                schemas: () => schemas,
+                // The Refresh reads the list, then waits on the saved selection.
+                selected: () =>
+                    holdSelection
+                        ? new Promise<string[]>((resolve) => {
+                              releaseSelection = () => resolve(['public']);
+                          })
+                        : ['public'],
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemasLoaded).toBe(true),
+            );
+
+            // The database row's Refresh reads ['public'] and then stalls.
+            holdSelection = true;
+            let refresh: Promise<void> | undefined;
+            act(() => {
+                refresh = result.current.loadNestedSchemas('analytics', 'pg-nested-conn', true);
+            });
+            await waitFor(() => expect(releaseSelection).toBeDefined());
+
+            // CREATE SCHEMA audit runs in a console and its refresh finishes first.
+            schemas = ['public', 'audit'];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemas).toEqual([
+                    'public',
+                    'audit',
+                ]),
+            );
+
+            await act(async () => {
+                releaseSelection?.();
+                await refresh;
+            });
+
+            const nested = result.current.nestedDatabaseDataMap['analytics'];
+            expect(nested?.schemas).toEqual(['public', 'audit']);
+            // The older Refresh still settles its own flag and the selection.
+            expect(nested?.isLoadingSchemas).toBe(false);
+            expect(nested?.selectedSchemas).toEqual(['public']);
+        });
+
+        it('keeps a newer schema list when an older event refresh finishes last', async () => {
+            let schemas = ['public'];
+            let releaseEventRead: (() => void) | undefined;
+            let holdNextRead = false;
+            answers(() => [{name: 'events'}], {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+                schemas: () => {
+                    if (!holdNextRead) return schemas;
+                    holdNextRead = false;
+                    const outdated = schemas;
+                    return new Promise<string[]>((resolve) => {
+                        releaseEventRead = () => resolve(outdated);
+                    });
+                },
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemasLoaded).toBe(true),
+            );
+
+            // The event refresh reads ['public'] and stalls on the wire.
+            holdNextRead = true;
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+            await waitFor(() => expect(releaseEventRead).toBeDefined());
+
+            // A Refresh started afterwards sees the new schema and finishes first.
+            schemas = ['public', 'audit'];
+            await act(async () => {
+                await result.current.loadNestedSchemas('analytics', 'pg-nested-conn', true);
+            });
+            expect(result.current.nestedDatabaseDataMap['analytics']?.schemas).toEqual([
+                'public',
+                'audit',
+            ]);
+
+            await act(async () => {
+                releaseEventRead?.();
+            });
+            await act(async () => {});
+
+            expect(result.current.nestedDatabaseDataMap['analytics']?.schemas).toEqual([
+                'public',
+                'audit',
+            ]);
         });
 
         it('leaves the top-level schema list of a multi-database connection empty', async () => {

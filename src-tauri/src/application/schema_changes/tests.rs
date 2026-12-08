@@ -44,6 +44,10 @@ fn select_into_creates_a_table() {
         "WITH src AS (SELECT 1 AS id) SELECT * INTO new_table FROM src",
         "with a as (select 1), b(x) as (select 2) select * into t from a, b",
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3)          SELECT i INTO counted FROM n",
+        "(SELECT 1 AS id INTO fresh_table)",
+        "((SELECT 1 AS id INTO fresh_table))",
+        " ( select * into t from audit_test )",
+        "(WITH src AS (SELECT 1 AS id) SELECT * INTO new_table FROM src)",
     ] {
         assert!(changes_schema(query, &sql()), "{query}");
     }
@@ -61,6 +65,10 @@ fn into_elsewhere_does_not_count_as_select_into() {
         "WITH src AS (SELECT 1 AS id) INSERT INTO t SELECT * FROM src",
         "WITH my_select AS (SELECT 1 AS id) UPDATE t SET a = 2",
         "WITH src AS (SELECT 1 AS id) SELECT 'INTO' FROM src",
+        "(SELECT * FROM t)",
+        "(SELECT 'INTO' FROM t)",
+        "(WITH src AS (SELECT 1 AS id) SELECT * FROM src)",
+        "(SELECT (SELECT 1 INTO x) FROM t)",
     ] {
         assert!(!changes_schema(query, &sql()), "{query}");
     }

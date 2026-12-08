@@ -278,6 +278,21 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     );
 
     /**
+     * Newest read of each nested database's schema list, keyed by connection
+     * and database. A manual Refresh and a `schema-changed` refresh read the
+     * same list, and the Refresh waits on saved preferences before it writes,
+     * so the older read can finish last and put an outdated list back.
+     */
+    const nestedSchemaReadsRef = useRef(new Map<string, number>());
+    /** Marks a new read of a nested schema list; the result says whether it is still the newest. */
+    const startNestedSchemaRead = useCallback((connectionId: string, database: string) => {
+        const key = JSON.stringify([connectionId, database]);
+        const ticket = (nestedSchemaReadsRef.current.get(key) ?? 0) + 1;
+        nestedSchemaReadsRef.current.set(key, ticket);
+        return () => nestedSchemaReadsRef.current.get(key) === ticket;
+    }, []);
+
+    /**
      * Applies a patch to one database's `SchemaData` within a connection's
      * `databaseDataMap`, reading the current value from the live
      * `setConnectionDataMap` snapshot. A refresh awaits several requests, and
@@ -1219,6 +1234,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             if ((currentNested.schemasLoaded && !force) || currentNested.isLoadingSchemas) return;
 
             updateNestedDatabaseData(connId, database, {isLoadingSchemas: true});
+            const isNewestRead = startNestedSchemaRead(connId, database);
 
             try {
                 const schemasResult = await client.call('get_schemas', {
@@ -1238,9 +1254,11 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
 
                 const validSelection = savedSelection.filter((s) => schemasResult.includes(s));
 
+                // A newer read of the list wins: this one still settles the
+                // loading flag and the selection, but leaves the list alone.
                 if (validSelection.length === 0) {
                     updateNestedDatabaseData(connId, database, {
-                        schemas: schemasResult,
+                        ...(isNewestRead() ? {schemas: schemasResult} : {}),
                         schemasLoaded: true,
                         isLoadingSchemas: false,
                         selectedSchemas: [],
@@ -1263,7 +1281,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 }
 
                 updateNestedDatabaseData(connId, database, {
-                    schemas: schemasResult,
+                    ...(isNewestRead() ? {schemas: schemasResult} : {}),
                     schemasLoaded: true,
                     isLoadingSchemas: false,
                     selectedSchemas: validSelection,
@@ -1280,7 +1298,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 updateNestedDatabaseData(connId, database, {
                     isLoadingSchemas: false,
                     schemasLoaded: true,
-                    schemas: [],
+                    ...(isNewestRead() ? {schemas: []} : {}),
                 });
             }
         },
@@ -1289,6 +1307,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             activeConnectionId,
             connectionDataMap,
             updateNestedDatabaseData,
+            startNestedSchemaRead,
             loadNestedSchemaData,
         ],
     );
@@ -2293,10 +2312,15 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             // Only the list is replaced. The saved selection stays as the user
             // left it, and a failed read leaves the picker as it was.
             if (nested.schemasLoaded) {
+                const isNewestRead = startNestedSchemaRead(connId, database);
                 jobs.push(
                     client
                         .call('get_schemas', {connectionId: connId, database})
-                        .then((schemas) => updateNestedDatabaseData(connId, database, {schemas}))
+                        .then((schemas) => {
+                            // A Refresh started after this read has its own, newer list.
+                            if (isNewestRead())
+                                updateNestedDatabaseData(connId, database, {schemas});
+                        })
                         .catch((error) =>
                             console.error(`Failed to refresh the schemas of ${database}:`, error),
                         ),
