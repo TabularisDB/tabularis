@@ -1722,3 +1722,97 @@ async fn selected_export_includes_jump_host_chain_transitively_and_round_trips_i
         Some("outer-secret")
     );
 }
+
+#[tokio::test]
+async fn selected_export_skips_retained_ssh_profile_when_ssh_is_disabled() {
+    let (_src_temp, src_runtime, _src_secrets) = fixture();
+
+    let bastion = crate::application::tunnels::save_ssh_connection(
+        &src_runtime,
+        "Outer Bastion".to_string(),
+        crate::models::SshConnectionInput {
+            host: "outer.bastion.internal".to_string(),
+            port: 22,
+            user: "jump-user".to_string(),
+            auth_type: "password".to_string(),
+            password: Some("outer-secret".to_string()),
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: Some(false),
+            save_in_keychain: Some(true),
+            jump_host_id: None,
+        },
+        false,
+    )
+    .unwrap();
+    let gate = crate::application::tunnels::save_ssh_connection(
+        &src_runtime,
+        "DB Gate".to_string(),
+        crate::models::SshConnectionInput {
+            host: "db-gate.internal".to_string(),
+            port: 2222,
+            user: "gate-user".to_string(),
+            auth_type: "password".to_string(),
+            password: Some("gate-secret".to_string()),
+            key_file: None,
+            key_passphrase: None,
+            allow_passphrase_prompt: Some(false),
+            save_in_keychain: Some(true),
+            jump_host_id: Some(bastion.id.clone()),
+        },
+        false,
+    )
+    .unwrap();
+
+    let mut file =
+        crate::persistence::load_connections_file(&src_runtime.paths.connections_file()).unwrap();
+    file.connections.push(SavedConnection {
+        id: "db-ssh-disabled".to_string(),
+        name: "Disabled SSH DB".to_string(),
+        params: crate::models::ConnectionParams {
+            driver: "postgres".to_string(),
+            host: Some("db.internal".to_string()),
+            port: Some(5432),
+            database: crate::models::DatabaseSelection::Single("app".to_string()),
+            ssh_enabled: Some(false),
+            ssh_connection_id: Some(gate.id.clone()),
+            ..Default::default()
+        },
+        plugin_secret_keys: Vec::new(),
+        group_id: None,
+        sort_order: None,
+        detect_json_in_text_columns: None,
+        appearance: None,
+        tag_ids: None,
+        environment: None,
+        managed: false,
+    });
+    crate::persistence::save_connections_file(&src_runtime.paths.connections_file(), &file)
+        .unwrap();
+
+    // Selecting only the database whose SSH toggle is off must not export the
+    // retained SSH profile or its jump host (nor their secrets).
+    let db_only = export_payload(
+        &src_runtime,
+        true,
+        Some(vec!["db-ssh-disabled".to_string()]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(db_only.connections.len(), 1);
+    assert!(db_only.ssh_connections.is_empty());
+
+    // Explicitly selecting the SSH profile still exports it and its jump host.
+    let explicit_ssh = export_payload(&src_runtime, true, Some(vec![gate.id.clone()]))
+        .await
+        .unwrap();
+    assert_eq!(explicit_ssh.ssh_connections.len(), 2);
+    assert!(explicit_ssh
+        .ssh_connections
+        .iter()
+        .any(|s| s.id == bastion.id));
+    assert!(explicit_ssh
+        .ssh_connections
+        .iter()
+        .any(|s| s.id == gate.id));
+}

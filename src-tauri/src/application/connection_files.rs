@@ -300,6 +300,9 @@ fn collect_referenced_ssh_ids(
         }
     }
     for connection in connections {
+        if !connection.params.ssh_enabled.unwrap_or(false) {
+            continue;
+        }
         if let Some(ssh_id) = crate::application::tunnels::normalized_id_ref(
             connection.params.ssh_connection_id.as_deref(),
         ) {
