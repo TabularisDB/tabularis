@@ -356,6 +356,9 @@ pub async fn execute_query(
         Arc::new(task.abort_handle()),
     );
     let result = task.await;
+    // A cancelled statement may or may not have reached the database before the
+    // task was dropped. A refresh reads the catalogue, so it is right either way.
+    let cancelled_ddl = schema_change && matches!(&result, Err(error) if error.is_cancelled());
     if !matches!(&result, Ok(Ok(_))) {
         if let Some(id) = driver_session.as_deref() {
             let in_transaction = session_driver
@@ -368,7 +371,7 @@ pub async fn execute_query(
                 scope.session_id,
                 &connection_id,
                 query_session_id.as_deref(),
-                false,
+                cancelled_ddl,
                 in_transaction,
             );
             super::query_sessions::report(
@@ -421,6 +424,9 @@ pub async fn execute_query(
         }
         Err(error) if error.is_cancelled() => {
             emit_query_cancelled(runtime, scope, &connection_id);
+            if cancelled_ddl && driver_session.is_none() {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
             log::warn!("Query was cancelled");
             Err("Query cancelled".to_string())
         }
@@ -588,6 +594,9 @@ pub async fn execute_query_batch(
         Arc::new(task.abort_handle()),
     );
     let result = task.await;
+    // A cancelled script may have run some of its DDL before it was dropped.
+    let cancelled_ddl = schema_change_per_statement.iter().any(|ddl| *ddl)
+        && matches!(&result, Err(error) if error.is_cancelled());
     if !matches!(&result, Ok(Ok(_))) {
         if let Some(id) = driver_session.as_deref() {
             let in_transaction = session_driver
@@ -598,7 +607,7 @@ pub async fn execute_query_batch(
                 scope.session_id,
                 &connection_id,
                 query_session_id.as_deref(),
-                false,
+                cancelled_ddl,
                 in_transaction,
             );
             super::query_sessions::report(
@@ -660,6 +669,9 @@ pub async fn execute_query_batch(
         Ok(Err(error)) => Err(error),
         Err(error) if error.is_cancelled() => {
             emit_query_cancelled(runtime, scope, &connection_id);
+            if cancelled_ddl && driver_session.is_none() {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
             Err("Query cancelled".to_string())
         }
         Err(error) => Err(format!("Query task failed: {error}")),

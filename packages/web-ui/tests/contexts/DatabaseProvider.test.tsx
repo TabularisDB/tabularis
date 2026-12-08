@@ -1638,6 +1638,66 @@ describe('DatabaseProvider', () => {
             expect(result.current.databaseDataMap['otherdb']?.isLoading).toBe(false);
         });
 
+        it('runs one refresh at a time and folds extra events into one follow-up', async () => {
+            let tables: unknown[] = mockTables;
+            answers(() => tables);
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() => expect(result.current.tables).toHaveLength(3));
+
+            const answer = vi.mocked(invoke).getMockImplementation()!;
+            const gates: Array<() => void> = [];
+            vi.mocked(invoke).mockImplementation(((cmd: string, args?: unknown) =>
+                cmd === 'get_tables'
+                    ? new Promise((resolve) => gates.push(() => resolve(answer(cmd, args))))
+                    : answer(cmd, args)) as typeof invoke);
+            const tableReads = () =>
+                vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'get_tables').length;
+            const before = tableReads();
+
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'conn-123'});
+                schemaChangedHandler()({connectionId: 'conn-123'});
+                schemaChangedHandler()({connectionId: 'conn-123'});
+            });
+            expect(tableReads() - before, 'a second pass must wait for the first').toBe(1);
+
+            tables = [...mockTables, {name: 'created_in_console'}];
+            await act(async () => gates.shift()!());
+            await waitFor(() => expect(tableReads() - before).toBe(2));
+            await act(async () => gates.shift()!());
+
+            await waitFor(() => expect(result.current.tables).toHaveLength(4));
+            expect(tableReads() - before, 'three events, one follow-up').toBe(2);
+        });
+
+        it('reloads the schema list so a created or dropped schema reaches the picker', async () => {
+            answers(() => [{name: 'users'}], {
+                connections: pgConnections,
+                manifest: mockPostgresManifest,
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-conn');
+            });
+            await waitFor(() => expect(result.current.schemas).toEqual(['public']));
+
+            const answer = vi.mocked(invoke).getMockImplementation()!;
+            vi.mocked(invoke).mockImplementation(((cmd: string, args?: unknown) =>
+                cmd === 'get_schemas'
+                    ? Promise.resolve(['public', 'made_in_console'])
+                    : answer(cmd, args)) as typeof invoke);
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-conn'});
+            });
+
+            await waitFor(() =>
+                expect(result.current.schemas).toEqual(['public', 'made_in_console']),
+            );
+        });
+
         it('ignores a connection this window does not have open', async () => {
             answers(() => mockTables);
             const {result} = renderHook(() => useDatabase(), {wrapper});

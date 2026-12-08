@@ -12,7 +12,7 @@ use crate::ai_activity::{
 };
 use crate::drivers::driver_trait::DriverCapabilities;
 
-/// Whether `sql` is a DDL statement that can add, rename or remove an object.
+/// Whether `sql` is a statement that can add, rename or remove an object.
 ///
 /// Only SQL the host can read is classified. A driver that declares
 /// `query_classification` has its own query language, and asking it would cost
@@ -21,9 +21,42 @@ use crate::drivers::driver_trait::DriverCapabilities;
 /// The classifier fails closed: a payload holding several statements reads as
 /// `"unknown"` and does not count. The editor splits a script into single
 /// statements before it runs them, so a script is still covered.
-pub fn changes_schema(sql: &str, capabilities: &DriverCapabilities) -> bool {
-    !capabilities.query_classification
-        && classify_query_kind_for_capabilities(sql, Some(capabilities)) == "ddl"
+///
+/// `DO` and `CALL` run code the host cannot read, and they are everyday
+/// statements, so they are left out: refreshing after each would cost more
+/// than the rare schema change they hide.
+pub(super) fn changes_schema(sql: &str, capabilities: &DriverCapabilities) -> bool {
+    if capabilities.query_classification {
+        return false;
+    }
+    match classify_query_kind_for_capabilities(sql, Some(capabilities)) {
+        "ddl" => true,
+        "write" => is_select_into(sql, capabilities),
+        _ => false,
+    }
+}
+
+/// `SELECT … INTO name` creates a table in PostgreSQL and SQL Server, yet the
+/// classifier reads it as a write. In MySQL the same words fill variables or a
+/// file, which costs one refresh that finds nothing new.
+fn is_select_into(sql: &str, capabilities: &DriverCapabilities) -> bool {
+    lex_profiles_for_capabilities(Some(capabilities))
+        .iter()
+        .all(|profile| {
+            let stripped = strip_with_profile(sql, profile, false);
+            let mut rest = words(&stripped);
+            let first = rest.next();
+            first.as_deref() == Some("SELECT") && rest.any(|word| word == "INTO")
+        })
+}
+
+/// The upper-cased alphabetic words of `stripped` SQL, in order. Literals,
+/// comments and quoted names are already blanked out.
+fn words(stripped: &str) -> impl Iterator<Item = String> + '_ {
+    stripped
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_uppercase)
 }
 
 /// Whether `sql` is a single `COMMIT`, `END`, `ROLLBACK` (with or without
@@ -36,7 +69,7 @@ pub fn changes_schema(sql: &str, capabilities: &DriverCapabilities) -> bool {
 /// showing an object that was never kept. Settling the work is the moment such
 /// a driver must announce again. A driver that does report the state needs
 /// none of this: [`settle`] already releases its held change.
-pub fn settles_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool {
+pub(super) fn settles_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool {
     if capabilities.query_classification {
         return false;
     }
@@ -47,10 +80,7 @@ pub fn settles_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool
             if has_trailing_statements(&stripped) {
                 return false;
             }
-            let first = stripped
-                .split(|c: char| !c.is_ascii_alphabetic())
-                .find(|word| !word.is_empty())
-                .map(str::to_ascii_uppercase);
+            let first = words(&stripped).next();
             matches!(
                 first.as_deref(),
                 Some("COMMIT" | "END" | "ROLLBACK" | "RELEASE")
@@ -60,11 +90,11 @@ pub fn settles_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool
 
 /// What a run leaves behind for its tab, given what the session held before it.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Settled {
+pub(super) struct Settled {
     /// Raise `schema-changed` now.
-    pub emit: bool,
+    pub(super) emit: bool,
     /// A schema change is waiting for the transaction to end.
-    pub pending: bool,
+    pub(super) pending: bool,
 }
 
 /// Folds one finished run into the tab's pending state.
@@ -75,7 +105,7 @@ pub struct Settled {
 /// the event goes out, whether it committed or rolled back. A refresh reads
 /// the real catalogue, so it is right either way and the host does not have to
 /// tell the two apart.
-pub fn settle(pending: bool, ran_ddl: bool, in_transaction: bool) -> Settled {
+pub(super) fn settle(pending: bool, ran_ddl: bool, in_transaction: bool) -> Settled {
     let pending = pending || ran_ddl;
     if in_transaction {
         Settled {

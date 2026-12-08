@@ -36,6 +36,37 @@ fn reads_writes_and_transaction_control_do_not() {
 }
 
 #[test]
+fn select_into_creates_a_table() {
+    for query in [
+        "SELECT * INTO audit_copy FROM audit_test",
+        "select id, name into new_table from audit_test where id > 1",
+        "SELECT 1 AS id INTO #temp_rows",
+    ] {
+        assert!(changes_schema(query, &sql()), "{query}");
+    }
+}
+
+#[test]
+fn into_elsewhere_does_not_count_as_select_into() {
+    for query in [
+        "INSERT INTO t SELECT * FROM s",
+        "INSERT INTO t VALUES (1)",
+        "SELECT 'INTO' FROM t",
+        "SELECT * FROM t -- INTO x",
+        "UPDATE t SET a = 1",
+    ] {
+        assert!(!changes_schema(query, &sql()), "{query}");
+    }
+}
+
+#[test]
+fn code_the_host_cannot_read_is_left_out() {
+    for query in ["CALL refresh_totals()", "DO $$ BEGIN PERFORM 1; END $$"] {
+        assert!(!changes_schema(query, &sql()), "{query}");
+    }
+}
+
+#[test]
 fn a_payload_with_several_statements_is_not_guessed_at() {
     assert!(!changes_schema(
         "CREATE TABLE a (id INT); DROP TABLE b",

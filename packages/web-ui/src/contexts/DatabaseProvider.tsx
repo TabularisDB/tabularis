@@ -17,6 +17,7 @@ import {
 import type {ReactNode} from 'react';
 import type {PluginManifest} from '@/types/plugins';
 import {clearAutocompleteCache} from '@/utils/autocomplete';
+import {createCoalescedRefresh} from '@/utils/coalescedRefresh';
 import {loadOptionalMetadata} from '@/utils/connectionMetadata';
 import {toErrorMessage} from '@/utils/errors';
 import {effectiveConnectionCapabilities} from '@/utils/connectionPolicy';
@@ -2266,6 +2267,15 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
         if (!data) return;
 
         const jobs: Promise<unknown>[] = [];
+        // `CREATE SCHEMA` and `DROP SCHEMA` change the list the schema picker
+        // offers, not only what the schemas hold.
+        if (data.capabilities?.schemas) {
+            jobs.push(
+                refreshSchemas(connId).catch((error) =>
+                    console.error('Failed to refresh the schema list:', error),
+                ),
+            );
+        }
         for (const [schema, schemaData] of Object.entries(data.schemaDataMap)) {
             if (schemaData.isLoaded) jobs.push(refreshSchemaData(schema, connId));
         }
@@ -2307,15 +2317,21 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     // refresh only reads, so every window may act on it, unlike `database-dropped`
     // below, which rewrites the saved selection.
     useEffect(() => {
+        // Several statements in a row raise several events, and every refresh
+        // costs a few requests per loaded schema. One pass at a time, plus one
+        // follow-up for whatever arrived meanwhile, keeps the last answer last.
+        const refresh = createCoalescedRefresh(
+            (connectionId) => refreshLoadedObjectsRef.current(connectionId),
+            (error) => console.error('Failed to refresh after a schema change:', error),
+        );
         const unlisten = client.subscribe('schema-changed', (payload) => {
             const {connectionId} = payload;
             if (!connectionDataMapRef.current[connectionId]) return;
             clearAutocompleteCache(connectionId);
-            refreshLoadedObjectsRef.current(connectionId).catch((error) => {
-                console.error('Failed to refresh after a schema change:', error);
-            });
+            refresh.trigger(connectionId);
         });
         return () => {
+            refresh.dispose();
             unlisten.then((fn) => fn());
         };
     }, [client]);

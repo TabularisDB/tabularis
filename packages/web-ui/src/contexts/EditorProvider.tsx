@@ -24,6 +24,7 @@ import {
     updateTabInList,
     shouldUseCachedSchema,
     createSchemaCacheEntry,
+    dropSchemaCacheForConnection,
 } from '@/utils/editor';
 import {moveTab} from '@/utils/tabDnd';
 import {getBulkClosedTabIds, keepPinnedTabsFirst, setTabPinned} from '@/utils/tabPins';
@@ -99,6 +100,22 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     const closedTabsRef = useRef<ClosedTabsByConnection>({});
 
     const schemaCacheRef = useRef<Record<string, SchemaCache>>({});
+    // The diagram reads this cache for up to five minutes. DDL from a console
+    // outdates it at once (#1787). If the subscription cannot be made, the cache
+    // simply keeps its five-minute expiry.
+    useEffect(() => {
+        const unlisten = client
+            .subscribe('schema-changed', ({connectionId}) => {
+                schemaCacheRef.current = dropSchemaCacheForConnection(
+                    schemaCacheRef.current,
+                    connectionId,
+                );
+            })
+            .catch(() => undefined);
+        return () => {
+            void unlisten.then((stop) => stop?.());
+        };
+    }, [client]);
     const tabsRef = useRef<Tab[]>([]);
     const refreshSchedules = useRef(new Map<string, AutoRefreshSchedule>());
     const getAutoRefreshSchedule = useCallback((tabId: string) => {

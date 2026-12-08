@@ -57,8 +57,10 @@ describe('EditorProvider', () => {
         });
     });
 
-    const createWrapper = (activeConnectionId: string | null = 'conn-1') => {
-        const client = new TabularisClient(new TauriTransport());
+    const createWrapper = (
+        activeConnectionId: string | null = 'conn-1',
+        client = new TabularisClient(new TauriTransport()),
+    ) => {
         return ({children}: {children: React.ReactNode}) =>
             React.createElement(
                 TabularisClientProvider,
@@ -761,6 +763,37 @@ describe('EditorProvider', () => {
         expect(schemaCallsAfterSecond).toBe(2);
 
         vi.useRealTimers();
+    });
+
+    it('drops the cached schema of a connection whose schema changed (#1787)', async () => {
+        const client = new TabularisClient(new TauriTransport());
+        const handlers: Array<(payload: {connectionId: string}) => void> = [];
+        vi.spyOn(client, 'subscribe').mockImplementation(((
+            event: string,
+            handler: (payload: {connectionId: string}) => void,
+        ) => {
+            if (event === 'schema-changed') handlers.push(handler);
+            return Promise.resolve(() => undefined);
+        }) as unknown as typeof client.subscribe);
+        const {result} = renderHook(() => useEditor(), {
+            wrapper: createWrapper('conn-1', client),
+        });
+        const snapshotCalls = () =>
+            vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'get_schema_snapshot').length;
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+            await result.current.getSchema('conn-2');
+        });
+        expect(snapshotCalls()).toBe(2);
+
+        act(() => handlers.forEach((handler) => handler({connectionId: 'conn-1'})));
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+            await result.current.getSchema('conn-2');
+        });
+        expect(snapshotCalls()).toBe(3);
     });
 
     it('should not add tabs when not connected', () => {

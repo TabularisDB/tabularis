@@ -461,6 +461,56 @@ async fn rolling_back_to_a_savepoint_undoes_ddl_and_raises_schema_changed() {
     run_in_tab(&runtime, tab, "ROLLBACK").await.unwrap();
 }
 
+/// Starts a slow `CREATE TABLE … AS`, cancels it while it runs, and returns
+/// how many `schema-changed` events the host raised.
+async fn schema_changes_after_cancelling_ddl(tab: Option<&str>) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    let cancellation = QueryCancellationState::default();
+    let slow = "CREATE TABLE big AS WITH RECURSIVE n(x) AS \
+                (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 30000000) SELECT x FROM n";
+
+    let run = execute_query(
+        &runtime,
+        &cancellation,
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        slow.to_string(),
+        None,
+        None,
+        None,
+        tab.map(str::to_string),
+        None,
+    );
+    let cancel = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        cancel_registered_queries(&cancellation, None, "conn-1", None).unwrap();
+    };
+    let (result, ()) = tokio::join!(run, cancel);
+
+    assert_eq!(result.unwrap_err(), "Query cancelled");
+    events.schema_changes().len()
+}
+
+/// The statement may have reached the database before the task was dropped, so
+/// the Explorer reads the catalogue again either way.
+#[tokio::test]
+async fn a_cancelled_ddl_statement_raises_schema_changed() {
+    assert_eq!(schema_changes_after_cancelling_ddl(None).await, 1);
+}
+
+#[tokio::test]
+async fn a_cancelled_ddl_statement_in_a_tab_raises_schema_changed() {
+    assert_eq!(
+        schema_changes_after_cancelling_ddl(Some("cancel-tab")).await,
+        1
+    );
+}
+
 /// Live PostgreSQL, set up like the driver's own `live_pg_` tests:
 ///
 ///   docker run -d -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:16
