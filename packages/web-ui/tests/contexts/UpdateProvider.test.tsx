@@ -395,7 +395,10 @@ describe('UpdateProvider', () => {
     });
 
     it('ignores the failure of a background check that a manual check replaced', async () => {
-        const pending: {resolve: (value: UpdateCheckResult) => void; reject: (reason: unknown) => void}[] = [];
+        const pending: {
+            resolve: (value: UpdateCheckResult) => void;
+            reject: (reason: unknown) => void;
+        }[] = [];
 
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_installation_source') return Promise.resolve(null);
@@ -436,7 +439,10 @@ describe('UpdateProvider', () => {
     });
 
     it('reports the failure of a manual check that replaced a background check', async () => {
-        const pending: {resolve: (value: UpdateCheckResult) => void; reject: (reason: unknown) => void}[] = [];
+        const pending: {
+            resolve: (value: UpdateCheckResult) => void;
+            reject: (reason: unknown) => void;
+        }[] = [];
 
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_installation_source') return Promise.resolve(null);
