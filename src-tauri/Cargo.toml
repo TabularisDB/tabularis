@@ -1,6 +1,6 @@
 [package]
 name = "tabularis"
-version = "0.34.0"
+version = "0.35.0"
 description = "tabularis - A database manager for developers"
 authors = ["Debba"]
 edition = "2021"
@@ -88,6 +88,8 @@ keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "li
 tauri-plugin-opener = { version = "2", optional = true }
 once_cell = "1.20"
 csv = "1.4.0"
+# Excel (.xlsx) export. constant_memory streams rows to a temp file.
+rust_xlsxwriter = { version = "0.105", features = ["constant_memory"] }
 reqwest = { version = "0.13.1", features = ["json", "socks"] }
 # tabularium-sdk pins reqwest 0.12; keep a renamed dep so we can inject a
 # proxied client without colliding with the app's 0.13 Client type.

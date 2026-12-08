@@ -416,6 +416,7 @@ async fn provisioning_delete_waits_for_in_flight_saved_connection_open() {
         cancellation_id: None,
         authorization: AuthorizationLevel::Database,
         session_id: None,
+        lease: Default::default(),
     };
     let opening_application = application.clone();
     let opening = tokio::spawn(async move {
@@ -499,6 +500,7 @@ async fn provisioned_mysql_and_postgres_reach_real_databases() {
             cancellation_id: None,
             authorization: AuthorizationLevel::Database,
             session_id: None,
+            lease: Default::default(),
         };
         application
             .execute_connection_command(

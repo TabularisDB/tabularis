@@ -1732,7 +1732,9 @@
     "waiting": "セキュリティキーを待っています — タッチして確認してください。"
   },
   "dateInput": {
-    "useShownValue": "この値を使用"
+    "useShownValue": "この値を使用",
+    "day": "日",
+    "month": "月"
   },
   "dataGrid": {
     "jumpToColumn": "列に移動",
@@ -1808,8 +1810,10 @@
     "exportedRows": "{{count}} 行をエクスポートしました",
     "selectColumn": "列を選択",
     "deselectColumn": "列の選択を解除",
-    "freezeFirstColumn": "最初の列を固定",
-    "unfreezeFirstColumn": "最初の列の固定を解除",
+    "freezeThroughColumn": "この列まで固定",
+    "unfreezeColumns": "列の固定を解除",
+    "freezeThroughRow": "この行まで固定",
+    "unfreezeRows": "行の固定を解除",
     "columnVisibility": {
       "hideColumn": "カラムを非表示",
       "hideColumns_one": "{{count}} 個のカラムを非表示",
@@ -1826,8 +1830,6 @@
       "hiddenLabel_one": "{{count}} 個の非表示カラム",
       "hiddenLabel_other": "{{count}} 個の非表示カラム"
     },
-    "freezeFirstRow": "最初の行を固定",
-    "unfreezeFirstRow": "最初の行の固定を解除",
     "resetColumnWidths": "列幅をリセット",
     "copySelectedColumns": "選択した列をコピー（{{count}}）",
     "copyRangeN": "範囲をコピー（{{rows}}×{{cols}}）",

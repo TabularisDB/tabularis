@@ -480,6 +480,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             explain_import::load_explain_from_file,
             explain_import::get_pending_explain_file,
             export::export_query_to_file,
+            export::export_rows_to_xlsx,
             export::cancel_export,
             sql_file::read_sql_file,
             sql_file::write_sql_file,

@@ -1,6 +1,7 @@
 mod format;
 mod progress;
 mod sink;
+mod xlsx;
 
 #[cfg(test)]
 mod tests;
@@ -9,9 +10,14 @@ mod tests;
 #[path = "export/read_only_tests.rs"]
 mod read_only_tests;
 
+#[cfg(test)]
+#[path = "export/xlsx_tests.rs"]
+mod xlsx_tests;
+
 pub use format::{parse_csv_delimiter, value_to_csv_string, ExportFormat, DEFAULT_CSV_DELIMITER};
 pub use progress::{ProgressEmitter, DEFAULT_INTERVAL as DEFAULT_PROGRESS_INTERVAL};
 pub use sink::{CsvSink, HtmlSink, JsonSink, MarkdownSink, NdjsonSink, RowSink};
+pub use xlsx::{xlsx_cell, XlsxCell, XlsxSink, XLSX_MAX_ROWS_PER_SHEET};
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -35,7 +41,27 @@ impl Default for ExportCancellationState {
     }
 }
 
+/// Writes rows already held in memory, such as the rows loaded in the result
+/// grid, to an Excel workbook with the same cell rules as the streaming
+/// export.
+/// `byte_limit` caps the worksheet XML in bytes (see
+/// `XlsxSink::with_byte_limit`).
+pub fn write_rows_to_xlsx<W: Write + Send>(
+    writer: W,
+    columns: &[String],
+    rows: &[Vec<Value>],
+    byte_limit: Option<u64>,
+) -> Result<(), String> {
+    let mut sink = XlsxSink::new(writer).with_byte_limit(byte_limit);
+    sink.start_with_headers(columns)?;
+    for row in rows {
+        sink.write_row(columns, row)?;
+    }
+    sink.finish()
+}
+
 /// Wires the driver stream, the row sink, and the progress emitter together.
+#[allow(clippy::too_many_arguments)]
 pub async fn run_export<W, F>(
     driver: &str,
     params: &ConnectionParams,
@@ -44,6 +70,42 @@ pub async fn run_export<W, F>(
     format: ExportFormat,
     delimiter: u8,
     session_id: Option<&str>,
+    on_progress: F,
+) -> Result<(), String>
+where
+    W: Write + Send,
+    F: FnMut(u64) + Send,
+{
+    run_export_with_limit(
+        driver,
+        params,
+        query,
+        writer,
+        format,
+        delimiter,
+        session_id,
+        None,
+        on_progress,
+    )
+    .await
+}
+
+/// `run_export` with a cap on the export size, for browser downloads.
+///
+/// Text formats are capped by the caller's writer, which sees every byte as
+/// it is written. An Excel workbook only reaches the writer when it is zipped
+/// on `finish`, after its rows have piled up in temp files, so for `xlsx` the
+/// same limit is also applied to the worksheet XML as rows arrive.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_export_with_limit<W, F>(
+    driver: &str,
+    params: &ConnectionParams,
+    query: &str,
+    writer: W,
+    format: ExportFormat,
+    delimiter: u8,
+    session_id: Option<&str>,
+    byte_limit: Option<u64>,
     on_progress: F,
 ) -> Result<(), String>
 where
@@ -75,6 +137,11 @@ where
         }
         ExportFormat::Html => {
             let mut sink = HtmlSink::new(writer);
+            stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
+            sink.finish()?;
+        }
+        ExportFormat::Xlsx => {
+            let mut sink = XlsxSink::new(writer).with_byte_limit(byte_limit);
             stream_to_sink(driver, params, query, session_id, &mut sink, &mut progress).await?;
             sink.finish()?;
         }

@@ -399,6 +399,7 @@ async fn collected_secrets_include_every_stored_credential_kind() {
         cancellation_id: None,
         authorization: AuthorizationLevel::Session,
         session_id: None,
+        lease: Default::default(),
     };
     let values = server
         .application
