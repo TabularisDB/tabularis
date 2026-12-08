@@ -133,6 +133,83 @@ async fn exercise_float_identity(connection: &mut MySqlConnection, params: &Conn
     }
 }
 
+async fn exercise_decimal_expected_values(
+    connection: &mut MySqlConnection,
+    params: &ConnectionParams,
+) {
+    execute(
+        connection,
+        "CREATE TABLE decimal_expected_demo (id INT PRIMARY KEY, amount DECIMAL(20, 2), amount_num NUMERIC(20, 2), note VARCHAR(32))",
+    )
+    .await;
+    for text_protocol in [false, true] {
+        let params = ConnectionParams {
+            enable_cleartext_plugin: Some(text_protocol),
+            ..params.clone()
+        };
+        execute(connection, "TRUNCATE TABLE decimal_expected_demo").await;
+        execute(
+            connection,
+            "INSERT INTO decimal_expected_demo VALUES (1, 9007199254740992.01, 9007199254740992.01, 'orig')",
+        )
+        .await;
+
+        let pk = std::collections::HashMap::from([("id".to_string(), serde_json::json!(1))]);
+        // One-cent difference above 2^53 would collide under DOUBLE coercion
+        // and must return 0 affected rows on both DECIMAL and NUMERIC columns.
+        let stale_expected = std::collections::HashMap::from([
+            (
+                "amount".to_string(),
+                serde_json::json!("9007199254740992.00"),
+            ),
+            (
+                "amount_num".to_string(),
+                serde_json::json!("9007199254740992.00"),
+            ),
+        ]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "decimal_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("stale"),
+                Some(&stale_expected),
+                1024,
+            )
+            .await
+            .expect("stale DECIMAL expected value check"),
+            0
+        );
+
+        let exact_expected = std::collections::HashMap::from([
+            (
+                "amount".to_string(),
+                serde_json::json!("9007199254740992.01"),
+            ),
+            (
+                "amount_num".to_string(),
+                serde_json::json!("9007199254740992.01"),
+            ),
+        ]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "decimal_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("updated"),
+                Some(&exact_expected),
+                1024,
+            )
+            .await
+            .expect("exact DECIMAL expected value update"),
+            1
+        );
+        close_pool(&params).await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn float_display_and_row_identity() {
@@ -186,6 +263,7 @@ async fn float_display_and_row_identity() {
         created = true;
         execute(&mut connection, &format!("USE {}", quoted(&schema))).await;
         exercise_float_identity(&mut connection, &params).await;
+        exercise_decimal_expected_values(&mut connection, &params).await;
     })
     .catch_unwind()
     .await;

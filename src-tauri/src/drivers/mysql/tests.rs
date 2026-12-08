@@ -641,7 +641,7 @@ mod push_pk_condition_tests {
 
     fn render(val: serde_json::Value) -> String {
         let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
-        push_pk_condition(&mut qb, "col", &val, TextProto::PREPARED).unwrap();
+        push_pk_condition(&mut qb, "col", &val, TextProto::PREPARED, false).unwrap();
         qb.sql().to_string()
     }
 
@@ -673,6 +673,7 @@ mod push_pk_condition_tests {
             "col",
             &serde_json::json!(wire_value),
             TextProto::protocol_only(true),
+            false,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`col` = x'007fff'");
@@ -698,6 +699,7 @@ mod push_pk_condition_tests {
             "col",
             &serde_json::json!(true),
             TextProto::protocol_only(true),
+            false,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`col` = TRUE");
@@ -710,7 +712,8 @@ mod push_pk_condition_tests {
             &mut qb,
             "col",
             &serde_json::json!([1, 2]),
-            TextProto::PREPARED
+            TextProto::PREPARED,
+            false
         )
         .is_err());
     }
@@ -723,9 +726,55 @@ mod push_pk_condition_tests {
             "a`b",
             &serde_json::Value::Null,
             TextProto::PREPARED,
+            false,
         )
         .unwrap();
         assert_eq!(qb.sql(), "`a``b` IS NULL");
+    }
+
+    #[test]
+    fn decimal_expected_value_casts_to_decimal_65_30_in_text_protocol() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "amount",
+            &serde_json::json!("9007199254740992.01"),
+            TextProto::protocol_only(true),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            qb.sql(),
+            "`amount` = CAST('9007199254740992.01' AS DECIMAL(65,30))"
+        );
+    }
+
+    #[test]
+    fn decimal_expected_value_casts_to_decimal_65_30_in_prepared_mode() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "amount",
+            &serde_json::json!("9007199254740992.01"),
+            TextProto::PREPARED,
+            true,
+        )
+        .unwrap();
+        assert_eq!(qb.sql(), "`amount` = CAST(? AS DECIMAL(65,30))");
+    }
+
+    #[test]
+    fn decimal_null_still_renders_is_null() {
+        let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_pk_condition(
+            &mut qb,
+            "amount",
+            &serde_json::Value::Null,
+            TextProto::protocol_only(true),
+            true,
+        )
+        .unwrap();
+        assert_eq!(qb.sql(), "`amount` IS NULL");
     }
 }
 

@@ -45,6 +45,7 @@ import {
     clonePendingDeletions,
     clonePendingInsertions,
     type GridPendingSnapshot,
+    type PendingOriginalValuesMap,
 } from '@/utils/gridUndo';
 import {TONE_SOFT_BG_CLASS, TONE_TEXT_CLASS, tint} from '@/utils/tones';
 import {buildKeylessUpdatePlan, resolveRowIdentity} from '@/utils/rowIdentity';
@@ -430,6 +431,40 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const conflictBatchSeqRef = useRef(0);
     const pendingOriginalValuesRef = useRef<Map<string, Map<string, Record<string, unknown>>>>(
         new Map(),
+    );
+    const snapshotTabOriginals = useCallback(
+        (tabId: string): PendingOriginalValuesMap | undefined => {
+            const tabOriginals = pendingOriginalValuesRef.current.get(tabId);
+            if (!tabOriginals || tabOriginals.size === 0) return undefined;
+            const out: PendingOriginalValuesMap = {};
+            for (const [rowKey, cols] of tabOriginals.entries()) {
+                if (Object.keys(cols).length > 0) {
+                    out[rowKey] = {...cols};
+                }
+            }
+            return Object.keys(out).length > 0 ? out : undefined;
+        },
+        [],
+    );
+    const restoreTabOriginals = useCallback(
+        (tabId: string, originals: PendingOriginalValuesMap | undefined) => {
+            if (!originals || Object.keys(originals).length === 0) {
+                pendingOriginalValuesRef.current.delete(tabId);
+                return;
+            }
+            const next = new Map<string, Record<string, unknown>>();
+            for (const [rowKey, cols] of Object.entries(originals)) {
+                if (cols && Object.keys(cols).length > 0) {
+                    next.set(rowKey, {...cols});
+                }
+            }
+            if (next.size === 0) {
+                pendingOriginalValuesRef.current.delete(tabId);
+            } else {
+                pendingOriginalValuesRef.current.set(tabId, next);
+            }
+        },
+        [],
     );
     const [gridConflictState, setGridConflictState] = useState<{
         batchId: number;
@@ -3705,8 +3740,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingChanges: clonePendingChanges(currentTab.pendingChanges),
             pendingDeletions: clonePendingDeletions(currentTab.pendingDeletions),
             pendingInsertions: clonePendingInsertions(currentTab.pendingInsertions),
+            pendingOriginalValues: snapshotTabOriginals(currentTab.id),
         };
-    }, []);
+    }, [snapshotTabOriginals]);
 
     const handleEndBatchEdit = useCallback(() => {
         if (!activeTabIdRef.current || !isBatchingGridEditRef.current) return;
@@ -3722,6 +3758,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges: currentTab.pendingChanges,
                 pendingDeletions: currentTab.pendingDeletions,
                 pendingInsertions: currentTab.pendingInsertions,
+                pendingOriginalValues: snapshotTabOriginals(tabId),
             };
             const nextGridHistory = recordGridEdit(
                 currentTab.gridHistory,
@@ -3735,13 +3772,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 gridHistory: nextGridHistory,
             };
         });
-    }, [updateTab]);
+    }, [snapshotTabOriginals, updateTab]);
 
     const handlePendingChange = useCallback(
         (pkVal: unknown, colName: string, value: unknown) => {
             if (!activeTabIdRef.current) return;
             const tabId = activeTabIdRef.current;
             const isBatching = isBatchingGridEditRef.current;
+            const beforeOriginals = snapshotTabOriginals(tabId);
 
             // Functional update: rapid successive calls (e.g. a multi-cell paste)
             // must each see the previous call's result, not a stale snapshot.
@@ -3795,6 +3833,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 // If no changes left for this row, remove the row entry
                 if (Object.keys(newChanges).length === 0) {
                     delete newPending[pkKey];
+                    releaseStagedOriginalValue(pendingOriginalValuesRef.current.get(tabId), pkKey);
                 } else {
                     newPending[pkKey] = {
                         ...rowEntry,
@@ -3804,6 +3843,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
                 const nextPendingChanges =
                     Object.keys(newPending).length === 0 ? undefined : newPending;
+                const afterOriginals = snapshotTabOriginals(tabId);
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -3812,11 +3852,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: beforeOriginals,
                           },
                           {
                               pendingChanges: nextPendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: afterOriginals,
                           },
                           Date.now(),
                       );
@@ -3827,7 +3869,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [snapshotTabOriginals, updateTab],
     );
 
     const handleUndoGrid = useCallback(() => {
@@ -3838,8 +3880,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges: currentTab.pendingChanges,
                 pendingDeletions: currentTab.pendingDeletions,
                 pendingInsertions: currentTab.pendingInsertions,
+                pendingOriginalValues: snapshotTabOriginals(tabId),
             });
             if (!step) return {};
+            restoreTabOriginals(tabId, step.pendingOriginalValues);
             return {
                 pendingChanges: step.pendingChanges,
                 pendingDeletions: step.pendingDeletions,
@@ -3847,7 +3891,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 gridHistory: step.history,
             };
         });
-    }, [updateTab]);
+    }, [restoreTabOriginals, snapshotTabOriginals, updateTab]);
 
     const handleRedoGrid = useCallback(() => {
         if (!activeTabIdRef.current) return;
@@ -3857,8 +3901,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges: currentTab.pendingChanges,
                 pendingDeletions: currentTab.pendingDeletions,
                 pendingInsertions: currentTab.pendingInsertions,
+                pendingOriginalValues: snapshotTabOriginals(tabId),
             });
             if (!step) return {};
+            restoreTabOriginals(tabId, step.pendingOriginalValues);
             return {
                 pendingChanges: step.pendingChanges,
                 pendingDeletions: step.pendingDeletions,
@@ -3866,7 +3912,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 gridHistory: step.history,
             };
         });
-    }, [updateTab]);
+    }, [restoreTabOriginals, snapshotTabOriginals, updateTab]);
 
     const handleSelectionChange = useCallback(
         (indices: Set<number>) => {
@@ -3947,17 +3993,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         const nextPendingInsertions =
             Object.keys(newPendingInsertions).length > 0 ? newPendingInsertions : undefined;
 
+        const currentOriginals = snapshotTabOriginals(activeTab.id);
         const nextGridHistory = recordGridEdit(
             activeTab.gridHistory,
             {
                 pendingChanges: activeTab.pendingChanges,
                 pendingDeletions: activeTab.pendingDeletions,
                 pendingInsertions: activeTab.pendingInsertions,
+                pendingOriginalValues: currentOriginals,
             },
             {
                 pendingChanges: activeTab.pendingChanges,
                 pendingDeletions: nextPendingDeletions,
                 pendingInsertions: nextPendingInsertions,
+                pendingOriginalValues: currentOriginals,
             },
             Date.now(),
             {coalesce: false},
@@ -3969,7 +4018,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             gridHistory: nextGridHistory,
             selectedRows: [],
         });
-    }, [activeTab, updateActiveTab, rowIdentity]);
+    }, [activeTab, snapshotTabOriginals, updateActiveTab, rowIdentity]);
 
     const handlePendingInsertionChange = useCallback(
         (tempId: string, colName: string, value: unknown) => {
@@ -3999,6 +4048,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     },
                 };
 
+                const currentOriginals = snapshotTabOriginals(tabId);
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4007,11 +4057,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: nextPendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                       );
@@ -4022,7 +4074,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [snapshotTabOriginals, updateTab],
     );
 
     const handleDiscardInsertion = useCallback(
@@ -4039,6 +4091,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const nextPendingInsertions =
                     Object.keys(newPendingInsertions).length > 0 ? newPendingInsertions : undefined;
 
+                const currentOriginals = snapshotTabOriginals(tabId);
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4047,11 +4100,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: nextPendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                           {coalesce: false},
@@ -4063,7 +4118,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [snapshotTabOriginals, updateTab],
     );
 
     const handleRevertDeletion = useCallback(
@@ -4080,6 +4135,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const nextPendingDeletions =
                     Object.keys(newPendingDeletions).length > 0 ? newPendingDeletions : undefined;
 
+                const currentOriginals = snapshotTabOriginals(tabId);
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4088,11 +4144,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: nextPendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                           {coalesce: false},
@@ -4104,7 +4162,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [snapshotTabOriginals, updateTab],
     );
 
     const handleMarkForDeletion = useCallback(
@@ -4120,6 +4178,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     [pkKey]: pkVal,
                 };
 
+                const currentOriginals = snapshotTabOriginals(tabId);
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4128,11 +4187,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: newPendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                           {coalesce: false},
@@ -4144,7 +4205,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [snapshotTabOriginals, updateTab],
     );
 
     const handleMarkMultipleForDeletion = useCallback(
@@ -4158,6 +4219,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     newPendingDeletions[serializePkKey(pkVal as Record<string, unknown>)] = pkVal;
                 }
 
+                const currentOriginals = snapshotTabOriginals(tabId);
                 const nextGridHistory = isBatching
                     ? currentTab.gridHistory
                     : recordGridEdit(
@@ -4166,11 +4228,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: currentTab.pendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           {
                               pendingChanges: currentTab.pendingChanges,
                               pendingDeletions: newPendingDeletions,
                               pendingInsertions: currentTab.pendingInsertions,
+                              pendingOriginalValues: currentOriginals,
                           },
                           Date.now(),
                           {coalesce: false},
@@ -4182,7 +4246,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [snapshotTabOriginals, updateTab],
     );
 
     const handleDuplicateRow = useCallback(
@@ -4207,17 +4271,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     [tempId]: {tempId, data, displayIndex},
                 };
 
+                const currentOriginals = snapshotTabOriginals(tabId);
                 const nextGridHistory = recordGridEdit(
                     currentTab.gridHistory,
                     {
                         pendingChanges: currentTab.pendingChanges,
                         pendingDeletions: currentTab.pendingDeletions,
                         pendingInsertions: currentTab.pendingInsertions,
+                        pendingOriginalValues: currentOriginals,
                     },
                     {
                         pendingChanges: currentTab.pendingChanges,
                         pendingDeletions: currentTab.pendingDeletions,
                         pendingInsertions: newPendingInsertions,
+                        pendingOriginalValues: currentOriginals,
                     },
                     Date.now(),
                     {coalesce: false},
@@ -4229,7 +4296,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 };
             });
         },
-        [updateTab],
+        [snapshotTabOriginals, updateTab],
     );
 
     const handleNewRow = useCallback(async () => {
@@ -4278,17 +4345,20 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 },
             };
 
+            const currentOriginals = snapshotTabOriginals(activeTab.id);
             const nextGridHistory = recordGridEdit(
                 activeTab.gridHistory,
                 {
                     pendingChanges: activeTab.pendingChanges,
                     pendingDeletions: activeTab.pendingDeletions,
                     pendingInsertions: activeTab.pendingInsertions,
+                    pendingOriginalValues: currentOriginals,
                 },
                 {
                     pendingChanges: activeTab.pendingChanges,
                     pendingDeletions: activeTab.pendingDeletions,
                     pendingInsertions: newPendingInsertions,
+                    pendingOriginalValues: currentOriginals,
                 },
                 Date.now(),
                 {coalesce: false},
@@ -4362,6 +4432,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         client,
         activeConnectionId,
         activeTab,
+        snapshotTabOriginals,
         updateTab,
         t,
         settings.resultPageSize,
@@ -5105,7 +5176,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 pendingChanges,
                 pendingDeletions,
                 pendingInsertions,
+                pendingOriginalValues: snapshotTabOriginals(activeTab.id),
             };
+            pendingOriginalValuesRef.current.delete(activeTab.id);
             const nextGridHistory = recordGridEdit(
                 activeTab.gridHistory,
                 beforeSnap,
@@ -5113,7 +5186,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 Date.now(),
                 {coalesce: false},
             );
-            pendingOriginalValuesRef.current.delete(activeTab.id);
             updateActiveTab({
                 pendingChanges: undefined,
                 pendingDeletions: undefined,
@@ -5144,6 +5216,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
         }
 
+        const beforeOriginals = snapshotTabOriginals(activeTab.id);
         const newPendingChanges = {...(pendingChanges || {})};
         const newPendingDeletions = {...(pendingDeletions || {})};
         const newPendingInsertions = {...(pendingInsertions || {})};
@@ -5179,11 +5252,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingChanges,
             pendingDeletions,
             pendingInsertions,
+            pendingOriginalValues: beforeOriginals,
         };
         const afterSnap: GridPendingSnapshot = {
             pendingChanges: nextPendingChanges,
             pendingDeletions: nextPendingDeletions,
             pendingInsertions: nextPendingInsertions,
+            pendingOriginalValues: snapshotTabOriginals(activeTab.id),
         };
         const nextGridHistory = recordGridEdit(
             activeTab.gridHistory,
@@ -5199,7 +5274,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             pendingInsertions: nextPendingInsertions,
             gridHistory: nextGridHistory,
         });
-    }, [activeTab, updateActiveTab, applyToAll, rowIdentity]);
+    }, [activeTab, updateActiveTab, applyToAll, rowIdentity, snapshotTabOriginals]);
 
     const applyPendingLocation = useCallback(
         (

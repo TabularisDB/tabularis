@@ -35,7 +35,7 @@ use helpers::{
     mysql_row_max_length, mysql_row_str, mysql_row_str_opt, mysql_server_flags,
     mysql_string_literal, qualified_name,
 };
-use row_identity::get_float_columns;
+use row_identity::get_where_column_types;
 use sqlx::{Column, Row};
 use stmt_classify::{is_single_statement, is_text_protocol_stmt, HASH_COMMENTS};
 
@@ -271,17 +271,26 @@ fn push_pk_value(
 /// Appends a full `col = <val>` (or `col IS NULL`) comparison for one pk_map
 /// entry. Keyless tables identify rows by all comparable columns, so the map
 /// may legitimately carry NULLs — `= NULL` never matches, hence IS NULL.
+/// DECIMAL/NUMERIC expected values are cast to `DECIMAL(65,30)` so string
+/// binding/inlining never triggers lossy MySQL DOUBLE coercion.
 fn push_pk_condition(
     qb: &mut sqlx::QueryBuilder<'_, sqlx::MySql>,
     col: &str,
     val: &serde_json::Value,
     text: TextProto,
+    is_decimal: bool,
 ) -> Result<(), String> {
     if val.is_null() {
         qb.push(format!("`{}` IS NULL", escape_identifier(col)));
     } else {
         qb.push(format!("`{}` = ", escape_identifier(col)));
-        push_pk_value(qb, val, text)?;
+        if is_decimal {
+            qb.push("CAST(");
+            push_pk_value(qb, val, text)?;
+            qb.push(" AS DECIMAL(65,30))");
+        } else {
+            push_pk_value(qb, val, text)?;
+        }
     }
     Ok(())
 }
@@ -811,15 +820,21 @@ async fn mysql_fetch_one_with_pk(
 ) -> Result<sqlx::mysql::MySqlRow, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let float_columns = get_float_columns(&pool, text, table, pk_map).await;
-    let pairs = build_mysql_pk_where(pk_map, &float_columns)?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map).await;
+    let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut first = true;
     let mut qb3 = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", select_from));
     for (col, val) in &pairs {
         if !first {
             qb3.push(" AND ");
         }
-        push_pk_condition(&mut qb3, col, val, text)?;
+        push_pk_condition(
+            &mut qb3,
+            col,
+            val,
+            text,
+            col_types.decimal_columns.contains(col),
+        )?;
         first = false;
     }
     if text.enabled {
@@ -845,15 +860,21 @@ async fn mysql_execute_with_pk(
 ) -> Result<u64, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let float_columns = get_float_columns(&pool, text, table, pk_map).await;
-    let pairs = build_mysql_pk_where(pk_map, &float_columns)?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map).await;
+    let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", prefix));
     let mut first = true;
     for (col, val) in &pairs {
         if !first {
             qb.push(" AND ");
         }
-        push_pk_condition(&mut qb, col, val, text)?;
+        push_pk_condition(
+            &mut qb,
+            col,
+            val,
+            text,
+            col_types.decimal_columns.contains(col),
+        )?;
         first = false;
     }
     // With a real primary key the WHERE already matches at most one row; for
@@ -997,8 +1018,8 @@ pub async fn update_record_with_expected(
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
     let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
-    let float_columns = get_float_columns(&pool, text, table, &where_map).await;
-    let pk_pairs = build_mysql_pk_where(&where_map, &float_columns)?;
+    let col_types = get_where_column_types(&pool, text, table, &where_map).await;
+    let pk_pairs = build_mysql_pk_where(&where_map, &col_types.float_columns)?;
 
     let mut qb = sqlx::QueryBuilder::new(format!(
         "UPDATE `{}` SET `{}` = ",
@@ -1014,7 +1035,13 @@ pub async fn update_record_with_expected(
         if !first {
             qb.push(" AND ");
         }
-        push_pk_condition(&mut qb, col, val, text)?;
+        push_pk_condition(
+            &mut qb,
+            col,
+            val,
+            text,
+            col_types.decimal_columns.contains(col),
+        )?;
         first = false;
     }
     // With a real primary key the WHERE already matches at most one row; for
