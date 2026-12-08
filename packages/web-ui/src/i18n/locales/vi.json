@@ -1855,6 +1855,13 @@
     "unfreezeColumns": "Bỏ cố định các cột",
     "freezeThroughRow": "Cố định đến dòng này",
     "unfreezeRows": "Bỏ cố định các dòng",
+    "columnOrder": {
+      "moveLeft": "Di chuyển cột sang trái",
+      "moveRight": "Di chuyển cột sang phải",
+      "moveUp": "Di chuyển trường lên trên",
+      "moveDown": "Di chuyển trường xuống dưới",
+      "reset": "Đặt lại thứ tự cột"
+    },
     "columnVisibility": {
       "hideColumn": "Ẩn cột",
       "hideColumns_one": "Ẩn {{count}} cột",

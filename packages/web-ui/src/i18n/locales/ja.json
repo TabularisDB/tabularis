@@ -1814,6 +1814,13 @@
     "unfreezeColumns": "列の固定を解除",
     "freezeThroughRow": "この行まで固定",
     "unfreezeRows": "行の固定を解除",
+    "columnOrder": {
+      "moveLeft": "カラムを左へ移動",
+      "moveRight": "カラムを右へ移動",
+      "moveUp": "フィールドを上へ移動",
+      "moveDown": "フィールドを下へ移動",
+      "reset": "カラムの順序をリセット"
+    },
     "columnVisibility": {
       "hideColumn": "カラムを非表示",
       "hideColumns_one": "{{count}} 個のカラムを非表示",

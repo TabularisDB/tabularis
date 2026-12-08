@@ -1836,6 +1836,13 @@
     "unfreezeColumns": "Liberar columnas",
     "freezeThroughRow": "Fijar hasta esta fila",
     "unfreezeRows": "Liberar filas",
+    "columnOrder": {
+      "moveLeft": "Mover columna a la izquierda",
+      "moveRight": "Mover columna a la derecha",
+      "moveUp": "Mover campo hacia arriba",
+      "moveDown": "Mover campo hacia abajo",
+      "reset": "Restablecer el orden de las columnas"
+    },
     "columnVisibility": {
       "hideColumn": "Ocultar columna",
       "hideColumns_one": "Ocultar {{count}} columna",
