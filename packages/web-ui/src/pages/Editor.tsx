@@ -2455,15 +2455,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
                                     return;
                                 }
-                                void runQuery(
-                                    undefined,
-                                    1,
-                                    tabId,
-                                    undefined,
-                                    filterClause,
-                                    sanitizedSort,
-                                    undefined,
-                                );
+                                void runQuery(undefined, 1, tabId, {
+                                    filterOverride: filterClause,
+                                    sortOverride: sanitizedSort,
+                                });
                             }, 0);
                         })
                         .catch(() => {
@@ -3730,7 +3725,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             filterCombinator: 'AND',
         });
         if (hadQueryClauses || (!currentTab?.result && !currentTab?.isLoading)) {
-            void runQuery(undefined, 1, tabId, undefined, '', '', currentTab?.limitClause);
+            void runQuery(undefined, 1, tabId, {
+                filterOverride: '',
+                sortOverride: '',
+                limitOverride: currentTab?.limitClause,
+            });
         }
     }, [activeTableLayout, bumpTabLayoutVersion, resultHiddenColumns, updateTab, runQuery]);
 
