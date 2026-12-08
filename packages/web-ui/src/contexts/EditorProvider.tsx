@@ -100,12 +100,17 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     const closedTabsRef = useRef<ClosedTabsByConnection>({});
 
     const schemaCacheRef = useRef<Record<string, SchemaCache>>({});
+    // Counts the schema changes seen per connection. A snapshot read that began
+    // before one finishes with old data, and must not be cached over the drop.
+    const schemaGenerationRef = useRef<Record<string, number>>({});
     // The diagram reads this cache for up to five minutes. DDL from a console
     // outdates it at once (#1787). If the subscription cannot be made, the cache
     // simply keeps its five-minute expiry.
     useEffect(() => {
         const unlisten = client
             .subscribe('schema-changed', ({connectionId}) => {
+                schemaGenerationRef.current[connectionId] =
+                    (schemaGenerationRef.current[connectionId] ?? 0) + 1;
                 schemaCacheRef.current = dropSchemaCacheForConnection(
                     schemaCacheRef.current,
                     connectionId,
@@ -648,17 +653,22 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
                 return cached!.data;
             }
 
+            const generation = schemaGenerationRef.current[connectionId] ?? 0;
             const data = await client.call('get_schema_snapshot', {
                 connectionId,
                 ...(schema ? {schema} : {}),
                 ...(database ? {database} : {}),
             });
 
-            // Update cache in ref (no state update = no re-render)
-            schemaCacheRef.current = {
-                ...schemaCacheRef.current,
-                [cacheKey]: createSchemaCacheEntry(data, schemaVersion || 0),
-            };
+            // Update cache in ref (no state update = no re-render). A schema change
+            // during the read means the data may predate it: hand it to the caller
+            // but leave the cache empty so the next read starts fresh.
+            if ((schemaGenerationRef.current[connectionId] ?? 0) === generation) {
+                schemaCacheRef.current = {
+                    ...schemaCacheRef.current,
+                    [cacheKey]: createSchemaCacheEntry(data, schemaVersion || 0),
+                };
+            }
 
             return data;
         },

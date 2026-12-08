@@ -796,6 +796,54 @@ describe('EditorProvider', () => {
         expect(snapshotCalls()).toBe(3);
     });
 
+    it('does not cache a snapshot that began before a schema change (#1787)', async () => {
+        const client = new TabularisClient(new TauriTransport());
+        const handlers: Array<(payload: {connectionId: string}) => void> = [];
+        vi.spyOn(client, 'subscribe').mockImplementation(((
+            event: string,
+            handler: (payload: {connectionId: string}) => void,
+        ) => {
+            if (event === 'schema-changed') handlers.push(handler);
+            return Promise.resolve(() => undefined);
+        }) as unknown as typeof client.subscribe);
+        const {result} = renderHook(() => useEditor(), {
+            wrapper: createWrapper('conn-1', client),
+        });
+        const snapshotCalls = () =>
+            vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'get_schema_snapshot').length;
+
+        const base = vi.mocked(invoke).getMockImplementation();
+        let release!: (tables: unknown[]) => void;
+        let held = false;
+        vi.mocked(invoke).mockImplementation(((command: string, args?: unknown) => {
+            if (command === 'get_schema_snapshot' && !held) {
+                held = true;
+                return new Promise((resolve) => {
+                    release = resolve;
+                });
+            }
+            return base ? base(command, args as never) : Promise.resolve(undefined);
+        }) as never);
+
+        let pending!: Promise<unknown>;
+        act(() => {
+            pending = result.current.getSchema('conn-1');
+        });
+        await waitFor(() => expect(snapshotCalls()).toBe(1));
+
+        // The change lands while the first read is still on its way.
+        act(() => handlers.forEach((handler) => handler({connectionId: 'conn-1'})));
+        await act(async () => {
+            release([]);
+            await pending;
+        });
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+        });
+        expect(snapshotCalls(), 'the stale read was not kept').toBe(2);
+    });
+
     it('should not add tabs when not connected', () => {
         const wrapper = createWrapper(null);
         const {result} = renderHook(() => useEditor(), {wrapper});

@@ -26,6 +26,7 @@ import {useToast} from '@/hooks/useToast';
 import {findConnectionsForDrivers} from '@/utils/connectionManager';
 import {
     hasOptedIntoDatabaseSelection,
+    isSchemaBasedMultiDb,
     usesMultiDatabaseLayout,
     getEffectiveDatabase,
     getDatabaseList,
@@ -2268,8 +2269,14 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
 
         const jobs: Promise<unknown>[] = [];
         // `CREATE SCHEMA` and `DROP SCHEMA` change the list the schema picker
-        // offers, not only what the schemas hold.
-        if (data.capabilities?.schemas) {
+        // offers, not only what the schemas hold. A connection with several
+        // databases keeps one schema list per database instead, and filling the
+        // top-level one would switch the Explorer to its single-database layout.
+        const keepsNestedSchemaLists = isSchemaBasedMultiDb(
+            data.capabilities,
+            data.selectedDatabases,
+        );
+        if (data.capabilities?.schemas && !keepsNestedSchemaLists) {
             jobs.push(
                 refreshSchemas(connId).catch((error) =>
                     console.error('Failed to refresh the schema list:', error),
@@ -2283,6 +2290,18 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             if (databaseData.isLoaded) jobs.push(refreshDatabaseData(database, connId));
         }
         for (const [database, nested] of Object.entries(data.nestedDatabaseDataMap)) {
+            // Only the list is replaced. The saved selection stays as the user
+            // left it, and a failed read leaves the picker as it was.
+            if (nested.schemasLoaded) {
+                jobs.push(
+                    client
+                        .call('get_schemas', {connectionId: connId, database})
+                        .then((schemas) => updateNestedDatabaseData(connId, database, {schemas}))
+                        .catch((error) =>
+                            console.error(`Failed to refresh the schemas of ${database}:`, error),
+                        ),
+                );
+            }
             for (const [schema, schemaData] of Object.entries(nested.schemaDataMap)) {
                 if (schemaData.isLoaded) {
                     jobs.push(refreshNestedSchemaData(database, schema, connId));

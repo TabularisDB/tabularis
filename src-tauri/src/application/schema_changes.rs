@@ -42,12 +42,50 @@ pub(super) fn changes_schema(sql: &str, capabilities: &DriverCapabilities) -> bo
 fn is_select_into(sql: &str, capabilities: &DriverCapabilities) -> bool {
     lex_profiles_for_capabilities(Some(capabilities))
         .iter()
-        .all(|profile| {
-            let stripped = strip_with_profile(sql, profile, false);
-            let mut rest = words(&stripped);
-            let first = rest.next();
-            first.as_deref() == Some("SELECT") && rest.any(|word| word == "INTO")
-        })
+        .all(|profile| outer_select_has_into(&strip_with_profile(sql, profile, false)))
+}
+
+/// Whether the statement's own `SELECT` carries an `INTO`, looking past a
+/// leading `WITH` list. Only words outside parentheses count: the bodies of
+/// the common table expressions sit inside them, and the statement they feed
+/// is the first word at the top level that starts one.
+fn outer_select_has_into(stripped: &str) -> bool {
+    let mut depth = 0usize;
+    let mut word = String::new();
+    let mut seen_first = false;
+    let mut after_with = false;
+    let mut is_select = false;
+    for c in stripped.chars().chain(std::iter::once(' ')) {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c.to_ascii_uppercase());
+            continue;
+        }
+        if depth == 0 && !word.is_empty() {
+            if !seen_first {
+                seen_first = true;
+                match word.as_str() {
+                    "WITH" => after_with = true,
+                    "SELECT" => is_select = true,
+                    _ => return false,
+                }
+            } else if after_with && !is_select {
+                match word.as_str() {
+                    "SELECT" => is_select = true,
+                    "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "VALUES" | "TABLE" => return false,
+                    _ => {}
+                }
+            } else if is_select && word == "INTO" {
+                return true;
+            }
+        }
+        word.clear();
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The upper-cased alphabetic words of `stripped` SQL, in order. Literals,

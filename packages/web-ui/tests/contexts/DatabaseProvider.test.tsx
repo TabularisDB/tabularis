@@ -1495,7 +1495,14 @@ describe('DatabaseProvider', () => {
                         : Promise.reject(new Error('no manifest'));
                 if (cmd === 'get_available_databases')
                     return Promise.resolve(['analytics', 'reporting']);
-                if (cmd === 'get_schemas') return Promise.resolve(['public']);
+                if (cmd === 'get_schemas')
+                    return Promise.resolve(
+                        typeof extra.schemas === 'function'
+                            ? (extra.schemas as (database?: string) => string[])(
+                                  (args as {database?: string} | undefined)?.database,
+                              )
+                            : ['public'],
+                    );
                 if (cmd === 'get_selected_schemas') return Promise.resolve(['public']);
                 if (cmd === 'get_schema_preference') return Promise.resolve('public');
                 if (cmd === 'get_tables')
@@ -1576,6 +1583,75 @@ describe('DatabaseProvider', () => {
                         ?.tables,
                 ).toHaveLength(2),
             );
+        });
+
+        it('reloads the schema list of a nested database and keeps the selection', async () => {
+            let schemas = ['public'];
+            answers(() => [{name: 'events'}], {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+                schemas: () => schemas,
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemasLoaded).toBe(true),
+            );
+
+            schemas = ['public', 'audit'];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemas).toEqual([
+                    'public',
+                    'audit',
+                ]),
+            );
+            const nested = result.current.nestedDatabaseDataMap['analytics'];
+            expect(nested?.selectedSchemas).toEqual(['public']);
+            expect(nested?.needsSchemaSelection).toBe(false);
+        });
+
+        it('leaves the top-level schema list of a multi-database connection empty', async () => {
+            answers(() => [{name: 'events'}], {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemasLoaded).toBe(true),
+            );
+            expect(result.current.schemas).toEqual([]);
+            vi.mocked(invoke).mockClear();
+
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+            await waitFor(() =>
+                expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+                    'get_schemas',
+                    expect.objectContaining({database: 'analytics'}),
+                ),
+            );
+
+            // A filled top-level list would switch the Explorer to its
+            // single-database layout and hide both database trees.
+            expect(result.current.schemas).toEqual([]);
+            const withoutDatabase = vi
+                .mocked(invoke)
+                .mock.calls.filter(
+                    ([cmd, args]) =>
+                        cmd === 'get_schemas' &&
+                        !(args as {database?: string} | undefined)?.database,
+                );
+            expect(withoutDatabase).toEqual([]);
         });
 
         it('reloads each database a multi-database connection has loaded', async () => {
