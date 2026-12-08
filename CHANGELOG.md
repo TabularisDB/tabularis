@@ -1,3 +1,10 @@
+# [0.36.0](https://github.com/TabularisDB/tabularis/compare/v0.35.0...v0.36.0) (2026-12-08)
+
+
+### Features
+
+* **plugins:** support driver actions in the connection wizard ([#1799](https://github.com/TabularisDB/tabularis/issues/1799)) ([d484508](https://github.com/TabularisDB/tabularis/commit/d4845089f694c70e78b0e141f13b8f2bd367bba1))
+
 # [0.35.0](https://github.com/TabularisDB/tabularis/compare/v0.34.0...v0.35.0) (2026-12-04)
 
 
