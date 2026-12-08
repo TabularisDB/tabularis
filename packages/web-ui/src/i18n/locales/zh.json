@@ -865,6 +865,8 @@
       "rowDensityCompact": "紧凑",
       "defaultSortDirection": "默认排序方向",
       "defaultSortDirectionDesc": "首次点击列标题时的初始排序顺序。",
+      "rememberTableLayout": "记住表格布局",
+      "rememberTableLayoutDesc": "重新打开表格时恢复隐藏列、列宽、排序和结构化筛选条件。",
       "sortAscending": "升序",
       "sortDescending": "降序"
     },
@@ -1802,6 +1804,7 @@
       "hiddenLabel_other": "已隐藏 {{count}} 列"
     },
     "resetColumnWidths": "重置列宽",
+    "resetLayout": "重置布局",
     "copySelectedColumns": "复制选中列（{{count}}）",
     "copyRangeN": "复制范围（{{rows}}×{{cols}}）",
     "copyAllRows": "复制全部（{{count}}）",

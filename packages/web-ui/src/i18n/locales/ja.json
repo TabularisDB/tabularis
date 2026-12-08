@@ -873,6 +873,8 @@
       "rowDensityCompact": "コンパクト",
       "defaultSortDirection": "デフォルトの並び替え方向",
       "defaultSortDirectionDesc": "列ヘッダーを初めてクリックしたときの初期並び替え順序。",
+      "rememberTableLayout": "テーブルレイアウトを記憶",
+      "rememberTableLayoutDesc": "テーブルを再度開いたときに、非表示の列、列幅、並び替え、構造化フィルターを復元します。",
       "sortAscending": "昇順",
       "sortDescending": "降順"
     },
@@ -1839,6 +1841,7 @@
       "hiddenLabel_other": "{{count}} 個の非表示カラム"
     },
     "resetColumnWidths": "列幅をリセット",
+    "resetLayout": "レイアウトをリセット",
     "copySelectedColumns": "選択した列をコピー（{{count}}）",
     "copyRangeN": "範囲をコピー（{{rows}}×{{cols}}）",
     "copyAllRows": "すべてコピー（{{count}}）",

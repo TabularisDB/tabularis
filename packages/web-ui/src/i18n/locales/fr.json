@@ -892,6 +892,8 @@
       "rowDensityCompact": "Compacte",
       "defaultSortDirection": "Direction de tri par défaut",
       "defaultSortDirectionDesc": "Ordre de tri initial lors du premier clic sur l'en-tête d'une colonne.",
+      "rememberTableLayout": "Mémoriser la disposition des tables",
+      "rememberTableLayoutDesc": "Restaurer les colonnes masquées, les largeurs de colonnes, le tri et les filtres structurés à la réouverture d'une table.",
       "sortAscending": "Croissant",
       "sortDescending": "Décroissant"
     },
@@ -1866,6 +1868,7 @@
       "hiddenLabel_other": "{{count}} colonnes masquées"
     },
     "resetColumnWidths": "Réinitialiser la largeur des colonnes",
+    "resetLayout": "Réinitialiser la disposition",
     "copySelectedColumns": "Copier les colonnes sélectionnées ({{count}})",
     "copyRangeN": "Copier la plage ({{rows}}×{{cols}})",
     "copyAllRows": "Tout Copier ({{count}})",
