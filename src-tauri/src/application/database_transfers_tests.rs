@@ -832,6 +832,49 @@ async fn plugin_whole_file_import_gets_the_decompressed_script_and_it_is_removed
     )
     .await
     .unwrap();
+    // A browser upload with a long name keeps its native extension, so the
+    // backup still reaches the plugin as the original compressed file.
+    let owner = Uuid::new_v4();
+    let long_name = format!("{}.pgz", "b".repeat(128));
+    let uploaded = super::super::file_transfers::FileTransferStore::new(directory.path())
+        .store_upload(
+            owner,
+            DATABASE_IMPORT_PURPOSE,
+            &long_name,
+            None,
+            futures::stream::iter([Ok::<_, std::io::Error>(bytes::Bytes::from(
+                native_bytes.clone(),
+            ))]),
+        )
+        .await
+        .unwrap();
+    assert!(
+        uploaded.file_name.ends_with(".pgz"),
+        "{}",
+        uploaded.file_name
+    );
+    let (upload_path, upload_name, claimed) = resolve_import_source(
+        &runtime,
+        ImportSource::SessionUpload {
+            owner,
+            token: uploaded.token,
+        },
+    )
+    .unwrap();
+    execute_import(
+        &runtime,
+        None,
+        &upload_path,
+        &upload_name,
+        "test",
+        &params,
+        &params.driver,
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    drop(claimed);
     // A truncated archive fails before the plugin is called and leaves nothing behind.
     let full = gzip(GZIP_SCRIPT);
     fs::write(&path, &full[..full.len() - 12]).unwrap();
@@ -855,11 +898,12 @@ async fn plugin_whole_file_import_gets_the_decompressed_script_and_it_is_removed
         "{error}"
     );
     let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 2);
+    assert_eq!(seen.len(), 3);
     assert!(seen[0].0.ends_with(".sql"), "{}", seen[0].0);
     assert_eq!(seen[0].1, String::from_utf8_lossy(GZIP_SCRIPT));
     assert!(!Path::new(&seen[0].0).exists());
     assert_eq!(seen[1].0, native.to_string_lossy());
+    assert_eq!(seen[2].1, String::from_utf8_lossy(&native_bytes));
     assert_eq!(leftover_import_files(directory.path()), 0);
 }
 
