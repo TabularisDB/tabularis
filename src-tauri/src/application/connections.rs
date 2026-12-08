@@ -25,7 +25,7 @@ const SSH_SECRET_SUFFIX: &str = "ssh";
 const SSH_PASSPHRASE_SUFFIX: &str = "ssh_passphrase";
 const CONNECTION_URI_SUFFIX: &str = "connection_uri";
 pub(crate) const DUPLICATE_APPROVAL_REQUIRES_ADMIN: &str =
-    "Copying a connection with an MCP query approval override requires local administrator authorization";
+    "Copying a connection with an MCP query policy override requires local administrator authorization";
 
 #[derive(Debug)]
 pub enum ConnectionCommand {
@@ -1283,6 +1283,7 @@ fn save_connection(
 ) -> Result<SavedConnection, String> {
     let id = Uuid::new_v4().to_string();
     params.normalize_saved_approval();
+    params.normalize_saved_mcp_read_only_transaction();
     let environment = validate_environment(environment)?;
     let connection = modify_connections_file(runtime, state, |file, writes| {
         params.connection_id = None;
@@ -1454,6 +1455,10 @@ fn update_connection(
                 .or(existing.params.mcp_approval_mode)
                 .flatten()
                 .map(Some);
+            params.mcp_skip_read_only_transaction = params
+                .mcp_skip_read_only_transaction
+                .or(existing.params.mcp_skip_read_only_transaction);
+            params.normalize_saved_mcp_read_only_transaction();
             let environment = validate_environment(environment)?;
             params.connection_id = None;
             validate_credential_profile_reference(file, &id, &params)?;
@@ -1598,7 +1603,11 @@ fn duplicate_connection(
     let new_id = Uuid::new_v4().to_string();
     modify_connections_file(runtime, state, |file, writes| {
         let mut original = find_connection(file, id)?;
-        if !allow_approval_override && original.params.mcp_approval_mode.flatten().is_some() {
+        original.params.normalize_saved_mcp_read_only_transaction();
+        if !allow_approval_override
+            && (original.params.mcp_approval_mode.flatten().is_some()
+                || original.params.mcp_skip_read_only_transaction == Some(true))
+        {
             return Err(DUPLICATE_APPROVAL_REQUIRES_ADMIN.into());
         }
         for suffix in [

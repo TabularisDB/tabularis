@@ -3121,10 +3121,12 @@ async fn connection_approval_authorization_on_create_and_update() {
     use serde_json::json;
 
     for saved in [None, Some("all")] {
-        let base = json!({"driver":"postgres","host":"trusted","database":"db"});
+        let base = json!({"driver":"mysql","host":"trusted","database":"db"});
         let mut stored = base.clone();
+        let saved_skip = saved.is_some();
         if let Some(mode) = saved {
             stored["mcp_approval_mode"] = json!(mode);
+            stored["mcp_skip_read_only_transaction"] = json!(true);
         }
         for managed in [false, true] {
             let mut app = FixtureApplication::new(Duration::ZERO);
@@ -3179,6 +3181,34 @@ async fn connection_approval_authorization_on_create_and_update() {
                                 StatusCode::FORBIDDEN
                             },
                             "{role:?} {managed} {command} {saved:?} {field:?}"
+                        );
+                    }
+                    for skip in [false, true] {
+                        let mut params = base.clone();
+                        params["mcp_skip_read_only_transaction"] = json!(skip);
+                        let unchanged = if command == "save_connection" {
+                            !skip
+                        } else {
+                            skip == saved_skip
+                        };
+                        let allowed =
+                            !managed && (role == AuthorizationLevel::LocalAdmin || unchanged);
+                        let response = dispatch_json(
+                            &dispatcher,
+                            command,
+                            connection_policy_payload(command, params),
+                            Some(Uuid::new_v4()),
+                            role,
+                        )
+                        .await;
+                        assert_eq!(
+                            response.status(),
+                            if allowed {
+                                StatusCode::OK
+                            } else {
+                                StatusCode::FORBIDDEN
+                            },
+                            "{role:?} {managed} {command} {saved_skip} {skip}"
                         );
                     }
                 }

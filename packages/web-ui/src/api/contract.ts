@@ -175,6 +175,7 @@ export interface ConnectionParameters {
     read_only?: boolean;
     /** Omit to preserve the current override on edit; send null to inherit. */
     mcp_approval_mode?: McpApprovalMode | null;
+    mcp_skip_read_only_transaction?: boolean;
     driver: string;
     database: string | string[];
     default_database?: string;

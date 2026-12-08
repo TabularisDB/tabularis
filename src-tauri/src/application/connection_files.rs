@@ -329,6 +329,9 @@ pub async fn export_payload(
     let mut credential_profile_secrets = HashMap::new();
     for connection in &mut file.connections {
         connection.params.normalize_saved_approval();
+        connection
+            .params
+            .normalize_saved_mcp_read_only_transaction();
         if include_secrets {
             // A missing keychain entry must not abort the whole export (or a
             // scheduled backup): the connection is exported without that value.
@@ -653,13 +656,22 @@ fn apply_export_payload_locked(
             connection.managed = existing.managed;
             if !allow_approval_overrides {
                 connection.params.mcp_approval_mode = existing.params.mcp_approval_mode;
+                connection.params.mcp_skip_read_only_transaction =
+                    existing.params.mcp_skip_read_only_transaction;
             }
+            connection
+                .params
+                .normalize_saved_mcp_read_only_transaction();
             *existing = connection;
         } else {
             connection.managed = false;
             if !allow_approval_overrides {
                 connection.params.mcp_approval_mode = None;
+                connection.params.mcp_skip_read_only_transaction = None;
             }
+            connection
+                .params
+                .normalize_saved_mcp_read_only_transaction();
             current.connections.push(connection);
         }
     }
