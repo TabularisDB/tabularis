@@ -142,6 +142,7 @@
       "charactersHint": "依 Unicode 碼位計數,而非字素簇"
     },
     "common": {
+        "clear": "清除",
         "save": "儲存",
         "close": "關閉",
         "resizeColumn": "調整欄寬",
@@ -630,7 +631,15 @@
             "title": "從應用程式匯入",
             "subtitle": "從其他已安裝的 SQL 用戶端匯入連線",
             "previewSubtitle": "檢查來自 {{source}} 的連線",
-            "notInstalled": "未安裝",
+            "searchLabel": "搜尋匯入來源",
+            "searchPlaceholder": "搜尋應用程式…",
+            "noSourcesMatch": "沒有符合搜尋的來源。",
+            "viewAllSources": "檢視所有支援的匯入來源",
+            "groupSourceCount_one": "{{count}} 個應用程式",
+            "groupSourceCount_other": "{{count}} 個應用程式",
+            "groups": {
+              "jetbrains": "JetBrains IDEs"
+            },
             "chooseFile": "選擇要匯入的匯出檔案",
             "chooseConfigPath": "選擇要匯入的應用程式設定資料夾",
             "connectionsFound_one": "找到 1 個連線",
@@ -915,6 +924,8 @@
         "queryExecution": "查詢執行",
         "runStatementUnderCursor": "執行游標所在的語句",
         "runStatementUnderCursorDesc": "當指令碼包含多條語句時，執行游標所在的語句，而不顯示查詢選擇器。選取文字可執行指定範圍。",
+        "editorStatementRunButtons": "語句旁的執行按鈕",
+        "editorStatementRunButtonsDesc": "在 SQL 編輯器邊欄中每條語句的第一行顯示執行按鈕。點擊即可執行該語句。",
         "safetyConfirmationDelay": "延遲安全確認",
         "safetyConfirmationDelayDesc": "對於破壞性查詢和生產環境寫入，將確認按鈕停用五秒。",
         "notifyLongQueries": "長查詢完成時通知",
@@ -1262,12 +1273,6 @@
                         "timezone": {
                             "label": "時區",
                             "description": "連線建立後傳送給 MySQL 的工作階段時區。"
-                        }
-                    },
-                    "postgres": {
-                        "poolMaxSize": {
-                            "label": "連線池最大大小",
-                            "description": "連線池中保留的 PostgreSQL 連線最大數量。"
                         }
                     }
                 }
@@ -1773,7 +1778,9 @@
         "waiting": "正在等待您的安全金鑰 — 觸控以確認。"
     },
     "dateInput": {
-        "useShownValue": "使用此值"
+        "useShownValue": "使用此值",
+        "day": "日",
+        "month": "月"
     },
     "dataGrid": {
         "columnVisibility": {
@@ -1868,8 +1875,10 @@
         "exportedRows": "已匯出 {{count}} 列",
         "selectColumn": "選擇欄",
         "deselectColumn": "取消選擇欄",
-        "freezeFirstColumn": "凍結首欄",
-        "unfreezeFirstColumn": "取消凍結首欄",
+        "freezeThroughColumn": "凍結至此欄",
+        "unfreezeColumns": "取消凍結欄",
+        "freezeThroughRow": "凍結至此列",
+        "unfreezeRows": "取消凍結列",
         "resetColumnWidths": "重設欄寬",
         "copySelectedColumns": "複製選取欄（{{count}}）",
         "copyRangeN": "複製範圍（{{rows}}×{{cols}}）",
@@ -2173,6 +2182,8 @@
         "queryParameters": "查詢引數",
         "formatSql": "格式化 SQL",
         "selectCurrentStatement": "選擇目前語句",
+        "runStatementOnLine": "執行第 {{line}} 行的語句",
+        "runStatementGutterTooltip": "執行此語句",
         "convertSelectionToSqlList": "將所選內容轉換為 SQL 清單",
         "transformToUppercase": "轉換為大寫",
         "transformToLowercase": "轉換為小寫",
@@ -2581,7 +2592,29 @@
             "excludedFromReport": "已從報告中排除",
             "reportOutdated": "已過時",
             "reportNoOutput": "尚無輸出。請執行筆記本以載入結果。",
-            "reportEmpty": "此報告中未包含任何儲存格。"
+            "reportEmpty": "此報告中未包含任何儲存格。",
+            "scalarRef": {
+                "syntaxHint": "輸入 {{ 插入 SQL 純量值：{{value:cell_1.column}} 或 {{value:alias.column}}",
+                "helpLabel": "說明",
+                "helpToggle": "切換純量參照語法說明",
+                "helpDescription": "在 Markdown 中參照單列 SQL 儲存格結果。使用 cell_N.column 或唯一儲存格別名。",
+                "helpExample": "範例：{{value:cell_1.total}} 或 {{value:revenue_summary.\"total revenue\"}}",
+                "suggestionsLabel": "純量參照建議",
+                "outdatedShort": "已過期",
+                "outdatedTooltip": "參照的 SQL 儲存格查詢自上次執行後已變更",
+                "notRun": "[{{target}}: 尚未執行]",
+                "loading": "[{{target}}: 執行中…]",
+                "error": "[{{target}}: 錯誤]",
+                "noRows": "[{{target}}: 無資料列]",
+                "multipleRows": "[{{target}}: {{count}} 列（預期 1 列）]",
+                "missingColumn": "[{{target}}: 缺少欄位 \"{{column}}\"]",
+                "ambiguousColumn": "[{{target}}: 欄位 \"{{column}}\" 存在歧義]",
+                "missingCell": "[{{target}}: 找不到]",
+                "ambiguousCell": "[{{target}}: 儲存格名稱存在歧義]",
+                "notSqlCell": "[{{target}}: 不是 SQL 儲存格]",
+                "invalid": "[無效參照: {{raw}}]",
+                "cellLabel": "儲存格 {{number}}"
+            }
         },
         "querySelection": {
             "title": "選擇要執行的查詢",
@@ -3510,55 +3543,6 @@
         "updateConfirm": "更新到 v{{version}}",
         "alreadyInstalled": "版本 {{version}} 已安裝。"
     },
-    "migration": {
-        "banner": {
-            "nudge": "試試新的 PostgreSQL 外掛 —內建 PostgreSQL 驅動程式正在退役。外掛功能相同且更新更快。",
-            "nudgeWithDate": "試試新的 PostgreSQL 外掛 —內建 PostgreSQL 驅動程式正在退役（暫定 {{date}}）。外掛功能相同且更新更快。",
-            "offline": "PostgreSQL 外掛無法下載 —下次啟動時會重試。如果持續出現，請檢查您的連線或網路。",
-            "reviewConnections": "檢視連線"
-        },
-        "switchToPlugin": "切換到外掛",
-        "switchToBuiltin": "切回內建驅動程式",
-        "confirm": {
-            "title": "切換到外掛？",
-            "message": "將 {{name}} 切換到 PostgreSQL 外掛？如果目前已連線，將斷開連線並使用外掛重新開啟。",
-            "uriMessage": "將 {{name}} 切換到 PostgreSQL 外掛？儲存在鑰匙圈中的連線字串不會被帶過來 —您需要重新輸入才能重新連線。",
-            "confirmLabel": "切換",
-            "confirmLabelUri": "切換並稍後重新輸入",
-            "undoTitle": "切回內建驅動程式？",
-            "undoMessage": "將 {{name}} 切回內建 PostgreSQL 驅動程式？如果目前已連線，將斷開連線並使用內建驅動程式重新開啟。",
-            "undoConfirmLabel": "切回"
-        },
-        "toast": {
-            "success": "已將 {{name}} 切換到 PostgreSQL 外掛。",
-            "connectionFailure": "無法使用外掛連線到 {{name}}：{{error}}",
-            "connectionFailurePreexisting": "無法使用任一驅動程式連線到 {{name}}：{{error}}。這不是外掛的問題——切換到外掛的操作已保留。",
-            "processFailureWithError": "PostgreSQL 外掛未啟動：{{error}}。這與 {{name}} 無關 —未嘗試連線。",
-            "processFailure": "PostgreSQL 外掛未啟動。這與 {{name}} 無關 —未嘗試連線。",
-            "failed": "無法將 {{name}} 切換到外掛：{{error}}",
-            "undo": "復原",
-            "undoFailed": "無法將 {{name}} 切換回內建驅動程式：{{error}}",
-            "reportIssue": "報告問題"
-        },
-        "checklist": {
-            "title": "檢視連線",
-            "subtitle_one": "還有 {{count}} 個連線使用內建驅動程式",
-            "subtitle_other": "還有 {{count}} 個連線使用內建驅動程式",
-            "migrateSelected_one": "遷移已選的 {{count}} 個",
-            "migrateSelected_other": "遷移已選的 {{count}} 個",
-            "reportThisGap": "報告此問題",
-            "alreadyReported": "已報告",
-            "testing": "正在測試連線…",
-            "uriWarning": "儲存在鑰匙圈中的連線字串不會被帶過來 —遷移後需要重新輸入。",
-            "noGaps": "沒有需要檢視的連線。",
-            "close": "關閉",
-            "migratingNotice": "即使關閉此視窗，遷移仍會繼續。",
-            "gap": {
-                "ssl": "使用 SSL/TLS，外掛尚不支援",
-                "connection_uri": "使用連線字串，外掛尚不支援"
-            }
-        }
-    },
     "connectionCatalogue": {
         "searchPlaceholder": "搜尋資料庫…",
         "clearSearch": "清除搜尋",
@@ -3811,6 +3795,28 @@
         "diff": "已檢視檔案的差異",
         "choose": "選取指令碼並檢視差異後，才能將其包含在提交中。",
         "message": "提交訊息"
+  },
+  "linkedFolderSearch": {
+    "title": "在 {{name}} 中搜尋",
+    "buttonLabel": "搜尋資料夾",
+    "inputPlaceholder": "搜尋 SQL 檔案…",
+    "clearInput": "清除搜尋",
+    "matchCase": "區分大小寫",
+    "matchesSummary": "在 {{files}} 中找到 {{matches}}",
+    "matchesCount_one": "{{count}} 處相符",
+    "matchesCount_other": "{{count}} 處相符",
+    "filesCount_one": "{{count}} 個檔案",
+    "filesCount_other": "{{count}} 個檔案",
+    "skippedFiles": "略過 {{count}} 個檔案",
+    "truncatedWarning": "結果已截斷（達到上限）",
+    "typeToSearch": "輸入文字以在此資料夾的 SQL 檔案中搜尋",
+    "noMatchesTitle": "找不到相符項目",
+    "noMatchesMessage": "在此資料夾中找不到「{{query}}」。",
+    "resultsListLabel": "搜尋結果",
+    "openInEditor": "在編輯器中開啟",
+    "selectToPreview": "從清單中選取一項以預覽",
+
+    "linesOmitted": "... 已省略 {{count}} 行 ..."
   },
     "aiInline": {
         "title": "AI 行內補全",

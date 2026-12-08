@@ -1,5 +1,5 @@
 import {act, renderHook} from '@testing-library/react';
-import type React from 'react';
+import {useLayoutEffect, type MouseEvent, type KeyboardEvent} from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {useLockedColumnResize} from '@/hooks/useLockedColumnResize';
 
@@ -45,14 +45,21 @@ describe('useLockedColumnResize', () => {
     const setup = (widths: number[] | null = [50, 100, 200]) => {
         const onResize = vi.fn();
         const tableRef = {current: table};
-        const hook = renderHook(() =>
-            useLockedColumnResize({
-                tableRef,
-                widths,
-                minWidth: MIN,
-                maxWidth: MAX,
-                onResize,
-            }),
+        const hook = renderHook(
+            ({committedWidths}) => {
+                const resize = useLockedColumnResize({
+                    tableRef,
+                    widths: committedWidths,
+                    minWidth: MIN,
+                    maxWidth: MAX,
+                    previewStickyLayout: false,
+                    onResize,
+                });
+                const {reconcileLayout} = resize;
+                useLayoutEffect(() => reconcileLayout(undefined), [reconcileLayout]);
+                return resize;
+            },
+            {initialProps: {committedWidths: widths}},
         );
         return {...hook, onResize};
     };
@@ -66,7 +73,7 @@ describe('useLockedColumnResize', () => {
             currentTarget: handle,
             preventDefault,
             stopPropagation,
-        } as unknown as React.MouseEvent;
+        } as unknown as MouseEvent;
         return {event, preventDefault, stopPropagation};
     };
 
@@ -78,7 +85,7 @@ describe('useLockedColumnResize', () => {
             shiftKey,
             preventDefault,
             stopPropagation,
-        } as unknown as React.KeyboardEvent;
+        } as unknown as KeyboardEvent;
         return {event, preventDefault, stopPropagation};
     };
 
@@ -162,6 +169,23 @@ describe('useLockedColumnResize', () => {
         expect(onResize).not.toHaveBeenCalled();
     });
 
+    it('restores a painted preview before starting a replacement drag', () => {
+        const {result, onResize} = setup();
+        act(() => result.current.startResize(1, mouseDown(300).event));
+        window.dispatchEvent(new MouseEvent('mousemove', {clientX: 360}));
+        flushFrames();
+        expect(col(1).style.width).toBe('160px');
+        expect(table.style.width).toBe('410px');
+
+        act(() => result.current.startResize(2, mouseDown(600).event));
+        expect(col(1).style.width).toBe('100px');
+        expect(table.style.width).toBe('');
+        expect(handle).toHaveAttribute('aria-valuenow', '100');
+        window.dispatchEvent(new MouseEvent('mousemove', {clientX: 620}));
+        window.dispatchEvent(new MouseEvent('mouseup'));
+        expect(onResize).toHaveBeenCalledExactlyOnceWith(2, 220);
+    });
+
     it('ignores buttons other than the primary one', () => {
         const {result, onResize} = setup();
         const down = mouseDown(300, 2);
@@ -180,6 +204,19 @@ describe('useLockedColumnResize', () => {
         window.dispatchEvent(new MouseEvent('mouseup'));
         expect(onResize).not.toHaveBeenCalled();
         expect(document.body.style.cursor).toBe('');
+    });
+
+    it('clears the inline table preview and removes listeners when the widths unlock', () => {
+        const {result, rerender, onResize} = setup();
+        act(() => result.current.startResize(1, mouseDown(300).event));
+        window.dispatchEvent(new MouseEvent('mousemove', {clientX: 360}));
+        flushFrames();
+        expect(table.style.width).toBe('410px');
+        rerender({committedWidths: null});
+        expect(table.style.width).toBe('');
+        expect(document.body.style.cursor).toBe('');
+        window.dispatchEvent(new MouseEvent('mouseup'));
+        expect(onResize).not.toHaveBeenCalled();
     });
 
     it('does nothing before the widths are locked', () => {

@@ -142,6 +142,7 @@
     "charactersHint": "Unicode code points, not grapheme clusters"
   },
   "common": {
+    "clear": "Clear",
     "save": "Save",
     "close": "Close",
     "resizeColumn": "Resize column",
@@ -636,7 +637,15 @@
       "title": "Import from App",
       "subtitle": "Import connections from another installed SQL client",
       "previewSubtitle": "Review connections from {{source}}",
-      "notInstalled": "Not installed",
+      "searchLabel": "Search import sources",
+      "searchPlaceholder": "Search apps…",
+      "noSourcesMatch": "No source matches your search.",
+      "viewAllSources": "View all supported import sources",
+      "groupSourceCount_one": "{{count}} app",
+      "groupSourceCount_other": "{{count}} apps",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -921,6 +930,8 @@
     "queryExecution": "Query Execution",
     "runStatementUnderCursor": "Run statement under cursor",
     "runStatementUnderCursorDesc": "When a script has multiple statements, run the one under the cursor instead of showing the query picker. Select text to run a specific range.",
+    "editorStatementRunButtons": "Run buttons beside statements",
+    "editorStatementRunButtonsDesc": "Show a run button in the SQL editor's gutter on the first line of each statement. Clicking it runs that statement.",
     "safetyConfirmationDelay": "Delay safety confirmations",
     "safetyConfirmationDelayDesc": "Disable confirmation buttons for five seconds for destructive queries and production writes.",
     "notifyLongQueries": "Notify when long queries finish",
@@ -1270,12 +1281,6 @@
             "timezone": {
               "label": "Timezone",
               "description": "Session timezone sent to MySQL after connect."
-            }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Pool Max Size",
-              "description": "Maximum number of PostgreSQL connections kept in the pool."
             }
           }
         }
@@ -1784,7 +1789,9 @@
     "waiting": "Waiting for your security key — touch it to confirm."
   },
   "dateInput": {
-    "useShownValue": "Use this value"
+    "useShownValue": "Use this value",
+    "day": "Day",
+    "month": "Month"
   },
   "dataGrid": {
     "jumpToColumn": "Jump to column",
@@ -1863,8 +1870,10 @@
     "exportedRows": "Exported {{count}} row(s)",
     "selectColumn": "Select Column",
     "deselectColumn": "Deselect Column",
-    "freezeFirstColumn": "Freeze first column",
-    "unfreezeFirstColumn": "Unfreeze first column",
+    "freezeThroughColumn": "Freeze up to this column",
+    "unfreezeColumns": "Unfreeze columns",
+    "freezeThroughRow": "Freeze up to this row",
+    "unfreezeRows": "Unfreeze rows",
     "columnVisibility": {
       "hideColumn": "Hide column",
       "hideColumns_one": "Hide {{count}} column",
@@ -1881,8 +1890,6 @@
       "hiddenLabel_one": "{{count}} hidden column",
       "hiddenLabel_other": "{{count}} hidden columns"
     },
-    "freezeFirstRow": "Freeze first row",
-    "unfreezeFirstRow": "Unfreeze first row",
     "resetColumnWidths": "Reset column widths",
     "copySelectedColumns": "Copy Selected Columns ({{count}})",
     "copyRangeN": "Copy Range ({{rows}}×{{cols}})",
@@ -2201,6 +2208,8 @@
     "queryParameters": "Query Parameters",
     "formatSql": "Format SQL",
     "selectCurrentStatement": "Select current statement",
+    "runStatementOnLine": "Run statement on line {{line}}",
+    "runStatementGutterTooltip": "Run this statement",
     "convertSelectionToSqlList": "Convert Selection to SQL List",
     "transformToUppercase": "Transform to Uppercase",
     "transformToLowercase": "Transform to Lowercase",
@@ -2611,7 +2620,29 @@
       "excludedFromReport": "Excluded from Report",
       "reportOutdated": "Outdated",
       "reportNoOutput": "No output yet. Run the notebook to load results.",
-      "reportEmpty": "No cells are included in this report."
+      "reportEmpty": "No cells are included in this report.",
+      "scalarRef": {
+          "syntaxHint": "Type {{ to insert a SQL scalar: {{value:cell_1.column}} or {{value:alias.column}}",
+          "helpLabel": "Help",
+          "helpToggle": "Toggle scalar reference syntax help",
+          "helpDescription": "Reference a single-row SQL cell value in Markdown. Use cell_N.column or a unique cell alias.",
+          "helpExample": "Example: {{value:cell_1.total}} or {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Scalar reference suggestions",
+          "outdatedShort": "outdated",
+          "outdatedTooltip": "Referenced SQL cell query changed since its last run",
+          "notRun": "[{{target}}: not run]",
+          "loading": "[{{target}}: running…]",
+          "error": "[{{target}}: error]",
+          "noRows": "[{{target}}: no rows]",
+          "multipleRows": "[{{target}}: {{count}} rows (expected 1)]",
+          "missingColumn": "[{{target}}: missing column \"{{column}}\"]",
+          "ambiguousColumn": "[{{target}}: ambiguous column \"{{column}}\"]",
+          "missingCell": "[{{target}}: not found]",
+          "ambiguousCell": "[{{target}}: ambiguous cell name]",
+          "notSqlCell": "[{{target}}: not a SQL cell]",
+          "invalid": "[invalid reference: {{raw}}]",
+          "cellLabel": "Cell {{number}}"
+      }
     },
     "querySelection": {
       "title": "Select Query to Execute",
@@ -3586,55 +3617,6 @@
     "updateConfirm": "Update to v{{version}}",
     "alreadyInstalled": "Version {{version}} is already installed."
   },
-  "migration": {
-    "banner": {
-      "nudge": "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster.",
-      "nudgeWithDate": "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {{date}}). The plugin has the same features and gets updates faster.",
-      "offline": "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening.",
-      "reviewConnections": "Review connections"
-    },
-    "switchToPlugin": "Switch to plugin",
-    "switchToBuiltin": "Switch back to built-in",
-    "confirm": {
-      "title": "Switch to plugin?",
-      "message": "Switch {{name}} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin.",
-      "uriMessage": "Switch {{name}} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect.",
-      "confirmLabel": "Switch",
-      "confirmLabelUri": "Switch & re-enter later",
-      "undoTitle": "Switch back to built-in?",
-      "undoMessage": "Switch {{name}} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver.",
-      "undoConfirmLabel": "Switch back"
-    },
-    "toast": {
-      "success": "Switched {{name}} to the PostgreSQL plugin.",
-      "connectionFailure": "Couldn't connect to {{name}} using the plugin: {{error}}",
-      "connectionFailurePreexisting": "Couldn't connect to {{name}} with either driver: {{error}}. Not a plugin problem — the switch to the plugin was kept.",
-      "processFailureWithError": "The PostgreSQL plugin didn't start: {{error}}. This isn't specific to {{name}} — no connection was attempted.",
-      "processFailure": "The PostgreSQL plugin didn't start. This isn't specific to {{name}} — no connection was attempted.",
-      "failed": "Couldn't switch {{name}} to the plugin: {{error}}",
-      "undo": "Undo",
-      "undoFailed": "Couldn't switch {{name}} back to the built-in driver: {{error}}",
-      "reportIssue": "Report an issue"
-    },
-    "checklist": {
-      "title": "Review connections",
-      "subtitle_one": "{{count}} connection still on the built-in driver",
-      "subtitle_other": "{{count}} connections still on the built-in driver",
-      "migrateSelected_one": "Migrate {{count}} selected",
-      "migrateSelected_other": "Migrate {{count}} selected",
-      "reportThisGap": "Report this gap",
-      "alreadyReported": "Reported",
-      "testing": "Testing connection…",
-      "uriWarning": "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating.",
-      "noGaps": "No connections to review.",
-      "close": "Close",
-      "migratingNotice": "Migration continues even after you close this window.",
-      "gap": {
-        "ssl": "Uses SSL/TLS, not yet supported by the plugin",
-        "connection_uri": "Uses a connection string, not yet supported by the plugin"
-      }
-    }
-  },
   "connectionCatalogue": {
     "searchPlaceholder": "Search databases…",
     "clearSearch": "Clear search",
@@ -3887,6 +3869,28 @@
     "diff": "Reviewed file diff",
     "choose": "Select a script to review its diff before including it.",
     "message": "Commit message"
+  },
+  "linkedFolderSearch": {
+    "title": "Search in {{name}}",
+    "buttonLabel": "Search folder",
+    "inputPlaceholder": "Search SQL files…",
+    "clearInput": "Clear search",
+    "matchCase": "Match case",
+    "matchesSummary": "{{matches}} in {{files}}",
+    "matchesCount_one": "{{count}} match",
+    "matchesCount_other": "{{count}} matches",
+    "filesCount_one": "{{count}} file",
+    "filesCount_other": "{{count}} files",
+    "skippedFiles": "{{count}} skipped",
+    "truncatedWarning": "Results truncated (limit reached)",
+    "typeToSearch": "Type to search across SQL files in this folder",
+    "noMatchesTitle": "No matches found",
+    "noMatchesMessage": "No occurrences of \"{{query}}\" found in this folder.",
+    "resultsListLabel": "Search results",
+    "openInEditor": "Open in Editor",
+    "selectToPreview": "Select a match from the list to preview",
+
+    "linesOmitted": "... {{count}} lines omitted ..."
   },
   "aiInline": {
     "title": "AI inline completion",

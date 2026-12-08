@@ -68,6 +68,7 @@ import type {
     LinkedFileContent,
     LinkedFileSaved,
     LinkedFolder,
+    LinkedFolderSearchResult,
     LinkedFolderStatus,
 } from '@/types/linkedFolders';
 import type {RequestId} from './errors';
@@ -691,9 +692,17 @@ export interface TableImportResult {
 export interface QueryExportRequest extends ConnectionIdRequest {
     sessionId?: string;
     query: string;
-    format: 'csv' | 'json' | 'ndjson' | 'markdown' | 'html';
+    format: 'csv' | 'json' | 'ndjson' | 'markdown' | 'html' | 'xlsx';
     csvDelimiter?: string;
     database?: string;
+    /** Desktop-only save path. Browser requests omit this and receive a download. */
+    filePath?: string;
+}
+
+/** Rows the client already holds (the grid's loaded rows), written as an Excel workbook. */
+export interface RowsXlsxExportRequest {
+    columns: string[];
+    rows: unknown[][];
     /** Desktop-only save path. Browser requests omit this and receive a download. */
     filePath?: string;
 }
@@ -1407,6 +1416,7 @@ export interface CommandMap {
 
     cancel_export: CommandDefinition<ConnectionIdRequest, void, 'database'>;
     export_query_to_file: CommandDefinition<QueryExportRequest, GeneratedFile | null, 'database'>;
+    export_rows_to_xlsx: CommandDefinition<RowsXlsxExportRequest, GeneratedFile | null, 'database'>;
     export_ai_activity_json: CommandDefinition<undefined, string, 'sensitive'>;
     export_ai_activity_csv: CommandDefinition<undefined, string, 'sensitive'>;
     export_ai_session_as_notebook: CommandDefinition<
@@ -1637,6 +1647,16 @@ export interface CommandMap {
         LinkedFileSaved,
         'local-admin'
     >;
+    search_linked_folder: CommandDefinition<
+        {
+            id: string;
+            query: string;
+            caseSensitive: boolean;
+        },
+        LinkedFolderSearchResult,
+        'local-admin'
+    >;
+    cancel_linked_folder_search: CommandDefinition<undefined, void, 'local-admin'>;
 
     get_connection_metadata: CommandDefinition<
         ConnectionIdRequest,

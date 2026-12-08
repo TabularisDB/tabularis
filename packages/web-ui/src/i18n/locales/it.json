@@ -101,7 +101,7 @@
     "matchCase": "Maiuscole/minuscole",
     "matchCaseHint": "Distingue maiuscole e minuscole (LIKE). Deseleziona per ignorarle (ILIKE)."
   },
-  "triggers":{
+  "triggers": {
     "nativeSqlHelp": "Inserisci un’istruzione trigger completa nel dialetto SQL del database. I trigger esistenti vengono salvati senza essere prima eliminati.",
     "originalRestored": "Il trigger originale è stato ripristinato.",
     "restoreFailed": "Anche il ripristino del trigger originale è fallito: ",
@@ -125,7 +125,11 @@
     "development": "Sviluppo",
     "staging": "Staging",
     "production": "Produzione",
-    "short": { "development": "DEV", "staging": "STAGING", "production": "PROD" },
+    "short": {
+      "development": "DEV",
+      "staging": "STAGING",
+      "production": "PROD"
+    },
     "banner": "Produzione — {{name}}",
     "warnTitle": "Database di produzione",
     "warnMessage": "Stai per modificare dati di produzione su \"{{name}}\". Vuoi davvero continuare?",
@@ -146,6 +150,7 @@
     "charactersHint": "Punti di codice Unicode, non cluster di grafemi"
   },
   "common": {
+    "clear": "Cancella",
     "save": "Salva",
     "close": "Chiudi",
     "resizeColumn": "Ridimensiona colonna",
@@ -653,7 +658,15 @@
       "title": "Importa da app",
       "subtitle": "Importa connessioni da un altro client SQL installato",
       "previewSubtitle": "Rivedi le connessioni da {{source}}",
-      "notInstalled": "Non installato",
+      "searchLabel": "Cerca fonti di importazione",
+      "searchPlaceholder": "Cerca app…",
+      "noSourcesMatch": "Nessuna fonte corrisponde alla ricerca.",
+      "viewAllSources": "Visualizza tutte le origini di importazione supportate",
+      "groupSourceCount_one": "{{count}} app",
+      "groupSourceCount_other": "{{count}} app",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Scegli un file di esportazione da importare",
       "chooseConfigPath": "Scegli la cartella di configurazione dell'app da importare",
       "connectionsFound_one": "1 connessione trovata",
@@ -926,6 +939,8 @@
     "queryExecution": "Esecuzione query",
     "runStatementUnderCursor": "Esegui l'istruzione sotto il cursore",
     "runStatementUnderCursorDesc": "Quando uno script contiene più istruzioni, esegue quella sotto il cursore invece di mostrare il selettore di query. Seleziona il testo per eseguire un intervallo specifico.",
+    "editorStatementRunButtons": "Pulsanti di esecuzione accanto alle istruzioni",
+    "editorStatementRunButtonsDesc": "Mostra un pulsante di esecuzione nel margine dell'editor SQL sulla prima riga di ogni istruzione. Cliccandolo si esegue quell'istruzione.",
     "safetyConfirmationDelay": "Ritarda le conferme di sicurezza",
     "safetyConfirmationDelayDesc": "Disabilita i pulsanti di conferma per cinque secondi per le query distruttive e le scritture in produzione.",
     "notifyLongQueries": "Notifica al termine delle query lunghe",
@@ -1268,12 +1283,6 @@
             "timezone": {
               "label": "Fuso Orario",
               "description": "Fuso orario della sessione inviato a MySQL dopo la connessione."
-            }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Dimensione Massima del Pool",
-              "description": "Numero massimo di connessioni PostgreSQL mantenute nel pool."
             }
           }
         }
@@ -1780,7 +1789,9 @@
     "waiting": "In attesa della security key — toccala per confermare."
   },
   "dateInput": {
-    "useShownValue": "Usa questo valore"
+    "useShownValue": "Usa questo valore",
+    "day": "Giorno",
+    "month": "Mese"
   },
   "dataGrid": {
     "jumpToColumn": "Vai alla colonna",
@@ -1857,8 +1868,10 @@
     "exportedRows": "{{count}} riga/righe esportate",
     "selectColumn": "Seleziona Colonna",
     "deselectColumn": "Deseleziona Colonna",
-    "freezeFirstColumn": "Blocca la prima colonna",
-    "unfreezeFirstColumn": "Sblocca la prima colonna",
+    "freezeThroughColumn": "Blocca fino a questa colonna",
+    "unfreezeColumns": "Sblocca le colonne",
+    "freezeThroughRow": "Blocca fino a questa riga",
+    "unfreezeRows": "Sblocca le righe",
     "columnVisibility": {
       "hideColumn": "Nascondi colonna",
       "hideColumns_one": "Nascondi {{count}} colonna",
@@ -1875,8 +1888,6 @@
       "hiddenLabel_one": "{{count}} colonna nascosta",
       "hiddenLabel_other": "{{count}} colonne nascoste"
     },
-    "freezeFirstRow": "Blocca la prima riga",
-    "unfreezeFirstRow": "Sblocca la prima riga",
     "resetColumnWidths": "Ripristina larghezza colonne",
     "copySelectedColumns": "Copia Colonne Selezionate ({{count}})",
     "copyRangeN": "Copia Intervallo ({{rows}}×{{cols}})",
@@ -2188,6 +2199,8 @@
     "queryParameters": "Parametri Query",
     "formatSql": "Formatta SQL",
     "selectCurrentStatement": "Seleziona istruzione corrente",
+    "runStatementOnLine": "Esegui l'istruzione alla riga {{line}}",
+    "runStatementGutterTooltip": "Esegui questa istruzione",
     "convertSelectionToSqlList": "Converti selezione in lista SQL",
     "transformToUppercase": "Converti in maiuscolo",
     "transformToLowercase": "Converti in minuscolo",
@@ -2318,7 +2331,6 @@
       "analyzeMismatchTooltip": "Un piano ha metriche di esecuzione effettive (EXPLAIN ANALYZE) mentre l'altro ha solo stime",
       "pinSnapshot": "Fissa",
       "unpinSnapshot": "Sblocca",
-      "time": "Tempo",
       "formatText": "Testo",
       "aiAnalysis": "Analisi AI",
       "aiAnalysisTitle": "Analisi AI del Piano di Esecuzione",
@@ -2599,7 +2611,29 @@
       "excludedFromReport": "Escluso dal report",
       "reportOutdated": "Obsoleto",
       "reportNoOutput": "Nessun risultato ancora. Esegui il notebook per caricare i dati.",
-      "reportEmpty": "Nessuna cella è inclusa in questo report."
+      "reportEmpty": "Nessuna cella è inclusa in questo report.",
+      "scalarRef": {
+          "syntaxHint": "Digita {{ per inserire uno scalare SQL: {{value:cell_1.column}} o {{value:alias.column}}",
+          "helpLabel": "Aiuto",
+          "helpToggle": "Mostra o nascondi la guida alla sintassi dei riferimenti scalari",
+          "helpDescription": "Fai riferimento a un valore SQL a riga singola in Markdown. Usa cell_N.colonna o un alias univoco.",
+          "helpExample": "Esempio: {{value:cell_1.total}} o {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Suggerimenti per riferimenti scalari",
+          "outdatedShort": "obsoleto",
+          "outdatedTooltip": "La query della cella SQL è cambiata dall’ultima esecuzione",
+          "notRun": "[{{target}}: non eseguita]",
+          "loading": "[{{target}}: in esecuzione…]",
+          "error": "[{{target}}: errore]",
+          "noRows": "[{{target}}: nessuna riga]",
+          "multipleRows": "[{{target}}: {{count}} righe (attesa 1)]",
+          "missingColumn": "[{{target}}: colonna \"{{column}}\" mancante]",
+          "ambiguousColumn": "[{{target}}: colonna \"{{column}}\" ambigua]",
+          "missingCell": "[{{target}}: non trovata]",
+          "ambiguousCell": "[{{target}}: nome cella ambiguo]",
+          "notSqlCell": "[{{target}}: non è una cella SQL]",
+          "invalid": "[riferimento non valido: {{raw}}]",
+          "cellLabel": "Cella {{number}}"
+      }
     },
     "querySelection": {
       "title": "Seleziona la query da eseguire",
@@ -3504,55 +3538,6 @@
     "updateConfirm": "Aggiorna a v{{version}}",
     "alreadyInstalled": "La versione {{version}} è già installata."
   },
-  "migration": {
-    "banner": {
-      "nudge": "Prova il nuovo plugin PostgreSQL — il driver integrato PostgreSQL è in fase di ritiro. Il plugin ha le stesse funzionalità e si aggiorna più velocemente.",
-      "nudgeWithDate": "Prova il nuovo plugin PostgreSQL — il driver integrato PostgreSQL è in fase di ritiro (provvisoriamente il {{date}}). Il plugin ha le stesse funzionalità e si aggiorna più velocemente.",
-      "offline": "Il plugin PostgreSQL non è stato scaricato — riproveremo al prossimo avvio. Controlla la connessione o la rete se il problema persiste.",
-      "reviewConnections": "Rivedi connessioni"
-    },
-    "switchToPlugin": "Passa al plugin",
-    "switchToBuiltin": "Torna al driver integrato",
-    "confirm": {
-      "title": "Passare al plugin?",
-      "message": "Passare {{name}} al plugin PostgreSQL? Se è attualmente connesso, verrà disconnesso e riaperto usando il plugin.",
-      "uriMessage": "Passare {{name}} al plugin PostgreSQL? La stringa di connessione salvata nel portachiavi non verrà trasferita — dovrai reinserirla per riconnetterti.",
-      "confirmLabel": "Passa",
-      "confirmLabelUri": "Passa e reinserisci più tardi",
-      "undoTitle": "Tornare al driver integrato?",
-      "undoMessage": "Far tornare {{name}} al driver PostgreSQL integrato? Se è attualmente connesso, verrà disconnesso e riaperto usando il driver integrato.",
-      "undoConfirmLabel": "Torna"
-    },
-    "toast": {
-      "success": "{{name}} è stato passato al plugin PostgreSQL.",
-      "connectionFailure": "Impossibile connettersi a {{name}} usando il plugin: {{error}}",
-      "connectionFailurePreexisting": "Impossibile connettersi a {{name}} con entrambi i driver: {{error}}. Non è un problema del plugin — il passaggio al plugin è stato mantenuto.",
-      "processFailureWithError": "Il plugin PostgreSQL non si è avviato: {{error}}. Non riguarda specificamente {{name}} — non è stata tentata alcuna connessione.",
-      "processFailure": "Il plugin PostgreSQL non si è avviato. Non riguarda specificamente {{name}} — non è stata tentata alcuna connessione.",
-      "failed": "Impossibile passare {{name}} al plugin: {{error}}",
-      "undo": "Annulla",
-      "undoFailed": "Impossibile riportare {{name}} al driver integrato: {{error}}",
-      "reportIssue": "Segnala un problema"
-    },
-    "checklist": {
-      "title": "Rivedi connessioni",
-      "subtitle_one": "{{count}} connessione ancora sul driver integrato",
-      "subtitle_other": "{{count}} connessioni ancora sul driver integrato",
-      "migrateSelected_one": "Migra {{count}} selezionata",
-      "migrateSelected_other": "Migra {{count}} selezionate",
-      "reportThisGap": "Segnala questo problema",
-      "alreadyReported": "Segnalato",
-      "testing": "Test della connessione…",
-      "uriWarning": "La stringa di connessione salvata nel portachiavi non verrà trasferita — dovrai reinserirla dopo la migrazione.",
-      "noGaps": "Nessuna connessione da rivedere.",
-      "close": "Chiudi",
-      "migratingNotice": "La migrazione continua anche se chiudi questa finestra.",
-      "gap": {
-        "ssl": "Usa SSL/TLS, non ancora supportato dal plugin",
-        "connection_uri": "Usa una stringa di connessione, non ancora supportata dal plugin"
-      }
-    }
-  },
   "connectionCatalogue": {
     "searchPlaceholder": "Cerca database…",
     "clearSearch": "Cancella ricerca",
@@ -3663,10 +3648,107 @@
   "themePackages": {
     "import": "Importa tema",
     "registryMismatch": "Il pacchetto appartiene a un altro registro. Modifica esplicitamente il registro configurato prima di aggiornarlo.",
-    "importedTheme": "Tema importato", "manage": "Gestisci temi", "importJSON": "Importa JSON Tabularis", "importVSCode": "Importa da VS Code", "edit": "Modifica tema personale", "localPackage": "Pacchetto locale", "installTitle": "Installa pacchetto tema", "installSubtitle": "Tema dichiarativo dal registro configurato. Nessun codice viene eseguito.", "discover": "Sfoglia i temi in Plugin", "refresh": "Aggiorna elenco", "preview": "Anteprima", "apply": "Applica", "confirm": "Conferma", "duplicate": "Duplica come personale", "exportJSON": "Esporta JSON autonomo", "exportPackage": "Esporta pacchetto autore", "remove": "Elimina", "update": "Aggiorna pacchetto", "disable": "Disabilita pacchetto", "enable": "Abilita pacchetto", "removePackage": "Disinstalla pacchetto", "disabled": "Disabilitato", "file": "File del tema", "name": "Nome del tema", "mode": "Modalità / base", "detectMode": "Rileva (scegli se ambiguo)", "source": "JSON del tema", "search": "Cerca temi", "loading": "Caricamento…", "noThemes": "Nessun tema disponibile nel registro.", "details": "Dettagli / installazione", "readme": "README / schermate", "version": "Versione del pacchetto", "latest": "Ultima versione", "install": "Installa / sostituisci pacchetto", "chooseArchive": "Scegli archivio ZIP", "screenshots": "Schermate (apertura esterna)", "externalMedia": "Immagini e altri contenuti remoti non vengono caricati automaticamente. I collegamenti si aprono nel browser.", "snapshotEditor": "JSON esatto dell’editor", "snapshotEditorHelp": "Questo snapshot indipendente controlla i colori SQL al posto dell’alias legacy. Le modifiche vengono mostrate in anteprima e salvate verificando la revisione originale.", "recover": "Recupera installazioni interrotte", "recoveryExplanation": "Controlla e recupera esplicitamente le operazioni sui temi rimaste incomplete. Può ripristinare installazioni interrotte, senza selezionare temi né cambiare le preferenze salvate.", "recoveryDone": "Controlli di recupero completati. Esamina gli eventuali problemi riportati sotto.", "catalogIssues": "Diagnostica del catalogo", "fileTooLarge": "Il file supera il limite di importazione.", "previewHint": "L'anteprima è temporanea. Annulla ripristina il tema salvato; Applica salva la scelta.", "previewReady": "Anteprima attiva. Controlla applicazione ed editor prima di confermare.", "licenseNotice": "Importare o esportare non concede diritti di redistribuzione. Conserva l'attribuzione e verifica la licenza prima di pubblicare.", "acknowledge": "Comprendo e accetto i limiti di conversione elencati.", "applyAfterSave": "Applica dopo il salvataggio", "savedNotApplied": "Tema salvato, ma selezione fallita. Non importarlo di nuovo: seleziona il tema salvato.", "installHint": "L'installazione sostituisce l'intero pacchetto senza scegliere una variante. Anteprima, importazione locale e selezione non contano come download.", "installedHint": "Pacchetto installato. Chiudi e scegli esplicitamente una variante in Aspetto.", "committedRefreshFailed": "Operazione completata, ma aggiornamento del catalogo fallito. Aggiorna l'elenco prima di riprovare.", "missing": "Selezione salvata non disponibile: {{id}}. Uso un tema offline senza modificare la preferenza.", "downloads": "Download: {{count}}", "downloadsUnavailable": "Conteggio download non disponibile", "installedVersion": "Installata: {{version}}", "minimumVersion": "Richiede Tabularis {{version}} o successivo", "incompatible": "Versione incompatibile o priva di un unico archivio universale.", "packageWarning": "L'operazione riguarda tutte le varianti. Le selezioni salvate vengono conservate e ripristinate quando nuovamente disponibili.", "deleteWarning": "Eliminare il tema personale? Le sue selezioni salvate useranno i temi predefiniti.", "duplicateHint": "Crea una copia personale indipendente e modificabile, senza attivarla.", "exportError": "Esportazione del pacchetto fallita; resta disponibile il JSON autonomo.", "runtimeWarning": "Inserisci la prima versione realmente compatibile. Il numero di una build di sviluppo non garantisce la compatibilità dei vecchi client.", "packageName": "Identificatore del pacchetto (minuscolo)", "minimumRuntime": "Versione minima di Tabularis", "license": "Testo di licenza e attribuzione", "rightsAcknowledged": "Ho verificato i diritti di redistribuzione e l'attribuzione.",
-    "groups": { "builtin": "Integrati · offline", "installed": "Pacchetti installati", "personal": "Temi personali" }, "modes": { "light": "Chiaro", "dark": "Scuro", "high-contrast": "Alto contrasto" },
-    "importErrors": { "unrecognized": "Tema VS Code non riconosciuto.", "modeRequired": "Scegli una modalità e ripeti l'anteprima.", "includeOnly": "I temi con soli riferimenti include non sono importabili. Fornisci i colori effettivi.", "noSupportedData": "Nessun colore o regola SQL supportati.", "invalidColor": "Un colore supportato ha un valore non valido.", "invalidRules": "Regole dei token non valide o eccessive." },
-    "diagnostics": { "unsupportedKey": "Campo non supportato", "unsupportedColor": "Colore non supportato", "unsupportedScope": "Ambito non supportato", "scopeApproximation": "Mappatura SQL approssimata", "unsupportedStyle": "Stile non supportato", "ignoredInclude": "Include non caricato", "ignoredSemanticTokens": "Token semantici ignorati", "unsupportedReference": "Riferimento esterno non caricato", "unsupportedSetting": "Impostazione non supportata", "tokenAlphaFlattened": "Opacità dei token calcolata sullo sfondo di base", "modeApproximation": "Modalità sostituita o approssimata", "diagnosticsTruncated": "Ulteriori diagnostiche omesse" }
+    "importedTheme": "Tema importato",
+    "manage": "Gestisci temi",
+    "importJSON": "Importa JSON Tabularis",
+    "importVSCode": "Importa da VS Code",
+    "edit": "Modifica tema personale",
+    "localPackage": "Pacchetto locale",
+    "installTitle": "Installa pacchetto tema",
+    "installSubtitle": "Tema dichiarativo dal registro configurato. Nessun codice viene eseguito.",
+    "discover": "Sfoglia i temi in Plugin",
+    "refresh": "Aggiorna elenco",
+    "preview": "Anteprima",
+    "apply": "Applica",
+    "confirm": "Conferma",
+    "duplicate": "Duplica come personale",
+    "exportJSON": "Esporta JSON autonomo",
+    "exportPackage": "Esporta pacchetto autore",
+    "remove": "Elimina",
+    "update": "Aggiorna pacchetto",
+    "disable": "Disabilita pacchetto",
+    "enable": "Abilita pacchetto",
+    "removePackage": "Disinstalla pacchetto",
+    "disabled": "Disabilitato",
+    "file": "File del tema",
+    "name": "Nome del tema",
+    "mode": "Modalità / base",
+    "detectMode": "Rileva (scegli se ambiguo)",
+    "source": "JSON del tema",
+    "search": "Cerca temi",
+    "loading": "Caricamento…",
+    "noThemes": "Nessun tema disponibile nel registro.",
+    "details": "Dettagli / installazione",
+    "readme": "README / schermate",
+    "version": "Versione del pacchetto",
+    "latest": "Ultima versione",
+    "install": "Installa / sostituisci pacchetto",
+    "chooseArchive": "Scegli archivio ZIP",
+    "screenshots": "Schermate (apertura esterna)",
+    "externalMedia": "Immagini e altri contenuti remoti non vengono caricati automaticamente. I collegamenti si aprono nel browser.",
+    "snapshotEditor": "JSON esatto dell’editor",
+    "snapshotEditorHelp": "Questo snapshot indipendente controlla i colori SQL al posto dell’alias legacy. Le modifiche vengono mostrate in anteprima e salvate verificando la revisione originale.",
+    "recover": "Recupera installazioni interrotte",
+    "recoveryExplanation": "Controlla e recupera esplicitamente le operazioni sui temi rimaste incomplete. Può ripristinare installazioni interrotte, senza selezionare temi né cambiare le preferenze salvate.",
+    "recoveryDone": "Controlli di recupero completati. Esamina gli eventuali problemi riportati sotto.",
+    "catalogIssues": "Diagnostica del catalogo",
+    "fileTooLarge": "Il file supera il limite di importazione.",
+    "previewHint": "L'anteprima è temporanea. Annulla ripristina il tema salvato; Applica salva la scelta.",
+    "previewReady": "Anteprima attiva. Controlla applicazione ed editor prima di confermare.",
+    "licenseNotice": "Importare o esportare non concede diritti di redistribuzione. Conserva l'attribuzione e verifica la licenza prima di pubblicare.",
+    "acknowledge": "Comprendo e accetto i limiti di conversione elencati.",
+    "applyAfterSave": "Applica dopo il salvataggio",
+    "savedNotApplied": "Tema salvato, ma selezione fallita. Non importarlo di nuovo: seleziona il tema salvato.",
+    "installHint": "L'installazione sostituisce l'intero pacchetto senza scegliere una variante. Anteprima, importazione locale e selezione non contano come download.",
+    "installedHint": "Pacchetto installato. Chiudi e scegli esplicitamente una variante in Aspetto.",
+    "committedRefreshFailed": "Operazione completata, ma aggiornamento del catalogo fallito. Aggiorna l'elenco prima di riprovare.",
+    "missing": "Selezione salvata non disponibile: {{id}}. Uso un tema offline senza modificare la preferenza.",
+    "downloads": "Download: {{count}}",
+    "downloadsUnavailable": "Conteggio download non disponibile",
+    "installedVersion": "Installata: {{version}}",
+    "minimumVersion": "Richiede Tabularis {{version}} o successivo",
+    "incompatible": "Versione incompatibile o priva di un unico archivio universale.",
+    "packageWarning": "L'operazione riguarda tutte le varianti. Le selezioni salvate vengono conservate e ripristinate quando nuovamente disponibili.",
+    "deleteWarning": "Eliminare il tema personale? Le sue selezioni salvate useranno i temi predefiniti.",
+    "duplicateHint": "Crea una copia personale indipendente e modificabile, senza attivarla.",
+    "exportError": "Esportazione del pacchetto fallita; resta disponibile il JSON autonomo.",
+    "runtimeWarning": "Inserisci la prima versione realmente compatibile. Il numero di una build di sviluppo non garantisce la compatibilità dei vecchi client.",
+    "packageName": "Identificatore del pacchetto (minuscolo)",
+    "minimumRuntime": "Versione minima di Tabularis",
+    "license": "Testo di licenza e attribuzione",
+    "rightsAcknowledged": "Ho verificato i diritti di redistribuzione e l'attribuzione.",
+    "groups": {
+      "builtin": "Integrati · offline",
+      "installed": "Pacchetti installati",
+      "personal": "Temi personali"
+    },
+    "modes": {
+      "light": "Chiaro",
+      "dark": "Scuro",
+      "high-contrast": "Alto contrasto"
+    },
+    "importErrors": {
+      "unrecognized": "Tema VS Code non riconosciuto.",
+      "modeRequired": "Scegli una modalità e ripeti l'anteprima.",
+      "includeOnly": "I temi con soli riferimenti include non sono importabili. Fornisci i colori effettivi.",
+      "noSupportedData": "Nessun colore o regola SQL supportati.",
+      "invalidColor": "Un colore supportato ha un valore non valido.",
+      "invalidRules": "Regole dei token non valide o eccessive."
+    },
+    "diagnostics": {
+      "unsupportedKey": "Campo non supportato",
+      "unsupportedColor": "Colore non supportato",
+      "unsupportedScope": "Ambito non supportato",
+      "scopeApproximation": "Mappatura SQL approssimata",
+      "unsupportedStyle": "Stile non supportato",
+      "ignoredInclude": "Include non caricato",
+      "ignoredSemanticTokens": "Token semantici ignorati",
+      "unsupportedReference": "Riferimento esterno non caricato",
+      "unsupportedSetting": "Impostazione non supportata",
+      "tokenAlphaFlattened": "Opacità dei token calcolata sullo sfondo di base",
+      "modeApproximation": "Modalità sostituita o approssimata",
+      "diagnosticsTruncated": "Ulteriori diagnostiche omesse"
+    }
   },
   "linkedGit": {
     "title": "Esamina le modifiche Git",
@@ -3683,6 +3765,28 @@
     "diff": "Differenze del file esaminato",
     "choose": "Seleziona uno script per esaminarne le differenze prima di includerlo.",
     "message": "Messaggio del commit"
+  },
+  "linkedFolderSearch": {
+    "title": "Cerca in {{name}}",
+    "buttonLabel": "Cerca nella cartella",
+    "inputPlaceholder": "Cerca nei file SQL…",
+    "clearInput": "Cancella ricerca",
+    "matchCase": "Maiuscole/minuscole",
+    "matchesSummary": "{{matches}} in {{files}}",
+    "matchesCount_one": "{{count}} corrispondenza",
+    "matchesCount_other": "{{count}} corrispondenze",
+    "filesCount_one": "{{count}} file",
+    "filesCount_other": "{{count}} file",
+    "skippedFiles": "{{count}} ignorati",
+    "truncatedWarning": "Risultati troncati (limite raggiunto)",
+    "typeToSearch": "Digita per cercare nei file SQL di questa cartella",
+    "noMatchesTitle": "Nessuna corrispondenza trovata",
+    "noMatchesMessage": "Nessuna occorrenza di \"{{query}}\" trovata in questa cartella.",
+    "resultsListLabel": "Risultati della ricerca",
+    "openInEditor": "Apri nell'editor",
+    "selectToPreview": "Seleziona una corrispondenza per visualizzare l'anteprima",
+
+    "linesOmitted": "... {{count}} righe omesse ..."
   },
   "aiInline": {
     "title": "Completamento IA in linea",

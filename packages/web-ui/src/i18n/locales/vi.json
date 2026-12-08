@@ -142,6 +142,7 @@
     "charactersHint": "Điểm mã Unicode, không phải cụm grapheme"
   },
   "common": {
+    "clear": "Xóa",
     "save": "Lưu",
     "close": "Đóng",
     "resizeColumn": "Đổi kích thước cột",
@@ -627,7 +628,15 @@
       "title": "Nhập từ ứng dụng khác",
       "subtitle": "Nhập kết nối từ một SQL client khác đã cài trên máy",
       "previewSubtitle": "Xem lại các kết nối từ {{source}}",
-      "notInstalled": "Chưa cài đặt",
+      "searchLabel": "Tìm nguồn nhập",
+      "searchPlaceholder": "Tìm ứng dụng…",
+      "noSourcesMatch": "Không có nguồn nào khớp với tìm kiếm.",
+      "viewAllSources": "Xem tất cả nguồn nhập được hỗ trợ",
+      "groupSourceCount_one": "{{count}} ứng dụng",
+      "groupSourceCount_other": "{{count}} ứng dụng",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Chọn tệp xuất để nhập",
       "chooseConfigPath": "Chọn thư mục cấu hình của ứng dụng để nhập",
       "connectionsFound_one": "Tìm thấy 1 kết nối",
@@ -909,6 +918,8 @@
     "queryExecution": "Thực thi truy vấn",
     "runStatementUnderCursor": "Chạy câu lệnh tại con trỏ",
     "runStatementUnderCursorDesc": "Khi script có nhiều câu lệnh, chạy câu lệnh tại vị trí con trỏ thay vì hiện hộp chọn truy vấn. Bôi đen văn bản để chạy một đoạn cụ thể.",
+    "editorStatementRunButtons": "Nút chạy bên cạnh câu lệnh",
+    "editorStatementRunButtonsDesc": "Hiện nút chạy ở lề trình soạn SQL trên dòng đầu tiên của mỗi câu lệnh. Bấm vào để chạy câu lệnh đó.",
     "safetyConfirmationDelay": "Trì hoãn nút xác nhận an toàn",
     "safetyConfirmationDelayDesc": "Khóa nút xác nhận trong năm giây với các truy vấn mang tính phá hủy và thao tác ghi trên production.",
     "notifyLongQueries": "Thông báo khi truy vấn chạy lâu hoàn tất",
@@ -1256,12 +1267,6 @@
             "timezone": {
               "label": "Múi giờ",
               "description": "Múi giờ của phiên được gửi tới MySQL sau khi kết nối."
-            }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Kích thước pool tối đa",
-              "description": "Số kết nối PostgreSQL tối đa được giữ trong pool."
             }
           }
         }
@@ -1767,7 +1772,9 @@
     "waiting": "Đang chờ khóa bảo mật — chạm vào khóa để xác nhận."
   },
   "dateInput": {
-    "useShownValue": "Dùng giá trị này"
+    "useShownValue": "Dùng giá trị này",
+    "day": "Ngày",
+    "month": "Tháng"
   },
   "dataGrid": {
     "jumpToColumn": "Nhảy tới cột",
@@ -1844,8 +1851,10 @@
     "exportedRows": "Đã xuất {{count}} dòng",
     "selectColumn": "Chọn cột",
     "deselectColumn": "Bỏ chọn cột",
-    "freezeFirstColumn": "Cố định cột đầu tiên",
-    "unfreezeFirstColumn": "Bỏ cố định cột đầu tiên",
+    "freezeThroughColumn": "Cố định đến cột này",
+    "unfreezeColumns": "Bỏ cố định các cột",
+    "freezeThroughRow": "Cố định đến dòng này",
+    "unfreezeRows": "Bỏ cố định các dòng",
     "columnVisibility": {
       "hideColumn": "Ẩn cột",
       "hideColumns_one": "Ẩn {{count}} cột",
@@ -1862,8 +1871,6 @@
       "hiddenLabel_one": "{{count}} cột đã ẩn",
       "hiddenLabel_other": "{{count}} cột đã ẩn"
     },
-    "freezeFirstRow": "Cố định dòng đầu tiên",
-    "unfreezeFirstRow": "Bỏ cố định dòng đầu tiên",
     "copySelectedColumns": "Sao chép các cột đã chọn ({{count}})",
     "copyRangeN": "Sao chép vùng ({{rows}}×{{cols}})",
     "copyAllRows": "Sao chép tất cả ({{count}})",
@@ -2166,6 +2173,8 @@
     "queryParameters": "Tham số truy vấn",
     "formatSql": "Định dạng SQL",
     "selectCurrentStatement": "Chọn câu lệnh hiện tại",
+    "runStatementOnLine": "Chạy câu lệnh ở dòng {{line}}",
+    "runStatementGutterTooltip": "Chạy câu lệnh này",
     "convertSelectionToSqlList": "Chuyển vùng chọn thành danh sách SQL",
     "transformToUppercase": "Chuyển thành chữ hoa",
     "transformToLowercase": "Chuyển thành chữ thường",
@@ -2576,7 +2585,29 @@
       "excludedFromReport": "Đã loại khỏi báo cáo",
       "reportOutdated": "Đã cũ",
       "reportNoOutput": "Chưa có kết quả. Chạy notebook để tải dữ liệu.",
-      "reportEmpty": "Không có ô nào được bao gồm trong báo cáo này."
+      "reportEmpty": "Không có ô nào được bao gồm trong báo cáo này.",
+      "scalarRef": {
+          "syntaxHint": "Nhập {{ để chèn giá trị vô hướng SQL: {{value:cell_1.column}} hoặc {{value:alias.column}}",
+          "helpLabel": "Trợ giúp",
+          "helpToggle": "Bật/tắt trợ giúp cú pháp tham chiếu vô hướng",
+          "helpDescription": "Tham chiếu giá trị ô SQL một dòng trong Markdown. Dùng cell_N.column hoặc bí danh ô duy nhất.",
+          "helpExample": "Ví dụ: {{value:cell_1.total}} hoặc {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Gợi ý tham chiếu vô hướng",
+          "outdatedShort": "lỗi thời",
+          "outdatedTooltip": "Truy vấn của ô SQL được tham chiếu đã thay đổi kể từ lần chạy cuối",
+          "notRun": "[{{target}}: chưa chạy]",
+          "loading": "[{{target}}: đang chạy…]",
+          "error": "[{{target}}: lỗi]",
+          "noRows": "[{{target}}: không có dòng]",
+          "multipleRows": "[{{target}}: {{count}} dòng (cần 1)]",
+          "missingColumn": "[{{target}}: thiếu cột \"{{column}}\"]",
+          "ambiguousColumn": "[{{target}}: cột \"{{column}}\" mơ hồ]",
+          "missingCell": "[{{target}}: không tìm thấy]",
+          "ambiguousCell": "[{{target}}: tên ô mơ hồ]",
+          "notSqlCell": "[{{target}}: không phải ô SQL]",
+          "invalid": "[tham chiếu không hợp lệ: {{raw}}]",
+          "cellLabel": "Ô {{number}}"
+      }
     },
     "querySelection": {
       "title": "Chọn truy vấn để chạy",
@@ -3544,55 +3575,6 @@
     "updateConfirm": "Cập nhật lên v{{version}}",
     "alreadyInstalled": "Phiên bản {{version}} đã được cài."
   },
-  "migration": {
-    "banner": {
-      "nudge": "Hãy thử plugin PostgreSQL mới — driver PostgreSQL tích hợp sẵn sắp bị ngừng. Plugin có đầy đủ tính năng tương tự và được cập nhật nhanh hơn.",
-      "nudgeWithDate": "Hãy thử plugin PostgreSQL mới — driver PostgreSQL tích hợp sẵn sắp bị ngừng (dự kiến {{date}}). Plugin có đầy đủ tính năng tương tự và được cập nhật nhanh hơn.",
-      "offline": "Không tải được plugin PostgreSQL — sẽ thử lại ở lần khởi động sau. Nếu lỗi này cứ lặp lại, hãy kiểm tra kết nối mạng.",
-      "reviewConnections": "Xem lại các kết nối"
-    },
-    "switchToPlugin": "Chuyển sang plugin",
-    "switchToBuiltin": "Quay lại driver tích hợp sẵn",
-    "confirm": {
-      "title": "Chuyển sang plugin?",
-      "message": "Chuyển {{name}} sang plugin PostgreSQL? Nếu kết nối đang mở, nó sẽ bị ngắt và mở lại bằng plugin.",
-      "uriMessage": "Chuyển {{name}} sang plugin PostgreSQL? Connection string của kết nối này đang lưu trong keychain và sẽ không được chuyển sang plugin — bạn sẽ phải nhập lại để kết nối.",
-      "confirmLabel": "Chuyển",
-      "confirmLabelUri": "Chuyển và nhập lại sau",
-      "undoTitle": "Quay lại driver tích hợp sẵn?",
-      "undoMessage": "Chuyển {{name}} về driver PostgreSQL tích hợp sẵn? Nếu kết nối đang mở, nó sẽ bị ngắt và mở lại bằng driver tích hợp sẵn.",
-      "undoConfirmLabel": "Quay lại"
-    },
-    "toast": {
-      "success": "Đã chuyển {{name}} sang plugin PostgreSQL.",
-      "connectionFailure": "Không kết nối được tới {{name}} bằng plugin: {{error}}",
-      "connectionFailurePreexisting": "Không kết nối được tới {{name}} bằng cả hai driver: {{error}}. Đây không phải lỗi của plugin — kết nối vẫn được giữ ở plugin.",
-      "processFailureWithError": "Plugin PostgreSQL không khởi động được: {{error}}. Lỗi này không riêng gì {{name}} — chưa có kết nối nào được thử.",
-      "processFailure": "Plugin PostgreSQL không khởi động được. Lỗi này không riêng gì {{name}} — chưa có kết nối nào được thử.",
-      "failed": "Không chuyển được {{name}} sang plugin: {{error}}",
-      "undo": "Hoàn tác",
-      "undoFailed": "Không chuyển được {{name}} về driver tích hợp sẵn: {{error}}",
-      "reportIssue": "Báo lỗi"
-    },
-    "checklist": {
-      "title": "Xem lại các kết nối",
-      "subtitle_one": "{{count}} kết nối vẫn đang dùng driver tích hợp sẵn",
-      "subtitle_other": "{{count}} kết nối vẫn đang dùng driver tích hợp sẵn",
-      "migrateSelected_one": "Chuyển {{count}} kết nối đã chọn",
-      "migrateSelected_other": "Chuyển {{count}} kết nối đã chọn",
-      "reportThisGap": "Báo thiếu sót này",
-      "alreadyReported": "Đã báo",
-      "testing": "Đang kiểm tra kết nối…",
-      "uriWarning": "Connection string đang lưu trong keychain và sẽ không được chuyển theo — bạn sẽ phải nhập lại sau khi chuyển.",
-      "noGaps": "Không có kết nối nào cần xem lại.",
-      "close": "Đóng",
-      "migratingNotice": "Quá trình chuyển vẫn tiếp tục kể cả khi bạn đóng cửa sổ này.",
-      "gap": {
-        "ssl": "Dùng SSL/TLS, plugin chưa hỗ trợ",
-        "connection_uri": "Dùng connection string, plugin chưa hỗ trợ"
-      }
-    }
-  },
   "connectionCatalogue": {
     "searchPlaceholder": "Tìm cơ sở dữ liệu…",
     "clearSearch": "Xóa tìm kiếm",
@@ -3820,6 +3802,28 @@
     "diff": "Khác biệt của tệp đã xem lại",
     "choose": "Chọn tập lệnh để xem lại khác biệt trước khi bao gồm.",
     "message": "Thông điệp commit"
+  },
+  "linkedFolderSearch": {
+    "title": "Tìm kiếm trong {{name}}",
+    "buttonLabel": "Tìm kiếm thư mục",
+    "inputPlaceholder": "Tìm kiếm tệp SQL…",
+    "clearInput": "Xóa tìm kiếm",
+    "matchCase": "Phân biệt chữ hoa/thường",
+    "matchesSummary": "{{matches}} trong {{files}}",
+    "matchesCount_one": "{{count}} kết quả khớp",
+    "matchesCount_other": "{{count}} kết quả khớp",
+    "filesCount_one": "{{count}} tệp",
+    "filesCount_other": "{{count}} tệp",
+    "skippedFiles": "Đã bỏ qua {{count}}",
+    "truncatedWarning": "Kết quả bị cắt bớt (đã đạt giới hạn)",
+    "typeToSearch": "Nhập để tìm kiếm trong các tệp SQL của thư mục này",
+    "noMatchesTitle": "Không tìm thấy kết quả",
+    "noMatchesMessage": "Không tìm thấy \"{{query}}\" trong thư mục này.",
+    "resultsListLabel": "Kết quả tìm kiếm",
+    "openInEditor": "Mở trong Trình soạn thảo",
+    "selectToPreview": "Chọn một kết quả để xem trước",
+
+    "linesOmitted": "... đã ẩn {{count}} dòng ..."
   },
   "aiInline": {
     "title": "Hoàn thành AI nội tuyến",

@@ -117,7 +117,11 @@
     "development": "Entwicklung",
     "staging": "Staging",
     "production": "Produktion",
-    "short": { "development": "DEV", "staging": "STAGING", "production": "PROD" },
+    "short": {
+      "development": "DEV",
+      "staging": "STAGING",
+      "production": "PROD"
+    },
     "banner": "Produktion — {{name}}",
     "warnTitle": "Produktionsdatenbank",
     "warnMessage": "Sie sind dabei, Produktionsdaten auf \"{{name}}\" zu ändern. Wirklich fortfahren?",
@@ -138,6 +142,7 @@
     "charactersHint": "Unicode-Codepoints, keine Graphem-Cluster"
   },
   "common": {
+    "clear": "Leeren",
     "save": "Speichern",
     "close": "Schließen",
     "resizeColumn": "Spaltenbreite ändern",
@@ -619,7 +624,15 @@
       "title": "Import from App",
       "subtitle": "Import connections from another installed SQL client",
       "previewSubtitle": "Review connections from {{source}}",
-      "notInstalled": "Not installed",
+      "searchLabel": "Importquellen durchsuchen",
+      "searchPlaceholder": "Apps durchsuchen…",
+      "noSourcesMatch": "Keine Quelle passt zur Suche.",
+      "viewAllSources": "Alle unterstützten Importquellen anzeigen",
+      "groupSourceCount_one": "{{count}} App",
+      "groupSourceCount_other": "{{count}} Apps",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -881,6 +894,8 @@
     "queryExecution": "Abfrageausführung",
     "runStatementUnderCursor": "Anweisung unter dem Cursor ausführen",
     "runStatementUnderCursorDesc": "Wenn ein Skript mehrere Anweisungen enthält, wird die Anweisung unter dem Cursor ausgeführt, statt die Abfrageauswahl anzuzeigen. Markiere Text, um einen bestimmten Bereich auszuführen.",
+    "editorStatementRunButtons": "Ausführen-Schaltflächen neben Anweisungen",
+    "editorStatementRunButtonsDesc": "Zeigt im Rand des SQL-Editors auf der ersten Zeile jeder Anweisung eine Ausführen-Schaltfläche. Ein Klick führt diese Anweisung aus.",
     "safetyConfirmationDelay": "Sicherheitsbestätigungen verzögern",
     "safetyConfirmationDelayDesc": "Deaktiviert Bestätigungsschaltflächen für destruktive Abfragen und Produktionsschreibvorgänge fünf Sekunden lang.",
     "notifyLongQueries": "Benachrichtigen, wenn lange Abfragen fertig sind",
@@ -1201,12 +1216,6 @@
             "timezone": {
               "label": "Zeitzone",
               "description": "Sitzungszeitzone, die nach dem Verbindungsaufbau an MySQL gesendet wird."
-            }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Maximale Pool-Größe",
-              "description": "Maximale Anzahl von PostgreSQL-Verbindungen, die im Pool gehalten werden."
             }
           }
         }
@@ -1713,7 +1722,9 @@
     "waiting": "Warten auf Ihren Sicherheitsschlüssel — zum Bestätigen berühren."
   },
   "dateInput": {
-    "useShownValue": "Diesen Wert verwenden"
+    "useShownValue": "Diesen Wert verwenden",
+    "day": "Tag",
+    "month": "Monat"
   },
   "dataGrid": {
     "jumpToColumn": "Zu Spalte springen",
@@ -1790,8 +1801,10 @@
     "exportedRows": "{{count}} Zeile(n) exportiert",
     "selectColumn": "Spalte auswählen",
     "deselectColumn": "Spalte abwählen",
-    "freezeFirstColumn": "Erste Spalte fixieren",
-    "unfreezeFirstColumn": "Erste Spalte lösen",
+    "freezeThroughColumn": "Bis zu dieser Spalte fixieren",
+    "unfreezeColumns": "Spaltenfixierung aufheben",
+    "freezeThroughRow": "Bis zu dieser Zeile fixieren",
+    "unfreezeRows": "Zeilenfixierung aufheben",
     "columnVisibility": {
       "hideColumn": "Spalte ausblenden",
       "hideColumns_one": "{{count}} Spalte ausblenden",
@@ -1808,8 +1821,6 @@
       "hiddenLabel_one": "{{count}} ausgeblendete Spalte",
       "hiddenLabel_other": "{{count}} ausgeblendete Spalten"
     },
-    "freezeFirstRow": "Erste Zeile fixieren",
-    "unfreezeFirstRow": "Erste Zeile lösen",
     "resetColumnWidths": "Spaltenbreiten zurücksetzen",
     "copySelectedColumns": "Ausgewählte Spalten kopieren ({{count}})",
     "copyRangeN": "Bereich kopieren ({{rows}}×{{cols}})",
@@ -2127,6 +2138,8 @@
     "queryParameters": "Abfrageparameter",
     "formatSql": "SQL formatieren",
     "selectCurrentStatement": "Aktuelle Anweisung auswählen",
+    "runStatementOnLine": "Anweisung in Zeile {{line}} ausführen",
+    "runStatementGutterTooltip": "Diese Anweisung ausführen",
     "convertSelectionToSqlList": "Auswahl in SQL-Liste umwandeln",
     "transformToUppercase": "In Großbuchstaben umwandeln",
     "transformToLowercase": "In Kleinbuchstaben umwandeln",
@@ -2257,7 +2270,6 @@
       "analyzeMismatchTooltip": "Ein Plan enthält tatsächliche Ausführungsmetriken (EXPLAIN ANALYZE), während der andere nur Schätzungen enthält",
       "pinSnapshot": "Anheften",
       "unpinSnapshot": "Lösen",
-      "time": "Zeit",
       "formatText": "Text",
       "aiAnalysis": "KI-Analyse",
       "aiAnalysisTitle": "KI-Analyse des Abfrageplans",
@@ -2537,7 +2549,29 @@
       "excludedFromReport": "Vom Bericht ausgeschlossen",
       "reportOutdated": "Veraltet",
       "reportNoOutput": "Noch keine Ausgabe. Führen Sie das Notebook aus, um Ergebnisse zu laden.",
-      "reportEmpty": "Keine Zellen sind in diesem Bericht enthalten."
+      "reportEmpty": "Keine Zellen sind in diesem Bericht enthalten.",
+      "scalarRef": {
+          "syntaxHint": "Tippe {{ um einen SQL-Skalar einzufügen: {{value:cell_1.column}} oder {{value:alias.column}}",
+          "helpLabel": "Hilfe",
+          "helpToggle": "Syntaxhilfe für Skalarreferenzen umschalten",
+          "helpDescription": "Referenziere einen einzeiligen SQL-Zellenwert in Markdown. Nutze cell_N.spalte oder einen eindeutigen Alias.",
+          "helpExample": "Beispiel: {{value:cell_1.total}} oder {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Vorschläge für Skalarreferenzen",
+          "outdatedShort": "veraltet",
+          "outdatedTooltip": "Die SQL-Abfrage der referenzierten Zelle wurde seit dem letzten Lauf geändert",
+          "notRun": "[{{target}}: nicht ausgeführt]",
+          "loading": "[{{target}}: wird ausgeführt…]",
+          "error": "[{{target}}: Fehler]",
+          "noRows": "[{{target}}: keine Zeilen]",
+          "multipleRows": "[{{target}}: {{count}} Zeilen (1 erwartet)]",
+          "missingColumn": "[{{target}}: Spalte \"{{column}}\" fehlt]",
+          "ambiguousColumn": "[{{target}}: mehrdeutige Spalte \"{{column}}\"]",
+          "missingCell": "[{{target}}: nicht gefunden]",
+          "ambiguousCell": "[{{target}}: mehrdeutiger Zellenname]",
+          "notSqlCell": "[{{target}}: keine SQL-Zelle]",
+          "invalid": "[ungültige Referenz: {{raw}}]",
+          "cellLabel": "Zelle {{number}}"
+      }
     },
     "querySelection": {
       "title": "Abfrage zum Ausführen auswählen",
@@ -3468,56 +3502,7 @@
     "updateConfirm": "Auf v{{version}} aktualisieren",
     "alreadyInstalled": "Version {{version}} ist bereits installiert."
   },
-  "migration": {
-    "banner": {
-      "nudge": "Probieren Sie das neue PostgreSQL-Plugin — der integrierte PostgreSQL-Treiber wird ausgemustert. Das Plugin hat dieselben Funktionen und erhält schneller Updates.",
-      "nudgeWithDate": "Probieren Sie das neue PostgreSQL-Plugin — der integrierte PostgreSQL-Treiber wird ausgemustert (vorläufig {{date}}). Das Plugin hat dieselben Funktionen und erhält schneller Updates.",
-      "offline": "Das PostgreSQL-Plugin konnte nicht heruntergeladen werden — wir versuchen es beim nächsten Start erneut. Prüfen Sie Ihre Verbindung oder Ihr Netzwerk, falls dies weiterhin auftritt.",
-      "reviewConnections": "Verbindungen prüfen"
-    },
-    "switchToPlugin": "Zum Plugin wechseln",
-    "switchToBuiltin": "Zum integrierten Treiber zurück wechseln",
-    "confirm": {
-      "title": "Zum Plugin wechseln?",
-      "message": "{{name}} zum PostgreSQL-Plugin wechseln? Falls aktuell verbunden, wird die Verbindung getrennt und mit dem Plugin neu aufgebaut.",
-      "uriMessage": "{{name}} zum PostgreSQL-Plugin wechseln? Die im Schlüsselbund gespeicherte Verbindungszeichenfolge wird nicht übernommen — Sie müssen sie erneut eingeben, um sich wieder zu verbinden.",
-      "confirmLabel": "Wechseln",
-      "confirmLabelUri": "Wechseln & später neu eingeben",
-      "undoTitle": "Zurück zum integrierten Treiber wechseln?",
-      "undoMessage": "{{name}} zurück zum integrierten PostgreSQL-Treiber wechseln? Falls aktuell verbunden, wird die Verbindung getrennt und mit dem integrierten Treiber neu aufgebaut.",
-      "undoConfirmLabel": "Zurückwechseln"
-    },
-    "toast": {
-      "success": "Wechselte {{name}} zum PostgreSQL-Plugin.",
-      "connectionFailure": "Verbindung zu {{name}} über das Plugin fehlgeschlagen: {{error}}",
-      "connectionFailurePreexisting": "Verbindung zu {{name}} ist mit beiden Treibern fehlgeschlagen: {{error}}. Kein Plugin-Problem — der Wechsel zum Plugin wurde trotzdem beibehalten.",
-      "processFailureWithError": "Das PostgreSQL-Plugin konnte nicht gestartet werden: {{error}}. Das betrifft nicht speziell {{name}} — es wurde keine Verbindung versucht.",
-      "processFailure": "Das PostgreSQL-Plugin konnte nicht gestartet werden. Das betrifft nicht speziell {{name}} — es wurde keine Verbindung versucht.",
-      "failed": "{{name}} konnte nicht zum Plugin gewechselt werden: {{error}}",
-      "undo": "Rückgängig",
-      "undoFailed": "{{name}} konnte nicht zurück zum integrierten Treiber gewechselt werden: {{error}}",
-      "reportIssue": "Problem melden"
-    },
-    "checklist": {
-      "title": "Verbindungen prüfen",
-      "subtitle_one": "{{count}} Verbindung nutzt noch den integrierten Treiber",
-      "subtitle_other": "{{count}} Verbindungen nutzen noch den integrierten Treiber",
-      "migrateSelected_one": "{{count}} ausgewählte migrieren",
-      "migrateSelected_other": "{{count}} ausgewählte migrieren",
-      "reportThisGap": "Problem melden",
-      "alreadyReported": "Gemeldet",
-      "testing": "Verbindung wird getestet…",
-      "uriWarning": "Die im Schlüsselbund gespeicherte Verbindungszeichenfolge wird nicht übernommen — Sie müssen sie nach der Migration erneut eingeben.",
-      "noGaps": "Keine Verbindungen zu prüfen.",
-      "close": "Schließen",
-      "migratingNotice": "Die Migration läuft auch nach dem Schließen dieses Fensters weiter.",
-      "gap": {
-        "ssl": "Verwendet SSL/TLS, vom Plugin noch nicht unterstützt",
-        "connection_uri": "Verwendet eine Verbindungszeichenfolge, vom Plugin noch nicht unterstützt"
-      }
-    }
-  },
-  "triggers":{
+  "triggers": {
     "nativeSqlHelp": "Vollständige Trigger-Anweisung im SQL-Dialekt der Datenbank eingeben. Bestehende Trigger werden beim Speichern nicht vorher gelöscht.",
     "originalRestored": "Der ursprüngliche Trigger wurde wiederhergestellt.",
     "restoreFailed": "Die Wiederherstellung des ursprünglichen Triggers ist ebenfalls fehlgeschlagen: ",
@@ -3635,10 +3620,107 @@
   "themePackages": {
     "import": "Theme importieren",
     "registryMismatch": "Dieses Paket stammt aus einer anderen Registry. Ändern Sie die konfigurierte Registry ausdrücklich, bevor Sie es aktualisieren.",
-    "importedTheme": "Importiertes Design", "manage": "Designs verwalten", "importJSON": "Tabularis-JSON importieren", "importVSCode": "Aus VS Code importieren", "edit": "Persönliches Design bearbeiten", "localPackage": "Lokales Paket", "installTitle": "Design-Paket installieren", "installSubtitle": "Deklaratives Design aus der konfigurierten Registry. Es wird kein Code ausgeführt.", "discover": "Designs unter Plugins durchsuchen", "refresh": "Liste aktualisieren", "preview": "Vorschau", "apply": "Anwenden", "confirm": "Bestätigen", "duplicate": "Als persönliches Design kopieren", "exportJSON": "Eigenständiges JSON exportieren", "exportPackage": "Autorenpaket exportieren", "remove": "Löschen", "update": "Paket aktualisieren", "disable": "Paket deaktivieren", "enable": "Paket aktivieren", "removePackage": "Paket deinstallieren", "disabled": "Deaktiviert", "file": "Designdatei", "name": "Designname", "mode": "Modus / Basis", "detectMode": "Erkennen (bei Unklarheit auswählen)", "source": "Design-JSON", "search": "Designs suchen", "loading": "Wird geladen…", "noThemes": "Keine Designs in dieser Registry verfügbar.", "details": "Details / Installation", "readme": "README / Bildschirmfotos", "version": "Paketversion", "latest": "Neueste Version", "install": "Paket installieren / ersetzen", "chooseArchive": "ZIP-Archiv auswählen", "screenshots": "Screenshots (extern öffnen)", "externalMedia": "Bilder und andere entfernte Medien werden nicht automatisch geladen. Links öffnen sich im Browser.", "snapshotEditor": "Exaktes Editor-JSON", "snapshotEditorHelp": "Dieser unabhängige Snapshot steuert die SQL-Farben anstelle des alten Alias. Änderungen werden als Vorschau angezeigt und gegen die ursprüngliche Revision gespeichert.", "recover": "Unterbrochene Installationen wiederherstellen", "recoveryExplanation": "Unvollständige Theme-Transaktionen ausdrücklich prüfen und wiederherstellen. Dies kann unterbrochene Installationen reparieren, wählt aber kein Theme aus und ändert keine gespeicherten Einstellungen.", "recoveryDone": "Wiederherstellungsprüfung abgeschlossen. Verbleibende Meldungen stehen unten.", "catalogIssues": "Katalogdiagnose", "fileTooLarge": "Die Datei überschreitet das Importlimit.", "previewHint": "Die Vorschau ist vorübergehend. Abbrechen stellt das gespeicherte Design wieder her; Anwenden speichert die Auswahl.", "previewReady": "Vorschau aktiv. Prüfen Sie Anwendung und Editor vor der Bestätigung.", "licenseNotice": "Import oder Export gewährt keine Weiterverbreitungsrechte. Urheberangaben beibehalten und Lizenz vor der Veröffentlichung prüfen.", "acknowledge": "Ich verstehe und akzeptiere die aufgeführten Konvertierungsgrenzen.", "applyAfterSave": "Nach dem Speichern anwenden", "savedNotApplied": "Design gespeichert, Auswahl fehlgeschlagen. Nicht erneut importieren; gespeichertes Design auswählen.", "installHint": "Die Installation ersetzt das gesamte Paket, wählt aber keine Variante. Vorschau, lokaler Import und Auswahl zählen nicht als Downloads.", "installedHint": "Paket installiert. Schließen und unter Erscheinungsbild eine Variante auswählen.", "committedRefreshFailed": "Vorgang abgeschlossen, Katalogaktualisierung fehlgeschlagen. Liste vor einem erneuten Versuch aktualisieren.", "missing": "Gespeicherte Auswahl nicht verfügbar: {{id}}. Offline-Ersatz ohne Änderung der Einstellung.", "downloads": "Downloads: {{count}}", "downloadsUnavailable": "Downloadanzahl nicht verfügbar", "installedVersion": "Installiert: {{version}}", "minimumVersion": "Benötigt Tabularis {{version}} oder neuer", "incompatible": "Inkompatible Version oder nicht genau ein universelles Archiv vorhanden.", "packageWarning": "Betrifft alle Paketvarianten. Gespeicherte Auswahlen bleiben erhalten und werden bei erneuter Verfügbarkeit wiederhergestellt.", "deleteWarning": "Persönliches Design löschen? Seine gespeicherten Anwendungsauswahlen verwenden danach die Standarddesigns.", "duplicateHint": "Unabhängige, bearbeitbare persönliche Kopie erstellen, ohne sie zu aktivieren.", "exportError": "Paketexport fehlgeschlagen; eigenständiger JSON-Export bleibt verfügbar.", "runtimeWarning": "Die tatsächlich erste unterstützte Version angeben. Eine Entwicklungsversionsnummer beweist keine Kompatibilität alter Clients.", "packageName": "Paketkennung (Kleinbuchstaben)", "minimumRuntime": "Minimale Tabularis-Version", "license": "Lizenztext und Urheberangaben", "rightsAcknowledged": "Ich habe Weiterverbreitungsrechte und Urheberangaben geprüft.",
-    "groups": { "builtin": "Integriert · offline", "installed": "Installierte Pakete", "personal": "Persönliche Designs" }, "modes": { "light": "Hell", "dark": "Dunkel", "high-contrast": "Hoher Kontrast" },
-    "importErrors": { "unrecognized": "Kein erkanntes VS-Code-Design.", "modeRequired": "Modus auswählen und Vorschau erneut öffnen.", "includeOnly": "Reine Include-Designs sind nicht importierbar. Die tatsächlichen Farben bereitstellen.", "noSupportedData": "Keine unterstützten Farben oder SQL-Tokenregeln gefunden.", "invalidColor": "Ungültiger Wert einer unterstützten Farbe.", "invalidRules": "Ungültige oder zu viele Tokenregeln." },
-    "diagnostics": { "unsupportedKey": "Nicht unterstütztes Feld", "unsupportedColor": "Nicht unterstützte Farbe", "unsupportedScope": "Nicht unterstützter Bereich", "scopeApproximation": "Angenäherte SQL-Zuordnung", "unsupportedStyle": "Nicht unterstützter Stil", "ignoredInclude": "Include nicht geladen", "ignoredSemanticTokens": "Semantische Tokens ignoriert", "unsupportedReference": "Externe Referenz nicht geladen", "unsupportedSetting": "Nicht unterstützte Einstellung", "tokenAlphaFlattened": "Token-Deckkraft gegen den Basishintergrund berechnet", "modeApproximation": "Modus überschrieben oder angenähert", "diagnosticsTruncated": "Weitere Diagnosen ausgelassen" }
+    "importedTheme": "Importiertes Design",
+    "manage": "Designs verwalten",
+    "importJSON": "Tabularis-JSON importieren",
+    "importVSCode": "Aus VS Code importieren",
+    "edit": "Persönliches Design bearbeiten",
+    "localPackage": "Lokales Paket",
+    "installTitle": "Design-Paket installieren",
+    "installSubtitle": "Deklaratives Design aus der konfigurierten Registry. Es wird kein Code ausgeführt.",
+    "discover": "Designs unter Plugins durchsuchen",
+    "refresh": "Liste aktualisieren",
+    "preview": "Vorschau",
+    "apply": "Anwenden",
+    "confirm": "Bestätigen",
+    "duplicate": "Als persönliches Design kopieren",
+    "exportJSON": "Eigenständiges JSON exportieren",
+    "exportPackage": "Autorenpaket exportieren",
+    "remove": "Löschen",
+    "update": "Paket aktualisieren",
+    "disable": "Paket deaktivieren",
+    "enable": "Paket aktivieren",
+    "removePackage": "Paket deinstallieren",
+    "disabled": "Deaktiviert",
+    "file": "Designdatei",
+    "name": "Designname",
+    "mode": "Modus / Basis",
+    "detectMode": "Erkennen (bei Unklarheit auswählen)",
+    "source": "Design-JSON",
+    "search": "Designs suchen",
+    "loading": "Wird geladen…",
+    "noThemes": "Keine Designs in dieser Registry verfügbar.",
+    "details": "Details / Installation",
+    "readme": "README / Bildschirmfotos",
+    "version": "Paketversion",
+    "latest": "Neueste Version",
+    "install": "Paket installieren / ersetzen",
+    "chooseArchive": "ZIP-Archiv auswählen",
+    "screenshots": "Screenshots (extern öffnen)",
+    "externalMedia": "Bilder und andere entfernte Medien werden nicht automatisch geladen. Links öffnen sich im Browser.",
+    "snapshotEditor": "Exaktes Editor-JSON",
+    "snapshotEditorHelp": "Dieser unabhängige Snapshot steuert die SQL-Farben anstelle des alten Alias. Änderungen werden als Vorschau angezeigt und gegen die ursprüngliche Revision gespeichert.",
+    "recover": "Unterbrochene Installationen wiederherstellen",
+    "recoveryExplanation": "Unvollständige Theme-Transaktionen ausdrücklich prüfen und wiederherstellen. Dies kann unterbrochene Installationen reparieren, wählt aber kein Theme aus und ändert keine gespeicherten Einstellungen.",
+    "recoveryDone": "Wiederherstellungsprüfung abgeschlossen. Verbleibende Meldungen stehen unten.",
+    "catalogIssues": "Katalogdiagnose",
+    "fileTooLarge": "Die Datei überschreitet das Importlimit.",
+    "previewHint": "Die Vorschau ist vorübergehend. Abbrechen stellt das gespeicherte Design wieder her; Anwenden speichert die Auswahl.",
+    "previewReady": "Vorschau aktiv. Prüfen Sie Anwendung und Editor vor der Bestätigung.",
+    "licenseNotice": "Import oder Export gewährt keine Weiterverbreitungsrechte. Urheberangaben beibehalten und Lizenz vor der Veröffentlichung prüfen.",
+    "acknowledge": "Ich verstehe und akzeptiere die aufgeführten Konvertierungsgrenzen.",
+    "applyAfterSave": "Nach dem Speichern anwenden",
+    "savedNotApplied": "Design gespeichert, Auswahl fehlgeschlagen. Nicht erneut importieren; gespeichertes Design auswählen.",
+    "installHint": "Die Installation ersetzt das gesamte Paket, wählt aber keine Variante. Vorschau, lokaler Import und Auswahl zählen nicht als Downloads.",
+    "installedHint": "Paket installiert. Schließen und unter Erscheinungsbild eine Variante auswählen.",
+    "committedRefreshFailed": "Vorgang abgeschlossen, Katalogaktualisierung fehlgeschlagen. Liste vor einem erneuten Versuch aktualisieren.",
+    "missing": "Gespeicherte Auswahl nicht verfügbar: {{id}}. Offline-Ersatz ohne Änderung der Einstellung.",
+    "downloads": "Downloads: {{count}}",
+    "downloadsUnavailable": "Downloadanzahl nicht verfügbar",
+    "installedVersion": "Installiert: {{version}}",
+    "minimumVersion": "Benötigt Tabularis {{version}} oder neuer",
+    "incompatible": "Inkompatible Version oder nicht genau ein universelles Archiv vorhanden.",
+    "packageWarning": "Betrifft alle Paketvarianten. Gespeicherte Auswahlen bleiben erhalten und werden bei erneuter Verfügbarkeit wiederhergestellt.",
+    "deleteWarning": "Persönliches Design löschen? Seine gespeicherten Anwendungsauswahlen verwenden danach die Standarddesigns.",
+    "duplicateHint": "Unabhängige, bearbeitbare persönliche Kopie erstellen, ohne sie zu aktivieren.",
+    "exportError": "Paketexport fehlgeschlagen; eigenständiger JSON-Export bleibt verfügbar.",
+    "runtimeWarning": "Die tatsächlich erste unterstützte Version angeben. Eine Entwicklungsversionsnummer beweist keine Kompatibilität alter Clients.",
+    "packageName": "Paketkennung (Kleinbuchstaben)",
+    "minimumRuntime": "Minimale Tabularis-Version",
+    "license": "Lizenztext und Urheberangaben",
+    "rightsAcknowledged": "Ich habe Weiterverbreitungsrechte und Urheberangaben geprüft.",
+    "groups": {
+      "builtin": "Integriert · offline",
+      "installed": "Installierte Pakete",
+      "personal": "Persönliche Designs"
+    },
+    "modes": {
+      "light": "Hell",
+      "dark": "Dunkel",
+      "high-contrast": "Hoher Kontrast"
+    },
+    "importErrors": {
+      "unrecognized": "Kein erkanntes VS-Code-Design.",
+      "modeRequired": "Modus auswählen und Vorschau erneut öffnen.",
+      "includeOnly": "Reine Include-Designs sind nicht importierbar. Die tatsächlichen Farben bereitstellen.",
+      "noSupportedData": "Keine unterstützten Farben oder SQL-Tokenregeln gefunden.",
+      "invalidColor": "Ungültiger Wert einer unterstützten Farbe.",
+      "invalidRules": "Ungültige oder zu viele Tokenregeln."
+    },
+    "diagnostics": {
+      "unsupportedKey": "Nicht unterstütztes Feld",
+      "unsupportedColor": "Nicht unterstützte Farbe",
+      "unsupportedScope": "Nicht unterstützter Bereich",
+      "scopeApproximation": "Angenäherte SQL-Zuordnung",
+      "unsupportedStyle": "Nicht unterstützter Stil",
+      "ignoredInclude": "Include nicht geladen",
+      "ignoredSemanticTokens": "Semantische Tokens ignoriert",
+      "unsupportedReference": "Externe Referenz nicht geladen",
+      "unsupportedSetting": "Nicht unterstützte Einstellung",
+      "tokenAlphaFlattened": "Token-Deckkraft gegen den Basishintergrund berechnet",
+      "modeApproximation": "Modus überschrieben oder angenähert",
+      "diagnosticsTruncated": "Weitere Diagnosen ausgelassen"
+    }
   },
   "linkedGit": {
     "title": "Git-Änderungen prüfen",
@@ -3655,6 +3737,28 @@
     "diff": "Geprüfter Datei-Diff",
     "choose": "Wähle ein Skript und prüfe den Diff, bevor du es aufnimmst.",
     "message": "Commit-Nachricht"
+  },
+  "linkedFolderSearch": {
+    "title": "In {{name}} suchen",
+    "buttonLabel": "Ordner durchsuchen",
+    "inputPlaceholder": "SQL-Dateien durchsuchen…",
+    "clearInput": "Suche löschen",
+    "matchCase": "Groß-/Kleinschreibung",
+    "matchesSummary": "{{matches}} in {{files}}",
+    "matchesCount_one": "{{count}} Treffer",
+    "matchesCount_other": "{{count}} Treffer",
+    "filesCount_one": "{{count}} Datei",
+    "filesCount_other": "{{count}} Dateien",
+    "skippedFiles": "{{count}} übersprungen",
+    "truncatedWarning": "Ergebnisse gekürzt (Limit erreicht)",
+    "typeToSearch": "Suchbegriff für SQL-Dateien in diesem Ordner eingeben",
+    "noMatchesTitle": "Keine Treffer gefunden",
+    "noMatchesMessage": "Keine Vorkommen von „{{query}}“ in diesem Ordner gefunden.",
+    "resultsListLabel": "Suchergebnisse",
+    "openInEditor": "Im Editor öffnen",
+    "selectToPreview": "Wählen Sie einen Treffer für die Vorschau aus",
+
+    "linesOmitted": "... {{count}} Zeilen ausgelassen ..."
   },
   "aiInline": {
     "title": "KI-Inline-Vervollständigung",
