@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis is an open-source desktop SQL workspace with 3 built-in database drivers and 30 shipped driver plugins, including DuckDB, ClickHouse, Redis and Firestore. Its built-in MCP server lets Claude, Cursor and Devin (formerly Windsurf) read your schema and run queries in the same app you already use.
+Tabularis is an open-source desktop SQL workspace with 3 built-in database drivers and [30 installable driver plugins](https://tabularis.dev/plugins/drivers), including DuckDB, ClickHouse, Redis and Firestore. Its built-in MCP server lets Claude, Cursor and Devin (formerly Windsurf) read your schema and run queries in the same app you already use.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -126,14 +126,14 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
 | Plugins in **any language** (JSON-RPC over stdio)                  |                ✅                |      Java/Eclipse plugins      | JavaScript plugins |          ❌           |
 | AI text-to-SQL with **local models** (Ollama)                      |                ✅                |    Cloud-based AI assistant    |         ❌         |          ❌           |
 | Visual EXPLAIN with interactive plan graphs                        |                ✅                |               ✅               |         ❌         |          ❌           |
-| Databases out of the box                                           | 3 built-in + 30 driver plugins |              100+              |        20+         |          ~10          |
+| Database drivers available                                         | 3 built-in + 30 driver plugins |              100+              |        20+         |          ~10          |
 
 > [!NOTE]
 > Comparison as of June 2026; features in other tools may have changed since. If you need dozens of drivers, use DBeaver. Tabularis focuses on doing a few databases well.
 
 ### Database support
 
-PostgreSQL, MySQL/MariaDB and SQLite ship built in. Everything else is a plugin. The built-in PostgreSQL driver is deprecated in favour of the [PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin), which Tabularis installs automatically. Current coverage, mirroring the [driver & plugin coverage](https://tabularis.dev/plugins/drivers) on the website:
+PostgreSQL, MySQL/MariaDB and SQLite ship built in. Everything else is a plugin. The built-in PostgreSQL driver is deprecated in favour of the [PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin), which Tabularis installs automatically. The [driver catalog](https://tabularis.dev/plugins/drivers) lists 30 installable plugins. Of these, 26 are published on [Tabularium](https://registry.tabularis.dev). Four more are available through the [legacy registry](./plugins/registry.json): Redis (Go), Redis (Rust), IBM Informix and Cloudflare D1 (HTTP API).
 
 **Shipped**
 
@@ -167,7 +167,7 @@ PostgreSQL, MySQL/MariaDB and SQLite ship built in. Everything else is a plugin.
 > [!NOTE]
 > **Shipped** drivers are installable from the [plugin registry](https://tabularis.dev/plugins). Everything else is on the [bounty board](https://tabularis.dev/plugins/bounties): claim one, sponsor one, or [request a database](https://github.com/TabularisDB/tabularis/discussions).
 
-Published plugins also include [Neon](https://registry.tabularis.dev/plugins/neon) for cloud database management and [Google Gemini](https://registry.tabularis.dev/plugins/gemini) as an AI assistant, alongside 6 themes. These are separate from the 30 database driver plugins.
+Tabularium also publishes [7 themes](https://tabularis.dev/plugins/themes), [Neon](https://registry.tabularis.dev/plugins/neon) for cloud database management and [Google Gemini](https://registry.tabularis.dev/plugins/gemini) as an AI assistant.
 
 ## Installation
 
@@ -355,7 +355,7 @@ Tabularis is **hackable with an external plugin system**. Plugins are standalone
 - **Install Plugins:** Browse and install community drivers from **Settings → Available Plugins**, no restart required.
 - **Manage Drivers:** View all registered drivers (built-in and plugins) in **Settings → Installed Drivers** and uninstall plugins with one click.
 - **Any Database:** Add support for DuckDB, MongoDB, or any other database by writing or installing a plugin.
-- **Plugin Registry:** Browse published drivers, themes, cloud integrations and AI assistants in the [Tabularium catalog](https://tabularis.dev/plugins). The app also loads legacy entries from [`plugins/registry.json`](./plugins/registry.json).
+- **Plugin Registry:** Browse published drivers, themes, cloud integrations and AI assistants in the [Tabularium registry](https://registry.tabularis.dev). The app also loads legacy entries from [`plugins/registry.json`](./plugins/registry.json).
 - **Developer Guide:** See [`plugins/PLUGIN_GUIDE.md`](./plugins/PLUGIN_GUIDE.md) to build your own driver in any language.
 - **Declarative themes (development):** **Settings → Appearance** supports local packages (**Import theme → Local package**), previews and personal/VS Code imports without executable plugin activation. See the [theme author guide](./packages/create-plugin/THEMES.md) for the separate `tabularis-theme` CLI, packaging and release gates; public runtime/tooling rollout is not implied by this development feature.
 
