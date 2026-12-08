@@ -198,5 +198,6 @@ fn parse_session(
         ssl: None,
         group_name,
         warnings: Vec::new(),
+        unix_socket_path: None,
     }
 }

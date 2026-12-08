@@ -177,6 +177,7 @@ fn build_connection(
         username: (!conn.username.is_empty()).then(|| conn.username.clone()),
         password: creds.and_then(|c| c.password.clone()),
         database: DatabaseSelection::Single(conn.database.clone()),
+        unix_socket_path: conn.unix_socket_path.clone(),
         ..Default::default()
     };
 
@@ -254,6 +255,7 @@ mod tests {
             ssl: None,
             group_name: Some("Work".to_string()),
             warnings: Vec::new(),
+            unix_socket_path: None,
         }
     }
 
@@ -299,6 +301,28 @@ mod tests {
         assert_eq!(c.params.driver, "postgres");
         assert_eq!(c.group_id.as_deref(), Some(payload.groups[0].id.as_str()));
         assert_eq!(c.params.save_in_keychain, Some(false));
+    }
+
+    #[test]
+    fn unix_socket_path_is_kept() {
+        let mut conn = base_conn();
+        conn.unix_socket_path = Some("/var/run/postgresql/.s.PGSQL.5432".into());
+        let env = ImportEnvelope {
+            source_name: "X".into(),
+            connections: vec![conn, base_conn()],
+            ..Default::default()
+        };
+        let payload = build_payload(
+            &env,
+            &[res(0, "import"), res(1, "import")],
+            &["postgres".into()],
+            &[],
+        );
+        assert_eq!(
+            payload.connections[0].params.unix_socket_path.as_deref(),
+            Some("/var/run/postgresql/.s.PGSQL.5432")
+        );
+        assert!(payload.connections[1].params.unix_socket_path.is_none());
     }
 
     #[test]
