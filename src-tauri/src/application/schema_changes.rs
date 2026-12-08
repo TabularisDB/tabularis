@@ -26,16 +26,17 @@ pub fn changes_schema(sql: &str, capabilities: &DriverCapabilities) -> bool {
         && classify_query_kind_for_capabilities(sql, Some(capabilities)) == "ddl"
 }
 
-/// Whether `sql` is a single `COMMIT`, `END` or `ROLLBACK` that ends the whole
-/// transaction (`ROLLBACK TO SAVEPOINT` leaves it open).
+/// Whether `sql` is a single `COMMIT`, `END`, `ROLLBACK` (with or without
+/// `TO` a savepoint) or `RELEASE`, the statements that decide what happens to
+/// the changes made so far.
 ///
 /// A driver that reports no transaction state cannot hold a change back, so
-/// it announces DDL as soon as it runs. If the transaction then rolls back,
-/// the Explorer is left showing an object that was never kept. Ending the
-/// transaction is the moment such a driver must announce again. A driver that
-/// does report the state needs none of this: [`settle`] already releases its
-/// held change.
-pub fn ends_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool {
+/// it announces DDL as soon as it runs. If the work is then rolled back, even
+/// only to a savepoint with the transaction left open, the Explorer is left
+/// showing an object that was never kept. Settling the work is the moment such
+/// a driver must announce again. A driver that does report the state needs
+/// none of this: [`settle`] already releases its held change.
+pub fn settles_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool {
     if capabilities.query_classification {
         return false;
     }
@@ -46,15 +47,14 @@ pub fn ends_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool {
             if has_trailing_statements(&stripped) {
                 return false;
             }
-            let mut words = stripped
+            let first = stripped
                 .split(|c: char| !c.is_ascii_alphabetic())
-                .filter(|word| !word.is_empty())
+                .find(|word| !word.is_empty())
                 .map(str::to_ascii_uppercase);
-            match (words.next().as_deref(), words.next().as_deref()) {
-                (Some("COMMIT" | "END"), _) => true,
-                (Some("ROLLBACK"), second) => second != Some("TO"),
-                _ => false,
-            }
+            matches!(
+                first.as_deref(),
+                Some("COMMIT" | "END" | "ROLLBACK" | "RELEASE")
+            )
         })
 }
 

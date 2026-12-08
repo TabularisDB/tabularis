@@ -59,7 +59,7 @@ fn a_driver_with_its_own_query_language_never_raises_the_event() {
 }
 
 #[test]
-fn commit_end_and_rollback_end_the_transaction() {
+fn commit_end_rollback_and_release_settle_the_transaction() {
     for query in [
         "COMMIT",
         "commit;",
@@ -68,34 +68,34 @@ fn commit_end_and_rollback_end_the_transaction() {
         "END TRANSACTION",
         "ROLLBACK",
         "rollback work",
+        "ROLLBACK TO SAVEPOINT sp",
+        "ROLLBACK TRANSACTION TO sp",
+        "RELEASE sp",
         "  -- done\nROLLBACK",
         "/* undo */ ROLLBACK",
     ] {
-        assert!(ends_transaction(query, &sql()), "{query}");
+        assert!(settles_transaction(query, &sql()), "{query}");
     }
 }
 
 #[test]
-fn savepoints_and_other_statements_do_not_end_the_transaction() {
+fn other_statements_do_not_settle_the_transaction() {
     for query in [
-        "ROLLBACK TO SAVEPOINT sp",
-        "ROLLBACK TO sp",
         "SAVEPOINT sp",
-        "RELEASE sp",
         "BEGIN",
         "SELECT 'COMMIT'",
         "-- COMMIT\nSELECT 1",
         "CREATE TABLE commit_log (id INT)",
         "",
     ] {
-        assert!(!ends_transaction(query, &sql()), "{query}");
+        assert!(!settles_transaction(query, &sql()), "{query}");
     }
 }
 
 #[test]
 fn a_payload_with_several_statements_does_not_count_as_ending_a_transaction() {
-    assert!(!ends_transaction("COMMIT; DROP TABLE t", &sql()));
-    assert!(!ends_transaction("SELECT 1; ROLLBACK", &sql()));
+    assert!(!settles_transaction("COMMIT; DROP TABLE t", &sql()));
+    assert!(!settles_transaction("SELECT 1; ROLLBACK", &sql()));
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn a_driver_with_its_own_query_language_never_ends_a_transaction_here() {
         query_classification: true,
         ..DriverCapabilities::default()
     };
-    assert!(!ends_transaction("ROLLBACK", &capabilities));
+    assert!(!settles_transaction("ROLLBACK", &capabilities));
 }
 
 #[test]

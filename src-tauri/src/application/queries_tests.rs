@@ -428,15 +428,36 @@ async fn a_script_that_rolls_back_its_ddl_raises_schema_changed() {
 }
 
 #[tokio::test]
-async fn a_savepoint_rollback_and_plain_statements_raise_nothing_extra() {
+async fn rolling_back_to_a_savepoint_undoes_ddl_and_raises_schema_changed() {
     let dir = tempfile::tempdir().unwrap();
     let (runtime, events) = sqlite_runtime(dir.path()).await;
     let tab = "savepoint-tab";
     run_in_tab(&runtime, tab, "BEGIN").await.unwrap();
     run_in_tab(&runtime, tab, "SAVEPOINT sp").await.unwrap();
+    run_in_tab(&runtime, tab, "CREATE TABLE ghost (id INTEGER)")
+        .await
+        .unwrap();
+    let after_create = events.schema_changes().len();
+    assert_eq!(after_create, 1, "the DDL itself is announced at once");
+
     run_in_tab(&runtime, tab, "ROLLBACK TO sp").await.unwrap();
 
-    assert_eq!(events.schema_changes().len(), 0);
+    let remaining = run_in_tab(
+        &runtime,
+        tab,
+        "SELECT name FROM sqlite_master WHERE name = 'ghost'",
+    )
+    .await
+    .unwrap();
+    assert!(
+        remaining.rows.is_empty(),
+        "the savepoint rollback dropped the table"
+    );
+    assert_eq!(
+        events.schema_changes().len(),
+        after_create + 1,
+        "so the Explorer must read the catalogue again"
+    );
     run_in_tab(&runtime, tab, "ROLLBACK").await.unwrap();
 }
 
