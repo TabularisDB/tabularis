@@ -130,6 +130,23 @@ describe('connectionUrl', () => {
             );
         });
 
+        it.each([
+            ['disable', 'DISABLED'],
+            ['prefer', 'PREFERRED'],
+            ['require', 'REQUIRED'],
+            ['verify-ca', 'VERIFY_CA'],
+            ['verify-full', 'VERIFY_IDENTITY'],
+            ['verify-identity', 'VERIFY_IDENTITY'],
+        ])(
+            'should keep the libpq spelling %s stored on a MySQL connection as ssl-mode=%s',
+            (stored, written) => {
+                const url = build({driver: 'mysql', host: 'h', database: 'd', ssl_mode: stored});
+                expect(url).toBe(`mysql://h/d?ssl-mode=${written}`);
+                const parsed = parseConnectionString(url, DRIVERS);
+                expect(parsed.success && parsed.params.ssl_mode).toBe(written.toLowerCase());
+            },
+        );
+
         it('should drop an SSL mode the protocol does not define', () => {
             expect(build({host: 'h', ssl_mode: 'required'})).toBe('postgres://h/app');
         });
@@ -137,6 +154,15 @@ describe('connectionUrl', () => {
         it('should bracket an IPv6 host', () => {
             expect(build({host: '::1', port: 5433})).toBe('postgres://[::1]:5433/app');
             expect(build({host: '[fe80::1]'})).toBe('postgres://[fe80::1]/app');
+        });
+
+        it('should write the zone id of an IPv6 host as %25', () => {
+            expect(build({host: 'fe80::1%eth0', port: 5432, database: 'd'})).toBe(
+                'postgres://[fe80::1%25eth0]:5432/d',
+            );
+            expect(build({host: '[fe80::1%25eth0]', database: 'd'})).toBe(
+                'postgres://[fe80::1%25eth0]/d',
+            );
         });
 
         it('should default an empty host to localhost and omit unset parts', () => {

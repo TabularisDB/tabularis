@@ -36,13 +36,24 @@ export type ConnectionUrlResult =
     | {success: true; url: string; tunnel?: ConnectionUrlTunnel}
     | {success: false; reason: 'unsupported_driver' | 'missing_path'};
 
-/** MySQL/MariaDB spell TLS modes in upper case (`ssl-mode=VERIFY_IDENTITY`). */
+/**
+ * MySQL/MariaDB spell TLS modes in upper case (`ssl-mode=VERIFY_IDENTITY`).
+ * Connections keep both the form's spellings and the libpq ones that the
+ * connection importers store on MySQL connections too (`require`,
+ * `verify-full`); the backend accepts every one of them.
+ */
 const MYSQL_SSL_MODES: Readonly<Record<string, string>> = {
     disabled: 'DISABLED',
+    disable: 'DISABLED',
     preferred: 'PREFERRED',
+    prefer: 'PREFERRED',
     required: 'REQUIRED',
+    require: 'REQUIRED',
     verify_ca: 'VERIFY_CA',
+    'verify-ca': 'VERIFY_CA',
     verify_identity: 'VERIFY_IDENTITY',
+    'verify-identity': 'VERIFY_IDENTITY',
+    'verify-full': 'VERIFY_IDENTITY',
 };
 
 const POSTGRES_SSL_MODES: ReadonlySet<string> = new Set([
@@ -71,9 +82,14 @@ function getSslParam(protocol: string, sslMode?: string): [string, string] | nul
     return null;
 }
 
-/** IPv6 literals are bracketed in a URL authority. */
+/**
+ * IPv6 literals are bracketed in a URL authority, and the `%` before a zone id
+ * is written `%25` (RFC 6874): `fe80::1%eth0` becomes `[fe80::1%25eth0]`.
+ */
 function formatHost(host: string): string {
-    return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+    if (!host.includes(':')) return host;
+    const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+    return `[${bare.replace(/%(?!25)/g, '%25')}]`;
 }
 
 /** Percent-encodes each segment of a file path, keeping the separators. */
