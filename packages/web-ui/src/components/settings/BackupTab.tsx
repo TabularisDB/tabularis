@@ -1,4 +1,5 @@
 import {DATABASE_TRANSFER_DEADLINE_MS} from '@/utils/databaseTransfers';
+import {Select} from '@/components/ui/Select';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 
@@ -706,10 +707,10 @@ export function BackupTab() {
                     description={t('settings.backup.dbBackupConnectionDesc')}
                 >
                     <div className="flex flex-col items-end gap-1.5">
-                        <select
+                        <Select
+                            variant="form"
                             value={plan.connectionId}
-                            onChange={(e) => {
-                                const connId = e.target.value;
+                            onChange={(connId) => {
                                 const conn = connections.find((c) => c.id === connId);
                                 const manifest = driverManifests.find(
                                     (m) => m.id === conn?.params.driver,
@@ -723,18 +724,19 @@ export function BackupTab() {
                                     enabled: cap.capable ? plan.enabled : false,
                                 });
                             }}
-                            aria-label={t('settings.backup.dbBackupConnection')}
-                            className="w-64 px-3 py-2 bg-base border border-strong rounded-lg text-sm text-primary focus:border-focus focus:outline-none transition-colors"
-                        >
-                            <option value="">
-                                {t('settings.backup.dbBackupSelectConnectionPlaceholder')}
-                            </option>
-                            {connections.map((c) => (
-                                <option key={c.id} value={c.id}>
-                                    {c.name} ({c.params.driver})
-                                </option>
-                            ))}
-                        </select>
+                            ariaLabel={t('settings.backup.dbBackupConnection')}
+                            className="w-64"
+                            options={['', ...connections.map((c) => c.id)]}
+                            labels={{
+                                '': t('settings.backup.dbBackupSelectConnectionPlaceholder'),
+                                ...Object.fromEntries(
+                                    connections.map((c) => [
+                                        c.id,
+                                        `${c.name} (${c.params.driver})`,
+                                    ]),
+                                ),
+                            }}
+                        />
 
                         {/* Unsupported driver explanation banner */}
                         {!driverCapability.capable && (
@@ -852,22 +854,21 @@ export function BackupTab() {
                     label={t('settings.backup.dbBackupTimezone')}
                     description={t('settings.backup.dbBackupTimezoneDesc')}
                 >
-                    <select
+                    <Select
+                        variant="form"
                         value={plan.timezone || 'local'}
-                        onChange={(e) => void updatePlan({timezone: e.target.value})}
-                        aria-label={t('settings.backup.dbBackupTimezone')}
-                        className="w-64 px-3 py-2 bg-base border border-strong rounded-lg text-sm text-primary focus:border-focus focus:outline-none transition-colors"
-                    >
-                        <option value="local">
-                            {t('settings.backup.dbBackupTimezoneLocal')} (
-                            {Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'})
-                        </option>
-                        {COMMON_IANA_TIMEZONES.map((tz) => (
-                            <option key={tz} value={tz}>
-                                {tz}
-                            </option>
-                        ))}
-                    </select>
+                        onChange={(timezone) => void updatePlan({timezone})}
+                        ariaLabel={t('settings.backup.dbBackupTimezone')}
+                        className="w-64"
+                        searchable
+                        searchPlaceholder={t('common.search')}
+                        options={['local', ...COMMON_IANA_TIMEZONES]}
+                        labels={{
+                            local: `${t('settings.backup.dbBackupTimezoneLocal')} (${
+                                Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+                            })`,
+                        }}
+                    />
                 </SettingRow>
 
                 {/* Retention Limit */}

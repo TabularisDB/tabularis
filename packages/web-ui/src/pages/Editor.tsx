@@ -1,4 +1,5 @@
 import {toErrorMessage} from '@/utils/errors';
+import {Select} from '@/components/ui/Select';
 import {useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId} from 'react';
 import {useAutoRefresh} from '@/hooks/useAutoRefresh';
 import {hasPendingTableEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
@@ -130,7 +131,8 @@ import {
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
 import {TableToolbar} from '@/components/ui/TableToolbar';
-import {DataGrid, type DataGridCommandTarget} from '@/components/ui/DataGrid';
+import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
+import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
 import {ErrorDisplay} from '@/components/ui/ErrorDisplay';
 import {buildFixQueryPrompt} from '@/utils/aiFixPrompt';
@@ -185,6 +187,7 @@ import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
+import {useColumnOrder} from '@/hooks/useColumnOrder';
 import {notifyQueryFinished} from '@/utils/queryNotification';
 import {
     buildSyncPayload,
@@ -297,12 +300,15 @@ const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     html: 'text/html',
 };
 
-const CHEVRON_SELECT_STYLE: React.CSSProperties = {
-    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
-    backgroundRepeat: 'no-repeat',
-    backgroundPosition: 'right center',
+const COPY_FORMAT_OPTIONS: CopyFormat[] = ['csv', 'json', 'sql-insert', 'sql-update', 'markdown'];
+const COPY_FORMAT_LABELS: Record<CopyFormat, string> = {
+    csv: 'CSV',
+    json: 'JSON',
+    'sql-insert': 'SQL INSERT',
+    'sql-update': 'SQL UPDATE',
+    markdown: 'Markdown',
 };
-
+const CSV_DELIMITER_OPTIONS = [',', ';', '\t', '|'];
 // Execution units: one per `GO` batch on T-SQL, one per statement elsewhere.
 function splitBatchQueries(sql: string, dialect: DialectInput): string[] {
     return splitBatches(sql, dialect).map((statement) => statement.text);
@@ -688,6 +694,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
+        activeTab?.id ?? null,
+        activeTab?.result?.columns ?? [],
+    );
+    const resultColumnOrder = useColumnOrder(
         activeTab?.id ?? null,
         activeTab?.result?.columns ?? [],
     );
@@ -5354,12 +5364,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (!activeTab) return;
 
         const {extension, filterName} = getExportFileType('xlsx');
+        const warningMessage = getLoadedRowsWarning(result);
+        const fileName = buildExportFileName({
+            tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
+            extension,
+        });
         try {
-            const warningMessage = getLoadedRowsWarning(result);
-            const fileName = buildExportFileName({
-                tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
-                extension,
-            });
             const usesNativeSaveTarget =
                 platform.negotiation.environment === 'tauri' &&
                 platform.supports('chooseSaveTarget');
@@ -5396,11 +5406,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 status: 'completed',
             }));
         } catch (e) {
-            setExportState((prev) => ({
-                ...prev,
+            // The save dialog can fail before the modal opens, so set the whole state.
+            setExportMenuOpen(false);
+            setExportState({
+                isOpen: true,
                 status: 'error',
+                rowsProcessed: result.rows.length,
+                fileName,
                 errorMessage: String(e),
-            }));
+                warningMessage,
+                cancellable: false,
+            });
         }
     };
 
@@ -7079,44 +7095,36 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         {!showResultChart && (
                                             <div className="flex items-center gap-1 text-secondary">
                                                 <Copy size={13} className="shrink-0" />
-                                                <select
+                                                <Select
+                                                    variant="inline"
                                                     value={copyFormat}
-                                                    onChange={(e) =>
-                                                        setCopyFormat(e.target.value as CopyFormat)
+                                                    onChange={(value) =>
+                                                        setCopyFormat(value as CopyFormat)
                                                     }
-                                                    className="bg-transparent border-none text-[11px] text-secondary hover:text-primary focus:outline-none cursor-pointer appearance-none pr-3 font-medium uppercase tracking-wide"
-                                                    title={t('settings.copyFormat')}
-                                                    style={CHEVRON_SELECT_STYLE}
-                                                >
-                                                    <option value="csv">CSV</option>
-                                                    <option value="json">JSON</option>
-                                                    <option value="sql-insert">SQL INSERT</option>
-                                                    <option value="sql-update">SQL UPDATE</option>
-                                                    <option value="markdown">Markdown</option>
-                                                </select>
+                                                    ariaLabel={t('settings.copyFormat')}
+                                                    searchable={false}
+                                                    options={COPY_FORMAT_OPTIONS}
+                                                    labels={COPY_FORMAT_LABELS}
+                                                    className="w-auto shrink-0"
+                                                    triggerClassName="uppercase tracking-wide"
+                                                />
                                                 {copyFormat === 'csv' && (
-                                                    <select
+                                                    <Select
+                                                        variant="inline"
                                                         value={csvDelimiter}
-                                                        onChange={(e) =>
-                                                            setCsvDelimiter(e.target.value)
-                                                        }
-                                                        className="bg-transparent border-none text-[11px] text-secondary hover:text-primary focus:outline-none cursor-pointer appearance-none pr-3 font-medium tracking-wide"
-                                                        title={t('settings.csvDelimiter')}
-                                                        style={CHEVRON_SELECT_STYLE}
-                                                    >
-                                                        <option value=",">
-                                                            {t('settings.delimiterComma')}
-                                                        </option>
-                                                        <option value=";">
-                                                            {t('settings.delimiterSemicolon')}
-                                                        </option>
-                                                        <option value={'\t'}>
-                                                            {t('settings.delimiterTab')}
-                                                        </option>
-                                                        <option value="|">
-                                                            {t('settings.delimiterPipe')}
-                                                        </option>
-                                                    </select>
+                                                        onChange={setCsvDelimiter}
+                                                        ariaLabel={t('settings.csvDelimiter')}
+                                                        searchable={false}
+                                                        options={CSV_DELIMITER_OPTIONS}
+                                                        labels={{
+                                                            ',': t('settings.delimiterComma'),
+                                                            ';': t('settings.delimiterSemicolon'),
+                                                            '\t': t('settings.delimiterTab'),
+                                                            '|': t('settings.delimiterPipe'),
+                                                        }}
+                                                        className="w-auto shrink-0"
+                                                        triggerClassName="tracking-wide"
+                                                    />
                                                 )}
                                                 {(copyFormat === 'csv' ||
                                                     copyFormat === 'markdown') && (
@@ -7256,7 +7264,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         />
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">
-                                            <DataGrid
+                                            <OrderedDataGrid
                                                 ref={dataGridCommandTargetRef}
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}-${Object.keys(activeTab.pendingInsertions || {}).length}`}
                                                 columns={activeTab.result?.columns || []}
@@ -7340,6 +7348,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 onHiddenColumnsChange={
                                                     resultHiddenColumns.setHidden
                                                 }
+                                                columnOrder={resultColumnOrder.order}
+                                                onColumnOrderChange={resultColumnOrder.setOrder}
                                             />
                                         </div>
                                     )}
