@@ -709,3 +709,159 @@ async fn live_pg_schema_changed_waits_for_commit_or_rollback() {
             .unwrap();
     }
 }
+
+/// Live MySQL, set up like the driver's own integration tests:
+///
+///   docker run -d -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATABASE=testdb -p 33060:3306 mysql:8.4
+///   TABULARIS_TEST_MYSQL=1 cargo test --lib -- --ignored live_mysql_
+///
+/// `TABULARIS_TEST_MYSQL_{HOST,PORT,USER,PASSWORD,DB}` override the defaults.
+async fn live_mysql_runtime(dir: &std::path::Path) -> Option<(RuntimeContext, Arc<Recorded>)> {
+    if std::env::var("TABULARIS_TEST_MYSQL").is_err() {
+        eprintln!("skipping: set TABULARIS_TEST_MYSQL=1 to run this test");
+        return None;
+    }
+    let var = |name: &str, default: &str| {
+        std::env::var(format!("TABULARIS_TEST_MYSQL_{name}"))
+            .unwrap_or_else(|_| default.to_string())
+    };
+    crate::drivers::registry::register_driver(crate::drivers::mysql::MysqlDriver::new()).await;
+    let saved = serde_json::json!({
+        "groups": [],
+        "connections": [{
+            "id": "my-1",
+            "name": "scratch",
+            "params": {
+                "driver": "mysql",
+                "host": var("HOST", "127.0.0.1"),
+                "port": var("PORT", "33060").parse::<u16>().unwrap(),
+                "username": var("USER", "root"),
+                "password": var("PASSWORD", "password"),
+                "database": var("DB", "testdb")
+            }
+        }]
+    });
+    let paths = crate::runtime::paths::FixedRuntimePaths::new(dir.to_path_buf(), dir.to_path_buf());
+    std::fs::write(
+        crate::runtime::paths::RuntimePaths::connections_file(&paths),
+        saved.to_string(),
+    )
+    .unwrap();
+    let events = Arc::new(Recorded::default());
+    let runtime = RuntimeContext::new(
+        Arc::new(paths),
+        events.clone(),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    Some((runtime, events))
+}
+
+async fn my_run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResult, String> {
+    execute_query(
+        runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "my-1".to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        Some(tab.to_string()),
+        None,
+    )
+    .await
+}
+
+async fn my_visible(runtime: &RuntimeContext, table: &str) -> bool {
+    let result = my_run(
+        runtime,
+        "observer",
+        &format!(
+            "SELECT COUNT(*) FROM information_schema.tables \
+             WHERE table_schema = DATABASE() AND table_name = '{table}'"
+        ),
+    )
+    .await
+    .unwrap();
+    result.rows[0][0] != serde_json::json!(0) && result.rows[0][0] != serde_json::json!("0")
+}
+
+/// MySQL does not report transaction state, so DDL is announced at once (it
+/// commits implicitly there anyway) and a transaction end announces again.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, events)) = live_mysql_runtime(dir.path()).await else {
+        return;
+    };
+    let tab = "tab-mysql";
+    let count = || events.schema_changes().len();
+    for table in [
+        "tabularis_1787_a",
+        "tabularis_1787_b",
+        "tabularis_1787_rows",
+    ] {
+        my_run(
+            &runtime,
+            "cleanup",
+            &format!("DROP TABLE IF EXISTS {table}"),
+        )
+        .await
+        .unwrap();
+    }
+    let baseline = count();
+
+    my_run(&runtime, tab, "CREATE TABLE tabularis_1787_a (id INT)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 1, "DDL announces at once");
+    assert!(my_visible(&runtime, "tabularis_1787_a").await);
+
+    my_run(&runtime, tab, "SELECT 1").await.unwrap();
+    assert_eq!(count(), baseline + 1, "a read announces nothing");
+
+    my_run(&runtime, tab, "CREATE TABLE tabularis_1787_rows (id INT)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 2);
+    my_run(&runtime, tab, "INSERT INTO tabularis_1787_rows VALUES (1)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 2, "a plain write announces nothing");
+
+    // A transaction end announces, because the driver cannot say whether DDL ran in it.
+    my_run(&runtime, tab, "COMMIT").await.unwrap();
+    assert_eq!(count(), baseline + 3, "COMMIT announces");
+    my_run(&runtime, tab, "ROLLBACK").await.unwrap();
+    assert_eq!(count(), baseline + 4, "ROLLBACK announces");
+
+    // A failed statement announces nothing.
+    let failed = my_run(&runtime, tab, "CREATE TABLE tabularis_1787_a (id INT)").await;
+    assert!(failed.is_err(), "the table already exists");
+    assert_eq!(count(), baseline + 4, "failed DDL announces nothing");
+
+    my_run(&runtime, tab, "DROP TABLE tabularis_1787_a")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 5, "DROP announces");
+    assert!(!my_visible(&runtime, "tabularis_1787_a").await);
+
+    for table in [
+        "tabularis_1787_a",
+        "tabularis_1787_b",
+        "tabularis_1787_rows",
+    ] {
+        my_run(
+            &runtime,
+            "cleanup",
+            &format!("DROP TABLE IF EXISTS {table}"),
+        )
+        .await
+        .unwrap();
+    }
+}
