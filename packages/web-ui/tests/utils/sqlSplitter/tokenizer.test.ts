@@ -73,6 +73,14 @@ describe('scanToken', () => {
             },
         );
 
+        it.each([
+            ['bare CR', '\r', 'lineComment', '-- note\r, 2;'.length],
+            ['LF', '\n', 'lineComment', '-- note'.length],
+            ['CRLF', '\r\n', 'lineComment', '-- note'.length],
+        ])('uses SQLite comment termination for %s', (_, ending, kind, length) => {
+            expect(scanToken(`-- note${ending}, 2;`, 0, SQ, freshState())).toEqual({kind, length});
+        });
+
         it('requires whitespace after MySQL comment markers', () => {
             expect(scanToken('--1', 0, MY, freshState())).toEqual({kind: 'data', length: 1});
             expect(scanToken('-- ', 0, MY, freshState())).toEqual({

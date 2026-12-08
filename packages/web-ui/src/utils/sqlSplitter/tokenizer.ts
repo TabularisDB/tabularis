@@ -116,7 +116,12 @@ export function scanComment(
             }
         }
         let end = position + 2;
-        while (end < source.length && source[end] !== '\n' && source[end] !== '\r') end++;
+        while (
+            end < source.length &&
+            source[end] !== '\n' &&
+            (source[end] !== '\r' || (!options.lineCommentEndsOnCR && source[end + 1] !== '\n'))
+        )
+            end++;
         return {kind: 'lineComment', length: end - position};
     }
 
@@ -124,7 +129,12 @@ export function scanComment(
         // MySQL/MariaDB `#` starts a comment anywhere outside a string,
         // with no whitespace requirement (unlike `--`).
         let end = position + 1;
-        while (end < source.length && source[end] !== '\n' && source[end] !== '\r') end++;
+        while (
+            end < source.length &&
+            source[end] !== '\n' &&
+            (source[end] !== '\r' || (!options.lineCommentEndsOnCR && source[end + 1] !== '\n'))
+        )
+            end++;
         return {kind: 'lineComment', length: end - position};
     }
 

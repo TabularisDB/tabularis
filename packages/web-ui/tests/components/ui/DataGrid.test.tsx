@@ -1850,8 +1850,26 @@ describe('DataGrid column selection', () => {
         fireEvent.keyDown(sortButton, {key: 'Enter', shiftKey: true});
 
         expect(onSort).toHaveBeenCalledTimes(1);
-        expect(onSort).toHaveBeenCalledWith('id', {additive: true});
+        expect(onSort).toHaveBeenCalledWith('id', {additive: true, keyboardColumnIndex: 0});
         expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
+    });
+
+    it('focuses a sort button by logical column identity', () => {
+        const ref = createRef<DataGridCommandTarget>();
+        render(
+            <DataGrid
+                ref={ref}
+                columns={columns}
+                data={data}
+                selectedRows={new Set()}
+                onSort={vi.fn()}
+                readonly
+            />,
+        );
+        expect(ref.current?.focusSortButton(1, 'name')).toBe(true);
+        expect(screen.getAllByLabelText('dataGrid.sortByAsc')[1]).toHaveFocus();
+        expect(ref.current?.focusSortButton(1, 'id')).toBe(false);
+        expect(screen.getAllByLabelText('dataGrid.sortByAsc')[1]).toHaveFocus();
     });
 
     it('does not activate the parent header for unrelated keys in a nested control', () => {

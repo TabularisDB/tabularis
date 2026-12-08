@@ -1,5 +1,6 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import type {Tab, TableSchema, SchemaCache} from '@/types/editor';
+import type {DriverCapabilities} from '@/types/plugins';
 import {getColumnSortInfo, updateSortClause} from '@/utils/dataGrid';
 import {
     generateTabId,
@@ -992,6 +993,37 @@ describe('editor', () => {
             });
 
             expect(reconstructTableQuery(tab)).toContain('-- preserve comment\n LIMIT 100');
+        });
+
+        it.each(['\n', '\r\n'])(
+            'keeps a MySQL -- comment terminator before generated LIMIT (%j)',
+            (ending) => {
+                const sortClause = updateSortClause(
+                    `name ASC --${ending}, id DESC`,
+                    'id',
+                    true,
+                    'asc',
+                    {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities,
+                    ['name', 'id'],
+                );
+                const tab = createMockTab({sortClause, limitClause: 100});
+                expect(reconstructTableQuery(tab, 'mysql')).toContain(
+                    `ORDER BY name ASC --${ending} LIMIT 100`,
+                );
+                expect(reconstructTableQuery(tab, 'mysql', {wrapLimitSubquery: true})).toContain(
+                    `ORDER BY name ASC --${ending} LIMIT 100)`,
+                );
+            },
+        );
+
+        it('inserts LF before MySQL LIMIT when a real trailing comment reaches EOF', () => {
+            const tab = createMockTab({sortClause: 'name ASC -- note', limitClause: 100});
+            expect(reconstructTableQuery(tab, 'mysql')).toContain(
+                'ORDER BY name ASC -- note\n LIMIT 100',
+            );
+            expect(reconstructTableQuery(tab, 'mysql', {wrapLimitSubquery: true})).toContain(
+                'ORDER BY name ASC -- note\n LIMIT 100)',
+            );
         });
 
         it.each([

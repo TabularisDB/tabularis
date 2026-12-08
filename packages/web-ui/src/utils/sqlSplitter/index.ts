@@ -113,6 +113,8 @@ export interface DialectOptions {
      * of what follows.
      */
     readonly lineCommentRequiresSpace: boolean;
+    /** Whether a bare CR ends a line comment (LF always does). */
+    readonly lineCommentEndsOnCR: boolean;
     /**
      * Triple-quoted `'''…'''` and `"""…"""` strings that may span lines
      * (GoogleSQL), for the `'` and `"` quotes of kind `string`. Escapes follow
@@ -188,6 +190,7 @@ const POSTGRES: DialectOptions = {
     executableComments: false,
     nestedBlockComments: true,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
@@ -215,6 +218,7 @@ const MYSQL: DialectOptions = {
     executableComments: true,
     nestedBlockComments: false,
     lineCommentRequiresSpace: true,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
@@ -247,6 +251,7 @@ const MSSQL: DialectOptions = {
     // T-SQL block comments nest (documented behavior).
     nestedBlockComments: true,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
@@ -275,6 +280,7 @@ const SQLITE: DialectOptions = {
     executableComments: false,
     nestedBlockComments: false,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: false,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
@@ -298,6 +304,7 @@ const ORACLE: DialectOptions = {
     executableComments: false,
     nestedBlockComments: false,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,
@@ -321,6 +328,7 @@ const GENERIC: DialectOptions = {
     executableComments: false,
     nestedBlockComments: false,
     lineCommentRequiresSpace: false,
+    lineCommentEndsOnCR: true,
     tripleQuotedStrings: false,
     stringPrefixes: NO_PREFIXES,
     scriptBlocks: false,

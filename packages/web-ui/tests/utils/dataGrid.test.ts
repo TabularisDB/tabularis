@@ -381,6 +381,33 @@ describe('dataGrid utils', () => {
             );
         });
 
+        it.each([
+            ['PostgreSQL', 'postgres', '"last, first"'],
+            ['MySQL', 'mysql', '`last, first`'],
+            ['SQL Server', 'mssql', '[last, first]'],
+        ])('keeps comma-containing %s identifiers as one sort term', (_, dialect, identifier) => {
+            const clause = `${identifier} ASC, id DESC`;
+            const columns = ['last, first', 'id', 'age'];
+            const info = getColumnSortInfo(columns, clause, dialect);
+
+            expect(info.termCount).toBe(2);
+            expect(info.byColumn).toEqual(
+                new Map([
+                    ['last, first', {direction: 'asc', priority: 1}],
+                    ['id', {direction: 'desc', priority: 2}],
+                ]),
+            );
+            expect(updateSortClause(clause, 'last, first', true, 'asc', dialect, columns)).toBe(
+                `${identifier} DESC, id DESC`,
+            );
+            expect(updateSortClause(clause, 'id', true, 'desc', dialect, columns)).toBe(
+                `${identifier} ASC, id ASC`,
+            );
+            expect(updateSortClause(clause, 'age', true, 'asc', dialect, columns)).toBe(
+                `${clause}, age ASC`,
+            );
+        });
+
         it('should parse escaped quote characters in quoted identifiers', () => {
             expect(getColumnSortState('say "hi"', '"say ""hi""" DESC')).toBe('desc');
             expect(getColumnSortState('say `hi`', '`say ``hi``` ASC', ['say `hi`'], 'mysql')).toBe(
@@ -649,6 +676,38 @@ describe('dataGrid utils', () => {
             expect(info.termCount).toBe(2);
         });
 
+        it.each(['/*!M!, */', '/*M!M!, */'])(
+            'keeps %s opaque while editing MySQL sort terms',
+            (comment) => {
+                const caps = {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities;
+                const clause = `name DESC ${comment} id ASC, age DESC`;
+                const columns = ['name', 'id', 'age'];
+                expect(getColumnSortInfo(columns, clause, caps).termCount).toBe(2);
+                expect(updateSortClause(clause, 'age', true, 'desc', caps, columns)).toBe(
+                    `name DESC ${comment} id ASC, age ASC`,
+                );
+                expect(updateSortClause(clause, 'age', true, 'asc', caps, columns)).toBe(
+                    `name DESC ${comment} id ASC`,
+                );
+                expect(updateSortClause(clause, 'name', true, 'asc', caps, columns)).toBe(clause);
+            },
+        );
+
+        it('changes and removes sort keys around a conditional comment without cutting it', () => {
+            const caps = {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities;
+            const columns = ['name', 'id'];
+            const clause = 'name ASC /*!M!, */ , id DESC';
+            const changed = updateSortClause(clause, 'name', true, 'asc', caps, columns);
+            expect(changed).toBe('name DESC /*!M!, */ , id DESC');
+            expect(updateSortClause(clause, 'id', true, 'desc', caps, columns)).toBe(
+                'name ASC /*!M!, */ , id ASC',
+            );
+            expect(updateSortClause(changed, 'id', true, 'asc', caps, columns)).toBe(
+                'name DESC /*!M!, */',
+            );
+            expect(updateSortClause(changed, 'name', true, 'asc', caps, columns)).toBe(changed);
+        });
+
         it('ignores sort-like text inside nested PostgreSQL block comments', () => {
             const clause = `name ASC /* outer, id DESC
     /* inner, age ASC */
@@ -678,6 +737,19 @@ describe('dataGrid utils', () => {
             );
             expect(info.termCount).toBe(2);
         });
+
+        it.each(['\n', '\r\n'])(
+            'keeps a bare MySQL comment marker and %j ending when removing a secondary sort',
+            (ending) => {
+                const caps = {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities;
+                expect(
+                    updateSortClause(`name ASC --${ending}, id DESC`, 'id', true, 'asc', caps, [
+                        'name',
+                        'id',
+                    ]),
+                ).toBe(`name ASC --${ending}`);
+            },
+        );
 
         it('parses a line comment followed by another sort key with standalone CR', () => {
             const info = getColumnSortInfo(['name', 'id'], 'name ASC -- comment\r, id DESC');
@@ -750,9 +822,15 @@ describe('dataGrid utils', () => {
             expect(commented.termCount).toBe(2);
         });
 
-        it.each(['mysql', 'mariadb'])(
+        it.each([
+            ['mysql', 'mysql'],
+            [
+                'MariaDB capabilities',
+                {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities,
+            ],
+        ])(
             'preserves %s subtraction and recognizes -- comments only with required whitespace',
-            (dialect) => {
+            (_, dialect) => {
                 const subtraction = getColumnSortInfo(
                     ['balance--1', 'id'],
                     'balance--1 ASC, id DESC',
@@ -1210,9 +1288,12 @@ describe('dataGrid utils', () => {
             expect(updateSortClause('', 'First Name', false, 'asc', 'mysql')).toBe(
                 '`First Name` ASC',
             );
-            expect(updateSortClause('', 'First Name', false, 'asc', 'mariadb')).toBe(
-                '`First Name` ASC',
-            );
+            expect(
+                updateSortClause('', 'First Name', false, 'asc', {
+                    sql_dialect: 'mysql',
+                    identifier_quote: '`',
+                } as DriverCapabilities),
+            ).toBe('`First Name` ASC');
             expect(updateSortClause('', 'First Name', false, 'asc', 'sqlite')).toBe(
                 '"First Name" ASC',
             );

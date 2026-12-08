@@ -426,6 +426,48 @@ describe('TableToolbar', () => {
         },
     );
 
+    it.each(['Enter', 'blur'])(
+        'preserves an untouched multiline ORDER BY when LIMIT commits by %s',
+        (action) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: 'postgres',
+            } as ReturnType<typeof useDatabase>);
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...defaultProps} initialSort={initialSort} initialLimit={100} />);
+            const limitInput = screen.getByDisplayValue('100');
+            fireEvent.change(limitInput, {target: {value: '25'}});
+            if (action === 'Enter') fireEvent.keyDown(limitInput, {key: 'Enter'});
+            else fireEvent.blur(limitInput);
+            expect(mockOnUpdate).toHaveBeenCalledWith('', initialSort, 25);
+        },
+    );
+
+    it('preserves an untouched multiline ORDER BY when WHERE commits', () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            activeDriver: 'postgres',
+        } as ReturnType<typeof useDatabase>);
+        const initialSort = '"name" ASC -- keep\n, id ASC';
+        render(<TableToolbar {...defaultProps} initialSort={initialSort} />);
+        const filterInput = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+        fireEvent.change(filterInput, {target: {value: 'id > 5'}});
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 5', initialSort, undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it('still formats ORDER BY after its input actually changes', () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            activeDriver: 'postgres',
+        } as ReturnType<typeof useDatabase>);
+        render(<TableToolbar {...defaultProps} initialSort='"name" ASC -- keep\n, id ASC' />);
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        fireEvent.change(sortInput, {target: {value: 'Status DESC'}});
+        fireEvent.keyDown(sortInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledWith('', '"Status" DESC', undefined);
+    });
+
     it('calls onUpdate on blur', () => {
         render(<TableToolbar {...defaultProps} />);
 
@@ -595,6 +637,47 @@ describe('TableToolbar', () => {
             // the WHERE input is hidden while the panel is open
             expect(screen.queryByText('WHERE')).not.toBeInTheDocument();
         };
+
+        it.each([
+            ['Apply All', 'toolbar.applyAll'],
+            ['Apply row', 'toolbar.apply'],
+        ])('preserves untouched ORDER BY during structured-filter %s', (_, action) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: 'postgres',
+            } as ReturnType<typeof useDatabase>);
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...panelProps} initialSort={initialSort} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            fireEvent.click(screen.getByText(action));
+            expect(mockOnUpdate).toHaveBeenCalledWith('id = 5', initialSort, undefined, {
+                filters: [
+                    {
+                        id: expect.any(String),
+                        column: 'id',
+                        operator: '=',
+                        value: '5',
+                        enabled: true,
+                    },
+                ],
+                combinator: 'AND',
+            });
+        });
+
+        it('preserves untouched ORDER BY when closing the panel', () => {
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...panelProps} initialSort={initialSort} />);
+            openPanel();
+            fireEvent.click(screen.getByTitle('toolbar.toggleFilterPanel'));
+            expect(mockOnUpdate).toHaveBeenCalledWith('', initialSort, undefined, {
+                filters: [
+                    {id: expect.any(String), column: 'id', operator: '=', value: '', enabled: true},
+                ],
+                combinator: 'AND',
+            });
+        });
 
         it('stays open when clicking outside of it', () => {
             render(

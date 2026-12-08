@@ -117,11 +117,7 @@ import {
     estimateIdentityValueLength,
     MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH,
 } from '@/utils/dataGrid';
-import {
-    isTypingTarget,
-    isTextCompositionKeyEvent,
-    onActivationKey,
-} from '@/utils/keyboardEvents';
+import {isTypingTarget, isTextCompositionKeyEvent, onActivationKey} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
 import {useSettings} from '@/hooks/useSettings';
 import {getNullDisplayLabel} from '@/utils/nullDisplay';
@@ -259,6 +255,7 @@ export interface DataGridCommandTarget {
     isEditing: () => boolean;
     /** Moves focus to the grid (its keyboard focus host). */
     focus: () => void;
+    focusSortButton: (columnIndex: number, columnName: string) => boolean;
 }
 
 interface DataGridProps {
@@ -323,7 +320,7 @@ interface DataGridProps {
     csvDelimiter?: string;
     csvIncludeHeaders?: boolean;
     sortClause?: string;
-    onSort?: (colName: string, options: {additive: boolean}) => void;
+    onSort?: (colName: string, options: {additive: boolean; keyboardColumnIndex?: number}) => void;
     readonly?: boolean;
     /**
      * Total rows in the full result set when known (server-side pagination).
@@ -2192,6 +2189,8 @@ export const DataGrid = React.memo(function DataGrid({
                                 {onSort && (
                                     <button
                                         type="button"
+                                        data-sort-column-index={index}
+                                        data-sort-column-name={colName}
                                         className="flex shrink-0 flex-col items-center justify-center cursor-pointer"
                                         aria-label={accessibleSortButtonLabel}
                                         title={
@@ -2210,7 +2209,10 @@ export const DataGrid = React.memo(function DataGrid({
                                             if (e.key !== 'Enter' && e.key !== ' ') return;
                                             e.preventDefault();
                                             e.stopPropagation();
-                                            onSort(colName, {additive: e.shiftKey});
+                                            onSort(colName, {
+                                                additive: e.shiftKey,
+                                                ...(e.shiftKey ? {keyboardColumnIndex: index} : {}),
+                                            });
                                         }}
                                     >
                                         {displaySortState === 'asc' && (
@@ -3559,6 +3561,14 @@ export const DataGrid = React.memo(function DataGrid({
             getResultCommands,
             isEditing: () => isGridEditing || !!editingCellRef.current || isJsonEditing(),
             focus: () => parentRef.current?.focus({preventScroll: true}),
+            focusSortButton: (columnIndex, columnName) => {
+                const button = parentRef.current?.querySelector<HTMLButtonElement>(
+                    `button[data-sort-column-index="${columnIndex}"]`,
+                );
+                if (!button || button.dataset.sortColumnName !== columnName) return false;
+                button.focus({preventScroll: true});
+                return true;
+            },
         }),
         [getResultCommands, isGridEditing, isJsonEditing],
     );

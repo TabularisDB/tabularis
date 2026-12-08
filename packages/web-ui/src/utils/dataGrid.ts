@@ -14,7 +14,7 @@ import {isTextColumn} from './text';
 import {formatSqlIdentifier} from './identifiers';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {optionsFor, type DialectOptions} from './sqlSplitter';
-import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
+import {collectSortProtectedSpans} from './sqlSplitter/nonCodeSpans';
 import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
 import {resolveSqlSyntax} from './sqlSyntax';
 
@@ -578,9 +578,7 @@ interface ParsedIdentifierPath {
 function getSortDialectOptions(
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
 ): DialectOptions {
-    return typeof driver === 'string'
-        ? optionsFor(driver.toLowerCase() === 'mariadb' ? 'mysql' : driver)
-        : resolveSqlSyntax(driver).options;
+    return typeof driver === 'string' ? optionsFor(driver) : resolveSqlSyntax(driver).options;
 }
 
 function splitSortTermRanges(
@@ -588,7 +586,7 @@ function splitSortTermRanges(
     dialectOptions: DialectOptions,
 ): Array<{start: number; end: number}> {
     const terms: Array<{start: number; end: number}> = [];
-    const nonCodeSpans = collectNonCodeSpans(sortClause, dialectOptions);
+    const nonCodeSpans = collectSortProtectedSpans(sortClause, dialectOptions);
     let nonCodeIndex = 0;
     let start = 0;
     let parenthesisDepth = 0;
@@ -786,12 +784,20 @@ function parseSortClause(
     dialectOptions: DialectOptions,
 ): SortClauseTerm[] {
     if (!sortClause) return [];
-    const maskedClause = maskSqlComments(sortClause, dialectOptions).text;
+    const maskedClause = maskSqlComments(sortClause, dialectOptions).text.split('');
+    for (const span of collectSortProtectedSpans(sortClause, dialectOptions)) {
+        if (sortClause.startsWith('/*!', span.start) || sortClause.startsWith('/*M!', span.start)) {
+            for (let index = span.start; index < span.end; index += 1) {
+                if (sortClause[index] !== '\n' && sortClause[index] !== '\r')
+                    maskedClause[index] = ' ';
+            }
+        }
+    }
 
     return splitSortTermRanges(sortClause, dialectOptions)
         .map(({start, end}) => {
             const raw = sortClause.slice(start, end);
-            const maskedRaw = maskedClause.slice(start, end);
+            const maskedRaw = maskedClause.slice(start, end).join('');
             return {
                 raw,
                 start,
@@ -979,6 +985,14 @@ export function updateSortClause(
         term.active && term.parsed ? resolveSortTermColumn(term.parsed, lookup) : null,
     );
     const activeIndex = columnByTerm.findIndex((resolvedColumn) => resolvedColumn === columnName);
+    const activeTermHasExecutableComment =
+        activeIndex !== -1 &&
+        dialectOptions.executableComments &&
+        collectSortProtectedSpans(terms[activeIndex].raw, dialectOptions).some(
+            (span) =>
+                terms[activeIndex].raw.startsWith('/*!', span.start) ||
+                terms[activeIndex].raw.startsWith('/*M!', span.start),
+        );
     const currentDirection =
         activeIndex === -1 ? null : (terms[activeIndex].parsed?.direction ?? null);
     const nextDirection =
@@ -991,7 +1005,8 @@ export function updateSortClause(
               : null;
 
     if (!additive) {
-        if (nextDirection === null) return '';
+        if (nextDirection === null)
+            return activeTermHasExecutableComment ? (currentSortClause ?? '') : '';
         if (activeIndex !== -1) {
             return trimSqlPreservingTrailingLineComment(
                 updateSortTermDirection(terms[activeIndex], nextDirection),
@@ -1002,6 +1017,20 @@ export function updateSortClause(
     }
 
     if (activeIndex === -1) {
+        if (
+            dialectOptions.executableComments &&
+            terms.some(
+                (term) =>
+                    !term.parsed &&
+                    collectSortProtectedSpans(term.raw, dialectOptions).some(
+                        (span) =>
+                            term.raw.startsWith('/*!', span.start) ||
+                            term.raw.startsWith('/*M!', span.start),
+                    ),
+            )
+        ) {
+            return currentSortClause ?? '';
+        }
         const identifierSql = formatSqlIdentifier(columnName, driver);
         const newTerm = `${identifierSql} ${defaultSortDirection.toUpperCase()}`;
         const source = currentSortClause ?? '';
@@ -1021,6 +1050,11 @@ export function updateSortClause(
     }
 
     if (nextDirection === null) {
+        // Removing this term would also remove an executable conditional comment.
+        // Leave the clause untouched when the comment belongs to the clicked term.
+        if (activeTermHasExecutableComment) {
+            return currentSortClause ?? '';
+        }
         return joinSortTerms(
             terms.filter((_, index) => columnByTerm[index] !== columnName),
             dialectOptions,

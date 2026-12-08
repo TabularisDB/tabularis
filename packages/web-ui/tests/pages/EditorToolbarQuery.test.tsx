@@ -7,7 +7,7 @@ import {
     useImperativeHandle,
     type Ref,
 } from 'react';
-import {act, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {invoke} from '@tauri-apps/api/core';
 import {Editor} from '@/pages/Editor';
@@ -33,6 +33,7 @@ let capturedLoadColumnStats: LoadColumnStats | undefined;
 // And the grid's filter-by-value handler (a top value in the popover, #1138).
 type FilterByValue = NonNullable<ComponentProps<typeof DataGridType>['onFilterByValue']>;
 let capturedFilterByValue: FilterByValue | undefined;
+type SortColumn = NonNullable<ComponentProps<typeof DataGridType>['onSort']>;
 
 const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
@@ -175,12 +176,16 @@ vi.mock('@/components/ui/DataGrid', () => ({
         onEditingChange,
         onLoadColumnStats,
         onFilterByValue,
+        onSort,
+        columns,
     }: {
         ref: Ref<DataGridCommandTarget>;
         data: unknown[][];
         onEditingChange?: (editing: boolean) => void;
         onLoadColumnStats?: LoadColumnStats;
         onFilterByValue?: FilterByValue;
+        onSort?: SortColumn;
+        columns: string[];
     }) {
         const [editing, setEditing] = useState(false);
         const gridRef = useRef<HTMLDivElement>(null);
@@ -194,6 +199,14 @@ vi.mock('@/components/ui/DataGrid', () => ({
                 isEditing: () => editing,
                 getResultCommands: () => ({}),
                 focus: () => gridRef.current?.focus(),
+                focusSortButton: (columnIndex, columnName) => {
+                    const button = gridRef.current?.querySelector<HTMLButtonElement>(
+                        `button[data-sort-column-index="${columnIndex}"]`,
+                    );
+                    if (!button || button.dataset.sortColumnName !== columnName) return false;
+                    button.focus();
+                    return true;
+                },
             }),
             [editing],
         );
@@ -204,6 +217,25 @@ vi.mock('@/components/ui/DataGrid', () => ({
         return (
             <div ref={gridRef} tabIndex={-1} data-testid="grid" style={{overflow: 'auto'}}>
                 <span>{JSON.stringify(data)}</span>
+                {onSort &&
+                    columns.map((column, index) => (
+                        <button
+                            key={index}
+                            data-sort-column-index={index}
+                            data-sort-column-name={column}
+                            onClick={(event) => onSort(column, {additive: event.shiftKey})}
+                            onKeyDown={(event) => {
+                                if (event.key !== 'Enter' && event.key !== ' ') return;
+                                event.preventDefault();
+                                onSort(column, {
+                                    additive: event.shiftKey,
+                                    ...(event.shiftKey ? {keyboardColumnIndex: index} : {}),
+                                });
+                            }}
+                        >
+                            Sort {column}
+                        </button>
+                    ))}
                 <button onClick={() => setEditing(!editing)}>Toggle editing</button>
             </div>
         );
@@ -554,6 +586,116 @@ describe('focus after filtering by a grid value (#1138)', () => {
 
         expect(screen.getByTestId('grid')).toHaveTextContent('[[9]]');
         expect(document.body).toHaveFocus();
+    });
+});
+
+describe('focus after additive keyboard sorting', () => {
+    let finish: (value: QueryResult) => void = () => {};
+    let fail: (reason: unknown) => void = () => {};
+    const result: QueryResult = {
+        ...initialResult,
+        columns: ['id', 'name'],
+        rows: [[1, 'Alice']],
+    };
+    const tab = (): Tab => ({...initialTab(), result, sortClause: 'id ASC'});
+
+    beforeEach(() => {
+        mocks.connectionId = 'connection-1';
+        vi.mocked(invoke).mockReset();
+        vi.mocked(invoke).mockImplementation((command) =>
+            command === 'execute_query'
+                ? new Promise((resolve, reject) => {
+                      finish = resolve;
+                      fail = reject;
+                  })
+                : Promise.resolve([]),
+        );
+    });
+
+    const completeSort = async () => {
+        await act(async () => {
+            finish({...result, rows: [[1, 'Alice']]});
+        });
+    };
+
+    it('restores the same button through add, direction change and removal', async () => {
+        render(<Harness initialTabs={[tab()]} />);
+        let button = screen.getByRole('button', {name: 'Sort name'});
+        button.focus();
+
+        for (const expectedSort of ['id ASC, name ASC', 'id ASC, name DESC', 'id ASC']) {
+            const oldButton = button;
+            await act(async () => {
+                fireEvent.keyDown(oldButton, {key: 'Enter', shiftKey: true});
+            });
+            expect(screen.queryByTestId('grid')).toBeNull();
+            expect(executeQueryCalls().at(-1)?.[1]).toMatchObject({
+                query: expect.stringContaining(`ORDER BY ${expectedSort}`),
+            });
+            await completeSort();
+            button = screen.getByRole('button', {name: 'Sort name'});
+            expect(button).not.toBe(oldButton);
+            expect(button).toHaveFocus();
+        }
+    });
+
+    it('does not restore focus after a mouse sort', async () => {
+        render(<Harness initialTabs={[tab()]} />);
+        const button = screen.getByRole('button', {name: 'Sort name'});
+        button.focus();
+        await act(async () => {
+            fireEvent.click(button, {shiftKey: true});
+        });
+        await completeSort();
+        expect(screen.getByRole('button', {name: 'Sort name'})).not.toHaveFocus();
+    });
+
+    it('restores focus after Shift+Space', async () => {
+        render(<Harness initialTabs={[tab()]} />);
+        const button = screen.getByRole('button', {name: 'Sort name'});
+        button.focus();
+        await act(async () => {
+            fireEvent.keyDown(button, {key: ' ', shiftKey: true});
+        });
+        await completeSort();
+        expect(screen.getByRole('button', {name: 'Sort name'})).toHaveFocus();
+    });
+
+    it('leaves focus where the user moved it while sorting', async () => {
+        render(<Harness initialTabs={[tab()]} />);
+        const button = screen.getByRole('button', {name: 'Sort name'});
+        button.focus();
+        await act(async () => {
+            fireEvent.keyDown(button, {key: 'Enter', shiftKey: true});
+        });
+        const elsewhere = document.createElement('input');
+        document.body.appendChild(elsewhere);
+        try {
+            elsewhere.focus();
+            await completeSort();
+            expect(elsewhere).toHaveFocus();
+        } finally {
+            elsewhere.remove();
+        }
+    });
+
+    it('drops a failed sort focus request before an unrelated refresh', async () => {
+        render(<Harness initialTabs={[tab()]} />);
+        const button = screen.getByRole('button', {name: 'Sort name'});
+        button.focus();
+        await act(async () => {
+            fireEvent.keyDown(button, {key: 'Enter', shiftKey: true});
+        });
+        await act(async () => {
+            fail('sort failed');
+        });
+        expect(document.body).toHaveFocus();
+
+        await act(async () => {
+            capturedRefresh?.();
+        });
+        await completeSort();
+        expect(screen.getByRole('button', {name: 'Sort name'})).not.toHaveFocus();
     });
 });
 

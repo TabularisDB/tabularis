@@ -61,7 +61,11 @@ export function getTrailingLineCommentEnding(
     if (lineBreakOffset === -1) return null;
 
     const lineBreakStart = trailingWhitespaceStart + lineBreakOffset;
-    if (!maskSqlComments(source.slice(0, lineBreakStart), options).trailingLineCommentAtEnd) {
+    if (
+        !maskSqlComments(source, options).lineCommentSpans.some(
+            (span) => span.end === lineBreakStart,
+        )
+    ) {
         return null;
     }
 

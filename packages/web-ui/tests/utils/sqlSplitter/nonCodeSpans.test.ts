@@ -1,5 +1,6 @@
 import {describe, it, expect} from 'vitest';
-import {scanNonCodeSpans} from '@/utils/sqlSplitter';
+import {dialectOptions, scanNonCodeSpans} from '@/utils/sqlSplitter';
+import {collectSortProtectedSpans} from '@/utils/sqlSplitter/nonCodeSpans';
 
 /** Rebuilds the length-preserving mask a consumer would apply. */
 const maskOf = (sql: string, dialect?: string): string => {
@@ -215,4 +216,28 @@ describe('scanNonCodeSpans', () => {
             expect(scanNonCodeSpans('SELECT 1\n/\nSELECT 2', 'oracle')).toEqual([]);
         });
     });
+});
+
+describe('collectSortProtectedSpans', () => {
+    it.each([
+        ['postgres', '"last, first"'],
+        ['mysql', '`last, first`'],
+        ['mssql', '[last, first]'],
+    ] as const)('protects a %s quoted identifier as one span', (dialect, identifier) => {
+        const sql = `${identifier} ASC, id DESC`;
+        expect(collectSortProtectedSpans(sql, dialectOptions(dialect))).toEqual([
+            {start: 0, end: identifier.length},
+        ]);
+    });
+
+    it.each(['/*!M!, */', '/*M!M!, */'])(
+        'protects the complete MySQL conditional comment %s',
+        (comment) => {
+            const sql = `name DESC ${comment} id ASC`;
+            const start = sql.indexOf(comment);
+            expect(collectSortProtectedSpans(sql, dialectOptions('mysql'))).toEqual([
+                {start, end: start + comment.length},
+            ]);
+        },
+    );
 });
