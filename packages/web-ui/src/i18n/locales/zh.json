@@ -1777,6 +1777,13 @@
     "unfreezeColumns": "取消冻结列",
     "freezeThroughRow": "冻结至此行",
     "unfreezeRows": "取消冻结行",
+    "columnOrder": {
+      "moveLeft": "将列左移",
+      "moveRight": "将列右移",
+      "moveUp": "将字段上移",
+      "moveDown": "将字段下移",
+      "reset": "重置列顺序"
+    },
     "columnVisibility": {
       "hideColumn": "隐藏列",
       "hideColumns_one": "隐藏 {{count}} 列",

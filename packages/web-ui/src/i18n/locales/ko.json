@@ -1766,6 +1766,13 @@
     "unfreezeColumns": "열 고정 해제",
     "freezeThroughRow": "이 행까지 고정",
     "unfreezeRows": "행 고정 해제",
+    "columnOrder": {
+      "moveLeft": "컬럼을 왼쪽으로 이동",
+      "moveRight": "컬럼을 오른쪽으로 이동",
+      "moveUp": "필드를 위로 이동",
+      "moveDown": "필드를 아래로 이동",
+      "reset": "컬럼 순서 초기화"
+    },
     "columnVisibility": {
       "hideColumn": "컬럼 숨기기",
       "hideColumns_one": "컬럼 {{count}}개 숨기기",
