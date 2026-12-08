@@ -1873,6 +1873,7 @@
     "selectColumn": "Selecionar Coluna",
     "deselectColumn": "Desmarcar Coluna",
     "freezeThroughColumn": "Congelar até esta coluna",
+    "showAsDateTime": "Mostrar como data/hora",
     "unfreezeColumns": "Descongelar colunas",
     "freezeThroughRow": "Congelar até esta linha",
     "unfreezeRows": "Descongelar linhas",

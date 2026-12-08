@@ -1817,6 +1817,7 @@
     "selectColumn": "列を選択",
     "deselectColumn": "列の選択を解除",
     "freezeThroughColumn": "この列まで固定",
+    "showAsDateTime": "日時として表示",
     "unfreezeColumns": "列の固定を解除",
     "freezeThroughRow": "この行まで固定",
     "unfreezeRows": "行の固定を解除",

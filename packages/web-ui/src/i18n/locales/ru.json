@@ -1808,6 +1808,7 @@
     "selectColumn": "Выбрать столбец",
     "deselectColumn": "Снять выбор столбца",
     "freezeThroughColumn": "Закрепить до этого столбца включительно",
+    "showAsDateTime": "Показывать как дату/время",
     "unfreezeColumns": "Открепить столбцы",
     "freezeThroughRow": "Закрепить до этой строки включительно",
     "unfreezeRows": "Открепить строки",

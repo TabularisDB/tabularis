@@ -1858,6 +1858,7 @@
     "selectColumn": "Chọn cột",
     "deselectColumn": "Bỏ chọn cột",
     "freezeThroughColumn": "Cố định đến cột này",
+    "showAsDateTime": "Hiển thị dạng ngày/giờ",
     "unfreezeColumns": "Bỏ cố định các cột",
     "freezeThroughRow": "Cố định đến dòng này",
     "unfreezeRows": "Bỏ cố định các dòng",

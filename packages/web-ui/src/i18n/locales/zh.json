@@ -1776,6 +1776,7 @@
     "selectColumn": "选择列",
     "deselectColumn": "取消选择列",
     "freezeThroughColumn": "冻结至此列",
+    "showAsDateTime": "显示为日期/时间",
     "unfreezeColumns": "取消冻结列",
     "freezeThroughRow": "冻结至此行",
     "unfreezeRows": "取消冻结行",

@@ -512,6 +512,67 @@ export function formatCellValue(
     return String(value);
 }
 
+/**
+ * Integers whose magnitude is at least this are Unix times in milliseconds;
+ * smaller ones are in seconds (#693). 1e11 seconds is in the year 5138 and
+ * 1e11 milliseconds is in March 1973, so real times of both units fit.
+ */
+export const EPOCH_MILLISECONDS_THRESHOLD = 1e11;
+
+const INTEGER_TEXT = /^-?\d+$/;
+
+const INTEGER_COLUMN_TYPE =
+    /^\s*(?:unsigned\s+)?(?:u?int\d*|integer|(?:tiny|small|medium|big)\s*int|(?:small|big)?serial\d*)\b/i;
+
+/**
+ * True when `type` is an integer SQL type (INTEGER, BIGINT, int4, INT(11)
+ * UNSIGNED, ...). SQLite keeps declared spellings such as `BIG INT` and
+ * `UNSIGNED BIG INT`, so a space and a leading UNSIGNED are allowed.
+ */
+export function isIntegerColumnType(type: string | undefined): boolean {
+    return !!type && INTEGER_COLUMN_TYPE.test(type);
+}
+
+/** The safe integer that `value` holds (a number or a string of digits), or null. */
+export function toSafeInteger(value: unknown): number | null {
+    if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null;
+    if (typeof value === 'string' && INTEGER_TEXT.test(value)) {
+        const n = Number(value);
+        return Number.isSafeInteger(n) ? n : null;
+    }
+    return null;
+}
+
+/** True when every non-null value is an integer and at least one value is not null. */
+export function hasOnlyIntegerValues(values: Iterable<unknown>): boolean {
+    let found = false;
+    for (const value of values) {
+        if (value === null || value === undefined) continue;
+        if (toSafeInteger(value) === null) return false;
+        found = true;
+    }
+    return found;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * An integer Unix time as `YYYY-MM-DD HH:mm:ss` in local time (#693), or
+ * null when `value` is not an integer or is out of the Date range. See
+ * EPOCH_MILLISECONDS_THRESHOLD for the unit.
+ */
+export function formatEpochDateTime(value: unknown): string | null {
+    const n = toSafeInteger(value);
+    if (n === null) return null;
+    const date = new Date(Math.abs(n) >= EPOCH_MILLISECONDS_THRESHOLD ? n : n * 1000);
+    if (Number.isNaN(date.getTime())) return null;
+    return (
+        `${String(date.getFullYear()).padStart(4, '0')}-${pad2(date.getMonth() + 1)}-` +
+        `${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:` +
+        pad2(date.getSeconds())
+    );
+}
+
 export type ResultValueType = 'number' | 'string' | 'date' | 'boolean';
 
 /**
@@ -949,7 +1010,7 @@ export function navigateCell(
  * @param value - The value to toggle
  * @returns New Set with the value toggled
  */
-export function toggleSetValue<T>(set: Set<T>, value: T): Set<T> {
+export function toggleSetValue<T>(set: ReadonlySet<T>, value: T): Set<T> {
     const newSet = new Set(set);
     if (newSet.has(value)) {
         newSet.delete(value);

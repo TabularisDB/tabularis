@@ -1877,6 +1877,7 @@
     "selectColumn": "Select Column",
     "deselectColumn": "Deselect Column",
     "freezeThroughColumn": "Freeze up to this column",
+    "showAsDateTime": "Show as date/time",
     "unfreezeColumns": "Unfreeze columns",
     "freezeThroughRow": "Freeze up to this row",
     "unfreezeRows": "Unfreeze rows",

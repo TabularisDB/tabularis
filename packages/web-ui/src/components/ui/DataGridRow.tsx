@@ -54,6 +54,8 @@ export interface RowCtx {
     frozenBoundaryColIndex: number | null;
     /** Indices into `columns` of the columns rendered, in order (#1299). */
     visibleColIndices: readonly number[];
+    /** Integer columns shown as date/time (#693). Display only. */
+    dateTimeColIndices: ReadonlySet<number>;
     updateSelection: (s: Set<number>) => void;
     /** Sensitive-column masking (#485): columns rendered masked until revealed. */
     maskedColIndices: Set<number>;

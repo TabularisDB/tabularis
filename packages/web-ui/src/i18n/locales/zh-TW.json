@@ -1882,6 +1882,7 @@
         "selectColumn": "選擇欄",
         "deselectColumn": "取消選擇欄",
         "freezeThroughColumn": "凍結至此欄",
+        "showAsDateTime": "顯示為日期/時間",
         "unfreezeColumns": "取消凍結欄",
         "freezeThroughRow": "凍結至此列",
         "unfreezeRows": "取消凍結列",

@@ -76,6 +76,9 @@ import {
     DATA_GRID_MIN_COLUMN_WIDTH,
     DATA_GRID_MAX_COLUMN_WIDTH,
     formatCellValue,
+    formatEpochDateTime,
+    hasOnlyIntegerValues,
+    isIntegerColumnType,
     getColumnSortState,
     calculateSelectionRange,
     toggleSetValue,
@@ -330,6 +333,13 @@ interface DataGridProps {
     /** Changes the hidden columns. The header menu offers hiding only with it. */
     onHiddenColumnsChange?: (hidden: ReadonlySet<number>) => void;
     /**
+     * Indices into `columns` of the integer columns shown as date/time (#693).
+     * Display only: editing, copy, export and filters keep the raw integer.
+     */
+    dateTimeColumns?: ReadonlySet<number>;
+    /** Changes the date/time columns. The header menu offers the toggle only with it. */
+    onDateTimeColumnsChange?: (dateTime: ReadonlySet<number>) => void;
+    /**
      * Transposed layout (#561): result columns render as rows and records as
      * columns. Display only: selection, editing and copy stay row-based.
      */
@@ -467,6 +477,8 @@ export const DataGrid = React.memo(function DataGrid({
     scrollToNewInsertion,
     hiddenColumns: hiddenColumnsProp,
     onHiddenColumnsChange,
+    dateTimeColumns = NO_HIDDEN_COLUMNS,
+    onDateTimeColumnsChange,
     transposed = false,
     conditionalFormatting = false,
 }: DataGridProps) {
@@ -2329,12 +2341,14 @@ export const DataGrid = React.memo(function DataGrid({
                 : FIT_COLUMN_PADDING;
             const colType = columnTypeMap?.get(colName);
             const colLength = columnLengthMap?.get(colName);
-            const textWidths = mergedRows.map(
-                (row) =>
-                    ctx.measureText(
-                        formatCellValue(row.rowData[colIndex], nullLabel, colType, colLength),
-                    ).width,
-            );
+            const asDateTime = dateTimeColumns.has(colIndex);
+            const textWidths = mergedRows.map((row) => {
+                const value = row.rowData[colIndex];
+                const text =
+                    (asDateTime ? formatEpochDateTime(value) : null) ??
+                    formatCellValue(value, nullLabel, colType, colLength);
+                return ctx.measureText(text).width;
+            });
             const headerContent = headerCell?.firstElementChild as HTMLElement | null | undefined;
             if (headerContent) {
                 headerContent.style.width = 'max-content';
@@ -2359,6 +2373,7 @@ export const DataGrid = React.memo(function DataGrid({
             resizeColumn,
             renderedWidthIndices,
             nullLabel,
+            dateTimeColumns,
         ],
     );
     // Don't let the full-width table distribute extra space across locked
@@ -4213,6 +4228,7 @@ export const DataGrid = React.memo(function DataGrid({
             frozenOffsets,
             frozenBoundaryColIndex,
             visibleColIndices,
+            dateTimeColIndices: dateTimeColumns,
         }),
         [
             booleanTypeMap,
@@ -4268,6 +4284,7 @@ export const DataGrid = React.memo(function DataGrid({
             frozenOffsets,
             frozenBoundaryColIndex,
             visibleColIndices,
+            dateTimeColumns,
         ],
     );
 
@@ -4435,6 +4452,29 @@ export const DataGrid = React.memo(function DataGrid({
                 icon: Columns3,
                 action: () => {
                     setColumnPicker(target);
+                    setHeaderContextMenu(null);
+                },
+            },
+        ];
+    };
+    // "Show as date/time" toggle (#693), offered when the host keeps the set,
+    // for integer columns: by declared type, else by the loaded values. A
+    // column already shown as date/time always offers it, to turn it off.
+    const dateTimeItems = (colIndex: number): ContextMenuItem[] => {
+        if (!onDateTimeColumnsChange) return [];
+        const checked = dateTimeColumns.has(colIndex);
+        const colType = columnTypeMap?.get(columns[colIndex]);
+        const isInteger = colType
+            ? isIntegerColumnType(colType)
+            : hasOnlyIntegerValues(data.map((row) => row[colIndex]));
+        if (!checked && !isInteger) return [];
+        return [
+            {
+                label: t('dataGrid.showAsDateTime'),
+                icon: Clock,
+                checked,
+                action: () => {
+                    onDateTimeColumnsChange(toggleSetValue(dateTimeColumns, colIndex));
                     setHeaderContextMenu(null);
                 },
             },
@@ -5582,6 +5622,7 @@ export const DataGrid = React.memo(function DataGrid({
                                   ]
                                 : []),
                             ...columnVisibilityItems(headerContextMenu),
+                            ...dateTimeItems(headerContextMenu.colIndex),
                             ...(formatRules.available
                                 ? [
                                       {
