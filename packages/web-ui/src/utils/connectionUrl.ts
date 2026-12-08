@@ -97,13 +97,19 @@ function encodePath(path: string): string {
     return path.split('/').map(encodeURIComponent).join('/');
 }
 
+/** The saved value as it is, or undefined when it is missing or only spaces. */
+function nonBlank(value: string | undefined): string | undefined {
+    return value?.trim() ? value : undefined;
+}
+
 /**
  * A URL names one database: the saved one, else the first selected one, else the
- * default database. Empty when the connection lists all databases.
+ * default database. Empty when the connection lists all databases. Names keep
+ * their spaces: ` sales ` and `sales` are different databases.
  */
 function getDatabase(params: ConnectionUrlSource): string {
     const selected = Array.isArray(params.database) ? params.database[0] : params.database;
-    return (selected?.trim() || params.default_database?.trim()) ?? '';
+    return nonBlank(selected) ?? nonBlank(params.default_database) ?? '';
 }
 
 function getTunnel(params: ConnectionUrlSource): ConnectionUrlTunnel | undefined {
@@ -143,7 +149,7 @@ export function buildConnectionUrl(
         return {success: true, url: `${protocol}:///${encodePath(path)}`};
     }
 
-    const username = params.username?.trim();
+    const username = nonBlank(params.username);
     const userInfo = username ? `${encodeURIComponent(username)}@` : '';
     const host = formatHost(params.host?.trim() || 'localhost');
     const port = params.port ? `:${params.port}` : '';
