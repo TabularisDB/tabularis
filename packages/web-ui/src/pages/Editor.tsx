@@ -226,6 +226,7 @@ import {useSettings} from '@/hooks/useSettings';
 import {useEditor} from '@/hooks/useEditor';
 import {useConnectionLayoutContext} from '@/hooks/useConnectionLayoutContext';
 import {useKeybindings} from '@/hooks/useKeybindings';
+import {usePendingEditsReloadGuard} from '@/hooks/usePendingEditsReloadGuard';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {openSqlFile, saveSqlFile} from '@/utils/sqlFileTransfer';
 import {
@@ -1238,6 +1239,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeConnectionIdRef.current = activeConnectionId;
         detachedTabIdsRef.current = detachedTabIds;
     }, [tabs, activeTabId, activeConnectionId, detachedTabIds]);
+
+    const getActiveTabForReload = useCallback(
+        () => tabsRef.current.find((tab) => tab.id === activeTabIdRef.current),
+        [],
+    );
+    // Filter, sort, paging, page size, Run and the refresh shortcut reload the
+    // rows and drop pending grid edits: they go through `requestReload`, which
+    // asks the user first when the active tab has pending edits (#1793).
+    const {
+        requestReload,
+        isConfirmOpen: isDiscardEditsConfirmOpen,
+        confirmReload,
+        cancelReload,
+        cancelRevision: reloadCancelRevision,
+    } = usePendingEditsReloadGuard(getActiveTabForReload);
 
     const requestTabClosure = useCallback((tabIds: string[], action: () => void) => {
         // EditorProvider releases a closed tab's session once it leaves the list.
@@ -2327,32 +2343,33 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     );
 
     const handlePageSizeChange = useCallback(
-        (newSize: number) => {
-            const targetTabId = activeTabIdRef.current;
-            const tab = tabsRef.current.find((t) => t.id === targetTabId);
-            if (!targetTabId || !tab) return;
-            updateTab(targetTabId, {pageSize: newSize});
-            // Keep the first visible row in view when the page size changes
-            const pagination = tab.result?.pagination;
-            const newPage =
-                newSize > 0 && pagination
-                    ? Math.floor(((pagination.page - 1) * pagination.page_size) / newSize) + 1
-                    : 1;
-            // The override carries the new size: tab state won't have re-rendered
-            // into tabsRef by the time runQuery reads it.
-            runQuery(
-                undefined,
-                newPage,
-                targetTabId,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                newSize,
-            );
-        },
-        [runQuery, updateTab],
+        (newSize: number) =>
+            requestReload(() => {
+                const targetTabId = activeTabIdRef.current;
+                const tab = tabsRef.current.find((t) => t.id === targetTabId);
+                if (!targetTabId || !tab) return;
+                updateTab(targetTabId, {pageSize: newSize});
+                // Keep the first visible row in view when the page size changes
+                const pagination = tab.result?.pagination;
+                const newPage =
+                    newSize > 0 && pagination
+                        ? Math.floor(((pagination.page - 1) * pagination.page_size) / newSize) + 1
+                        : 1;
+                // The override carries the new size: tab state won't have re-rendered
+                // into tabsRef by the time runQuery reads it.
+                runQuery(
+                    undefined,
+                    newPage,
+                    targetTabId,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    undefined,
+                    newSize,
+                );
+            }),
+        [requestReload, runQuery, updateTab],
     );
 
     const loadCount = useCallback(
@@ -2904,7 +2921,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         // Table Tab: run query with filter/sort/limit from activeTab
         if (activeTab.type === 'table') {
-            runQuery(undefined, 1);
+            requestReload(() => runQuery(undefined, 1));
             return;
         }
 
@@ -2977,6 +2994,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [
         activeTab,
         activeDialect,
+        requestReload,
         runQuery,
         runFromEditor,
         runMultipleQueries,
@@ -3198,7 +3216,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
                 if (tab?.result?.pagination?.has_more) {
                     e.preventDefault();
-                    runQuery(undefined, (tab.result.pagination.page ?? 1) + 1);
+                    const nextPage = (tab.result.pagination.page ?? 1) + 1;
+                    requestReload(() => runQuery(undefined, nextPage));
                 }
                 return;
             }
@@ -3208,7 +3227,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
                 if (tab?.result?.pagination && tab.result.pagination.page > 1) {
                     e.preventDefault();
-                    runQuery(undefined, tab.result.pagination.page - 1);
+                    const previousPage = tab.result.pagination.page - 1;
+                    requestReload(() => runQuery(undefined, previousPage));
                 }
                 return;
             }
@@ -3217,7 +3237,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 e.preventDefault();
                 const tab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
                 if (tab?.activeTable) {
-                    runQuery(tab.query, tab.page);
+                    requestReload(() => runQuery(tab.query, tab.page));
                 }
                 return;
             }
@@ -3231,6 +3251,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         addTab,
         handleCloseTab,
         reopenClosedTab,
+        requestReload,
         runQuery,
     ]);
 
@@ -3319,16 +3340,21 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         (filter: string, sort: string, limit: number | undefined) => {
             if (!activeTabIdRef.current) return;
 
-            updateTab(activeTabIdRef.current, {
-                filterClause: filter,
-                sortClause: sort,
-                limitClause: limit,
-            });
+            // The tab takes the new clauses only when the reload runs, so a
+            // cancelled reload leaves the toolbar on the loaded rows.
+            requestReload(() => {
+                if (!activeTabIdRef.current) return;
+                updateTab(activeTabIdRef.current, {
+                    filterClause: filter,
+                    sortClause: sort,
+                    limitClause: limit,
+                });
 
-            // Pass values directly to runQuery to avoid race conditions with ref updates
-            runQuery(undefined, 1, undefined, undefined, filter, sort, limit);
+                // Pass values directly to runQuery to avoid race conditions with ref updates
+                runQuery(undefined, 1, undefined, undefined, filter, sort, limit);
+            });
         },
-        [updateTab, runQuery],
+        [requestReload, updateTab, runQuery],
     );
 
     // Read-only helper for the filter value picker (issue #869) and the column
@@ -6536,7 +6562,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 <>
                     {isTableTab ? (
                         <TableToolbar
-                            key={activeTab?.id}
+                            // A cancelled reload drops the draft filter, sort and limit.
+                            key={`${activeTab?.id}:${reloadCancelRevision}`}
                             initialFilter={activeTab?.filterClause}
                             initialSort={activeTab?.sortClause}
                             initialLimit={activeTab?.limitClause}
@@ -6928,7 +6955,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                 activeTab.result.pagination.page ===
                                                                     1 || activeTab.isLoading
                                                             }
-                                                            onClick={() => runQuery(undefined, 1)}
+                                                            onClick={() =>
+                                                                requestReload(() =>
+                                                                    runQuery(undefined, 1),
+                                                                )
+                                                            }
                                                             className="hidden @[420px]:block p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.firstPage')}
                                                             aria-label={t('pagination.firstPage')}
@@ -6940,13 +6971,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                 activeTab.result.pagination.page ===
                                                                     1 || activeTab.isLoading
                                                             }
-                                                            onClick={() =>
-                                                                runQuery(
-                                                                    undefined,
+                                                            onClick={() => {
+                                                                const previousPage =
                                                                     activeTab.result!.pagination!
-                                                                        .page - 1,
-                                                                )
-                                                            }
+                                                                        .page - 1;
+                                                                requestReload(() =>
+                                                                    runQuery(
+                                                                        undefined,
+                                                                        previousPage,
+                                                                    ),
+                                                                );
+                                                            }}
                                                             className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.previousPage')}
                                                             aria-label={t(
@@ -6957,6 +6992,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         </button>
 
                                                         <PageIndicator
+                                                            key={reloadCancelRevision}
                                                             page={activeTab.result.pagination.page}
                                                             totalPages={totalPageCount(
                                                                 activeTab.result.pagination
@@ -6966,7 +7002,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                             )}
                                                             disabled={!!activeTab.isLoading}
                                                             onPageChange={(nextPage) =>
-                                                                runQuery(undefined, nextPage)
+                                                                requestReload(() =>
+                                                                    runQuery(undefined, nextPage),
+                                                                )
                                                             }
                                                         />
 
@@ -7003,13 +7041,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                 !activeTab.result.pagination
                                                                     .has_more || activeTab.isLoading
                                                             }
-                                                            onClick={() =>
-                                                                runQuery(
-                                                                    undefined,
+                                                            onClick={() => {
+                                                                const nextPage =
                                                                     activeTab.result!.pagination!
-                                                                        .page + 1,
-                                                                )
-                                                            }
+                                                                        .page + 1;
+                                                                requestReload(() =>
+                                                                    runQuery(undefined, nextPage),
+                                                                );
+                                                            }}
                                                             className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.nextPage')}
                                                             aria-label={t('pagination.nextPage')}
@@ -7022,19 +7061,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     .total_rows === null ||
                                                                 activeTab.isLoading
                                                             }
-                                                            onClick={() =>
-                                                                runQuery(
-                                                                    undefined,
-                                                                    Math.ceil(
+                                                            onClick={() => {
+                                                                const lastPage = Math.ceil(
+                                                                    activeTab.result!.pagination!
+                                                                        .total_rows! /
                                                                         activeTab.result!
-                                                                            .pagination!
-                                                                            .total_rows! /
-                                                                            activeTab.result!
-                                                                                .pagination!
-                                                                                .page_size,
-                                                                    ),
-                                                                )
-                                                            }
+                                                                            .pagination!.page_size,
+                                                                );
+                                                                requestReload(() =>
+                                                                    runQuery(undefined, lastPage),
+                                                                );
+                                                            }}
                                                             className="hidden @[420px]:block p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.lastPage')}
                                                             aria-label={t('pagination.lastPage')}
@@ -7652,6 +7689,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         />
                     );
                 })()}
+            <ConfirmModal
+                isOpen={isDiscardEditsConfirmOpen}
+                onClose={cancelReload}
+                title={t('editor.discardPendingEditsTitle')}
+                message={t('editor.discardPendingEditsMessage')}
+                confirmLabel={t('editor.discardPendingEditsConfirm')}
+                onConfirm={confirmReload}
+                variant="warning"
+                initialFocus="cancel"
+            />
             <ConfirmModal
                 isOpen={hasPendingSqlFileClose}
                 onClose={cancelPendingTabClosure}
