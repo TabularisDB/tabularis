@@ -325,7 +325,7 @@ async fn list_and_cancel_sessions_with_non_default_role_from_startup_script() {
         database: DatabaseSelection::Single("information_schema".into()),
         ssl_mode: Some("required".into()),
         connection_id: Some(format!("test-sessions-role-{suffix}")),
-        startup_script: Some(format!("SET ROLE '{role_name}'")),
+        startup_script: Some(format!("SET /* retain session role */ ROLE '{role_name}'")),
         ..Default::default()
     };
 

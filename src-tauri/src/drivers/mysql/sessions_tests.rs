@@ -116,15 +116,28 @@ fn extracts_only_set_role_statements_from_startup_script() {
     let script = "
         -- activate monitoring role
         SET ROLE 'session_admin';
+        SET /* retain session role */ ROLE 'review_reader';
+        SET/*inline*/ROLE 'compact_role';
+        SET -- line comment
+            ROLE 'after_line_comment';
+        SET # hash comment
+            ROLE ALL;
         INSERT INTO audit_log (note) VALUES ('SET ROLE fake;');
         /* another role */
         set   role ALL EXCEPT 'restricted';
         SET DEFAULT ROLE ALL TO CURRENT_USER;
+        SET ROLE_OTHER = 1;
         SET @x = 1;
     ";
     let stmts = extract_set_role_statements(script);
-    assert_eq!(stmts.len(), 2);
+    assert_eq!(stmts.len(), 6);
     assert!(stmts[0].contains("SET ROLE 'session_admin'"));
-    assert!(stmts[1].contains("set   role ALL EXCEPT 'restricted'"));
+    assert!(stmts[1].contains("SET /* retain session role */ ROLE 'review_reader'"));
+    assert!(stmts[2].contains("SET/*inline*/ROLE 'compact_role'"));
+    assert!(stmts[3].contains("ROLE 'after_line_comment'"));
+    assert!(stmts[4].contains("ROLE ALL"));
+    assert!(stmts[5].contains("set   role ALL EXCEPT 'restricted'"));
     assert!(extract_set_role_statements("INSERT INTO t VALUES (1)").is_empty());
+    assert!(extract_set_role_statements("SET /* comment */").is_empty());
+    assert!(extract_set_role_statements("SET ROLE").is_empty());
 }

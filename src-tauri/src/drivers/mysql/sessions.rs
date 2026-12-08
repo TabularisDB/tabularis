@@ -99,14 +99,33 @@ fn strip_leading_sql_trivia(mut s: &str) -> &str {
     }
 }
 
+fn take_leading_sql_keyword(s: &str) -> Option<(&str, &str)> {
+    let s = strip_leading_sql_trivia(s);
+    let end = s
+        .bytes()
+        .position(|b| !(b.is_ascii_alphanumeric() || b == b'_'))
+        .unwrap_or(s.len());
+    if end == 0 {
+        return None;
+    }
+    Some((&s[..end], &s[end..]))
+}
+
 fn is_set_role_statement(stmt: &str) -> bool {
-    let stripped = strip_leading_sql_trivia(stmt);
-    let mut tokens = stripped.split_whitespace();
-    matches!(
-        (tokens.next(), tokens.next()),
-        (Some(first), Some(second))
-            if first.eq_ignore_ascii_case("SET") && second.eq_ignore_ascii_case("ROLE")
-    )
+    let Some((first, rest)) = take_leading_sql_keyword(stmt) else {
+        return false;
+    };
+    if !first.eq_ignore_ascii_case("SET") {
+        return false;
+    }
+    let Some((second, after_role)) = take_leading_sql_keyword(rest) else {
+        return false;
+    };
+    if !second.eq_ignore_ascii_case("ROLE") {
+        return false;
+    }
+    let after_role = strip_leading_sql_trivia(after_role);
+    !after_role.is_empty() && !after_role.starts_with('=')
 }
 
 pub(super) fn extract_set_role_statements(script: &str) -> Vec<String> {
