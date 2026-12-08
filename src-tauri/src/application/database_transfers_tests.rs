@@ -504,6 +504,52 @@ fn streams_sql_statements_and_ignores_line_comments() {
 }
 
 #[test]
+fn bounds_each_statement_and_line_but_not_the_whole_script() {
+    // Each statement is 10 bytes plus a newline; the script is far over the limit.
+    let script = "SELECT 01;\n".repeat(50);
+    let mut stream = SqlStatementStream::with_limit(
+        BufReader::new(gzip_reader(Cursor::new(gzip(script.as_bytes())))),
+        11,
+    );
+    let mut statements = 0;
+    while let Some(statement) = stream.next_statement().unwrap() {
+        assert_eq!(statement, "SELECT 01;");
+        statements += 1;
+    }
+    assert_eq!(statements, 50);
+
+    let too_long: [(&str, &[u8]); 4] = [
+        ("comment without a newline", b"-- xxxxxxxxxxxxxxxxxxxx"),
+        ("comment line", b"-- xxxxxxxxxxxxxxxxxxxx\nSELECT 1;\n"),
+        ("one long line", b"SELECT 'xxxxxxxxxxxxxxxx';\n"),
+        ("statement over several lines", b"SELECT\n1,\n2,\n3,\n4;\n"),
+    ];
+    for (label, input) in too_long {
+        let mut stream = SqlStatementStream::with_limit(
+            BufReader::new(gzip_reader(Cursor::new(gzip(input)))),
+            11,
+        );
+        let error = loop {
+            match stream.next_statement() {
+                Ok(Some(_)) => continue,
+                Ok(None) => panic!("{label}: no error"),
+                Err(error) => break error,
+            }
+        };
+        assert!(
+            error.contains("exceeds the 11 byte import limit"),
+            "{label}: {error}"
+        );
+    }
+
+    let mut stream = SqlStatementStream::with_limit(Cursor::new(vec![b'S', 0xff, b';']), 11);
+    assert_eq!(
+        stream.next_statement().unwrap_err(),
+        "stream did not contain valid UTF-8"
+    );
+}
+
+#[test]
 fn reads_the_first_sql_file_from_a_zip_upload() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("database.zip");
@@ -836,7 +882,10 @@ async fn plugin_without_whole_file_import_streams_gzip_without_extracting_it() {
         match request.method.as_str() {
             "get_database_sql_capabilities" => Ok(serde_json::Value::Null),
             "execute_query" => {
-                let query = request.params["query"].as_str().unwrap_or_default().to_string();
+                let query = request.params["query"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
                 recorded
                     .lock()
                     .unwrap()
@@ -868,8 +917,14 @@ async fn plugin_without_whole_file_import_streams_gzip_without_extracting_it() {
     result.unwrap();
     let executed = executed.lock().unwrap();
     assert_eq!(executed.len(), 3, "{executed:?}");
-    assert!(executed[0].0.starts_with("CREATE TABLE users"), "{executed:?}");
-    assert!(executed.iter().all(|(_, files)| *files == 0), "{executed:?}");
+    assert!(
+        executed[0].0.starts_with("CREATE TABLE users"),
+        "{executed:?}"
+    );
+    assert!(
+        executed.iter().all(|(_, files)| *files == 0),
+        "{executed:?}"
+    );
     assert_eq!(leftover_import_files(directory.path()), 0);
 }
 
