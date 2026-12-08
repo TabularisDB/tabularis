@@ -1,6 +1,7 @@
 import {describe, it, expect} from 'vitest';
 import {buildConnectionUrl, type ConnectionUrlSource} from '@/utils/connectionUrl';
 import {parseConnectionString, type ConnectionStringDriver} from '@/utils/connectionStringParser';
+import {sanitizeLocalFilePath} from '@/utils/fsPath';
 import type {DriverCapabilities} from '@/types/plugins';
 
 function capabilities(overrides: Partial<DriverCapabilities>): DriverCapabilities {
@@ -339,13 +340,24 @@ describe('connectionUrl', () => {
             },
         );
 
-        it('should keep the spaces of a SQLite path and import it back unchanged', () => {
-            const result = buildConnectionUrl(
-                params({driver: 'sqlite', database: ' /home/me/a b.db'}),
-                DRIVERS,
-            );
-            expect(result).toEqual({success: true, url: 'sqlite:///%20/home/me/a%20b.db'});
-        });
+        it.each([
+            [' /home/me/a b.db', 'sqlite:////home/me/a%20b.db', '/home/me/a b.db'],
+            ['"/tmp/x y.db"', 'sqlite:////tmp/x%20y.db', '/tmp/x y.db'],
+            ['file:///tmp/z%20z.db', 'sqlite:////tmp/z%20z.db', '/tmp/z z.db'],
+            ['/data/a#1 %b.db', 'sqlite:////data/a%231%20%25b.db', '/data/a#1 %b.db'],
+        ])(
+            'should copy the SQLite path %j as the file the app opens and import it back to it',
+            (saved, url, opened) => {
+                const result = buildConnectionUrl(
+                    params({driver: 'sqlite', database: saved}),
+                    DRIVERS,
+                );
+                expect(result).toEqual({success: true, url});
+                const parsed = parseConnectionString(url, DRIVERS);
+                expect(parsed.success && parsed.params.database).toBe(opened);
+                expect(sanitizeLocalFilePath(saved)).toBe(opened);
+            },
+        );
 
         it('should leave out a user name or database that is only spaces', () => {
             expect(build({host: 'h', username: '   ', database: '  '})).toBe('postgres://h');

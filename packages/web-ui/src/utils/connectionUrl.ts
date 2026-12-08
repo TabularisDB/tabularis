@@ -4,6 +4,7 @@
  */
 
 import {getConnectionStringProtocol, type ConnectionStringDriver} from './connectionStringParser';
+import {sanitizeLocalFilePath} from './fsPath';
 
 /** The saved connection fields a URL is built from. */
 export interface ConnectionUrlSource {
@@ -142,7 +143,10 @@ export function buildConnectionUrl(
     const {protocol} = resolved;
 
     if (resolved.local) {
-        const path = getDatabase(params);
+        // The file the app opens: the backend cleans a local path the same way
+        // (outer spaces and quotes, `file:` URIs) before it opens it, so the URL
+        // names that file for other tools too, and imports back to it.
+        const path = sanitizeLocalFilePath(getDatabase(params));
         if (!path) return {success: false, reason: 'missing_path'};
         // `sqlite:///relative.db` and `sqlite:////absolute.db`: the importer drops
         // the one slash that follows the empty authority.
