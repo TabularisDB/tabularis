@@ -2366,8 +2366,9 @@ all other errors stop the operation. Built-in drivers default to that path.
 Connection parameters are supplied directly before metadata specialization, so
 new database creation does not first require a successful attachment to that target.
 Desktop file paths come from the native chooser; browser requests still use opaque
-session-owned upload/download tokens. ZIP imports pass the extracted SQL file
-while retaining its cleanup guard. No browser client supplies a server file path.
+session-owned upload/download tokens. ZIP and gzip (`.sql.gz`) imports pass the extracted SQL
+file while retaining its cleanup guard; a file matching your `native_backup.extension`
+is passed as-is even when it is gzip-compressed. No browser client supplies a server file path.
 
 Whole-file import/export RPCs do not inherit the ordinary 120-second plugin
 timeout. Explicit global or per-plugin call timeouts still apply, including
