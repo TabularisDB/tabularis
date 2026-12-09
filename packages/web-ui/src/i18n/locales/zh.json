@@ -2530,26 +2530,26 @@
       "reportNoOutput": "尚无输出。请运行笔记本以加载结果。",
       "reportEmpty": "此报告中未包含任何单元格。",
       "scalarRef": {
-          "syntaxHint": "输入 {{ 插入 SQL 标量值：{{value:cell_1.column}} 或 {{value:alias.column}}",
-          "helpLabel": "帮助",
-          "helpToggle": "切换标量引用语法帮助",
-          "helpDescription": "在 Markdown 中引用单行 SQL 单元格结果。使用 cell_N.column 或唯一单元格别名。",
-          "helpExample": "示例：{{value:cell_1.total}} 或 {{value:revenue_summary.\"total revenue\"}}",
-          "suggestionsLabel": "标量引用建议",
-          "outdatedShort": "已过期",
-          "outdatedTooltip": "引用的 SQL 单元格查询自上次运行后已更改",
-          "notRun": "[{{target}}: 未运行]",
-          "loading": "[{{target}}: 运行中…]",
-          "error": "[{{target}}: 错误]",
-          "noRows": "[{{target}}: 无行]",
-          "multipleRows": "[{{target}}: {{count}} 行（预期 1 行）]",
-          "missingColumn": "[{{target}}: 缺少列 \"{{column}}\"]",
-          "ambiguousColumn": "[{{target}}: 列 \"{{column}}\" 存在歧义]",
-          "missingCell": "[{{target}}: 未找到]",
-          "ambiguousCell": "[{{target}}: 单元格名称存在歧义]",
-          "notSqlCell": "[{{target}}: 不是 SQL 单元格]",
-          "invalid": "[无效引用: {{raw}}]",
-          "cellLabel": "单元格 {{number}}"
+        "syntaxHint": "输入 {{ 插入 SQL 标量值：{{value:cell_1.column}} 或 {{value:alias.column}}",
+        "helpLabel": "帮助",
+        "helpToggle": "切换标量引用语法帮助",
+        "helpDescription": "在 Markdown 中引用单行 SQL 单元格结果。使用 cell_N.column 或唯一单元格别名。",
+        "helpExample": "示例：{{value:cell_1.total}} 或 {{value:revenue_summary.\"total revenue\"}}",
+        "suggestionsLabel": "标量引用建议",
+        "outdatedShort": "已过期",
+        "outdatedTooltip": "引用的 SQL 单元格查询自上次运行后已更改",
+        "notRun": "[{{target}}: 未运行]",
+        "loading": "[{{target}}: 运行中…]",
+        "error": "[{{target}}: 错误]",
+        "noRows": "[{{target}}: 无行]",
+        "multipleRows": "[{{target}}: {{count}} 行（预期 1 行）]",
+        "missingColumn": "[{{target}}: 缺少列 \"{{column}}\"]",
+        "ambiguousColumn": "[{{target}}: 列 \"{{column}}\" 存在歧义]",
+        "missingCell": "[{{target}}: 未找到]",
+        "ambiguousCell": "[{{target}}: 单元格名称存在歧义]",
+        "notSqlCell": "[{{target}}: 不是 SQL 单元格]",
+        "invalid": "[无效引用: {{raw}}]",
+        "cellLabel": "单元格 {{number}}"
       }
     },
     "querySelection": {
@@ -3701,7 +3701,6 @@
     "resultsListLabel": "搜索结果",
     "openInEditor": "在编辑器中打开",
     "selectToPreview": "从列表中选择一项以预览",
-
     "linesOmitted": "... 已省略 {{count}} 行 ..."
   },
   "aiInline": {
@@ -3876,5 +3875,42 @@
     "kindBoolean": "布尔值",
     "kindEnum": "枚举",
     "kindForeignKey": "外键"
+  },
+  "serverSessions": {
+    "tabTitle": "会话",
+    "title": "服务器会话",
+    "searchPlaceholder": "按用户、主机、数据库或查询筛选…",
+    "activeOnly": "仅活动会话",
+    "refresh": "刷新",
+    "loading": "正在加载服务器会话…",
+    "empty": "未找到活动会话。",
+    "currentBadge": "当前",
+    "viewFullQuery": "完整 SQL",
+    "cancelQuery": "取消查询",
+    "terminateSession": "终止",
+    "readOnlyNotice": "只读连接",
+    "readOnlyBlocked": "只读连接上已禁用",
+    "currentSessionWarning": "这是 Tabularis 自身的会话。中断它可能会影响当前连接。",
+    "columns": {
+      "id": "ID",
+      "user": "用户",
+      "host": "客户端主机",
+      "database": "数据库",
+      "state": "状态",
+      "duration": "持续时间",
+      "statement": "当前语句",
+      "actions": "操作"
+    },
+    "queryModal": {
+      "title": "会话 #{{id}} — 当前语句"
+    },
+    "confirmCancel": {
+      "title": "取消正在运行的查询？",
+      "message": "取消会话 #{{id}}（用户：{{user}}）上的活动查询？会话本身将保持打开。"
+    },
+    "confirmTerminate": {
+      "title": "终止服务器会话？",
+      "message": "终止会话 #{{id}}（用户：{{user}}）？其当前查询和连接将被强制关闭。"
+    }
   }
 }

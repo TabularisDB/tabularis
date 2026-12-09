@@ -2634,26 +2634,26 @@
       "reportNoOutput": "No output yet. Run the notebook to load results.",
       "reportEmpty": "No cells are included in this report.",
       "scalarRef": {
-          "syntaxHint": "Type {{ to insert a SQL scalar: {{value:cell_1.column}} or {{value:alias.column}}",
-          "helpLabel": "Help",
-          "helpToggle": "Toggle scalar reference syntax help",
-          "helpDescription": "Reference a single-row SQL cell value in Markdown. Use cell_N.column or a unique cell alias.",
-          "helpExample": "Example: {{value:cell_1.total}} or {{value:revenue_summary.\"total revenue\"}}",
-          "suggestionsLabel": "Scalar reference suggestions",
-          "outdatedShort": "outdated",
-          "outdatedTooltip": "Referenced SQL cell query changed since its last run",
-          "notRun": "[{{target}}: not run]",
-          "loading": "[{{target}}: running…]",
-          "error": "[{{target}}: error]",
-          "noRows": "[{{target}}: no rows]",
-          "multipleRows": "[{{target}}: {{count}} rows (expected 1)]",
-          "missingColumn": "[{{target}}: missing column \"{{column}}\"]",
-          "ambiguousColumn": "[{{target}}: ambiguous column \"{{column}}\"]",
-          "missingCell": "[{{target}}: not found]",
-          "ambiguousCell": "[{{target}}: ambiguous cell name]",
-          "notSqlCell": "[{{target}}: not a SQL cell]",
-          "invalid": "[invalid reference: {{raw}}]",
-          "cellLabel": "Cell {{number}}"
+        "syntaxHint": "Type {{ to insert a SQL scalar: {{value:cell_1.column}} or {{value:alias.column}}",
+        "helpLabel": "Help",
+        "helpToggle": "Toggle scalar reference syntax help",
+        "helpDescription": "Reference a single-row SQL cell value in Markdown. Use cell_N.column or a unique cell alias.",
+        "helpExample": "Example: {{value:cell_1.total}} or {{value:revenue_summary.\"total revenue\"}}",
+        "suggestionsLabel": "Scalar reference suggestions",
+        "outdatedShort": "outdated",
+        "outdatedTooltip": "Referenced SQL cell query changed since its last run",
+        "notRun": "[{{target}}: not run]",
+        "loading": "[{{target}}: running…]",
+        "error": "[{{target}}: error]",
+        "noRows": "[{{target}}: no rows]",
+        "multipleRows": "[{{target}}: {{count}} rows (expected 1)]",
+        "missingColumn": "[{{target}}: missing column \"{{column}}\"]",
+        "ambiguousColumn": "[{{target}}: ambiguous column \"{{column}}\"]",
+        "missingCell": "[{{target}}: not found]",
+        "ambiguousCell": "[{{target}}: ambiguous cell name]",
+        "notSqlCell": "[{{target}}: not a SQL cell]",
+        "invalid": "[invalid reference: {{raw}}]",
+        "cellLabel": "Cell {{number}}"
       }
     },
     "querySelection": {
@@ -3901,7 +3901,6 @@
     "resultsListLabel": "Search results",
     "openInEditor": "Open in Editor",
     "selectToPreview": "Select a match from the list to preview",
-
     "linesOmitted": "... {{count}} lines omitted ..."
   },
   "aiInline": {
@@ -4076,5 +4075,42 @@
     "kindBoolean": "Boolean",
     "kindEnum": "Enum values",
     "kindForeignKey": "Foreign key sample"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessions",
+    "title": "Server Sessions",
+    "searchPlaceholder": "Filter by user, host, database, or query…",
+    "activeOnly": "Active only",
+    "refresh": "Refresh",
+    "loading": "Loading server sessions…",
+    "empty": "No active sessions found.",
+    "currentBadge": "Current",
+    "viewFullQuery": "Full SQL",
+    "cancelQuery": "Cancel query",
+    "terminateSession": "Terminate",
+    "readOnlyNotice": "Read-only connection",
+    "readOnlyBlocked": "Blocked on read-only connections",
+    "currentSessionWarning": "This is Tabularis's own session. Interrupting it may disrupt the current connection.",
+    "columns": {
+      "id": "ID",
+      "user": "User",
+      "host": "Client Host",
+      "database": "Database",
+      "state": "State",
+      "duration": "Duration",
+      "statement": "Current Statement",
+      "actions": "Actions"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Current Statement"
+    },
+    "confirmCancel": {
+      "title": "Cancel running query?",
+      "message": "Cancel the active query on session #{{id}} (user: {{user}})? The session itself will remain open."
+    },
+    "confirmTerminate": {
+      "title": "Terminate server session?",
+      "message": "Terminate session #{{id}} (user: {{user}})? Its current query and connection will be forcefully closed."
+    }
   }
 }

@@ -2599,26 +2599,26 @@
       "reportNoOutput": "Chưa có kết quả. Chạy notebook để tải dữ liệu.",
       "reportEmpty": "Không có ô nào được bao gồm trong báo cáo này.",
       "scalarRef": {
-          "syntaxHint": "Nhập {{ để chèn giá trị vô hướng SQL: {{value:cell_1.column}} hoặc {{value:alias.column}}",
-          "helpLabel": "Trợ giúp",
-          "helpToggle": "Bật/tắt trợ giúp cú pháp tham chiếu vô hướng",
-          "helpDescription": "Tham chiếu giá trị ô SQL một dòng trong Markdown. Dùng cell_N.column hoặc bí danh ô duy nhất.",
-          "helpExample": "Ví dụ: {{value:cell_1.total}} hoặc {{value:revenue_summary.\"total revenue\"}}",
-          "suggestionsLabel": "Gợi ý tham chiếu vô hướng",
-          "outdatedShort": "lỗi thời",
-          "outdatedTooltip": "Truy vấn của ô SQL được tham chiếu đã thay đổi kể từ lần chạy cuối",
-          "notRun": "[{{target}}: chưa chạy]",
-          "loading": "[{{target}}: đang chạy…]",
-          "error": "[{{target}}: lỗi]",
-          "noRows": "[{{target}}: không có dòng]",
-          "multipleRows": "[{{target}}: {{count}} dòng (cần 1)]",
-          "missingColumn": "[{{target}}: thiếu cột \"{{column}}\"]",
-          "ambiguousColumn": "[{{target}}: cột \"{{column}}\" mơ hồ]",
-          "missingCell": "[{{target}}: không tìm thấy]",
-          "ambiguousCell": "[{{target}}: tên ô mơ hồ]",
-          "notSqlCell": "[{{target}}: không phải ô SQL]",
-          "invalid": "[tham chiếu không hợp lệ: {{raw}}]",
-          "cellLabel": "Ô {{number}}"
+        "syntaxHint": "Nhập {{ để chèn giá trị vô hướng SQL: {{value:cell_1.column}} hoặc {{value:alias.column}}",
+        "helpLabel": "Trợ giúp",
+        "helpToggle": "Bật/tắt trợ giúp cú pháp tham chiếu vô hướng",
+        "helpDescription": "Tham chiếu giá trị ô SQL một dòng trong Markdown. Dùng cell_N.column hoặc bí danh ô duy nhất.",
+        "helpExample": "Ví dụ: {{value:cell_1.total}} hoặc {{value:revenue_summary.\"total revenue\"}}",
+        "suggestionsLabel": "Gợi ý tham chiếu vô hướng",
+        "outdatedShort": "lỗi thời",
+        "outdatedTooltip": "Truy vấn của ô SQL được tham chiếu đã thay đổi kể từ lần chạy cuối",
+        "notRun": "[{{target}}: chưa chạy]",
+        "loading": "[{{target}}: đang chạy…]",
+        "error": "[{{target}}: lỗi]",
+        "noRows": "[{{target}}: không có dòng]",
+        "multipleRows": "[{{target}}: {{count}} dòng (cần 1)]",
+        "missingColumn": "[{{target}}: thiếu cột \"{{column}}\"]",
+        "ambiguousColumn": "[{{target}}: cột \"{{column}}\" mơ hồ]",
+        "missingCell": "[{{target}}: không tìm thấy]",
+        "ambiguousCell": "[{{target}}: tên ô mơ hồ]",
+        "notSqlCell": "[{{target}}: không phải ô SQL]",
+        "invalid": "[tham chiếu không hợp lệ: {{raw}}]",
+        "cellLabel": "Ô {{number}}"
       }
     },
     "querySelection": {
@@ -3834,7 +3834,6 @@
     "resultsListLabel": "Kết quả tìm kiếm",
     "openInEditor": "Mở trong Trình soạn thảo",
     "selectToPreview": "Chọn một kết quả để xem trước",
-
     "linesOmitted": "... đã ẩn {{count}} dòng ..."
   },
   "aiInline": {
@@ -4009,5 +4008,42 @@
     "kindBoolean": "Boolean",
     "kindEnum": "Enum",
     "kindForeignKey": "Khóa ngoại"
+  },
+  "serverSessions": {
+    "tabTitle": "Phiên làm việc",
+    "title": "Phiên máy chủ",
+    "searchPlaceholder": "Lọc theo người dùng, máy chủ, cơ sở dữ liệu hoặc truy vấn…",
+    "activeOnly": "Chỉ đang hoạt động",
+    "refresh": "Làm mới",
+    "loading": "Đang tải các phiên máy chủ…",
+    "empty": "Không tìm thấy phiên nào đang hoạt động.",
+    "currentBadge": "Hiện tại",
+    "viewFullQuery": "SQL đầy đủ",
+    "cancelQuery": "Hủy truy vấn",
+    "terminateSession": "Ngắt phiên",
+    "readOnlyNotice": "Kết nối chỉ đọc",
+    "readOnlyBlocked": "Bị chặn trên kết nối chỉ đọc",
+    "currentSessionWarning": "Đây là phiên của chính Tabularis. Việc ngắt phiên này có thể ảnh hưởng đến kết nối hiện tại.",
+    "columns": {
+      "id": "ID",
+      "user": "Người dùng",
+      "host": "Máy khách",
+      "database": "Cơ sở dữ liệu",
+      "state": "Trạng thái",
+      "duration": "Thời lượng",
+      "statement": "Câu lệnh hiện tại",
+      "actions": "Thao tác"
+    },
+    "queryModal": {
+      "title": "Phiên #{{id}} — Câu lệnh hiện tại"
+    },
+    "confirmCancel": {
+      "title": "Hủy truy vấn đang chạy?",
+      "message": "Hủy truy vấn đang hoạt động trên phiên #{{id}} (người dùng: {{user}})? Bản thân phiên vẫn được giữ mở."
+    },
+    "confirmTerminate": {
+      "title": "Ngắt phiên máy chủ?",
+      "message": "Ngắt phiên #{{id}} (người dùng: {{user}})? Truy vấn hiện tại và kết nối của nó sẽ bị đóng cưỡng bức."
+    }
   }
 }

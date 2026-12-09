@@ -2625,26 +2625,26 @@
       "reportNoOutput": "Nessun risultato ancora. Esegui il notebook per caricare i dati.",
       "reportEmpty": "Nessuna cella è inclusa in questo report.",
       "scalarRef": {
-          "syntaxHint": "Digita {{ per inserire uno scalare SQL: {{value:cell_1.column}} o {{value:alias.column}}",
-          "helpLabel": "Aiuto",
-          "helpToggle": "Mostra o nascondi la guida alla sintassi dei riferimenti scalari",
-          "helpDescription": "Fai riferimento a un valore SQL a riga singola in Markdown. Usa cell_N.colonna o un alias univoco.",
-          "helpExample": "Esempio: {{value:cell_1.total}} o {{value:revenue_summary.\"total revenue\"}}",
-          "suggestionsLabel": "Suggerimenti per riferimenti scalari",
-          "outdatedShort": "obsoleto",
-          "outdatedTooltip": "La query della cella SQL è cambiata dall’ultima esecuzione",
-          "notRun": "[{{target}}: non eseguita]",
-          "loading": "[{{target}}: in esecuzione…]",
-          "error": "[{{target}}: errore]",
-          "noRows": "[{{target}}: nessuna riga]",
-          "multipleRows": "[{{target}}: {{count}} righe (attesa 1)]",
-          "missingColumn": "[{{target}}: colonna \"{{column}}\" mancante]",
-          "ambiguousColumn": "[{{target}}: colonna \"{{column}}\" ambigua]",
-          "missingCell": "[{{target}}: non trovata]",
-          "ambiguousCell": "[{{target}}: nome cella ambiguo]",
-          "notSqlCell": "[{{target}}: non è una cella SQL]",
-          "invalid": "[riferimento non valido: {{raw}}]",
-          "cellLabel": "Cella {{number}}"
+        "syntaxHint": "Digita {{ per inserire uno scalare SQL: {{value:cell_1.column}} o {{value:alias.column}}",
+        "helpLabel": "Aiuto",
+        "helpToggle": "Mostra o nascondi la guida alla sintassi dei riferimenti scalari",
+        "helpDescription": "Fai riferimento a un valore SQL a riga singola in Markdown. Usa cell_N.colonna o un alias univoco.",
+        "helpExample": "Esempio: {{value:cell_1.total}} o {{value:revenue_summary.\"total revenue\"}}",
+        "suggestionsLabel": "Suggerimenti per riferimenti scalari",
+        "outdatedShort": "obsoleto",
+        "outdatedTooltip": "La query della cella SQL è cambiata dall’ultima esecuzione",
+        "notRun": "[{{target}}: non eseguita]",
+        "loading": "[{{target}}: in esecuzione…]",
+        "error": "[{{target}}: errore]",
+        "noRows": "[{{target}}: nessuna riga]",
+        "multipleRows": "[{{target}}: {{count}} righe (attesa 1)]",
+        "missingColumn": "[{{target}}: colonna \"{{column}}\" mancante]",
+        "ambiguousColumn": "[{{target}}: colonna \"{{column}}\" ambigua]",
+        "missingCell": "[{{target}}: non trovata]",
+        "ambiguousCell": "[{{target}}: nome cella ambiguo]",
+        "notSqlCell": "[{{target}}: non è una cella SQL]",
+        "invalid": "[riferimento non valido: {{raw}}]",
+        "cellLabel": "Cella {{number}}"
       }
     },
     "querySelection": {
@@ -3797,7 +3797,6 @@
     "resultsListLabel": "Risultati della ricerca",
     "openInEditor": "Apri nell'editor",
     "selectToPreview": "Seleziona una corrispondenza per visualizzare l'anteprima",
-
     "linesOmitted": "... {{count}} righe omesse ..."
   },
   "aiInline": {
@@ -3972,5 +3971,42 @@
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
     "kindForeignKey": "Chiave esterna"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessioni",
+    "title": "Sessioni del server",
+    "searchPlaceholder": "Filtra per utente, host, database o query…",
+    "activeOnly": "Solo attive",
+    "refresh": "Aggiorna",
+    "loading": "Caricamento delle sessioni del server…",
+    "empty": "Nessuna sessione attiva trovata.",
+    "currentBadge": "Corrente",
+    "viewFullQuery": "SQL completo",
+    "cancelQuery": "Annulla query",
+    "terminateSession": "Termina",
+    "readOnlyNotice": "Connessione di sola lettura",
+    "readOnlyBlocked": "Bloccato sulle connessioni di sola lettura",
+    "currentSessionWarning": "Questa è la sessione di Tabularis. Interromperla potrebbe disturbare la connessione corrente.",
+    "columns": {
+      "id": "ID",
+      "user": "Utente",
+      "host": "Host client",
+      "database": "Database",
+      "state": "Stato",
+      "duration": "Durata",
+      "statement": "Istruzione corrente",
+      "actions": "Azioni"
+    },
+    "queryModal": {
+      "title": "Sessione #{{id}} — Istruzione corrente"
+    },
+    "confirmCancel": {
+      "title": "Annullare la query in esecuzione?",
+      "message": "Annullare la query attiva nella sessione #{{id}} (utente: {{user}})? La sessione rimarrà aperta."
+    },
+    "confirmTerminate": {
+      "title": "Terminare la sessione del server?",
+      "message": "Terminare la sessione #{{id}} (utente: {{user}})? La query corrente e la connessione verranno chiuse forzatamente."
+    }
   }
 }

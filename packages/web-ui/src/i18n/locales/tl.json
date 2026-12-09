@@ -2588,26 +2588,26 @@
       "reportNoOutput": "Wala pang output. Patakbuhin ang notebook upang mag-load ng mga resulta.",
       "reportEmpty": "Walang mga cell na kasama sa ulat na ito.",
       "scalarRef": {
-          "syntaxHint": "I-type ang {{ para maglagay ng SQL scalar: {{value:cell_1.column}} o {{value:alias.column}}",
-          "helpLabel": "Tulong",
-          "helpToggle": "I-toggle ang tulong sa syntax ng scalar reference",
-          "helpDescription": "Mag-reference ng single-row SQL cell value sa Markdown. Gamitin ang cell_N.column o natatanging cell alias.",
-          "helpExample": "Halimbawa: {{value:cell_1.total}} o {{value:revenue_summary.\"total revenue\"}}",
-          "suggestionsLabel": "Mga suhestiyon sa scalar reference",
-          "outdatedShort": "luma na",
-          "outdatedTooltip": "Nagbago ang query ng naka-reference na SQL cell mula noong huling pagtakbo",
-          "notRun": "[{{target}}: hindi pa tumakbo]",
-          "loading": "[{{target}}: tumatakbo…]",
-          "error": "[{{target}}: error]",
-          "noRows": "[{{target}}: walang row]",
-          "multipleRows": "[{{target}}: {{count}} row (1 lang ang inaasahan)]",
-          "missingColumn": "[{{target}}: nawawalang column \"{{column}}\"]",
-          "ambiguousColumn": "[{{target}}: malabong column \"{{column}}\"]",
-          "missingCell": "[{{target}}: hindi mahanap]",
-          "ambiguousCell": "[{{target}}: malabong pangalan ng cell]",
-          "notSqlCell": "[{{target}}: hindi SQL cell]",
-          "invalid": "[maling reference: {{raw}}]",
-          "cellLabel": "Cell {{number}}"
+        "syntaxHint": "I-type ang {{ para maglagay ng SQL scalar: {{value:cell_1.column}} o {{value:alias.column}}",
+        "helpLabel": "Tulong",
+        "helpToggle": "I-toggle ang tulong sa syntax ng scalar reference",
+        "helpDescription": "Mag-reference ng single-row SQL cell value sa Markdown. Gamitin ang cell_N.column o natatanging cell alias.",
+        "helpExample": "Halimbawa: {{value:cell_1.total}} o {{value:revenue_summary.\"total revenue\"}}",
+        "suggestionsLabel": "Mga suhestiyon sa scalar reference",
+        "outdatedShort": "luma na",
+        "outdatedTooltip": "Nagbago ang query ng naka-reference na SQL cell mula noong huling pagtakbo",
+        "notRun": "[{{target}}: hindi pa tumakbo]",
+        "loading": "[{{target}}: tumatakbo…]",
+        "error": "[{{target}}: error]",
+        "noRows": "[{{target}}: walang row]",
+        "multipleRows": "[{{target}}: {{count}} row (1 lang ang inaasahan)]",
+        "missingColumn": "[{{target}}: nawawalang column \"{{column}}\"]",
+        "ambiguousColumn": "[{{target}}: malabong column \"{{column}}\"]",
+        "missingCell": "[{{target}}: hindi mahanap]",
+        "ambiguousCell": "[{{target}}: malabong pangalan ng cell]",
+        "notSqlCell": "[{{target}}: hindi SQL cell]",
+        "invalid": "[maling reference: {{raw}}]",
+        "cellLabel": "Cell {{number}}"
       }
     },
     "querySelection": {
@@ -3782,7 +3782,6 @@
     "resultsListLabel": "Mga resulta ng paghahanap",
     "openInEditor": "Buksan sa Editor",
     "selectToPreview": "Pumili ng tugma sa listahan upang i-preview",
-
     "linesOmitted": "... {{count}} linya ang nilaktawan ..."
   },
   "aiInline": {
@@ -3957,5 +3956,42 @@
     "kindBoolean": "Boolean",
     "kindEnum": "Enum",
     "kindForeignKey": "Foreign key"
+  },
+  "serverSessions": {
+    "tabTitle": "Mga Session",
+    "title": "Mga Session ng Server",
+    "searchPlaceholder": "I-filter ayon sa user, host, database, o query…",
+    "activeOnly": "Aktibo lang",
+    "refresh": "I-refresh",
+    "loading": "Nilo-load ang mga session ng server…",
+    "empty": "Walang nakitang aktibong session.",
+    "currentBadge": "Kasalukuyan",
+    "viewFullQuery": "Buong SQL",
+    "cancelQuery": "Kanselahin ang query",
+    "terminateSession": "Wakasan",
+    "readOnlyNotice": "Read-only na koneksyon",
+    "readOnlyBlocked": "Nakabloke sa mga read-only na koneksyon",
+    "currentSessionWarning": "Ito ang sariling session ng Tabularis. Maaaring maapektuhan ang kasalukuyang koneksyon kung ititigil ito.",
+    "columns": {
+      "id": "ID",
+      "user": "User",
+      "host": "Client Host",
+      "database": "Database",
+      "state": "Estado",
+      "duration": "Tagal",
+      "statement": "Kasalukuyang Statement",
+      "actions": "Mga Aksyon"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Kasalukuyang Statement"
+    },
+    "confirmCancel": {
+      "title": "Kanselahin ang tumatakbong query?",
+      "message": "Kanselahin ang aktibong query sa session #{{id}} (user: {{user}})? Mananatiling bukas ang session."
+    },
+    "confirmTerminate": {
+      "title": "Wakasan ang server session?",
+      "message": "Wakasan ang session #{{id}} (user: {{user}})? Sapilitang isasara ang kasalukuyang query at koneksyon nito."
+    }
   }
 }

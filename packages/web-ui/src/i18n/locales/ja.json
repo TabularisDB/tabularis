@@ -2568,26 +2568,26 @@
       "reportNoOutput": "まだ出力がありません。ノートブックを実行して結果を読み込んでください。",
       "reportEmpty": "このレポートに含まれるセルがありません。",
       "scalarRef": {
-          "syntaxHint": "{{ を入力して SQL スカラー値を挿入: {{value:cell_1.column}} または {{value:alias.column}}",
-          "helpLabel": "ヘルプ",
-          "helpToggle": "スカラー参照構文のヘルプを切り替え",
-          "helpDescription": "Markdown 内で 1 行の SQL セル値を参照します。cell_N.column または一意のセルエイリアスを使用します。",
-          "helpExample": "例: {{value:cell_1.total}} または {{value:revenue_summary.\"total revenue\"}}",
-          "suggestionsLabel": "スカラー参照の候補",
-          "outdatedShort": "古い結果",
-          "outdatedTooltip": "参照先の SQL セルのクエリが前回の実行から変更されています",
-          "notRun": "[{{target}}: 未実行]",
-          "loading": "[{{target}}: 実行中…]",
-          "error": "[{{target}}: エラー]",
-          "noRows": "[{{target}}: 行なし]",
-          "multipleRows": "[{{target}}: {{count}} 行 (1 行のみ有効)]",
-          "missingColumn": "[{{target}}: 列 \"{{column}}\" がありません]",
-          "ambiguousColumn": "[{{target}}: 列 \"{{column}}\" が曖昧です]",
-          "missingCell": "[{{target}}: 見つかりません]",
-          "ambiguousCell": "[{{target}}: セル名が曖昧です]",
-          "notSqlCell": "[{{target}}: SQL セルではありません]",
-          "invalid": "[無効な参照: {{raw}}]",
-          "cellLabel": "セル {{number}}"
+        "syntaxHint": "{{ を入力して SQL スカラー値を挿入: {{value:cell_1.column}} または {{value:alias.column}}",
+        "helpLabel": "ヘルプ",
+        "helpToggle": "スカラー参照構文のヘルプを切り替え",
+        "helpDescription": "Markdown 内で 1 行の SQL セル値を参照します。cell_N.column または一意のセルエイリアスを使用します。",
+        "helpExample": "例: {{value:cell_1.total}} または {{value:revenue_summary.\"total revenue\"}}",
+        "suggestionsLabel": "スカラー参照の候補",
+        "outdatedShort": "古い結果",
+        "outdatedTooltip": "参照先の SQL セルのクエリが前回の実行から変更されています",
+        "notRun": "[{{target}}: 未実行]",
+        "loading": "[{{target}}: 実行中…]",
+        "error": "[{{target}}: エラー]",
+        "noRows": "[{{target}}: 行なし]",
+        "multipleRows": "[{{target}}: {{count}} 行 (1 行のみ有効)]",
+        "missingColumn": "[{{target}}: 列 \"{{column}}\" がありません]",
+        "ambiguousColumn": "[{{target}}: 列 \"{{column}}\" が曖昧です]",
+        "missingCell": "[{{target}}: 見つかりません]",
+        "ambiguousCell": "[{{target}}: セル名が曖昧です]",
+        "notSqlCell": "[{{target}}: SQL セルではありません]",
+        "invalid": "[無効な参照: {{raw}}]",
+        "cellLabel": "セル {{number}}"
       }
     },
     "querySelection": {
@@ -3784,7 +3784,6 @@
     "resultsListLabel": "検索結果",
     "openInEditor": "エディタで開く",
     "selectToPreview": "プレビューする項目をリストから選択",
-
     "linesOmitted": "... {{count}} 行省略 ..."
   },
   "aiInline": {
@@ -3959,5 +3958,42 @@
     "kindBoolean": "真偽値",
     "kindEnum": "Enum",
     "kindForeignKey": "外部キー"
+  },
+  "serverSessions": {
+    "tabTitle": "セッション",
+    "title": "サーバーセッション",
+    "searchPlaceholder": "ユーザー、ホスト、データベース、クエリで絞り込み…",
+    "activeOnly": "アクティブのみ",
+    "refresh": "更新",
+    "loading": "サーバーセッションを読み込み中…",
+    "empty": "アクティブなセッションが見つかりません。",
+    "currentBadge": "現在",
+    "viewFullQuery": "全文 SQL",
+    "cancelQuery": "クエリをキャンセル",
+    "terminateSession": "終了",
+    "readOnlyNotice": "読み取り専用接続",
+    "readOnlyBlocked": "読み取り専用接続では実行できません",
+    "currentSessionWarning": "これは Tabularis 自身のセッションです。中断すると現在の接続に影響する可能性があります。",
+    "columns": {
+      "id": "ID",
+      "user": "ユーザー",
+      "host": "クライアントホスト",
+      "database": "データベース",
+      "state": "状態",
+      "duration": "経過時間",
+      "statement": "現在のステートメント",
+      "actions": "操作"
+    },
+    "queryModal": {
+      "title": "セッション #{{id}} — 現在のステートメント"
+    },
+    "confirmCancel": {
+      "title": "実行中のクエリをキャンセルしますか？",
+      "message": "セッション #{{id}}（ユーザー: {{user}}）の実行中のクエリをキャンセルしますか？セッション自体は開いたままになります。"
+    },
+    "confirmTerminate": {
+      "title": "サーバーセッションを終了しますか？",
+      "message": "セッション #{{id}}（ユーザー: {{user}}）を終了しますか？現在のクエリと接続は強制的に閉じられます。"
+    }
   }
 }

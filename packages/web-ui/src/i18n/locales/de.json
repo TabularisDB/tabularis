@@ -2563,26 +2563,26 @@
       "reportNoOutput": "Noch keine Ausgabe. Führen Sie das Notebook aus, um Ergebnisse zu laden.",
       "reportEmpty": "Keine Zellen sind in diesem Bericht enthalten.",
       "scalarRef": {
-          "syntaxHint": "Tippe {{ um einen SQL-Skalar einzufügen: {{value:cell_1.column}} oder {{value:alias.column}}",
-          "helpLabel": "Hilfe",
-          "helpToggle": "Syntaxhilfe für Skalarreferenzen umschalten",
-          "helpDescription": "Referenziere einen einzeiligen SQL-Zellenwert in Markdown. Nutze cell_N.spalte oder einen eindeutigen Alias.",
-          "helpExample": "Beispiel: {{value:cell_1.total}} oder {{value:revenue_summary.\"total revenue\"}}",
-          "suggestionsLabel": "Vorschläge für Skalarreferenzen",
-          "outdatedShort": "veraltet",
-          "outdatedTooltip": "Die SQL-Abfrage der referenzierten Zelle wurde seit dem letzten Lauf geändert",
-          "notRun": "[{{target}}: nicht ausgeführt]",
-          "loading": "[{{target}}: wird ausgeführt…]",
-          "error": "[{{target}}: Fehler]",
-          "noRows": "[{{target}}: keine Zeilen]",
-          "multipleRows": "[{{target}}: {{count}} Zeilen (1 erwartet)]",
-          "missingColumn": "[{{target}}: Spalte \"{{column}}\" fehlt]",
-          "ambiguousColumn": "[{{target}}: mehrdeutige Spalte \"{{column}}\"]",
-          "missingCell": "[{{target}}: nicht gefunden]",
-          "ambiguousCell": "[{{target}}: mehrdeutiger Zellenname]",
-          "notSqlCell": "[{{target}}: keine SQL-Zelle]",
-          "invalid": "[ungültige Referenz: {{raw}}]",
-          "cellLabel": "Zelle {{number}}"
+        "syntaxHint": "Tippe {{ um einen SQL-Skalar einzufügen: {{value:cell_1.column}} oder {{value:alias.column}}",
+        "helpLabel": "Hilfe",
+        "helpToggle": "Syntaxhilfe für Skalarreferenzen umschalten",
+        "helpDescription": "Referenziere einen einzeiligen SQL-Zellenwert in Markdown. Nutze cell_N.spalte oder einen eindeutigen Alias.",
+        "helpExample": "Beispiel: {{value:cell_1.total}} oder {{value:revenue_summary.\"total revenue\"}}",
+        "suggestionsLabel": "Vorschläge für Skalarreferenzen",
+        "outdatedShort": "veraltet",
+        "outdatedTooltip": "Die SQL-Abfrage der referenzierten Zelle wurde seit dem letzten Lauf geändert",
+        "notRun": "[{{target}}: nicht ausgeführt]",
+        "loading": "[{{target}}: wird ausgeführt…]",
+        "error": "[{{target}}: Fehler]",
+        "noRows": "[{{target}}: keine Zeilen]",
+        "multipleRows": "[{{target}}: {{count}} Zeilen (1 erwartet)]",
+        "missingColumn": "[{{target}}: Spalte \"{{column}}\" fehlt]",
+        "ambiguousColumn": "[{{target}}: mehrdeutige Spalte \"{{column}}\"]",
+        "missingCell": "[{{target}}: nicht gefunden]",
+        "ambiguousCell": "[{{target}}: mehrdeutiger Zellenname]",
+        "notSqlCell": "[{{target}}: keine SQL-Zelle]",
+        "invalid": "[ungültige Referenz: {{raw}}]",
+        "cellLabel": "Zelle {{number}}"
       }
     },
     "querySelection": {
@@ -3769,7 +3769,6 @@
     "resultsListLabel": "Suchergebnisse",
     "openInEditor": "Im Editor öffnen",
     "selectToPreview": "Wählen Sie einen Treffer für die Vorschau aus",
-
     "linesOmitted": "... {{count}} Zeilen ausgelassen ..."
   },
   "aiInline": {
@@ -3944,5 +3943,42 @@
     "kindBoolean": "Boolean",
     "kindEnum": "Enum-Werte",
     "kindForeignKey": "Fremdschlüssel"
+  },
+  "serverSessions": {
+    "tabTitle": "Sitzungen",
+    "title": "Serversitzungen",
+    "searchPlaceholder": "Nach Benutzer, Host, Datenbank oder Abfrage filtern…",
+    "activeOnly": "Nur aktive",
+    "refresh": "Aktualisieren",
+    "loading": "Serversitzungen werden geladen…",
+    "empty": "Keine aktiven Sitzungen gefunden.",
+    "currentBadge": "Aktuell",
+    "viewFullQuery": "Vollständiges SQL",
+    "cancelQuery": "Abfrage abbrechen",
+    "terminateSession": "Beenden",
+    "readOnlyNotice": "Schreibgeschützte Verbindung",
+    "readOnlyBlocked": "Bei schreibgeschützten Verbindungen blockiert",
+    "currentSessionWarning": "Dies ist die eigene Sitzung von Tabularis. Das Unterbrechen kann die aktuelle Verbindung beeinträchtigen.",
+    "columns": {
+      "id": "ID",
+      "user": "Benutzer",
+      "host": "Client-Host",
+      "database": "Datenbank",
+      "state": "Status",
+      "duration": "Dauer",
+      "statement": "Aktuelle Anweisung",
+      "actions": "Aktionen"
+    },
+    "queryModal": {
+      "title": "Sitzung #{{id}} — Aktuelle Anweisung"
+    },
+    "confirmCancel": {
+      "title": "Laufende Abfrage abbrechen?",
+      "message": "Aktive Abfrage in Sitzung #{{id}} (Benutzer: {{user}}) abbrechen? Die Sitzung selbst bleibt geöffnet."
+    },
+    "confirmTerminate": {
+      "title": "Serversitzung beenden?",
+      "message": "Sitzung #{{id}} (Benutzer: {{user}}) beenden? Die aktuelle Abfrage und Verbindung werden sofort geschlossen."
+    }
   }
 }
