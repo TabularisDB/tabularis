@@ -3974,5 +3974,42 @@
         "searchActions": "搜尋操作",
         "toggleSidebar": "切換側邊欄",
         "toggleRightSidebar": "切換右側邊欄"
+    },
+    "serverSessions": {
+        "tabTitle": "工作階段",
+        "title": "伺服器工作階段",
+        "searchPlaceholder": "依使用者、主機、資料庫或查詢篩選…",
+        "activeOnly": "僅限作用中",
+        "refresh": "重新整理",
+        "loading": "正在載入伺服器工作階段…",
+        "empty": "找不到作用中的工作階段。",
+        "currentBadge": "目前",
+        "viewFullQuery": "完整 SQL",
+        "cancelQuery": "取消查詢",
+        "terminateSession": "終止",
+        "readOnlyNotice": "唯讀連線",
+        "readOnlyBlocked": "在唯讀連線上已封鎖",
+        "currentSessionWarning": "這是 Tabularis 本身的工作階段。中斷它可能會影響目前的連線。",
+        "columns": {
+            "id": "ID",
+            "user": "使用者",
+            "host": "用戶端主機",
+            "database": "資料庫",
+            "state": "狀態",
+            "duration": "持續時間",
+            "statement": "目前陳述式",
+            "actions": "操作"
+        },
+        "queryModal": {
+            "title": "工作階段 #{{id}} — 目前陳述式"
+        },
+        "confirmCancel": {
+            "title": "取消執行中的查詢？",
+            "message": "取消工作階段 #{{id}}（使用者：{{user}}）上作用中的查詢？工作階段本身將保持開啟。"
+        },
+        "confirmTerminate": {
+            "title": "終止伺服器工作階段？",
+            "message": "終止工作階段 #{{id}}（使用者：{{user}}）？其目前的查詢與連線將被強制關閉。"
+        }
     }
 }
