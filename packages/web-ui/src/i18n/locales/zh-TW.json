@@ -889,6 +889,8 @@
             "rowDensityCompact": "緊湊",
             "defaultSortDirection": "預設排序方向",
             "defaultSortDirectionDesc": "首次點選欄標題時的初始排序順序。",
+            "rememberTableLayout": "記住資料表版面配置",
+            "rememberTableLayoutDesc": "重新開啟資料表時還原隱藏欄、欄寬、排序與結構化篩選條件。",
             "sortAscending": "升序",
             "sortDescending": "降序",
             "fontFamily": "結果字型",
@@ -1274,12 +1276,6 @@
                             "label": "時區",
                             "description": "連線建立後傳送給 MySQL 的工作階段時區。"
                         }
-                    },
-                    "postgres": {
-                        "poolMaxSize": {
-                            "label": "連線池最大大小",
-                            "description": "連線池中保留的 PostgreSQL 連線最大數量。"
-                        }
                     }
                 }
             },
@@ -1303,6 +1299,7 @@
             "runQueryEditor": "執行查詢（編輯器中）",
             "runAll": "執行所有語句",
             "runAllEditor": "執行所有語句（編輯器中）",
+            "runStatementAndAdvance": "執行目前語句並移至下一句（編輯器中）",
             "tabSwitcher": "切換標籤",
             "copySelection": "複製選區",
             "toggleSidebar": "切換側邊欄",
@@ -1784,9 +1781,18 @@
         "waiting": "正在等待您的安全金鑰 — 觸控以確認。"
     },
     "dateInput": {
-        "useShownValue": "使用此值"
+        "useShownValue": "使用此值",
+        "day": "日",
+        "month": "月"
     },
     "dataGrid": {
+        "columnOrder": {
+            "moveLeft": "將欄位向左移動",
+            "moveRight": "將欄位向右移動",
+            "moveUp": "將欄位向上移動",
+            "moveDown": "將欄位向下移動",
+            "reset": "重設欄位順序"
+        },
         "columnVisibility": {
             "hideColumn": "隱藏欄位",
             "hideColumns_one": "隱藏 {{count}} 個欄位",
@@ -1884,6 +1890,7 @@
         "freezeThroughRow": "凍結至此列",
         "unfreezeRows": "取消凍結列",
         "resetColumnWidths": "重設欄寬",
+        "resetLayout": "重設版面配置",
         "copySelectedColumns": "複製選取欄（{{count}}）",
         "copyRangeN": "複製範圍（{{rows}}×{{cols}}）",
         "copyAllRows": "複製全部（{{count}}）",
@@ -2061,6 +2068,7 @@
         "copyWithoutComments": "複製不含註解的 SQL",
         "runStatement": "執行目前語句",
         "runAll": "全部執行",
+        "runStatementAndAdvance": "執行目前語句並移至下一句",
         "export": "匯出",
         "connected": "已連線",
         "disconnected": "已斷開",
@@ -3547,55 +3555,6 @@
         "updateConfirm": "更新到 v{{version}}",
         "alreadyInstalled": "版本 {{version}} 已安裝。"
     },
-    "migration": {
-        "banner": {
-            "nudge": "試試新的 PostgreSQL 外掛 —內建 PostgreSQL 驅動程式正在退役。外掛功能相同且更新更快。",
-            "nudgeWithDate": "試試新的 PostgreSQL 外掛 —內建 PostgreSQL 驅動程式正在退役（暫定 {{date}}）。外掛功能相同且更新更快。",
-            "offline": "PostgreSQL 外掛無法下載 —下次啟動時會重試。如果持續出現，請檢查您的連線或網路。",
-            "reviewConnections": "檢視連線"
-        },
-        "switchToPlugin": "切換到外掛",
-        "switchToBuiltin": "切回內建驅動程式",
-        "confirm": {
-            "title": "切換到外掛？",
-            "message": "將 {{name}} 切換到 PostgreSQL 外掛？如果目前已連線，將斷開連線並使用外掛重新開啟。",
-            "uriMessage": "將 {{name}} 切換到 PostgreSQL 外掛？儲存在鑰匙圈中的連線字串不會被帶過來 —您需要重新輸入才能重新連線。",
-            "confirmLabel": "切換",
-            "confirmLabelUri": "切換並稍後重新輸入",
-            "undoTitle": "切回內建驅動程式？",
-            "undoMessage": "將 {{name}} 切回內建 PostgreSQL 驅動程式？如果目前已連線，將斷開連線並使用內建驅動程式重新開啟。",
-            "undoConfirmLabel": "切回"
-        },
-        "toast": {
-            "success": "已將 {{name}} 切換到 PostgreSQL 外掛。",
-            "connectionFailure": "無法使用外掛連線到 {{name}}：{{error}}",
-            "connectionFailurePreexisting": "無法使用任一驅動程式連線到 {{name}}：{{error}}。這不是外掛的問題——切換到外掛的操作已保留。",
-            "processFailureWithError": "PostgreSQL 外掛未啟動：{{error}}。這與 {{name}} 無關 —未嘗試連線。",
-            "processFailure": "PostgreSQL 外掛未啟動。這與 {{name}} 無關 —未嘗試連線。",
-            "failed": "無法將 {{name}} 切換到外掛：{{error}}",
-            "undo": "復原",
-            "undoFailed": "無法將 {{name}} 切換回內建驅動程式：{{error}}",
-            "reportIssue": "報告問題"
-        },
-        "checklist": {
-            "title": "檢視連線",
-            "subtitle_one": "還有 {{count}} 個連線使用內建驅動程式",
-            "subtitle_other": "還有 {{count}} 個連線使用內建驅動程式",
-            "migrateSelected_one": "遷移已選的 {{count}} 個",
-            "migrateSelected_other": "遷移已選的 {{count}} 個",
-            "reportThisGap": "報告此問題",
-            "alreadyReported": "已報告",
-            "testing": "正在測試連線…",
-            "uriWarning": "儲存在鑰匙圈中的連線字串不會被帶過來 —遷移後需要重新輸入。",
-            "noGaps": "沒有需要檢視的連線。",
-            "close": "關閉",
-            "migratingNotice": "即使關閉此視窗，遷移仍會繼續。",
-            "gap": {
-                "ssl": "使用 SSL/TLS，外掛尚不支援",
-                "connection_uri": "使用連線字串，外掛尚不支援"
-            }
-        }
-    },
     "connectionCatalogue": {
         "searchPlaceholder": "搜尋資料庫…",
         "clearSearch": "清除搜尋",
@@ -4006,5 +3965,42 @@
         "searchActions": "搜尋操作",
         "toggleSidebar": "切換側邊欄",
         "toggleRightSidebar": "切換右側邊欄"
+    },
+    "serverSessions": {
+        "tabTitle": "工作階段",
+        "title": "伺服器工作階段",
+        "searchPlaceholder": "依使用者、主機、資料庫或查詢篩選…",
+        "activeOnly": "僅限作用中",
+        "refresh": "重新整理",
+        "loading": "正在載入伺服器工作階段…",
+        "empty": "找不到作用中的工作階段。",
+        "currentBadge": "目前",
+        "viewFullQuery": "完整 SQL",
+        "cancelQuery": "取消查詢",
+        "terminateSession": "終止",
+        "readOnlyNotice": "唯讀連線",
+        "readOnlyBlocked": "在唯讀連線上已封鎖",
+        "currentSessionWarning": "這是 Tabularis 本身的工作階段。中斷它可能會影響目前的連線。",
+        "columns": {
+            "id": "ID",
+            "user": "使用者",
+            "host": "用戶端主機",
+            "database": "資料庫",
+            "state": "狀態",
+            "duration": "持續時間",
+            "statement": "目前陳述式",
+            "actions": "操作"
+        },
+        "queryModal": {
+            "title": "工作階段 #{{id}} — 目前陳述式"
+        },
+        "confirmCancel": {
+            "title": "取消執行中的查詢？",
+            "message": "取消工作階段 #{{id}}（使用者：{{user}}）上作用中的查詢？工作階段本身將保持開啟。"
+        },
+        "confirmTerminate": {
+            "title": "終止伺服器工作階段？",
+            "message": "終止工作階段 #{{id}}（使用者：{{user}}）？其目前的查詢與連線將被強制關閉。"
+        }
     }
 }

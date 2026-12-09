@@ -113,6 +113,8 @@ export interface DriverCapabilities {
     readonly?: boolean;
     /** Implements the protected execute_read_only_query RPC. Defaults to false. */
     read_only_queries?: boolean;
+    /** Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so tables can be copied row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to false. */
+    table_copy?: boolean;
     /** Offers "Export table to SQL" on table nodes. Defaults to true; non-SQL plugins set false. */
     table_export?: boolean;
     /** Offers "Import table from SQL" on database and schema nodes. Defaults to true; ignored (off) when readonly. */
@@ -123,6 +125,7 @@ export interface DriverCapabilities {
     triggers?: boolean;
     /** Supports listing and managing server accounts (users, grants). Defaults to false. */
     user_management?: boolean;
+    server_sessions?: boolean;
     /** Supports managing stored routines (run with parameters, create from template, edit, drop). Defaults to false. */
     routine_management?: boolean;
     /** Versioned native routine debugger protocol. Omitted means unsupported. */
@@ -281,7 +284,8 @@ export interface PluginManifest {
      * Used during paste/import to resolve map_inferred_type() locally. */
     type_mappings?: Record<string, string>;
     /** UI slot declarations. External drivers declaring `connection-modal.setup`
-     * own onboarding and hide generic SQL fields even when their UI fails to load. */
+     * own onboarding and hide generic SQL fields even when their UI fails to load.
+     * `connection-modal.actions` adds optional setup actions to the standard creation form. */
     ui_extensions?: UIExtensionManifestEntry[];
     /** Deprecation notice for a built-in driver being retired in favour of a
      * plugin. Absent/undefined for non-deprecated drivers. */

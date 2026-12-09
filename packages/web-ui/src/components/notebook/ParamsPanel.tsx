@@ -122,20 +122,16 @@ function ParamValueControl({
         const options = normalizeParamOptions(row.options ?? []);
         return (
             <CompactSelect
-                aria-label={label}
-                aria-invalid={invalid || undefined}
-                aria-describedby={describedBy}
+                ariaLabel={label}
+                invalid={invalid}
+                ariaDescribedBy={describedBy}
                 value={row.value}
-                onChange={(e) => onValueChange(e.target.value)}
-                className="font-mono"
-            >
-                {!options.includes(row.value) && <option value={row.value}>{row.value}</option>}
-                {options.map((option) => (
-                    <option key={option} value={option}>
-                        {option}
-                    </option>
-                ))}
-            </CompactSelect>
+                options={[...(options.includes(row.value) ? [] : [row.value]), ...options].map(
+                    (option) => ({value: option, label: option}),
+                )}
+                onChange={onValueChange}
+                mono
+            />
         );
     }
     return (
@@ -208,27 +204,28 @@ function ParamRow({
                     @{param.name}
                 </span>
                 <CompactSelect
-                    aria-label={t('editor.notebook.params.type')}
+                    ariaLabel={t('editor.notebook.params.type')}
                     value={!row.type ? 'raw' : hasKnownType ? row.type : UNKNOWN_TYPE_OPTION}
-                    onChange={(e) => changeType(e.target.value)}
+                    options={[
+                        {value: 'raw', label: t('editor.notebook.params.types.raw')},
+                        ...PARAM_TYPES.map((type) => ({
+                            value: type,
+                            label: t(`editor.notebook.params.types.${type}`),
+                            disabled: !typedSupported && type !== row.type,
+                        })),
+                        ...(row.type && !hasKnownType
+                            ? [
+                                  {
+                                      value: UNKNOWN_TYPE_OPTION,
+                                      label: `${t('editor.notebook.params.types.unknown')} (${row.type})`,
+                                      disabled: true,
+                                  },
+                              ]
+                            : []),
+                    ]}
+                    onChange={changeType}
                     disabled={!typedSupported && !row.type}
-                >
-                    <option value="raw">{t('editor.notebook.params.types.raw')}</option>
-                    {PARAM_TYPES.map((type) => (
-                        <option
-                            key={type}
-                            value={type}
-                            disabled={!typedSupported && type !== row.type}
-                        >
-                            {t(`editor.notebook.params.types.${type}`)}
-                        </option>
-                    ))}
-                    {row.type && !hasKnownType && (
-                        <option value={UNKNOWN_TYPE_OPTION} disabled>
-                            {`${t('editor.notebook.params.types.unknown')} (${row.type})`}
-                        </option>
-                    )}
-                </CompactSelect>
+                />
                 <span className="text-[10px] text-muted">=</span>
                 <ParamValueControl
                     row={row}

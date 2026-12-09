@@ -1,4 +1,5 @@
 import {toErrorMessage} from '@/utils/errors';
+import {Select} from '@/components/ui/Select';
 import {useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useId} from 'react';
 import {useAutoRefresh} from '@/hooks/useAutoRefresh';
 import {hasPendingTableEdits, tableRefreshIdentity} from '@/utils/autoRefresh';
@@ -112,6 +113,7 @@ import {
     Check,
     BookOpen,
     UsersRound,
+    Activity,
     Pencil,
     Pin,
     PinOff,
@@ -130,7 +132,8 @@ import {
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
 import {TableToolbar} from '@/components/ui/TableToolbar';
-import {DataGrid, type DataGridCommandTarget} from '@/components/ui/DataGrid';
+import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
+import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
 import {ErrorDisplay} from '@/components/ui/ErrorDisplay';
 import {buildFixQueryPrompt} from '@/utils/aiFixPrompt';
@@ -165,7 +168,7 @@ import {
     statementLabel,
     type Statement,
 } from '@/utils/sql';
-import type {DialectInput} from '@/utils/sqlSplitter';
+import {findNextStatementStart, optionsFor, type DialectInput} from '@/utils/sqlSplitter';
 import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import {canStripSqlComments, stripSqlComments} from '@/utils/stripSqlComments';
 import {resolveRunTarget, type RunContext} from '@/utils/runTarget';
@@ -185,6 +188,7 @@ import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
+import {useColumnOrder} from '@/hooks/useColumnOrder';
 import {notifyQueryFinished} from '@/utils/queryNotification';
 import {
     buildSyncPayload,
@@ -209,6 +213,7 @@ import {PluginWorkspaceView} from '@/components/plugins/PluginWorkspaceView';
 import {inlineSchema, inlineTables} from '@/utils/aiInlineCompletion';
 import {NotebookView} from '@/components/notebook/NotebookView';
 import {UserManagementView} from '@/components/users/UserManagementView';
+import {ServerSessionsView} from '@/components/sessions/ServerSessionsView';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
@@ -285,8 +290,25 @@ import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {createRequestId} from '@/api/errors';
 import {downloadGeneratedFile, downloadTextFile} from '@/utils/fileDownloads';
 import {useUiState} from '@/hooks/useUiState';
-import {UI_STATE_KEYS} from '@/utils/uiStateStore';
+import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
 import {DEFAULT_EDITOR_PANEL_HEIGHT, resolveEditorPanelHeight} from '@/utils/editorPanelHeight';
+import {useTableLayout} from '@/hooks/useTableLayout';
+import {
+    getTableLayout,
+    hiddenIndicesToNames,
+    reconcileStructuredFilters,
+    resolveLayoutHiddenColumns,
+    sanitizeSortClauseForColumns,
+    sanitizeTableLayouts,
+    tableLayoutScope,
+    updateTableLayout,
+} from '@/utils/tableLayout';
+import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
+import {
+    buildStructuredFilterClause,
+    type FilterCombinator,
+    type StructuredFilter,
+} from '@/utils/filterBar';
 
 const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     csv: 'text/csv',
@@ -297,12 +319,15 @@ const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     html: 'text/html',
 };
 
-const CHEVRON_SELECT_STYLE: React.CSSProperties = {
-    backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")`,
-    backgroundRepeat: 'no-repeat',
-    backgroundPosition: 'right center',
+const COPY_FORMAT_OPTIONS: CopyFormat[] = ['csv', 'json', 'sql-insert', 'sql-update', 'markdown'];
+const COPY_FORMAT_LABELS: Record<CopyFormat, string> = {
+    csv: 'CSV',
+    json: 'JSON',
+    'sql-insert': 'SQL INSERT',
+    'sql-update': 'SQL UPDATE',
+    markdown: 'Markdown',
 };
-
+const CSV_DELIMITER_OPTIONS = [',', ';', '\t', '|'];
 // Execution units: one per `GO` batch on T-SQL, one per statement elsewhere.
 function splitBatchQueries(sql: string, dialect: DialectInput): string[] {
     return splitBatches(sql, dialect).map((statement) => statement.text);
@@ -321,6 +346,35 @@ function getStatementAtCursor(
     const offset = model.getOffsetAt(position);
     const statements = split(model.getValue(), dialect);
     return findStatementAtOffset(statements, offset);
+}
+
+interface RunQueryOptions {
+    paramsOverride?: Record<string, string>;
+    filterOverride?: string;
+    sortOverride?: string;
+    limitOverride?: number;
+    preservePendingChanges?: {
+        pendingChanges?: Record<
+            string,
+            {pkOriginalValue: unknown; changes: Record<string, unknown>}
+        >;
+        pendingDeletions?: Record<string, unknown>;
+        pendingInsertions?: Record<string, PendingInsertion>;
+    };
+    /**
+     * Skips tab state (which may not have re-rendered yet) when the page size is
+     * changed and re-run in the same handler; 0 = no pagination.
+     */
+    pageSizeOverride?: number;
+    background?: boolean;
+    automatic?: boolean;
+    /** Called once the run is certain: guards confirmed and parameters filled in. */
+    onAccepted?: () => void;
+    /**
+     * Started from the main window's editor (Run, a gutter button), so it may ask
+     * for parameters there even while the tab's results are shown in a detached window.
+     */
+    fromEditor?: boolean;
 }
 
 interface EditorProps {
@@ -548,6 +602,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         pendingTabId?: string;
         mode: 'run' | 'save' | 'explain' | 'preview';
         pendingMultiQueries?: string[];
+        pendingOnAccepted?: () => void;
     }>({
         isOpen: false,
         sql: '',
@@ -680,6 +735,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const isNotebookTab = activeTab?.type === 'notebook';
     // Users tabs render full-height like notebooks: no SQL toolbar, no results panel.
     const isUsersTab = activeTab?.type === 'users';
+    const isSessionsTab = activeTab?.type === 'sessions';
     const isPluginWorkspaceTab = activeTab?.type === 'plugin-workspace';
     // Grid | Chart toggle for a query tab's single result (table tabs keep the grid).
     const resultChartEnabled =
@@ -688,6 +744,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const showResultChart = resultChartEnabled && resultChart.view === 'chart';
     // Columns hidden in the active tab's grid (#1299).
     const resultHiddenColumns = useHiddenColumns(
+        activeTab?.id ?? null,
+        activeTab?.result?.columns ?? [],
+    );
+    const resultColumnOrder = useColumnOrder(
         activeTab?.id ?? null,
         activeTab?.result?.columns ?? [],
     );
@@ -891,6 +951,102 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         activeSchema,
     );
 
+    const rememberTableLayout = settings.rememberTableLayout !== false;
+    const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
+    const activeTableLayout = useTableLayout(
+        activeConnectionId,
+        activeTableLayoutDatabase,
+        activeTabQuerySchema ?? null,
+        isTableTab ? (activeTab?.activeTable ?? null) : null,
+        {enabled: rememberTableLayout},
+    );
+    const [layoutResetVersionByTab, setLayoutResetVersionByTab] = useState<Record<string, number>>(
+        {},
+    );
+    const bumpTabLayoutVersion = useCallback((tabId: string) => {
+        setLayoutResetVersionByTab((prev) => ({...prev, [tabId]: (prev[tabId] ?? 0) + 1}));
+    }, []);
+    const activeTabLayoutVersion = activeTab ? (layoutResetVersionByTab[activeTab.id] ?? 0) : 0;
+    const layoutRestoreGenerationRef = useRef<Record<string, number>>({});
+
+    const activeHiddenColumns = useMemo(() => {
+        if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
+            return resolveLayoutHiddenColumns(
+                activeTableLayout.layout,
+                activeTab.result?.columns ?? [],
+            );
+        }
+        return resultHiddenColumns.hidden;
+    }, [
+        isTableTab,
+        activeTab?.activeTable,
+        activeTab?.result?.columns,
+        rememberTableLayout,
+        activeTableLayout.layout,
+        resultHiddenColumns.hidden,
+    ]);
+
+    const handleHiddenColumnsChange = useCallback(
+        (next: ReadonlySet<number>) => {
+            if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
+                const columns = activeTab.result?.columns ?? [];
+                activeTableLayout.savePatch({
+                    hiddenColumns: hiddenIndicesToNames(columns, next),
+                });
+                return;
+            }
+            resultHiddenColumns.setHidden(next);
+        },
+        [
+            isTableTab,
+            activeTab?.activeTable,
+            activeTab?.result?.columns,
+            rememberTableLayout,
+            activeTableLayout,
+            resultHiddenColumns,
+        ],
+    );
+
+    const handleTableColumnWidthChange = useCallback(
+        (columnName: string, width: number) => {
+            if (
+                !isTableTab ||
+                !activeTab?.activeTable ||
+                !rememberTableLayout ||
+                !activeConnectionId
+            )
+                return;
+            const scope = tableLayoutScope(
+                activeTableLayoutDatabase,
+                activeTabQuerySchema ?? null,
+                activeTab.activeTable,
+            );
+            const currentAll = sanitizeTableLayouts(
+                uiStateStore.get<unknown>(UI_STATE_KEYS.tableLayouts.key, {}),
+            );
+            const currentWidths =
+                getTableLayout(currentAll, activeConnectionId, scope)?.columnWidths ?? {};
+            activeTableLayout.savePatch(
+                {columnWidths: {...currentWidths, [columnName]: width}},
+                {debounceMs: 250},
+            );
+        },
+        [
+            isTableTab,
+            activeTab?.activeTable,
+            rememberTableLayout,
+            activeConnectionId,
+            activeTableLayoutDatabase,
+            activeTabQuerySchema,
+            activeTableLayout,
+        ],
+    );
+
+    const handleTableColumnWidthsReset = useCallback(() => {
+        if (!isTableTab || !activeTab?.activeTable || !rememberTableLayout) return;
+        activeTableLayout.savePatch({columnWidths: {}});
+    }, [isTableTab, activeTab?.activeTable, rememberTableLayout, activeTableLayout]);
+
     // Update window title when the active tab changes
     useEffect(() => {
         const updateTitle = async () => {
@@ -969,6 +1125,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // its (now wrong-table) column metadata over the newer run's.
     const queryGenerationRef = useRef<Record<string, number>>({});
     const activeQueryRequestIdsRef = useRef<Set<string>>(new Set());
+    // The "Run statement and move to next" press still waiting on a confirmation.
+    const pendingAdvanceRef = useRef<(() => void) | null>(null);
     // Stable refs for functions used inside Monaco actions (which capture closures at mount time)
     const runQueryRef = useRef<typeof runQuery>(null!);
     const runMultipleQueriesRef = useRef<typeof runMultipleQueries>(null!);
@@ -1244,6 +1402,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 for (const id of tabIds) next.delete(id);
                 return next;
             });
+            setLayoutResetVersionByTab((prev) => {
+                if (!tabIds.some((id) => id in prev)) return prev;
+                const next = {...prev};
+                for (const id of tabIds) delete next[id];
+                return next;
+            });
+            for (const id of tabIds) {
+                delete layoutRestoreGenerationRef.current[id];
+            }
             action();
         };
         if (!hasUnsavedSqlFileTabs(tabsRef.current, tabIds)) {
@@ -1426,28 +1593,19 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             sql?: string,
             pageNum: number = 1,
             tabId?: string,
-            paramsOverride?: Record<string, string>,
-            filterOverride?: string,
-            sortOverride?: string,
-            limitOverride?: number,
-            preservePendingChanges?: {
-                pendingChanges?: Record<
-                    string,
-                    {pkOriginalValue: unknown; changes: Record<string, unknown>}
-                >;
-                pendingDeletions?: Record<string, unknown>;
-                pendingInsertions?: Record<string, PendingInsertion>;
-            },
-            // Skips tab state (which may not have re-rendered yet) when the page
-            // size is changed and re-run in the same handler; 0 = no pagination.
-            pageSizeOverride?: number,
-            // `fromEditor`: started from the main window's editor (Run, a gutter
-            // button), so it may ask for parameters there even while the tab's
-            // results are shown in a detached window.
-            refreshOptions: {background?: boolean; automatic?: boolean; fromEditor?: boolean} = {},
+            {
+                paramsOverride,
+                filterOverride,
+                sortOverride,
+                limitOverride,
+                preservePendingChanges,
+                pageSizeOverride,
+                background: backgroundRefresh = false,
+                automatic: automaticRefresh = false,
+                onAccepted,
+                fromEditor = false,
+            }: RunQueryOptions = {},
         ) => {
-            const backgroundRefresh = refreshOptions.background === true;
-            const automaticRefresh = refreshOptions.automatic === true;
             const targetTabId = tabId || activeTabIdRef.current;
             if (!activeConnectionId || !targetTabId) return;
 
@@ -1529,7 +1687,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     if (missingParams.length > 0) {
                         // The params modal lives in the main window; don't pop it for a run
                         // triggered from a detached window (it would hijack the active tab).
-                        if (!isDetached || refreshOptions.fromEditor) {
+                        if (!isDetached || fromEditor) {
                             setQueryParamsModal({
                                 isOpen: true,
                                 sql: textToRun,
@@ -1537,6 +1695,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 pendingPageNum: pageNum,
                                 pendingTabId: targetTabId,
                                 mode: 'run',
+                                pendingOnAccepted: onAccepted,
                             });
                         }
                         return true;
@@ -1592,6 +1751,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     scrollTopByTabIdRef.current.delete(targetTabId);
                     clearEntryScrollTops(targetTabId);
                 }
+                onAccepted?.();
 
                 const shouldRecordHistory =
                     targetTab?.type === 'console' || targetTab?.type === 'query_builder';
@@ -2186,7 +2346,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 return;
             }
 
-            const tabId = addTab(toFlatMultiDbTabTarget(intent.addTabInput, isMultiDb));
+            const targetTabInput = toFlatMultiDbTabTarget(intent.addTabInput, isMultiDb);
+            const tabId = addTab(targetTabInput);
             if (!tabId) return;
 
             if (intent.execution.patchReadOnlyOnDuplicate) {
@@ -2195,14 +2356,161 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!intent.execution.autoRun) return;
 
             const sql = intent.addTabInput.query;
-            pendingExecutionsRef.current[tabId] = {sql, page: 1};
             const existingTab = tabsRef.current.find((tab) => tab.id === tabId);
+
+            if (
+                targetTabInput.type === 'table' &&
+                targetTabInput.activeTable &&
+                activeConnectionId &&
+                rememberTableLayout &&
+                !existingTab?.result
+            ) {
+                const tableName = targetTabInput.activeTable;
+                const layoutDb = targetTabInput.database ?? activeDatabaseName ?? null;
+                const layoutSchema =
+                    resolveTabQuerySchema(
+                        targetTabInput as Tab,
+                        isMultiDb,
+                        selectedDatabases,
+                        activeSchema,
+                    ) ?? null;
+                const scope = tableLayoutScope(layoutDb, layoutSchema, tableName);
+                const storedAll = sanitizeTableLayouts(
+                    uiStateStore.get<unknown>(UI_STATE_KEYS.tableLayouts.key, {}),
+                );
+                const saved = getTableLayout(storedAll, activeConnectionId, scope);
+                if (saved && (saved.sortClause || (saved.structuredFilters?.length ?? 0) > 0)) {
+                    const effectiveSchema =
+                        activeCapabilities?.schemas === true
+                            ? (layoutSchema ?? undefined)
+                            : undefined;
+                    const effectiveDatabase =
+                        targetTabInput.database ??
+                        (isMultiDb && layoutSchema ? layoutSchema : undefined);
+                    const connId = activeConnectionId;
+                    const restoreGen = (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+                    layoutRestoreGenerationRef.current[tabId] = restoreGen;
+                    const startQueryGen = queryGenerationRef.current[tabId] ?? 0;
+                    void client
+                        .call('get_columns', {
+                            connectionId: connId,
+                            tableName,
+                            ...(effectiveSchema ? {schema: effectiveSchema} : {}),
+                            ...(effectiveDatabase ? {database: effectiveDatabase} : {}),
+                        })
+                        .then((cols) => {
+                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                                if (
+                                    (queryGenerationRef.current[tabId] ?? 0) === startQueryGen &&
+                                    currentTab &&
+                                    currentTab.activeTable === tableName &&
+                                    currentTab.connectionId === connId
+                                ) {
+                                    updateTab(tabId, {columnMetadata: cols});
+                                    if (!currentTab.result && !currentTab.isLoading) {
+                                        runAutoQuery(sql, 1, tabId);
+                                    }
+                                }
+                                return;
+                            }
+                            const colNames = cols.map((c) => c.name);
+                            const reconciled = reconcileStructuredFilters(
+                                saved.structuredFilters ?? [],
+                                colNames,
+                            );
+                            const combinator: FilterCombinator = saved.filterCombinator ?? 'AND';
+                            const sanitizedSort = sanitizeSortClauseForColumns(
+                                saved.sortClause,
+                                colNames,
+                            );
+                            const filterClause = buildStructuredFilterClause(
+                                reconciled.filters,
+                                activeCapabilities ?? activeDriver,
+                                combinator,
+                                'auto',
+                                cols,
+                            );
+
+                            if (reconciled.changed || sanitizedSort !== (saved.sortClause ?? '')) {
+                                const latestAll = sanitizeTableLayouts(
+                                    uiStateStore.get<unknown>(UI_STATE_KEYS.tableLayouts.key, {}),
+                                );
+                                uiStateStore.set(
+                                    UI_STATE_KEYS.tableLayouts.key,
+                                    updateTableLayout(latestAll, connId, scope, {
+                                        structuredFilters: reconciled.filters,
+                                        filterCombinator: combinator,
+                                        sortClause: sanitizedSort,
+                                    }),
+                                );
+                            }
+
+                            updateTab(tabId, {
+                                filterClause,
+                                sortClause: sanitizedSort,
+                                structuredFilters: reconciled.filters,
+                                filterCombinator: combinator,
+                                columnMetadata: cols,
+                            });
+                            bumpTabLayoutVersion(tabId);
+                            setTimeout(() => {
+                                if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                    return;
+                                }
+                                void runQuery(undefined, 1, tabId, {
+                                    filterOverride: filterClause,
+                                    sortOverride: sanitizedSort,
+                                });
+                            }, 0);
+                        })
+                        .catch(() => {
+                            if (layoutRestoreGenerationRef.current[tabId] !== restoreGen) {
+                                const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                                if (
+                                    (queryGenerationRef.current[tabId] ?? 0) === startQueryGen &&
+                                    currentTab &&
+                                    currentTab.activeTable === tableName &&
+                                    currentTab.connectionId === connId &&
+                                    !currentTab.result &&
+                                    !currentTab.isLoading
+                                ) {
+                                    runAutoQuery(sql, 1, tabId);
+                                }
+                                return;
+                            }
+                            pendingExecutionsRef.current[tabId] = {sql, page: 1};
+                            if (tabsRef.current.find((tab) => tab.id === tabId)) {
+                                runAutoQuery(sql, 1, tabId);
+                                delete pendingExecutionsRef.current[tabId];
+                            }
+                        });
+                    return;
+                }
+            }
+
+            pendingExecutionsRef.current[tabId] = {sql, page: 1};
             if (existingTab) {
                 runAutoQuery(sql, 1, tabId);
                 delete pendingExecutionsRef.current[tabId];
             }
         },
-        [activeConnectionId, addTab, isMultiDb, runAutoQuery, updateTab],
+        [
+            activeCapabilities,
+            activeConnectionId,
+            activeDatabaseName,
+            activeDriver,
+            activeSchema,
+            addTab,
+            bumpTabLayoutVersion,
+            client,
+            isMultiDb,
+            rememberTableLayout,
+            runAutoQuery,
+            runQuery,
+            selectedDatabases,
+            updateTab,
+        ],
     );
 
     const openEditorInScope = useCallback(
@@ -2336,17 +2644,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     : 1;
             // The override carries the new size: tab state won't have re-rendered
             // into tabsRef by the time runQuery reads it.
-            runQuery(
-                undefined,
-                newPage,
-                targetTabId,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                newSize,
-            );
+            runQuery(undefined, newPage, targetTabId, {pageSizeOverride: newSize});
         },
         [runQuery, updateTab],
     );
@@ -2865,21 +3163,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // A run started in the main window's editor: page 1, and allowed to ask for
     // parameters even while the tab's results are detached.
     const runFromEditor = useCallback(
-        (sql: string, tabId?: string) =>
-            runQuery(
-                sql,
-                1,
-                tabId,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                {
-                    fromEditor: true,
-                },
-            ),
+        (sql: string, tabId?: string) => runQuery(sql, 1, tabId, {fromEditor: true}),
         [runQuery],
     );
 
@@ -2979,6 +3263,76 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         settings.runStatementUnderCursor,
     ]);
 
+    // Reserves "Run statement and move to next" until the run is accepted or
+    // dropped. A run resumed from the parameters dialog takes the reservation again.
+    const runReserved = useCallback(
+        (
+            sql: string,
+            pageNum: number,
+            tabId: string,
+            params: Record<string, string> | undefined,
+            onAccepted: () => void,
+        ) => {
+            const release = () => {
+                if (pendingAdvanceRef.current === onAccepted) pendingAdvanceRef.current = null;
+            };
+            pendingAdvanceRef.current = onAccepted;
+            runQuery(sql, pageNum, tabId, {
+                paramsOverride: params,
+                fromEditor: true,
+                onAccepted: () => {
+                    release();
+                    onAccepted();
+                },
+            }).finally(release);
+        },
+        [runQuery],
+    );
+
+    // Runs the statement under the cursor through the same runQuery path as
+    // Run statement (which applies the query guard and confirmations), then
+    // steps the cursor to the next statement so a script can be walked
+    // through from the keyboard. The cursor stays put on the last statement
+    // and when the run is cancelled.
+    const handleRunStatementAndAdvance = useCallback(() => {
+        if (!activeTab || !activeConnectionId) return;
+        // The shortcut bypasses the palette, which withholds this on read-only tabs.
+        if (activeTab.readOnly) return;
+        // runQuery lets a second run start while one is in flight, so a quick
+        // second press would send the next statement before the previous one
+        // returned. Wait for it, as the palette does for its run commands.
+        if (activeTab.isLoading) return;
+        // The confirmation leaves focus in the editor, and the cursor has not moved
+        // yet: a second press would queue the same statement and could run it twice.
+        if (pendingAdvanceRef.current || queryParamsModal.isOpen) return;
+        const editor = editorsRef.current[activeTab.id];
+        const model = editor?.getModel();
+        const position = editor?.getPosition();
+        if (!editor || !model || !position) return;
+
+        const sql = model.getValue();
+        const statements = splitBatches(sql, activeDialect);
+        const offset = model.getOffsetAt(position);
+        const statement = findStatementAtOffset(statements, offset);
+        if (!statement) return;
+
+        const nextStart = findNextStatementStart(
+            sql,
+            statements,
+            offset,
+            optionsFor(activeDialect),
+        );
+        const advance = () => {
+            // While a confirmation was open the text may have been edited, or the
+            // editor unmounted (no model): nextStart no longer points at a statement.
+            if (nextStart === undefined || editor.getModel()?.getValue() !== sql) return;
+            const nextPosition = model.getPositionAt(nextStart);
+            editor.setPosition(nextPosition);
+            editor.revealPositionInCenterIfOutsideViewport(nextPosition);
+        };
+        runReserved(statement.text, 1, activeTab.id, undefined, advance);
+    }, [activeTab, activeConnectionId, activeDialect, queryParamsModal.isOpen, runReserved]);
+
     const getEditorCommands = useCallback<NonNullable<CommandScope['getEditorCommands']>>(() => {
         if (!activeTab) return null;
 
@@ -2994,6 +3348,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             aiEnabled: settings.aiEnabled === true,
             labels: {
                 run: runLabel,
+                runStatementAndAdvance: t('editor.runStatementAndAdvance'),
                 runAll: t('editor.runAll'),
                 saveSqlFile: t('editor.saveSqlFile'),
                 closeTab: t('editor.closeTab'),
@@ -3002,6 +3357,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             },
             actions: {
                 run: handleRunButton,
+                runStatementAndAdvance: handleRunStatementAndAdvance,
                 runAll: handleRunAll,
                 saveSqlFile: () => handleSaveSqlFile(activeTab),
                 closeTab: () => handleCloseTab(activeTab.id),
@@ -3020,6 +3376,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         handleCloseTab,
         handleRunAll,
         handleRunButton,
+        handleRunStatementAndAdvance,
         handleSaveSqlFile,
         runLabel,
         settings.aiEnabled,
@@ -3233,18 +3590,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleRefresh = useCallback(() => {
         const currentTab = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
         if (currentTab?.activeTable && activeConnectionId)
-            return runQuery(
-                undefined,
-                currentTab.page,
-                currentTab.id,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                {background: !!currentTab.result},
-            );
+            return runQuery(undefined, currentTab.page, currentTab.id, {
+                background: !!currentTab.result,
+            });
     }, [activeConnectionId, runQuery]);
 
     const refreshSchedule = useMemo(
@@ -3263,18 +3611,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             !detachedTabIds.has(activeTab.id),
         () =>
             activeTab
-                ? runQuery(
-                      undefined,
-                      activeTab.page,
-                      activeTab.id,
-                      undefined,
-                      undefined,
-                      undefined,
-                      undefined,
-                      undefined,
-                      undefined,
-                      {background: true, automatic: true},
-                  )
+                ? runQuery(undefined, activeTab.page, activeTab.id, {
+                      background: true,
+                      automatic: true,
+                  })
                 : false,
         refreshSchedule,
         refreshBlockedByEdits ||
@@ -3313,19 +3653,88 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleToolbarUpdate = useCallback(
         (filter: string, sort: string, limit: number | undefined) => {
-            if (!activeTabIdRef.current) return;
+            const tabId = activeTabIdRef.current;
+            if (!tabId) return;
+            layoutRestoreGenerationRef.current[tabId] =
+                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
 
-            updateTab(activeTabIdRef.current, {
+            const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+            updateTab(tabId, {
                 filterClause: filter,
                 sortClause: sort,
                 limitClause: limit,
             });
 
+            if (
+                currentTab?.type === 'table' &&
+                currentTab.activeTable &&
+                rememberTableLayout &&
+                activeConnectionId
+            ) {
+                activeTableLayout.savePatch({sortClause: sort});
+            }
+
             // Pass values directly to runQuery to avoid race conditions with ref updates
-            runQuery(undefined, 1, undefined, undefined, filter, sort, limit);
+            runQuery(undefined, 1, undefined, {
+                filterOverride: filter,
+                sortOverride: sort,
+                limitOverride: limit,
+            });
         },
-        [updateTab, runQuery],
+        [updateTab, runQuery, rememberTableLayout, activeConnectionId, activeTableLayout],
     );
+
+    const handleStructuredFiltersPersist = useCallback(
+        (filters: StructuredFilter[], combinator: FilterCombinator) => {
+            const tabId = activeTabIdRef.current;
+            if (!tabId) return;
+            layoutRestoreGenerationRef.current[tabId] =
+                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+            updateTab(tabId, {
+                structuredFilters: filters,
+                filterCombinator: combinator,
+            });
+            if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
+                activeTableLayout.savePatch(
+                    {structuredFilters: filters, filterCombinator: combinator},
+                    {debounceMs: 250},
+                );
+            }
+        },
+        [updateTab, isTableTab, activeTab?.activeTable, rememberTableLayout, activeTableLayout],
+    );
+
+    const handleToolbarDraftEdit = useCallback(() => {
+        const tabId = activeTabIdRef.current;
+        if (!tabId) return;
+        layoutRestoreGenerationRef.current[tabId] =
+            (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+    }, []);
+
+    const handleResetTableLayout = useCallback(() => {
+        const tabId = activeTabIdRef.current;
+        if (!tabId) return;
+        layoutRestoreGenerationRef.current[tabId] =
+            (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+        const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+        activeTableLayout.resetLayout();
+        resultHiddenColumns.setHidden(NO_HIDDEN_COLUMNS);
+        bumpTabLayoutVersion(tabId);
+        const hadQueryClauses = Boolean(currentTab?.filterClause || currentTab?.sortClause);
+        updateTab(tabId, {
+            filterClause: '',
+            sortClause: '',
+            structuredFilters: [],
+            filterCombinator: 'AND',
+        });
+        if (hadQueryClauses || (!currentTab?.result && !currentTab?.isLoading)) {
+            void runQuery(undefined, 1, tabId, {
+                filterOverride: '',
+                sortOverride: '',
+                limitOverride: currentTab?.limitClause,
+            });
+        }
+    }, [activeTableLayout, bumpTabLayoutVersion, resultHiddenColumns, updateTab, runQuery]);
 
     // Read-only helper for the filter value picker (issue #869) and the column
     // statistics popover (issues #1001, #1137): runs `task` for the active table
@@ -3479,7 +3888,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // tabs-tracking effect after React commits. Running synchronously here
             // misses the freshly created tab and bails out early.
             setTimeout(() => {
-                runQuery(undefined, 1, newTabId, undefined, filterClause, '', undefined);
+                runQuery(undefined, 1, newTabId, {
+                    filterOverride: filterClause,
+                    sortOverride: '',
+                });
             }, 0);
         },
         [
@@ -4603,20 +5015,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // may contain other statements too (e.g. cursor-driven Run on one of
             // several statements in the same tab), which would re-send all of
             // them together and fail as a single prepared statement.
-            runQuery(
-                undefined,
-                activeTab.page,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                undefined,
-                {
+            runQuery(undefined, activeTab.page, undefined, {
+                preservePendingChanges: {
                     pendingChanges: remainingChanges,
                     pendingDeletions: remainingDeletions,
                     pendingInsertions: remainingInsertions,
                 },
-            );
+            });
         } catch (e) {
             console.error('Batch update failed', e);
             updateActiveTab({isLoading: false});
@@ -4765,7 +5170,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleParamsSubmit = useCallback(
         (values: Record<string, string>) => {
-            const {pendingTabId, mode, sql, pendingPageNum, pendingMultiQueries} = queryParamsModal;
+            const {
+                pendingTabId,
+                mode,
+                sql,
+                pendingPageNum,
+                pendingMultiQueries,
+                pendingOnAccepted,
+            } = queryParamsModal;
             if (!pendingTabId) return;
 
             // Update tab with new params (merge with existing)
@@ -4781,8 +5193,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (mode === 'run') {
                 if (pendingMultiQueries) {
                     runMultipleQueries(pendingMultiQueries, newParams);
+                } else if (pendingOnAccepted) {
+                    runReserved(sql, pendingPageNum, pendingTabId, newParams, pendingOnAccepted);
                 } else {
-                    runQuery(sql, pendingPageNum, pendingTabId, newParams);
+                    runQuery(sql, pendingPageNum, pendingTabId, {paramsOverride: newParams});
                 }
             } else if (mode === 'explain') {
                 setVisualExplainQuery(interpolateQueryParams(sql, newParams, activeDialect));
@@ -4799,6 +5213,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             queryParamsModal,
             updateTab,
             runQuery,
+            runReserved,
             runMultipleQueries,
             previewDmlChanges,
         ],
@@ -5100,13 +5515,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         monaco: monacoInstance,
         schema: activeTabQuerySchema,
         database: activeTab?.database,
-        enabled: !isNotebookTab && !isUsersTab && !isPluginWorkspaceTab,
+        enabled: !isNotebookTab && !isUsersTab && !isSessionsTab && !isPluginWorkspaceTab,
     });
 
     const sqlDiagnostics = useSqlDiagnosticsOptions(activeConnectionId, {
         schema: activeTabQuerySchema,
         database: activeTab?.database,
-        enabled: !isNotebookTab && !isUsersTab,
+        enabled: !isNotebookTab && !isUsersTab && !isSessionsTab,
     });
 
     const inlineCompletion = useMemo(() => {
@@ -5354,12 +5769,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (!activeTab) return;
 
         const {extension, filterName} = getExportFileType('xlsx');
+        const warningMessage = getLoadedRowsWarning(result);
+        const fileName = buildExportFileName({
+            tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
+            extension,
+        });
         try {
-            const warningMessage = getLoadedRowsWarning(result);
-            const fileName = buildExportFileName({
-                tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
-                extension,
-            });
             const usesNativeSaveTarget =
                 platform.negotiation.environment === 'tauri' &&
                 platform.supports('chooseSaveTarget');
@@ -5396,11 +5811,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 status: 'completed',
             }));
         } catch (e) {
-            setExportState((prev) => ({
-                ...prev,
+            // The save dialog can fail before the modal opens, so set the whole state.
+            setExportMenuOpen(false);
+            setExportState({
+                isOpen: true,
                 status: 'error',
+                rowsProcessed: result.rows.length,
+                fileName,
                 errorMessage: String(e),
-            }));
+                warningMessage,
+                cancellable: false,
+            });
         }
     };
 
@@ -5757,6 +6178,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 <Cloud size={12} className="text-accent shrink-0" />
                             ) : tab.type === 'users' ? (
                                 <UsersRound size={12} className="text-accent-success shrink-0" />
+                            ) : tab.type === 'sessions' ? (
+                                <Activity size={12} className="text-accent shrink-0" />
                             ) : (
                                 <FileCode size={12} className="text-accent-secondary shrink-0" />
                             )}
@@ -5943,7 +6366,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
           keeps its dropdowns above the editor and the table toolbar (z-30):
           the container creates a stacking context that would otherwise paint
           below later siblings. */}
-            {!isNotebookTab && !isUsersTab && !isPluginWorkspaceTab && (
+            {!isNotebookTab && !isUsersTab && !isSessionsTab && !isPluginWorkspaceTab && (
                 <div className="@container relative z-40 flex items-center py-2 pl-2 pr-3 border-b border-default bg-elevated gap-1.5 @[560px]:gap-2 h-[50px]">
                     {!activeTab.readOnly && activeTab.isLoading ? (
                         <button
@@ -6418,6 +6841,25 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     );
                 }
 
+                if (tab.type === 'sessions') {
+                    const tabConnectionReadOnly =
+                        connections.find((c) => c.id === tab.connectionId)?.params.read_only ===
+                        true;
+                    return (
+                        <div
+                            key={tab.id}
+                            style={{display: isActive ? 'flex' : 'none'}}
+                            className="flex-1 flex flex-col min-h-0 overflow-hidden"
+                        >
+                            <ServerSessionsView
+                                connectionId={tab.connectionId}
+                                isActive={isActive}
+                                readOnly={driverReadonly || tabConnectionReadOnly}
+                            />
+                        </div>
+                    );
+                }
+
                 // Notebook tabs get full-height rendering
                 if (tab.type === 'notebook') {
                     return (
@@ -6475,6 +6917,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 }}
                                 onRun={handleRunButton}
                                 onRunAll={handleRunAll}
+                                onRunStatementAndAdvance={handleRunStatementAndAdvance}
                                 onRunStatement={
                                     settings.editorStatementRunButtons !== false && !tab.readOnly
                                         ? (sql) => runFromEditor(sql, tab.id)
@@ -6527,12 +6970,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             {/* Resize Bar & Results Panel */}
             {!isNotebookTab &&
             !isUsersTab &&
+            !isSessionsTab &&
             !isPluginWorkspaceTab &&
             (isTableTab || !isResultsCollapsed) ? (
                 <>
                     {isTableTab ? (
                         <TableToolbar
-                            key={activeTab?.id}
+                            key={`${activeTab?.id}-${activeTabLayoutVersion}`}
                             initialFilter={activeTab?.filterClause}
                             initialSort={activeTab?.sortClause}
                             initialLimit={activeTab?.limitClause}
@@ -6566,6 +7010,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }
                             tableSchema={activeTab.schema}
                             onRunQuery={runToolbarQuery}
+                            initialStructuredFilters={activeTab.structuredFilters}
+                            initialCombinator={activeTab.filterCombinator}
+                            onStructuredFiltersPersist={handleStructuredFiltersPersist}
+                            onDraftEdit={handleToolbarDraftEdit}
+                            onResetLayout={handleResetTableLayout}
+                            hasCustomLayout={
+                                activeTableLayout.hasLayout ||
+                                activeHiddenColumns.size > 0 ||
+                                Boolean(activeTab.filterClause || activeTab.sortClause)
+                            }
                         />
                     ) : (
                         <div
@@ -6853,8 +7307,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             {!showResultChart && (
                                                 <HiddenColumnsIndicator
                                                     columns={activeTab.result.columns}
-                                                    hidden={resultHiddenColumns.hidden}
-                                                    onChange={resultHiddenColumns.setHidden}
+                                                    hidden={activeHiddenColumns}
+                                                    onChange={handleHiddenColumnsChange}
                                                 />
                                             )}
 
@@ -7079,44 +7533,36 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         {!showResultChart && (
                                             <div className="flex items-center gap-1 text-secondary">
                                                 <Copy size={13} className="shrink-0" />
-                                                <select
+                                                <Select
+                                                    variant="inline"
                                                     value={copyFormat}
-                                                    onChange={(e) =>
-                                                        setCopyFormat(e.target.value as CopyFormat)
+                                                    onChange={(value) =>
+                                                        setCopyFormat(value as CopyFormat)
                                                     }
-                                                    className="bg-transparent border-none text-[11px] text-secondary hover:text-primary focus:outline-none cursor-pointer appearance-none pr-3 font-medium uppercase tracking-wide"
-                                                    title={t('settings.copyFormat')}
-                                                    style={CHEVRON_SELECT_STYLE}
-                                                >
-                                                    <option value="csv">CSV</option>
-                                                    <option value="json">JSON</option>
-                                                    <option value="sql-insert">SQL INSERT</option>
-                                                    <option value="sql-update">SQL UPDATE</option>
-                                                    <option value="markdown">Markdown</option>
-                                                </select>
+                                                    ariaLabel={t('settings.copyFormat')}
+                                                    searchable={false}
+                                                    options={COPY_FORMAT_OPTIONS}
+                                                    labels={COPY_FORMAT_LABELS}
+                                                    className="w-auto shrink-0"
+                                                    triggerClassName="uppercase tracking-wide"
+                                                />
                                                 {copyFormat === 'csv' && (
-                                                    <select
+                                                    <Select
+                                                        variant="inline"
                                                         value={csvDelimiter}
-                                                        onChange={(e) =>
-                                                            setCsvDelimiter(e.target.value)
-                                                        }
-                                                        className="bg-transparent border-none text-[11px] text-secondary hover:text-primary focus:outline-none cursor-pointer appearance-none pr-3 font-medium tracking-wide"
-                                                        title={t('settings.csvDelimiter')}
-                                                        style={CHEVRON_SELECT_STYLE}
-                                                    >
-                                                        <option value=",">
-                                                            {t('settings.delimiterComma')}
-                                                        </option>
-                                                        <option value=";">
-                                                            {t('settings.delimiterSemicolon')}
-                                                        </option>
-                                                        <option value={'\t'}>
-                                                            {t('settings.delimiterTab')}
-                                                        </option>
-                                                        <option value="|">
-                                                            {t('settings.delimiterPipe')}
-                                                        </option>
-                                                    </select>
+                                                        onChange={setCsvDelimiter}
+                                                        ariaLabel={t('settings.csvDelimiter')}
+                                                        searchable={false}
+                                                        options={CSV_DELIMITER_OPTIONS}
+                                                        labels={{
+                                                            ',': t('settings.delimiterComma'),
+                                                            ';': t('settings.delimiterSemicolon'),
+                                                            '\t': t('settings.delimiterTab'),
+                                                            '|': t('settings.delimiterPipe'),
+                                                        }}
+                                                        className="w-auto shrink-0"
+                                                        triggerClassName="tracking-wide"
+                                                    />
                                                 )}
                                                 {(copyFormat === 'csv' ||
                                                     copyFormat === 'markdown') && (
@@ -7256,7 +7702,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         />
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">
-                                            <DataGrid
+                                            <OrderedDataGrid
                                                 ref={dataGridCommandTargetRef}
                                                 key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}-${Object.keys(activeTab.pendingInsertions || {}).length}`}
                                                 columns={activeTab.result?.columns || []}
@@ -7336,10 +7782,29 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                 canRedo={canRedoGrid(activeTab.gridHistory)}
                                                 onBeginBatchEdit={handleBeginBatchEdit}
                                                 onEndBatchEdit={handleEndBatchEdit}
-                                                hiddenColumns={resultHiddenColumns.hidden}
-                                                onHiddenColumnsChange={
-                                                    resultHiddenColumns.setHidden
+                                                hiddenColumns={activeHiddenColumns}
+                                                onHiddenColumnsChange={handleHiddenColumnsChange}
+                                                savedColumnWidths={
+                                                    isTableTab && rememberTableLayout
+                                                        ? activeTableLayout.layout?.columnWidths
+                                                        : undefined
                                                 }
+                                                onColumnWidthChange={
+                                                    isTableTab && rememberTableLayout
+                                                        ? handleTableColumnWidthChange
+                                                        : undefined
+                                                }
+                                                onColumnWidthsReset={
+                                                    isTableTab && rememberTableLayout
+                                                        ? handleTableColumnWidthsReset
+                                                        : undefined
+                                                }
+                                                onResetLayout={
+                                                    isTableTab ? handleResetTableLayout : undefined
+                                                }
+                                                layoutResetVersion={activeTabLayoutVersion}
+                                                columnOrder={resultColumnOrder.order}
+                                                onColumnOrderChange={resultColumnOrder.setOrder}
                                             />
                                         </div>
                                     )}
@@ -7370,7 +7835,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         )}
                     </div>
                 </>
-            ) : isPluginWorkspaceTab ? null : (
+            ) : isPluginWorkspaceTab || isSessionsTab ? null : (
                 // Show Results Button (when collapsed)
                 <div className="h-10 bg-elevated border-t border-default flex items-center justify-end px-2">
                     <button
@@ -7567,6 +8032,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     'notebook',
                                     'query_builder',
                                     'users',
+                                    'sessions',
                                     'plugin-workspace',
                                 ].includes(contextTab?.type ?? '')
                                     ? [

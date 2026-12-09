@@ -105,7 +105,9 @@ describe('SqlCellResult KPI', () => {
 
     it('keeps a missing column selectable and explains it', () => {
         render(<SqlCellResult {...makeProps({kpiConfig: {column: 'gone', label: 'Gone'}})} />);
-        expect(screen.getByLabelText('editor.notebook.kpiColumn')).toHaveValue('gone');
+        expect(screen.getByLabelText('editor.notebook.kpiColumn')).toHaveTextContent(
+            'editor.notebook.kpiMissingColumnOption',
+        );
         expect(screen.getByRole('status')).toHaveTextContent(
             'editor.notebook.kpiState.missingColumn',
         );
