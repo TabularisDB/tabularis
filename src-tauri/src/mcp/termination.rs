@@ -1,5 +1,5 @@
 //! Stops plugin processes when the MCP server is terminated by a signal
-//! (issue #1280).
+//! (issue #1280), and the connection tunnels on every shutdown (issue #1797).
 //!
 //! When a client closes stdin, `run_mcp_server` returns and dropping the
 //! Tokio runtime kills every plugin child (`kill_on_drop`). MCP clients also
@@ -8,8 +8,22 @@
 //! default action for those signals ends the process without dropping the
 //! runtime, so the plugins are left running unless they exit on stdin EOF by
 //! themselves.
+//!
+//! Tunnels are not tied to the runtime: a system `ssh -N -L` child outlives
+//! the process whichever way it ends, so both paths stop them explicitly, as
+//! the desktop app does on exit.
 
-/// Kill the plugin processes, then exit, on SIGTERM, SIGHUP or SIGINT.
+/// Stop the SSH, Kubernetes and SSM tunnels and the proxy forwards opened for
+/// connections, so none outlives the server.
+pub(super) fn stop_tunnels() {
+    crate::ssh_tunnel::stop_all_tunnels();
+    crate::k8s_tunnel::stop_all_tunnels();
+    crate::ssm_tunnel::stop_all_tunnels();
+    crate::proxy::stop_all_forwards();
+}
+
+/// Stop the tunnels and kill the plugin processes, then exit, on SIGTERM,
+/// SIGHUP or SIGINT.
 #[cfg(unix)]
 pub(super) fn stop_plugins_on_termination_signal() {
     use tokio::signal::unix::{signal, SignalKind};
@@ -32,9 +46,10 @@ pub(super) fn stop_plugins_on_termination_signal() {
         tokio::spawn(async move {
             if stream.recv().await.is_some() {
                 eprintln!(
-                    "[MCP] Received signal {}, stopping plugin drivers",
+                    "[MCP] Received signal {}, stopping tunnels and plugin drivers",
                     kind.as_raw_value()
                 );
+                stop_tunnels();
                 crate::drivers::registry::terminate_external_drivers().await;
                 std::process::exit(128 + kind.as_raw_value());
             }
