@@ -1631,7 +1631,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ) {
                 setDiscardRequest({
                     proceed: () =>
-                        runQueryRef.current(sql, pageNum, tabId, {
+                        // The tab that asked, not whichever is active by the time they answer.
+                        runQueryRef.current(sql, pageNum, targetTabId, {
                             paramsOverride,
                             filterOverride,
                             sortOverride,

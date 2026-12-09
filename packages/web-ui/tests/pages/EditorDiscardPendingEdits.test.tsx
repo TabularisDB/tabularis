@@ -434,6 +434,31 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(tab().pendingChanges).toBeUndefined();
     });
 
+    it('reloads the tab that asked, even if another tab becomes active while the prompt is open', async () => {
+        render(
+            <Harness
+                initialTabs={[withEdit(initialTab('table-1')), withEdit(initialTab('table-2'))]}
+            />,
+        );
+        const other = () => context.tabs.find((candidate) => candidate.id === 'table-2')!;
+
+        act(() => {
+            fireEvent.click(screen.getByLabelText('pagination.nextPage'));
+        });
+        expect(dialog()).not.toBeNull();
+
+        // Ctrl+Tab can switch tabs while the dialog is up.
+        act(() => context.setActiveTabId('table-2'));
+        await act(async () => {
+            fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+        });
+
+        expect(queries()).toHaveLength(1);
+        expect(queries()[0][1]).toMatchObject({sessionId: 'table-1', page: 3});
+        expect(tab().pendingChanges).toBeUndefined();
+        expect(other().pendingChanges).toBeDefined();
+    });
+
     it('does not ask when nothing is unsaved', async () => {
         render(<Harness />);
 
