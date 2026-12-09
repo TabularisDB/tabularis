@@ -42,6 +42,10 @@ export interface MemoTransposedRowProps {
     isFieldSelected: boolean;
     fieldLabelWidth: number;
     onLabelContextMenu: (e: React.MouseEvent, colIndex: number) => void;
+    /** Drag and drop of the field label to reorder fields (#1709); stable. */
+    labelDrag?: TransposedLabelDrag;
+    /** Highlight while this label is dragged or dragged over. */
+    labelDragClass?: string;
     records: TransposedRecord[];
     paddingLeft: number;
     paddingRight: number;
@@ -66,6 +70,14 @@ export interface MemoTransposedRowProps {
  * One field of the result rendered as a visual row (#561): a sticky field
  * label followed by that field's value in each visible record.
  */
+export interface TransposedLabelDrag {
+    onMouseDown: (e: React.MouseEvent, colIndex: number) => void;
+    onDragStart: (e: React.DragEvent, colIndex: number) => void;
+    onDragOver: (e: React.DragEvent, colIndex: number) => void;
+    onDrop: (e: React.DragEvent, colIndex: number) => void;
+    onDragEnd: () => void;
+}
+
 export const MemoTransposedRow = React.memo(function MemoTransposedRow({
     ctx,
     colIndex,
@@ -73,6 +85,8 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
     isFieldSelected,
     fieldLabelWidth,
     onLabelContextMenu,
+    labelDrag,
+    labelDragClass,
     records,
     paddingLeft,
     paddingRight,
@@ -101,6 +115,12 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                 scope="row"
                 data-col-index={colIndex}
                 onContextMenu={(e) => onLabelContextMenu(e, colIndex)}
+                draggable={labelDrag ? true : undefined}
+                onMouseDown={labelDrag && ((e) => labelDrag.onMouseDown(e, colIndex))}
+                onDragStart={labelDrag && ((e) => labelDrag.onDragStart(e, colIndex))}
+                onDragOver={labelDrag && ((e) => labelDrag.onDragOver(e, colIndex))}
+                onDrop={labelDrag && ((e) => labelDrag.onDrop(e, colIndex))}
+                onDragEnd={labelDrag?.onDragEnd}
                 style={{
                     width: fieldLabelWidth,
                     top: frozenTop ?? undefined,
@@ -109,7 +129,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     frozenTop !== null
                         ? TRANSPOSED_FROZEN_FIELD_LABEL_CLASS
                         : TRANSPOSED_FIELD_LABEL_CLASS
-                } ${isFrozenBoundary ? FROZEN_FIELD_BOUNDARY_CLASS : ''} px-4 ${ctx.cellDensityClass} text-xs font-semibold tracking-wider border-b border-r border-default whitespace-nowrap truncate ${
+                } ${isFrozenBoundary ? FROZEN_FIELD_BOUNDARY_CLASS : ''} px-4 ${ctx.cellDensityClass} text-xs font-semibold tracking-wider border-b border-r border-default whitespace-nowrap truncate ${labelDragClass ?? ''} ${
                     isFieldSelected
                         ? 'text-primary bg-accent-primary/20'
                         : isZebra

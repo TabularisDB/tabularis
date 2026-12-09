@@ -1,10 +1,10 @@
 use crate::application::connection_files::GeneratedFile;
 use crate::application::database_transfers::{self, DumpDestination, ImportSource, JobKind};
 use crate::application::table_row_transfers::{self, TableTransferPlan, TableTransferResult};
-use crate::table_transfer::{TableTransferCapabilities, TableTransferRequest};
 use crate::application::table_transfers;
 use crate::dump_commands::*;
 use crate::runtime::RuntimeContext;
+use crate::table_transfer::{TableTransferCapabilities, TableTransferRequest};
 use std::path::PathBuf;
 use tauri::State;
 
@@ -80,7 +80,7 @@ pub async fn import_database(
 
 #[tauri::command]
 pub async fn get_table_transfer_capabilities() -> Result<TableTransferCapabilities, String> {
-    Ok(table_row_transfers::get_capabilities())
+    Ok(table_row_transfers::get_capabilities().await)
 }
 
 #[tauri::command]

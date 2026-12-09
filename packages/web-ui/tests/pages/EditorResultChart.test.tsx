@@ -220,17 +220,17 @@ let readTab: (id: string) => Tab;
 
 const cleanTab = (id = 'console-1'): Tab => ({...consoleTab(id), pendingChanges: undefined});
 
-const gridOnlyActions = [
-    'editor.newRow',
-    'dataGrid.deleteRow',
-    'settings.copyFormat',
-    'settings.csvDelimiter',
-    'settings.csvIncludeHeaders',
-];
+const gridOnlyActions = ['editor.newRow', 'dataGrid.deleteRow', 'settings.csvIncludeHeaders'];
 const expectGridOnlyActions = (present: boolean) => {
     for (const title of gridOnlyActions) {
         if (present) expect(screen.getByTitle(title)).toBeInTheDocument();
         else expect(screen.queryByTitle(title)).not.toBeInTheDocument();
+    }
+    // The copy format and CSV delimiter are themed Selects: named by aria-label, never a native title.
+    for (const name of ['settings.copyFormat', 'settings.csvDelimiter']) {
+        const select = screen.queryByRole('button', {name});
+        if (present) expect(select).toBeInTheDocument();
+        else expect(select).not.toBeInTheDocument();
     }
 };
 
@@ -256,7 +256,7 @@ describe('Editor result grid/chart toggle', () => {
         fireEvent.click(chartButton());
         expect(screen.queryByRole('table')).not.toBeInTheDocument();
         expect(await screen.findByTestId('bar-chart')).toBeInTheDocument();
-        expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveDisplayValue('region');
+        expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveTextContent('region');
 
         fireEvent.click(gridButton());
         expect(screen.getByRole('table')).toBeInTheDocument();

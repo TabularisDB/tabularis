@@ -45,7 +45,7 @@ describe('DateInput', () => {
             />,
         );
 
-        fireEvent.keyDown(screen.getAllByRole('combobox')[0], {key: 'Enter'});
+        fireEvent.keyDown(screen.getAllByRole('button', {expanded: false})[0], {key: 'Enter'});
         expect(onCommitValue).toHaveBeenCalledWith('2026-09-27');
         expect(onKeyDown).toHaveBeenCalledTimes(1);
     });
@@ -84,7 +84,7 @@ describe('DateInput', () => {
         );
 
         expect(screen.queryByText('dateInput.useShownValue')).toBeNull();
-        fireEvent.keyDown(screen.getAllByRole('combobox')[0], {key: 'Enter'});
+        fireEvent.keyDown(screen.getAllByRole('button', {expanded: false})[0], {key: 'Enter'});
         expect(onCommitValue).not.toHaveBeenCalled();
         expect(onKeyDown).toHaveBeenCalledTimes(1);
     });

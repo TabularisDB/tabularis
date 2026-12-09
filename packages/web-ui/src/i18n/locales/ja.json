@@ -873,6 +873,8 @@
       "rowDensityCompact": "コンパクト",
       "defaultSortDirection": "デフォルトの並び替え方向",
       "defaultSortDirectionDesc": "列ヘッダーを初めてクリックしたときの初期並び替え順序。",
+      "rememberTableLayout": "テーブルレイアウトを記憶",
+      "rememberTableLayoutDesc": "テーブルを再度開いたときに、非表示の列、列幅、並び替え、構造化フィルターを復元します。",
       "sortAscending": "昇順",
       "sortDescending": "降順"
     },
@@ -1231,12 +1233,6 @@
               "label": "タイムゾーン",
               "description": "接続後に MySQL に送信するセッションタイムゾーンです。"
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "プール最大サイズ",
-              "description": "プールに保持する PostgreSQL 接続の最大数です。"
-            }
           }
         }
       },
@@ -1260,6 +1256,7 @@
       "runQueryEditor": "クエリを実行 (エディタ内)",
       "runAll": "すべてのステートメントを実行",
       "runAllEditor": "すべてのステートメントを実行 (エディタ内)",
+      "runStatementAndAdvance": "ステートメントを実行して次へ移動 (エディタ内)",
       "tabSwitcher": "タブを切り替え",
       "copySelection": "選択範囲をコピー",
       "toggleSidebar": "サイドバーを切り替え",
@@ -1738,7 +1735,9 @@
     "waiting": "セキュリティキーを待っています — タッチして確認してください。"
   },
   "dateInput": {
-    "useShownValue": "この値を使用"
+    "useShownValue": "この値を使用",
+    "day": "日",
+    "month": "月"
   },
   "dataGrid": {
     "touch": {
@@ -1822,6 +1821,13 @@
     "unfreezeColumns": "列の固定を解除",
     "freezeThroughRow": "この行まで固定",
     "unfreezeRows": "行の固定を解除",
+    "columnOrder": {
+      "moveLeft": "カラムを左へ移動",
+      "moveRight": "カラムを右へ移動",
+      "moveUp": "フィールドを上へ移動",
+      "moveDown": "フィールドを下へ移動",
+      "reset": "カラムの順序をリセット"
+    },
     "columnVisibility": {
       "hideColumn": "カラムを非表示",
       "hideColumns_one": "{{count}} 個のカラムを非表示",
@@ -1839,6 +1845,7 @@
       "hiddenLabel_other": "{{count}} 個の非表示カラム"
     },
     "resetColumnWidths": "列幅をリセット",
+    "resetLayout": "レイアウトをリセット",
     "copySelectedColumns": "選択した列をコピー（{{count}}）",
     "copyRangeN": "範囲をコピー（{{rows}}×{{cols}}）",
     "copyAllRows": "すべてコピー（{{count}}）",
@@ -2044,6 +2051,7 @@
     "copyWithoutComments": "コメントなしで SQL をコピー",
     "runStatement": "この文を実行",
     "runAll": "すべて実行",
+    "runStatementAndAdvance": "この文を実行して次へ移動",
     "export": "エクスポート",
     "connected": "接続済み",
     "disconnected": "切断済み",
@@ -3534,55 +3542,6 @@
     "mismatchBody": "設定済みのレジストリは {{configured}} です。リンクは別の場所を指しています — 続行前にご確認ください。",
     "updateConfirm": "v{{version}} に更新",
     "alreadyInstalled": "バージョン {{version}} は既にインストールされています。"
-  },
-  "migration": {
-    "banner": {
-      "nudge": "新しい PostgreSQL プラグインをお試しください —組み込みの PostgreSQL ドライバーは廃止予定です。プラグインは同じ機能を持ち、より早く更新されます。",
-      "nudgeWithDate": "新しい PostgreSQL プラグインをお試しください —組み込みの PostgreSQL ドライバーは廃止予定です（{{date}}を予定）。プラグインは同じ機能を持ち、より早く更新されます。",
-      "offline": "PostgreSQL プラグインをダウンロードできませんでした —次回起動時に再試行します。続く場合は接続やネットワークを確認してください。",
-      "reviewConnections": "接続を確認"
-    },
-    "switchToPlugin": "プラグインに切り替え",
-    "switchToBuiltin": "組み込みドライバーに戻す",
-    "confirm": {
-      "title": "プラグインに切り替えますか？",
-      "message": "{{name}} を PostgreSQL プラグインに切り替えますか？現在接続中の場合は切断され、プラグインで再接続されます。",
-      "uriMessage": "{{name}} を PostgreSQL プラグインに切り替えますか？キーチェーンに保存されている接続文字列は引き継がれません —再接続するには再入力が必要です。",
-      "confirmLabel": "切り替え",
-      "confirmLabelUri": "切り替えて後で再入力",
-      "undoTitle": "組み込みドライバーに戻しますか？",
-      "undoMessage": "{{name}} を組み込みの PostgreSQL ドライバーに戻しますか？現在接続中の場合は切断され、組み込みドライバーで再接続されます。",
-      "undoConfirmLabel": "戻す"
-    },
-    "toast": {
-      "success": "{{name}} を PostgreSQL プラグインに切り替えました。",
-      "connectionFailure": "プラグインを使用して {{name}} に接続できませんでした: {{error}}",
-      "connectionFailurePreexisting": "{{name}} はどちらのドライバでも接続できませんでした: {{error}}。プラグインの問題ではありません — プラグインへの切り替えはそのまま維持されます。",
-      "processFailureWithError": "PostgreSQL プラグインが起動しませんでした: {{error}}。これは {{name}} 固有の問題ではありません —接続は試行されませんでした。",
-      "processFailure": "PostgreSQL プラグインが起動しませんでした。これは {{name}} 固有の問題ではありません —接続は試行されませんでした。",
-      "failed": "{{name}} をプラグインに切り替えられませんでした: {{error}}",
-      "undo": "元に戻す",
-      "undoFailed": "{{name}} を組み込みドライバーに戻せませんでした: {{error}}",
-      "reportIssue": "問題を報告"
-    },
-    "checklist": {
-      "title": "接続を確認",
-      "subtitle_one": "{{count}} 件の接続がまだ組み込みドライバーを使用しています",
-      "subtitle_other": "{{count}} 件の接続がまだ組み込みドライバーを使用しています",
-      "migrateSelected_one": "選択した {{count}} 件を移行",
-      "migrateSelected_other": "選択した {{count}} 件を移行",
-      "reportThisGap": "この問題を報告",
-      "alreadyReported": "報告済み",
-      "testing": "接続をテスト中…",
-      "uriWarning": "キーチェーンに保存されている接続文字列は引き継がれません —移行後に再入力が必要です。",
-      "noGaps": "確認する接続はありません。",
-      "close": "閉じる",
-      "migratingNotice": "このウィンドウを閉じても、移行はバックグラウンドで続行されます。",
-      "gap": {
-        "ssl": "SSL/TLS を使用しています。プラグインはまだ未対応です",
-        "connection_uri": "接続文字列を使用しています。プラグインはまだ未対応です"
-      }
-    }
   },
   "connectionCatalogue": {
     "searchPlaceholder": "データベースを検索…",

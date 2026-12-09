@@ -1,7 +1,10 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import {useState} from 'react';
 import {DataGrid} from '@/components/ui/DataGrid';
+import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
+import type {ColumnOrder} from '@/utils/columnOrder';
 import {RightSidebar} from '@/components/layout/RightSidebar';
 import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
 import {PluginSlotContext, type PluginSlotRegistryType} from '@/contexts/PluginSlotContext';
@@ -267,6 +270,83 @@ describe('DataGrid touch interactions and row editor', () => {
             expect(stage.mock.calls).toEqual([[{id: 7}, 'name', 'After']]);
             expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
             expect(cell(container, 0, 1).style[axis]).not.toBe('');
+        },
+    );
+
+    it.each([false, true])(
+        'edits the moved field by name after a header drag (transposed=%s)',
+        async (transposed) => {
+            viewport(true, true, 360);
+            const user = userEvent.setup();
+            const stage = vi.fn();
+            const data = [
+                [7, 'Alice', 'First comment'],
+                [8, 'Bob', 'Second comment'],
+            ];
+            function GridWithOrder() {
+                const [order, setOrder] = useState<ColumnOrder>([0, 1, 2]);
+                return (
+                    <RightSidebarProvider>
+                        <OrderedDataGrid
+                            {...rowProps}
+                            data={data}
+                            transposed={transposed}
+                            columnOrder={order}
+                            onColumnOrderChange={setOrder}
+                            onPendingChange={stage}
+                        />
+                        <RightSidebar />
+                    </RightSidebarProvider>
+                );
+            }
+            const {container} = render(<GridWithOrder />);
+            const header = (index: number) =>
+                container.querySelector<HTMLTableCellElement>(`th[data-col-index="${index}"]`)!;
+            const source = header(1);
+            const target = header(0);
+            expect(source).toHaveTextContent('name');
+            expect(source).toHaveAttribute('draggable', 'true');
+            if (transposed) expect(source).toHaveStyle({width: '144px'});
+
+            // Move name ahead of id, so the displayed index of the PK also changes.
+            const dataTransfer = {setData: vi.fn(), effectAllowed: '', dropEffect: ''};
+            fireEvent.dragStart(source, {dataTransfer});
+            fireEvent.dragOver(target, {dataTransfer});
+            fireEvent.drop(target, {dataTransfer});
+            fireEvent.dragEnd(source, {dataTransfer});
+            expect(header(0)).toHaveTextContent('name');
+            expect(header(1)).toHaveTextContent('id');
+            if (transposed) expect(header(0)).toHaveStyle({width: '144px'});
+
+            const movedCell = cell(container, 1, 0);
+            expect(movedCell).toHaveTextContent('Bob');
+            tap(movedCell);
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+            let panel = await screen.findByRole('complementary');
+            const focusedField = await within(panel).findByDisplayValue('Bob');
+            await waitFor(() => expect(focusedField).toHaveFocus());
+            fireEvent.change(focusedField, {target: {value: 'Robert'}});
+            expect(stage).not.toHaveBeenCalled();
+            tap(within(panel).getByRole('button', {name: 'rowEditor.stageChanges'}));
+            expect(stage.mock.calls).toEqual([[{id: 8}, 'name', 'Robert']]);
+            expect(panel).not.toBeInTheDocument();
+
+            tap(cell(container, 0, 0));
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+            const openEditor = screen.getByRole('button', {name: 'contextMenu.openSidebar'});
+            const sheet = openEditor.closest<HTMLElement>('[tabindex="-1"]')!;
+            await user.click(within(sheet).getByRole('button', {name: 'dataGrid.copyCell'}));
+            expect(await navigator.clipboard.readText()).toBe('Alice');
+            expect(sheet).not.toBeInTheDocument();
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+            tap(screen.getByRole('button', {name: 'contextMenu.openSidebar'}));
+            panel = await screen.findByRole('complementary');
+            const reopenedField = await within(panel).findByDisplayValue('Alice');
+            fireEvent.change(reopenedField, {target: {value: 'Discard this draft'}});
+            tap(within(panel).getByRole('button', {name: 'rowEditor.cancel'}));
+            expect(panel).not.toBeInTheDocument();
+            expect(stage.mock.calls).toEqual([[{id: 8}, 'name', 'Robert']]);
+            expect(cell(container, 0, 0)).toHaveTextContent('Alice');
         },
     );
 
