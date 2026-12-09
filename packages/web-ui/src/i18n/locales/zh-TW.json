@@ -3996,7 +3996,15 @@
         "kindDatetime": "時間戳記",
         "kindBoolean": "布林值",
         "kindEnum": "列舉",
-        "kindForeignKey": "外來鍵"
+        "kindForeignKey": "外來鍵",
+        "unsupportedTransactionNotice": "此驅動程式不保證單一連線的原子交易；測試列產生功能已停用。",
+        "foreignKeySampleError": "無法為欄位 {{column}} 取樣父資料表 {{table}}：{{error}}",
+        "cancelledRollbackFailed": "已取消插入，但復原交易失敗：{{error}}",
+        "minLabel": "{{column}} 最小值",
+        "maxLabel": "{{column}} 最大值",
+        "minDateLabel": "{{column}} 最早日期",
+        "maxDateLabel": "{{column}} 最晚日期",
+        "enumValuesLabel": "{{column}} 列舉值"
     },
     "serverSessions": {
         "tabTitle": "工作階段",

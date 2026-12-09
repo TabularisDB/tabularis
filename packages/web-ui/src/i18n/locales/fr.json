@@ -4013,7 +4013,15 @@
     "kindDatetime": "Horodatage",
     "kindBoolean": "Booléen",
     "kindEnum": "Enum",
-    "kindForeignKey": "Clé étrangère"
+    "kindForeignKey": "Clé étrangère",
+    "unsupportedTransactionNotice": "Ce pilote ne garantit pas de transactions atomiques sur une seule connexion ; la génération de lignes de test est désactivée.",
+    "foreignKeySampleError": "Échec de l'échantillonnage de la table parente {{table}} pour la colonne {{column}} : {{error}}",
+    "cancelledRollbackFailed": "Insertion annulée, mais l'annulation de la transaction a échoué : {{error}}",
+    "minLabel": "Minimum de {{column}}",
+    "maxLabel": "Maximum de {{column}}",
+    "minDateLabel": "Date minimale de {{column}}",
+    "maxDateLabel": "Date maximale de {{column}}",
+    "enumValuesLabel": "Valeurs enum de {{column}}"
   },
   "serverSessions": {
     "tabTitle": "Sessions",

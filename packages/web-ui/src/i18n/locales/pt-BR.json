@@ -4078,7 +4078,15 @@
     "kindDatetime": "Data/hora",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
-    "kindForeignKey": "Chave estrangeira"
+    "kindForeignKey": "Chave estrangeira",
+    "unsupportedTransactionNotice": "Este driver não garante transações atômicas em uma única conexão; a geração de linhas de teste está desativada.",
+    "foreignKeySampleError": "Falha ao amostrar a tabela pai {{table}} para a coluna {{column}}: {{error}}",
+    "cancelledRollbackFailed": "Inserção cancelada, mas a reversão falhou: {{error}}",
+    "minLabel": "Mínimo de {{column}}",
+    "maxLabel": "Máximo de {{column}}",
+    "minDateLabel": "Data mínima de {{column}}",
+    "maxDateLabel": "Data máxima de {{column}}",
+    "enumValuesLabel": "Valores enum de {{column}}"
   },
   "serverSessions": {
     "tabTitle": "Sessões",

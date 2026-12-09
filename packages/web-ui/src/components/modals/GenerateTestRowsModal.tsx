@@ -7,14 +7,15 @@ import {useAlert} from '@/hooks/useAlert';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useProductionGuard} from '@/hooks/useProductionGuard';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
-import {isReadonly} from '@/utils/driverCapabilities';
+import {createRequestId} from '@/api/errors';
+import {isReadonly, supportsTransactionalBatch} from '@/utils/driverCapabilities';
 import {getReferencedSchema} from '@/utils/foreignKeys';
 import {
     buildBatchInsertStatements,
-    buildForeignKeySampleQuery,
+    buildForeignKeyGroupSampleQuery,
     generateTestRows,
+    groupForeignKeys,
     suggestColumnGenerator,
-    transactionStatementsForDriver,
     type ColumnGeneratorConfig,
     type GeneratorKind,
 } from '@/utils/testRowGenerator';
@@ -72,6 +73,11 @@ export const GenerateTestRowsModal = ({
 
     const [loadingSchema, setLoadingSchema] = useState(false);
     const [columnConfigs, setColumnConfigs] = useState<ColumnGeneratorConfig[]>([]);
+    const [fkSampleErrors, setFkSampleErrors] = useState<
+        Array<{columnName: string; refTable: string; message: string}>
+    >([]);
+    const [sampledFkColumns, setSampledFkColumns] = useState<Set<string>>(() => new Set());
+    const [enumDrafts, setEnumDrafts] = useState<Record<string, string>>({});
     const [rowCount, setRowCount] = useState(25);
     const [seed, setSeed] = useState('');
     const [previewTick, setPreviewTick] = useState(0);
@@ -82,22 +88,52 @@ export const GenerateTestRowsModal = ({
 
     const cancelledRef = useRef(false);
     const mountedRef = useRef(true);
+    const activeQueryRequestIdRef = useRef<string | null>(null);
+    const guardAbortRef = useRef<AbortController | null>(null);
+    const sessionTokenRef = useRef(0);
 
     const driverRef = activeCapabilities ?? activeDriver ?? 'postgres';
     const readonly = isReadonly(activeCapabilities);
+    const unsupportedTransaction = !supportsTransactionalBatch(activeCapabilities);
     const effectiveSchema = schema ?? activeSchema ?? undefined;
+
+    const abortPendingOperations = useCallback(() => {
+        sessionTokenRef.current += 1;
+        guardAbortRef.current?.abort();
+        guardAbortRef.current = null;
+        if (activeQueryRequestIdRef.current) {
+            cancelledRef.current = true;
+            void client
+                .call('cancel_query', {
+                    connectionId,
+                    queryRequestId: activeQueryRequestIdRef.current,
+                })
+                .catch(() => {});
+        }
+    }, [client, connectionId]);
 
     useEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            abortPendingOperations();
         };
-    }, []);
+    }, [abortPendingOperations]);
+
+    useEffect(() => {
+        if (!isOpen) {
+            abortPendingOperations();
+        }
+    }, [abortPendingOperations, isOpen]);
 
     const loadSchemaAndForeignKeys = useCallback(async () => {
         if (!isOpen || !connectionId || !tableName) return;
+        const requestToken = sessionTokenRef.current;
         setLoadingSchema(true);
         setError('');
+        setFkSampleErrors([]);
+        setSampledFkColumns(new Set());
+        setEnumDrafts({});
         try {
             const scopeParams = {
                 connectionId,
@@ -111,12 +147,18 @@ export const GenerateTestRowsModal = ({
             ]);
 
             const fkValuesByColumn: Record<string, unknown[]> = {};
+            const fkTuplesByGroup: Record<string, Record<string, unknown>[]> = {};
+            const sampleErrors: Array<{columnName: string; refTable: string; message: string}> = [];
+            const okColumns = new Set<string>();
+            const fkGroups = groupForeignKeys(fks);
+
             await Promise.all(
-                fks.map(async (fk) => {
+                fkGroups.map(async (group) => {
                     try {
-                        const refSchema = getReferencedSchema(fk, effectiveSchema);
-                        const query = buildForeignKeySampleQuery(
-                            fk,
+                        const firstFk = group.columns[0];
+                        const refSchema = getReferencedSchema(firstFk, effectiveSchema);
+                        const query = buildForeignKeyGroupSampleQuery(
+                            group.columns,
                             driverRef,
                             effectiveSchema,
                             refSchema,
@@ -128,23 +170,58 @@ export const GenerateTestRowsModal = ({
                             ...(refSchema ? {schema: refSchema} : {}),
                             ...(database ? {database} : {}),
                         });
-                        fkValuesByColumn[fk.column_name] = res.rows
-                            .map((row) => row[0])
-                            .filter((val) => val !== null && val !== undefined);
-                    } catch {
-                        fkValuesByColumn[fk.column_name] = [];
+                        const tuples: Record<string, unknown>[] = [];
+                        for (const row of res.rows) {
+                            const tuple: Record<string, unknown> = {};
+                            let complete = true;
+                            for (let idx = 0; idx < group.columns.length; idx += 1) {
+                                const val = row[idx];
+                                if (val === null || val === undefined) {
+                                    complete = false;
+                                    break;
+                                }
+                                tuple[group.columns[idx].column_name] = val;
+                            }
+                            if (complete) tuples.push(tuple);
+                        }
+                        if (group.columns.length > 1) {
+                            fkTuplesByGroup[group.groupKey] = tuples;
+                        }
+                        for (const fkCol of group.columns) {
+                            fkValuesByColumn[fkCol.column_name] = tuples.map(
+                                (tuple) => tuple[fkCol.column_name],
+                            );
+                            okColumns.add(fkCol.column_name);
+                        }
+                    } catch (err) {
+                        const message = err instanceof Error ? err.message : String(err);
+                        for (const fkCol of group.columns) {
+                            sampleErrors.push({
+                                columnName: fkCol.column_name,
+                                refTable: group.refTable,
+                                message,
+                            });
+                        }
                     }
                 }),
             );
 
-            if (!mountedRef.current) return;
-            setColumnConfigs(cols.map((col) => suggestColumnGenerator(col, fks, fkValuesByColumn)));
+            if (!mountedRef.current || sessionTokenRef.current !== requestToken) return;
+            setFkSampleErrors(sampleErrors);
+            setSampledFkColumns(okColumns);
+            setColumnConfigs(
+                cols.map((col) =>
+                    suggestColumnGenerator(col, fks, fkValuesByColumn, fkTuplesByGroup),
+                ),
+            );
         } catch (err) {
-            if (mountedRef.current) {
+            if (mountedRef.current && sessionTokenRef.current === requestToken) {
                 setError(err instanceof Error ? err.message : String(err));
             }
         } finally {
-            if (mountedRef.current) setLoadingSchema(false);
+            if (mountedRef.current && sessionTokenRef.current === requestToken) {
+                setLoadingSchema(false);
+            }
         }
     }, [client, connectionId, database, driverRef, effectiveSchema, isOpen, tableName]);
 
@@ -187,48 +264,73 @@ export const GenerateTestRowsModal = ({
                 (cfg) =>
                     cfg.kind === 'foreignKey' &&
                     cfg.foreignKey &&
+                    sampledFkColumns.has(cfg.columnName) &&
                     cfg.foreignKey.values.length === 0,
+            ),
+        [columnConfigs, sampledFkColumns],
+    );
+
+    const blockingFk = useMemo(
+        () =>
+            columnConfigs.some(
+                (cfg) =>
+                    cfg.kind === 'foreignKey' &&
+                    !cfg.nullable &&
+                    (cfg.foreignKey?.values.length ?? 0) === 0,
             ),
         [columnConfigs],
     );
 
-    const blockingEmptyFk = useMemo(
-        () => emptyParentColumns.some((cfg) => !cfg.nullable),
-        [emptyParentColumns],
+    const resolvedColumnConfigs = useMemo(
+        () =>
+            columnConfigs.map((cfg) => {
+                const draft = enumDrafts[cfg.columnName];
+                if (draft === undefined) return cfg;
+                return {
+                    ...cfg,
+                    enumValues: draft
+                        .split(',')
+                        .map((v) => v.trim())
+                        .filter(Boolean),
+                };
+            }),
+        [columnConfigs, enumDrafts],
     );
 
     const previewRows = useMemo(() => {
-        if (columnConfigs.length === 0) return [];
+        if (resolvedColumnConfigs.length === 0) return [];
         const previewSeed = seed.trim() !== '' ? seed.trim() : `preview_${previewTick}`;
         return generateTestRows({
-            columns: columnConfigs,
+            columns: resolvedColumnConfigs,
             rowCount: Math.min(PREVIEW_LIMIT, Math.max(1, rowCount)),
             seed: previewSeed,
         });
-    }, [columnConfigs, previewTick, rowCount, seed]);
+    }, [previewTick, resolvedColumnConfigs, rowCount, seed]);
 
     const previewColumns = useMemo(
-        () => columnConfigs.filter((c) => c.kind !== 'skip'),
-        [columnConfigs],
+        () => resolvedColumnConfigs.filter((c) => c.kind !== 'skip' && !c.isGenerated),
+        [resolvedColumnConfigs],
     );
 
     const handleCancelInsert = useCallback(() => {
         cancelledRef.current = true;
-        void client.call('cancel_query', {connectionId}).catch(() => {});
+        const queryRequestId = activeQueryRequestIdRef.current;
+        if (!queryRequestId) return;
+        void client.call('cancel_query', {connectionId, queryRequestId}).catch(() => {});
     }, [client, connectionId]);
 
     const handleInsert = async () => {
-        if (readonly || inserting || blockingEmptyFk) return;
+        if (readonly || unsupportedTransaction || inserting || blockingFk) return;
         const clampedCount = Math.max(1, Math.min(MAX_ROW_COUNT, Math.trunc(rowCount || 1)));
         const rows = generateTestRows({
-            columns: columnConfigs,
+            columns: resolvedColumnConfigs,
             rowCount: clampedCount,
             seed: seed.trim() !== '' ? seed.trim() : undefined,
         });
         const statements = buildBatchInsertStatements({
             tableName,
             schema: effectiveSchema,
-            columns: columnConfigs,
+            columns: resolvedColumnConfigs,
             rows,
             driver: driverRef,
             batchSize: BATCH_SIZE,
@@ -239,7 +341,23 @@ export const GenerateTestRowsModal = ({
             return;
         }
 
-        if (!(await guardProductionWrite(connectionId, statements[0]))) {
+        const guardController = new AbortController();
+        guardAbortRef.current = guardController;
+        const guardToken = sessionTokenRef.current;
+        const allowed = await guardProductionWrite(
+            connectionId,
+            statements[0],
+            guardController.signal,
+        );
+        if (guardAbortRef.current === guardController) {
+            guardAbortRef.current = null;
+        }
+        if (
+            !allowed ||
+            guardController.signal.aborted ||
+            !mountedRef.current ||
+            sessionTokenRef.current !== guardToken
+        ) {
             return;
         }
 
@@ -249,61 +367,57 @@ export const GenerateTestRowsModal = ({
         setTotalTargetRows(rows.length);
         setError('');
 
-        const tx = transactionStatementsForDriver(driverRef);
-        const sessionId = `gen_rows_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const baseCall = {
-            connectionId,
-            ...(effectiveSchema ? {schema: effectiveSchema} : {}),
-            ...(database ? {database} : {}),
-            sessionId,
-        };
-
-        let txStarted = false;
+        const queryRequestId = createRequestId();
+        const batchId = createRequestId();
+        activeQueryRequestIdRef.current = queryRequestId;
+        let unsubscribe: (() => void) | undefined;
         try {
-            if (tx.begin) {
-                await client.call('execute_query', {...baseCall, query: tx.begin});
-            }
-            txStarted = true;
-
-            let processed = 0;
-            for (const stmt of statements) {
-                if (cancelledRef.current) {
-                    throw new Error(t('testRows.cancelledMessage'));
-                }
-                await client.call('execute_query', {...baseCall, query: stmt});
-                processed = Math.min(rows.length, processed + BATCH_SIZE);
-                if (mountedRef.current) {
-                    setInsertedRows(processed);
-                }
+            if (typeof client.subscribe === 'function') {
+                unsubscribe = await client.subscribe('transactional-batch-progress', (payload) => {
+                    if (payload.batchId !== batchId || !mountedRef.current) return;
+                    setInsertedRows(Math.min(rows.length, payload.completedBatches * BATCH_SIZE));
+                });
             }
 
-            if (cancelledRef.current) {
-                throw new Error(t('testRows.cancelledMessage'));
-            }
-            await client.call('execute_query', {...baseCall, query: tx.commit});
+            const result = await client.call(
+                'execute_transactional_batch',
+                {
+                    connectionId,
+                    queries: statements,
+                    ...(effectiveSchema ? {schema: effectiveSchema} : {}),
+                    ...(database ? {database} : {}),
+                    batchId,
+                    queryRequestId,
+                },
+                {requestId: queryRequestId, cancellationId: queryRequestId},
+            );
 
+            if (!mountedRef.current || sessionTokenRef.current !== guardToken) return;
+
+            if (result.rollbackError) {
+                setError(t('testRows.cancelledRollbackFailed', {error: result.rollbackError}));
+                return;
+            }
+            if (result.cancelled) {
+                setError(t('testRows.cancelledRolledBack'));
+                return;
+            }
+
+            setInsertedRows(rows.length);
             showAlert(t('testRows.insertSuccess', {count: rows.length, table: tableName}), {
                 kind: 'info',
             });
             onSuccess?.();
             onClose();
         } catch (err) {
-            if (txStarted) {
-                await client
-                    .call('execute_query', {...baseCall, query: tx.rollback})
-                    .catch(() => {});
-            }
-            if (mountedRef.current) {
-                setError(
-                    cancelledRef.current
-                        ? t('testRows.cancelledRolledBack')
-                        : err instanceof Error
-                          ? err.message
-                          : String(err),
-                );
+            if (mountedRef.current && sessionTokenRef.current === guardToken) {
+                setError(err instanceof Error ? err.message : String(err));
             }
         } finally {
-            await client.call('release_query_session', {connectionId, sessionId}).catch(() => {});
+            unsubscribe?.();
+            if (activeQueryRequestIdRef.current === queryRequestId) {
+                activeQueryRequestIdRef.current = null;
+            }
             if (mountedRef.current) {
                 setInserting(false);
             }
@@ -311,8 +425,8 @@ export const GenerateTestRowsModal = ({
     };
 
     const handleRequestClose = () => {
+        abortPendingOperations();
         if (inserting) {
-            handleCancelInsert();
             return;
         }
         onClose();
@@ -364,6 +478,16 @@ export const GenerateTestRowsModal = ({
                         </div>
                     )}
 
+                    {!readonly && unsupportedTransaction && (
+                        <div
+                            role="alert"
+                            className="p-3 bg-accent-warning/15 border border-accent-warning/40 rounded-lg text-xs text-primary flex items-center gap-2"
+                        >
+                            <AlertTriangle size={15} className="text-accent-warning shrink-0" />
+                            <span>{t('testRows.unsupportedTransactionNotice')}</span>
+                        </div>
+                    )}
+
                     {/* Controls row */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                         <div>
@@ -376,6 +500,7 @@ export const GenerateTestRowsModal = ({
                             <input
                                 id={rowCountId}
                                 type="number"
+                                autoFocus
                                 min={1}
                                 max={MAX_ROW_COUNT}
                                 value={rowCount}
@@ -420,6 +545,29 @@ export const GenerateTestRowsModal = ({
                             </button>
                         </div>
                     </div>
+
+                    {fkSampleErrors.length > 0 && (
+                        <div
+                            role="alert"
+                            className="p-3 bg-accent-error/15 border border-accent-error/40 rounded-lg text-xs text-primary space-y-1"
+                        >
+                            {fkSampleErrors.map((sampleErr) => (
+                                <div key={sampleErr.columnName} className="flex items-center gap-2">
+                                    <AlertTriangle
+                                        size={14}
+                                        className="text-accent-error shrink-0"
+                                    />
+                                    <span>
+                                        {t('testRows.foreignKeySampleError', {
+                                            column: sampleErr.columnName,
+                                            table: sampleErr.refTable,
+                                            error: sampleErr.message,
+                                        })}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
 
                     {emptyParentColumns.length > 0 && (
                         <div
@@ -484,15 +632,16 @@ export const GenerateTestRowsModal = ({
                                                     <Select
                                                         variant="compact"
                                                         ariaLabel={`${cfg.columnName} ${t('testRows.generatorHeader')}`}
-                                                        value={cfg.kind}
-                                                        disabled={inserting}
+                                                        value={cfg.isGenerated ? 'skip' : cfg.kind}
+                                                        disabled={inserting || cfg.isGenerated}
                                                         options={availableKinds}
                                                         labels={generatorLabels}
-                                                        onChange={(val) =>
+                                                        onChange={(val) => {
+                                                            if (cfg.isGenerated) return;
                                                             updateConfig(cfg.columnName, {
                                                                 kind: val as GeneratorKind,
-                                                            })
-                                                        }
+                                                            });
+                                                        }}
                                                     />
                                                 </td>
                                                 <td className="py-2 px-3 align-middle">
@@ -500,7 +649,9 @@ export const GenerateTestRowsModal = ({
                                                         <div className="flex items-center gap-1.5">
                                                             <input
                                                                 type="number"
-                                                                aria-label={`${cfg.columnName} min`}
+                                                                aria-label={t('testRows.minLabel', {
+                                                                    column: cfg.columnName,
+                                                                })}
                                                                 value={cfg.intMin}
                                                                 disabled={inserting}
                                                                 onChange={(e) =>
@@ -517,7 +668,9 @@ export const GenerateTestRowsModal = ({
                                                             </span>
                                                             <input
                                                                 type="number"
-                                                                aria-label={`${cfg.columnName} max`}
+                                                                aria-label={t('testRows.maxLabel', {
+                                                                    column: cfg.columnName,
+                                                                })}
                                                                 value={cfg.intMax}
                                                                 disabled={inserting}
                                                                 onChange={(e) =>
@@ -535,7 +688,9 @@ export const GenerateTestRowsModal = ({
                                                         <div className="flex items-center gap-1.5">
                                                             <input
                                                                 type="number"
-                                                                aria-label={`${cfg.columnName} min`}
+                                                                aria-label={t('testRows.minLabel', {
+                                                                    column: cfg.columnName,
+                                                                })}
                                                                 value={cfg.floatMin}
                                                                 disabled={inserting}
                                                                 onChange={(e) =>
@@ -552,7 +707,9 @@ export const GenerateTestRowsModal = ({
                                                             </span>
                                                             <input
                                                                 type="number"
-                                                                aria-label={`${cfg.columnName} max`}
+                                                                aria-label={t('testRows.maxLabel', {
+                                                                    column: cfg.columnName,
+                                                                })}
                                                                 value={cfg.floatMax}
                                                                 disabled={inserting}
                                                                 onChange={(e) =>
@@ -571,7 +728,10 @@ export const GenerateTestRowsModal = ({
                                                         <div className="flex items-center gap-1.5">
                                                             <input
                                                                 type="date"
-                                                                aria-label={`${cfg.columnName} min date`}
+                                                                aria-label={t(
+                                                                    'testRows.minDateLabel',
+                                                                    {column: cfg.columnName},
+                                                                )}
                                                                 value={cfg.dateMin}
                                                                 disabled={inserting}
                                                                 onChange={(e) =>
@@ -586,7 +746,10 @@ export const GenerateTestRowsModal = ({
                                                             </span>
                                                             <input
                                                                 type="date"
-                                                                aria-label={`${cfg.columnName} max date`}
+                                                                aria-label={t(
+                                                                    'testRows.maxDateLabel',
+                                                                    {column: cfg.columnName},
+                                                                )}
                                                                 value={cfg.dateMax}
                                                                 disabled={inserting}
                                                                 onChange={(e) =>
@@ -601,17 +764,38 @@ export const GenerateTestRowsModal = ({
                                                     {cfg.kind === 'enum' && (
                                                         <input
                                                             type="text"
-                                                            aria-label={`${cfg.columnName} enum values`}
-                                                            value={cfg.enumValues.join(', ')}
+                                                            aria-label={t(
+                                                                'testRows.enumValuesLabel',
+                                                                {column: cfg.columnName},
+                                                            )}
+                                                            value={
+                                                                enumDrafts[cfg.columnName] ??
+                                                                cfg.enumValues.join(', ')
+                                                            }
                                                             disabled={inserting}
-                                                            onChange={(e) =>
+                                                            onChange={(e) => {
+                                                                const raw = e.target.value;
+                                                                setEnumDrafts((prev) => ({
+                                                                    ...prev,
+                                                                    [cfg.columnName]: raw,
+                                                                }));
+                                                            }}
+                                                            onBlur={() => {
+                                                                const raw =
+                                                                    enumDrafts[cfg.columnName];
+                                                                if (raw === undefined) return;
                                                                 updateConfig(cfg.columnName, {
-                                                                    enumValues: e.target.value
+                                                                    enumValues: raw
                                                                         .split(',')
                                                                         .map((v) => v.trim())
                                                                         .filter(Boolean),
-                                                                })
-                                                            }
+                                                                });
+                                                                setEnumDrafts((prev) => {
+                                                                    const next = {...prev};
+                                                                    delete next[cfg.columnName];
+                                                                    return next;
+                                                                });
+                                                            }}
                                                             className={`w-full px-2 py-1 bg-base border border-strong rounded font-mono text-primary ${FOCUS_RING}`}
                                                         />
                                                     )}
@@ -753,8 +937,9 @@ export const GenerateTestRowsModal = ({
                                 type="button"
                                 disabled={
                                     readonly ||
+                                    unsupportedTransaction ||
                                     loadingSchema ||
-                                    blockingEmptyFk ||
+                                    blockingFk ||
                                     previewColumns.length === 0
                                 }
                                 onClick={() => void handleInsert()}

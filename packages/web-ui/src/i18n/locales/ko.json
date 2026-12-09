@@ -3885,7 +3885,15 @@
     "kindDatetime": "날짜/시간",
     "kindBoolean": "불리언",
     "kindEnum": "Enum",
-    "kindForeignKey": "외래 키"
+    "kindForeignKey": "외래 키",
+    "unsupportedTransactionNotice": "이 드라이버는 단일 연결 원자적 트랜잭션을 보장하지 않으므로 테스트 행 생성이 비활성화되었습니다.",
+    "foreignKeySampleError": "{{column}} 열의 상위 테이블 {{table}} 샘플링에 실패했습니다: {{error}}",
+    "cancelledRollbackFailed": "삽입이 취소되었지만 롤백에 실패했습니다: {{error}}",
+    "minLabel": "{{column}} 최솟값",
+    "maxLabel": "{{column}} 최댓값",
+    "minDateLabel": "{{column}} 최소 날짜",
+    "maxDateLabel": "{{column}} 최대 날짜",
+    "enumValuesLabel": "{{column}} 열거형 값"
   },
   "serverSessions": {
     "tabTitle": "세션",

@@ -3957,7 +3957,15 @@
     "kindDatetime": "日時",
     "kindBoolean": "真偽値",
     "kindEnum": "Enum",
-    "kindForeignKey": "外部キー"
+    "kindForeignKey": "外部キー",
+    "unsupportedTransactionNotice": "このドライバーは単一接続でのアトミックトランザクションを保証しないため、テスト行の生成は無効です。",
+    "foreignKeySampleError": "列 {{column}} の親テーブル {{table}} のサンプリングに失敗しました: {{error}}",
+    "cancelledRollbackFailed": "挿入はキャンセルされましたが、ロールバックに失敗しました: {{error}}",
+    "minLabel": "{{column}} 最小値",
+    "maxLabel": "{{column}} 最大値",
+    "minDateLabel": "{{column}} 開始日",
+    "maxDateLabel": "{{column}} 終了日",
+    "enumValuesLabel": "{{column}} 列挙値"
   },
   "serverSessions": {
     "tabTitle": "セッション",

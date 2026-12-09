@@ -3955,7 +3955,15 @@
     "kindDatetime": "Timestamp",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum",
-    "kindForeignKey": "Foreign key"
+    "kindForeignKey": "Foreign key",
+    "unsupportedTransactionNotice": "Hindi ginagarantiya ng driver na ito ang isang-koneksyon na atomic na transaksyon; naka-disable ang paggawa ng test row.",
+    "foreignKeySampleError": "Nabigong mag-sample mula sa parent table {{table}} para sa column {{column}}: {{error}}",
+    "cancelledRollbackFailed": "Kinansela ang pag-insert, ngunit nabigo ang rollback: {{error}}",
+    "minLabel": "{{column}} minimum",
+    "maxLabel": "{{column}} maximum",
+    "minDateLabel": "{{column}} pinakamababang petsa",
+    "maxDateLabel": "{{column}} pinakamataas na petsa",
+    "enumValuesLabel": "{{column}} enum values"
   },
   "serverSessions": {
     "tabTitle": "Mga Session",

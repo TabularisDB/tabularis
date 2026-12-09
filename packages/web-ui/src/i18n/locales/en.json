@@ -4074,7 +4074,15 @@
     "kindDatetime": "Timestamp range",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum values",
-    "kindForeignKey": "Foreign key sample"
+    "kindForeignKey": "Foreign key sample",
+    "unsupportedTransactionNotice": "This driver does not guarantee single-connection atomic transactions; test row generation is disabled.",
+    "foreignKeySampleError": "Failed to sample parent table {{table}} for column {{column}}: {{error}}",
+    "cancelledRollbackFailed": "Insertion cancelled, but rolling back failed: {{error}}",
+    "minLabel": "{{column}} minimum",
+    "maxLabel": "{{column}} maximum",
+    "minDateLabel": "{{column}} minimum date",
+    "maxDateLabel": "{{column}} maximum date",
+    "enumValuesLabel": "{{column}} enum values"
   },
   "serverSessions": {
     "tabTitle": "Sessions",

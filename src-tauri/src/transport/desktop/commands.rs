@@ -1612,8 +1612,14 @@ pub async fn insert_record<R: Runtime>(
 pub async fn cancel_query(
     state: State<'_, std::sync::Arc<QueryCancellationState>>,
     connection_id: String,
+    query_request_id: Option<String>,
 ) -> Result<(), String> {
-    crate::application::queries::cancel_query(&state, None, &connection_id, None)
+    crate::application::queries::cancel_query(
+        &state,
+        None,
+        &connection_id,
+        query_request_id.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -1725,6 +1731,35 @@ pub async fn execute_query_batch<R: Runtime>(
         schema,
         session_id,
         batch_id,
+        database,
+    )
+    .await
+}
+
+/// Runs `queries` sequentially inside a single atomic transaction on one
+/// physical connection with request-scoped cancellation and explicit rollback.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_transactional_batch<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, std::sync::Arc<QueryCancellationState>>,
+    connection_id: String,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+    database: Option<String>,
+) -> Result<crate::models::TransactionalBatchResult, String> {
+    crate::application::queries::execute_transactional_batch(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        &state,
+        crate::application::queries::QueryRequestScope::DESKTOP,
+        crate::application::queries::QueryResponsePolicy::Unbounded,
+        connection_id,
+        queries,
+        schema,
+        batch_id,
+        query_request_id,
         database,
     )
     .await

@@ -343,6 +343,19 @@ export interface ExecuteQueryBatchRequest extends MetadataRequest {
     batchId?: string;
 }
 
+export interface ExecuteTransactionalBatchRequest extends MetadataRequest {
+    queries: string[];
+    batchId?: string;
+    queryRequestId?: string;
+}
+
+export interface TransactionalBatchResult {
+    completedBatches: number;
+    totalBatches: number;
+    cancelled: boolean;
+    rollbackError?: string | null;
+}
+
 export interface ExplainQueryRequest extends MetadataRequest {
     query: string;
     analyze: boolean;
@@ -1279,6 +1292,11 @@ export interface CommandMap {
     execute_query_batch: CommandDefinition<
         ExecuteQueryBatchRequest,
         BatchStatementResult[],
+        'database'
+    >;
+    execute_transactional_batch: CommandDefinition<
+        ExecuteTransactionalBatchRequest,
+        TransactionalBatchResult,
         'database'
     >;
     count_query: CommandDefinition<

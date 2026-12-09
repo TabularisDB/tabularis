@@ -230,6 +230,7 @@ impl WebEventBus {
             | "connections:active-changed"
             | "database-dropped"
             | "batch-statement-complete"
+            | "transactional-batch-progress"
             | "session-transaction-state"
             | "query-status"
             | "query-cancelled"

@@ -3970,7 +3970,15 @@
     "kindDatetime": "Data/ora",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
-    "kindForeignKey": "Chiave esterna"
+    "kindForeignKey": "Chiave esterna",
+    "unsupportedTransactionNotice": "Questo driver non garantisce transazioni atomiche su una singola connessione; la generazione di righe di test è disabilitata.",
+    "foreignKeySampleError": "Impossibile campionare la tabella padre {{table}} per la colonna {{column}}: {{error}}",
+    "cancelledRollbackFailed": "Inserimento annullato, ma il rollback è fallito: {{error}}",
+    "minLabel": "Minimo {{column}}",
+    "maxLabel": "Massimo {{column}}",
+    "minDateLabel": "Data minima {{column}}",
+    "maxDateLabel": "Data massima {{column}}",
+    "enumValuesLabel": "Valori enum {{column}}"
   },
   "serverSessions": {
     "tabTitle": "Sessioni",

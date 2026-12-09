@@ -3,8 +3,10 @@ import type {DriverCapabilities} from '@/types/plugins';
 import type {ForeignKey, TableColumn} from '@/types/schema';
 import {
     buildBatchInsertStatements,
+    buildForeignKeyGroupSampleQuery,
     buildForeignKeySampleQuery,
     generateTestRows,
+    groupForeignKeys,
     parseEnumValues,
     suggestColumnGenerator,
     transactionStatementsForDriver,
@@ -192,5 +194,74 @@ describe('testRowGenerator', () => {
         expect(buildForeignKeySampleQuery(SAMPLE_FKS[0], 'mssql', undefined, undefined, 25)).toBe(
             'SELECT DISTINCT TOP 25 "id" FROM "organizations" WHERE "id" IS NOT NULL',
         );
+    });
+
+    it('samples composite foreign keys as complete parent tuples and always excludes generated columns', () => {
+        const compositeFks: ForeignKey[] = [
+            {
+                name: 'fk_tenant_user',
+                column_name: 'tenant_id',
+                ref_table: 'tenant_users',
+                ref_column: 'tenant_id',
+                seq_in_fk: 1,
+            },
+            {
+                name: 'fk_tenant_user',
+                column_name: 'user_id',
+                ref_table: 'tenant_users',
+                ref_column: 'user_id',
+                seq_in_fk: 2,
+            },
+        ];
+        const groups = groupForeignKeys(compositeFks);
+        expect(groups).toHaveLength(1);
+        expect(
+            buildForeignKeyGroupSampleQuery(groups[0].columns, 'postgres', 'public', 'public', 50),
+        ).toBe(
+            'SELECT DISTINCT "tenant_id", "user_id" FROM "public"."tenant_users" WHERE "tenant_id" IS NOT NULL AND "user_id" IS NOT NULL LIMIT 50',
+        );
+
+        const cols: TableColumn[] = [
+            {
+                name: 'tenant_id',
+                data_type: 'integer',
+                is_pk: false,
+                is_nullable: false,
+                is_auto_increment: false,
+            },
+            {
+                name: 'user_id',
+                data_type: 'integer',
+                is_pk: false,
+                is_nullable: false,
+                is_auto_increment: false,
+            },
+            {
+                name: 'computed',
+                data_type: 'text',
+                is_pk: false,
+                is_nullable: true,
+                is_auto_increment: false,
+                is_generated: true,
+            },
+        ];
+        const fkTuples = {
+            [groups[0].groupKey]: [
+                {tenant_id: 1, user_id: 10},
+                {tenant_id: 2, user_id: 20},
+            ],
+        };
+        const configs = cols.map((col) => suggestColumnGenerator(col, compositeFks, {}, fkTuples));
+        const forcedConfigs = configs.map((cfg) =>
+            cfg.isGenerated ? {...cfg, kind: 'text' as const} : cfg,
+        );
+        const rows = generateTestRows({columns: forcedConfigs, rowCount: 25, seed: 'composite'});
+        for (const row of rows) {
+            expect('computed' in row).toBe(false);
+            expect([
+                [1, 10],
+                [2, 20],
+            ]).toContainEqual([row.tenant_id, row.user_id]);
+        }
     });
 });

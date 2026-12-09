@@ -3871,7 +3871,15 @@
     "kindDatetime": "Fecha y hora",
     "kindBoolean": "Booleano",
     "kindEnum": "Enum",
-    "kindForeignKey": "Clave foránea"
+    "kindForeignKey": "Clave foránea",
+    "unsupportedTransactionNotice": "Este controlador no garantiza transacciones atómicas en una única conexión; la generación de filas de prueba está deshabilitada.",
+    "foreignKeySampleError": "Error al muestrear la tabla padre {{table}} para la columna {{column}}: {{error}}",
+    "cancelledRollbackFailed": "Inserción cancelada, pero falló el rollback: {{error}}",
+    "minLabel": "Mínimo de {{column}}",
+    "maxLabel": "Máximo de {{column}}",
+    "minDateLabel": "Fecha mínima de {{column}}",
+    "maxDateLabel": "Fecha máxima de {{column}}",
+    "enumValuesLabel": "Valores enum de {{column}}"
   },
   "serverSessions": {
     "tabTitle": "Sesiones",

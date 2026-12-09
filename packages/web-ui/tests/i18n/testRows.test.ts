@@ -20,5 +20,14 @@ describe('test row generator translations', () => {
         expect(testRows.insertSuccess).toContain('{{table}}');
         expect(testRows.emptyForeignKeyParent).toContain('{{column}}');
         expect(testRows.emptyForeignKeyParent).toContain('{{table}}');
+        expect(testRows.foreignKeySampleError).toContain('{{column}}');
+        expect(testRows.foreignKeySampleError).toContain('{{table}}');
+        expect(testRows.foreignKeySampleError).toContain('{{error}}');
+        expect(testRows.cancelledRollbackFailed).toContain('{{error}}');
+        expect(testRows.minLabel).toContain('{{column}}');
+        expect(testRows.maxLabel).toContain('{{column}}');
+        expect(testRows.minDateLabel).toContain('{{column}}');
+        expect(testRows.maxDateLabel).toContain('{{column}}');
+        expect(testRows.enumValuesLabel).toContain('{{column}}');
     });
 });

@@ -3874,7 +3874,15 @@
     "kindDatetime": "时间戳",
     "kindBoolean": "布尔值",
     "kindEnum": "枚举",
-    "kindForeignKey": "外键"
+    "kindForeignKey": "外键",
+    "unsupportedTransactionNotice": "此驱动不保证单连接原子事务；测试行生成功能已禁用。",
+    "foreignKeySampleError": "为列 {{column}} 采样父表 {{table}} 失败：{{error}}",
+    "cancelledRollbackFailed": "已取消插入，但回滚事务失败：{{error}}",
+    "minLabel": "{{column}} 最小值",
+    "maxLabel": "{{column}} 最大值",
+    "minDateLabel": "{{column}} 最小日期",
+    "maxDateLabel": "{{column}} 最大日期",
+    "enumValuesLabel": "{{column}} 枚举值"
   },
   "serverSessions": {
     "tabTitle": "会话",

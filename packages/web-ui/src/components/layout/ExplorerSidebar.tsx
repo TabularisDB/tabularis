@@ -169,6 +169,7 @@ import {
     supportsManageTables,
     supportsTableExport,
     supportsTableImport,
+    supportsTransactionalBatch,
 } from '@/utils/driverCapabilities';
 import {
     appendCreatedName,
@@ -467,10 +468,16 @@ export const ExplorerSidebar = ({
         database?: string;
     } | null>(null);
     const [generateTestRowsModal, setGenerateTestRowsModal] = useState<{
+        connectionId: string;
         table: string;
         schema?: string;
         database?: string;
     } | null>(null);
+    useEffect(() => {
+        setGenerateTestRowsModal((prev) =>
+            prev && prev.connectionId !== activeConnectionId ? null : prev,
+        );
+    }, [activeConnectionId]);
     const [importTableModal, setImportTableModal] = useState<{
         inputFile: ChosenInputFile;
         database?: string;
@@ -3954,18 +3961,22 @@ export const ExplorerSidebar = ({
                                                 },
                                             }
                                           : null,
-                                      supportsManageTables(activeCapabilities)
+                                      supportsManageTables(activeCapabilities) &&
+                                      supportsTransactionalBatch(activeCapabilities)
                                           ? {
                                                 label: t('testRows.contextMenuLabel'),
                                                 icon: Sparkles,
                                                 disabled: !activeConnectionId,
-                                                action: () =>
+                                                action: () => {
+                                                    if (!activeConnectionId) return;
                                                     setGenerateTestRowsModal({
+                                                        connectionId: activeConnectionId,
                                                         table: contextMenu.id,
                                                         schema:
                                                             ctxSchema ?? activeSchema ?? undefined,
                                                         database: ctxDatabase,
-                                                    }),
+                                                    });
+                                                },
                                             }
                                           : null,
                                       tableTransferCapabilities &&
@@ -5511,11 +5522,11 @@ export const ExplorerSidebar = ({
                 />
             )}
 
-            {generateTestRowsModal && activeConnectionId && (
+            {generateTestRowsModal && generateTestRowsModal.connectionId === activeConnectionId && (
                 <GenerateTestRowsModal
                     isOpen={true}
                     onClose={() => setGenerateTestRowsModal(null)}
-                    connectionId={activeConnectionId}
+                    connectionId={generateTestRowsModal.connectionId}
                     tableName={generateTestRowsModal.table}
                     schema={generateTestRowsModal.schema}
                     database={generateTestRowsModal.database}

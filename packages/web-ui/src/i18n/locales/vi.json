@@ -4007,7 +4007,15 @@
     "kindDatetime": "Ngày giờ",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum",
-    "kindForeignKey": "Khóa ngoại"
+    "kindForeignKey": "Khóa ngoại",
+    "unsupportedTransactionNotice": "Trình điều khiển này không đảm bảo giao dịch nguyên tử trên một kết nối; tính năng tạo dòng thử nghiệm đã bị tắt.",
+    "foreignKeySampleError": "Không thể lấy mẫu bảng cha {{table}} cho cột {{column}}: {{error}}",
+    "cancelledRollbackFailed": "Đã hủy chèn dữ liệu, nhưng rollback thất bại: {{error}}",
+    "minLabel": "Giá trị nhỏ nhất {{column}}",
+    "maxLabel": "Giá trị lớn nhất {{column}}",
+    "minDateLabel": "Ngày nhỏ nhất {{column}}",
+    "maxDateLabel": "Ngày lớn nhất {{column}}",
+    "enumValuesLabel": "Giá trị enum của {{column}}"
   },
   "serverSessions": {
     "tabTitle": "Phiên làm việc",

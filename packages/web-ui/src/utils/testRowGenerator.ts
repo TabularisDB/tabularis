@@ -25,6 +25,17 @@ export interface ColumnForeignKeySpec {
     refColumn: string;
     refSchema?: string | null;
     values: unknown[];
+    /** Shared key identifying a composite FK group when sampling complete tuples. */
+    groupKey?: string;
+    /** Co-sampled parent row tuples keyed by child `column_name`. */
+    tupleValues?: ReadonlyArray<Record<string, unknown>>;
+}
+
+export interface ForeignKeyGroup {
+    groupKey: string;
+    refTable: string;
+    refSchema?: string | null;
+    columns: ForeignKey[];
 }
 
 export interface ColumnGeneratorConfig {
@@ -232,14 +243,47 @@ function inferKindFromTypeAndName(
     return 'text';
 }
 
+/** Groups single or composite foreign keys sharing the same constraint name/table. */
+export function groupForeignKeys(foreignKeys: readonly ForeignKey[]): ForeignKeyGroup[] {
+    const groups = new Map<string, ForeignKeyGroup>();
+    foreignKeys.forEach((fk, index) => {
+        const key =
+            fk.name && fk.name.trim() !== ''
+                ? `fk:${fk.name}:${fk.ref_schema ?? ''}:${fk.ref_table}`
+                : `single:${index}:${fk.column_name}`;
+        let group = groups.get(key);
+        if (!group) {
+            group = {
+                groupKey: key,
+                refTable: fk.ref_table,
+                refSchema: fk.ref_schema,
+                columns: [],
+            };
+            groups.set(key, group);
+        }
+        group.columns.push(fk);
+    });
+    for (const group of groups.values()) {
+        group.columns.sort((a, b) => (a.seq_in_fk ?? 0) - (b.seq_in_fk ?? 0));
+    }
+    return Array.from(groups.values());
+}
+
 /** Suggests a column generator configuration from column schema and foreign keys. */
 export function suggestColumnGenerator(
     col: TableColumn,
     foreignKeys: readonly ForeignKey[] = [],
     fkValuesByColumn: Readonly<Record<string, unknown[]>> = {},
+    fkTuplesByGroup: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = {},
 ): ColumnGeneratorConfig {
     const enumValues = parseEnumValues(col.full_type ?? col.data_type);
-    const fk = foreignKeys.find(
+    const fkGroups = groupForeignKeys(foreignKeys);
+    const matchedGroup = fkGroups.find((g) =>
+        g.columns.some(
+            (candidate) => candidate.column_name.toLowerCase() === col.name.toLowerCase(),
+        ),
+    );
+    const fk = matchedGroup?.columns.find(
         (candidate) => candidate.column_name.toLowerCase() === col.name.toLowerCase(),
     );
     const isGenerated = col.is_generated === true;
@@ -253,6 +297,16 @@ export function suggestColumnGenerator(
     } else {
         kind = inferKindFromTypeAndName(col, enumValues);
     }
+
+    const tupleValues =
+        matchedGroup && matchedGroup.columns.length > 1
+            ? fkTuplesByGroup[matchedGroup.groupKey]
+            : undefined;
+    const values = tupleValues
+        ? tupleValues
+              .map((row) => row[col.name] ?? (fk ? row[fk.column_name] : undefined))
+              .filter((v) => v !== null && v !== undefined)
+        : (fkValuesByColumn[col.name] ?? []);
 
     return {
         columnName: col.name,
@@ -277,7 +331,10 @@ export function suggestColumnGenerator(
                       refTable: fk.ref_table,
                       refColumn: fk.ref_column,
                       refSchema: fk.ref_schema,
-                      values: fkValuesByColumn[col.name] ?? [],
+                      values,
+                      ...(matchedGroup && matchedGroup.columns.length > 1
+                          ? {groupKey: matchedGroup.groupKey, tupleValues}
+                          : {}),
                   },
               }
             : {}),
@@ -311,10 +368,30 @@ function generateValueForColumn(
     col: ColumnGeneratorConfig,
     rowIndex: number,
     rng: () => number,
+    pickedGroupTuples: Map<string, Record<string, unknown> | undefined>,
 ): unknown {
-    if (col.kind === 'skip') return undefined;
+    if (col.kind === 'skip' || col.isGenerated) return undefined;
 
     if (col.kind === 'foreignKey') {
+        const tupleValues = col.foreignKey?.tupleValues;
+        const groupKey = col.foreignKey?.groupKey;
+        if (tupleValues && groupKey) {
+            if (tupleValues.length === 0) {
+                return col.nullable ? null : undefined;
+            }
+            if (!pickedGroupTuples.has(groupKey)) {
+                pickedGroupTuples.set(
+                    groupKey,
+                    tupleValues[Math.floor(rng() * tupleValues.length)],
+                );
+            }
+            if (col.nullable && col.nullRatio > 0 && rng() * 100 < col.nullRatio) {
+                return null;
+            }
+            const tuple = pickedGroupTuples.get(groupKey);
+            return tuple?.[col.columnName];
+        }
+
         const parentValues = col.foreignKey?.values ?? [];
         if (parentValues.length === 0) {
             return col.nullable ? null : undefined;
@@ -391,13 +468,14 @@ export function generateTestRows({
 }: GeneratedRowsOptions): Record<string, unknown>[] {
     const count = Math.max(0, Math.trunc(rowCount));
     const rng = createPrng(seed);
-    const activeColumns = columns.filter((col) => col.kind !== 'skip');
+    const activeColumns = columns.filter((col) => col.kind !== 'skip' && !col.isGenerated);
     const rows: Record<string, unknown>[] = [];
 
     for (let i = 0; i < count; i += 1) {
         const row: Record<string, unknown> = {};
+        const pickedGroupTuples = new Map<string, Record<string, unknown> | undefined>();
         for (const col of activeColumns) {
-            const value = generateValueForColumn(col, i, rng);
+            const value = generateValueForColumn(col, i, rng, pickedGroupTuples);
             if (value !== undefined) {
                 row[col.columnName] = value;
             }
@@ -469,7 +547,9 @@ export function buildBatchInsertStatements({
     batchSize = DEFAULT_BATCH_SIZE,
 }: BuildInsertStatementsOptions): string[] {
     if (rows.length === 0) return [];
-    const targetColumns = columns.filter((col) => col.kind !== 'skip' && col.columnName in rows[0]);
+    const targetColumns = columns.filter(
+        (col) => col.kind !== 'skip' && !col.isGenerated && col.columnName in rows[0],
+    );
     if (targetColumns.length === 0) return [];
 
     const size = Math.max(1, Math.trunc(batchSize));
@@ -503,6 +583,39 @@ export function buildBatchInsertStatements({
     return statements;
 }
 
+/**
+ * Builds a SELECT query to sample up to `limit` distinct existing parent rows
+ * for a single or composite foreign key constraint.
+ */
+export function buildForeignKeyGroupSampleQuery(
+    fkGroup: readonly ForeignKey[],
+    driver: DriverRef,
+    sourceSchema?: string | null,
+    resolvedRefSchema?: string | null,
+    limit = 100,
+): string {
+    if (fkGroup.length === 0) return '';
+    const first = fkGroup[0];
+    const schema =
+        resolvedRefSchema !== undefined
+            ? resolvedRefSchema
+            : (first.ref_schema ?? sourceSchema ?? undefined);
+    const tableSql = quoteTableRef(first.ref_table, driver, schema);
+    const quotedCols = fkGroup.map((fk) => quoteIdentifier(fk.ref_column, driver));
+    const selectListSql = quotedCols.join(', ');
+    const whereClauseSql = quotedCols.map((colSql) => `${colSql} IS NOT NULL`).join(' AND ');
+    const dialect = resolveDeclaredDialect(driver);
+    const n = Math.max(1, Math.trunc(limit));
+
+    if (dialect === 'mssql') {
+        return `SELECT DISTINCT TOP ${n} ${selectListSql} FROM ${tableSql} WHERE ${whereClauseSql}`;
+    }
+    if (dialect === 'oracle') {
+        return `SELECT DISTINCT ${selectListSql} FROM ${tableSql} WHERE ${whereClauseSql} FETCH FIRST ${n} ROWS ONLY`;
+    }
+    return `SELECT DISTINCT ${selectListSql} FROM ${tableSql} WHERE ${whereClauseSql} LIMIT ${n}`;
+}
+
 /** Builds a SELECT query to sample up to `limit` distinct existing values of a parent FK column. */
 export function buildForeignKeySampleQuery(
     fk: ForeignKey,
@@ -511,20 +624,5 @@ export function buildForeignKeySampleQuery(
     resolvedRefSchema?: string | null,
     limit = 100,
 ): string {
-    const schema =
-        resolvedRefSchema !== undefined
-            ? resolvedRefSchema
-            : (fk.ref_schema ?? sourceSchema ?? undefined);
-    const tableSql = quoteTableRef(fk.ref_table, driver, schema);
-    const colSql = quoteIdentifier(fk.ref_column, driver);
-    const dialect = resolveDeclaredDialect(driver);
-    const n = Math.max(1, Math.trunc(limit));
-
-    if (dialect === 'mssql') {
-        return `SELECT DISTINCT TOP ${n} ${colSql} FROM ${tableSql} WHERE ${colSql} IS NOT NULL`;
-    }
-    if (dialect === 'oracle') {
-        return `SELECT DISTINCT ${colSql} FROM ${tableSql} WHERE ${colSql} IS NOT NULL FETCH FIRST ${n} ROWS ONLY`;
-    }
-    return `SELECT DISTINCT ${colSql} FROM ${tableSql} WHERE ${colSql} IS NOT NULL LIMIT ${n}`;
+    return buildForeignKeyGroupSampleQuery([fk], driver, sourceSchema, resolvedRefSchema, limit);
 }

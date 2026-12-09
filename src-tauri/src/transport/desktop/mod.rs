@@ -471,6 +471,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::execute_query,
             commands::execute_plugin_read_only_query,
             commands::execute_query_batch,
+            commands::execute_transactional_batch,
             commands::release_query_session,
             commands::get_server_now,
             commands::explain_query_plan,

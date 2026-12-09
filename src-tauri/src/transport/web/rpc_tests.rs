@@ -2733,6 +2733,10 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             serde_json::json!({"connectionId":"db", "queries":["BEGIN"], "sessionId":"tab"}),
         ),
         (
+            "execute_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queries":["INSERT INTO t VALUES (1)"], "queryRequestId":"req-1"}),
+        ),
+        (
             "count_query",
             serde_json::json!({"connectionId":"db", "query":"SELECT 1", "sessionId":"tab"}),
         ),
@@ -2759,6 +2763,9 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             QueryCommand::ReleaseSession {
                 query_session_id, ..
             } => assert_eq!(query_session_id, "tab"),
+            QueryCommand::ExecuteTransactionalBatch {
+                query_request_id, ..
+            } => assert_eq!(query_request_id.as_deref(), Some("req-1")),
             _ => panic!("unexpected query command"),
         }
     }

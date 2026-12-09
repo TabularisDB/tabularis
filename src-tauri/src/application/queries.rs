@@ -1,5 +1,8 @@
-use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver};
-use crate::models::{BatchStatementResult, ExplainQueryOutput, QueryResult};
+use crate::commands::TransactionalCancelSignal;
+use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver, TransactionalProgressFn};
+use crate::models::{
+    BatchStatementResult, ExplainQueryOutput, QueryResult, TransactionalBatchResult,
+};
 use crate::runtime::{state::ApplicationState, RuntimeContext};
 use serde::Serialize;
 use serde_json::Value;
@@ -42,6 +45,14 @@ pub enum QueryCommand {
         batch_id: Option<String>,
         database: Option<String>,
     },
+    ExecuteTransactionalBatch {
+        connection_id: String,
+        queries: Vec<String>,
+        schema: Option<String>,
+        batch_id: Option<String>,
+        query_request_id: Option<String>,
+        database: Option<String>,
+    },
     Count {
         connection_id: String,
         query: String,
@@ -76,6 +87,39 @@ pub enum QueryCommand {
 pub struct QueryRequestScope<'a> {
     pub session_id: Option<Uuid>,
     pub request_id: Option<&'a str>,
+}
+
+struct SignalRegistration {
+    signals:
+        Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<TransactionalCancelSignal>>>>,
+    slot: String,
+    signal: Arc<TransactionalCancelSignal>,
+}
+
+impl SignalRegistration {
+    fn new(
+        cancellation: &crate::commands::QueryCancellationState,
+        slot: String,
+        signal: Arc<TransactionalCancelSignal>,
+    ) -> Self {
+        crate::commands::register_scoped_signal(
+            &cancellation.scoped_signals,
+            slot.clone(),
+            signal.clone(),
+        );
+        Self {
+            signals: cancellation.scoped_signals.clone(),
+            slot,
+            signal,
+        }
+    }
+}
+
+impl Drop for SignalRegistration {
+    fn drop(&mut self) {
+        self.signal.cancel();
+        crate::commands::unregister_scoped_signal(&self.signals, &self.slot, &self.signal);
+    }
 }
 
 struct QueryTaskRegistration {
@@ -183,6 +227,27 @@ pub async fn execute(
         )
         .await
         .and_then(json),
+        QueryCommand::ExecuteTransactionalBatch {
+            connection_id,
+            queries,
+            schema,
+            batch_id,
+            query_request_id,
+            database,
+        } => execute_transactional_batch(
+            runtime,
+            &state.query_cancellation,
+            scope,
+            QueryResponsePolicy::WebBounded,
+            connection_id,
+            queries,
+            schema,
+            batch_id,
+            query_request_id,
+            database,
+        )
+        .await
+        .and_then(json),
         QueryCommand::Count {
             connection_id,
             query,
@@ -280,6 +345,7 @@ impl QueryCommand {
             | Self::Explain { connection_id, .. }
             | Self::GetServerNow { connection_id }
             | Self::PreviewDml { connection_id, .. }
+            | Self::ExecuteTransactionalBatch { connection_id, .. }
             | Self::ReleaseSession { connection_id, .. } => connection_id,
         }
     }
@@ -592,6 +658,109 @@ pub async fn execute_query_batch(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_transactional_batch(
+    runtime: &RuntimeContext,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    connection_id: String,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+    database: Option<String>,
+) -> Result<TransactionalBatchResult, String> {
+    let (driver, params) =
+        driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
+    execute_transactional_batch_with_driver(
+        runtime,
+        cancellation,
+        scope,
+        policy,
+        &driver,
+        &params,
+        &connection_id,
+        queries,
+        schema,
+        batch_id,
+        query_request_id,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_transactional_batch_with_driver(
+    runtime: &RuntimeContext,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    driver: &Arc<dyn DatabaseDriver>,
+    params: &crate::models::ConnectionParams,
+    connection_id: &str,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+) -> Result<TransactionalBatchResult, String> {
+    if params.read_only || driver.manifest().capabilities.readonly {
+        return Err(
+            "Connection is read-only; transactional write batches are not allowed".to_string(),
+        );
+    }
+    if !driver.manifest().capabilities.transactional_batch {
+        return Err(
+            "This driver does not guarantee single-connection transactional batch execution"
+                .to_string(),
+        );
+    }
+
+    let prepared_queries: Vec<String> = queries
+        .iter()
+        .map(|query| query.trim().trim_end_matches(';').to_string())
+        .filter(|query| !query.is_empty())
+        .collect();
+
+    let progress: Option<Arc<TransactionalProgressFn>> = batch_id.map(|batch_id| {
+        let events = runtime.events.clone();
+        let session_id = scope.session_id;
+        Arc::new(move |completed_batches, total_batches| {
+            let payload = serde_json::json!({
+                "batchId": batch_id,
+                "completedBatches": completed_batches,
+                "totalBatches": total_batches,
+            });
+            let _ = emit_event(
+                &*events,
+                session_id,
+                "transactional-batch-progress",
+                payload,
+            );
+        }) as Arc<TransactionalProgressFn>
+    });
+
+    let effective_request_id = query_request_id.or_else(|| scope.request_id.map(str::to_string));
+    let slot = scoped_cancellation_slot(
+        scope.session_id,
+        connection_id,
+        effective_request_id.as_deref(),
+    );
+    let signal = Arc::new(TransactionalCancelSignal::new());
+    let _registration = SignalRegistration::new(cancellation, slot, signal.clone());
+
+    let result = driver
+        .execute_transactional_batch(
+            params,
+            &prepared_queries,
+            schema.as_deref(),
+            &signal,
+            progress.as_deref(),
+        )
+        .await?;
+    enforce_response_size(policy, &result)?;
+    Ok(result)
+}
+
 pub async fn explain_query_plan(
     runtime: &RuntimeContext,
     cancellation: &crate::commands::QueryCancellationState,
@@ -773,12 +942,27 @@ pub(crate) fn cancel_registered_queries(
             .handles
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        for slot in slots {
-            handles.extend(registered.remove(&slot).unwrap_or_default());
+        for slot in &slots {
+            handles.extend(registered.remove(slot).unwrap_or_default());
         }
     }
-    if handles.is_empty() {
+    let mut signals = Vec::<Arc<TransactionalCancelSignal>>::new();
+    {
+        let mut registered_signals = cancellation
+            .scoped_signals
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for slot in &slots {
+            if let Some(signal) = registered_signals.remove(slot) {
+                signals.push(signal);
+            }
+        }
+    }
+    if handles.is_empty() && signals.is_empty() {
         return Err("No running query found".to_string());
+    }
+    for signal in signals {
+        signal.cancel();
     }
     for handle in handles {
         handle.abort();
@@ -837,14 +1021,26 @@ pub(super) async fn driver_and_params(
     Ok((driver, params))
 }
 
-fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> String {
-    match (scope.session_id, scope.request_id) {
+fn scoped_cancellation_slot(
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    request_id: Option<&str>,
+) -> String {
+    match (session_id, request_id) {
         (Some(session_id), Some(request_id)) => format!(
             "web-query:{session_id}:{}:{connection_id}:{request_id}",
             connection_id.len()
         ),
+        (None, Some(request_id)) => format!(
+            "desktop-query:{}:{connection_id}:{request_id}",
+            connection_id.len()
+        ),
         _ => connection_id.to_string(),
     }
+}
+
+fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> String {
+    scoped_cancellation_slot(scope.session_id, connection_id, scope.request_id)
 }
 
 fn cancellation_slots_for_cancel(
@@ -854,6 +1050,12 @@ fn cancellation_slots_for_cancel(
     query_request_id: Option<&str>,
 ) -> Vec<String> {
     let Some(session_id) = session_id else {
+        if let Some(request_id) = query_request_id {
+            return vec![format!(
+                "desktop-query:{}:{connection_id}:{request_id}",
+                connection_id.len()
+            )];
+        }
         return vec![connection_id.to_string()];
     };
     let prefix = format!(

@@ -3982,7 +3982,15 @@
     "kindDatetime": "Дата и время",
     "kindBoolean": "Логический (Bool)",
     "kindEnum": "Enum-значения",
-    "kindForeignKey": "Выборка по внешнему ключу"
+    "kindForeignKey": "Выборка по внешнему ключу",
+    "unsupportedTransactionNotice": "Этот драйвер не гарантирует атомарную транзакцию на одном соединении; генерация тестовых строк отключена.",
+    "foreignKeySampleError": "Не удалось получить выборку родительской таблицы {{table}} для столбца {{column}}: {{error}}",
+    "cancelledRollbackFailed": "Вставка отменена, но откат транзакции завершился ошибкой: {{error}}",
+    "minLabel": "Минимум {{column}}",
+    "maxLabel": "Максимум {{column}}",
+    "minDateLabel": "Минимальная дата {{column}}",
+    "maxDateLabel": "Максимальная дата {{column}}",
+    "enumValuesLabel": "Значения enum для {{column}}"
   },
   "serverSessions": {
     "tabTitle": "Сессии",

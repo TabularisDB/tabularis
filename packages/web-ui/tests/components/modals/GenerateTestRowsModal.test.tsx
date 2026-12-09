@@ -4,19 +4,21 @@ import {GenerateTestRowsModal} from '@/components/modals/GenerateTestRowsModal';
 
 const mocks = vi.hoisted(() => ({
     call: vi.fn(),
+    subscribe: vi.fn().mockResolvedValue(() => {}),
     showAlert: vi.fn(),
     guard: vi.fn().mockResolvedValue(true),
-    activeDriver: 'postgres',
+    activeDriver: 'sqlite',
     activeCapabilities: {
         schemas: true,
         views: true,
         routines: false,
-        file_based: false,
+        file_based: true,
         folder_based: false,
         identifier_quote: '"',
         alter_primary_key: true,
-        sql_dialect: 'postgres' as const,
+        sql_dialect: 'sqlite' as const,
         readonly: false,
+        transactional_batch: true,
     },
     activeSchema: 'public',
 }));
@@ -38,8 +40,18 @@ describe('GenerateTestRowsModal', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.guard.mockResolvedValue(true);
+        mocks.subscribe.mockResolvedValue(() => {});
         mocks.activeCapabilities.readonly = false;
+        mocks.activeCapabilities.transactional_batch = true;
         mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'execute_transactional_batch') {
+                return {
+                    completedBatches: 1,
+                    totalBatches: 1,
+                    cancelled: false,
+                    rollbackError: null,
+                };
+            }
             if (cmd === 'get_columns') {
                 return [
                     {
@@ -124,7 +136,7 @@ describe('GenerateTestRowsModal', () => {
         expect(screen.getByRole('button', {name: 'testRows.insertButton'})).toBeDisabled();
     });
 
-    it('respects production guard and commits batched inserts inside one transaction', async () => {
+    it('respects production guard and commits batched inserts via execute_transactional_batch', async () => {
         const onSuccess = vi.fn();
         const onClose = vi.fn();
 
@@ -145,16 +157,170 @@ describe('GenerateTestRowsModal', () => {
 
         await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 
-        const execCalls = mocks.call.mock.calls.filter(([cmd]) => cmd === 'execute_query');
-        const queries = execCalls.map(([, payload]) => (payload as {query: string}).query);
-        expect(queries[1]).toBe('BEGIN');
-        expect(queries[2]).toMatch(/^INSERT INTO "public"\."users" \("email", "org_id"\) VALUES /);
-        expect(queries[3]).toBe('COMMIT');
-        expect(mocks.call).toHaveBeenCalledWith(
-            'release_query_session',
-            expect.objectContaining({connectionId: 'conn-1'}),
+        const txCall = mocks.call.mock.calls.find(([cmd]) => cmd === 'execute_transactional_batch');
+        expect(txCall).toBeDefined();
+        const [, payload, options] = txCall!;
+        expect(payload).toMatchObject({
+            connectionId: 'conn-1',
+            schema: 'public',
+        });
+        expect((payload as {queries: string[]}).queries).toHaveLength(1);
+        expect((payload as {queries: string[]}).queries[0]).toMatch(
+            /^INSERT INTO "public"\."users" \("email", "org_id"\) VALUES /,
         );
+        expect((payload as {queryRequestId: string}).queryRequestId).toBeTruthy();
+        expect(options).toMatchObject({
+            requestId: (payload as {queryRequestId: string}).queryRequestId,
+            cancellationId: (payload as {queryRequestId: string}).queryRequestId,
+        });
         expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('separates FK sampling errors from empty parent notices', async () => {
+        mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'get_columns') {
+                return [
+                    {
+                        name: 'org_id',
+                        data_type: 'integer',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (cmd === 'get_foreign_keys') {
+                return [
+                    {name: 'fk_org', column_name: 'org_id', ref_table: 'orgs', ref_column: 'id'},
+                ];
+            }
+            if (cmd === 'execute_query') {
+                throw new Error('permission denied for table orgs');
+            }
+            return null;
+        });
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-1"
+                tableName="users"
+            />,
+        );
+
+        expect(await screen.findByText('testRows.foreignKeySampleError')).toBeInTheDocument();
+        expect(screen.queryByText('testRows.emptyForeignKeyParent')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'testRows.insertButton'})).toBeDisabled();
+    });
+
+    it('gates insertion when driver does not advertise transactional_batch support', async () => {
+        mocks.activeCapabilities.transactional_batch = false;
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-no-tx"
+                tableName="users"
+            />,
+        );
+
+        expect(
+            await screen.findByText('testRows.unsupportedTransactionNotice'),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'testRows.insertButton'})).toBeDisabled();
+    });
+
+    it('reports rollback failures instead of reporting rollback success and scopes cancel to queryRequestId', async () => {
+        let resolveTx!: (val: unknown) => void;
+        mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'get_columns') {
+                return [
+                    {
+                        name: 'email',
+                        data_type: 'varchar',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (cmd === 'get_foreign_keys') {
+                return [];
+            }
+            if (cmd === 'execute_transactional_batch') {
+                return await new Promise((resolve) => {
+                    resolveTx = resolve;
+                });
+            }
+            return null;
+        });
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-1"
+                tableName="users"
+            />,
+        );
+
+        const insertBtn = await screen.findByRole('button', {name: 'testRows.insertButton'});
+        fireEvent.click(insertBtn);
+
+        await waitFor(() => expect(resolveTx).toBeTypeOf('function'));
+        fireEvent.click(screen.getByRole('button', {name: 'common.cancel'}));
+
+        const cancelCall = mocks.call.mock.calls.find(([cmd]) => cmd === 'cancel_query');
+        expect(cancelCall).toBeDefined();
+        expect(
+            (cancelCall![1] as {connectionId: string; queryRequestId?: string}).queryRequestId,
+        ).toBeTruthy();
+
+        resolveTx({
+            completedBatches: 1,
+            totalBatches: 2,
+            cancelled: true,
+            rollbackError: 'disk I/O error during rollback',
+        });
+
+        expect(await screen.findByText('testRows.cancelledRollbackFailed')).toBeInTheDocument();
+        expect(screen.queryByText('testRows.cancelledRolledBack')).not.toBeInTheDocument();
+    });
+
+    it('preserves raw enum text while editing without stripping trailing commas', async () => {
+        mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'get_columns') {
+                return [
+                    {
+                        name: 'status',
+                        data_type: 'enum',
+                        full_type: "enum('active')",
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (cmd === 'get_foreign_keys') return [];
+            return null;
+        });
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-1"
+                tableName="users"
+            />,
+        );
+
+        const enumInput = (await screen.findByLabelText(
+            'testRows.enumValuesLabel',
+        )) as HTMLInputElement;
+        fireEvent.change(enumInput, {target: {value: 'active, '}});
+        expect(enumInput.value).toBe('active, ');
     });
 
     it('disables insert on read-only connections', async () => {

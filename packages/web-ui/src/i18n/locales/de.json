@@ -3942,7 +3942,15 @@
     "kindDatetime": "Zeitstempel",
     "kindBoolean": "Boolean",
     "kindEnum": "Enum-Werte",
-    "kindForeignKey": "Fremdschlüssel"
+    "kindForeignKey": "Fremdschlüssel",
+    "unsupportedTransactionNotice": "Dieser Treiber garantiert keine atomaren Transaktionen auf einer Verbindung; das Generieren von Testzeilen ist deaktiviert.",
+    "foreignKeySampleError": "Elterntabelle {{table}} für Spalte {{column}} konnte nicht abgefragt werden: {{error}}",
+    "cancelledRollbackFailed": "Einfügen abgebrochen, aber Rollback fehlgeschlagen: {{error}}",
+    "minLabel": "{{column}} Minimum",
+    "maxLabel": "{{column}} Maximum",
+    "minDateLabel": "{{column}} Mindestdatum",
+    "maxDateLabel": "{{column}} Höchstdatum",
+    "enumValuesLabel": "{{column}} Enum-Werte"
   },
   "serverSessions": {
     "tabTitle": "Sitzungen",
