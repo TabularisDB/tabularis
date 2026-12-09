@@ -1,5 +1,7 @@
 import {createContext, useCallback, useContext} from 'react';
 import {useDatabase} from './useDatabase';
+import {useDriverManifests} from './useDrivers';
+import {resolveConnectionCapabilities} from '@/utils/driverCapabilities';
 import {isReadOnlyQuery} from '@/utils/sqlAnalysis';
 import {useTranslation} from 'react-i18next';
 import {useAlert} from './useAlert';
@@ -29,7 +31,8 @@ export const ProductionGuardContext = createContext<GuardRequest | null>(null);
 export const snoozedConnectionIds = new Set<string>();
 
 export function useProductionGuard() {
-    const {connections} = useDatabase();
+    const {connections, connectionDataMap, activeConnectionId, activeCapabilities} = useDatabase();
+    const drivers = useDriverManifests();
     const request = useContext(ProductionGuardContext);
     const {t} = useTranslation();
     const {showAlert} = useAlert();
@@ -43,13 +46,23 @@ export function useProductionGuard() {
             if (signal?.aborted) return false;
             if (!connectionId) return true;
             const conn = connections.find((c) => c.id === connectionId);
-            const driver = conn?.params?.driver;
-            if (conn?.params.read_only && (sql === undefined || !isReadOnlyQuery(sql, driver))) {
+            const capabilities = resolveConnectionCapabilities({
+                connectionId,
+                connections,
+                connectionDataMap,
+                activeConnectionId,
+                activeCapabilities,
+                drivers,
+            });
+            if (
+                conn?.params.read_only &&
+                (sql === undefined || !isReadOnlyQuery(sql, capabilities))
+            ) {
                 showAlert(t('readOnly.writeBlocked'), {kind: 'warning'});
                 return false;
             }
             if (conn?.environment !== 'production') return true;
-            if (sql !== undefined && isReadOnlyQuery(sql, driver)) return true;
+            if (sql !== undefined && isReadOnlyQuery(sql, capabilities)) return true;
             if (snoozedConnectionIds.has(connectionId)) return true;
             // No provider in this window: don't silently block the operation.
             if (!request) return true;
@@ -57,6 +70,15 @@ export function useProductionGuard() {
                 ? request(connectionId, conn.name, sql, signal)
                 : request(connectionId, conn.name, sql);
         },
-        [connections, request, showAlert, t],
+        [
+            activeCapabilities,
+            activeConnectionId,
+            connectionDataMap,
+            connections,
+            drivers,
+            request,
+            showAlert,
+            t,
+        ],
     );
 }

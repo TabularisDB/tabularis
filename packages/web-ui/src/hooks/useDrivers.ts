@@ -1,6 +1,7 @@
-import {useEffect, useSyncExternalStore} from 'react';
+import {useContext, useEffect, useSyncExternalStore} from 'react';
 import type {TabularisClient} from '@/api/client';
-import {createAsyncResource} from '@/utils/asyncResource';
+import {TabularisClientContext} from '@/contexts/TabularisClientContext';
+import {createAsyncResource, type ResourceSnapshot} from '@/utils/asyncResource';
 
 import type {InstalledPluginInfo, PluginManifest} from '@/types/plugins';
 import {useSettings} from './useSettings';
@@ -160,6 +161,34 @@ function getDriverStore(client: TabularisClient) {
         driverStores.set(client, store);
     }
     return store;
+}
+
+const FALLBACK_SNAPSHOT: ResourceSnapshot<DriverData> = {
+    data: {allDrivers: FALLBACK_DRIVERS, installedPlugins: []},
+    loading: false,
+    error: null,
+};
+const NOOP_SUBSCRIBE = () => () => {};
+const getFallbackSnapshot = () => FALLBACK_SNAPSHOT;
+
+/**
+ * Returns registered driver manifests when a `TabularisClientProvider` is
+ * present, or built-in fallback manifests otherwise so guard hooks remain safe
+ * in isolated unit tests without the client/settings providers.
+ */
+export function useDriverManifests(): PluginManifest[] {
+    const client = useContext(TabularisClientContext);
+    const driverStore = client ? getDriverStore(client) : null;
+    const {data} = useSyncExternalStore(
+        driverStore ? driverStore.subscribe : NOOP_SUBSCRIBE,
+        driverStore ? driverStore.getSnapshot : getFallbackSnapshot,
+    );
+    useEffect(() => {
+        if (driverStore) {
+            void driverStore.load();
+        }
+    }, [driverStore]);
+    return data.allDrivers;
 }
 
 export function useDrivers(): {

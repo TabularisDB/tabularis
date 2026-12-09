@@ -734,8 +734,38 @@ describe('isReadOnlyQuery', () => {
         expect(isReadOnlyQuery('SELECT 1 /* example: SELECT INTO /* note */')).toBe(true);
         expect(isReadOnlyQuery('SELECT 1 /* ; note /* */')).toBe(true);
         expect(isReadOnlyQuery('SELECT 1 /* x /* y */ ; DELETE FROM t')).toBe(false);
-        // Known MySQL driver recognizes inline `#` comments as non-code.
+        // Known MySQL dialect (string or capabilities) recognizes inline `#` comments as non-code.
         expect(isReadOnlyQuery('SELECT 1 # into', 'mysql')).toBe(true);
+        expect(isReadOnlyQuery('SELECT 1 # into', {sql_dialect: 'mysql'})).toBe(true);
+        // MySQL keeps both backslash-escape and NO_BACKSLASH_ESCAPES modes active.
+        expect(
+            isReadOnlyQuery("SELECT 'a\\' INTO t FROM u WHERE b = '1'", {sql_dialect: 'mysql'}),
+        ).toBe(false);
+        expect(isReadOnlyQuery("SELECT 'it\\'s' FROM t", {sql_dialect: 'mysql'})).toBe(true);
+        // PostgreSQL recognizes E'...' escape strings while standard strings treat \ literally.
+        expect(isReadOnlyQuery("SELECT E'it\\'s INTO t'", {sql_dialect: 'postgres'})).toBe(true);
+        expect(
+            isReadOnlyQuery("SELECT 'a\\' INTO t FROM u WHERE b = '1'", {sql_dialect: 'postgres'}),
+        ).toBe(false);
+        expect(
+            classifyDangerousQuery(
+                "UPDATE t SET note = E'it\\'s ok', flags = flags # 1 WHERE id = 7",
+                {sql_dialect: 'postgres'},
+            ),
+        ).toBeNull();
+        expect(
+            classifyDangerousQuery(
+                "UPDATE t SET note = 'C:\\temp\\', flags = flags # 1 WHERE id = 7",
+                {sql_dialect: 'postgres'},
+            ),
+        ).toBeNull();
+        // Unknown or unset capability dialect falls back to conservative cross-dialect profiles.
+        expect(isReadOnlyQuery('SELECT 1 # into', {sql_dialect: undefined})).toBe(false);
+        expect(
+            classifyDangerousQuery('UPDATE t SET flags = flags # 1 WHERE id = 7', {
+                sql_dialect: undefined,
+            }),
+        ).toBeNull();
         // A quote inside a MySQL `#` comment ends at the newline, so a subsequent
         // write statement in the batch stays visible.
         expect(isReadOnlyQuery("SELECT 1 # '\n; DELETE FROM t; -- ")).toBe(false);

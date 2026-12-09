@@ -1,7 +1,9 @@
 import {useCallback} from 'react';
 import {useDatabase} from './useDatabase';
+import {useDriverManifests} from './useDrivers';
 import {useDangerousQueryGuard, type PendingDangerousQuery} from './useDangerousQueryGuard';
 import {useProductionGuard} from './useProductionGuard';
+import {resolveConnectionCapabilities} from '@/utils/driverCapabilities';
 import {isProductionConnection} from '@/utils/environment';
 import {passQueryGuards} from '@/utils/queryGuard';
 
@@ -18,15 +20,23 @@ interface QueryGuards {
  * dangerous-query prompt so a write never displays two confirmations.
  */
 export function useQueryGuards(connectionId: string | null | undefined): QueryGuards {
-    const {connections} = useDatabase();
-    const connection = connections.find((c) => c.id === connectionId);
+    const {connections, connectionDataMap, activeConnectionId, activeCapabilities} = useDatabase();
+    const drivers = useDriverManifests();
+    const capabilities = resolveConnectionCapabilities({
+        connectionId,
+        connections,
+        connectionDataMap,
+        activeConnectionId,
+        activeCapabilities,
+        drivers,
+    });
     const isProduction = isProductionConnection(connections, connectionId);
     const {
         pending,
         isPending,
         guardQuery: guardDangerousQuery,
         resolve,
-    } = useDangerousQueryGuard(!isProduction, connection?.params?.driver);
+    } = useDangerousQueryGuard(!isProduction, capabilities);
     const guardProductionWrite = useProductionGuard();
 
     const guardQuery = useCallback(

@@ -12,12 +12,18 @@ const mocks = vi.hoisted(() => ({
         id: 'connection',
         name: 'Production',
         environment: 'production',
-        params: {read_only: true},
+        params: {driver: 'postgres', read_only: true},
     },
+    connectionDataMap: {} as Record<string, {capabilities?: {sql_dialect?: string} | null}>,
     showAlert: vi.fn(),
     request: vi.fn(async () => true),
 }));
-vi.mock('@/hooks/useDatabase', () => ({useDatabase: () => ({connections: [mocks.connection]})}));
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({
+        connections: [mocks.connection],
+        connectionDataMap: mocks.connectionDataMap,
+    }),
+}));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.showAlert})}));
 vi.mock('react-i18next', () => ({useTranslation: () => ({t: (key: string) => key})}));
 
@@ -31,8 +37,10 @@ function wrapper({children}: {children: ReactNode}) {
 
 describe('read-only policy and the production guard', () => {
     afterEach(() => {
+        mocks.connection.params.driver = 'postgres';
         mocks.connection.params.read_only = true;
         mocks.connection.environment = 'production';
+        mocks.connectionDataMap = {};
         snoozedConnectionIds.clear();
         vi.clearAllMocks();
     });
@@ -63,5 +71,23 @@ describe('read-only policy and the production guard', () => {
         expect(await result.current('connection', 'DELETE FROM items')).toBe(true);
         expect(mocks.request).toHaveBeenCalledWith('connection', 'Production', 'DELETE FROM items');
         expect(mocks.showAlert).not.toHaveBeenCalled();
+    });
+
+    it('uses declared driver capabilities for custom plugin IDs and falls back conservatively otherwise', async () => {
+        mocks.connection.params.driver = 'custom-mysql-plugin';
+        mocks.connectionDataMap = {
+            connection: {capabilities: {sql_dialect: 'mysql'}},
+        };
+        const {result, rerender} = renderHook(useProductionGuard, {wrapper});
+        expect(await result.current('connection', 'SELECT 1 # into')).toBe(true);
+        expect(mocks.showAlert).not.toHaveBeenCalled();
+
+        mocks.connection.params.driver = 'opaque-plugin';
+        mocks.connectionDataMap = {
+            connection: {capabilities: {}},
+        };
+        rerender();
+        expect(await result.current('connection', 'SELECT 1 # into')).toBe(false);
+        expect(mocks.showAlert).toHaveBeenCalledWith('readOnly.writeBlocked', {kind: 'warning'});
     });
 });
