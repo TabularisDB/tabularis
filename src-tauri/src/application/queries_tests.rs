@@ -507,8 +507,16 @@ async fn schema_changes_after_cancelling_ddl(tab: Option<&str>) -> usize {
         None,
     );
     let cancel = async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        cancel_registered_queries(&cancellation, None, "conn-1", None).unwrap();
+        // The run resolves its connection before it registers, which takes
+        // longer than any fixed delay when the machine is busy. Keep trying
+        // until the run is there to be cancelled.
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if cancel_registered_queries(&cancellation, None, "conn-1", None).is_ok() {
+                return;
+            }
+        }
+        panic!("the query never registered, so there was nothing to cancel");
     };
     let (result, ()) = tokio::join!(run, cancel);
 
@@ -572,10 +580,24 @@ mod fake_postgres {
 
     /// Registers the stand-in under `driver_id` and returns a runtime whose
     /// only saved connection, `pg-fake`, uses it.
+    /// Holds the registry lock for as long as the stand-in is registered: the
+    /// registry is process-wide, and other tests reconcile it against a list.
+    pub struct Registered {
+        id: String,
+        _lock: tokio::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Registered {
+        pub async fn release(self) {
+            crate::drivers::registry::unregister_driver(&self.id).await;
+        }
+    }
+
     pub async fn runtime(
         dir: &std::path::Path,
         driver_id: &str,
-    ) -> (RuntimeContext, Arc<Recorded>) {
+    ) -> (RuntimeContext, Arc<Recorded>, Registered) {
+        let lock = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
         let sessions: Arc<StdMutex<HashMap<String, bool>>> = Arc::default();
         let mut manifest = crate::plugins::driver::test_manifest();
         manifest.id = driver_id.to_string();
@@ -658,7 +680,14 @@ mod fake_postgres {
             events.clone(),
             Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
         );
-        (runtime, events)
+        (
+            runtime,
+            events,
+            Registered {
+                id: driver_id.to_string(),
+                _lock: lock,
+            },
+        )
     }
 
     pub async fn run(
@@ -729,7 +758,8 @@ fn the_postgres_stand_in_follows_chained_transactions() {
 #[tokio::test]
 async fn postgres_ddl_in_a_transaction_waits_for_commit_or_rollback() {
     let dir = tempfile::tempdir().unwrap();
-    let (runtime, events) = fake_postgres::runtime(dir.path(), "fake-pg-boundary").await;
+    let (runtime, events, registered) =
+        fake_postgres::runtime(dir.path(), "fake-pg-boundary").await;
     let run = |tab: &'static str, sql: &'static str| fake_postgres::run(&runtime, tab, sql);
     let count = || events.schema_changes().len();
     let tab = "boundary-tab";
@@ -764,12 +794,13 @@ async fn postgres_ddl_in_a_transaction_waits_for_commit_or_rollback() {
     assert_eq!(count(), 3, "a failed statement leaves the change held");
     run(tab, "ROLLBACK").await.unwrap();
     assert_eq!(count(), 4);
+    registered.release().await;
 }
 
 #[tokio::test]
 async fn postgres_tabs_hold_their_own_changes() {
     let dir = tempfile::tempdir().unwrap();
-    let (runtime, events) = fake_postgres::runtime(dir.path(), "fake-pg-tabs").await;
+    let (runtime, events, registered) = fake_postgres::runtime(dir.path(), "fake-pg-tabs").await;
     let count = || events.schema_changes().len();
 
     fake_postgres::run(&runtime, "tab-a", "BEGIN")
@@ -792,6 +823,7 @@ async fn postgres_tabs_hold_their_own_changes() {
         .await
         .unwrap();
     assert_eq!(count(), 1);
+    registered.release().await;
 }
 
 /// `COMMIT AND CHAIN` commits and opens the next transaction in one statement.
@@ -801,7 +833,7 @@ async fn postgres_tabs_hold_their_own_changes() {
 #[tokio::test]
 async fn postgres_commit_and_chain_announces_before_the_next_transaction_ends() {
     let dir = tempfile::tempdir().unwrap();
-    let (runtime, events) = fake_postgres::runtime(dir.path(), "fake-pg-chain").await;
+    let (runtime, events, registered) = fake_postgres::runtime(dir.path(), "fake-pg-chain").await;
     let run = |sql: &'static str| fake_postgres::run(&runtime, "chain-tab", sql);
     let count = || events.schema_changes().len();
 
@@ -822,12 +854,14 @@ async fn postgres_commit_and_chain_announces_before_the_next_transaction_ends() 
     assert_eq!(count(), 1, "held in the chained transaction");
     run("COMMIT").await.unwrap();
     assert_eq!(count(), 2, "announced when the chain ends");
+    registered.release().await;
 }
 
 #[tokio::test]
 async fn postgres_chained_rollback_and_commit_without_chain_announce_too() {
     let dir = tempfile::tempdir().unwrap();
-    let (runtime, events) = fake_postgres::runtime(dir.path(), "fake-pg-chain-forms").await;
+    let (runtime, events, registered) =
+        fake_postgres::runtime(dir.path(), "fake-pg-chain-forms").await;
     let run = |sql: &'static str| fake_postgres::run(&runtime, "forms-tab", sql);
     let count = || events.schema_changes().len();
 
@@ -846,12 +880,14 @@ async fn postgres_chained_rollback_and_commit_without_chain_announce_too() {
     run("CREATE TABLE kept (id int)").await.unwrap();
     run("COMMIT AND NO CHAIN").await.unwrap();
     assert_eq!(count(), 2);
+    registered.release().await;
 }
 
 #[tokio::test]
 async fn postgres_savepoint_rollback_does_not_release_the_held_change() {
     let dir = tempfile::tempdir().unwrap();
-    let (runtime, events) = fake_postgres::runtime(dir.path(), "fake-pg-savepoint").await;
+    let (runtime, events, registered) =
+        fake_postgres::runtime(dir.path(), "fake-pg-savepoint").await;
     let run = |sql: &'static str| fake_postgres::run(&runtime, "savepoint-tab", sql);
     let count = || events.schema_changes().len();
 
@@ -866,6 +902,7 @@ async fn postgres_savepoint_rollback_does_not_release_the_held_change() {
     );
     run("COMMIT").await.unwrap();
     assert_eq!(count(), 1);
+    registered.release().await;
 }
 
 /// A script can cross the boundary itself: `COMMIT AND CHAIN` splits it into
@@ -874,7 +911,7 @@ async fn postgres_savepoint_rollback_does_not_release_the_held_change() {
 #[tokio::test]
 async fn a_postgres_script_with_commit_and_chain_releases_only_what_it_committed() {
     let dir = tempfile::tempdir().unwrap();
-    let (runtime, events) = fake_postgres::runtime(dir.path(), "fake-pg-script").await;
+    let (runtime, events, registered) = fake_postgres::runtime(dir.path(), "fake-pg-script").await;
     let count = || events.schema_changes().len();
     let tab = "script-tab";
 
@@ -898,12 +935,14 @@ async fn a_postgres_script_with_commit_and_chain_releases_only_what_it_committed
         2,
         "the table made after the boundary follows at its end"
     );
+    registered.release().await;
 }
 
 #[tokio::test]
 async fn a_postgres_script_that_commits_and_begins_again_announces_what_it_committed() {
     let dir = tempfile::tempdir().unwrap();
-    let (runtime, events) = fake_postgres::runtime(dir.path(), "fake-pg-script-begin").await;
+    let (runtime, events, registered) =
+        fake_postgres::runtime(dir.path(), "fake-pg-script-begin").await;
     let count = || events.schema_changes().len();
     let tab = "script-begin-tab";
 
@@ -922,6 +961,7 @@ async fn a_postgres_script_that_commits_and_begins_again_announces_what_it_commi
 
     fake_postgres::script(&runtime, tab, &["SELECT 1", "COMMIT"]).await;
     assert_eq!(count(), 1, "nothing else was waiting");
+    registered.release().await;
 }
 
 /// Live MySQL, set up like the driver's own integration tests:
