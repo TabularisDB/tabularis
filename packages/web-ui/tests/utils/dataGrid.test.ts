@@ -693,19 +693,208 @@ describe('dataGrid utils', () => {
             },
         );
 
-        it('changes and removes sort keys around a conditional comment without cutting it', () => {
+        it('leaves a conditional comment attached to visible SQL uncut and unchanged', () => {
             const caps = {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities;
             const columns = ['name', 'id'];
             const clause = 'name ASC /*!M!, */ , id DESC';
-            const changed = updateSortClause(clause, 'name', true, 'asc', caps, columns);
-            expect(changed).toBe('name DESC /*!M!, */ , id DESC');
-            expect(updateSortClause(clause, 'id', true, 'desc', caps, columns)).toBe(
-                'name ASC /*!M!, */ , id ASC',
+
+            // The comment is attached to the visible `name ASC`, so neither
+            // cycling nor removing a key may reshape the effective clause.
+            expect(updateSortClause(clause, 'name', true, 'asc', caps, columns)).toBe(clause);
+            expect(updateSortClause(clause, 'id', true, 'desc', caps, columns)).toBe(clause);
+            expect(updateSortClause(clause, 'id', true, 'asc', caps, columns)).toBe(clause);
+            expect(updateSortClause(clause, 'name', false, 'asc', caps, columns)).toBe(clause);
+        });
+
+        it.each([
+            ['name ASC /*!80000 , age DESC */', 'age'],
+            ['name ASC /*M!80000 , age DESC */', 'age'],
+        ])(
+            'preserves an attached executable duplicate on an age Shift-click: %s',
+            (clause, column) => {
+                const columns = ['name', 'id', 'age'];
+
+                expect(updateSortClause(clause, column, true, 'asc', 'mysql', columns)).toBe(
+                    clause,
+                );
+            },
+        );
+
+        it.each([
+            ['name ASC /*!80000 , id DESC */', 'id'],
+            ['name ASC /*M!80000 , id DESC */', 'id'],
+        ])(
+            'preserves an unknown attached executable expression on an id Shift-click: %s',
+            (clause, column) => {
+                const columns = ['name', 'id', 'age'];
+
+                expect(updateSortClause(clause, column, true, 'asc', 'mysql', columns)).toBe(
+                    clause,
+                );
+            },
+        );
+
+        it.each([
+            ['name ASC /*!80000 , age DESC */', 'name'],
+            ['name ASC /*M!80000 , age DESC */', 'name'],
+        ])(
+            'preserves an attached executable comment on a name Shift-click: %s',
+            (clause, column) => {
+                const columns = ['name', 'id', 'age'];
+
+                expect(updateSortClause(clause, column, true, 'asc', 'mysql', columns)).toBe(
+                    clause,
+                );
+            },
+        );
+
+        it.each([
+            ['name /*! DESC */', 'age'],
+            ['name /*M! DESC */', 'age'],
+        ])(
+            'preserves an attached executable direction on an unrelated Shift-click: %s',
+            (clause, column) => {
+                const columns = ['name', 'id', 'age'];
+
+                expect(updateSortClause(clause, column, true, 'asc', 'mysql', columns)).toBe(
+                    clause,
+                );
+            },
+        );
+
+        it.each(['/*! DESC */', '/*M! DESC */'])(
+            'does not append a second direction to name %s on Shift-click',
+            (comment) => {
+                const clause = `name ${comment}`;
+                const columns = ['name'];
+
+                expect(updateSortClause(clause, 'name', true, 'asc', 'mysql', columns)).toBe(
+                    clause,
+                );
+                expect(getColumnSortState('name', clause, columns, 'mysql')).toBeNull();
+            },
+        );
+
+        it.each(['\n', '\r\n'])(
+            'preserves every duplicate and executable comment with %s whitespace',
+            (lineEnding) => {
+                const clause = `name DESC,${lineEnding}  name ASC /*! , id DESC */  , age ASC`;
+                const columns = ['name', 'id', 'age'];
+
+                // A normal age header click previously replaced the whole clause.
+                const normalClick = updateSortClause(clause, 'age', false, 'asc', 'mysql', columns);
+                expect(normalClick).toBe(clause);
+                expect(normalClick).toContain('/*! , id DESC */');
+                // Shift-clicking the first name previously removed both matches.
+                expect(updateSortClause(clause, 'name', true, 'asc', 'mysql', columns)).toBe(
+                    clause,
+                );
+            },
+        );
+
+        it('preserves the exact duplicate reproduction for normal and Shift-clicks', () => {
+            const clause = 'name DESC, name ASC /*! , id DESC */';
+            const columns = ['name', 'id', 'age'];
+
+            expect(updateSortClause(clause, 'age', false, 'asc', 'mysql', columns)).toBe(clause);
+            expect(updateSortClause(clause, 'name', true, 'asc', 'mysql', columns)).toBe(clause);
+            expect(updateSortClause(clause, 'name', false, 'asc', 'mysql', columns)).toBe(clause);
+        });
+
+        it.each([
+            'name DESC, /*! name ASC */',
+            '/*! name ASC */, name DESC',
+            'name DESC, /*! name ASC, id DESC */',
+            'name ASC, /*! name DESC */',
+        ])('preserves an unparsed executable term on a name Shift-click: %s', (clause) => {
+            expect(updateSortClause(clause, 'name', true, 'asc', 'mysql', ['name', 'id'])).toBe(
+                clause,
             );
-            expect(updateSortClause(changed, 'id', true, 'asc', caps, columns)).toBe(
-                'name DESC /*!M!, */',
+        });
+
+        it('preserves an unparsed MariaDB executable term on a name Shift-click', () => {
+            const capabilities = {
+                sql_dialect: 'mysql',
+                identifier_quote: '`',
+            } as DriverCapabilities;
+            const clause = 'name DESC, /*M! name ASC */';
+
+            expect(updateSortClause(clause, 'name', true, 'asc', capabilities, ['name'])).toBe(
+                clause,
             );
-            expect(updateSortClause(changed, 'name', true, 'asc', caps, columns)).toBe(changed);
+        });
+
+        it.each([
+            ['name ASC, /*!80000 id DESC */', 'name ASC, /*!80000 id DESC */, age ASC'],
+            ['/*!80000 id DESC */, name ASC', '/*!80000 id DESC */, name ASC, age ASC'],
+        ])('adds an unrelated key after a simple executable term: %s', (clause, expected) => {
+            expect(
+                updateSortClause(clause, 'age', true, 'asc', 'mysql', ['name', 'id', 'age']),
+            ).toBe(expected);
+        });
+
+        it.each([
+            ['name ASC, /*!80000 id DESC */', 'name DESC, /*!80000 id DESC */'],
+            ['/*!80000 id DESC */, name ASC', '/*!80000 id DESC */, name DESC'],
+        ])('cycles a visible key beside a simple executable term: %s', (clause, expected) => {
+            expect(updateSortClause(clause, 'name', true, 'asc', 'mysql', ['name', 'id'])).toBe(
+                expected,
+            );
+        });
+
+        it('preserves a versioned MariaDB executable term when adding an unrelated key', () => {
+            const capabilities = {
+                sql_dialect: 'mysql',
+                identifier_quote: '`',
+            } as DriverCapabilities;
+            const clause = 'name ASC,\r\n  /*M!80000 id DESC */  ';
+
+            expect(
+                updateSortClause(clause, 'age', true, 'asc', capabilities, ['name', 'id', 'age']),
+            ).toBe(`${clause}, age ASC`);
+        });
+
+        it.each([
+            'name ASC, /*!80000 age DESC */',
+            '/*!80000 age DESC */, name ASC',
+            'name ASC, /*!80000 id DESC, age DESC */',
+        ])('keeps a possible opaque age duplicate unchanged: %s', (clause) => {
+            expect(
+                updateSortClause(clause, 'age', true, 'asc', 'mysql', ['name', 'id', 'age']),
+            ).toBe(clause);
+        });
+
+        it.each(['name DESC, /*!80000 id DESC */', '/*!80000 id DESC */, name DESC'])(
+            'does not trim a standalone executable term while removing %s',
+            (clause) => {
+                expect(updateSortClause(clause, 'name', true, 'asc', 'mysql', ['name', 'id'])).toBe(
+                    clause,
+                );
+            },
+        );
+
+        it('does not assume an executable identifier is unrelated when it is not a known column', () => {
+            const clause = 'name ASC, /*!80000 id DESC */';
+            expect(updateSortClause(clause, 'age', true, 'asc', 'mysql', ['name', 'age'])).toBe(
+                clause,
+            );
+        });
+
+        it('keeps ordinary duplicate removal and ordinary block comments editable', () => {
+            const columns = ['name', 'age'];
+            expect(
+                updateSortClause(
+                    'name DESC, name ASC, age ASC',
+                    'name',
+                    true,
+                    'asc',
+                    'mysql',
+                    columns,
+                ),
+            ).toBe('age ASC');
+            expect(
+                updateSortClause('name /* ordinary comment */', 'name', true, 'asc', 'mysql'),
+            ).toBe('name DESC /* ordinary comment */');
         });
 
         it('ignores sort-like text inside nested PostgreSQL block comments', () => {

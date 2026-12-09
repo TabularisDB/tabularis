@@ -556,6 +556,7 @@ interface SortClauseTerm {
     start: number;
     end: number;
     active: boolean;
+    hasExecutableComment: boolean;
     parsed: ParsedSortTerm | null;
 }
 
@@ -798,11 +799,18 @@ function parseSortClause(
         .map(({start, end}) => {
             const raw = sortClause.slice(start, end);
             const maskedRaw = maskedClause.slice(start, end).join('');
+            const hasExecutableComment =
+                dialectOptions.executableComments &&
+                collectSortProtectedSpans(raw, dialectOptions).some(
+                    (span) =>
+                        raw.startsWith('/*!', span.start) || raw.startsWith('/*M!', span.start),
+                );
             return {
                 raw,
                 start,
                 end,
                 active: maskedRaw.trim().length > 0,
+                hasExecutableComment,
                 parsed: parseSortTerm(raw, maskedRaw, dialectOptions),
             };
         })
@@ -870,7 +878,10 @@ function resolveSortClause(
         const columnName = term.parsed ? resolveSortTermColumn(term.parsed, lookup) : null;
         columnByTerm.push(columnName);
         if (columnName !== null && !byColumn.has(columnName)) {
-            byColumn.set(columnName, {direction: term.parsed?.direction ?? null, priority});
+            byColumn.set(columnName, {
+                direction: term.hasExecutableComment ? null : (term.parsed?.direction ?? null),
+                priority,
+            });
         }
     }
 
@@ -909,6 +920,16 @@ function updateSortTermDirection(
 function joinSortTerms(terms: readonly SortClauseTerm[], dialectOptions: DialectOptions): string {
     const joined = terms.map((term) => term.raw).join(',');
     return trimSqlPreservingTrailingLineComment(joined, dialectOptions);
+}
+
+/** Recognize only a complete, versioned conditional comment with one bare sort key. */
+function simpleExecutableSortColumn(raw: string): string | null {
+    const match = raw
+        .trim()
+        .match(
+            /^\/\*(?:!|M!)\d{5,6}[ \t\r\n]+([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]+(?:ASC|DESC)[ \t\r\n]*\*\/$/i,
+        );
+    return match?.[1] ?? null;
 }
 
 /**
@@ -985,14 +1006,50 @@ export function updateSortClause(
         term.active && term.parsed ? resolveSortTermColumn(term.parsed, lookup) : null,
     );
     const activeIndex = columnByTerm.findIndex((resolvedColumn) => resolvedColumn === columnName);
+    const matchingTerms = terms.filter((_, index) => columnByTerm[index] === columnName);
     const activeTermHasExecutableComment =
-        activeIndex !== -1 &&
-        dialectOptions.executableComments &&
-        collectSortProtectedSpans(terms[activeIndex].raw, dialectOptions).some(
-            (span) =>
-                terms[activeIndex].raw.startsWith('/*!', span.start) ||
-                terms[activeIndex].raw.startsWith('/*M!', span.start),
+        activeIndex !== -1 && terms[activeIndex].hasExecutableComment;
+    // A normal click replaces the entire clause. Do not discard executable SQL
+    // belonging to another term, including a later duplicate of this column.
+    if (!additive && terms.some((term) => term.hasExecutableComment)) {
+        return currentSortClause ?? '';
+    }
+    // An executable comment attached to visible SQL hides the rest of that
+    // term's effective sort expression: it may add another key, a comma or a
+    // direction the visible parse cannot see. Such a term is opaque, so no key
+    // can be added, cycled or removed anywhere in the clause.
+    if (terms.some((term) => term.active && term.parsed !== null && term.hasExecutableComment)) {
+        return currentSortClause ?? '';
+    }
+    const standaloneExecutableTerms = terms.filter(
+        (term) => !term.active && term.hasExecutableComment,
+    );
+    // Only a complete, simple executable key known to be a different result
+    // column can be left in place while editing the selected visible key.
+    const unsafeStandaloneExecutableTerm = standaloneExecutableTerms.some((term) => {
+        const identifier = simpleExecutableSortColumn(term.raw);
+        if (identifier === null) return true;
+        const exactColumn = lookup.exact.get(identifier);
+        const caseMatch = lookup.caseInsensitive.get(identifier.toLowerCase());
+        const resolvedColumn =
+            exactColumn ?? (!caseMatch?.ambiguous ? caseMatch?.columnName : null);
+        return (
+            resolvedColumn === null || resolvedColumn === undefined || resolvedColumn === columnName
         );
+    });
+    if (unsafeStandaloneExecutableTerm) {
+        return currentSortClause ?? '';
+    }
+    // A duplicate may contain executable SQL even when the first match does not.
+    // Removing duplicates or editing the first term would leave its meaning unclear.
+    if (matchingTerms.length > 1 && matchingTerms.some((term) => term.hasExecutableComment)) {
+        return currentSortClause ?? '';
+    }
+    // An implicit direction may actually be supplied by executable SQL. Inserting
+    // a visible direction here could produce two direction tokens.
+    if (activeTermHasExecutableComment && terms[activeIndex].parsed?.directionStart === null) {
+        return currentSortClause ?? '';
+    }
     const currentDirection =
         activeIndex === -1 ? null : (terms[activeIndex].parsed?.direction ?? null);
     const nextDirection =
@@ -1019,15 +1076,7 @@ export function updateSortClause(
     if (activeIndex === -1) {
         if (
             dialectOptions.executableComments &&
-            terms.some(
-                (term) =>
-                    !term.parsed &&
-                    collectSortProtectedSpans(term.raw, dialectOptions).some(
-                        (span) =>
-                            term.raw.startsWith('/*!', span.start) ||
-                            term.raw.startsWith('/*M!', span.start),
-                    ),
-            )
+            terms.some((term) => term.active && !term.parsed && term.hasExecutableComment)
         ) {
             return currentSortClause ?? '';
         }
@@ -1050,6 +1099,9 @@ export function updateSortClause(
     }
 
     if (nextDirection === null) {
+        // Rejoining after removal could trim whitespace belonging to a
+        // standalone executable term, so keep that operation unchanged.
+        if (standaloneExecutableTerms.length > 0) return currentSortClause ?? '';
         // Removing this term would also remove an executable conditional comment.
         // Leave the clause untouched when the comment belongs to the clicked term.
         if (activeTermHasExecutableComment) {
