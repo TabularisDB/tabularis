@@ -37,8 +37,8 @@ On every browser HTTP request and WebSocket upgrade (`/api/v1/events`), the reve
 | Header | Validation | Notes |
 | --- | --- | --- |
 | `x-tabularis-proxy-secret` | Constant-time SHA-256 match against `TABULARIS_WEB_PROXY_SECRET` | Existing proxy auth gate |
-| `x-tabularis-user` | 1–128 bytes, trimmed non-empty, no ASCII control chars | External user identifier |
-| `x-tabularis-tenant` | 1–128 bytes, trimmed non-empty, no ASCII control chars | Required when `--access-scope tenant` |
+| `x-tabularis-user` | `1–256` bytes, no ASCII control chars (in `--access-scope tenant`, also trimmed non-empty) | External user identifier; `--access-scope instance` keeps existing `verify_proxy_request` validation unchanged |
+| `x-tabularis-tenant` | `1–256` bytes, trimmed non-empty, no ASCII control chars | Required only when `--access-scope tenant` |
 
 The reverse proxy must strip any client-supplied copies of these headers at the edge before setting its own. Tabularis strips all three headers from the incoming `Request` before handler dispatch (`transport/web/server.rs`). Missing or invalid headers return `401 Unauthorized` before cookie authentication runs.
 
@@ -61,16 +61,16 @@ Extends the machine-only provisioning router (`transport/web/provisioning.rs`), 
 }
 ```
 
-- `tenant_id` and `user_id` follow the gateway header validation rules (1–128 bytes, non-empty, no control characters or leading/trailing whitespace).
+- `tenant_id` and `user_id` follow the tenant-mode gateway header validation rules (`1–256` bytes, non-empty, no control characters or leading/trailing whitespace).
 - `connection_id` must match an existing saved connection; unknown IDs return `404` (`not_found`).
-- `allowed_databases` is optional (`null` or omitted means any database permitted by the connection's own configuration; a list must contain non-empty trimmed database names and restricts database overrides strictly to that set).
+- `allowed_databases` is optional (`null` or omitted means any database permitted by the connection's own configuration; a list must contain non-empty trimmed database names and restricts the effective target database—explicit override or saved connection default resolved by `driver_and_params`—strictly to that set).
 - `PUT` returns `200` with the stored grant record. Errors use the existing `{"error":{"code":"..."}}` envelope: `400` (`invalid_grant`), `401` (`invalid_provisioning_token`), `403` (`machine_request_required`), `404` (`not_found`), `413` (body limit), `500` (`provisioning_failed`).
 
 ### Persistence and lifecycle
 
 Grants are persisted in `access_grants.json` (private `0600` file via `persistence::write_private_file`) under the runtime config directory, separate from `connections.json`. All reads/writes that mutate connections or grants serialize on `ApplicationState::provisioning_lock`.
 
-Deleting a connection via `DELETE /api/v1/provisioning/connections/{external_ref}` removes all grants referencing `provisioned-{external_ref}` atomically before returning `204`.
+Deleting a connection via `DELETE /api/v1/provisioning/connections/{external_ref}` removes grants referencing `provisioned-{external_ref}` from `access_grants.json` (atomic write-and-rename) **before** removing the connection from `connections.json`, all under `provisioning_lock`. A crash between the two writes fails closed (no active grants) rather than leaving orphaned grants behind. On startup and before creating a brand-new `provisioned-{external_ref}` via `PUT`, Tabularis also prunes any grants referencing missing connection IDs under `provisioning_lock` so recreated references can never inherit stale grants.
 
 ## End-to-end walkthrough: one user from sign-in to revocation
 
@@ -112,8 +112,8 @@ Content-Type: application/json
    - Alice receives **only** `[provisioned-cust-a-pg]`, with its database list narrowed to `["app_prod"]`.
    - `provisioned-cust-b-pg` is never returned; groups and tags not referenced by Alice's granted connections are omitted.
 4. Alice opens `provisioned-cust-a-pg` via `open_saved_connection` and runs queries via `execute_query` / `get_tables`:
-   - `rpc_tenant_policy::authorize` extracts `connectionId = "provisioned-cust-a-pg"` and any `database` override from the payload before dispatch.
-   - `AccessGrantStore::authorize(&principal, "provisioned-cust-a-pg", requested_db)` succeeds for `None` or `Some("app_prod")`.
+   - `rpc_tenant_policy::authorize` extracts `connectionId = "provisioned-cust-a-pg"` and resolves the effective target database (an explicit non-empty `database` override, or the connection's saved default `app_prod` when omitted) before dispatch.
+   - `AccessGrantStore::authorize(&principal, "provisioned-cust-a-pg", effective_db)` succeeds for omitted overrides (resolving to `app_prod`) and explicit `database: "app_prod"`. If the saved default were `postgres` while `allowed_databases` only permitted `["app_prod"]`, omitting the override would return `403 tenant_access_denied`.
    - `audit_event` logs `tenant=tenant-a user=alice connection_id=provisioned-cust-a-pg` (no credentials or row data).
 5. **Direct bypass attempts fail closed:**
    - Alice calls `get_connection_by_id`, `open_saved_connection`, `get_tables`, or `execute_query` with `connectionId: "provisioned-cust-b-pg"` (or a guessed ID `"provisioned-nonexistent"`): `rpc_tenant_policy` returns HTTP `403` `{"error":{"code":"tenant_access_denied"}}` in both cases.
@@ -136,7 +136,7 @@ Content-Type: application/json
 
 Under `ApplicationState::provisioning_lock`, Tabularis performs the following steps in order:
 
-1. **Persist revocation:** Removes `(tenant-a, alice, provisioned-cust-a-pg)` from `access_grants.json` and the in-memory grant cache.
+1. **Persist revocation and bump epoch:** Removes `(tenant-a, alice, provisioned-cust-a-pg)` from `access_grants.json`, updates the in-memory grant store, and increments the monotonic grant epoch **before** sweeping active handles.
 2. **Locate affected sessions:** Queries `LocalSessionSecurity::session_ids_for_principal("tenant-a", "alice")`.
 3. **Close event streams:** Calls `WebEventBus::remove_session(session_id)` for each affected session, immediately dropping all WebSocket senders so Alice stops receiving events for the revoked connection.
 4. **Clear session-owned runtime state:** Calls `ApplicationApi::clear_session(session_id)` (or connection-scoped cleanup for that session), which:
@@ -152,8 +152,9 @@ Under `ApplicationState::provisioning_lock`, Tabularis performs the following st
 Revocation provides immediate API-boundary enforcement and best-effort local task cancellation, with the same database-side caveat documented in [WEB_PROVISIONING.md](WEB_PROVISIONING.md#runtime-lifecycle):
 
 - Requests admitted **after** revocation are always blocked before reaching any driver.
+- Requests authorized just before revocation cannot slip past the handle sweep: every query, transfer, export, or pinned session registers its abort handle before invoking the driver and immediately rechecks authorization against the current grant store (or grant epoch) after registration. If revoked in the gap, it deregisters its handle and returns `403 tenant_access_denied` without starting database work.
 - Tracked in-flight Rust tasks for the revoked session are aborted and pinned query/transaction sessions are dropped from `query_sessions`, closing the session handle.
-- A statement already sent to the database server over a pooled connection may continue executing on the database server until it finishes or the server closes/cancels it; database-side rollback or immediate kill is not guaranteed by Tabularis alone. For urgent revocation, rotate or revoke the database account as well.
+- Only a statement already dispatched to the database server over a pooled connection may continue executing on the database server until it finishes or the server closes/cancels it; database-side rollback or immediate kill is not guaranteed by Tabularis alone. For urgent revocation, rotate or revoke the database account as well.
 
 ## Command and event isolation matrix
 
@@ -161,7 +162,7 @@ Revocation provides immediate API-boundary enforcement and best-effort local tas
 
 | Category | Commands | Milestone 1 behavior | Milestone 2 target |
 | --- | --- | --- | --- |
-| Connection-scoped | `GetConnectionById`, `OpenSavedConnection`, `RegisterActiveConnection`, `DisconnectConnection`, `CancelQuery`, all `Query`, `Metadata`, `DatabaseObject`, `Record`, `GenericExport`, `DatabaseTransfer` commands | Allowed only if `(tenant, user)` holds a grant for every referenced connection ID and requested `database` override | Unchanged (plus per-tenant cache keys where metadata caches exist) |
+| Connection-scoped | `GetConnectionById`, `OpenSavedConnection`, `RegisterActiveConnection`, `DisconnectConnection`, `CancelQuery`, all `Query`, `Metadata`, `DatabaseObject`, `Record`, `GenericExport`, `DatabaseTransfer` commands | Allowed only if `(tenant, user)` holds a grant for every referenced connection ID and the resolved effective target database (explicit override or saved connection default) | Unchanged (plus per-tenant cache keys where metadata caches exist) |
 | Catalogue-filtered | `GetConnections`, `GetConnectionsWithGroups`, `GetConnectionGroups`, `ListConnectionTags`, `GetActiveConnections` | Filtered to connections granted to `(tenant, user)` and groups/tags referenced by them | Unchanged |
 | Session/read-only metadata | `IsDebugMode`, `GetRegisteredDrivers`, `GetDriverManifest`, `Theme` (read-only), `HostSettings` (read-only) | Allowed | Unchanged |
 | Managed-mode denied | Connection CRUD/import/export, backups, tunnel CRUD/test, credential profile CRUD | Already denied by `managed_policy` (`403 managed_connection_denied`) | Unchanged |

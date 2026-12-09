@@ -40,23 +40,25 @@ Access grants are stored in a dedicated private file (`access_grants.json`, mode
 Each grant binds `(tenant_id, user_id, connection_id)` with an optional `allowed_databases` allowlist:
 
 - Omitted / `null` `allowed_databases` permits the databases configured on the connection itself.
-- A non-empty `allowed_databases` list restricts every database-override parameter on RPC commands to that exact set (intersected with any restrictions on the connection).
-- Deleting a provisioned connection via `DELETE /api/v1/provisioning/connections/{external_ref}` atomically removes all grants referencing that connection under the existing `provisioning_lock`.
+- A non-empty `allowed_databases` list restricts the **effective database** resolved before dispatch (an explicit database-override parameter when non-empty, or the saved connection's default database as resolved by `driver_and_params` when the override is omitted) to that exact set, intersected with any restrictions on the connection. Requests that omit the override remain allowed when the connection's effective default database is in `allowed_databases`, and are denied when the saved default is outside it.
+- Deleting a provisioned connection via `DELETE /api/v1/provisioning/connections/{external_ref}` runs under the existing `provisioning_lock` in a crash-safe order: it removes and atomically renames `access_grants.json` **before** deleting the connection from `connections.json`, so a crash between writes fails closed (connection present with no grants) instead of leaving orphaned grants. On startup and whenever `PUT /api/v1/provisioning/connections/{external_ref}` creates a new connection ID, Tabularis also prunes any grants referencing missing connection IDs under `provisioning_lock` so an orphaned grant can never reactivate if the same `provisioned-{external_ref}` is recreated.
 
 ### 4. Fail-closed authorization and uniform denials
 
 An exhaustive policy table (`transport/web/rpc_tenant_policy.rs`, mirroring `rpc_managed_policy.rs`) classifies every `RpcCommand` variant so adding a command without choosing its tenant behavior fails compilation:
 
-- **Connection-scoped commands** extract every referenced connection ID (including both `sourceConnectionId` and `targetConnectionId` on table transfers) plus any requested database override, and verify the session's `AuthenticatedPrincipal` holds a matching grant.
+- **Connection-scoped commands** extract every referenced connection ID (including both `sourceConnectionId` and `targetConnectionId` on table transfers) plus the effective target database (explicit override or saved connection default), and verify the session's `AuthenticatedPrincipal` holds a matching grant before dispatch.
 - **Catalogue commands** (`get_connections`, `get_connections_with_groups`, `get_active_connections`) filter results in `application/connections.rs` to granted connections (and only groups/tags referenced by those connections).
 - **Instance-wide shared workspace stores** (saved queries, query history, notebooks, shared UI state, shared AI/plugin mutation commands) are denied fail-closed in Milestone 1 until Milestone 2 partitions their storage by `(tenant_id, user_id)` and `(tenant_id, connection_id)`.
 - Unauthorized and nonexistent connection IDs both return HTTP `403` with error code `tenant_access_denied` so callers cannot probe whether another tenant's connection ID exists.
 
 ### 5. Live revocation and in-flight boundaries
 
-Revoking a grant (`DELETE /api/v1/provisioning/grants`) runs under `provisioning_lock`, removes the grant from `access_grants.json`, and immediately tears down affected sessions' active runtime ownership (`clear_session` / connection-scoped cleanup: aborting tracked query/dump/export handles, releasing pinned tab/transaction sessions in `query_sessions`, clearing `web_active_connections`) and active WebSocket event streams (`WebEventBus::remove_session`).
+Revoking a grant (`DELETE /api/v1/provisioning/grants`) runs under `provisioning_lock`, removes the grant from `access_grants.json`, commits the removal to the in-memory grant store while bumping a monotonic grant epoch, and **then** tears down affected sessions' active runtime ownership (`clear_session` / connection-scoped cleanup: aborting tracked query/dump/export handles, releasing pinned tab/transaction sessions in `query_sessions`, clearing `web_active_connections`) and active WebSocket event streams (`WebEventBus::remove_session`).
 
-Every subsequent RPC for the revoked connection fails immediately with `403 tenant_access_denied`. Operations already dispatched to the database server before revocation are not guaranteed to be rolled back or killed server-side; urgent revocation still requires revoking the database account.
+To close the race between initial RPC authorization and task handle registration, every connection-scoped task registers its abort handle (or `query_sessions` entry) **before** invoking the driver and immediately rechecks grant authorization against the current grant store (or verifies the grant epoch unchanged) after registration. If the grant was revoked in the meantime, the task deregisters its handle and fails with `403 tenant_access_denied` without starting database work.
+
+Every subsequent RPC for the revoked connection fails immediately with `403 tenant_access_denied`. Only operations already dispatched to the database server before revocation are outside this guarantee and may continue running server-side; urgent revocation still requires revoking the database account.
 
 ### 6. Event and audit boundaries
 
