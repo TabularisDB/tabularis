@@ -365,6 +365,11 @@ interface RunQueryOptions {
     /** Called once the run is certain: guards confirmed and parameters filled in. */
     onAccepted?: () => void;
     /**
+     * Called if the run is dropped because the user declined to discard unsaved
+     * edits, or because another prompt was already waiting for an answer.
+     */
+    onDiscardDeclined?: () => void;
+    /**
      * Started from the main window's editor (Run, a gutter button), so it may ask
      * for parameters there even while the tab's results are shown in a detached window.
      */
@@ -1129,6 +1134,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     // Bumped when a filter, sort or limit change is declined, so the toolbar
     // shows what is applied again instead of the text that was turned down.
     const [toolbarResetToken, setToolbarResetToken] = useState(0);
+    // The same request for code that runs later than the render it came from: a
+    // reload that waited in a tab's schedule must not replace a prompt already open.
+    const discardRequestRef = useRef(discardRequest);
+    useLayoutEffect(() => {
+        discardRequestRef.current = discardRequest;
+    }, [discardRequest]);
     // The "Run statement and move to next" press still waiting on a confirmation.
     const pendingAdvanceRef = useRef<(() => void) | null>(null);
     // Stable refs for functions used inside Monaco actions (which capture closures at mount time)
@@ -1607,6 +1618,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 background: backgroundRefresh = false,
                 automatic: automaticRefresh = false,
                 onAccepted,
+                onDiscardDeclined,
                 fromEditor = false,
                 discardConfirmed = false,
             }: RunQueryOptions = {},
@@ -1624,7 +1636,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     preserving: !!preservePendingChanges,
                     confirmed: discardConfirmed,
                 });
-            const askToDiscard = () =>
+            const askToDiscard = () => {
+                // One prompt at a time. This run may be asking late, after waiting in the
+                // schedule, when the user is already answering another one: leave theirs
+                // be and drop this run, which has changed nothing yet.
+                if (discardRequestRef.current) {
+                    onDiscardDeclined?.();
+                    return;
+                }
                 setDiscardRequest({
                     proceed: () =>
                         // The tab that asked, not whichever is active by the time they answer.
@@ -1635,10 +1654,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             limitOverride,
                             pageSizeOverride,
                             onAccepted,
+                            onDiscardDeclined,
                             fromEditor,
                             discardConfirmed: true,
                         }),
+                    cancel: onDiscardDeclined,
                 });
+            };
             if (discardsEdits(originalTab)) {
                 askToDiscard();
                 return;
@@ -2674,7 +2696,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const tab = tabsRef.current.find((t) => t.id === targetTabId);
             if (!targetTabId || !tab) return;
             const apply = (discardConfirmed: boolean) => {
-                updateTab(targetTabId, {pageSize: newSize});
                 // Keep the first visible row in view when the page size changes
                 const pagination = tab.result?.pagination;
                 const newPage =
@@ -2686,6 +2707,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 runQuery(undefined, newPage, targetTabId, {
                     pageSizeOverride: newSize,
                     discardConfirmed,
+                    // The tab takes the size only once the run is certain: a reload queued
+                    // behind another query can still be declined when it starts.
+                    onAccepted: () => updateTab(targetTabId, {pageSize: newSize}),
                 });
             };
             // As with a new filter, the size is only taken once the run goes ahead.
@@ -3716,35 +3740,39 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         ) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
+            // A declined change turns the toolbar back to what is applied.
+            const resetToolbar = () => setToolbarResetToken((token) => token + 1);
             const apply = (discardConfirmed: boolean) => {
                 layoutRestoreGenerationRef.current[tabId] =
                     (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
 
                 const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
-                updateTab(tabId, {
-                    filterClause: filter,
-                    sortClause: sort,
-                    limitClause: limit,
-                    ...(structured && {
-                        structuredFilters: structured.filters,
-                        filterCombinator: structured.combinator,
-                    }),
-                });
-
-                if (
-                    currentTab?.type === 'table' &&
-                    currentTab.activeTable &&
-                    rememberTableLayout &&
-                    activeConnectionId
-                ) {
-                    activeTableLayout.savePatch({
+                const takeChange = () => {
+                    updateTab(tabId, {
+                        filterClause: filter,
                         sortClause: sort,
+                        limitClause: limit,
                         ...(structured && {
                             structuredFilters: structured.filters,
                             filterCombinator: structured.combinator,
                         }),
                     });
-                }
+
+                    if (
+                        currentTab?.type === 'table' &&
+                        currentTab.activeTable &&
+                        rememberTableLayout &&
+                        activeConnectionId
+                    ) {
+                        activeTableLayout.savePatch({
+                            sortClause: sort,
+                            ...(structured && {
+                                structuredFilters: structured.filters,
+                                filterCombinator: structured.combinator,
+                            }),
+                        });
+                    }
+                };
 
                 // Pass values directly to runQuery to avoid race conditions with ref updates
                 runQuery(undefined, 1, tabId, {
@@ -3752,12 +3780,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     sortOverride: sort,
                     limitOverride: limit,
                     discardConfirmed,
+                    // The tab and the saved layout take the change only once the run is
+                    // certain: a reload queued behind another query can still be declined
+                    // when it starts, and must leave both as they were.
+                    onAccepted: takeChange,
+                    onDiscardDeclined: resetToolbar,
                 });
             };
-            // The new filter or sort, and the structured filters it replaces, belong
-            // to the tab and to the remembered table layout only once it runs, so ask
-            // first: a declined change leaves the tab, its edits and the saved layout
-            // as they were.
+            // Ask first when edits are pending: a declined change leaves the tab, its
+            // edits and the saved layout as they were.
             if (
                 reloadDiscardsEdits(
                     tabsRef.current.find((t) => t.id === tabId),
@@ -3766,7 +3797,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             ) {
                 setDiscardRequest({
                     proceed: () => apply(true),
-                    cancel: () => setToolbarResetToken((token) => token + 1),
+                    cancel: resetToolbar,
                 });
                 return;
             }

@@ -140,6 +140,16 @@ vi.mock('@/components/ui/TableToolbar', () => ({
         return null;
     },
 }));
+// Its `onChange` is what applies a new page size.
+let pageSizeChange: ((size: number) => void) | undefined;
+vi.mock('@/components/ui/PageSizeSelector', () => ({
+    PageSizeSelector: ({onChange}: {onChange: (size: number) => void}) => {
+        useLayoutEffect(() => {
+            pageSizeChange = onChange;
+        });
+        return null;
+    },
+}));
 vi.mock('@/components/modals/ExplainSelectionModal', () => ({
     ExplainSelectionModal: () => null,
 }));
@@ -562,6 +572,165 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(queries()).toHaveLength(1);
         expect(queries()[0][1]).toMatchObject({page: 3});
         expect(tab().pendingChanges).toBeUndefined();
+    });
+
+    describe('a change queued behind a running query, then an edit', () => {
+        const saved: StructuredFilter[] = [
+            {id: 'f1', column: 'id', operator: '>', value: '0', enabled: true},
+        ];
+        const replacement: StructuredFilter[] = [
+            {id: 'f2', column: 'id', operator: '>', value: '5', enabled: true},
+        ];
+        // A count query already holds the tab's schedule, so anything run waits behind it.
+        const holdSchedule = () => {
+            const running = deferred<void>();
+            let held!: Promise<unknown>;
+            act(() => {
+                held = context.getAutoRefreshSchedule('table-1').run(() => running.promise);
+            });
+            return async () => {
+                await act(async () => {
+                    running.resolve();
+                    await held;
+                });
+            };
+        };
+        const commitEdit = () => act(() => context.updateTab('table-1', withEdit(tab())));
+        const cancel = () =>
+            act(() => {
+                fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+            });
+        const confirm = () =>
+            act(async () => {
+                fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+            });
+
+        it('keeps the saved filter and the rows in step when the late prompt is declined', async () => {
+            const set = vi.spyOn(uiStateStore, 'set');
+            try {
+                render(<Harness initialTabs={[{...initialTab(), structuredFilters: saved}]} />);
+                const release = holdSchedule();
+                const before = toolbarResetToken ?? 0;
+
+                act(() =>
+                    toolbarUpdate?.('id > 5', 'id DESC', 200, {
+                        filters: replacement,
+                        combinator: 'OR',
+                    }),
+                );
+                // Nothing was unsaved when they asked, so there is no prompt yet, and the
+                // change is not the tab's until the reload is certain.
+                expect(dialog()).toBeNull();
+                expect(tab().filterClause).toBe('id > 0');
+
+                commitEdit();
+                await release();
+                expect(dialog()).not.toBeNull();
+
+                cancel();
+                expect(queries()).toHaveLength(0);
+                expect(tab().pendingChanges).toBeDefined();
+                expect(tab().filterClause).toBe('id > 0');
+                expect(tab().structuredFilters).toEqual(saved);
+                expect(tab().filterCombinator).toBeUndefined();
+                expect(
+                    set.mock.calls.filter(([key]) => key === UI_STATE_KEYS.tableLayouts.key),
+                ).toHaveLength(0);
+                expect(toolbarResetToken).toBe(before + 1);
+            } finally {
+                set.mockRestore();
+            }
+        });
+
+        it('saves the filter once the late prompt is confirmed', async () => {
+            render(<Harness initialTabs={[{...initialTab(), structuredFilters: saved}]} />);
+            const release = holdSchedule();
+
+            act(() =>
+                toolbarUpdate?.('id > 5', 'id DESC', 200, {
+                    filters: replacement,
+                    combinator: 'OR',
+                }),
+            );
+            commitEdit();
+            await release();
+            await confirm();
+
+            expect(queries()).toHaveLength(1);
+            expect(tab().pendingChanges).toBeUndefined();
+            expect(tab().filterClause).toBe('id > 5');
+            expect(tab().structuredFilters).toEqual(replacement);
+            expect(tab().filterCombinator).toBe('OR');
+        });
+
+        it('keeps the old page size when the late prompt is declined, and takes the new one when confirmed', async () => {
+            render(<Harness />);
+            let release = holdSchedule();
+
+            act(() => pageSizeChange?.(100));
+            expect(dialog()).toBeNull();
+            expect(tab().pageSize).toBe(50);
+            commitEdit();
+            await release();
+            expect(dialog()).not.toBeNull();
+            cancel();
+            expect(queries()).toHaveLength(0);
+            expect(tab().pageSize).toBe(50);
+            expect(tab().pendingChanges).toBeDefined();
+
+            // The edit is still there, so the same change asks again and now goes ahead.
+            act(() => pageSizeChange?.(100));
+            expect(dialog()).not.toBeNull();
+            await confirm();
+            expect(queries()).toHaveLength(1);
+            expect(tab().pageSize).toBe(100);
+            release = holdSchedule();
+            await release();
+        });
+
+        it('keeps a prompt that is already open instead of replacing it with the queued one', async () => {
+            render(<Harness />);
+            const release = holdSchedule();
+            const before = toolbarResetToken ?? 0;
+
+            // Paging queues behind the count, with nothing unsaved yet.
+            act(() => {
+                fireEvent.click(screen.getByLabelText('pagination.nextPage'));
+            });
+            expect(dialog()).toBeNull();
+
+            // Then an edit, and a filter: its prompt opens now.
+            commitEdit();
+            act(() => toolbarUpdate?.('id > 5', 'id DESC', 200));
+            expect(dialog()).not.toBeNull();
+
+            // The count finishes and the queued paging gives way to the open prompt.
+            await release();
+            expect(dialog()).not.toBeNull();
+            expect(queries()).toHaveLength(0);
+
+            cancel();
+            expect(queries()).toHaveLength(0);
+            expect(toolbarResetToken).toBe(before + 1);
+            expect(tab().filterClause).toBe('id > 0');
+        });
+
+        it('applies the filter, not the queued paging, when the open prompt is confirmed', async () => {
+            render(<Harness />);
+            const release = holdSchedule();
+
+            act(() => {
+                fireEvent.click(screen.getByLabelText('pagination.nextPage'));
+            });
+            commitEdit();
+            act(() => toolbarUpdate?.('id > 5', 'id DESC', 200));
+            await release();
+            await confirm();
+
+            expect(queries()).toHaveLength(1);
+            expect(queries()[0][1]).toMatchObject({page: 1});
+            expect(tab().filterClause).toBe('id > 5');
+        });
     });
 
     it('does not ask when nothing is unsaved', async () => {
