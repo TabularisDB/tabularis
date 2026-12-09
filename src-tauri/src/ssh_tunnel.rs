@@ -384,20 +384,28 @@ impl SshTunnel {
             askpass_server,
         )?;
 
-        let mut child = command.spawn().map_err(|e| {
-            let err = format!(
-                "Failed to launch system ssh: {}. Ensure 'ssh' is in PATH.",
-                e
-            );
-            eprintln!("[SSH Tunnel Error] {}", err);
-            err
-        })?;
+        // Tracked from spawn: the tunnel is only cached once it is ready.
+        let (starting, child_arc) =
+            crate::tunnel_processes::Starting::spawn(&mut command, crate::tunnel_processes::kill)
+                .map_err(|e| {
+                let err = format!(
+                    "Failed to launch system ssh: {}. Ensure 'ssh' is in PATH.",
+                    e
+                );
+                eprintln!("[SSH Tunnel Error] {}", err);
+                err
+            })?;
+
+        let (stdout, stderr) = {
+            let mut child = child_arc.lock().unwrap();
+            (child.stdout.take(), child.stderr.take())
+        };
 
         let stdout_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
 
         // Spawn threads to capture and log stdout/stderr in real-time
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             let log = stdout_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stdout);
@@ -414,7 +422,7 @@ impl SshTunnel {
             });
         }
 
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             let log = stderr_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stderr);
@@ -430,11 +438,6 @@ impl SshTunnel {
                 }
             });
         }
-
-        let child_arc = Arc::new(Mutex::new(child));
-        // Tracked from here: the tunnel is only cached once it is ready.
-        let starting =
-            crate::tunnel_processes::Starting::track(&child_arc, crate::tunnel_processes::kill);
 
         // Wait for the tunnel to become ready (port listening)
         let mut start = Instant::now();

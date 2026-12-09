@@ -326,22 +326,30 @@ impl SsmTunnel {
         );
         eprintln!("[SSM Tunnel] Executing: aws {:?}", args);
 
-        let mut child = aws_command()
-            .args(&args)
+        let mut aws = aws_command();
+        aws.args(&args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                let err = aws_spawn_error(&error);
-                eprintln!("[SSM Tunnel Error] {}", err);
-                err
-            })?;
+            .stderr(Stdio::piped());
+        // Tracked from spawn: the tunnel is only cached once it is ready.
+        let (starting, child_arc) =
+            crate::tunnel_processes::Starting::spawn(&mut aws, stop_process_tree).map_err(
+                |error| {
+                    let err = aws_spawn_error(&error);
+                    eprintln!("[SSM Tunnel Error] {}", err);
+                    err
+                },
+            )?;
+
+        let (stdout, stderr) = {
+            let mut child = child_arc.lock().unwrap();
+            (child.stdout.take(), child.stderr.take())
+        };
 
         let stdout_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let port_open = Arc::new(AtomicBool::new(false));
 
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             let log = stdout_log.clone();
             let port_open = port_open.clone();
             thread::spawn(move || {
@@ -359,7 +367,7 @@ impl SsmTunnel {
             });
         }
 
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             let log = stderr_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stderr);
@@ -372,10 +380,6 @@ impl SsmTunnel {
                 }
             });
         }
-
-        let child_arc = Arc::new(Mutex::new(child));
-        // Tracked from here: the tunnel is only cached once it is ready.
-        let starting = crate::tunnel_processes::Starting::track(&child_arc, stop_process_tree);
 
         let collected_output = || {
             let stdout_content = stdout_log.lock().unwrap().join("\n");

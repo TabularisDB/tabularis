@@ -4,13 +4,16 @@
 //! A tunnel enters its module's cache only once its local port is ready, so
 //! stopping the cached tunnels misses one that is still starting (an `ssh` in
 //! its handshake, for example), and its process outlives the server. Shutdown
-//! stops every tracked process instead (issue #1797).
+//! stops every tracked process instead (issue #1797). Each child is spawned
+//! and tracked under the registry lock, and the registry refuses new children
+//! once shutdown has stopped them, so none can start unseen in between.
 //!
 //! Lock order: this registry before a child's own mutex. Never call into the
 //! registry while holding a child's lock.
 
 use std::collections::HashMap;
-use std::process::Child;
+use std::io;
+use std::process::{Child, Command};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 pub(crate) type SharedChild = Arc<Mutex<Child>>;
@@ -18,35 +21,53 @@ pub(crate) type SharedChild = Arc<Mutex<Child>>;
 /// How to stop one helper: a plain kill, or a process-tree kill for SSM.
 pub(crate) type StopChild = fn(&mut Child);
 
-/// Children by the address of their shared handle, which stays unique while
-/// the registry holds a clone of it.
 #[derive(Default)]
 pub(crate) struct Registry {
-    children: Mutex<HashMap<usize, (SharedChild, StopChild)>>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// Children by the address of their shared handle, which stays unique
+    /// while the registry holds a clone of it.
+    children: HashMap<usize, (SharedChild, StopChild)>,
+    /// Set by [`Registry::stop_all`]: no child may start after it.
+    stopped: bool,
 }
 
 impl Registry {
-    pub(crate) fn track(&self, child: &SharedChild, stop: StopChild) {
-        self.lock()
-            .insert(handle_key(child), (Arc::clone(child), stop));
+    /// Spawns `command` and tracks the child, both under the registry lock.
+    /// Fails without spawning once [`Registry::stop_all`] has run.
+    pub(crate) fn spawn(&self, command: &mut Command, stop: StopChild) -> io::Result<SharedChild> {
+        let mut state = self.lock();
+        if state.stopped {
+            return Err(io::Error::other("Tabularis is shutting down"));
+        }
+        let child = Arc::new(Mutex::new(command.spawn()?));
+        state
+            .children
+            .insert(handle_key(&child), (Arc::clone(&child), stop));
+        Ok(child)
     }
 
     pub(crate) fn untrack(&self, child: &SharedChild) {
-        self.lock().remove(&handle_key(child));
+        self.lock().children.remove(&handle_key(child));
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.lock().len()
+        self.lock().children.len()
     }
 
-    /// Stops every tracked child that is still running. The registry stays
-    /// locked until all are stopped, so a concurrent caller returns only after
-    /// that. A child that has already exited is skipped: its pid may have been
-    /// reused, and a stop like SSM's signals the whole process group.
+    /// Stops every tracked child that is still running, and refuses new ones
+    /// from then on. The registry stays locked until all are stopped, so a
+    /// concurrent caller returns only after that. A child that has already
+    /// exited is skipped: its pid may have been reused, and a stop like SSM's
+    /// signals the whole process group.
     pub(crate) fn stop_all(&self) {
-        let mut children = self.lock();
-        for (_, (child, stop)) in children.drain() {
+        let mut state = self.lock();
+        state.stopped = true;
+        for (_, (child, stop)) in state.children.drain() {
             let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
             if matches!(child.try_wait(), Ok(None)) {
                 stop(&mut child);
@@ -54,8 +75,8 @@ impl Registry {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<usize, (SharedChild, StopChild)>> {
-        self.children.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -80,12 +101,13 @@ pub(crate) fn untrack(child: &SharedChild) {
 }
 
 /// Stops every tunnel helper process still running, cached or still
-/// starting. Only for shutdown: the tunnels' caches are left as they are.
+/// starting, and refuses to start new ones. Only for shutdown: the tunnels'
+/// caches are left as they are.
 pub fn stop_all() {
     registry().stop_all();
 }
 
-/// Tracks a tunnel's child from spawn. Dropping it untracks the child (the
+/// A tunnel's child, tracked from spawn. Dropping it untracks the child (the
 /// tunnel failed and stopped it); [`Starting::started`] keeps it tracked
 /// until the tunnel's own `stop` calls [`untrack`].
 pub(crate) struct Starting<'a> {
@@ -94,18 +116,24 @@ pub(crate) struct Starting<'a> {
 }
 
 impl Starting<'static> {
-    pub(crate) fn track(child: &SharedChild, stop: StopChild) -> Self {
-        Starting::track_in(registry(), child, stop)
+    /// Spawns a tunnel's helper process, tracked until it stops.
+    pub(crate) fn spawn(command: &mut Command, stop: StopChild) -> io::Result<(Self, SharedChild)> {
+        Starting::spawn_in(registry(), command, stop)
     }
 }
 
 impl<'a> Starting<'a> {
-    pub(crate) fn track_in(registry: &'a Registry, child: &SharedChild, stop: StopChild) -> Self {
-        registry.track(child, stop);
-        Self {
+    pub(crate) fn spawn_in(
+        registry: &'a Registry,
+        command: &mut Command,
+        stop: StopChild,
+    ) -> io::Result<(Self, SharedChild)> {
+        let child = registry.spawn(command, stop)?;
+        let starting = Self {
             registry,
-            child: Some(Arc::clone(child)),
-        }
+            child: Some(Arc::clone(&child)),
+        };
+        Ok((starting, child))
     }
 
     /// The tunnel is ready: its child stays tracked until the tunnel stops.
