@@ -28,7 +28,7 @@ const NO_HOLDER: &str = "No session holds the connection";
 const DISABLED_RECHECK: Duration = Duration::from_secs(30);
 
 pub(crate) fn is_builtin_driver(driver: &str) -> bool {
-    matches!(driver, "mysql" | "postgres" | "sqlite")
+    matches!(driver, "mysql" | "sqlite")
 }
 
 /// Ping a connection through its existing pool, without opening one.
@@ -58,7 +58,6 @@ pub(crate) async fn reconnect(
 ) -> Result<(), String> {
     let id = Some(connection_id);
     match params.driver.as_str() {
-        "postgres" => drop(crate::pool_manager::get_postgres_pool_with_id(params, id).await?),
         "mysql" => drop(crate::pool_manager::get_mysql_pool_with_id(params, id).await?),
         "sqlite" => drop(crate::pool_manager::get_sqlite_pool_with_id(params, id).await?),
         _ => {}

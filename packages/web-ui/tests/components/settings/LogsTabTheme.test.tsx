@@ -58,7 +58,9 @@ describe('LogsTab theme controls', () => {
             'hover:bg-accent-primary/90',
             'text-inverse',
         );
-        expect(screen.getByRole('combobox')).toHaveClass('focus:border-focus');
+        expect(screen.getByRole('button', {name: 'settings.filterByLevel'})).toHaveClass(
+            'focus-visible:outline-focus',
+        );
         expect(screen.getByRole('checkbox').nextElementSibling).toHaveClass(
             'peer-checked:bg-accent-primary',
         );

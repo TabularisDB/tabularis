@@ -71,6 +71,16 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                 size: 14,
             };
         }
+        if (command === 'export_rows_to_xlsx') {
+            expect(request).toEqual({columns: ['id', 'name'], rows: [[1, 'Ada']]});
+            return {
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
+            };
+        }
         if (command === 'cancel_export') return null;
         if (command === 'export_ai_activity_json') {
             return '{"id":"activity-1"}\n';

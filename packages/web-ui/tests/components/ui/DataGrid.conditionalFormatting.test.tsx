@@ -382,7 +382,7 @@ describe('DataGrid conditional formatting (#991)', () => {
 
         fireEvent.click(screen.getByText('dataGrid.conditionalFormatting.addRule'));
         // The new rule starts on the right-clicked column.
-        expect(screen.getByLabelText('dataGrid.conditionalFormatting.column')).toHaveValue(
+        expect(screen.getByLabelText('dataGrid.conditionalFormatting.column')).toHaveTextContent(
             'status',
         );
 

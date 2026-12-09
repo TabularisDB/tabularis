@@ -1,4 +1,5 @@
 import {useState, useMemo, useRef, useContext, useEffect} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {
     Search,
@@ -74,9 +75,6 @@ interface QueryHistorySectionProps {
 }
 
 type QueryHistoryViewMode = 'list' | 'insights';
-
-const selectClassName =
-    'w-full appearance-none bg-surface-secondary border border-default rounded px-1.5 pr-5 py-1 text-[11px] text-primary focus:outline-none focus:border-focus/50 cursor-pointer';
 
 // The date fields mirror the selects above: same box, background and text, the
 // label inside the box, and a calendar icon where the selects show a chevron.
@@ -228,6 +226,21 @@ export function QueryHistorySection({
     if (!isQueryHistoryDatabaseFilterAvailable(database, databaseChoices)) {
         setDatabase('all');
     }
+
+    const databaseFilterOptions = [
+        'all',
+        ...databaseChoices.databases.map(queryHistoryDatabaseFilterFor),
+        ...(databaseChoices.hasUnrecorded ? ['none'] : []),
+    ];
+    const databaseFilterLabels: Record<string, string> = {
+        all: t('sidebar.historyDatabaseAll'),
+        none: t('sidebar.historyDatabaseNone'),
+        ...Object.fromEntries(
+            databaseChoices.databases.map((name) => [queryHistoryDatabaseFilterFor(name), name]),
+        ),
+    };
+    const labelsFor = <V extends string>(values: readonly V[], keys: Record<V, string>) =>
+        Object.fromEntries(values.map((value) => [value, t(keys[value])]));
 
     const filterActive = isQueryHistoryFilterActive({
         search,
@@ -604,76 +617,49 @@ export function QueryHistorySection({
 
             {/* Database filter (session-only, shared across Entries and Insights) */}
             <div className="px-2 pb-1.5">
-                <div className="relative min-w-0">
-                    <select
-                        value={database}
-                        onChange={(e) => setDatabase(e.target.value as QueryHistoryDatabaseFilter)}
-                        aria-label={t('sidebar.historyDatabaseFilter')}
-                        className={selectClassName}
-                    >
-                        <option value="all">{t('sidebar.historyDatabaseAll')}</option>
-                        {databaseChoices.databases.map((name) => (
-                            <option key={name} value={queryHistoryDatabaseFilterFor(name)}>
-                                {name}
-                            </option>
-                        ))}
-                        {databaseChoices.hasUnrecorded && (
-                            <option value="none">{t('sidebar.historyDatabaseNone')}</option>
-                        )}
-                    </select>
-                    <ChevronDown
-                        size={10}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-                    />
-                </div>
+                <Select
+                    variant="micro"
+                    className="min-w-0"
+                    value={database}
+                    onChange={(value) => setDatabase(value as QueryHistoryDatabaseFilter)}
+                    ariaLabel={t('sidebar.historyDatabaseFilter')}
+                    options={databaseFilterOptions}
+                    labels={databaseFilterLabels}
+                />
             </div>
 
             {viewMode === 'insights' ? (
                 <div>
                     {/* Insights comparison window + sort controls */}
                     <div className="px-2 pb-1.5 flex items-center gap-1">
-                        <div className="relative flex-1 min-w-0">
-                            <select
-                                value={insightsWindow}
-                                onChange={(e) =>
-                                    setInsightsWindow(
-                                        e.target.value as QueryHistoryInsightsWindowPreset,
-                                    )
-                                }
-                                aria-label={t('sidebar.historyInsightsWindowFilter')}
-                                className={selectClassName}
-                            >
-                                {QUERY_HISTORY_INSIGHTS_WINDOW_OPTIONS.map((value) => (
-                                    <option key={value} value={value}>
-                                        {t(INSIGHTS_WINDOW_LABEL_KEYS[value])}
-                                    </option>
-                                ))}
-                            </select>
-                            <ChevronDown
-                                size={10}
-                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-                            />
-                        </div>
-                        <div className="relative flex-1 min-w-0">
-                            <select
-                                value={insightsSort}
-                                onChange={(e) =>
-                                    setInsightsSort(e.target.value as QueryHistoryInsightsSortField)
-                                }
-                                aria-label={t('sidebar.historyInsightsSortFilter')}
-                                className={selectClassName}
-                            >
-                                {QUERY_HISTORY_INSIGHTS_SORT_OPTIONS.map((value) => (
-                                    <option key={value} value={value}>
-                                        {t(INSIGHTS_SORT_LABEL_KEYS[value])}
-                                    </option>
-                                ))}
-                            </select>
-                            <ChevronDown
-                                size={10}
-                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-                            />
-                        </div>
+                        <Select
+                            variant="micro"
+                            className="flex-1 min-w-0"
+                            value={insightsWindow}
+                            onChange={(value) =>
+                                setInsightsWindow(value as QueryHistoryInsightsWindowPreset)
+                            }
+                            ariaLabel={t('sidebar.historyInsightsWindowFilter')}
+                            options={[...QUERY_HISTORY_INSIGHTS_WINDOW_OPTIONS]}
+                            labels={labelsFor(
+                                QUERY_HISTORY_INSIGHTS_WINDOW_OPTIONS,
+                                INSIGHTS_WINDOW_LABEL_KEYS,
+                            )}
+                        />
+                        <Select
+                            variant="micro"
+                            className="flex-1 min-w-0"
+                            value={insightsSort}
+                            onChange={(value) =>
+                                setInsightsSort(value as QueryHistoryInsightsSortField)
+                            }
+                            ariaLabel={t('sidebar.historyInsightsSortFilter')}
+                            options={[...QUERY_HISTORY_INSIGHTS_SORT_OPTIONS]}
+                            labels={labelsFor(
+                                QUERY_HISTORY_INSIGHTS_SORT_OPTIONS,
+                                INSIGHTS_SORT_LABEL_KEYS,
+                            )}
+                        />
                     </div>
 
                     {/* Regressions-only filter toggle */}
@@ -968,53 +954,36 @@ export function QueryHistorySection({
                 <>
                     {/* Outcome + time filters (session-only, same as search) */}
                     <div className="px-2 pb-1.5 flex items-center gap-1">
-                        <div className="relative flex-1 min-w-0">
-                            <select
-                                value={outcome}
-                                onChange={(e) =>
-                                    setOutcome(e.target.value as QueryHistoryOutcomeFilter)
+                        <Select
+                            variant="micro"
+                            className="flex-1 min-w-0"
+                            value={outcome}
+                            onChange={(value) => setOutcome(value as QueryHistoryOutcomeFilter)}
+                            ariaLabel={t('sidebar.historyOutcomeFilter')}
+                            options={[...QUERY_HISTORY_OUTCOME_OPTIONS]}
+                            labels={labelsFor(QUERY_HISTORY_OUTCOME_OPTIONS, OUTCOME_LABEL_KEYS)}
+                        />
+                        <Select
+                            variant="micro"
+                            className="flex-1 min-w-0"
+                            value={timeRange}
+                            onChange={(value) => {
+                                const next = value as QueryHistoryTimeRange;
+                                setTimeRange(next);
+                                // Presets must not stack on top of dates the user can no
+                                // longer see: from/to only exist in the custom mode.
+                                if (next !== 'custom') {
+                                    setFrom('');
+                                    setTo('');
                                 }
-                                aria-label={t('sidebar.historyOutcomeFilter')}
-                                className={selectClassName}
-                            >
-                                {QUERY_HISTORY_OUTCOME_OPTIONS.map((value) => (
-                                    <option key={value} value={value}>
-                                        {t(OUTCOME_LABEL_KEYS[value])}
-                                    </option>
-                                ))}
-                            </select>
-                            <ChevronDown
-                                size={10}
-                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-                            />
-                        </div>
-                        <div className="relative flex-1 min-w-0">
-                            <select
-                                value={timeRange}
-                                onChange={(e) => {
-                                    const next = e.target.value as QueryHistoryTimeRange;
-                                    setTimeRange(next);
-                                    // Presets must not stack on top of dates the user can no
-                                    // longer see: from/to only exist in the custom mode.
-                                    if (next !== 'custom') {
-                                        setFrom('');
-                                        setTo('');
-                                    }
-                                }}
-                                aria-label={t('sidebar.historyTimeRangeFilter')}
-                                className={selectClassName}
-                            >
-                                {QUERY_HISTORY_TIME_RANGE_OPTIONS.map((value) => (
-                                    <option key={value} value={value}>
-                                        {t(TIME_RANGE_LABEL_KEYS[value])}
-                                    </option>
-                                ))}
-                            </select>
-                            <ChevronDown
-                                size={10}
-                                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none"
-                            />
-                        </div>
+                            }}
+                            ariaLabel={t('sidebar.historyTimeRangeFilter')}
+                            options={[...QUERY_HISTORY_TIME_RANGE_OPTIONS]}
+                            labels={labelsFor(
+                                QUERY_HISTORY_TIME_RANGE_OPTIONS,
+                                TIME_RANGE_LABEL_KEYS,
+                            )}
+                        />
                     </div>
 
                     {/* Custom date range (session-only, same as the filters above): the
