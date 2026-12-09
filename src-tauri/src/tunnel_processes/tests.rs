@@ -162,9 +162,13 @@ fn every_child_spawned_alongside_stop_all_is_stopped() {
             let registry = Arc::clone(&registry);
             let ready = Arc::clone(&ready);
             std::thread::spawn(move || {
-                let mut spawned = Vec::new();
+                // One child each before stop_all can run, so the race below
+                // always has started children to stop.
+                let (starting, first) = spawn_sleeper(&registry, kill);
+                starting.started();
+                let mut spawned = vec![first];
                 ready.wait();
-                for _ in 0..ATTEMPTS {
+                for _ in 1..ATTEMPTS {
                     if let Ok((starting, child)) =
                         Starting::spawn_in(&registry, &mut sleep_command(), kill)
                     {
@@ -177,7 +181,8 @@ fn every_child_spawned_alongside_stop_all_is_stopped() {
             })
         })
         .collect();
-    // stop_all runs while the spawners are still mid-loop.
+    // Every spawner has a child by now; stop_all runs while they are still
+    // mid-loop.
     ready.wait();
     std::thread::sleep(Duration::from_millis(15));
 
@@ -187,7 +192,7 @@ fn every_child_spawned_alongside_stop_all_is_stopped() {
         .into_iter()
         .flat_map(|spawner| spawner.join().unwrap())
         .collect();
-    assert!(!spawned.is_empty());
+    assert!(spawned.len() >= SPAWNERS);
     for child in &spawned {
         assert!(has_exited(child));
     }
