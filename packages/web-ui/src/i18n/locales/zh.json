@@ -3882,7 +3882,8 @@
     "maxLabel": "{{column}} 最大值",
     "minDateLabel": "{{column}} 最小日期",
     "maxDateLabel": "{{column}} 最大日期",
-    "enumValuesLabel": "{{column}} 枚举值"
+    "enumValuesLabel": "{{column}} 枚举值",
+    "invalidIntegerRange": "列 {{column}} 的整数范围不包含任何整数。"
   },
   "serverSessions": {
     "tabTitle": "会话",

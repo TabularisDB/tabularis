@@ -231,7 +231,8 @@ async fn transactional_batch_scoped_cancel_rolls_back_and_second_tab_query_survi
 
     // Wait briefly until batch 1 executes and batch 2 is in flight, then cancel ONLY `gen-req-1`.
     tokio::time::sleep(Duration::from_millis(80)).await;
-    cancel_query(&state, None, "conn-1", Some("gen-req-1")).expect("generator cancel succeeds");
+    cancel_transactional_batch(&state, None, "conn-1", Some("gen-req-1"))
+        .expect("generator cancel succeeds");
 
     let tx_outcome = tx_task.await.unwrap().expect("rollback succeeded cleanly");
     assert!(tx_outcome.cancelled);
@@ -240,16 +241,53 @@ async fn transactional_batch_scoped_cancel_rolls_back_and_second_tab_query_survi
     // Second-tab query on the same `connection_id` must NOT have been aborted!
     assert!(!desktop_tab_task.is_finished());
 
+    // Ordinary Desktop editor `cancel_query` (which passes Editor's request id on Desktop)
+    // still cancels the editor handle registered under bare `"conn-1"`.
+    cancel_query(&state, None, "conn-1", Some("editor-req-1"))
+        .expect("desktop editor cancel succeeds");
+    assert!(desktop_tab_task.await.unwrap_err().is_cancelled());
+
     // Run a real SQLite query after cancellation and assert 0 rows were left behind.
     let count = sqlite
         .execute_query(&params, "SELECT COUNT(*) FROM items", None, 1, None)
         .await
         .unwrap();
     assert_eq!(count.rows[0][0], serde_json::json!(0));
+}
 
-    unregister_abort_handle(&state.handles, "conn-1", &desktop_tab_handle);
-    desktop_tab_task.abort();
-    let _ = desktop_tab_task.await;
+#[tokio::test]
+async fn transactional_batch_rejects_transaction_control_statements() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let params = crate::models::ConnectionParams {
+        driver: "sqlite".into(),
+        database: crate::models::DatabaseSelection::Single(file.path().to_string_lossy().into()),
+        ..Default::default()
+    };
+    let sqlite: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let runtime = RuntimeContext::system();
+    let state = Arc::new(QueryCancellationState::default());
+
+    for stmt in ["COMMIT", "BEGIN", "ROLLBACK", "START TRANSACTION"] {
+        let err = execute_transactional_batch_with_driver(
+            &runtime,
+            &state,
+            QueryRequestScope::DESKTOP,
+            QueryResponsePolicy::Unbounded,
+            &sqlite,
+            &params,
+            "conn-sql",
+            vec!["INSERT INTO t VALUES (1)".into(), stmt.into()],
+            None,
+            None,
+            Some("req-tx".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.contains("transaction-control"),
+            "expected rejection for {stmt}, got {err}"
+        );
+    }
 }
 
 #[tokio::test]

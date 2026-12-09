@@ -3963,7 +3963,8 @@
     "maxLabel": "{{column}} maximum",
     "minDateLabel": "{{column}} pinakamababang petsa",
     "maxDateLabel": "{{column}} pinakamataas na petsa",
-    "enumValuesLabel": "{{column}} enum values"
+    "enumValuesLabel": "{{column}} enum values",
+    "invalidIntegerRange": "Ang saklaw ng integer para sa column {{column}} ay walang lamang integer."
   },
   "serverSessions": {
     "tabTitle": "Mga Session",

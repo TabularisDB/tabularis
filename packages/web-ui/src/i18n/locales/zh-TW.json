@@ -4004,7 +4004,8 @@
         "maxLabel": "{{column}} 最大值",
         "minDateLabel": "{{column}} 最早日期",
         "maxDateLabel": "{{column}} 最晚日期",
-        "enumValuesLabel": "{{column}} 列舉值"
+        "enumValuesLabel": "{{column}} 列舉值",
+        "invalidIntegerRange": "欄位 {{column}} 的整數範圍不包含任何整數。"
     },
     "serverSessions": {
         "tabTitle": "工作階段",

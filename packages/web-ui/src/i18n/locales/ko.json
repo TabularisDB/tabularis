@@ -3893,7 +3893,8 @@
     "maxLabel": "{{column}} 최댓값",
     "minDateLabel": "{{column}} 최소 날짜",
     "maxDateLabel": "{{column}} 최대 날짜",
-    "enumValuesLabel": "{{column}} 열거형 값"
+    "enumValuesLabel": "{{column}} 열거형 값",
+    "invalidIntegerRange": "{{column}} 열의 정수 범위에 유효한 정수가 포함되어 있지 않습니다."
   },
   "serverSessions": {
     "tabTitle": "세션",

@@ -1307,6 +1307,7 @@ export interface CommandMap {
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
+    cancel_transactional_batch: CommandDefinition<CancelQueryRequest, void, 'database'>;
     get_server_now: CommandDefinition<ConnectionIdRequest, string, 'database'>;
 
     get_saved_queries: CommandDefinition<ConnectionIdRequest, SavedQuery[], 'database'>;

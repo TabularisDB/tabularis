@@ -270,9 +270,11 @@ describe('GenerateTestRowsModal', () => {
         fireEvent.click(insertBtn);
 
         await waitFor(() => expect(resolveTx).toBeTypeOf('function'));
-        fireEvent.click(screen.getByRole('button', {name: 'common.cancel'}));
+        fireEvent.click(screen.getByRole('button', {name: 'common.close'}));
 
-        const cancelCall = mocks.call.mock.calls.find(([cmd]) => cmd === 'cancel_query');
+        const cancelCall = mocks.call.mock.calls.find(
+            ([cmd]) => cmd === 'cancel_transactional_batch',
+        );
         expect(cancelCall).toBeDefined();
         expect(
             (cancelCall![1] as {connectionId: string; queryRequestId?: string}).queryRequestId,
@@ -287,6 +289,82 @@ describe('GenerateTestRowsModal', () => {
 
         expect(await screen.findByText('testRows.cancelledRollbackFailed')).toBeInTheDocument();
         expect(screen.queryByText('testRows.cancelledRolledBack')).not.toBeInTheDocument();
+    });
+
+    it('ignores duplicate Insert clicks while production guard is pending', async () => {
+        let resolveGuard!: (allowed: boolean) => void;
+        mocks.guard.mockImplementation(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    resolveGuard = resolve;
+                }),
+        );
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-prod"
+                tableName="users"
+            />,
+        );
+
+        const insertBtn = await screen.findByRole('button', {name: 'testRows.insertButton'});
+        fireEvent.click(insertBtn);
+        fireEvent.click(insertBtn);
+
+        expect(mocks.guard).toHaveBeenCalledTimes(1);
+        resolveGuard(false);
+    });
+
+    it('rejects fractional integer intervals containing no integer and safely handles constructor column name', async () => {
+        mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'get_columns') {
+                return [
+                    {
+                        name: 'constructor',
+                        data_type: 'enum',
+                        full_type: "enum('a','b')",
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                    {
+                        name: 'count',
+                        data_type: 'integer',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (cmd === 'get_foreign_keys') return [];
+            return null;
+        });
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-1"
+                tableName="users"
+            />,
+        );
+
+        fireEvent.change(await screen.findByLabelText('testRows.minLabel'), {
+            target: {value: '1.2'},
+        });
+        fireEvent.change(screen.getByLabelText('testRows.maxLabel'), {
+            target: {value: '1.8'},
+        });
+
+        fireEvent.click(screen.getByRole('button', {name: 'testRows.insertButton'}));
+        expect(await screen.findByText('testRows.invalidIntegerRange')).toBeInTheDocument();
+        expect(mocks.call).not.toHaveBeenCalledWith(
+            'execute_transactional_batch',
+            expect.anything(),
+            expect.anything(),
+        );
     });
 
     it('preserves raw enum text while editing without stripping trailing commas', async () => {

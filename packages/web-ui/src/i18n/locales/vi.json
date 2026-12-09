@@ -4015,7 +4015,8 @@
     "maxLabel": "Giá trị lớn nhất {{column}}",
     "minDateLabel": "Ngày nhỏ nhất {{column}}",
     "maxDateLabel": "Ngày lớn nhất {{column}}",
-    "enumValuesLabel": "Giá trị enum của {{column}}"
+    "enumValuesLabel": "Giá trị enum của {{column}}",
+    "invalidIntegerRange": "Khoảng số nguyên cho cột {{column}} không chứa số nguyên hợp lệ nào."
   },
   "serverSessions": {
     "tabTitle": "Phiên làm việc",

@@ -53,6 +53,10 @@ pub enum QueryCommand {
         query_request_id: Option<String>,
         database: Option<String>,
     },
+    CancelTransactionalBatch {
+        connection_id: String,
+        query_request_id: Option<String>,
+    },
     Count {
         connection_id: String,
         query: String,
@@ -90,8 +94,7 @@ pub struct QueryRequestScope<'a> {
 }
 
 struct SignalRegistration {
-    signals:
-        Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<TransactionalCancelSignal>>>>,
+    signals: Arc<std::sync::Mutex<crate::commands::ScopedSignalMap>>,
     slot: String,
     signal: Arc<TransactionalCancelSignal>,
 }
@@ -248,6 +251,18 @@ pub async fn execute(
         )
         .await
         .and_then(json),
+        QueryCommand::CancelTransactionalBatch {
+            connection_id,
+            query_request_id,
+        } => {
+            cancel_transactional_batch(
+                &state.query_cancellation,
+                scope.session_id,
+                &connection_id,
+                query_request_id.as_deref(),
+            )?;
+            Ok(Value::Null)
+        }
         QueryCommand::Count {
             connection_id,
             query,
@@ -346,6 +361,7 @@ impl QueryCommand {
             | Self::GetServerNow { connection_id }
             | Self::PreviewDml { connection_id, .. }
             | Self::ExecuteTransactionalBatch { connection_id, .. }
+            | Self::CancelTransactionalBatch { connection_id, .. }
             | Self::ReleaseSession { connection_id, .. } => connection_id,
         }
     }
@@ -721,6 +737,17 @@ pub(crate) async fn execute_transactional_batch_with_driver(
         .filter(|query| !query.is_empty())
         .collect();
 
+    for query in &prepared_queries {
+        if crate::drivers::common::transaction_effect(query)
+            != crate::drivers::common::TransactionEffect::None
+        {
+            return Err(
+                "Transactional batch cannot include explicit transaction-control statements"
+                    .to_string(),
+            );
+        }
+    }
+
     let progress: Option<Arc<TransactionalProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
         let session_id = scope.session_id;
@@ -899,6 +926,29 @@ pub fn cancel_query(
     cancel_registered_queries(cancellation, session_id, connection_id, query_request_id)
 }
 
+pub fn cancel_transactional_batch(
+    cancellation: &crate::commands::QueryCancellationState,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    query_request_id: Option<&str>,
+) -> Result<(), String> {
+    let slot = scoped_cancellation_slot(session_id, connection_id, query_request_id);
+    let signals = {
+        let mut registered = cancellation
+            .scoped_signals
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        registered.remove(&slot).unwrap_or_default()
+    };
+    if signals.is_empty() {
+        return Err("No running transactional batch found".to_string());
+    }
+    for signal in signals {
+        signal.cancel();
+    }
+    Ok(())
+}
+
 pub fn cancel_session_queries(
     cancellation: &crate::commands::QueryCancellationState,
     session_id: Uuid,
@@ -946,23 +996,8 @@ pub(crate) fn cancel_registered_queries(
             handles.extend(registered.remove(slot).unwrap_or_default());
         }
     }
-    let mut signals = Vec::<Arc<TransactionalCancelSignal>>::new();
-    {
-        let mut registered_signals = cancellation
-            .scoped_signals
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        for slot in &slots {
-            if let Some(signal) = registered_signals.remove(slot) {
-                signals.push(signal);
-            }
-        }
-    }
-    if handles.is_empty() && signals.is_empty() {
+    if handles.is_empty() {
         return Err("No running query found".to_string());
-    }
-    for signal in signals {
-        signal.cancel();
     }
     for handle in handles {
         handle.abort();
@@ -1050,12 +1085,6 @@ fn cancellation_slots_for_cancel(
     query_request_id: Option<&str>,
 ) -> Vec<String> {
     let Some(session_id) = session_id else {
-        if let Some(request_id) = query_request_id {
-            return vec![format!(
-                "desktop-query:{}:{connection_id}:{request_id}",
-                connection_id.len()
-            )];
-        }
         return vec![connection_id.to_string()];
     };
     let prefix = format!(

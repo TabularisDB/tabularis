@@ -3950,7 +3950,8 @@
     "maxLabel": "{{column}} Maximum",
     "minDateLabel": "{{column}} Mindestdatum",
     "maxDateLabel": "{{column}} Höchstdatum",
-    "enumValuesLabel": "{{column}} Enum-Werte"
+    "enumValuesLabel": "{{column}} Enum-Werte",
+    "invalidIntegerRange": "Der Ganzzahlbereich für Spalte {{column}} enthält keine ganze Zahl."
   },
   "serverSessions": {
     "tabTitle": "Sitzungen",

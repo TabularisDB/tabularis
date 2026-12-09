@@ -3965,7 +3965,8 @@
     "maxLabel": "{{column}} 最大値",
     "minDateLabel": "{{column}} 開始日",
     "maxDateLabel": "{{column}} 終了日",
-    "enumValuesLabel": "{{column}} 列挙値"
+    "enumValuesLabel": "{{column}} 列挙値",
+    "invalidIntegerRange": "列 {{column}} の整数範囲に有効な整数が含まれていません。"
   },
   "serverSessions": {
     "tabTitle": "セッション",

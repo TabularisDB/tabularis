@@ -4082,7 +4082,8 @@
     "maxLabel": "{{column}} maximum",
     "minDateLabel": "{{column}} minimum date",
     "maxDateLabel": "{{column}} maximum date",
-    "enumValuesLabel": "{{column}} enum values"
+    "enumValuesLabel": "{{column}} enum values",
+    "invalidIntegerRange": "Integer range for column {{column}} contains no integers."
   },
   "serverSessions": {
     "tabTitle": "Sessions",

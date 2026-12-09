@@ -1037,7 +1037,7 @@ pub async fn execute_transactional_batch(
         }
     }
 
-    if was_cancelled {
+    if was_cancelled || cancel.is_cancelled() {
         return match rollback_sqlite_conn(run.conn()).await {
             Ok(()) => {
                 run.release().await;

@@ -4086,7 +4086,8 @@
     "maxLabel": "Máximo de {{column}}",
     "minDateLabel": "Data mínima de {{column}}",
     "maxDateLabel": "Data máxima de {{column}}",
-    "enumValuesLabel": "Valores enum de {{column}}"
+    "enumValuesLabel": "Valores enum de {{column}}",
+    "invalidIntegerRange": "O intervalo inteiro para a coluna {{column}} não contém nenhum número inteiro."
   },
   "serverSessions": {
     "tabTitle": "Sessões",

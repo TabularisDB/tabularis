@@ -104,7 +104,7 @@ export const GenerateTestRowsModal = ({
         if (activeQueryRequestIdRef.current) {
             cancelledRef.current = true;
             void client
-                .call('cancel_query', {
+                .call('cancel_transactional_batch', {
                     connectionId,
                     queryRequestId: activeQueryRequestIdRef.current,
                 })
@@ -284,7 +284,9 @@ export const GenerateTestRowsModal = ({
     const resolvedColumnConfigs = useMemo(
         () =>
             columnConfigs.map((cfg) => {
-                const draft = enumDrafts[cfg.columnName];
+                const draft = Object.hasOwn(enumDrafts, cfg.columnName)
+                    ? enumDrafts[cfg.columnName]
+                    : undefined;
                 if (draft === undefined) return cfg;
                 return {
                     ...cfg,
@@ -316,11 +318,32 @@ export const GenerateTestRowsModal = ({
         cancelledRef.current = true;
         const queryRequestId = activeQueryRequestIdRef.current;
         if (!queryRequestId) return;
-        void client.call('cancel_query', {connectionId, queryRequestId}).catch(() => {});
+        void client
+            .call('cancel_transactional_batch', {connectionId, queryRequestId})
+            .catch(() => {});
     }, [client, connectionId]);
 
     const handleInsert = async () => {
-        if (readonly || unsupportedTransaction || inserting || blockingFk) return;
+        if (
+            readonly ||
+            unsupportedTransaction ||
+            inserting ||
+            blockingFk ||
+            guardAbortRef.current
+        ) {
+            return;
+        }
+        const invalidIntColumn = resolvedColumnConfigs.find((cfg) => {
+            if (cfg.kind !== 'integer' || cfg.isGenerated) return false;
+            if (!Number.isFinite(cfg.intMin) || !Number.isFinite(cfg.intMax)) return true;
+            const lo = Math.ceil(Math.min(cfg.intMin, cfg.intMax));
+            const hi = Math.floor(Math.max(cfg.intMin, cfg.intMax));
+            return lo > hi;
+        });
+        if (invalidIntColumn) {
+            setError(t('testRows.invalidIntegerRange', {column: invalidIntColumn.columnName}));
+            return;
+        }
         const clampedCount = Math.max(1, Math.min(MAX_ROW_COUNT, Math.trunc(rowCount || 1)));
         const rows = generateTestRows({
             columns: resolvedColumnConfigs,
@@ -379,6 +402,21 @@ export const GenerateTestRowsModal = ({
                 });
             }
 
+            if (
+                cancelledRef.current ||
+                !mountedRef.current ||
+                sessionTokenRef.current !== guardToken
+            ) {
+                if (
+                    mountedRef.current &&
+                    sessionTokenRef.current === guardToken &&
+                    cancelledRef.current
+                ) {
+                    setError(t('testRows.cancelledRolledBack'));
+                }
+                return;
+            }
+
             const result = await client.call(
                 'execute_transactional_batch',
                 {
@@ -425,10 +463,12 @@ export const GenerateTestRowsModal = ({
     };
 
     const handleRequestClose = () => {
-        abortPendingOperations();
         if (inserting) {
+            // Keep the modal open so rollback errors or rolled-back confirmation stay visible.
+            handleCancelInsert();
             return;
         }
+        abortPendingOperations();
         onClose();
     };
 
@@ -769,8 +809,12 @@ export const GenerateTestRowsModal = ({
                                                                 {column: cfg.columnName},
                                                             )}
                                                             value={
-                                                                enumDrafts[cfg.columnName] ??
-                                                                cfg.enumValues.join(', ')
+                                                                Object.hasOwn(
+                                                                    enumDrafts,
+                                                                    cfg.columnName,
+                                                                )
+                                                                    ? enumDrafts[cfg.columnName]
+                                                                    : cfg.enumValues.join(', ')
                                                             }
                                                             disabled={inserting}
                                                             onChange={(e) => {
@@ -781,9 +825,16 @@ export const GenerateTestRowsModal = ({
                                                                 }));
                                                             }}
                                                             onBlur={() => {
+                                                                if (
+                                                                    !Object.hasOwn(
+                                                                        enumDrafts,
+                                                                        cfg.columnName,
+                                                                    )
+                                                                ) {
+                                                                    return;
+                                                                }
                                                                 const raw =
                                                                     enumDrafts[cfg.columnName];
-                                                                if (raw === undefined) return;
                                                                 updateConfig(cfg.columnName, {
                                                                     enumValues: raw
                                                                         .split(',')

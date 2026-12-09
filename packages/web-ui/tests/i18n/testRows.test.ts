@@ -29,5 +29,6 @@ describe('test row generator translations', () => {
         expect(testRows.minDateLabel).toContain('{{column}}');
         expect(testRows.maxDateLabel).toContain('{{column}}');
         expect(testRows.enumValuesLabel).toContain('{{column}}');
+        expect(testRows.invalidIntegerRange).toContain('{{column}}');
     });
 });

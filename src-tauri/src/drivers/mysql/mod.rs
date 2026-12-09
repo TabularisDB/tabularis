@@ -1889,7 +1889,7 @@ pub async fn execute_transactional_batch(
         }
     }
 
-    if was_cancelled {
+    if was_cancelled || cancel.is_cancelled() {
         return match exec_on_mysql_conn(run.conn(), "ROLLBACK", None, 1, text).await {
             Ok(_) => {
                 run.release();

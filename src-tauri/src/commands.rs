@@ -25,6 +25,7 @@ const DEFAULT_MYSQL_PORT: u16 = 3306;
 /// Used by `QueryCancellationState`, `ExportCancellationState`, and
 /// `DumpCancellationState`.
 pub(crate) type AbortHandleMap = HashMap<String, Vec<Arc<AbortHandle>>>;
+pub(crate) type ScopedSignalMap = HashMap<String, Vec<Arc<TransactionalCancelSignal>>>;
 
 /// Tracks abort handles for in-flight queries keyed by connection id. A
 /// slot can hold multiple handles when the UI fires several queries (or
@@ -32,7 +33,7 @@ pub(crate) type AbortHandleMap = HashMap<String, Vec<Arc<AbortHandle>>>;
 /// — `cancel_query` must abort all of them, not just the most recent.
 pub struct QueryCancellationState {
     pub handles: Arc<Mutex<AbortHandleMap>>,
-    pub scoped_signals: Arc<Mutex<HashMap<String, Arc<TransactionalCancelSignal>>>>,
+    pub scoped_signals: Arc<Mutex<ScopedSignalMap>>,
 }
 
 impl Default for QueryCancellationState {
@@ -84,22 +85,25 @@ impl TransactionalCancelSignal {
 }
 
 pub(crate) fn register_scoped_signal(
-    signals: &Mutex<HashMap<String, Arc<TransactionalCancelSignal>>>,
+    signals: &Mutex<ScopedSignalMap>,
     key: String,
     signal: Arc<TransactionalCancelSignal>,
 ) {
     let mut guard = signals.lock().unwrap_or_else(|error| error.into_inner());
-    guard.insert(key, signal);
+    let entry = guard.entry(key).or_default();
+    entry.retain(|s| !s.is_cancelled());
+    entry.push(signal);
 }
 
 pub(crate) fn unregister_scoped_signal(
-    signals: &Mutex<HashMap<String, Arc<TransactionalCancelSignal>>>,
+    signals: &Mutex<ScopedSignalMap>,
     key: &str,
     signal: &Arc<TransactionalCancelSignal>,
 ) {
     let mut guard = signals.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(current) = guard.get(key) {
-        if Arc::ptr_eq(current, signal) {
+    if let Some(entry) = guard.get_mut(key) {
+        entry.retain(|s| !Arc::ptr_eq(s, signal));
+        if entry.is_empty() {
             guard.remove(key);
         }
     }

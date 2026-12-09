@@ -4290,6 +4290,7 @@
     "maxLabel": "الحد الأقصى لـ {{column}}",
     "minDateLabel": "أدنى تاريخ لـ {{column}}",
     "maxDateLabel": "أقصى تاريخ لـ {{column}}",
-    "enumValuesLabel": "قيم التعداد لـ {{column}}"
+    "enumValuesLabel": "قيم التعداد لـ {{column}}",
+    "invalidIntegerRange": "نطاق الأعداد الصحيحة للعمود {{column}} لا يحتوي على أي عدد صحيح."
   }
 }

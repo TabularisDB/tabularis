@@ -384,6 +384,7 @@ enum QueryRpcCommand {
     PluginReadOnly,
     ExecuteBatch,
     ExecuteTransactionalBatch,
+    CancelTransactionalBatch,
     Count,
     Explain,
     GetServerNow,
@@ -2704,6 +2705,7 @@ impl QueryRpcCommand {
             "execute_plugin_read_only_query" => Self::PluginReadOnly,
             "execute_query_batch" => Self::ExecuteBatch,
             "execute_transactional_batch" => Self::ExecuteTransactionalBatch,
+            "cancel_transactional_batch" => Self::CancelTransactionalBatch,
             "count_query" => Self::Count,
             "explain_query_plan" => Self::Explain,
             "get_server_now" => Self::GetServerNow,
@@ -3788,6 +3790,16 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 batch_id: request.batch_id,
                 query_request_id: request.query_request_id,
                 database: request.database,
+            }
+        }
+        QueryRpcCommand::CancelTransactionalBatch => {
+            let request: CancelQueryRequest = decode_payload(body)?;
+            if let Some(request_id) = request.query_request_id.as_deref() {
+                validate_query_request_id(request_id)?;
+            }
+            QueryCommand::CancelTransactionalBatch {
+                connection_id: request.connection_id,
+                query_request_id: request.query_request_id,
             }
         }
         QueryRpcCommand::Count => {

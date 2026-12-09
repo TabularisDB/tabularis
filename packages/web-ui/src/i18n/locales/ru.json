@@ -3990,7 +3990,8 @@
     "maxLabel": "Максимум {{column}}",
     "minDateLabel": "Минимальная дата {{column}}",
     "maxDateLabel": "Максимальная дата {{column}}",
-    "enumValuesLabel": "Значения enum для {{column}}"
+    "enumValuesLabel": "Значения enum для {{column}}",
+    "invalidIntegerRange": "Целочисленный диапазон для столбца {{column}} не содержит ни одного целого числа."
   },
   "serverSessions": {
     "tabTitle": "Сессии",

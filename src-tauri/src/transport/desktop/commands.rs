@@ -1612,9 +1612,17 @@ pub async fn insert_record<R: Runtime>(
 pub async fn cancel_query(
     state: State<'_, std::sync::Arc<QueryCancellationState>>,
     connection_id: String,
+) -> Result<(), String> {
+    crate::application::queries::cancel_query(&state, None, &connection_id, None)
+}
+
+#[tauri::command]
+pub async fn cancel_transactional_batch(
+    state: State<'_, std::sync::Arc<QueryCancellationState>>,
+    connection_id: String,
     query_request_id: Option<String>,
 ) -> Result<(), String> {
-    crate::application::queries::cancel_query(
+    crate::application::queries::cancel_transactional_batch(
         &state,
         None,
         &connection_id,

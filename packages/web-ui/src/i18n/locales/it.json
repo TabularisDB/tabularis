@@ -3978,7 +3978,8 @@
     "maxLabel": "Massimo {{column}}",
     "minDateLabel": "Data minima {{column}}",
     "maxDateLabel": "Data massima {{column}}",
-    "enumValuesLabel": "Valori enum {{column}}"
+    "enumValuesLabel": "Valori enum {{column}}",
+    "invalidIntegerRange": "L'intervallo intero per la colonna {{column}} non contiene alcun intero."
   },
   "serverSessions": {
     "tabTitle": "Sessioni",
