@@ -131,6 +131,56 @@ pub(super) fn settles_transaction(sql: &str, capabilities: &DriverCapabilities) 
         })
 }
 
+/// Whether `sql` is a single `COMMIT`, `END`, `ABORT` or `ROLLBACK` that ends
+/// the transaction: the boundary that lets other connections see, or never
+/// see, what the transaction held.
+///
+/// The session may not be outside a transaction afterwards: `COMMIT AND CHAIN`
+/// opens the next one at once. `ROLLBACK TO` a savepoint and the `PREPARED`
+/// forms leave the session's own transaction running, so they are not one.
+pub(super) fn ends_transaction(sql: &str, capabilities: &DriverCapabilities) -> bool {
+    if capabilities.query_classification {
+        return false;
+    }
+    lex_profiles_for_capabilities(Some(capabilities))
+        .iter()
+        .all(|profile| {
+            let stripped = strip_with_profile(sql, profile, false);
+            if has_trailing_statements(&stripped) {
+                return false;
+            }
+            let all: Vec<String> = words(&stripped).collect();
+            let mentions = |word: &str| all.iter().any(|w| w == word);
+            match all.first().map(String::as_str) {
+                Some("COMMIT" | "END" | "ABORT") => !mentions("PREPARED"),
+                Some("ROLLBACK") => !mentions("TO") && !mentions("PREPARED"),
+                _ => false,
+            }
+        })
+}
+
+/// What a run did to the schema and to the transaction around its tab.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Run {
+    /// A schema change ran in the transaction the run leaves the session in:
+    /// after its last boundary, or anywhere in it when it crossed none.
+    pub(super) changed: bool,
+    /// The run ended a transaction, see [`ends_transaction`].
+    pub(super) crossed_boundary: bool,
+    /// A schema change ran before that boundary and went with it.
+    pub(super) changed_before_boundary: bool,
+}
+
+impl Run {
+    /// A run that changed the schema, or not, and crossed no boundary.
+    pub(super) fn changed(changed: bool) -> Self {
+        Self {
+            changed,
+            ..Self::default()
+        }
+    }
+}
+
 /// What a run leaves behind for its tab, given what the session held before it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Settled {
@@ -160,6 +210,24 @@ pub(super) fn settle(pending: bool, ran_ddl: bool, in_transaction: bool) -> Sett
             emit: pending,
             pending: false,
         }
+    }
+}
+
+/// [`settle`] for a run that may have crossed a transaction boundary.
+///
+/// The session's state after the run is not enough: `COMMIT AND CHAIN` leaves
+/// a transaction open, yet the change it committed is already visible to other
+/// connections. The boundary releases whatever was held, and a change made
+/// after it belongs to the new transaction and is held as usual.
+pub(super) fn settle_run(pending: bool, run: Run, in_transaction: bool) -> Settled {
+    if !run.crossed_boundary {
+        return settle(pending, run.changed, in_transaction);
+    }
+    let released = pending || run.changed_before_boundary;
+    let after = settle(false, run.changed, in_transaction);
+    Settled {
+        emit: released || after.emit,
+        pending: after.pending,
     }
 }
 

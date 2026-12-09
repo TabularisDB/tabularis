@@ -316,6 +316,8 @@ pub async fn execute_query(
         &sanitized_query,
         &driver.manifest().capabilities,
     );
+    let ends_transaction =
+        super::schema_changes::ends_transaction(&sanitized_query, &driver.manifest().capabilities);
 
     let effective_limit = response_limit(policy, limit);
     let driver_session = query_session_id.as_deref().map(|id| {
@@ -389,13 +391,20 @@ pub async fn execute_query(
 
     match result {
         Ok(Ok((query_result, in_transaction))) => {
-            let announce = super::query_sessions::settle_schema_change(
+            // `COMMIT AND CHAIN` leaves a transaction open, so the boundary is
+            // passed on: what the tab held was committed and is visible now.
+            let announce = super::query_sessions::settle_schema_run(
                 scope.session_id,
                 &connection_id,
                 query_session_id.as_deref(),
-                schema_change
-                    || (settles_transaction
-                        && !reports_transactions(&session_driver, driver_session.as_deref()).await),
+                super::schema_changes::Run {
+                    changed: schema_change
+                        || (settles_transaction
+                            && !reports_transactions(&session_driver, driver_session.as_deref())
+                                .await),
+                    crossed_boundary: ends_transaction,
+                    changed_before_boundary: false,
+                },
                 in_transaction,
             );
             super::query_sessions::report(
@@ -529,6 +538,12 @@ pub async fn execute_query_batch(
             super::schema_changes::settles_transaction(query, &driver.manifest().capabilities)
         })
         .collect();
+    let ends_transaction_per_statement: Vec<bool> = sanitized_queries
+        .iter()
+        .map(|query| {
+            super::schema_changes::ends_transaction(query, &driver.manifest().capabilities)
+        })
+        .collect();
 
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
@@ -626,24 +641,40 @@ pub async fn execute_query_batch(
     match result {
         Ok(Ok((batch_results, in_transaction))) => {
             // One event per batch: a statement counts when it ran without error.
-            let ran_ddl = schema_change_per_statement
-                .iter()
-                .zip(&batch_results)
-                .any(|(schema_change, statement)| *schema_change && statement.result.is_some());
+            let ran = |flags: &[bool], index: usize| {
+                flags.get(index).copied().unwrap_or(false)
+                    && batch_results
+                        .get(index)
+                        .is_some_and(|statement| statement.result.is_some())
+            };
+            // `COMMIT; BEGIN` and `COMMIT AND CHAIN` leave a transaction open,
+            // so the last boundary splits the batch: DDL before it went with
+            // that transaction, DDL after it belongs to the one now open.
+            let last_boundary = (0..batch_results.len())
+                .rev()
+                .find(|index| ran(&ends_transaction_per_statement, *index));
+            let ddl_in = |mut range: std::ops::Range<usize>| {
+                range.any(|index| ran(&schema_change_per_statement, index))
+            };
+            let changed_before_boundary = last_boundary.is_some_and(|boundary| ddl_in(0..boundary));
+            let changed_after_boundary =
+                ddl_in(last_boundary.map_or(0, |boundary| boundary + 1)..batch_results.len());
             // A driver that does not report transactions announced its DDL at
             // once, so ending the transaction is when a rollback must be told.
-            let settled_transaction = settles_transaction_per_statement
-                .iter()
-                .zip(&batch_results)
-                .any(|(ends, statement)| *ends && statement.result.is_some());
-            let ran_ddl = ran_ddl
+            let settled_transaction = (0..batch_results.len())
+                .any(|index| ran(&settles_transaction_per_statement, index));
+            let changed = changed_after_boundary
                 || (settled_transaction
                     && !reports_transactions(&session_driver, driver_session.as_deref()).await);
-            let announce = super::query_sessions::settle_schema_change(
+            let announce = super::query_sessions::settle_schema_run(
                 scope.session_id,
                 &connection_id,
                 query_session_id.as_deref(),
-                ran_ddl,
+                super::schema_changes::Run {
+                    changed,
+                    crossed_boundary: last_boundary.is_some(),
+                    changed_before_boundary,
+                },
                 in_transaction,
             );
             super::query_sessions::report(

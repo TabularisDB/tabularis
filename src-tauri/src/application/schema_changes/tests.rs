@@ -154,6 +154,120 @@ fn a_driver_with_its_own_query_language_never_ends_a_transaction_here() {
 }
 
 #[test]
+fn commit_end_abort_and_rollback_end_the_transaction() {
+    for query in [
+        "COMMIT",
+        "commit work",
+        "COMMIT AND CHAIN",
+        "COMMIT AND NO CHAIN",
+        "END",
+        "ABORT",
+        "ROLLBACK",
+        "ROLLBACK AND CHAIN",
+        "  -- done\nCOMMIT AND CHAIN",
+    ] {
+        assert!(ends_transaction(query, &sql()), "{query}");
+    }
+}
+
+#[test]
+fn savepoint_prepared_and_other_statements_do_not_end_the_transaction() {
+    for query in [
+        "ROLLBACK TO sp",
+        "ROLLBACK TRANSACTION TO SAVEPOINT sp",
+        "RELEASE sp",
+        "COMMIT PREPARED 'tx1'",
+        "ROLLBACK PREPARED 'tx1'",
+        "BEGIN",
+        "SELECT 'COMMIT'",
+        "COMMIT; BEGIN",
+        "",
+    ] {
+        assert!(!ends_transaction(query, &sql()), "{query}");
+    }
+}
+
+#[test]
+fn a_chained_commit_releases_the_held_change_although_a_transaction_stays_open() {
+    let run = Run {
+        crossed_boundary: true,
+        ..Run::default()
+    };
+    // `settle` alone sees an open transaction and keeps holding the change.
+    assert_eq!(
+        settle(true, false, true),
+        Settled {
+            emit: false,
+            pending: true
+        }
+    );
+    assert_eq!(
+        settle_run(true, run, true),
+        Settled {
+            emit: true,
+            pending: false
+        }
+    );
+}
+
+#[test]
+fn a_boundary_with_nothing_held_announces_nothing() {
+    let run = Run {
+        crossed_boundary: true,
+        ..Run::default()
+    };
+    assert_eq!(
+        settle_run(false, run, true),
+        Settled {
+            emit: false,
+            pending: false
+        }
+    );
+}
+
+#[test]
+fn a_change_before_the_boundary_is_released_and_one_after_it_is_held() {
+    // `CREATE TABLE a; COMMIT AND CHAIN; CREATE TABLE b`
+    let run = Run {
+        changed: true,
+        crossed_boundary: true,
+        changed_before_boundary: true,
+    };
+    assert_eq!(
+        settle_run(false, run, true),
+        Settled {
+            emit: true,
+            pending: true
+        }
+    );
+    // The same script with the chain ended in the end: both are visible.
+    assert_eq!(
+        settle_run(false, run, false),
+        Settled {
+            emit: true,
+            pending: false
+        }
+    );
+}
+
+#[test]
+fn a_run_without_a_boundary_settles_as_before() {
+    for (pending, changed, in_transaction) in [
+        (false, true, true),
+        (true, false, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        assert_eq!(
+            settle_run(pending, Run::changed(changed), in_transaction),
+            settle(pending, changed, in_transaction),
+            "{pending} {changed} {in_transaction}"
+        );
+    }
+}
+
+#[test]
 fn ddl_outside_a_transaction_is_announced_at_once() {
     assert_eq!(
         settle(false, true, false),

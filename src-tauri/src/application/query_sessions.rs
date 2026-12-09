@@ -59,16 +59,34 @@ pub fn settle_schema_change(
     ran_ddl: bool,
     in_transaction: bool,
 ) -> bool {
+    settle_schema_run(
+        owner,
+        connection_id,
+        tab_id,
+        super::schema_changes::Run::changed(ran_ddl),
+        in_transaction,
+    )
+}
+
+/// [`settle_schema_change`] for a run that may have ended a transaction, which
+/// releases what the tab held even when a new transaction is already open.
+pub(super) fn settle_schema_run(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    run: super::schema_changes::Run,
+    in_transaction: bool,
+) -> bool {
     let Some(tab_id) = tab_id else {
-        return ran_ddl;
+        return run.changed || run.changed_before_boundary;
     };
     let key = key(owner, connection_id, tab_id);
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
     let Some(session) = sessions.get_mut(&key) else {
-        return ran_ddl;
+        return run.changed || run.changed_before_boundary;
     };
     let settled =
-        super::schema_changes::settle(session.pending_schema_change, ran_ddl, in_transaction);
+        super::schema_changes::settle_run(session.pending_schema_change, run, in_transaction);
     session.pending_schema_change = settled.pending;
     settled.emit
 }
