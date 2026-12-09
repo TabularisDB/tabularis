@@ -228,6 +228,50 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate.mock.calls[0][3]).toBeUndefined();
     });
 
+    it('does not hand the same change over again when a box is left while it is still being applied', () => {
+        render(<TableToolbar {...defaultProps} />);
+        const filterInput = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        const limitInput = screen.getByPlaceholderText('100');
+
+        // The caller is still on it (a confirmation or a parameters dialog is open), so
+        // the boxes differ from what is applied, but leaving one is not a new change.
+        fireEvent.change(filterInput, {target: {value: 'id > 5'}});
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        fireEvent.blur(filterInput);
+        fireEvent.blur(filterInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+
+        fireEvent.change(sortInput, {target: {value: 'name DESC'}});
+        fireEvent.keyDown(sortInput, {key: 'Enter'});
+        fireEvent.blur(sortInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(2);
+
+        fireEvent.change(limitInput, {target: {value: '50'}});
+        fireEvent.keyDown(limitInput, {key: 'Enter'});
+        fireEvent.blur(limitInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(3);
+    });
+
+    it('hands a different change over when a box is left, and Enter always hands it over again', () => {
+        render(<TableToolbar {...defaultProps} />);
+        const filterInput = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+
+        fireEvent.change(filterInput, {target: {value: 'id > 5'}});
+        fireEvent.blur(filterInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+
+        fireEvent.change(filterInput, {target: {value: 'id > 6'}});
+        fireEvent.blur(filterInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(2);
+
+        // The same text again, but asked for on purpose: the first attempt may have
+        // been dropped without an answer.
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledTimes(3);
+        expect(mockOnUpdate.mock.calls[2][0]).toBe('id > 6');
+    });
+
     it('calls onUpdate when pressing Enter in sort input', () => {
         render(<TableToolbar {...defaultProps} />);
 
@@ -551,6 +595,51 @@ describe('TableToolbar', () => {
 
             expect(mockOnUpdate).toHaveBeenCalledTimes(1);
             expect(mockOnUpdate.mock.calls[0][0]).toBe('');
+        });
+
+        it('applies nothing when ORDER BY or LIMIT is left without a change', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            mockOnUpdate.mockClear();
+
+            for (const box of [
+                screen.getByPlaceholderText('created_at DESC'),
+                screen.getByPlaceholderText('100'),
+            ]) {
+                fireEvent.focus(box);
+                fireEvent.blur(box);
+            }
+
+            expect(mockOnUpdate).not.toHaveBeenCalled();
+        });
+
+        it('applies a changed ORDER BY once however often it is left, and again on Apply All', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            mockOnUpdate.mockClear();
+            const sortInput = screen.getByPlaceholderText('created_at DESC');
+
+            fireEvent.change(sortInput, {target: {value: 'name DESC'}});
+            fireEvent.blur(sortInput);
+            fireEvent.blur(sortInput);
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+            expect(mockOnUpdate).toHaveBeenCalledWith('', 'name DESC', undefined);
+
+            fireEvent.click(screen.getByText('toolbar.applyAll'));
+            expect(mockOnUpdate).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not repeat a change Apply All just handed over when ORDER BY is left', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            const sortInput = screen.getByPlaceholderText('created_at DESC');
+            fireEvent.change(sortInput, {target: {value: 'name DESC'}});
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByText('toolbar.applyAll'));
+            fireEvent.blur(sortInput);
+
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
         });
 
         it('does not show the applied feedback for an incomplete row', () => {
