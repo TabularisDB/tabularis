@@ -3910,5 +3910,42 @@
     "searchActions": "Aktionen suchen",
     "toggleSidebar": "Seitenleiste umschalten",
     "toggleRightSidebar": "Rechte Seitenleiste umschalten"
+  },
+  "serverSessions": {
+    "tabTitle": "Sitzungen",
+    "title": "Serversitzungen",
+    "searchPlaceholder": "Nach Benutzer, Host, Datenbank oder Abfrage filtern…",
+    "activeOnly": "Nur aktive",
+    "refresh": "Aktualisieren",
+    "loading": "Serversitzungen werden geladen…",
+    "empty": "Keine aktiven Sitzungen gefunden.",
+    "currentBadge": "Aktuell",
+    "viewFullQuery": "Vollständiges SQL",
+    "cancelQuery": "Abfrage abbrechen",
+    "terminateSession": "Beenden",
+    "readOnlyNotice": "Schreibgeschützte Verbindung",
+    "readOnlyBlocked": "Bei schreibgeschützten Verbindungen blockiert",
+    "currentSessionWarning": "Dies ist die eigene Sitzung von Tabularis. Das Unterbrechen kann die aktuelle Verbindung beeinträchtigen.",
+    "columns": {
+      "id": "ID",
+      "user": "Benutzer",
+      "host": "Client-Host",
+      "database": "Datenbank",
+      "state": "Status",
+      "duration": "Dauer",
+      "statement": "Aktuelle Anweisung",
+      "actions": "Aktionen"
+    },
+    "queryModal": {
+      "title": "Sitzung #{{id}} — Aktuelle Anweisung"
+    },
+    "confirmCancel": {
+      "title": "Laufende Abfrage abbrechen?",
+      "message": "Aktive Abfrage in Sitzung #{{id}} (Benutzer: {{user}}) abbrechen? Die Sitzung selbst bleibt geöffnet."
+    },
+    "confirmTerminate": {
+      "title": "Serversitzung beenden?",
+      "message": "Sitzung #{{id}} (Benutzer: {{user}}) beenden? Die aktuelle Abfrage und Verbindung werden sofort geschlossen."
+    }
   }
 }

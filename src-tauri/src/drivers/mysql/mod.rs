@@ -8,6 +8,7 @@ mod helpers;
 mod multi_result;
 mod routines;
 mod row_identity;
+mod sessions;
 mod stmt_classify;
 mod users;
 
@@ -2102,6 +2103,7 @@ impl MysqlDriver {
                     table_import: None,
                     triggers: true,
                     user_management: true,
+                    server_sessions: true,
                     supports_ssl: true,
                     unix_socket: true,
                     sql_dialect: Some(SqlDialect::Mysql),
@@ -2428,6 +2430,29 @@ impl DatabaseDriver for MysqlDriver {
         params: &crate::models::ConnectionParams,
     ) -> Result<Vec<crate::models::DbUserInfo>, String> {
         get_db_users(params).await
+    }
+
+    async fn list_server_sessions(
+        &self,
+        params: &crate::models::ConnectionParams,
+    ) -> Result<Vec<crate::models::ServerSession>, String> {
+        sessions::list_server_sessions(params).await
+    }
+
+    async fn cancel_server_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        sessions::cancel_server_session(params, session_id).await
+    }
+
+    async fn terminate_server_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        sessions::terminate_server_session(params, session_id).await
     }
 
     async fn get_db_user_grants(

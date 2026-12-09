@@ -416,6 +416,18 @@ export interface DbUserInfo {
     locked: boolean;
 }
 
+export interface ServerSession {
+    id: string;
+    user: string;
+    host: string | null;
+    database: string | null;
+    command: string | null;
+    state: string | null;
+    duration_ms: number | null;
+    query: string | null;
+    is_current: boolean;
+}
+
 export interface DbPrivilegeCatalog {
     database: string[];
     global: string[];
@@ -1244,6 +1256,17 @@ export interface CommandMap {
             privileges: string[];
             grant: boolean;
         },
+        void,
+        'sensitive'
+    >;
+    list_server_sessions: CommandDefinition<ConnectionIdRequest, ServerSession[], 'session'>;
+    cancel_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'sensitive'
+    >;
+    terminate_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
         void,
         'sensitive'
     >;

@@ -71,6 +71,7 @@ export function createActiveEditorCommands({
         !isLoading &&
         tabType !== 'notebook' &&
         tabType !== 'users' &&
+        tabType !== 'sessions' &&
         tabType !== 'plugin-workspace';
 
     if (!canRun) return {...closeTabCommand, ...saveSqlFileCommand, ...aiCommands};
