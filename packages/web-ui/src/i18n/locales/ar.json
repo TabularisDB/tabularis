@@ -2101,6 +2101,31 @@
         "info": "معلومات",
         "muted": "باهت"
       }
+    },
+    "conflict": {
+      "title": "تغييرات متعارضة في الصفوف",
+      "subtitle": "تم تغيير أو حذف {{count}} صف على الخادم منذ تحميلها.",
+      "subtitleWithSaved": "تم حفظ {{saved}} تغييرات غير متعارضة. تم تغيير أو حذف {{count}} صف على الخادم.",
+      "choosePerRow": "اختر إجراءً لكل صف متعارض:",
+      "overwriteAll": "استبدال الكل",
+      "discardAll": "تجاهل الكل",
+      "skipAll": "تخطي الكل",
+      "statusModified": "معدّل على الخادم",
+      "statusDeleted": "محذوف على الخادم",
+      "statusUnknown": "تعارض (لم تتم مطابقة أي صف)",
+      "rowActionGroup": "حل التعارض للصف {{row}}",
+      "actionOverwrite": "استبدال",
+      "actionDiscard": "تجاهل التعديل",
+      "actionSkip": "تخطي الصف",
+      "overwriteDisabledDeleted": "لا يمكن استبدال صف تم حذفه على الخادم",
+      "colColumn": "العمود",
+      "colOriginal": "الأصلي",
+      "colEdited": "تعديلك",
+      "colServer": "القيمة الحالية على الخادم",
+      "deletedValue": "(محذوف على الخادم)",
+      "unavailable": "(غير متاح)",
+      "applyResolutions": "تطبيق الحلول",
+      "immediateZeroAffected": "لم يتم تحديث أي صف لأن السجل تغيّر أو حُذف على الخادم. حدّث وحاول مرة أخرى."
     }
   },
   "editRow": {
