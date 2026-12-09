@@ -36,7 +36,6 @@ import {TagSelector} from './NewConnectionModal/TagSelector';
 import {EnvironmentSelect} from './NewConnectionModal/EnvironmentSelect';
 import {McpApprovalSelect} from './NewConnectionModal/McpApprovalSelect';
 import {UpdateTooltip} from '@/components/ui/UpdateTooltip';
-import {parseMcpApprovalMode} from '@/utils/mcpApproval';
 import type {McpApprovalMode} from '@/types/ai';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useLocalAdminAccess} from '@/hooks/useLocalAdminAccess';
@@ -3597,10 +3596,6 @@ export const NewConnectionModal = ({
 
     const isReadOnlyConnection =
         formData.read_only === true || activeDriver?.capabilities.readonly === true;
-    const effectiveMcpApprovalMode =
-        formData.mcp_approval_mode ??
-        parseMcpApprovalMode(settings.mcpApprovalMode) ??
-        'writes_only';
     const mcpApprovalField = localAdmin && (
         <McpApprovalSelect
             value={formData.mcp_approval_mode}
@@ -3640,49 +3635,39 @@ export const NewConnectionModal = ({
                 </p>
             </div>
             {mcpApprovalField}
-            {localAdmin &&
-                driver === 'mysql' &&
-                effectiveMcpApprovalMode === 'writes_only' &&
-                !isReadOnlyConnection && (
-                    <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                            <label className="flex items-center gap-2.5 text-sm text-secondary">
-                                <input
-                                    type="checkbox"
-                                    checked={formData.mcp_skip_read_only_transaction === true}
-                                    onChange={(event) =>
-                                        updateField(
-                                            'mcp_skip_read_only_transaction',
-                                            event.target.checked,
-                                        )
-                                    }
-                                    aria-describedby={mcpReadOnlyTransactionWarningId}
-                                    className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                                />
-                                {t('newConnection.mcpSkipReadOnlyTransaction')}
-                            </label>
-                            <UpdateTooltip
-                                label={t('newConnection.mcpSkipReadOnlyTransactionHelp')}
+            {localAdmin && driver === 'mysql' && (
+                <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-2.5 text-sm text-secondary">
+                            <input
+                                type="checkbox"
+                                checked={formData.mcp_skip_read_only_transaction === true}
+                                onChange={(event) =>
+                                    updateField(
+                                        'mcp_skip_read_only_transaction',
+                                        event.target.checked,
+                                    )
+                                }
+                                aria-describedby={mcpReadOnlyTransactionWarningId}
+                                className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            />
+                            {t('newConnection.mcpSkipReadOnlyTransaction')}
+                        </label>
+                        <UpdateTooltip label={t('newConnection.mcpSkipReadOnlyTransactionHelp')}>
+                            <button
+                                type="button"
+                                aria-label={t('newConnection.mcpSkipReadOnlyTransactionHelpLabel')}
+                                className="inline-flex rounded text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                             >
-                                <button
-                                    type="button"
-                                    aria-label={t(
-                                        'newConnection.mcpSkipReadOnlyTransactionHelpLabel',
-                                    )}
-                                    className="inline-flex rounded text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                                >
-                                    <CircleHelp size={14} aria-hidden="true" />
-                                </button>
-                            </UpdateTooltip>
-                        </div>
-                        <p
-                            id={mcpReadOnlyTransactionWarningId}
-                            className="text-xs text-accent-warning"
-                        >
-                            {t('newConnection.mcpSkipReadOnlyTransactionWarning')}
-                        </p>
+                                <CircleHelp size={14} aria-hidden="true" />
+                            </button>
+                        </UpdateTooltip>
                     </div>
-                )}
+                    <p id={mcpReadOnlyTransactionWarningId} className="text-xs text-accent-warning">
+                        {t('newConnection.mcpSkipReadOnlyTransactionWarning')}
+                    </p>
+                </div>
+            )}
             {/* MySQL: PIPES_AS_CONCAT compatibility (Vitess/PlanetScale) */}
             {driver === 'mysql' && (
                 <div className="flex flex-col gap-1">

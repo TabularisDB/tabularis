@@ -1447,7 +1447,7 @@
     "mcpSkipReadOnlyTransaction": "MCP 읽기 쿼리에서 읽기 전용 트랜잭션 건너뛰기",
     "mcpSkipReadOnlyTransactionHelpLabel": "읽기 전용 트랜잭션 건너뛰기 안내",
     "mcpSkipReadOnlyTransactionHelp": "일부 Doris 및 StarRocks 버전은 START TRANSACTION READ ONLY를 거부합니다. 서버가 이 구문을 거부하면 이 옵션을 켜세요.",
-    "mcpSkipReadOnlyTransactionWarning": "이 옵션을 켜면 쓰기 권한이 있는 계정이 읽기로 분류된 쿼리에서 데이터를 변경할 수 있습니다. 쓰기로 분류된 쿼리는 계속 승인이 필요합니다. 읽기 전용 데이터베이스 계정을 별도로 사용하세요.",
+    "mcpSkipReadOnlyTransactionWarning": "이 옵션을 켜면 MCP는 읽기 쿼리의 읽기 전용 트랜잭션을 건너뜁니다. Tabularis의 읽기 전용 및 승인 정책은 계속 적용됩니다. 계정에 쓰기 권한이 있으면 읽기로 분류된 쿼리도 데이터를 변경할 수 있습니다. 읽기 전용 데이터베이스 계정을 별도로 사용하세요.",
     "ssmForwardHint": "{{document}}(으)로 확인됩니다. 관리형 노드를 통해 {{host}}:{{port}}(으)로 전달합니다. 대상 주소는 일반 탭에서 변경하세요. 루프백 호스트는 노드 자체를 의미합니다.",
     "ssmIamHint": "대상과 확인된 문서에 대한 ssm:StartSession 권한이 필요합니다.",
     "ssmNotAvailable": "이 드라이버에서는 AWS SSM을 사용할 수 없습니다.",

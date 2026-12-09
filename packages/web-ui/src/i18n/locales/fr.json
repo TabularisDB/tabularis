@@ -1520,7 +1520,7 @@
     "mcpSkipReadOnlyTransaction": "Ignorer les transactions en lecture seule pour les requêtes de lecture MCP",
     "mcpSkipReadOnlyTransactionHelpLabel": "À propos des transactions en lecture seule ignorées",
     "mcpSkipReadOnlyTransactionHelp": "Certaines versions de Doris et de StarRocks rejettent START TRANSACTION READ ONLY. Activez cette option si votre serveur rejette cette instruction.",
-    "mcpSkipReadOnlyTransactionWarning": "Lorsque cette option est activée, un compte disposant de droits d’écriture peut modifier des données via des requêtes classées comme lectures. Les requêtes classées comme écritures nécessitent toujours une approbation. Utilisez un compte de base de données dédié en lecture seule.",
+    "mcpSkipReadOnlyTransactionWarning": "Lorsque cette option est activée, MCP ignore la transaction en lecture seule pour les requêtes de lecture. Tabularis continue d’appliquer les règles de lecture seule et d’approbation. Les requêtes classées comme lectures peuvent modifier les données si le compte dispose de droits d’écriture. Utilisez un compte de base de données dédié en lecture seule.",
     "ssmForwardHint": "Se résout en {{document}} : transfère vers {{host}}:{{port}} via le nœud géré. Modifiez l'adresse cible dans l'onglet Général ; un hôte de bouclage désigne le nœud lui-même.",
     "ssmIamHint": "Nécessite ssm:StartSession sur la cible et sur le document résolu.",
     "ssmNotAvailable": "AWS SSM n'est pas disponible pour ce pilote.",

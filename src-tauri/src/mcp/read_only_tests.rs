@@ -259,6 +259,16 @@ async fn read_only_policies_hold_for_plugins_that_classify_their_own_language() 
     legacy_sql_plugins(&legacy).await;
     intrinsically_read_only_connections(&readonly).await;
     readonly_policy_uses_selected_database(&database_scoped_plugin().await).await;
+
+    let mysql = document_store("mysql", true).await;
+    let config = app_config(true, "off");
+    let read = run_query(&config, &mysql, "mysql-compat", READ).await;
+    assert_eq!(read.methods(), ["classify_query", "execute_query"]);
+    assert!(read.result.is_ok());
+
+    let write = run_query(&config, &mysql, "mysql-compat", WRITE).await;
+    assert_eq!(write.methods(), ["classify_query"]);
+    assert!(write.result.is_err());
 }
 
 /// The MCP read-only mode, on a connection that is itself writable.
@@ -628,6 +638,7 @@ async fn run_in_isolated_storage() {
         ("doc-ro-all", GUARDED, true, Some(All)),
         ("doc-ro-writes", GUARDED, true, Some(WritesOnly)),
         ("doc-ro-off", GUARDED, true, Some(Off)),
+        ("mysql-compat", "mysql", false, None),
     ]
     .into_iter()
     .map(|(id, driver, read_only, mode)| {
@@ -648,6 +659,7 @@ async fn run_in_isolated_storage() {
                 database,
                 read_only,
                 mcp_approval_mode: mode.map(Some),
+                mcp_skip_read_only_transaction: (id == "mysql-compat").then_some(true),
                 ..Default::default()
             }
         })

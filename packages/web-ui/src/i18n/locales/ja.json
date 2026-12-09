@@ -1497,7 +1497,7 @@
     "mcpSkipReadOnlyTransaction": "MCP の読み取りクエリで読み取り専用トランザクションを省略する",
     "mcpSkipReadOnlyTransactionHelpLabel": "読み取り専用トランザクションの省略について",
     "mcpSkipReadOnlyTransactionHelp": "Doris および StarRocks の一部のバージョンでは START TRANSACTION READ ONLY が拒否されます。サーバーがこの文を拒否する場合は、このオプションを有効にしてください。",
-    "mcpSkipReadOnlyTransactionWarning": "このオプションを有効にすると、書き込み権限があるアカウントは、読み取りに分類されたクエリでもデータを変更できる場合があります。書き込みに分類されたクエリには引き続き承認が必要です。読み取り専用の専用データベースアカウントを使用してください。",
+    "mcpSkipReadOnlyTransactionWarning": "このオプションを有効にすると、MCP は読み取りクエリで読み取り専用トランザクションを省略します。Tabularis の読み取り専用と承認のルールは引き続き適用されます。アカウントに書き込み権限がある場合、読み取りに分類されたクエリでもデータを変更できる場合があります。読み取り専用のデータベースアカウントを別途用意してください。",
     "ssmForwardHint": "{{document}} に解決されます。マネージドノード経由で {{host}}:{{port}} に転送します。転送先アドレスは「一般」タブで変更します。ループバックホストはノード自身を意味します。",
     "ssmIamHint": "対象と解決されたドキュメントに対する ssm:StartSession 権限が必要です。",
     "ssmNotAvailable": "AWS SSM はこのドライバーでは利用できません。",

@@ -1455,7 +1455,7 @@
     "mcpSkipReadOnlyTransaction": "对 MCP 读取查询跳过只读事务",
     "mcpSkipReadOnlyTransactionHelpLabel": "关于跳过只读事务",
     "mcpSkipReadOnlyTransactionHelp": "部分 Doris 和 StarRocks 版本会拒绝执行 START TRANSACTION READ ONLY。如果服务器拒绝执行该语句，请启用此选项。",
-    "mcpSkipReadOnlyTransactionWarning": "启用后，具有写入权限的账号可能通过归类为读取的查询修改数据。归类为写入的查询仍需审批。请使用专用的只读数据库账号。",
+    "mcpSkipReadOnlyTransactionWarning": "启用后，MCP 会为读取查询跳过只读事务。Tabularis 仍会执行只读和审批规则。如果数据库账号有写入权限，被归类为读取的查询仍可能修改数据。请使用专用的只读数据库账号。",
     "ssmForwardHint": "解析为 {{document}}：通过托管节点转发到 {{host}}:{{port}}。在“常规”选项卡中修改目标地址；回环地址表示节点自身。",
     "ssmIamHint": "需要对目标和解析出的文档具有 ssm:StartSession 权限。",
     "ssmNotAvailable": "此驱动不支持 AWS SSM。",
