@@ -687,6 +687,45 @@ describe('TableToolbar', () => {
             expect(structured.filters[0]).toMatchObject({column: 'id', value: '5'});
         });
 
+        it('rebuilds the panel from the saved filters when resetToken changes, and not otherwise', () => {
+            const saved = [{id: 'f1', column: 'id', operator: '>' as const, value: '20'}];
+            const props = {...panelProps, initialStructuredFilters: saved};
+            const {rerender} = render(<TableToolbar {...props} resetToken={0} />);
+            openPanel();
+            const valueInput = () => screen.getByPlaceholderText('toolbar.valuePlaceholder');
+            fireEvent.change(valueInput(), {target: {value: '25'}});
+            fireEvent.click(screen.getByText('toolbar.matchAny'));
+            fireEvent.click(screen.getByText('toolbar.apply'));
+            expect(screen.getByText('toolbar.applied')).toBeInTheDocument();
+
+            // Same token: what was entered, and its applied mark, stay.
+            rerender(<TableToolbar {...props} resetToken={0} />);
+            expect(valueInput()).toHaveValue('25');
+            expect(screen.getByText('toolbar.applied')).toBeInTheDocument();
+
+            // A turned-down change: the panel shows the saved filter again, open,
+            // with its match mode and without the applied mark.
+            rerender(<TableToolbar {...props} resetToken={1} />);
+            expect(screen.queryByText('WHERE')).not.toBeInTheDocument();
+            expect(valueInput()).toHaveValue('20');
+            expect(screen.queryByText('toolbar.applied')).not.toBeInTheDocument();
+            mockOnUpdate.mockClear();
+            fireEvent.click(screen.getByText('toolbar.applyAll'));
+            expect(mockOnUpdate.mock.calls[0][3]).toMatchObject({combinator: 'AND'});
+        });
+
+        it('empties the panel on a reset when nothing was saved', () => {
+            const {rerender} = render(<TableToolbar {...panelProps} resetToken={0} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+
+            rerender(<TableToolbar {...panelProps} resetToken={1} />);
+
+            expect(screen.queryByPlaceholderText('toolbar.valuePlaceholder')).toBeNull();
+        });
+
         it('hands an empty filter list to onUpdate with Unset, keeping the combinator', () => {
             render(<TableToolbar {...panelProps} initialCombinator="OR" />);
             openPanel();

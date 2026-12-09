@@ -44,7 +44,8 @@ interface TableToolbarProps {
     initialLimit?: number | null;
     /**
      * Changing this drops what was typed and shows the applied filter, sort and
-     * limit again, for a change the caller turned down.
+     * limit again, for a change the caller turned down. The structured filter
+     * panel goes back to `initialStructuredFilters` and `initialCombinator`.
      */
     resetToken?: number;
     placeholderColumn: string;
@@ -1063,6 +1064,18 @@ export const TableToolbar = (props: TableToolbarProps) => {
         () => props.initialCombinator ?? 'AND',
     );
     const [appliedFilters, setAppliedFilters] = useState<Record<string, boolean>>({});
+
+    // A declined change turns the toolbar back to what the caller still has: the
+    // panel rows, their match mode and their "Applied" marks are rebuilt from the
+    // saved filters, like the text boxes are, which the key below remounts.
+    const resetToken = props.resetToken ?? 0;
+    const [seenResetToken, setSeenResetToken] = useState(resetToken);
+    if (resetToken !== seenResetToken) {
+        setSeenResetToken(resetToken);
+        setStructuredFilters(props.initialStructuredFilters ?? []);
+        setCombinator(props.initialCombinator ?? 'AND');
+        setAppliedFilters({});
+    }
 
     const handleTriggerApplied = useCallback((filterId: string) => {
         setAppliedFilters((prev) => ({...prev, [filterId]: true}));
