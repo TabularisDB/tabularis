@@ -1145,7 +1145,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     } | null>(null);
     // Bumped when a filter, sort or limit change is declined, so the toolbar
     // shows what is applied again instead of the text that was turned down.
-    const [toolbarResetToken, setToolbarResetToken] = useState(0);
+    // Per tab: a change declined for one tab must not reset the toolbar, and the drafts
+    // typed in it, of whichever tab is active by the time they answer.
+    const [toolbarResetTokens, setToolbarResetTokens] = useState<Record<string, number>>({});
     // The same request for code that runs later than the render it came from: a
     // reload that waited in a tab's schedule must not replace a prompt already open.
     const discardRequestRef = useRef(discardRequest);
@@ -3774,7 +3776,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!tabId) return;
             // A declined change turns the toolbar back to what is applied.
             const resetToolbar = () => {
-                setToolbarResetToken((token) => token + 1);
+                setToolbarResetTokens((tokens) => ({...tokens, [tabId]: (tokens[tabId] ?? 0) + 1}));
                 onDeclined?.();
             };
             const apply = (discardConfirmed: boolean) => {
@@ -3813,7 +3815,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 runQuery(undefined, 1, tabId, {
                     filterOverride: filter,
                     sortOverride: sort,
-                    limitOverride: limit,
+                    // An empty box clears the cap: `undefined` would keep the tab's old
+                    // limit, which is only replaced once the change is taken.
+                    limitOverride: limit ?? 0,
                     discardConfirmed,
                     // The tab and the saved layout take the change only once the run is
                     // certain: a reload queued behind another query can still be declined
@@ -7117,7 +7121,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialFilter={activeTab?.filterClause}
                             initialSort={activeTab?.sortClause}
                             initialLimit={activeTab?.limitClause}
-                            resetToken={toolbarResetToken}
+                            resetToken={toolbarResetTokens[activeTab?.id ?? ''] ?? 0}
                             placeholderColumn={placeholders.column}
                             placeholderSort={placeholders.sort}
                             defaultLimit={settings.resultPageSize || 100}

@@ -550,6 +550,25 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(tab().structuredFilters).toEqual(saved);
     });
 
+    it('resets only the toolbar of the tab whose change was declined', () => {
+        render(<Harness initialTabs={[withEdit(initialTab('table-1')), initialTab('table-2')]} />);
+
+        act(() => toolbarUpdate?.('id > 5', 'id DESC', 200));
+        expect(dialog()).not.toBeNull();
+        // The other tab is in front, with its own draft, when they answer.
+        act(() => context.setActiveTabId('table-2'));
+        const other = toolbarResetToken;
+        act(() => {
+            fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+        });
+        expect(toolbarResetToken).toBe(other);
+
+        // Back on the tab that asked, its toolbar shows what is applied again.
+        const asked = toolbarResetToken;
+        act(() => context.setActiveTabId('table-1'));
+        expect(toolbarResetToken).toBe((asked ?? 0) + 1);
+    });
+
     it('reloads the tab that asked, even if another tab becomes active while the prompt is open', async () => {
         render(
             <Harness
@@ -1046,6 +1065,37 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
 
             expect(queries()).toHaveLength(1);
             expect(mocks.gridFocus).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('clearing the row limit', () => {
+        it('loads the rows without the old cap, with or without unsaved edits', async () => {
+            render(<Harness />);
+            await act(async () => {
+                toolbarUpdate?.('id > 5', 'id DESC', undefined);
+            });
+            expect(String(queries()[0][1]?.query)).not.toContain('LIMIT');
+            expect(tab().limitClause).toBeUndefined();
+
+            vi.mocked(invoke).mockClear();
+            act(() => context.updateTab('table-1', {...withEdit(tab()), limitClause: 200}));
+            act(() => toolbarUpdate?.('id > 6', 'id DESC', undefined));
+            expect(dialog()).not.toBeNull();
+            await act(async () => {
+                fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+            });
+
+            expect(queries()).toHaveLength(1);
+            expect(String(queries()[0][1]?.query)).not.toContain('LIMIT');
+            expect(tab().limitClause).toBeUndefined();
+        });
+
+        it('still caps the rows when a limit is typed', async () => {
+            render(<Harness />);
+            await act(async () => {
+                toolbarUpdate?.('id > 5', 'id DESC', 50);
+            });
+            expect(String(queries()[0][1]?.query)).toContain('LIMIT 50');
         });
     });
 
