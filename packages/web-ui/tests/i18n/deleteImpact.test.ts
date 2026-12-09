@@ -15,8 +15,8 @@ const PLACEHOLDERS: Record<string, string[]> = {
 };
 
 describe('delete impact translations', () => {
-    it('loads all thirteen supported catalogs', () => {
-        expect(Object.keys(locales)).toHaveLength(13);
+    it('loads all fourteen supported catalogs', () => {
+        expect(Object.keys(locales)).toHaveLength(14);
     });
     it.each(Object.entries(locales))('covers the delete impact dialog in %s', (_path, locale) => {
         const strings = locale.default.editor.deleteImpact;
