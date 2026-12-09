@@ -4,9 +4,12 @@ import type {DriverCapabilities} from '@/types/plugins';
 import {
     buildRowOriginalValues,
     buildSelectRowByPkSql,
+    capturePendingOriginalValue,
     captureStagedOriginalValue,
     isOptimisticComparableValue,
+    mergeConflictOriginals,
     planOptimisticRowUpdates,
+    releasePendingOriginalValue,
     releaseStagedOriginalValue,
     saveGridEditsWithConflictHandling,
     valuesEqualForConflictCheck,
@@ -415,6 +418,63 @@ describe('gridConflicts', () => {
                 keyColumns: ['id'],
             });
             expect(tabOriginals.get(rowKey)).toEqual({name: 'Carol'});
+        });
+    });
+
+    describe('capturePendingOriginalValue, releasePendingOriginalValue, and mergeConflictOriginals', () => {
+        it('manages provider-owned pendingOriginalValues immutably across stage, refresh, conflict, and release', () => {
+            const rowKey = '{"id":1}';
+            let originals = capturePendingOriginalValue(undefined, {
+                rowKey,
+                pkVal: {id: 1},
+                colName: 'name',
+                result: {columns: ['id', 'name'], rows: [[1, 'Alice']]},
+                keyColumns: ['id'],
+            });
+            expect(originals).toEqual({[rowKey]: {name: 'Alice'}});
+
+            // Subsequent stage after grid refresh to Carol must preserve Alice.
+            originals = capturePendingOriginalValue(originals, {
+                rowKey,
+                pkVal: {id: 1},
+                colName: 'name',
+                result: {columns: ['id', 'name'], rows: [[1, 'Carol']]},
+                keyColumns: ['id'],
+            });
+            expect(originals).toEqual({[rowKey]: {name: 'Alice'}});
+
+            // Conflict fallback fills missing columns without overwriting existing ones.
+            originals = mergeConflictOriginals(originals, [
+                {
+                    rowKey,
+                    pkVal: {id: 1},
+                    kind: 'modified',
+                    allChanges: {name: 'Bob', email: 'bob@example.com'},
+                    cells: [
+                        {
+                            colName: 'name',
+                            originalValue: 'Carol',
+                            editedValue: 'Bob',
+                            serverValue: 'Carol',
+                        },
+                        {
+                            colName: 'email',
+                            originalValue: 'alice@example.com',
+                            editedValue: 'bob@example.com',
+                            serverValue: 'carol@example.com',
+                        },
+                    ],
+                },
+            ]);
+            expect(originals).toEqual({
+                [rowKey]: {name: 'Alice', email: 'alice@example.com'},
+            });
+
+            // Releasing one column keeps the other; releasing the last collapses the map to undefined.
+            originals = releasePendingOriginalValue(originals, rowKey, 'name');
+            expect(originals).toEqual({[rowKey]: {email: 'alice@example.com'}});
+            originals = releasePendingOriginalValue(originals, rowKey, 'email');
+            expect(originals).toBeUndefined();
         });
     });
 });

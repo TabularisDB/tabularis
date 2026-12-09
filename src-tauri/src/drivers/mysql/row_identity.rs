@@ -18,7 +18,7 @@ pub(super) async fn get_where_column_types(
     text: TextProto,
     table: &str,
     pk_map: &HashMap<String, serde_json::Value>,
-) -> WhereColumnTypes {
+) -> Result<WhereColumnTypes, String> {
     let needs_float = pk_map
         .values()
         .any(|v| v.as_f64().is_some_and(|f| f64::from(f as f32) != f));
@@ -26,7 +26,7 @@ pub(super) async fn get_where_column_types(
         .values()
         .any(|v| v.as_str().is_some_and(looks_like_decimal_literal) || v.as_f64().is_some());
     if !needs_float && !needs_decimal {
-        return WhereColumnTypes::default();
+        return Ok(WhereColumnTypes::default());
     }
     let sql = match (needs_float, needs_decimal) {
         (true, true) => {
@@ -41,25 +41,22 @@ pub(super) async fn get_where_column_types(
             "SELECT column_name, LOWER(data_type) FROM information_schema.columns \
              WHERE table_schema = DATABASE() AND table_name = ? AND LOWER(data_type) IN ('decimal', 'numeric')"
         }
-        (false, false) => return WhereColumnTypes::default(),
+        (false, false) => return Ok(WhereColumnTypes::default()),
     };
-    match fetch_all_rows(pool, text, sql, &[table]).await {
-        Ok(rows) => {
-            let mut result = WhereColumnTypes::default();
-            for row in &rows {
-                let col_name = mysql_row_str(row, 0);
-                let data_type = mysql_row_str(row, 1).to_ascii_lowercase();
-                if data_type == "float" {
-                    result.float_columns.insert(col_name);
-                } else if matches!(data_type.as_str(), "decimal" | "numeric") {
-                    result.decimal_columns.insert(col_name);
-                }
-            }
-            result
-        }
-        Err(error) => {
-            log::warn!("MySQL: Could not read FLOAT/DECIMAL columns for `{table}`: {error}");
-            WhereColumnTypes::default()
+    let rows = fetch_all_rows(pool, text, sql, &[table])
+        .await
+        .map_err(|error| {
+            format!("MySQL: Could not read FLOAT/DECIMAL columns for `{table}`: {error}")
+        })?;
+    let mut result = WhereColumnTypes::default();
+    for row in &rows {
+        let col_name = mysql_row_str(row, 0);
+        let data_type = mysql_row_str(row, 1).to_ascii_lowercase();
+        if data_type == "float" {
+            result.float_columns.insert(col_name);
+        } else if matches!(data_type.as_str(), "decimal" | "numeric") {
+            result.decimal_columns.insert(col_name);
         }
     }
+    Ok(result)
 }

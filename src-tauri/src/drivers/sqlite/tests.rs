@@ -758,6 +758,12 @@ async fn pages_a_query_whose_limit_or_offset_is_an_expression() {
         ("LIMIT (SELECT count(*) + 1 FROM users)", &[1, 2, 3]),
         // The offset is a number and the count is not.
         ("LIMIT 2*2 OFFSET 1", &[2, 3, 4, 5]),
+        // The offset, count form.
+        ("LIMIT 1+1, 2+3", &[3, 4, 5, 6, 7]),
+        // A sign against the keyword: no limit, from the sixth row.
+        ("LIMIT-1 OFFSET 5", &[6, 7]),
+        // A statement terminator and a comment after the clause.
+        ("LIMIT 2+3;\n-- five", &[1, 2, 3, 4, 5]),
     ] {
         let sql = format!("{NUMBERS} {clause}");
         for page in 1..=3u32 {
@@ -807,6 +813,57 @@ async fn an_expression_limit_keeps_the_error_sqlite_gives_it() {
     let err = super::execute_query(&params, "SELECT id FROM users LIMIT 'two'", Some(5), 1)
         .await
         .expect_err("a LIMIT that is not an integer");
+    assert!(err.contains("datatype mismatch"), "{err}");
+}
+
+/// Pages `sql` two rows at a time and checks that the pages, and `has_more`
+/// on each, walk exactly `rows`.
+async fn assert_pages_of_two(params: &ConnectionParams, sql: &str, rows: &[i64]) {
+    for page in 1..=rows.len().div_ceil(2) as u32 {
+        let result = super::execute_query(params, sql, Some(2), page)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}, page {page}: {e}"));
+        let start = (page as usize - 1) * 2;
+        let expected: Vec<_> = rows
+            .iter()
+            .skip(start)
+            .take(2)
+            .map(|n| serde_json::json!(n))
+            .collect();
+        let got: Vec<_> = result.rows.iter().map(|row| row[0].clone()).collect();
+        assert_eq!(got, expected, "{sql}, page {page}");
+        assert_eq!(
+            result.pagination.expect("a paged result").has_more,
+            rows.len() > start + 2,
+            "{sql}, page {page}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn pages_a_union_whose_limit_is_an_expression() {
+    let (params, _file) = setup_test_db().await;
+    let sql = "SELECT value AS n FROM json_each('[1,2,3]') \
+               UNION SELECT value FROM json_each('[4,5,6,7]') ORDER BY n LIMIT 2+3";
+    assert_pages_of_two(&params, sql, &[1, 2, 3, 4, 5]).await;
+}
+
+#[tokio::test]
+async fn pages_a_limit_glued_to_a_leading_dot_number() {
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name: `LIMIT.5*10` is a limit of five rows.
+    let (params, _file) = setup_test_db().await;
+    let sql = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n LIMIT.5*10";
+    assert_pages_of_two(&params, sql, &[1, 2, 3, 4, 5]).await;
+}
+
+#[tokio::test]
+async fn a_limit_glued_to_a_bind_parameter_keeps_the_error_sqlite_gives_it() {
+    // Nothing is bound, so `?1` is NULL and SQLite rejects the count.
+    let (params, _file) = setup_test_db().await;
+    let err = super::execute_query(&params, "SELECT id FROM users LIMIT?1", Some(5), 1)
+        .await
+        .expect_err("an unbound LIMIT");
     assert!(err.contains("datatype mismatch"), "{err}");
 }
 

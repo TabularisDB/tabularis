@@ -12,6 +12,35 @@ use crate::models::{
     RoutineParameter, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
 
+/// One column of a [`CopyRows`] page: its name and the driver's own type name
+/// (`int8`, `timestamptz`), which the host maps to a conversion.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CopyColumn {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_name: String,
+}
+
+/// A page of a lossless `read_rows` response.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CopyRows {
+    #[serde(default)]
+    pub columns: Vec<CopyColumn>,
+    #[serde(default)]
+    pub rows: Vec<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub has_more: bool,
+}
+
+/// Result of one `insert_records` batch.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct CopyInsertOutcome {
+    #[serde(default)]
+    pub affected_rows: u64,
+    #[serde(default)]
+    pub skipped: u64,
+}
+
 /// Plugin-declared native whole-file backup. The host echoes `format` and
 /// takes the file extension and UI labels from the plugin.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -306,6 +335,11 @@ pub struct DriverCapabilities {
     /// this allows users to switch a writable connection into read-only mode.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only_queries: bool,
+    /// Implements the lossless `read_rows`, `insert_records` and
+    /// `release_session` RPCs, so the host can copy a table row by row to or
+    /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table_copy: bool,
     /// Offers "Export table to SQL" on table nodes (#709). `None` (the
     /// manifest omits it) means enabled; non-SQL plugins set `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -438,13 +472,8 @@ pub struct DeprecationInfo {
 /// (see the design doc's "Measuring adoption" section).
 pub fn deprecation_for_builtin(builtin_id: &str) -> Option<DeprecationInfo> {
     match builtin_id {
-        "postgres" => Some(DeprecationInfo {
-            replacement_id: Some("postgresql".to_string()),
-            removal_date: Some("2026-10-05".to_string()),
-            removal_version: None,
-        }),
-        // mysql and sqlite are expected to follow the same path later; not
-        // deprecated yet, so they return `None` and get no badge.
+        // mysql and sqlite are expected to follow the same deprecation path
+        // later; not deprecated yet, so they return `None` and get no badge.
         _ => None,
     }
 }
@@ -1060,6 +1089,35 @@ pub trait DatabaseDriver: Send + Sync {
     /// Called when the owning tab closes. Drivers that do not pin
     /// connections have nothing to do.
     async fn release_session(&self, _session_id: &str) {}
+
+    /// Lossless page of a `SELECT`, for table-to-table copy. Only called when
+    /// `capabilities.table_copy` is set. `session_id` pins one snapshot (and
+    /// one cursor) across pages; the caller releases it with
+    /// [`Self::release_session`] on every exit path.
+    async fn read_rows(
+        &self,
+        _params: &ConnectionParams,
+        _query: &str,
+        _limit: u32,
+        _page: u32,
+        _schema: Option<&str>,
+        _session_id: &str,
+    ) -> Result<CopyRows, String> {
+        Err("This driver does not support table copy".to_string())
+    }
+
+    /// Writes one batch of typed rows into `table` in a single transaction.
+    /// Only called when `capabilities.table_copy` is set.
+    async fn insert_records(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _schema: Option<&str>,
+        _rows: Vec<serde_json::Map<String, serde_json::Value>>,
+        _skip_conflicts: bool,
+    ) -> Result<CopyInsertOutcome, String> {
+        Err("This driver does not support table copy".to_string())
+    }
 
     /// Whether `session_id` is still inside a transaction, asked after a
     /// failed or cancelled run, which returns no flag. A driver that pins only

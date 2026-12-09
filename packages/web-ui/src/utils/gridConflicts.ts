@@ -6,6 +6,7 @@ import {speaksGenericSql} from './driverCapabilities';
 import {quoteIdentifier, quoteTableRef} from './identifiers';
 import {buildKeylessUpdatePlan, isComparableColumn} from './rowIdentity';
 import {quoteSqlString, sqlBooleanLiteral} from './sqlLiteral';
+import type {PendingOriginalValuesMap} from './gridUndo';
 
 export interface CellEditConflict {
     colName: string;
@@ -113,6 +114,34 @@ export function buildRowOriginalValues(
  * expected original value with newer server state. Existing captured columns
  * are never overwritten until explicitly released.
  */
+function resolveColumnOriginalValue(params: {
+    rowKey: string;
+    pkVal: Record<string, unknown>;
+    colName: string;
+    result?: {columns: string[]; rows: unknown[][]} | null;
+    keyColumns?: string[] | null;
+}): {found: boolean; value: unknown} {
+    const {rowKey, pkVal, colName, result, keyColumns} = params;
+    if (!result) return {found: false, value: undefined};
+
+    const keyCols = keyColumns && keyColumns.length > 0 ? keyColumns : Object.keys(pkVal);
+    if (keyCols.length === 0) return {found: false, value: undefined};
+
+    const keyIndices = keyCols.map((c) => result.columns.indexOf(c));
+    if (keyIndices.some((i) => i === -1)) return {found: false, value: undefined};
+
+    const loadedRow = result.rows.find(
+        (row) => serializePkKey(buildPkMap(keyCols, row, keyIndices)) === rowKey,
+    );
+    if (!loadedRow) return {found: false, value: undefined};
+
+    const values = buildRowOriginalValues(result.columns, loadedRow, [colName]);
+    if (!Object.prototype.hasOwnProperty.call(values, colName)) {
+        return {found: false, value: undefined};
+    }
+    return {found: true, value: values[colName]};
+}
+
 export function captureStagedOriginalValue(params: {
     tabOriginals: Map<string, Record<string, unknown>>;
     rowKey: string;
@@ -121,32 +150,19 @@ export function captureStagedOriginalValue(params: {
     result?: {columns: string[]; rows: unknown[][]} | null;
     keyColumns?: string[] | null;
 }): void {
-    const {tabOriginals, rowKey, pkVal, colName, result, keyColumns} = params;
+    const {tabOriginals, rowKey, colName} = params;
     let rowOrig = tabOriginals.get(rowKey);
     if (rowOrig && Object.prototype.hasOwnProperty.call(rowOrig, colName)) {
         return;
     }
-    if (!result) return;
-
-    const keyCols = keyColumns && keyColumns.length > 0 ? keyColumns : Object.keys(pkVal);
-    if (keyCols.length === 0) return;
-
-    const keyIndices = keyCols.map((c) => result.columns.indexOf(c));
-    if (keyIndices.some((i) => i === -1)) return;
-
-    const loadedRow = result.rows.find(
-        (row) => serializePkKey(buildPkMap(keyCols, row, keyIndices)) === rowKey,
-    );
-    if (!loadedRow) return;
-
-    const values = buildRowOriginalValues(result.columns, loadedRow, [colName]);
-    if (!Object.prototype.hasOwnProperty.call(values, colName)) return;
+    const resolved = resolveColumnOriginalValue(params);
+    if (!resolved.found) return;
 
     if (!rowOrig) {
         rowOrig = {};
         tabOriginals.set(rowKey, rowOrig);
     }
-    rowOrig[colName] = values[colName];
+    rowOrig[colName] = resolved.value;
 }
 
 /**
@@ -169,6 +185,96 @@ export function releaseStagedOriginalValue(
     if (Object.keys(rowOrig).length === 0) {
         tabOriginals.delete(rowKey);
     }
+}
+
+/**
+ * Immutable helper to capture a pre-edit column value into a tab's
+ * provider-owned `pendingOriginalValues` map on first stage.
+ */
+export function capturePendingOriginalValue(
+    current: PendingOriginalValuesMap | undefined,
+    params: {
+        rowKey: string;
+        pkVal: Record<string, unknown>;
+        colName: string;
+        result?: {columns: string[]; rows: unknown[][]} | null;
+        keyColumns?: string[] | null;
+    },
+): PendingOriginalValuesMap | undefined {
+    const existingRow = current?.[params.rowKey];
+    if (existingRow && Object.prototype.hasOwnProperty.call(existingRow, params.colName)) {
+        return current;
+    }
+    const resolved = resolveColumnOriginalValue(params);
+    if (!resolved.found) return current;
+    return {
+        ...(current ?? {}),
+        [params.rowKey]: {
+            ...(existingRow ?? {}),
+            [params.colName]: resolved.value,
+        },
+    };
+}
+
+/**
+ * Immutable helper to release a row or column from a tab's
+ * `pendingOriginalValues` map when staged edits are reverted or resolved.
+ */
+export function releasePendingOriginalValue(
+    current: PendingOriginalValuesMap | undefined,
+    rowKey: string,
+    colName?: string,
+): PendingOriginalValuesMap | undefined {
+    if (!current || !Object.prototype.hasOwnProperty.call(current, rowKey)) {
+        return current;
+    }
+    if (colName === undefined) {
+        const next = {...current};
+        delete next[rowKey];
+        return Object.keys(next).length > 0 ? next : undefined;
+    }
+    const existingRow = current[rowKey];
+    if (!existingRow || !Object.prototype.hasOwnProperty.call(existingRow, colName)) {
+        return current;
+    }
+    const nextRow = {...existingRow};
+    delete nextRow[colName];
+    const next = {...current};
+    if (Object.keys(nextRow).length === 0) {
+        delete next[rowKey];
+    } else {
+        next[rowKey] = nextRow;
+    }
+    return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/**
+ * Preserves pre-edit cell originals from detected conflicts inside
+ * `pendingOriginalValues` when Skip leaves conflicted edits pending.
+ */
+export function mergeConflictOriginals(
+    current: PendingOriginalValuesMap | undefined,
+    conflicts: readonly RowEditConflict[],
+): PendingOriginalValuesMap | undefined {
+    if (conflicts.length === 0) return current;
+    let next: PendingOriginalValuesMap | undefined = current;
+    for (const conflict of conflicts) {
+        const existingRow = next?.[conflict.rowKey];
+        let nextRow: Record<string, unknown> | undefined;
+        for (const cell of conflict.cells) {
+            if (existingRow && Object.prototype.hasOwnProperty.call(existingRow, cell.colName)) {
+                continue;
+            }
+            if (!nextRow) nextRow = {...(existingRow ?? {})};
+            if (!Object.prototype.hasOwnProperty.call(nextRow, cell.colName)) {
+                nextRow[cell.colName] = cell.originalValue;
+            }
+        }
+        if (nextRow) {
+            next = {...(next ?? {}), [conflict.rowKey]: nextRow};
+        }
+    }
+    return next;
 }
 
 /**

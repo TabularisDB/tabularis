@@ -820,7 +820,7 @@ async fn mysql_fetch_one_with_pk(
 ) -> Result<sqlx::mysql::MySqlRow, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let col_types = get_where_column_types(&pool, text, table, pk_map).await;
+    let col_types = get_where_column_types(&pool, text, table, pk_map).await?;
     let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut first = true;
     let mut qb3 = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", select_from));
@@ -860,7 +860,7 @@ async fn mysql_execute_with_pk(
 ) -> Result<u64, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let col_types = get_where_column_types(&pool, text, table, pk_map).await;
+    let col_types = get_where_column_types(&pool, text, table, pk_map).await?;
     let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", prefix));
     let mut first = true;
@@ -1018,7 +1018,7 @@ pub async fn update_record_with_expected(
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
     let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
-    let col_types = get_where_column_types(&pool, text, table, &where_map).await;
+    let col_types = get_where_column_types(&pool, text, table, &where_map).await?;
     let pk_pairs = build_mysql_pk_where(&where_map, &col_types.float_columns)?;
 
     let mut qb = sqlx::QueryBuilder::new(format!(
@@ -2147,6 +2147,7 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    table_copy: false,
                     table_export: None,
                     table_import: None,
                     triggers: true,
