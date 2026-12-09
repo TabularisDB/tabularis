@@ -452,6 +452,30 @@ mod row_modes {
     /// The update-then-insert statements that drivers without a native upsert
     /// get, run on SQLite: the same rows come out as with ON CONFLICT.
     #[tokio::test]
+    async fn a_row_whose_width_differs_from_the_columns_is_refused_before_writing() {
+        for rows in [
+            vec![vec![Some("1".to_string()), Some("a".to_string())]],
+            vec![vec![
+                Some("1".to_string()),
+                Some("a".to_string()),
+                Some("New A".to_string()),
+                Some("extra".to_string()),
+            ]],
+        ] {
+            let (params, _file) = items().await;
+            let mut req = import(RowMode::Update, vec![]);
+            let width = rows[0].len();
+            req.rows = rows;
+            let error = run(&params, &req).await.unwrap_err();
+            assert_eq!(error, format!("Row 1 has {width} values for 3 columns"),);
+            assert_eq!(
+                table(&params).await,
+                pairs(&[("a", "Old A"), ("c", "Old C")])
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn the_fallback_statements_upsert_and_skip_like_on_conflict() {
         for (mode, want) in [
             (

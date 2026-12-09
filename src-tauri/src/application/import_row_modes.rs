@@ -137,6 +137,16 @@ pub fn check(
     if matches!(mode, RowMode::Update | RowMode::Upsert) && positions.len() == columns.len() {
         return Err("Map a column besides the key to update".to_string());
     }
+    // The statements index every row by column position, so a row that is
+    // shorter or longer than `columns` is refused before they are built.
+    if let Some(n) = rows.iter().position(|row| row.len() != columns.len()) {
+        return Err(format!(
+            "Row {} has {} values for {} columns",
+            n + 1,
+            rows[n].len(),
+            columns.len()
+        ));
+    }
     let mut seen = HashSet::with_capacity(rows.len());
     for (n, row) in rows.iter().enumerate() {
         let mut key = Vec::with_capacity(positions.len());

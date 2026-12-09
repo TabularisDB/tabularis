@@ -395,6 +395,14 @@ export function ClipboardImportModal({
     }, [client, settings, parsed]);
 
     const rowModeAvailable = importMode === 'append' && tableExists && tableKeys.length > 0;
+    // A keyed mode chosen for this destination, while its keys are not loaded
+    // (still loading, or the reload failed) or the table has none. Sending the
+    // import then would quietly turn it into an insert.
+    const keyedChoiceUnavailable =
+        destination !== '' &&
+        rowChoice.destination === destination &&
+        rowChoice.mode !== 'insert' &&
+        !rowModeAvailable;
     const matchesByKey = rowModeAvailable && rowMode !== 'insert';
     const selectedKey = useMemo(() => tableKeys[keyIndex] ?? [], [tableKeys, keyIndex]);
     const missingKeyColumns = useMemo(
@@ -525,6 +533,7 @@ export function ClipboardImportModal({
         mappedColumnsCount > 0 &&
         !appendModeBlocked &&
         missingKeyColumns.length === 0 &&
+        !keyedChoiceUnavailable &&
         !isImporting &&
         !isLoadingClipboard &&
         !isLoadingFile;
