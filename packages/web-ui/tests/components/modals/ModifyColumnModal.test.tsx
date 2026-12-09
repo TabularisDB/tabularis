@@ -347,7 +347,9 @@ describe('ModifyColumnModal with an unknown reference system', () => {
         );
 
         fireEvent.click(screen.getByRole('button', {name: 'POINT SRID UNKNOWN'}));
-        fireEvent.click(screen.getByRole('button', {name: 'VARCHAR'}));
+        // The type picker is the themed `Select`: its open menu is a listbox and
+        // every type it offers is an option, not a button.
+        fireEvent.click(screen.getByRole('option', {name: 'VARCHAR'}));
         fireEvent.click(screen.getByRole('button', {name: 'modifyColumn.save'}));
 
         // The definition must not be restated: no statement is asked for and

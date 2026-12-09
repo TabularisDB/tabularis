@@ -121,15 +121,37 @@ mod unknown_srid_statements {
         }
     }
 
+    /// A driver that puts the declared type of a column into its statement,
+    /// like a driver that writes the type back verbatim would.
+    fn echo_type_driver(id: &str) -> crate::plugins::driver::RpcDriver {
+        let mut manifest = crate::drivers::mysql::MysqlDriver::new().manifest().clone();
+        manifest.id = id.to_string();
+        manifest.is_builtin = false;
+        crate::plugins::driver::test_driver_with_manifest(manifest, |request| {
+            let params = &request.params;
+            match request.method.as_str() {
+                "get_alter_column_sql" => Ok(serde_json::json!([format!(
+                    "ALTER TABLE \"t\" ALTER COLUMN \"{}\" TYPE {}",
+                    params["new_column"]["name"].as_str().unwrap_or_default(),
+                    params["new_column"]["data_type"].as_str().unwrap_or_default(),
+                )])),
+                "get_add_column_sql" => Ok(serde_json::json!([format!(
+                    "ALTER TABLE \"t\" ADD COLUMN \"{}\" {}",
+                    params["column"]["name"].as_str().unwrap_or_default(),
+                    params["column"]["data_type"].as_str().unwrap_or_default(),
+                )])),
+                method => panic!("The marker test must not fall through to {method}"),
+            }
+        })
+    }
+
     #[tokio::test]
     async fn an_alter_that_would_carry_the_marker_into_a_statement_is_refused() {
         // A driver that puts the type of the column into the statement would
         // write the marker to the database, so the statement is refused.
         let (runtime, _temp) = runtime_with(
-            "postgres",
-            crate::drivers::registry::register_driver(
-                crate::drivers::postgres::PostgresDriver::new(),
-            ),
+            "echo-alter-driver",
+            crate::drivers::registry::register_driver(echo_type_driver("echo-alter-driver")),
         )
         .await;
         let error = get_alter_column_sql(
@@ -144,6 +166,30 @@ mod unknown_srid_statements {
         .await
         .unwrap_err();
         assert!(error.starts_with(crate::drivers::common::UNKNOWN_SRID_ERROR_CODE));
+        crate::drivers::registry::unregister_driver("echo-alter-driver").await;
+    }
+
+    #[tokio::test]
+    async fn an_add_that_would_carry_the_marker_into_a_statement_is_refused() {
+        // The same holds for a column that is added: no driver may write the
+        // marker as a declaration.
+        let (runtime, _temp) = runtime_with(
+            "echo-add-driver",
+            crate::drivers::registry::register_driver(echo_type_driver("echo-add-driver")),
+        )
+        .await;
+        let error = get_add_column_sql(
+            &runtime,
+            "offline",
+            "t".into(),
+            marked("p", "point SRID unknown"),
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.starts_with(crate::drivers::common::UNKNOWN_SRID_ERROR_CODE));
+        crate::drivers::registry::unregister_driver("echo-add-driver").await;
     }
 
     #[tokio::test]
