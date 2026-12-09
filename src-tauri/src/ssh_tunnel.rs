@@ -432,6 +432,9 @@ impl SshTunnel {
         }
 
         let child_arc = Arc::new(Mutex::new(child));
+        // Tracked from here: the tunnel is only cached once it is ready.
+        let starting =
+            crate::tunnel_processes::Starting::track(&child_arc, crate::tunnel_processes::kill);
 
         // Wait for the tunnel to become ready (port listening)
         let mut start = Instant::now();
@@ -488,6 +491,7 @@ impl SshTunnel {
             return Err("Timed out waiting for SSH tunnel to establish connection.".to_string());
         }
 
+        starting.started();
         Ok(Self {
             local_port,
             socks5_credentials: None,
@@ -782,6 +786,7 @@ impl SshTunnel {
                 if let Ok(mut c) = child.lock() {
                     let _ = c.kill();
                 }
+                crate::tunnel_processes::untrack(child);
             }
         }
     }

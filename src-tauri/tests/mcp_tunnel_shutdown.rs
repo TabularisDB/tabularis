@@ -3,7 +3,9 @@
 //!
 //! The binary runs with a stand-in `ssh` first on `PATH`: it records its pid
 //! and accepts connections on the `-L` port, so the system SSH backend sees a
-//! working tunnel without an SSH server.
+//! working tunnel without an SSH server. With `FAKE_SSH_HANG` set it never
+//! opens the port, like an `ssh` still in its handshake, so the server is
+//! stopped while the tunnel is starting.
 #![cfg(unix)]
 
 use std::fs;
@@ -21,6 +23,7 @@ while [ "$#" -gt 0 ]; do
 done
 port=$(echo "$spec" | cut -d: -f2)
 echo "$$" > "$FAKE_SSH_PID_FILE.tmp" && mv "$FAKE_SSH_PID_FILE.tmp" "$FAKE_SSH_PID_FILE"
+if [ -n "$FAKE_SSH_HANG" ]; then exec sleep 60; fi
 exec python3 -c '
 import socket, sys
 s = socket.socket()
@@ -69,7 +72,7 @@ fn write_connections(storage_dir: &Path) {
     .unwrap();
 }
 
-fn start_mcp_server() -> McpServer {
+fn start_mcp_server(hang_in_handshake: bool) -> McpServer {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -83,7 +86,11 @@ fn start_mcp_server() -> McpServer {
     let pid_file = dir.path().join("ssh.pid");
 
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tabularis"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tabularis"));
+    if hang_in_handshake {
+        command.env("FAKE_SSH_HANG", "1");
+    }
+    let mut child = command
         .arg("--mcp")
         .env("PATH", path)
         .env("HOME", dir.path())
@@ -117,9 +124,8 @@ fn start_mcp_server() -> McpServer {
 }
 
 impl McpServer {
-    /// Calls `list_databases`, which opens the SSH tunnel, and returns the
-    /// pid of the tunnel's `ssh` process.
-    fn open_tunnel(&mut self) -> i32 {
+    /// Calls `list_databases`, which opens the SSH tunnel.
+    fn call_list_databases(&mut self) {
         let stdin = self.stdin.as_mut().unwrap();
         for request in [
             r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#,
@@ -128,6 +134,12 @@ impl McpServer {
             writeln!(stdin, "{request}").unwrap();
         }
         stdin.flush().unwrap();
+    }
+
+    /// Calls `list_databases` and returns the pid of the tunnel's `ssh`
+    /// process once the call has answered.
+    fn open_tunnel(&mut self) -> i32 {
+        self.call_list_databases();
 
         // The driver fails against the stand-in, but only after the tunnel
         // is up, so wait for the tool call to answer either way.
@@ -146,6 +158,18 @@ impl McpServer {
         let pid = pid.trim().parse().unwrap();
         assert!(is_running(pid), "the tunnel stopped before shutdown");
         pid
+    }
+
+    /// Waits until the tunnel's `ssh` process has started and returns its pid.
+    fn wait_for_ssh(&self) -> i32 {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(pid) = fs::read_to_string(&self.pid_file) {
+                return pid.trim().parse().unwrap();
+            }
+            assert!(Instant::now() < deadline, "the tunnel was never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn wait_for_exit(&mut self) {
@@ -202,7 +226,7 @@ fn assert_stops(pid: i32) {
 
 #[test]
 fn closing_stdin_stops_the_ssh_tunnel() {
-    let mut server = start_mcp_server();
+    let mut server = start_mcp_server(false);
     let pid = server.open_tunnel();
 
     drop(server.stdin.take());
@@ -213,8 +237,23 @@ fn closing_stdin_stops_the_ssh_tunnel() {
 
 #[test]
 fn sigterm_stops_the_ssh_tunnel() {
-    let mut server = start_mcp_server();
+    let mut server = start_mcp_server(false);
     let pid = server.open_tunnel();
+
+    unsafe { libc::kill(server.child.id() as i32, libc::SIGTERM) };
+    server.wait_for_exit();
+
+    assert_stops(pid);
+}
+
+#[test]
+fn sigterm_during_the_ssh_handshake_stops_the_tunnel() {
+    let mut server = start_mcp_server(true);
+    server.call_list_databases();
+    let pid = server.wait_for_ssh();
+    // The tunnel waits for its port, which never opens, so it is still
+    // starting and not yet cached when the signal arrives.
+    assert!(is_running(pid), "the tunnel stopped before shutdown");
 
     unsafe { libc::kill(server.child.id() as i32, libc::SIGTERM) };
     server.wait_for_exit();

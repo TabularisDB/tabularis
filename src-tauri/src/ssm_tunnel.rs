@@ -374,6 +374,8 @@ impl SsmTunnel {
         }
 
         let child_arc = Arc::new(Mutex::new(child));
+        // Tracked from here: the tunnel is only cached once it is ready.
+        let starting = crate::tunnel_processes::Starting::track(&child_arc, stop_process_tree);
 
         let collected_output = || {
             let stdout_content = stdout_log.lock().unwrap().join("\n");
@@ -428,6 +430,7 @@ impl SsmTunnel {
             return Err(err);
         }
 
+        starting.started();
         Ok(Self {
             local_port,
             child: child_arc,
@@ -450,6 +453,7 @@ impl SsmTunnel {
             stop_process_tree(&mut c);
             eprintln!("[SSM Tunnel] Stopped tunnel on port {}", self.local_port);
         }
+        crate::tunnel_processes::untrack(&self.child);
     }
 }
 

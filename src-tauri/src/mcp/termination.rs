@@ -14,11 +14,13 @@
 //! the desktop app does on exit.
 
 /// Stop the SSH, Kubernetes and SSM tunnels and the proxy forwards opened for
-/// connections, so none outlives the server.
+/// connections, so none outlives the server, including tunnels that are still
+/// starting and not cached yet.
 pub(super) fn stop_tunnels() {
     crate::ssh_tunnel::stop_all_tunnels();
     crate::k8s_tunnel::stop_all_tunnels();
     crate::ssm_tunnel::stop_all_tunnels();
+    crate::tunnel_processes::stop_all();
     crate::proxy::stop_all_forwards();
 }
 

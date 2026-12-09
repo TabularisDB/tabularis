@@ -243,6 +243,9 @@ impl K8sTunnel {
         }
 
         let child_arc = Arc::new(Mutex::new(child));
+        // Tracked from here: the tunnel is only cached once it is ready.
+        let starting =
+            crate::tunnel_processes::Starting::track(&child_arc, crate::tunnel_processes::kill);
 
         // Wait for the tunnel to become ready
         let start = Instant::now();
@@ -293,6 +296,7 @@ impl K8sTunnel {
             return Err(err);
         }
 
+        starting.started();
         Ok(Self {
             local_port,
             child: child_arc,
@@ -305,6 +309,7 @@ impl K8sTunnel {
             let _ = c.kill();
             eprintln!("[K8s Tunnel] Stopped tunnel on port {}", self.local_port);
         }
+        crate::tunnel_processes::untrack(&self.child);
     }
 
     /// A kubectl port-forward dies when the pod restarts, the network drops, or
