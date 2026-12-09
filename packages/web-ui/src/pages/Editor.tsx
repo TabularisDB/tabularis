@@ -1618,13 +1618,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (!originalTab || originalTab.type === 'plugin-workspace') return;
             // Any other run clears the tab's pending edits below and its undo
             // history with them. Ask first, before the schedule or the tab is touched.
-            if (
-                reloadDiscardsEdits(originalTab, {
+            const discardsEdits = (tab: Tab) =>
+                reloadDiscardsEdits(tab, {
                     background: backgroundRefresh,
                     preserving: !!preservePendingChanges,
                     confirmed: discardConfirmed,
-                })
-            ) {
+                });
+            const askToDiscard = () =>
                 setDiscardRequest({
                     proceed: () =>
                         // The tab that asked, not whichever is active by the time they answer.
@@ -1639,6 +1639,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             discardConfirmed: true,
                         }),
                 });
+            if (discardsEdits(originalTab)) {
+                askToDiscard();
                 return;
             }
             const targetConnectionId = originalTab.connectionId;
@@ -1648,6 +1650,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             const execute = async () => {
                 const targetTab = tabsRef.current.find((t) => t.id === targetTabId);
                 if (!targetTab || targetTab.connectionId !== targetConnectionId) return false;
+                // A reload queued behind a running query leaves the grid editable while it
+                // waits, so an edit committed meanwhile is checked for here, not only above.
+                if (discardsEdits(targetTab)) {
+                    askToDiscard();
+                    return false;
+                }
                 const revision = schedule.getSnapshot().revision;
                 const identity = tableRefreshIdentity(targetTab);
                 const canApplyRefresh = (tab: Tab) =>

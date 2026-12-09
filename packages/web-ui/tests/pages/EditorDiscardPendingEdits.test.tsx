@@ -530,6 +530,40 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(other().pendingChanges).toBeDefined();
     });
 
+    it('asks again when an edit is committed while a reload waits behind a running query', async () => {
+        render(<Harness />);
+        // A count query already holds the tab's schedule, so paging queues behind it.
+        const running = deferred<void>();
+        let held!: Promise<unknown>;
+        act(() => {
+            held = context.getAutoRefreshSchedule('table-1').run(() => running.promise);
+        });
+
+        act(() => {
+            fireEvent.click(screen.getByLabelText('pagination.nextPage'));
+        });
+        // Nothing was unsaved when they asked, so no prompt yet.
+        expect(dialog()).toBeNull();
+
+        // The grid stays editable while the reload waits.
+        act(() => context.updateTab('table-1', withEdit(initialTab())));
+        await act(async () => {
+            running.resolve();
+            await held;
+        });
+
+        expect(dialog()).not.toBeNull();
+        expect(queries()).toHaveLength(0);
+        expect(tab().pendingChanges).toBeDefined();
+
+        await act(async () => {
+            fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+        });
+        expect(queries()).toHaveLength(1);
+        expect(queries()[0][1]).toMatchObject({page: 3});
+        expect(tab().pendingChanges).toBeUndefined();
+    });
+
     it('does not ask when nothing is unsaved', async () => {
         render(<Harness />);
 
