@@ -77,6 +77,10 @@ export const UI_STATE_KEYS = {
         key: 'tabularis:explain-table-columns',
         parseLegacy: (): undefined => undefined,
     },
+    tableLayouts: {
+        key: 'tabularis:table-layouts',
+        parseLegacy: (): undefined => undefined,
+    },
 } satisfies Record<string, UiStateKeyDefinition<unknown>>;
 
 const DEFINITIONS: UiStateKeyDefinition<unknown>[] = Object.values(UI_STATE_KEYS);
