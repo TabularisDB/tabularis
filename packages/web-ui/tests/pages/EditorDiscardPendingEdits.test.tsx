@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
     notify: vi.fn().mockResolvedValue(undefined),
     writeClipboard: vi.fn().mockResolvedValue(undefined),
     sqlOnChange: new Map<string, (value: string) => void>(),
+    // The shortcut `matchesShortcut` reports as pressed.
+    shortcut: '',
+    gridFocus: vi.fn(),
 }));
 vi.mock('@/hooks/useTabularisClient', () => ({
     useTabularisClient: () => client,
@@ -77,7 +80,10 @@ vi.mock('@/hooks/useQueryHistory', () => ({
     useQueryHistory: () => ({addEntry: mocks.noop}),
 }));
 vi.mock('@/hooks/useKeybindings', () => ({
-    useKeybindings: () => ({matchesShortcut: mocks.noop, isMac: false}),
+    useKeybindings: () => ({
+        matchesShortcut: (_event: unknown, id: string) => mocks.shortcut === id,
+        isMac: false,
+    }),
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.noop})}));
 vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: mocks.noop})}));
@@ -125,17 +131,21 @@ let toolbarUpdate:
       ) => void)
     | undefined;
 let toolbarResetToken: number | undefined;
+let toolbarResetLayout: (() => void) | undefined;
 vi.mock('@/components/ui/TableToolbar', () => ({
     TableToolbar: ({
         onUpdate,
         resetToken,
+        onResetLayout,
     }: {
         onUpdate: typeof toolbarUpdate;
         resetToken?: number;
+        onResetLayout?: () => void;
     }) => {
         useLayoutEffect(() => {
             toolbarUpdate = onUpdate;
             toolbarResetToken = resetToken;
+            toolbarResetLayout = onResetLayout;
         });
         return null;
     },
@@ -155,7 +165,23 @@ vi.mock('@/components/modals/ExplainSelectionModal', () => ({
 }));
 vi.mock('@/components/modals/TabSwitcherModal', () => ({TabSwitcherModal: () => null}));
 vi.mock('@/components/modals/QueryModal', () => ({QueryModal: () => null}));
-vi.mock('@/components/modals/QueryParamsModal', () => ({QueryParamsModal: () => null}));
+vi.mock('@/components/modals/QueryParamsModal', () => ({
+    QueryParamsModal: ({
+        isOpen,
+        onSubmit,
+        onClose,
+    }: {
+        isOpen: boolean;
+        onSubmit: (values: Record<string, string>) => void;
+        onClose: () => void;
+    }) =>
+        isOpen ? (
+            <div role="dialog" aria-label="query parameters">
+                <button onClick={() => onSubmit({minimum: '3'})}>submit parameters</button>
+                <button onClick={onClose}>close parameters</button>
+            </div>
+        ) : null,
+}));
 vi.mock('@/components/modals/ErrorModal', () => ({ErrorModal: () => null}));
 vi.mock('@/components/modals/ExportProgressModal', () => ({
     ExportProgressModal: () => null,
@@ -189,17 +215,23 @@ vi.mock('@/components/ui/DataGrid', () => ({
         onEditingChange,
         onCopyAllRows,
         onSort,
+        onFilterByValue,
     }: {
         ref: Ref<DataGridCommandTarget>;
         data: unknown[][];
         onEditingChange?: (editing: boolean) => void;
         onCopyAllRows?: () => void;
         onSort?: (column: string) => void;
+        onFilterByValue?: (column: string, operator: '=', value: unknown) => void;
     }) {
         const [editing, setEditing] = useState(false);
         useImperativeHandle(
             ref,
-            () => ({isEditing: () => editing, getResultCommands: () => ({})}),
+            () => ({
+                isEditing: () => editing,
+                getResultCommands: () => ({}),
+                focus: mocks.gridFocus,
+            }),
             [editing],
         );
         useLayoutEffect(() => {
@@ -211,6 +243,7 @@ vi.mock('@/components/ui/DataGrid', () => ({
                 <span>{JSON.stringify(data)}</span>
                 <button onClick={onCopyAllRows}>Copy all rows</button>
                 <button onClick={() => onSort?.('id')}>Sort by id</button>
+                <button onClick={() => onFilterByValue?.('id', '=', 5)}>Filter by value</button>
                 <button onClick={() => setEditing(!editing)}>Toggle editing</button>
             </div>
         );
@@ -321,6 +354,8 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
     beforeEach(() => {
         mocks.connectionId = 'connection-1';
         mocks.noop.mockClear();
+        mocks.gridFocus.mockClear();
+        mocks.shortcut = '';
         vi.mocked(invoke).mockReset();
         vi.mocked(invoke).mockImplementation((command) =>
             command === 'execute_query'
@@ -730,6 +765,287 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
             expect(queries()).toHaveLength(1);
             expect(queries()[0][1]).toMatchObject({page: 1});
             expect(tab().filterClause).toBe('id > 5');
+        });
+    });
+
+    describe('every way of reloading a table', () => {
+        // Page 2 of 10, so every paging control has somewhere to go.
+        const paged = (): Tab => ({
+            ...initialTab(),
+            result: {
+                ...initialResult,
+                pagination: {page: 2, page_size: 50, total_rows: 500, has_more: true},
+            },
+        });
+        const press = (init: KeyboardEventInit, shortcut = '') => {
+            mocks.shortcut = shortcut;
+            fireEvent.keyDown(window, init);
+        };
+        const triggers: [string, () => void][] = [
+            ['the Run button', () => fireEvent.click(screen.getByLabelText(/\(Ctrl\+Enter\)$/))],
+            ['Ctrl+F5', () => press({key: 'F5', ctrlKey: true})],
+            ['Run all (Ctrl+Shift+F5)', () => press({key: 'F5', ctrlKey: true, shiftKey: true})],
+            [
+                'the next-page shortcut',
+                () => press({key: 'ArrowRight', ctrlKey: true}, 'next_page'),
+            ],
+            [
+                'the previous-page shortcut',
+                () => press({key: 'ArrowLeft', ctrlKey: true}, 'prev_page'),
+            ],
+            ['the refresh-table shortcut', () => press({key: 'r', ctrlKey: true}, 'refresh_table')],
+            [
+                'the first-page button',
+                () => fireEvent.click(screen.getByLabelText('pagination.firstPage')),
+            ],
+            [
+                'the previous-page button',
+                () => fireEvent.click(screen.getByLabelText('pagination.previousPage')),
+            ],
+            [
+                'the next-page button',
+                () => fireEvent.click(screen.getByLabelText('pagination.nextPage')),
+            ],
+            [
+                'the last-page button',
+                () => fireEvent.click(screen.getByLabelText('pagination.lastPage')),
+            ],
+            [
+                'the page number field',
+                () => {
+                    const field = screen.getByLabelText('pagination.pageNumber');
+                    fireEvent.change(field, {target: {value: '4'}});
+                    fireEvent.keyDown(field, {key: 'Enter'});
+                },
+            ],
+            ['the page size selector', () => pageSizeChange?.(100)],
+            ['a toolbar filter', () => toolbarUpdate?.('id > 5', 'id DESC', 200)],
+            ['a column header sort', () => fireEvent.click(screen.getByText('Sort by id'))],
+            ['filter by cell value', () => fireEvent.click(screen.getByText('Filter by value'))],
+            ['Reset layout', () => toolbarResetLayout?.()],
+        ];
+
+        it.each(triggers)(
+            'asks before %s over unsaved edits: Cancel keeps them, Confirm discards them',
+            async (_name, trigger) => {
+                render(<Harness initialTabs={[withEdit(paged())]} />);
+
+                act(() => trigger());
+                expect(dialog()).not.toBeNull();
+                expect(queries()).toHaveLength(0);
+
+                act(() => {
+                    fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+                });
+                expect(dialog()).toBeNull();
+                expect(queries()).toHaveLength(0);
+                expect(tab().pendingChanges).toBeDefined();
+
+                act(() => trigger());
+                await act(async () => {
+                    fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+                });
+                expect(queries()).toHaveLength(1);
+                expect(tab().pendingChanges).toBeUndefined();
+            },
+        );
+
+        it.each(triggers)(
+            'does not ask before %s when nothing is unsaved',
+            async (_name, trigger) => {
+                render(<Harness initialTabs={[paged()]} />);
+
+                await act(async () => {
+                    trigger();
+                });
+
+                expect(dialog()).toBeNull();
+                expect(queries()).toHaveLength(1);
+            },
+        );
+    });
+
+    describe('Reset layout', () => {
+        const set = () => vi.spyOn(uiStateStore, 'set');
+        const layoutWrites = (spy: ReturnType<typeof set>) =>
+            spy.mock.calls.filter(([key]) => key === UI_STATE_KEYS.tableLayouts.key);
+
+        it('leaves the clauses and the saved layout alone when it is declined, and clears them once it goes ahead', async () => {
+            const spy = set();
+            try {
+                render(<Harness initialTabs={[withEdit(initialTab())]} />);
+
+                act(() => toolbarResetLayout?.());
+                expect(dialog()).not.toBeNull();
+                act(() => {
+                    fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+                });
+                expect(queries()).toHaveLength(0);
+                expect(tab().filterClause).toBe('id > 0');
+                expect(tab().sortClause).toBe('id DESC');
+                expect(tab().pendingChanges).toBeDefined();
+                expect(layoutWrites(spy)).toHaveLength(0);
+
+                act(() => toolbarResetLayout?.());
+                await act(async () => {
+                    fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+                });
+                expect(queries()).toHaveLength(1);
+                expect(tab().filterClause).toBe('');
+                expect(tab().sortClause).toBe('');
+                expect(tab().pendingChanges).toBeUndefined();
+            } finally {
+                spy.mockRestore();
+            }
+        });
+
+        it('resets at once, with no prompt and no reload, when no clause is applied', async () => {
+            render(
+                <Harness
+                    initialTabs={[withEdit({...initialTab(), filterClause: '', sortClause: ''})]}
+                />,
+            );
+
+            await act(async () => {
+                toolbarResetLayout?.();
+            });
+
+            expect(dialog()).toBeNull();
+            expect(queries()).toHaveLength(0);
+            expect(tab().pendingChanges).toBeDefined();
+        });
+
+        it('keeps the clauses when an edit lands while the reset waits behind a running query and the late prompt is declined', async () => {
+            render(<Harness />);
+            const running = deferred<void>();
+            let held!: Promise<unknown>;
+            act(() => {
+                held = context.getAutoRefreshSchedule('table-1').run(() => running.promise);
+            });
+
+            act(() => toolbarResetLayout?.());
+            expect(dialog()).toBeNull();
+            expect(tab().filterClause).toBe('id > 0');
+
+            act(() => context.updateTab('table-1', withEdit(tab())));
+            await act(async () => {
+                running.resolve();
+                await held;
+            });
+            expect(dialog()).not.toBeNull();
+            act(() => {
+                fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+            });
+
+            expect(queries()).toHaveLength(0);
+            expect(tab().filterClause).toBe('id > 0');
+            expect(tab().sortClause).toBe('id DESC');
+            expect(tab().pendingChanges).toBeDefined();
+        });
+    });
+
+    describe('a filter with query parameters', () => {
+        const paramsDialog = () => screen.queryByRole('dialog', {name: 'query parameters'});
+        const confirm = () =>
+            act(async () => {
+                fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+            });
+        const submitParameters = () =>
+            act(async () => {
+                fireEvent.click(screen.getByText('submit parameters'));
+            });
+
+        it('does not ask a second time for a reload they already agreed to discard edits for', async () => {
+            render(<Harness initialTabs={[withEdit(initialTab())]} />);
+
+            act(() => toolbarUpdate?.('id > :minimum', 'id DESC', 200));
+            await confirm();
+            expect(paramsDialog()).not.toBeNull();
+            expect(queries()).toHaveLength(0);
+
+            await submitParameters();
+
+            expect(dialog()).toBeNull();
+            expect(queries()).toHaveLength(1);
+            expect(JSON.stringify(queries()[0][1])).toContain('id > 3');
+            expect(tab().filterClause).toBe('id > :minimum');
+            expect(tab().pendingChanges).toBeUndefined();
+        });
+
+        it('applies the filter once the values are in, when nothing is unsaved', async () => {
+            render(<Harness />);
+
+            await act(async () => {
+                toolbarUpdate?.('id > :minimum', 'id DESC', 200);
+            });
+            expect(paramsDialog()).not.toBeNull();
+            // The filter is the tab's only once the run is certain.
+            expect(tab().filterClause).toBe('id > 0');
+
+            await submitParameters();
+
+            expect(queries()).toHaveLength(1);
+            expect(tab().filterClause).toBe('id > :minimum');
+        });
+
+        it('keeps the old filter and turns the toolbar back when the values are not given', async () => {
+            render(<Harness />);
+            const before = toolbarResetToken ?? 0;
+
+            await act(async () => {
+                toolbarUpdate?.('id > :minimum', 'id DESC', 200);
+            });
+            act(() => {
+                fireEvent.click(screen.getByText('close parameters'));
+            });
+
+            expect(queries()).toHaveLength(0);
+            expect(tab().filterClause).toBe('id > 0');
+            expect(toolbarResetToken).toBe(before + 1);
+        });
+
+        it('takes the new page size once the values are in, and loads with it', async () => {
+            render(<Harness initialTabs={[{...initialTab(), filterClause: 'id > :minimum'}]} />);
+
+            await act(async () => {
+                pageSizeChange?.(100);
+            });
+            expect(paramsDialog()).not.toBeNull();
+            expect(tab().pageSize).toBe(50);
+
+            await submitParameters();
+
+            expect(queries()).toHaveLength(1);
+            expect(JSON.stringify(queries()[0][1])).toContain('100');
+            expect(tab().pageSize).toBe(100);
+        });
+    });
+
+    describe('filter by cell value', () => {
+        it('does not leave the grid waiting to take focus when the change is declined', async () => {
+            render(<Harness initialTabs={[withEdit(initialTab())]} />);
+
+            act(() => {
+                fireEvent.click(screen.getByText('Filter by value'));
+            });
+            act(() => {
+                fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+            });
+            // Some other result lands later; it is not the one they asked for.
+            act(() => context.updateTab('table-1', {result: {...initialResult, rows: [[9]]}}));
+
+            expect(mocks.gridFocus).not.toHaveBeenCalled();
+        });
+
+        it('moves focus to the grid once the filtered rows land', async () => {
+            render(<Harness />);
+
+            await act(async () => {
+                fireEvent.click(screen.getByText('Filter by value'));
+            });
+
+            expect(queries()).toHaveLength(1);
+            expect(mocks.gridFocus).toHaveBeenCalledTimes(1);
         });
     });
 

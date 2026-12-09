@@ -365,10 +365,11 @@ interface RunQueryOptions {
     /** Called once the run is certain: guards confirmed and parameters filled in. */
     onAccepted?: () => void;
     /**
-     * Called if the run is dropped because the user declined to discard unsaved
-     * edits, or because another prompt was already waiting for an answer.
+     * Called if the run is dropped without running: the user declined to discard
+     * unsaved edits or closed the parameters dialog, or another prompt was already
+     * waiting for an answer.
      */
-    onDiscardDeclined?: () => void;
+    onDeclined?: () => void;
     /**
      * Started from the main window's editor (Run, a gutter button), so it may ask
      * for parameters there even while the tab's results are shown in a detached window.
@@ -603,7 +604,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         pendingTabId?: string;
         mode: 'run' | 'save' | 'explain' | 'preview';
         pendingMultiQueries?: string[];
-        pendingOnAccepted?: () => void;
+        /** The options of the run waiting for these values. */
+        pendingRun?: Pick<
+            RunQueryOptions,
+            | 'filterOverride'
+            | 'sortOverride'
+            | 'limitOverride'
+            | 'pageSizeOverride'
+            | 'discardConfirmed'
+            | 'onAccepted'
+            | 'onDeclined'
+            | 'fromEditor'
+        >;
     }>({
         isOpen: false,
         sql: '',
@@ -1618,7 +1630,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 background: backgroundRefresh = false,
                 automatic: automaticRefresh = false,
                 onAccepted,
-                onDiscardDeclined,
+                onDeclined,
                 fromEditor = false,
                 discardConfirmed = false,
             }: RunQueryOptions = {},
@@ -1641,7 +1653,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 // schedule, when the user is already answering another one: leave theirs
                 // be and drop this run, which has changed nothing yet.
                 if (discardRequestRef.current) {
-                    onDiscardDeclined?.();
+                    onDeclined?.();
                     return;
                 }
                 setDiscardRequest({
@@ -1654,11 +1666,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             limitOverride,
                             pageSizeOverride,
                             onAccepted,
-                            onDiscardDeclined,
+                            onDeclined,
                             fromEditor,
                             discardConfirmed: true,
                         }),
-                    cancel: onDiscardDeclined,
+                    cancel: onDeclined,
                 });
             };
             if (discardsEdits(originalTab)) {
@@ -1755,8 +1767,22 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 pendingPageNum: pageNum,
                                 pendingTabId: targetTabId,
                                 mode: 'run',
-                                pendingOnAccepted: onAccepted,
+                                // What this run was asked, so the values complete the same run:
+                                // an approval to discard edits stays given, a page size or
+                                // filter change is still saved once it is certain.
+                                pendingRun: {
+                                    filterOverride,
+                                    sortOverride,
+                                    limitOverride,
+                                    pageSizeOverride,
+                                    discardConfirmed,
+                                    onAccepted,
+                                    onDeclined,
+                                    fromEditor,
+                                },
                             });
+                        } else {
+                            onDeclined?.();
                         }
                         return true;
                     }
@@ -3345,12 +3371,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             tabId: string,
             params: Record<string, string> | undefined,
             onAccepted: () => void,
+            // What an earlier prompt already settled for this run, when it resumes.
+            resumed?: Pick<RunQueryOptions, 'discardConfirmed' | 'onDeclined'>,
         ) => {
             const release = () => {
                 if (pendingAdvanceRef.current === onAccepted) pendingAdvanceRef.current = null;
             };
             pendingAdvanceRef.current = onAccepted;
             runQuery(sql, pageNum, tabId, {
+                ...resumed,
                 paramsOverride: params,
                 fromEditor: true,
                 onAccepted: () => {
@@ -3737,11 +3766,17 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             sort: string,
             limit: number | undefined,
             structured?: ToolbarStructuredFilters,
+            // For callers other than the toolbar, which have set something up for the
+            // change that a declined one must take down again.
+            onDeclined?: () => void,
         ) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
             // A declined change turns the toolbar back to what is applied.
-            const resetToolbar = () => setToolbarResetToken((token) => token + 1);
+            const resetToolbar = () => {
+                setToolbarResetToken((token) => token + 1);
+                onDeclined?.();
+            };
             const apply = (discardConfirmed: boolean) => {
                 layoutRestoreGenerationRef.current[tabId] =
                     (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
@@ -3784,7 +3819,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     // certain: a reload queued behind another query can still be declined
                     // when it starts, and must leave both as they were.
                     onAccepted: takeChange,
-                    onDiscardDeclined: resetToolbar,
+                    onDeclined: resetToolbar,
                 });
             };
             // Ask first when edits are pending: a declined change leaves the tab, its
@@ -3816,25 +3851,33 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleResetTableLayout = useCallback(() => {
         const tabId = activeTabIdRef.current;
         if (!tabId) return;
-        layoutRestoreGenerationRef.current[tabId] =
-            (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
         const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
-        activeTableLayout.resetLayout();
-        resultHiddenColumns.setHidden(NO_HIDDEN_COLUMNS);
-        bumpTabLayoutVersion(tabId);
+        const reset = () => {
+            layoutRestoreGenerationRef.current[tabId] =
+                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
+            activeTableLayout.resetLayout();
+            resultHiddenColumns.setHidden(NO_HIDDEN_COLUMNS);
+            bumpTabLayoutVersion(tabId);
+            updateTab(tabId, {
+                filterClause: '',
+                sortClause: '',
+                structuredFilters: [],
+                filterCombinator: 'AND',
+            });
+        };
         const hadQueryClauses = Boolean(currentTab?.filterClause || currentTab?.sortClause);
-        updateTab(tabId, {
-            filterClause: '',
-            sortClause: '',
-            structuredFilters: [],
-            filterCombinator: 'AND',
-        });
         if (hadQueryClauses || (!currentTab?.result && !currentTab?.isLoading)) {
+            // Clearing the clauses reloads the rows, which may ask about unsaved edits:
+            // the reset happens once that is settled, so a declined one changes nothing.
             void runQuery(undefined, 1, tabId, {
                 filterOverride: '',
                 sortOverride: '',
                 limitOverride: currentTab?.limitClause,
+                onAccepted: reset,
             });
+        } else {
+            // No clause to clear, so nothing is reloaded and nothing can be lost.
+            reset();
         }
     }, [activeTableLayout, bumpTabLayoutVersion, resultHiddenColumns, updateTab, runQuery]);
 
@@ -4029,11 +4072,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         ) => {
             const currentTab = tabsRef.current.find((tb) => tb.id === activeTabIdRef.current);
             if (!currentTab) return;
-            gridFocusRequestRef.current = {
+            const request = {
                 tabId: currentTab.id,
                 staleResult: currentTab.result,
                 sawLoading: false,
             };
+            gridFocusRequestRef.current = request;
 
             const sourceType =
                 columnType || currentTab.columnMetadata?.find((c) => c.name === column)?.data_type;
@@ -4048,6 +4092,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 combineFilterClauses(currentTab.filterClause, added),
                 currentTab.sortClause || '',
                 currentTab.limitClause,
+                undefined,
+                // Declined: no filtered rows are coming, so no later result is theirs.
+                () => {
+                    if (gridFocusRequestRef.current === request) gridFocusRequestRef.current = null;
+                },
             );
         },
         [activeDriver, activeCapabilities, handleToolbarUpdate],
@@ -5272,14 +5321,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const handleParamsSubmit = useCallback(
         (values: Record<string, string>) => {
-            const {
-                pendingTabId,
-                mode,
-                sql,
-                pendingPageNum,
-                pendingMultiQueries,
-                pendingOnAccepted,
-            } = queryParamsModal;
+            const {pendingTabId, mode, sql, pendingPageNum, pendingMultiQueries, pendingRun} =
+                queryParamsModal;
             if (!pendingTabId) return;
 
             // Update tab with new params (merge with existing)
@@ -5295,10 +5338,24 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             if (mode === 'run') {
                 if (pendingMultiQueries) {
                     runMultipleQueries(pendingMultiQueries, newParams);
-                } else if (pendingOnAccepted) {
-                    runReserved(sql, pendingPageNum, pendingTabId, newParams, pendingOnAccepted);
+                } else if (pendingRun?.fromEditor && pendingRun.onAccepted) {
+                    // "Run statement and move to next" takes its reservation again.
+                    runReserved(
+                        sql,
+                        pendingPageNum,
+                        pendingTabId,
+                        newParams,
+                        pendingRun.onAccepted,
+                        {
+                            discardConfirmed: pendingRun.discardConfirmed,
+                            onDeclined: pendingRun.onDeclined,
+                        },
+                    );
                 } else {
-                    runQuery(sql, pendingPageNum, pendingTabId, {paramsOverride: newParams});
+                    runQuery(sql, pendingPageNum, pendingTabId, {
+                        ...pendingRun,
+                        paramsOverride: newParams,
+                    });
                 }
             } else if (mode === 'explain') {
                 setVisualExplainQuery(interpolateQueryParams(sql, newParams, activeDialect));
@@ -8259,7 +8316,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             />
             <QueryParamsModal
                 isOpen={queryParamsModal.isOpen}
-                onClose={() => setQueryParamsModal((prev) => ({...prev, isOpen: false}))}
+                onClose={() => {
+                    // Closing it drops a run that was waiting for its values.
+                    if (queryParamsModal.mode === 'run')
+                        queryParamsModal.pendingRun?.onDeclined?.();
+                    setQueryParamsModal((prev) => ({...prev, isOpen: false}));
+                }}
                 onSubmit={handleParamsSubmit}
                 parameters={queryParamsModal.parameters}
                 initialValues={
