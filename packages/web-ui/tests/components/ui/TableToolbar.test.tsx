@@ -246,6 +246,23 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate).toHaveBeenCalledWith('', '', 25);
     });
 
+    it.each([
+        ['filter', "id > 5 AND status = 'active'"],
+        ['sort', 'created_at DESC'],
+        ['limit', '100'],
+    ])(
+        'does not leave the default action of the Enter that applies the %s to a button that opens meanwhile',
+        (_field, placeholder) => {
+            render(<TableToolbar {...defaultProps} />);
+
+            // A caller may open a confirmation while handling the change and move
+            // focus to it; the same keystroke must not then press its default button.
+            const input = screen.getByPlaceholderText(placeholder);
+            // fireEvent returns false when the handler called preventDefault.
+            expect(fireEvent.keyDown(input, {key: 'Enter'})).toBe(false);
+        },
+    );
+
     it('calls onUpdate on blur', () => {
         render(<TableToolbar {...defaultProps} />);
 

@@ -460,6 +460,9 @@ const TableToolbarInternal = ({
             }
         }
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             commitSql(filterInput, sortInput, limitInput);
         }
     };
@@ -533,6 +536,9 @@ const TableToolbarInternal = ({
             }
         }
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             if (!panelOpen) {
                 commitSql(filterInput, sortInput, limitInput);
             } else {
@@ -583,6 +589,9 @@ const TableToolbarInternal = ({
 
     const handleSortLimitKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             if (!panelOpen) {
                 commitSql(filterInput, sortInput, limitInput);
             } else {
