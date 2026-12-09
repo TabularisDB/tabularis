@@ -1,4 +1,5 @@
 import {useId, useMemo, type ReactNode} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
 import {ChartArea, ChartColumn, ChartLine, ChartPie, ChartScatter} from 'lucide-react';
@@ -137,6 +138,17 @@ export function ResultChart({
         [result, effective],
     );
     const labels = useMemo(() => getChartColumnLabels(result.columns), [result.columns]);
+    const xAxisOptions = useMemo(
+        () => [String(ROW_NUMBER), ...labels.map((_, index) => String(index))],
+        [labels],
+    );
+    const xAxisLabels = useMemo(
+        () => ({
+            [String(ROW_NUMBER)]: t('editor.resultChart.rowNumber'),
+            ...Object.fromEntries(labels.map((label, index) => [String(index), label])),
+        }),
+        [labels, t],
+    );
     const labelIsTemporal = useMemo(
         () => !!effective && classifyResultColumns(result)[effective.labelIndex] === 'temporal',
         [result, effective],
@@ -273,27 +285,20 @@ export function ResultChart({
                     <label htmlFor={xSelectId} className="text-muted font-medium">
                         {t('editor.resultChart.xAxis')}
                     </label>
-                    <select
+                    <Select
                         id={xSelectId}
-                        value={effective.labelIndex}
-                        onChange={(e) =>
-                            onConfigChange(
-                                setChartLabelColumn(effective, Number(e.target.value), result),
-                            )
+                        ariaLabel={t('editor.resultChart.xAxis')}
+                        variant="micro"
+                        value={String(effective.labelIndex)}
+                        onChange={(value) =>
+                            onConfigChange(setChartLabelColumn(effective, Number(value), result))
                         }
-                        className={clsx(
-                            'bg-surface-secondary border border-strong rounded px-1 py-0.5 text-primary max-w-[180px] truncate',
-                            FOCUS_RING,
-                        )}
-                    >
-                        <option value={ROW_NUMBER}>{t('editor.resultChart.rowNumber')}</option>
-                        {/* Keyed by index: a result can repeat a column name. */}
-                        {labels.map((label, index) => (
-                            <option key={index} value={index} disabled={index === soleValue}>
-                                {label}
-                            </option>
-                        ))}
-                    </select>
+                        // Keyed by index: a result can repeat a column name.
+                        options={xAxisOptions}
+                        labels={xAxisLabels}
+                        disabledOptions={soleValue === null ? undefined : [String(soleValue)]}
+                        className="max-w-[180px]"
+                    />
                 </div>
 
                 <div className="flex items-center gap-1.5 min-w-0">

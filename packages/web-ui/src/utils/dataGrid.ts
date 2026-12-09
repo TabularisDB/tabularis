@@ -1433,33 +1433,77 @@ export const DATA_GRID_GUTTER_FALLBACK_WIDTH = 50;
  */
 const DATA_GRID_GUTTER_BORDER_WIDTH = 1;
 
-export interface FrozenFirstColumnLayout {
-    /**
-     * Sticky `left` offset of the frozen column: right after the gutter, pulled
-     * under its shared border so the border strip is covered too.
-     */
-    left: number;
-    /**
-     * Scroll padding that keeps `scrollIntoView` from parking the active cell
-     * under the gutter and the frozen column.
-     */
-    scrollPaddingLeft: number;
+export interface FrozenFieldLayout {
+    /** Sticky left (normal) or top (transposed), keyed by logical column index. */
+    offsets: ReadonlyMap<number, number>;
+    boundaryColIndex: number | null;
+    scrollPadding: number;
 }
 
-/**
- * Offsets for the frozen first data column (#1152). `columnWidths` are the
- * locked widths (gutter first); before they are measured the gutter falls back
- * to its CSS width and the frozen column adds no scroll padding.
- */
-export function getFrozenFirstColumnLayout(
-    columnWidths: readonly number[] | null,
-): FrozenFirstColumnLayout {
-    const gutter = columnWidths?.[0] ?? DATA_GRID_GUTTER_FALLBACK_WIDTH;
-    return {
-        left: gutter - DATA_GRID_GUTTER_BORDER_WIDTH,
-        scrollPaddingLeft: gutter + (columnWidths?.[1] ?? 0),
-    };
+interface FrozenFieldLayoutOptions {
+    visibleColIndices: readonly number[];
+    /** The logical column selected in the menu, including when it is later hidden. */
+    frozenThrough: number | null;
+    /** Rendered widths (gutter first), once measured. */
+    columnWidths: readonly number[] | null;
+    transposed: boolean;
+    stickyColumnHeaders: boolean;
+    rowHeight: number;
+    /** Actual transposed row heights can exceed their CSS minimum. */
+    transposedHeights?: {header: number; fields: ReadonlyMap<number, number>};
+    /** Viewport extent along the frozen axis, or zero before measurement. */
+    viewportSize: number;
 }
+
+/** Compute the visible frozen prefix and its cumulative offsets in either layout. */
+export function getFrozenFieldLayout({
+    visibleColIndices,
+    frozenThrough,
+    columnWidths,
+    transposed,
+    stickyColumnHeaders,
+    rowHeight,
+    transposedHeights,
+    viewportSize,
+}: FrozenFieldLayoutOptions): FrozenFieldLayout {
+    const leadingSize = transposed
+        ? stickyColumnHeaders
+            ? (transposedHeights?.header ?? DATA_GRID_ROW_HEIGHT)
+            : 0
+        : (columnWidths?.[0] ?? DATA_GRID_GUTTER_FALLBACK_WIDTH);
+    const offsets = new Map<number, number>();
+    let boundaryColIndex = null;
+    let scrollPadding = leadingSize;
+    if (frozenThrough === null) return {offsets, boundaryColIndex, scrollPadding};
+
+    const fieldSizes = visibleColIndices.map((colIndex, position) =>
+        transposed
+            ? (transposedHeights?.fields.get(colIndex) ?? rowHeight)
+            : (columnWidths?.[position + 1] ?? DATA_GRID_MIN_COLUMN_WIDTH),
+    );
+    const remainingSizes = new Array<number>(fieldSizes.length + 1);
+    remainingSizes[fieldSizes.length] = 0;
+    for (let position = fieldSizes.length - 1; position >= 0; position--) {
+        remainingSizes[position] = fieldSizes[position] + remainingSizes[position + 1];
+    }
+
+    // Leave space to scroll, or just enough for the remaining fields if smaller.
+    const minScrollableSize = transposed ? rowHeight : DATA_GRID_MIN_COLUMN_WIDTH;
+    for (const [position, colIndex] of visibleColIndices.entries()) {
+        if (colIndex > frozenThrough) break;
+        const nextPadding = scrollPadding + fieldSizes[position];
+        const reserve = Math.min(minScrollableSize, remainingSizes[position + 1]);
+        if (viewportSize > 0 && nextPadding + reserve > viewportSize) break;
+        offsets.set(colIndex, scrollPadding - (transposed ? 0 : DATA_GRID_GUTTER_BORDER_WIDTH));
+        boundaryColIndex = colIndex;
+        scrollPadding = nextPadding;
+    }
+    return {offsets, boundaryColIndex, scrollPadding};
+}
+
+// Paint the separator on the sticky overlay: collapsed table borders do not move.
+export const FROZEN_COLUMN_BOUNDARY_CLASS = 'after:border-r-2 after:border-strong';
+export const FROZEN_FIELD_BOUNDARY_CLASS = 'after:border-b-2 after:border-strong';
 
 export interface FrozenCellRowState {
     isSelected: boolean;
@@ -1506,10 +1550,10 @@ export const FROZEN_HEADER_CELL_CLASS = `sticky z-[15] ${FROZEN_CELL_LAYERS} bef
 export const TRANSPOSED_FIELD_LABEL_CLASS = `sticky left-0 z-[5] ${FROZEN_CELL_LAYERS} before:bg-base`;
 
 /**
- * Field label of the frozen first row when transposed: above the frozen row's
- * cells and the other labels scrolling under it, still below the header row.
+ * Frozen field labels stay above frozen cells (including their editors) and
+ * other field labels, still below the record header row.
  */
-export const TRANSPOSED_FROZEN_FIELD_LABEL_CLASS = `sticky left-0 z-[6] ${FROZEN_CELL_LAYERS} before:bg-base`;
+export const TRANSPOSED_FROZEN_FIELD_LABEL_CLASS = `sticky left-0 z-[8] ${FROZEN_CELL_LAYERS} before:bg-base`;
 
 /**
  * Backdrop for a frozen (sticky) body cell. The row tints are translucent, so

@@ -387,7 +387,7 @@ describe('NotebookView typed parameters', () => {
             cells: [sqlCell('typed', 'SELECT @name'), sqlCell('raw', 'SELECT * FROM @tbl')],
         });
 
-        expect(row('tbl').getByRole('combobox', {name: `${K}.type`})).toBeDisabled();
+        expect(row('tbl').getByRole('button', {name: `${K}.type`})).toBeDisabled();
         expect(messageOf('name')).toHaveTextContent(`${K}.unsupportedDriver`);
 
         await click('Run typed');

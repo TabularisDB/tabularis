@@ -62,6 +62,8 @@ import {
     PinOff,
     RotateCcw,
     Columns3,
+    ArrowLeft,
+    ArrowRight,
     Paintbrush,
 } from 'lucide-react';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
@@ -104,7 +106,9 @@ import {
     type LockedColumnWidths,
     createDataGridResultCommands,
     type RangeExtendKey,
-    getFrozenFirstColumnLayout,
+    FROZEN_COLUMN_BOUNDARY_CLASS,
+    getFrozenFieldLayout,
+    getRangeCursor,
     FROZEN_HEADER_CELL_CLASS,
     summarizeSelection,
     countSelectionSummaryCandidateCells,
@@ -194,7 +198,11 @@ import type {PendingInsertion, TableColumn, ForeignKey} from '@/types/editor';
 import type {ResultCommands} from '@/types/commands';
 import {MemoRow, type RowCtx} from './DataGridRow';
 import {DataGridExpansionRow} from './DataGridCell';
-import {MemoTransposedRow, type TransposedRecord} from './DataGridTransposedRow';
+import {
+    MemoTransposedRow,
+    type TransposedLabelDrag,
+    type TransposedRecord,
+} from './DataGridTransposedRow';
 import {ColumnResizeHandle} from './ColumnResizeHandle';
 import {useLockedColumnResize} from '@/hooks/useLockedColumnResize';
 import {getFitColumnWidth} from '@/utils/columnResize';
@@ -204,6 +212,7 @@ import {SetCellsValueModal} from '@/components/modals/SetCellsValueModal';
 import {ConditionalFormattingModal} from '@/components/modals/ConditionalFormattingModal';
 import {useGridFormatRules} from '@/hooks/useGridFormatRules';
 import {compileFormatRules, getRowFormats} from '@/utils/conditionalFormatting';
+import {applyLayoutColumnWidths} from '@/utils/tableLayout';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {GridFindBar} from './GridFindBar';
 import {useGridFind} from '@/hooks/useGridFind';
@@ -223,6 +232,17 @@ const MAX_SELECTION_SUMMARY_IDENTITY_CHARACTERS = 250_000;
 
 /** Bound pending row records and changed-column entries inspected for the summary. */
 const MAX_SELECTION_SUMMARY_PENDING_CHANGE_INSPECTIONS = 10_000;
+
+const COLUMN_DRAG_TYPE = 'application/x-tabularis-column';
+
+type ColumnDragHandlers = {
+    draggable?: boolean;
+    onMouseDown?: (e: React.MouseEvent) => void;
+    onDragStart?: (e: React.DragEvent) => void;
+    onDragOver?: (e: React.DragEvent) => void;
+    onDrop?: (e: React.DragEvent) => void;
+    onDragEnd?: () => void;
+};
 
 export interface DataGridCommandTarget {
     getResultCommands: () => ResultCommands;
@@ -312,6 +332,10 @@ interface DataGridProps {
     initialScrollTop?: number;
     /** Reports the scroll container's scrollTop on every scroll, so the caller can persist it. */
     onScrollTopChange?: (scrollTop: number) => void;
+    /** Horizontal scroll position to restore on mount, like `initialScrollTop`. */
+    initialScrollLeft?: number;
+    /** Reports the scroll container's scrollLeft on every scroll. */
+    onScrollLeftChange?: (scrollLeft: number) => void;
     /**
      * True when this mount is caused by a genuine new pending insertion, not
      * just a remount from switching tabs. The caller tracks this itself,
@@ -328,6 +352,20 @@ interface DataGridProps {
     /** Changes the hidden columns. The header menu offers hiding only with it. */
     onHiddenColumnsChange?: (hidden: ReadonlySet<number>) => void;
     /**
+     * Moves a column one place along the screen (#1709): `colIndex` is an index
+     * into `columns`, `delta` -1 for left (up when transposed) or 1 for right
+     * (down). The header menu offers moving only with it.
+     */
+    onMoveColumn?: (colIndex: number, delta: -1 | 1) => void;
+    /** Restores the result order of the columns. The header menu offers it only with it. */
+    onResetColumnOrder?: () => void;
+    /**
+     * Moves a column by dragging its header onto another (#1709): `colIndex` is
+     * an index into `columns`, `position` the place among the visible columns
+     * the column should land at. Headers are draggable only with it.
+     */
+    onMoveColumnTo?: (colIndex: number, position: number) => void;
+    /**
      * Transposed layout (#561): result columns render as rows and records as
      * columns. Display only: selection, editing and copy stay row-based.
      */
@@ -338,6 +376,11 @@ interface DataGridProps {
      * table tabs only.
      */
     conditionalFormatting?: boolean;
+    savedColumnWidths?: Readonly<Record<string, number>>;
+    onColumnWidthChange?: (columnName: string, width: number) => void;
+    onColumnWidthsReset?: () => void;
+    onResetLayout?: () => void;
+    layoutResetVersion?: number;
 }
 
 // Stable empty window for the record virtualizer while it is disabled.
@@ -462,11 +505,21 @@ export const DataGrid = React.memo(function DataGrid({
     onCopyAllRows,
     initialScrollTop,
     onScrollTopChange,
+    initialScrollLeft,
+    onScrollLeftChange,
     scrollToNewInsertion,
     hiddenColumns: hiddenColumnsProp,
     onHiddenColumnsChange,
+    onMoveColumn,
+    onResetColumnOrder,
+    onMoveColumnTo,
     transposed = false,
     conditionalFormatting = false,
+    savedColumnWidths,
+    onColumnWidthChange,
+    onColumnWidthsReset,
+    onResetLayout,
+    layoutResetVersion = 0,
 }: DataGridProps) {
     const {t} = useTranslation();
     const client = useTabularisClient();
@@ -583,23 +636,70 @@ export const DataGrid = React.memo(function DataGrid({
         colName: string;
         colIndex: number;
     } | null>(null);
-    // Keeps the first data column next to the gutter on wide results (#1152).
-    // Grid-local and not persisted.
-    const [isFirstColumnFrozen, setIsFirstColumnFrozen] = useState(false);
-    // The transposed layout (#561) has its own sticky column, the field names,
-    // so freezing the first field pins its row instead.
-    const firstColumnFrozen = isFirstColumnFrozen && !transposed;
-    const firstFieldRowFrozen = isFirstColumnFrozen && transposed;
-    // The frozen first field row sits right under the record header row, which
-    // is itself sticky only when sticky column headers are on.
-    const transposedFrozenTop = firstFieldRowFrozen
-        ? stickyColumnHeaders
-            ? DATA_GRID_ROW_HEIGHT
-            : 0
-        : null;
-    const transposedScrollPaddingTop =
-        (stickyColumnHeaders ? DATA_GRID_ROW_HEIGHT : 0) +
-        (transposedFrozenTop !== null ? rowHeight : 0);
+    // Keep a logical endpoint: hiding a frozen field must not pin its successor.
+    const [frozenThrough, setFrozenThrough] = useState<number | null>(null);
+    // The header being dragged and the one it is over (#1709).
+    const [columnDrag, setColumnDrag] = useState<{
+        colIndex: number;
+        overColIndex: number | null;
+    } | null>(null);
+    // A mouse press on the resize handle must resize, not start a drag.
+    const pressedResizeHandle = useRef(false);
+    // Dragging a header onto another moves the column there (#1709): it takes
+    // the place of the header it is dropped on, so it lands before it when
+    // moving left and after it when moving right.
+    const columnDragProps = useMemo(() => {
+        if (!onMoveColumnTo) return (): ColumnDragHandlers => ({});
+        return (colIndex: number): ColumnDragHandlers => ({
+            draggable: true,
+            onMouseDown: (e: React.MouseEvent) => {
+                pressedResizeHandle.current =
+                    e.target instanceof Element && e.target.closest('[role="separator"]') !== null;
+            },
+            onDragStart: (e: React.DragEvent) => {
+                if (pressedResizeHandle.current) {
+                    e.preventDefault();
+                    return;
+                }
+                e.dataTransfer.effectAllowed = 'move';
+                // Some browsers start no drag without data. A fixed marker under an
+                // own type: the column name stays out of reach of any drop target,
+                // and the column itself is identified by `columnDrag`, not by this.
+                e.dataTransfer.setData(COLUMN_DRAG_TYPE, 'column');
+                setColumnDrag({colIndex, overColIndex: null});
+            },
+            onDragOver: (e: React.DragEvent) => {
+                if (!columnDrag) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (columnDrag.overColIndex !== colIndex) {
+                    setColumnDrag({...columnDrag, overColIndex: colIndex});
+                }
+            },
+            onDrop: (e: React.DragEvent) => {
+                if (!columnDrag) return;
+                e.preventDefault();
+                const position = visibleColIndices.indexOf(colIndex);
+                if (colIndex !== columnDrag.colIndex && position >= 0) {
+                    onMoveColumnTo(columnDrag.colIndex, position);
+                }
+                setColumnDrag(null);
+            },
+            onDragEnd: () => setColumnDrag(null),
+        });
+    }, [onMoveColumnTo, columnDrag, visibleColIndices]);
+    // The transposed rows are memoized, so they get one object that only
+    // changes with the drag state.
+    const transposedLabelDrag = useMemo<TransposedLabelDrag>(
+        () => ({
+            onMouseDown: (e, i) => columnDragProps(i).onMouseDown?.(e),
+            onDragStart: (e, i) => columnDragProps(i).onDragStart?.(e),
+            onDragOver: (e, i) => columnDragProps(i).onDragOver?.(e),
+            onDrop: (e, i) => columnDragProps(i).onDrop?.(e),
+            onDragEnd: () => columnDragProps(0).onDragEnd?.(),
+        }),
+        [columnDragProps],
+    );
     const [columnStatsTarget, setColumnStatsTarget] = useState<{
         x: number;
         y: number;
@@ -1079,17 +1179,6 @@ export const DataGrid = React.memo(function DataGrid({
             updateSelection(allIndices);
         }
     }, [selectedRowIndices.size, mergedRows, updateSelection, onForeignKeyHidePanel]);
-
-    useEffect(() => {
-        if (editingCell && editInputRef.current) {
-            // A frozen cell's editor is already in view, and a scrolling focus
-            // would honor the scroll padding and jump back to the start (#1152).
-            // The first field is the frozen one in either layout.
-            editInputRef.current.focus({
-                preventScroll: isFirstColumnFrozen && editingCell.colIndex === visibleColIndices[0],
-            });
-        }
-    }, [editingCell, isFirstColumnFrozen, visibleColIndices]);
 
     const buildRowDataWithPending = useCallback(
         (rowArray: unknown[], isInsertion: boolean): Record<string, unknown> => {
@@ -1998,23 +2087,38 @@ export const DataGrid = React.memo(function DataGrid({
     // document-level shortcuts (Cmd/Ctrl+A) only act on the active grid when
     // several grids are mounted (e.g. multi-result panels).
     const isActiveGridRef = useRef(false);
-    const [parentViewportWidth, setParentViewportWidth] = useState(0);
+    const [parentViewport, setParentViewport] = useState({width: 0, height: 0});
+    const {width: parentViewportWidth, height: parentViewportHeight} = parentViewport;
 
-    useEffect(() => {
-        const el = parentRef.current;
+    // Results can start with no fields (and no scrollport). Observe the node
+    // for as long as it is attached, not just on the DataGrid's first mount.
+    const bindScrollport = useCallback((el: HTMLDivElement | null) => {
         if (!el) return;
-        const update = () => setParentViewportWidth(el.clientWidth);
+        parentRef.current = el;
+        const update = () => {
+            if (parentRef.current !== el) return;
+            const width = el.clientWidth;
+            const height = el.clientHeight;
+            setParentViewport((prev) =>
+                prev.width === width && prev.height === height ? prev : {width, height},
+            );
+        };
         update();
-        const ro = new ResizeObserver(update);
-        ro.observe(el);
-        return () => ro.disconnect();
+        const observer = new ResizeObserver(update);
+        observer.observe(el);
+        return () => {
+            parentRef.current = null;
+            observer.disconnect();
+            setParentViewport({width: 0, height: 0});
+        };
     }, []);
 
     const handleScroll = useCallback(
         (e: React.UIEvent<HTMLDivElement>) => {
             onScrollTopChange?.(e.currentTarget.scrollTop);
+            onScrollLeftChange?.(e.currentTarget.scrollLeft);
         },
-        [onScrollTopChange],
+        [onScrollTopChange, onScrollLeftChange],
     );
 
     // Memoize table data to prevent unnecessary re-renders
@@ -2090,9 +2194,11 @@ export const DataGrid = React.memo(function DataGrid({
                 rowVirtualizer.scrollToOffset(initialScrollTop);
             }
         }
+        if (initialScrollLeft) parentRef.current?.scrollTo({left: initialScrollLeft});
     }, [
         scrollToNewInsertion,
         initialScrollTop,
+        initialScrollLeft,
         tableRows.length,
         rowVirtualizer,
         recordAxisVirtualizer,
@@ -2145,8 +2251,140 @@ export const DataGrid = React.memo(function DataGrid({
         () => pickRenderedColumnWidths(lockedWidths, renderedWidthIndices),
         [lockedWidths, renderedWidthIndices],
     );
-    const frozenLayout = firstColumnFrozen ? getFrozenFirstColumnLayout(columnWidths) : null;
-    const frozenFirstColumnLeft = frozenLayout?.left ?? null;
+    // Manual resizing (#1151) commits to the locked widths. During a frozen
+    // drag the preview also feeds the sticky offsets and the viewport clamp.
+    const tableRef = useRef<HTMLTableElement>(null);
+    // `index` is a rendered position (gutter first), like the handles'.
+    const resizeColumn = useCallback(
+        (index: number, width: number) => {
+            const slot = renderedWidthIndices[index];
+            if (slot === undefined) return;
+            setLockedColumnWidths((prev) => (prev ? resizeLockedColumn(prev, slot, width) : prev));
+            const colName = columns[slot - 1];
+            if (colName !== undefined && onColumnWidthChange) {
+                onColumnWidthChange(colName, Math.round(width));
+            }
+        },
+        [renderedWidthIndices, columns, onColumnWidthChange],
+    );
+    const {startResize, onResizeKeyDown, resizePreview, reconcileLayout} = useLockedColumnResize({
+        tableRef,
+        widths: transposed ? null : columnWidths,
+        minWidth: DATA_GRID_MIN_COLUMN_WIDTH,
+        maxWidth: DATA_GRID_MAX_COLUMN_WIDTH,
+        previewStickyLayout: frozenThrough !== null,
+        onResize: resizeColumn,
+    });
+    const displayColumnWidths = useMemo(
+        () =>
+            resizePreview && columnWidths
+                ? columnWidths.map((width, index) =>
+                      index === resizePreview.index ? resizePreview.width : width,
+                  )
+                : columnWidths,
+        [resizePreview, columnWidths],
+    );
+    const [transposedHeights, setTransposedHeights] = useState<{
+        header: number;
+        fields: ReadonlyMap<number, number>;
+    }>();
+    useLayoutEffect(() => {
+        if (!transposed) return;
+        const table = parentRef.current?.querySelector('table');
+        const header = table?.tHead;
+        if (!table || !header) return;
+        const fields = Array.from(
+            table.querySelectorAll<HTMLTableRowElement>('tr[data-field-index]'),
+        )
+            .map((row) => ({row, colIndex: Number(row.dataset.fieldIndex)}))
+            .filter(({colIndex}) => frozenThrough !== null && colIndex <= frozenThrough);
+        const measure = () => {
+            const fieldsByIndex = new Map<number, number>();
+            for (const {row, colIndex} of fields) {
+                const height = row.getBoundingClientRect().height;
+                if (height > 0) fieldsByIndex.set(colIndex, height);
+            }
+            const headerHeight = header.getBoundingClientRect().height || DATA_GRID_ROW_HEIGHT;
+            setTransposedHeights((prev) =>
+                prev?.header === headerHeight &&
+                prev.fields.size === fieldsByIndex.size &&
+                Array.from(fieldsByIndex).every(
+                    ([index, height]) => prev.fields.get(index) === height,
+                )
+                    ? prev
+                    : {header: headerHeight, fields: fieldsByIndex},
+            );
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(header);
+        for (const {row} of fields) observer.observe(row);
+        return () => observer.disconnect();
+    }, [transposed, visibleColIndices, frozenThrough, rowHeight, columns]);
+    const frozenLayout = useMemo(
+        () =>
+            getFrozenFieldLayout({
+                visibleColIndices,
+                frozenThrough,
+                columnWidths: displayColumnWidths,
+                transposed,
+                stickyColumnHeaders,
+                rowHeight,
+                transposedHeights,
+                viewportSize: transposed ? parentViewportHeight : parentViewportWidth,
+            }),
+        [
+            visibleColIndices,
+            frozenThrough,
+            displayColumnWidths,
+            transposed,
+            stickyColumnHeaders,
+            rowHeight,
+            transposedHeights,
+            parentViewportHeight,
+            parentViewportWidth,
+        ],
+    );
+    const {offsets: frozenOffsets, boundaryColIndex: frozenBoundaryColIndex} = frozenLayout;
+
+    const scrollCellIntoView = useCallback(
+        (
+            cell: HTMLElement,
+            options: ScrollIntoViewOptions = {block: 'nearest', inline: 'nearest'},
+        ) => {
+            const parent = parentRef.current;
+            if (!parent) return;
+            const isFrozen = frozenOffsets.has(Number(cell.dataset.colIndex));
+            const {scrollLeft, scrollTop} = parent;
+            cell.scrollIntoView(options);
+            // Scroll padding is for the moving cells. Preserve the pinned axis
+            // when scrolling a frozen cell along the other one.
+            if (isFrozen) {
+                if (transposed) parent.scrollTop = scrollTop;
+                else parent.scrollLeft = scrollLeft;
+            }
+        },
+        [frozenOffsets, transposed],
+    );
+
+    const editingCellSelector = editingCell
+        ? `td[data-row-index="${editingCell.rowIndex}"][data-col-index="${editingCell.colIndex}"]`
+        : null;
+    // Layout changes only keep the editor visible; scrollCellIntoView handles the frozen offsets.
+    useEffect(() => {
+        if (resizePreview || !editingCellSelector) return;
+        const cell = parentRef.current?.querySelector<HTMLElement>(editingCellSelector);
+        if (cell) scrollCellIntoView(cell);
+    }, [editingCellSelector, scrollCellIntoView, resizePreview]);
+
+    // Only entering or switching the logical edit cell moves focus.
+    useEffect(() => {
+        if (!editingCellSelector) return;
+        const cell = parentRef.current?.querySelector<HTMLElement>(editingCellSelector);
+        if (!cell) return;
+        const input = editInputRef.current ?? cell.querySelector('input');
+        input?.focus({preventScroll: true});
+    }, [editingCellSelector]);
     useLayoutEffect(() => {
         if (columnWidths) return;
         // Wait until the grid is visible and its rows are rendered: a hidden
@@ -2160,12 +2398,16 @@ export const DataGrid = React.memo(function DataGrid({
         );
         // A column hidden while measuring gets its width once it is shown.
         setLockedColumnWidths((prev) =>
-            mergeMeasuredColumnWidths(
-                prev,
-                columnLayoutKey,
-                tableColumns.length + 1,
-                renderedWidthIndices,
-                widths,
+            applyLayoutColumnWidths(
+                mergeMeasuredColumnWidths(
+                    prev,
+                    columnLayoutKey,
+                    tableColumns.length + 1,
+                    renderedWidthIndices,
+                    widths,
+                ),
+                columns,
+                savedColumnWidths,
             ),
         );
     }, [
@@ -2176,27 +2418,18 @@ export const DataGrid = React.memo(function DataGrid({
         hasRenderedRows,
         tableColumns.length,
         renderedWidthIndices,
+        columns,
+        savedColumnWidths,
     ]);
 
-    // Manual column resizing (#1151) adjusts the locked widths above, for this
-    // grid instance only: a new column layout measures afresh.
-    const tableRef = useRef<HTMLTableElement>(null);
-    // `index` is a rendered position (gutter first), like the handles'.
-    const resizeColumn = useCallback(
-        (index: number, width: number) => {
-            const slot = renderedWidthIndices[index];
-            if (slot === undefined) return;
-            setLockedColumnWidths((prev) => (prev ? resizeLockedColumn(prev, slot, width) : prev));
-        },
-        [renderedWidthIndices],
-    );
-    const {startResize, onResizeKeyDown} = useLockedColumnResize({
-        tableRef,
-        widths: columnWidths,
-        minWidth: DATA_GRID_MIN_COLUMN_WIDTH,
-        maxWidth: DATA_GRID_MAX_COLUMN_WIDTH,
-        onResize: resizeColumn,
-    });
+    const prevLayoutResetVersionRef = useRef(layoutResetVersion);
+    useEffect(() => {
+        if (prevLayoutResetVersionRef.current !== layoutResetVersion) {
+            prevLayoutResetVersionRef.current = layoutResetVersion;
+            setLockedColumnWidths(null);
+        }
+    }, [layoutResetVersion]);
+
     // Double-clicking a resize handle fits that column to its header and the
     // loaded rows (#1295). Cells are measured on a canvas, so the table never
     // reflows; the header is measured at its natural width.
@@ -2262,7 +2495,15 @@ export const DataGrid = React.memo(function DataGrid({
             nullLabel,
         ],
     );
-    const resizedTableWidth = getResizedTableWidth(lockedColumnWidths, columnWidths);
+    // Don't let the full-width table distribute extra space across locked
+    // columns after hiding a field: sticky offsets use these exact widths.
+    const resizedTableWidth =
+        !transposed && (resizePreview || frozenOffsets.size > 0) && displayColumnWidths
+            ? displayColumnWidths.reduce((total, width) => total + width, 0)
+            : getResizedTableWidth(lockedColumnWidths, columnWidths);
+    useLayoutEffect(() => {
+        reconcileLayout(resizedTableWidth);
+    }, [reconcileLayout, resizedTableWidth]);
 
     const handleContextMenu = useCallback(
         (
@@ -3449,12 +3690,12 @@ export const DataGrid = React.memo(function DataGrid({
     // Transposed (#561), a match's record is a virtualized column. As in the
     // normal layout, the record is only centered when its cell is not fully
     // visible beside the sticky field labels; then the scroll padding keeps the
-    // field clear of the sticky record header and the frozen first field.
+    // field clear of the sticky record header and the frozen field prefix.
     const revealTransposedMatch = useCallback(
         ({rowIndex, colIndex}: {rowIndex: number; colIndex: number}) => {
             const scrollElement = parentRef.current;
             const cellSelector = `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`;
-            const cell = scrollElement?.querySelector(cellSelector);
+            const cell = scrollElement?.querySelector<HTMLElement>(cellSelector);
             if (scrollElement && cell) {
                 const view = scrollElement.getBoundingClientRect();
                 const rect = cell.getBoundingClientRect();
@@ -3466,28 +3707,26 @@ export const DataGrid = React.memo(function DataGrid({
                         view.left + scrollElement.clientWidth,
                     ) === 0;
                 if (isRecordInView) {
-                    // A frozen cell never leaves the view vertically.
                     const isFieldInView =
-                        getComputedStyle(cell).position === 'sticky' ||
+                        frozenOffsets.has(colIndex) ||
                         getRevealScrollDelta(
                             rect.top,
                             rect.bottom,
-                            view.top + transposedScrollPaddingTop,
+                            view.top + frozenLayout.scrollPadding,
                             view.top + scrollElement.clientHeight,
                         ) === 0;
-                    if (!isFieldInView) cell.scrollIntoView({block: 'nearest', inline: 'nearest'});
+                    if (!isFieldInView) scrollCellIntoView(cell);
                     return () => {};
                 }
             }
             recordVirtualizer.scrollToIndex(rowIndex, {align: 'center'});
             const frame = requestAnimationFrame(() => {
-                parentRef.current
-                    ?.querySelector(cellSelector)
-                    ?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+                const mounted = parentRef.current?.querySelector<HTMLElement>(cellSelector);
+                if (mounted) scrollCellIntoView(mounted);
             });
             return () => cancelAnimationFrame(frame);
         },
-        [recordVirtualizer, transposedScrollPaddingTop],
+        [recordVirtualizer, frozenOffsets, frozenLayout.scrollPadding, scrollCellIntoView],
     );
     const gridFind = useGridFind({
         rowCount: mergedRows.length,
@@ -3497,7 +3736,12 @@ export const DataGrid = React.memo(function DataGrid({
         scrollToRow: scrollRowToCenter,
         revealMatch: transposed ? revealTransposedMatch : undefined,
     });
-    const {isOpen: isFindOpen, open: openFind, close: closeFindBar} = gridFind;
+    const {
+        isOpen: isFindOpen,
+        inputRef: findInputRef,
+        open: openFind,
+        close: closeFindBar,
+    } = gridFind;
 
     const replaceFindMatches = (replacement: string, all: boolean) => {
         const {pattern, matches, currentMatch, mode, goToNext} = gridFind;
@@ -3570,6 +3814,7 @@ export const DataGrid = React.memo(function DataGrid({
             setFocusedCell(match);
         }
         isActiveGridRef.current = true;
+        // The match can already be the selected cell; closing still returns focus.
         parentRef.current?.focus({preventScroll: true});
     }, [closeFindBar]);
 
@@ -3678,9 +3923,6 @@ export const DataGrid = React.memo(function DataGrid({
                             setCellRange(next.range);
                             updateSelection(new Set());
                             setSelectedColIndices(new Set());
-                            recordAxisVirtualizer.scrollToIndex(next.cursor.rowIndex, {
-                                align: 'auto',
-                            });
                         }
                     } else {
                         const next = moveVisibleCellPosition(
@@ -3732,9 +3974,6 @@ export const DataGrid = React.memo(function DataGrid({
                     setCellRange(next.range);
                     updateSelection(new Set());
                     setSelectedColIndices(new Set());
-                    recordAxisVirtualizer.scrollToIndex(next.cursor.rowIndex, {
-                        align: 'auto',
-                    });
                 }
                 return;
             }
@@ -3789,7 +4028,6 @@ export const DataGrid = React.memo(function DataGrid({
             revealedColIndices,
             revealedCells,
             updateSelection,
-            recordAxisVirtualizer,
             keybindings,
             openFind,
             isFindOpen,
@@ -3816,7 +4054,7 @@ export const DataGrid = React.memo(function DataGrid({
                 setFocusedCell({rowIndex, colIndex});
             }
             closeJumpToColumn();
-            // The focus effect keeps cells visible. Center the jumped-to column so
+            // The scroll effect keeps cells visible. Center the jumped-to column so
             // it is easy to locate in a wide grid, even if it was just off screen.
             // Transposed, the column is a visual row, so it is centered vertically.
             requestAnimationFrame(() => {
@@ -3825,62 +4063,118 @@ export const DataGrid = React.memo(function DataGrid({
                     parent?.querySelector<HTMLElement>(
                         `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
                     ) ?? parent?.querySelector<HTMLElement>(`th[data-col-index="${colIndex}"]`);
-                cell?.scrollIntoView(
-                    transposed
-                        ? {block: 'center', inline: 'nearest'}
-                        : {block: 'nearest', inline: 'center'},
-                );
+                if (cell)
+                    scrollCellIntoView(
+                        cell,
+                        transposed
+                            ? {block: 'center', inline: 'nearest'}
+                            : {block: 'nearest', inline: 'center'},
+                    );
             });
         },
-        [closeJumpToColumn, focusedCell, mergedRows.length, transposed],
+        [closeJumpToColumn, focusedCell, mergedRows.length, transposed, scrollCellIntoView],
     );
 
-    // Keep the focused cell visible: the virtualizer covers the record axis
-    // (vertical, or horizontal when transposed), scrolling the cell itself
-    // covers the other one.
+    // Only a change to the logical selection can move focus to the grid.
+    // Depend on coordinates, not selection object identity or layout geometry.
+    const focusedRowIndex = focusedCell?.rowIndex;
+    const focusedColIndex = focusedCell?.colIndex;
+    const {minRow, maxRow, minCol, maxCol} = cellRange ?? {};
     useEffect(() => {
-        if (!focusedCell) return;
+        if (focusedRowIndex === undefined) return;
         const parent = parentRef.current;
-        if (!parent) return;
-        // Not while a dialog has focus: hiding the focused cell's column from
-        // the column list moves the focused cell, and focus stays in the list.
+        const active = document.activeElement;
         if (
-            !parent.contains(document.activeElement) &&
-            !document.activeElement?.closest('[role="dialog"]')
+            !parent ||
+            parent.contains(active) ||
+            active?.closest('[role="dialog"], [role="search"]')
         ) {
-            parent.focus({preventScroll: true});
+            return;
         }
-        recordAxisVirtualizer.scrollToIndex(focusedCell.rowIndex, {align: 'auto'});
-        // scrollToIndex only updates the virtualizer's state — a row that was
-        // outside the window is mounted on the next frame, so look the cell up
-        // then rather than synchronously (a multi-row PageDown would miss it).
-        const frame = requestAnimationFrame(() => {
-            const cell = parent.querySelector<HTMLTableCellElement>(
-                `td[data-row-index="${focusedCell.rowIndex}"][data-col-index="${focusedCell.colIndex}"]`,
-            );
-            if (!cell) return;
-            // A frozen cell is always in view along its frozen axis (#1152), but
-            // the scroll padding would make the browser scroll it back to the start.
-            const keepScrollLeft =
-                firstColumnFrozen && focusedCell.colIndex === visibleColIndices[0]
-                    ? parent.scrollLeft
-                    : null;
-            const keepScrollTop =
-                firstFieldRowFrozen && focusedCell.colIndex === visibleColIndices[0]
-                    ? parent.scrollTop
-                    : null;
-            cell.scrollIntoView({block: 'nearest', inline: 'nearest'});
-            if (keepScrollLeft !== null) parent.scrollLeft = keepScrollLeft;
-            if (keepScrollTop !== null) parent.scrollTop = keepScrollTop;
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [
-        focusedCell,
+        parent.focus({preventScroll: true});
+    }, [focusedRowIndex, focusedColIndex, minRow, maxRow, minCol, maxCol]);
+
+    // The virtualizer covers the record axis (horizontal in transpose); the
+    // cell covers the other. Read the current geometry without reacting to it.
+    const isResizePreviewActive = resizePreview !== null;
+    const selectionRevealRef = useRef({
         recordAxisVirtualizer,
-        firstColumnFrozen,
-        firstFieldRowFrozen,
-        visibleColIndices,
-    ]);
+        scrollCellIntoView,
+        isResizePreviewActive,
+    });
+    useLayoutEffect(() => {
+        selectionRevealRef.current = {
+            recordAxisVirtualizer,
+            scrollCellIntoView,
+            isResizePreviewActive,
+        };
+    }, [recordAxisVirtualizer, scrollCellIntoView, isResizePreviewActive]);
+    const pendingSelectionRevealRef = useRef<{
+        rowIndex: number;
+        colIndex: number;
+        transposed: boolean;
+    } | null>(null);
+    const isFindBarFocused = useCallback(
+        () => findInputRef.current?.closest('[role="search"]')?.contains(document.activeElement),
+        [findInputRef],
+    );
+    const runSelectionReveal = useCallback(
+        (rowIndex: number, colIndex: number) => {
+            const parent = parentRef.current;
+            if (!parent || isFindBarFocused()) return;
+            selectionRevealRef.current.recordAxisVirtualizer.scrollToIndex(rowIndex, {
+                align: 'auto',
+            });
+            // A virtualized row may mount on the next frame (e.g. after PageDown).
+            const frame = requestAnimationFrame(() => {
+                if (
+                    parentRef.current !== parent ||
+                    selectionRevealRef.current.isResizePreviewActive ||
+                    isFindBarFocused()
+                ) {
+                    return;
+                }
+                const cell = parent.querySelector<HTMLTableCellElement>(
+                    `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
+                );
+                if (cell) selectionRevealRef.current.scrollCellIntoView(cell);
+            });
+            return () => cancelAnimationFrame(frame);
+        },
+        [isFindBarFocused],
+    );
+    const {rowIndex: revealRow, colIndex: revealCol} = focusedCell
+        ? getRangeCursor(focusedCell, cellRange)
+        : {};
+    useEffect(() => {
+        pendingSelectionRevealRef.current = null;
+        // While using this grid's Find bar, keep its match as the scroll target.
+        if (revealRow === undefined || revealCol === undefined || isFindBarFocused()) return;
+        if (selectionRevealRef.current.isResizePreviewActive) {
+            pendingSelectionRevealRef.current = {
+                rowIndex: revealRow,
+                colIndex: revealCol,
+                transposed,
+            };
+            return;
+        }
+        return runSelectionReveal(revealRow, revealCol);
+    }, [revealRow, revealCol, transposed, isFindBarFocused, runSelectionReveal]);
+
+    // Ending a preview resumes a deferred selection change, not an old selection.
+    useEffect(() => {
+        if (isResizePreviewActive) return;
+        const pending = pendingSelectionRevealRef.current;
+        pendingSelectionRevealRef.current = null;
+        if (
+            pending &&
+            pending.rowIndex === revealRow &&
+            pending.colIndex === revealCol &&
+            pending.transposed === transposed
+        ) {
+            return runSelectionReveal(pending.rowIndex, pending.colIndex);
+        }
+    }, [isResizePreviewActive, revealRow, revealCol, transposed, runSelectionReveal]);
 
     // Handle keyboard shortcuts
     useEffect(() => {
@@ -4050,7 +4344,8 @@ export const DataGrid = React.memo(function DataGrid({
             rowHeight,
             cellDensityClass,
             nullLabel,
-            frozenFirstColumnLeft,
+            frozenOffsets,
+            frozenBoundaryColIndex,
             visibleColIndices,
         }),
         [
@@ -4104,7 +4399,8 @@ export const DataGrid = React.memo(function DataGrid({
             rowHeight,
             cellDensityClass,
             nullLabel,
-            frozenFirstColumnLeft,
+            frozenOffsets,
+            frozenBoundaryColIndex,
             visibleColIndices,
         ],
     );
@@ -4278,6 +4574,51 @@ export const DataGrid = React.memo(function DataGrid({
             },
         ];
     };
+    // Moving a column along the screen (#1709): left and right, or up and down
+    // for the fields of the transposed layout.
+    const columnOrderItems = (target: {colIndex: number}): ContextMenuItem[] => {
+        if (!onMoveColumn) return [];
+        const position = visibleColIndices.indexOf(target.colIndex);
+        const move = (delta: -1 | 1) => () => {
+            onMoveColumn(target.colIndex, delta);
+            setHeaderContextMenu(null);
+        };
+        return [
+            {
+                label: t(
+                    transposed ? 'dataGrid.columnOrder.moveUp' : 'dataGrid.columnOrder.moveLeft',
+                ),
+                icon: transposed ? ArrowUp : ArrowLeft,
+                disabled: position <= 0,
+                action: move(-1),
+            },
+            {
+                label: t(
+                    transposed ? 'dataGrid.columnOrder.moveDown' : 'dataGrid.columnOrder.moveRight',
+                ),
+                icon: transposed ? ArrowDown : ArrowRight,
+                disabled: position < 0 || position >= visibleColIndices.length - 1,
+                action: move(1),
+            },
+            ...(onResetColumnOrder
+                ? [
+                      {
+                          label: t('dataGrid.columnOrder.reset'),
+                          icon: RotateCcw,
+                          action: () => {
+                              onResetColumnOrder();
+                              setHeaderContextMenu(null);
+                          },
+                      },
+                  ]
+                : []),
+        ];
+    };
+    const columnDragClass = (colIndex: number) => {
+        if (!columnDrag) return '';
+        if (columnDrag.colIndex === colIndex) return 'opacity-50';
+        return columnDrag.overColIndex === colIndex ? 'bg-accent-primary/30' : '';
+    };
     // Header cells of the visible columns (#1299): the header, its index in
     // `columns` and its rendered position among the data columns.
     const shownHeaders = (headerGroup: HeaderGroup<unknown[]>) =>
@@ -4332,7 +4673,7 @@ export const DataGrid = React.memo(function DataGrid({
             )}
             {isFindOpen && (
                 <GridFindBar
-                    inputRef={gridFind.inputRef}
+                    inputRef={findInputRef}
                     query={gridFind.query}
                     mode={gridFind.mode}
                     invalidPattern={gridFind.invalidPattern}
@@ -4351,7 +4692,7 @@ export const DataGrid = React.memo(function DataGrid({
             )}
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- focus host for the spreadsheet keyboard model (arrows, ranges, copy); a full ARIA grid needs per-cell roles and activedescendant */}
             <div
-                ref={parentRef}
+                ref={bindScrollport}
                 // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- same focus host: must be reachable with Tab to use the keyboard model
                 tabIndex={0}
                 onKeyDown={handleGridKeyDown}
@@ -4362,11 +4703,11 @@ export const DataGrid = React.memo(function DataGrid({
                         ? {
                               scrollPaddingLeft: TRANSPOSED_FIELD_LABEL_WIDTH,
                               // Keeps scrollIntoView from parking a cell under the
-                              // sticky record headers or the frozen row.
-                              scrollPaddingTop: transposedScrollPaddingTop || undefined,
+                              // sticky record headers or the frozen field prefix.
+                              scrollPaddingTop: frozenLayout.scrollPadding || undefined,
                           }
-                        : frozenLayout
-                          ? {scrollPaddingLeft: frozenLayout.scrollPaddingLeft}
+                        : frozenOffsets.size > 0
+                          ? {scrollPaddingLeft: frozenLayout.scrollPadding}
                           : undefined
                 }
             >
@@ -4382,7 +4723,7 @@ export const DataGrid = React.memo(function DataGrid({
                         <thead
                             className={`bg-base z-10 shadow-sm ${stickyColumnHeaders ? 'sticky top-0' : ''}`}
                         >
-                            {/* Fixed height: the frozen first field row is pinned right under it. */}
+                            {/* Minimum height for the record header. */}
                             <tr style={{height: DATA_GRID_ROW_HEIGHT}}>
                                 <th
                                     onClick={handleSelectAll}
@@ -4466,6 +4807,10 @@ export const DataGrid = React.memo(function DataGrid({
                                             label={headerLabels[colIndex]}
                                             isFieldSelected={selectedColIndices.has(colIndex)}
                                             onLabelContextMenu={openHeaderContextMenu}
+                                            labelDrag={
+                                                onMoveColumnTo ? transposedLabelDrag : undefined
+                                            }
+                                            labelDragClass={columnDragClass(colIndex)}
                                             records={transposedRecords}
                                             paddingLeft={transposedPaddingLeft}
                                             paddingRight={transposedPaddingRight}
@@ -4486,11 +4831,8 @@ export const DataGrid = React.memo(function DataGrid({
                                             expandedKind={
                                                 isFieldExpanded ? expandedCell!.kind : null
                                             }
-                                            frozenTop={
-                                                colIndex === visibleColIndices[0]
-                                                    ? transposedFrozenTop
-                                                    : null
-                                            }
+                                            frozenTop={frozenOffsets.get(colIndex) ?? null}
+                                            isFrozenBoundary={colIndex === frozenBoundaryColIndex}
                                             // Striped by screen position, so hidden
                                             // fields don't break the alternation.
                                             isZebra={isZebraStripedRow(position, zebraStripes)}
@@ -4519,14 +4861,14 @@ export const DataGrid = React.memo(function DataGrid({
                         ref={tableRef}
                         className="w-full text-left border-collapse"
                         style={
-                            columnWidths
+                            displayColumnWidths
                                 ? {tableLayout: 'fixed', width: resizedTableWidth}
                                 : undefined
                         }
                     >
-                        {columnWidths && (
+                        {displayColumnWidths && (
                             <colgroup>
-                                {columnWidths.map((width, index) => (
+                                {displayColumnWidths.map((width, index) => (
                                     <col key={index} style={{width}} />
                                 ))}
                             </colgroup>
@@ -4553,29 +4895,32 @@ export const DataGrid = React.memo(function DataGrid({
                                                 key={header.id}
                                                 data-col-index={headerColIndex}
                                                 style={
-                                                    frozenFirstColumnLeft !== null && pos === 0
-                                                        ? {left: frozenFirstColumnLeft}
+                                                    frozenOffsets.has(headerColIndex)
+                                                        ? {left: frozenOffsets.get(headerColIndex)}
                                                         : undefined
                                                 }
                                                 className={`${
-                                                    frozenFirstColumnLeft !== null && pos === 0
+                                                    frozenOffsets.has(headerColIndex)
                                                         ? FROZEN_HEADER_CELL_CLASS
                                                         : 'relative'
-                                                } px-4 py-2 text-xs font-semibold tracking-wider border-b border-r border-default last:border-r-0 whitespace-nowrap ${
+                                                } ${headerColIndex === frozenBoundaryColIndex ? FROZEN_COLUMN_BOUNDARY_CLASS : ''} px-4 py-2 text-xs font-semibold tracking-wider border-b border-r border-default last:border-r-0 whitespace-nowrap ${
                                                     selectedColIndices.has(headerColIndex)
                                                         ? 'text-primary bg-accent-primary/20'
                                                         : 'text-secondary'
-                                                }`}
+                                                } ${columnDragClass(headerColIndex)}`}
                                                 onContextMenu={(e) =>
                                                     openHeaderContextMenu(e, headerColIndex)
                                                 }
+                                                {...columnDragProps(headerColIndex)}
                                             >
                                                 {headerLabels[headerColIndex]}
-                                                {columnWidths && (
+                                                {displayColumnWidths && (
                                                     <ColumnResizeHandle
                                                         // Widths include the row-number column first.
                                                         index={pos + 1}
-                                                        width={Math.round(columnWidths[pos + 1])}
+                                                        width={Math.round(
+                                                            displayColumnWidths[pos + 1],
+                                                        )}
                                                         minWidth={DATA_GRID_MIN_COLUMN_WIDTH}
                                                         maxWidth={DATA_GRID_MAX_COLUMN_WIDTH}
                                                         label={t('dataGrid.resizeColumn', {
@@ -5421,6 +5766,7 @@ export const DataGrid = React.memo(function DataGrid({
                                   ]
                                 : []),
                             ...columnVisibilityItems(headerContextMenu),
+                            ...columnOrderItems(headerContextMenu),
                             ...(formatRules.available
                                 ? [
                                       {
@@ -5435,23 +5781,30 @@ export const DataGrid = React.memo(function DataGrid({
                                       } as ContextMenuItem,
                                   ]
                                 : []),
-                            // Freezing pins the first field: its column normally, its
-                            // row when transposed. Widths belong to the normal layout;
-                            // the transposed one has fixed widths.
                             {
                                 label: transposed
-                                    ? isFirstColumnFrozen
-                                        ? t('dataGrid.unfreezeFirstRow')
-                                        : t('dataGrid.freezeFirstRow')
-                                    : isFirstColumnFrozen
-                                      ? t('dataGrid.unfreezeFirstColumn')
-                                      : t('dataGrid.freezeFirstColumn'),
-                                icon: isFirstColumnFrozen ? PinOff : Pin,
+                                    ? t('dataGrid.freezeThroughRow')
+                                    : t('dataGrid.freezeThroughColumn'),
+                                icon: Pin,
                                 action: () => {
-                                    setIsFirstColumnFrozen((frozen) => !frozen);
+                                    setFrozenThrough(headerContextMenu.colIndex);
                                     setHeaderContextMenu(null);
                                 },
                             },
+                            ...(frozenThrough !== null
+                                ? [
+                                      {
+                                          label: transposed
+                                              ? t('dataGrid.unfreezeRows')
+                                              : t('dataGrid.unfreezeColumns'),
+                                          icon: PinOff,
+                                          action: () => {
+                                              setFrozenThrough(null);
+                                              setHeaderContextMenu(null);
+                                          },
+                                      },
+                                  ]
+                                : []),
                             ...(transposed
                                 ? []
                                 : [
@@ -5462,10 +5815,24 @@ export const DataGrid = React.memo(function DataGrid({
                                               // Dropping the locked widths makes the grid fall back
                                               // to the automatic layout and measure it again.
                                               setLockedColumnWidths(null);
+                                              onColumnWidthsReset?.();
                                               setHeaderContextMenu(null);
                                           },
                                       } as ContextMenuItem,
                                   ]),
+                            ...(onResetLayout
+                                ? [
+                                      {
+                                          label: t('dataGrid.resetLayout'),
+                                          icon: RotateCcw,
+                                          action: () => {
+                                              setLockedColumnWidths(null);
+                                              onResetLayout();
+                                              setHeaderContextMenu(null);
+                                          },
+                                      } as ContextMenuItem,
+                                  ]
+                                : []),
                             {separator: true} as ContextMenuItem,
                             {
                                 label: t('dataGrid.copyColumnName'),
