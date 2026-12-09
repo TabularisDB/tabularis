@@ -946,6 +946,47 @@ pub async fn close_pool_with_id(params: &ConnectionParams, connection_id: Option
     }
 }
 
+/// Close the pool that was opened for `database` on this connection.
+///
+/// The primary pool is keyed by the selection's primary name. A per-database
+/// override pool is that key plus `:{database}`. Other databases on a
+/// multi-database connection keep their pools.
+pub async fn close_database_pool(params: &ConnectionParams, database: &str) {
+    let connection_id = params.connection_id.as_deref();
+    if params.database.primary() == database {
+        close_pool_with_id(params, connection_id).await;
+    }
+    let override_key = format!("{}:{database}", build_connection_key(params, connection_id));
+    let read_only_key = format!("read_only:{override_key}");
+    match params.driver.as_str() {
+        "mysql" => {
+            let removed = {
+                let mut pools = MYSQL_POOLS.write().await;
+                [override_key, read_only_key]
+                    .into_iter()
+                    .filter_map(|key| pools.remove(&key))
+                    .collect::<Vec<_>>()
+            };
+            for pool in removed {
+                pool.close().await;
+            }
+        }
+        "sqlite" => {
+            let removed = {
+                let mut pools = SQLITE_POOLS.write().await;
+                [override_key, read_only_key]
+                    .into_iter()
+                    .filter_map(|key| pools.remove(&key))
+                    .collect::<Vec<_>>()
+            };
+            for pool in removed {
+                pool.close().await;
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Pool-key prefix matching every pool created for a saved connection, across
 /// every database it has browsed. `build_connection_key` embeds the database
 /// (and TLS/startup-script suffixes) after `{driver}:conn:{id}:`, so a plain

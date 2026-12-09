@@ -1,0 +1,116 @@
+use super::*;
+
+#[test]
+fn mysql_unknown_database_is_not_a_generic_error() {
+    let message = "error returned from database: 1049 (42000): Unknown database 'app'";
+    assert_eq!(
+        classify_message(message),
+        DbErrorClass::DatabaseNotFound {
+            database: Some("app".into()),
+        }
+    );
+    assert_eq!(
+        database_from_message(message, Some("other")),
+        Some("app".into())
+    );
+}
+
+#[test]
+fn mysql_unknown_database_with_backticks_keeps_the_name() {
+    let message = "1049 (42000): Unknown database `my db`";
+    assert_eq!(
+        classify_message(message),
+        DbErrorClass::DatabaseNotFound {
+            database: Some("my db".into()),
+        }
+    );
+}
+
+#[test]
+fn mysql_no_database_selected_has_no_name() {
+    let message = "1046 (3D000): No database selected";
+    assert_eq!(
+        classify_message(message),
+        DbErrorClass::DatabaseNotFound { database: None }
+    );
+    assert_eq!(
+        database_from_message(message, Some("app")),
+        Some("app".into())
+    );
+}
+
+#[test]
+fn a_nearby_errno_is_not_1049() {
+    assert_eq!(
+        classify_message("1146 (42S02): Table 'app.missing' doesn't exist"),
+        DbErrorClass::Other
+    );
+    assert_eq!(
+        classify_message("1044 (42000): Access denied for user"),
+        DbErrorClass::Other
+    );
+    assert_eq!(
+        classify_message("10490: not a database error"),
+        DbErrorClass::Other
+    );
+}
+
+#[test]
+fn postgres_sqlstate_3d000_names_the_catalog_when_the_message_does() {
+    let message = "error: database \"analytics\" does not exist (SQLSTATE 3D000)";
+    assert_eq!(
+        classify_message(message),
+        DbErrorClass::DatabaseNotFound {
+            database: Some("analytics".into()),
+        }
+    );
+    assert_eq!(
+        database_from_message(message, Some("app")),
+        Some("analytics".into())
+    );
+}
+
+#[test]
+fn postgres_sqlstate_without_a_name_uses_the_fallback() {
+    let message = "FATAL: invalid_catalog_name SQLSTATE 3D000";
+    assert_eq!(
+        classify_message(message),
+        DbErrorClass::DatabaseNotFound { database: None }
+    );
+    assert_eq!(
+        database_from_message(message, Some("app")),
+        Some("app".into())
+    );
+}
+
+#[test]
+fn sqlite_unable_to_open_is_a_missing_database() {
+    let message = "error returned from database: (code: 14) unable to open database file";
+    assert_eq!(
+        classify_message(message),
+        DbErrorClass::DatabaseNotFound { database: None }
+    );
+    assert_eq!(
+        database_from_message(message, Some("/data/app.db")),
+        Some("/data/app.db".into())
+    );
+}
+
+#[test]
+fn a_refused_connection_stays_unclassified() {
+    assert_eq!(classify_message("connection refused"), DbErrorClass::Other);
+    assert_eq!(
+        classify_message("pool timed out while waiting for an open connection"),
+        DbErrorClass::Other
+    );
+    assert_eq!(database_from_message("syntax error", Some("app")), None);
+}
+
+#[test]
+fn sqlite_memory_and_file_uris_are_not_stat_targets() {
+    assert_eq!(sqlite_on_disk_path(":memory:"), None);
+    assert_eq!(sqlite_on_disk_path("file:mem?mode=memory"), None);
+    assert_eq!(sqlite_on_disk_path("file:/tmp/app.db"), None);
+    assert_eq!(sqlite_on_disk_path("  "), None);
+    assert_eq!(sqlite_on_disk_path("/tmp/app.db"), Some("/tmp/app.db"));
+}

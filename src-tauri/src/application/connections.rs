@@ -417,9 +417,15 @@ pub(crate) fn saved_connection_driver(
     runtime: &RuntimeContext,
     connection_id: &str,
 ) -> Result<String, String> {
-    Ok(find_connection(&load_file(runtime)?, connection_id)?
-        .params
-        .driver)
+    Ok(saved_connection(runtime, connection_id)?.params.driver)
+}
+
+/// The saved connection record, without resolving secrets or tunnels.
+pub(crate) fn saved_connection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+) -> Result<SavedConnection, String> {
+    find_connection(&load_file(runtime)?, connection_id)
 }
 
 pub(crate) fn resolve_saved_connection_params(
