@@ -40,13 +40,17 @@ impl Registry {
         self.lock().len()
     }
 
-    /// Stops every tracked child. The registry stays locked until all are
-    /// stopped, so a concurrent caller returns only after that.
+    /// Stops every tracked child that is still running. The registry stays
+    /// locked until all are stopped, so a concurrent caller returns only after
+    /// that. A child that has already exited is skipped: its pid may have been
+    /// reused, and a stop like SSM's signals the whole process group.
     pub(crate) fn stop_all(&self) {
         let mut children = self.lock();
         for (_, (child, stop)) in children.drain() {
             let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
-            stop(&mut child);
+            if matches!(child.try_wait(), Ok(None)) {
+                stop(&mut child);
+            }
         }
     }
 

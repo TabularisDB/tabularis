@@ -455,6 +455,15 @@ impl SsmTunnel {
         }
         crate::tunnel_processes::untrack(&self.child);
     }
+
+    /// Forgets the session's process once it has ended on its own, for a
+    /// tunnel dropped from the cache without [`Self::stop`]. A live one stays
+    /// tracked, so shutdown still stops it.
+    pub fn forget_if_ended(&self) {
+        if !self.is_alive() {
+            crate::tunnel_processes::untrack(&self.child);
+        }
+    }
 }
 
 pub fn stop_all_tunnels() {

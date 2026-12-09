@@ -103,3 +103,23 @@ fn sleeper_reaped() -> SharedChild {
     stop_and_reap(&child);
     child
 }
+
+#[test]
+fn stop_all_skips_a_child_that_has_already_exited() {
+    fn record_stop(child: &mut Child) {
+        STOPPED.lock().unwrap().push(child.id());
+    }
+    static STOPPED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    let registry = Registry::default();
+    let exited = sleeper();
+    Starting::track_in(&registry, &exited, record_stop).started();
+    // Killed and reaped elsewhere (a dead tunnel's `is_alive` reaps it), but
+    // still tracked: its pid may belong to another process by now.
+    stop_and_reap(&exited);
+    let exited_pid = exited.lock().unwrap().id();
+
+    registry.stop_all();
+
+    assert!(!STOPPED.lock().unwrap().contains(&exited_pid));
+    assert_eq!(registry.len(), 0);
+}
