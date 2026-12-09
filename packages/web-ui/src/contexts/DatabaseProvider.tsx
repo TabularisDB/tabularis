@@ -2234,6 +2234,17 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
         };
     }, [client]);
 
+    // A plugin installed in the background may have moved saved connections off
+    // a built-in driver id; reload them so the list shows the new id.
+    useEffect(() => {
+        const unlisten = client.subscribe('tabularis://plugin-activated', () => {
+            void loadConnections();
+        });
+        return () => {
+            unlisten.then((fn) => fn());
+        };
+    }, [client, loadConnections]);
+
     // Listen for backend health-check failures and clean up dead connections.
     useEffect(() => {
         const unlisten = client.subscribe('connection-health-failed', (payload) => {

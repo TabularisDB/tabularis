@@ -17,6 +17,7 @@ export type SlotName =
     | 'editor.workspace.content'
     | 'settings.plugin.actions'
     | 'settings.plugin.before_settings'
+    | 'connection-modal.actions'
     | 'connection-modal.setup'
     | 'connection-modal.connection_content'
     | 'connection-modal.extra_fields';
@@ -39,6 +40,7 @@ export const VALID_SLOTS: ReadonlySet<string> = new Set<SlotName>([
     'editor.workspace.content',
     'settings.plugin.actions',
     'settings.plugin.before_settings',
+    'connection-modal.actions',
     'connection-modal.setup',
     'connection-modal.connection_content',
     'connection-modal.extra_fields',
@@ -131,6 +133,11 @@ export interface UIExtensionDeclaration {
  * `SlotAnchor` uses these requirements for the slots listed here.
  */
 export type HostSlotContextRequirements = {
+    'connection-modal.actions': {
+        driver: string;
+        connectionName: string;
+        onConnectionCreated: () => void | Promise<void>;
+    };
     'connection-modal.setup': {
         driver: string;
         connectionId: string | null;

@@ -206,6 +206,33 @@ describe('DatabaseProvider', () => {
         ).toHaveLength(2);
     });
 
+    it('reloads saved connections when a plugin is activated in the background', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+        vi.mocked(invoke).mockImplementation(async (command) =>
+            command === 'get_connections_with_groups'
+                ? {connections: mockConnections, groups: []}
+                : [],
+        );
+        const client = useTabularisClient();
+        const {result} = renderHook(() => useDatabase(), {wrapper});
+        await waitFor(() => expect(client.subscribe).toHaveBeenCalled());
+        const loads = () =>
+            vi
+                .mocked(invoke)
+                .mock.calls.filter(([command]) => command === 'get_connections_with_groups').length;
+        const before = loads();
+        const activated = vi
+            .mocked(client.subscribe)
+            .mock.calls.find(([event]) => event === 'tabularis://plugin-activated');
+        expect(activated).toBeDefined();
+        await act(async () => {
+            (activated![1] as (payload: {pluginId: string}) => void)({pluginId: 'postgresql'});
+        });
+        await waitFor(() => expect(loads()).toBe(before + 1));
+        expect(result.current).toBeDefined();
+    });
+
     it('does not reuse or publish a stale bootstrap read after an explicit refresh', async () => {
         const wrapper = ({children}: {children: React.ReactNode}) =>
             React.createElement(DatabaseProvider, null, children);
