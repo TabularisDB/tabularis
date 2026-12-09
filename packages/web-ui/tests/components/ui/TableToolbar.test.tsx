@@ -209,7 +209,23 @@ describe('TableToolbar', () => {
         fireEvent.change(filterInput, {target: {value: 'id > 10'}});
         fireEvent.keyDown(filterInput, {key: 'Enter'});
 
-        expect(mockOnUpdate).toHaveBeenCalledWith('id > 10', '', undefined);
+        // A typed WHERE clause replaces the saved structured filters, so the caller
+        // is told to, with the change, and not before it.
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 10', '', undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it('leaves the structured filters out of a sort or limit change', () => {
+        render(<TableToolbar {...defaultProps} />);
+
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        fireEvent.change(sortInput, {target: {value: 'name DESC'}});
+        fireEvent.keyDown(sortInput, {key: 'Enter'});
+
+        expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+        expect(mockOnUpdate.mock.calls[0][3]).toBeUndefined();
     });
 
     it('calls onUpdate when pressing Enter in sort input', () => {
@@ -270,7 +286,10 @@ describe('TableToolbar', () => {
         fireEvent.change(filterInput, {target: {value: 'status = 1'}});
         fireEvent.blur(filterInput);
 
-        expect(mockOnUpdate).toHaveBeenCalledWith('status = 1', '', undefined);
+        expect(mockOnUpdate).toHaveBeenCalledWith('status = 1', '', undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
     });
 
     it('does not call onUpdate when values have not changed', () => {
@@ -405,7 +424,10 @@ describe('TableToolbar', () => {
 
         fireEvent.keyDown(filterInput, {key: 'Enter'});
 
-        expect(mockOnUpdate).toHaveBeenCalledWith('id = 1', 'id ASC', 10);
+        expect(mockOnUpdate).toHaveBeenCalledWith('id = 1', 'id ASC', 10, {
+            filters: [],
+            combinator: 'AND',
+        });
     });
 
     describe('filter panel', () => {
@@ -600,6 +622,39 @@ describe('TableToolbar', () => {
             expect(screen.getByText('toolbar.apply')).toBeInTheDocument();
         });
 
+        it('hands the structured filters to onUpdate with Apply All, rather than saving them first', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByText('toolbar.applyAll'));
+
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+            const [clause, , , structured] = mockOnUpdate.mock.calls[0];
+            expect(clause).toBe('id = 5');
+            expect(structured.combinator).toBe('AND');
+            expect(structured.filters).toHaveLength(1);
+            expect(structured.filters[0]).toMatchObject({column: 'id', value: '5'});
+        });
+
+        it('hands only the applied row over, enabled, with a row Apply', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByText('toolbar.apply'));
+
+            const structured = mockOnUpdate.mock.calls[0][3];
+            expect(structured.filters).toHaveLength(1);
+            expect(structured.filters[0]).toMatchObject({value: '5', enabled: true});
+        });
+
         it('applies a complete filter from its own Apply button', () => {
             render(<TableToolbar {...panelProps} />);
             openPanel();
@@ -611,6 +666,42 @@ describe('TableToolbar', () => {
             fireEvent.click(screen.getByText('toolbar.apply'));
 
             expect(mockOnUpdate.mock.calls[0][0]).toBe('id = 5');
+        });
+
+        it('hands the panel rows to onUpdate when the panel is closed', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByTitle('toolbar.toggleFilterPanel'));
+
+            expect(screen.getByText('WHERE')).toBeInTheDocument();
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+            const [clause, , , structured] = mockOnUpdate.mock.calls[0];
+            expect(clause).toBe('id = 5');
+            expect(structured.combinator).toBe('AND');
+            expect(structured.filters).toHaveLength(1);
+            expect(structured.filters[0]).toMatchObject({column: 'id', value: '5'});
+        });
+
+        it('hands an empty filter list to onUpdate with Unset, keeping the combinator', () => {
+            render(<TableToolbar {...panelProps} initialCombinator="OR" />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByText('toolbar.unset'));
+
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+            expect(mockOnUpdate).toHaveBeenCalledWith('', '', undefined, {
+                filters: [],
+                combinator: 'OR',
+            });
         });
     });
 });

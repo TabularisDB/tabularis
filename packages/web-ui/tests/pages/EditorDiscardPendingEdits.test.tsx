@@ -8,6 +8,7 @@ import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoR
 import type {Tab, QueryResult} from '@/types/editor';
 import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
+import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 
 const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
@@ -115,7 +116,14 @@ vi.mock('@/components/modals/ConfirmModal', () => ({
 }));
 // The real toolbar is too deep to drive here; its `onUpdate` is what applies a
 // filter, a sort or a row limit.
-let toolbarUpdate: ((filter: string, sort: string, limit: number | undefined) => void) | undefined;
+let toolbarUpdate:
+    | ((
+          filter: string,
+          sort: string,
+          limit: number | undefined,
+          structured?: {filters: StructuredFilter[]; combinator: FilterCombinator},
+      ) => void)
+    | undefined;
 let toolbarResetToken: number | undefined;
 vi.mock('@/components/ui/TableToolbar', () => ({
     TableToolbar: ({
@@ -432,6 +440,69 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(queries()).toHaveLength(1);
         expect(queries()[0][1]).toMatchObject({page: 3});
         expect(tab().pendingChanges).toBeUndefined();
+    });
+
+    it('keeps the saved structured filters with the old clause when a change is declined, and replaces them once it goes ahead', async () => {
+        const saved: StructuredFilter[] = [
+            {id: 'f1', column: 'id', operator: '>', value: '0', enabled: true},
+        ];
+        const replacement: StructuredFilter[] = [
+            {id: 'f2', column: 'id', operator: '>', value: '5', enabled: true},
+        ];
+        const set = vi.spyOn(uiStateStore, 'set');
+        const layoutWrites = () =>
+            set.mock.calls.filter(([key]) => key === UI_STATE_KEYS.tableLayouts.key);
+        try {
+            render(
+                <Harness initialTabs={[withEdit({...initialTab(), structuredFilters: saved})]} />,
+            );
+
+            // A typed WHERE clause replaces the structured filters (no filters, any
+            // combinator); Apply all replaces them with the panel's rows.
+            act(() => toolbarUpdate?.('id > 5', 'id DESC', 200, {filters: [], combinator: 'OR'}));
+            expect(dialog()).not.toBeNull();
+            act(() => {
+                fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+            });
+
+            // Declined: the old clause is still applied, so its filters stay too.
+            expect(tab().filterClause).toBe('id > 0');
+            expect(tab().structuredFilters).toEqual(saved);
+            expect(tab().filterCombinator).toBeUndefined();
+            expect(layoutWrites()).toHaveLength(0);
+
+            act(() =>
+                toolbarUpdate?.('id > 5', 'id DESC', 200, {
+                    filters: replacement,
+                    combinator: 'OR',
+                }),
+            );
+            await act(async () => {
+                fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+            });
+
+            expect(tab().filterClause).toBe('id > 5');
+            expect(tab().structuredFilters).toEqual(replacement);
+            expect(tab().filterCombinator).toBe('OR');
+            expect(JSON.stringify(layoutWrites().at(-1))).toContain('"id":"f2"');
+        } finally {
+            set.mockRestore();
+        }
+    });
+
+    it('leaves the saved structured filters alone when a change carries none', async () => {
+        const saved: StructuredFilter[] = [
+            {id: 'f1', column: 'id', operator: '>', value: '0', enabled: true},
+        ];
+        render(<Harness initialTabs={[{...initialTab(), structuredFilters: saved}]} />);
+
+        await act(async () => {
+            toolbarUpdate?.('id > 0', 'id ASC', 200);
+        });
+
+        expect(dialog()).toBeNull();
+        expect(tab().sortClause).toBe('id ASC');
+        expect(tab().structuredFilters).toEqual(saved);
     });
 
     it('reloads the tab that asked, even if another tab becomes active while the prompt is open', async () => {

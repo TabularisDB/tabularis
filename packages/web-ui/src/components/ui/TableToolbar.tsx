@@ -33,6 +33,11 @@ import {StyledSelect} from './StyledSelect';
 import {SlotAnchor} from './SlotAnchor';
 import {useDatabase} from '@/hooks/useDatabase';
 
+export interface ToolbarStructuredFilters {
+    filters: StructuredFilter[];
+    combinator: FilterCombinator;
+}
+
 interface TableToolbarProps {
     initialFilter?: string;
     initialSort?: string;
@@ -48,7 +53,17 @@ interface TableToolbarProps {
     columnMetadata?: TableColumn[];
     /** Active table for plugin slot context (`data-grid.toolbar.actions`). */
     tableName?: string | null;
-    onUpdate: (filter: string, sort: string, limit: number | undefined) => void;
+    /**
+     * Applies the clauses. `structured` is passed when the change also replaces the
+     * saved structured filters; the caller saves them together with the clauses, so
+     * a change it turns down leaves both as they were.
+     */
+    onUpdate: (
+        filter: string,
+        sort: string,
+        limit: number | undefined,
+        structured?: ToolbarStructuredFilters,
+    ) => void;
     onRefresh?: () => void;
     refreshDisabled?: boolean;
     autoRefreshIntervalMs?: AutoRefreshInterval;
@@ -65,10 +80,6 @@ interface TableToolbarProps {
     onRunQuery?: (sql: string) => Promise<{rows: unknown[][]}>;
     initialStructuredFilters?: StructuredFilter[];
     initialCombinator?: FilterCombinator;
-    onStructuredFiltersPersist?: (
-        filters: StructuredFilter[],
-        combinator: FilterCombinator,
-    ) => void;
     onDraftEdit?: () => void;
     onResetLayout?: () => void;
     hasCustomLayout?: boolean;
@@ -117,7 +128,6 @@ const TableToolbarInternal = ({
     autoRefreshPausedReason = 'editing',
     tableSchema,
     onRunQuery,
-    onStructuredFiltersPersist,
     onDraftEdit,
     onResetLayout,
     hasCustomLayout = false,
@@ -170,10 +180,13 @@ const TableToolbarInternal = ({
             const sortChanged = (sort || '') !== (initialSort || '');
             const limitChanged = limitVal !== initialLimit;
             if (filterChanged || sortChanged || limitChanged) {
+                const sortClause = formatSortClause(sort, quotingDriver);
                 if (filterChanged) {
-                    onStructuredFiltersPersist?.([], combinator);
+                    // A typed WHERE clause replaces the structured filters.
+                    onUpdate(filter, sortClause, limitVal, {filters: [], combinator});
+                } else {
+                    onUpdate(filter, sortClause, limitVal);
                 }
-                onUpdate(filter, formatSortClause(sort, quotingDriver), limitVal);
             }
         },
         [
@@ -183,7 +196,6 @@ const TableToolbarInternal = ({
             initialLimit,
             onUpdate,
             quotingDriver,
-            onStructuredFiltersPersist,
             combinator,
         ],
     );
@@ -208,8 +220,10 @@ const TableToolbarInternal = ({
         );
         setFilterInput(clause);
         onPanelOpenChange(false);
-        onStructuredFiltersPersist?.(structuredFilters, combinator);
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+            filters: structuredFilters,
+            combinator,
+        });
     }, [
         structuredFilters,
         combinator,
@@ -218,7 +232,6 @@ const TableToolbarInternal = ({
         getLimitVal,
         onUpdate,
         onPanelOpenChange,
-        onStructuredFiltersPersist,
         quotingDriver,
         columnMetadata,
     ]);
@@ -248,8 +261,10 @@ const TableToolbarInternal = ({
             'auto',
             columnMetadata,
         );
-        onStructuredFiltersPersist?.(structuredFilters, combinator);
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+            filters: structuredFilters,
+            combinator,
+        });
         structuredFilters.forEach((f) => {
             if (f.enabled !== false && isFilterComplete(f)) {
                 onTriggerApplied(f.id);
@@ -264,7 +279,6 @@ const TableToolbarInternal = ({
         limitInput,
         getLimitVal,
         onUpdate,
-        onStructuredFiltersPersist,
         onTriggerApplied,
         onResetApplied,
         quotingDriver,
@@ -304,13 +318,6 @@ const TableToolbarInternal = ({
     const handleApplySingle = useCallback(
         (filter: StructuredFilter) => {
             const complete = isFilterComplete(filter);
-            onStructuredFiltersPersist?.(
-                structuredFilters.map((f) => ({
-                    ...f,
-                    enabled: f.id === filter.id ? complete : false,
-                })),
-                combinator,
-            );
             onUpdate(
                 complete
                     ? buildSingleFilterClause(
@@ -322,6 +329,13 @@ const TableToolbarInternal = ({
                     : '',
                 formatSortClause(sortInput, quotingDriver),
                 getLimitVal(limitInput),
+                {
+                    filters: structuredFilters.map((f) => ({
+                        ...f,
+                        enabled: f.id === filter.id ? complete : false,
+                    })),
+                    combinator,
+                },
             );
             onResetAllApplied();
             if (complete) onTriggerApplied(filter.id);
@@ -333,7 +347,6 @@ const TableToolbarInternal = ({
             limitInput,
             getLimitVal,
             onUpdate,
-            onStructuredFiltersPersist,
             onResetAllApplied,
             onTriggerApplied,
             quotingDriver,
@@ -343,8 +356,10 @@ const TableToolbarInternal = ({
 
     const handleUnset = () => {
         onStructuredFiltersChange([]);
-        onStructuredFiltersPersist?.([], combinator);
-        onUpdate('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        onUpdate('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+            filters: [],
+            combinator,
+        });
     };
 
     const handleAddFilter = () => {

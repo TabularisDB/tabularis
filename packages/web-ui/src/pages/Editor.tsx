@@ -130,7 +130,7 @@ import {
     Eye,
 } from 'lucide-react';
 import {invoke} from '@tauri-apps/api/core';
-import {TableToolbar} from '@/components/ui/TableToolbar';
+import {TableToolbar, type ToolbarStructuredFilters} from '@/components/ui/TableToolbar';
 import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {OrderedDataGrid} from '@/components/ui/OrderedDataGrid';
 import {MultiResultPanel} from '@/components/ui/MultiResultPanel';
@@ -302,11 +302,7 @@ import {
     updateTableLayout,
 } from '@/utils/tableLayout';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
-import {
-    buildStructuredFilterClause,
-    type FilterCombinator,
-    type StructuredFilter,
-} from '@/utils/filterBar';
+import {buildStructuredFilterClause, type FilterCombinator} from '@/utils/filterBar';
 
 const LOADED_ROWS_EXPORT_MIME_TYPES: Record<ResultExportFormat, string> = {
     csv: 'text/csv',
@@ -3704,7 +3700,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     }, [activeTab, refreshSchedule, refreshBlockedByEdits, runQuery]);
 
     const handleToolbarUpdate = useCallback(
-        (filter: string, sort: string, limit: number | undefined) => {
+        (
+            filter: string,
+            sort: string,
+            limit: number | undefined,
+            structured?: ToolbarStructuredFilters,
+        ) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
             const apply = (discardConfirmed: boolean) => {
@@ -3716,6 +3717,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     filterClause: filter,
                     sortClause: sort,
                     limitClause: limit,
+                    ...(structured && {
+                        structuredFilters: structured.filters,
+                        filterCombinator: structured.combinator,
+                    }),
                 });
 
                 if (
@@ -3724,7 +3729,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     rememberTableLayout &&
                     activeConnectionId
                 ) {
-                    activeTableLayout.savePatch({sortClause: sort});
+                    activeTableLayout.savePatch({
+                        sortClause: sort,
+                        ...(structured && {
+                            structuredFilters: structured.filters,
+                            filterCombinator: structured.combinator,
+                        }),
+                    });
                 }
 
                 // Pass values directly to runQuery to avoid race conditions with ref updates
@@ -3735,9 +3746,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     discardConfirmed,
                 });
             };
-            // The new filter or sort belongs to the tab, and to the remembered table
-            // layout, only once it runs, so ask first: a declined change leaves the
-            // tab, its edits and the saved layout as they were.
+            // The new filter or sort, and the structured filters it replaces, belong
+            // to the tab and to the remembered table layout only once it runs, so ask
+            // first: a declined change leaves the tab, its edits and the saved layout
+            // as they were.
             if (
                 reloadDiscardsEdits(
                     tabsRef.current.find((t) => t.id === tabId),
@@ -3753,26 +3765,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             apply(false);
         },
         [updateTab, runQuery, rememberTableLayout, activeConnectionId, activeTableLayout],
-    );
-
-    const handleStructuredFiltersPersist = useCallback(
-        (filters: StructuredFilter[], combinator: FilterCombinator) => {
-            const tabId = activeTabIdRef.current;
-            if (!tabId) return;
-            layoutRestoreGenerationRef.current[tabId] =
-                (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
-            updateTab(tabId, {
-                structuredFilters: filters,
-                filterCombinator: combinator,
-            });
-            if (isTableTab && activeTab?.activeTable && rememberTableLayout) {
-                activeTableLayout.savePatch(
-                    {structuredFilters: filters, filterCombinator: combinator},
-                    {debounceMs: 250},
-                );
-            }
-        },
-        [updateTab, isTableTab, activeTab?.activeTable, rememberTableLayout, activeTableLayout],
     );
 
     const handleToolbarDraftEdit = useCallback(() => {
@@ -7062,7 +7054,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             onRunQuery={runToolbarQuery}
                             initialStructuredFilters={activeTab.structuredFilters}
                             initialCombinator={activeTab.filterCombinator}
-                            onStructuredFiltersPersist={handleStructuredFiltersPersist}
                             onDraftEdit={handleToolbarDraftEdit}
                             onResetLayout={handleResetTableLayout}
                             hasCustomLayout={
