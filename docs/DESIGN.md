@@ -182,7 +182,7 @@ layout stays exactly as it is.
 When a component's room depends on the panel it sits in (split panes, sidebars, plugin
 hosts, dialogs) rather than on the window, mark the parent `@container` and use `@sm:`,
 `@md:` ... on the children. Unlike media queries, container query `rem` follows the root
-font size (14 px, scaled by the interface scale setting), so use an explicit size such as
+font size (14 px, set by the font size setting), so use an explicit size such as
 `@min-[480px]:` when an exact width matters.
 
 ### Input capability
