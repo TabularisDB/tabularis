@@ -1240,11 +1240,11 @@ impl DatabaseDriver for SqliteDriver {
             return Err("No active connection pool".into());
         }
         // The worker answers a ping through the handle it already holds, which
-        // stays valid on Unix after the file is unlinked. Stat the path first.
-        if let Some(path) =
-            crate::drivers::db_error::sqlite_on_disk_path(&params.database.to_string())
+        // stays valid on Unix after the file is unlinked. Stat the same path
+        // the pool opened, including a leading `~/`.
+        if let Some(path) = crate::drivers::db_error::sqlite_ping_path(&params.database.to_string())
         {
-            if !std::path::Path::new(path).exists() {
+            if !path.exists() {
                 return Err("unable to open database file".into());
             }
         }

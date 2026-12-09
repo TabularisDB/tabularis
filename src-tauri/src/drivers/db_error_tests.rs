@@ -114,3 +114,24 @@ fn sqlite_memory_and_file_uris_are_not_stat_targets() {
     assert_eq!(sqlite_on_disk_path("  "), None);
     assert_eq!(sqlite_on_disk_path("/tmp/app.db"), Some("/tmp/app.db"));
 }
+
+#[test]
+fn a_home_prefix_expands_before_the_sqlite_file_is_checked() {
+    let home = std::path::PathBuf::from("/home/dev");
+    let expand = |database| {
+        crate::sqlite_database::expand_sqlite_filename_with_home(
+            sqlite_on_disk_path(database).unwrap(),
+            Some(&home),
+        )
+    };
+    assert_eq!(expand("~/db.sqlite"), home.join("db.sqlite"));
+    assert_eq!(expand("~\\db.sqlite"), home.join("db.sqlite"));
+    assert_eq!(
+        crate::sqlite_database::expand_sqlite_filename_with_home(
+            sqlite_on_disk_path("/tmp/app.db").unwrap(),
+            None,
+        ),
+        std::path::PathBuf::from("/tmp/app.db")
+    );
+    assert!(sqlite_ping_path(":memory:").is_none());
+}

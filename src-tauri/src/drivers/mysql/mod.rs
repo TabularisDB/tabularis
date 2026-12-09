@@ -2276,22 +2276,26 @@ impl DatabaseDriver for MysqlDriver {
             return Err("No active connection pool".into());
         }
         let pool = crate::pool_manager::get_mysql_pool_with_id(params, conn_id).await?;
-        let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
         // COM_PING does not touch the current schema, so it still succeeds
         // after that database has been dropped. `USE` fails with errno 1049
         // when the schema is gone and is a no-op when it is still selected.
+        // MySQL rejects `USE` in the prepared-statement protocol (server
+        // error 1295), the same constraint as `ALTER VIEW` / `DROP VIEW`,
+        // so this goes through the text protocol.
         let database = params.database.primary();
-        if !database.is_empty() {
+        if database.is_empty() {
+            let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+            sqlx::Connection::ping(&mut *conn)
+                .await
+                .map_err(|e| e.to_string())
+        } else {
             let sql = format!("USE `{}`", escape_identifier(database));
-            return sqlx::query(&sql)
-                .execute(&mut *conn)
+            sqlx::raw_sql(&sql)
+                .execute(&pool)
                 .await
                 .map(|_| ())
-                .map_err(|e| e.to_string());
+                .map_err(|e| e.to_string())
         }
-        sqlx::Connection::ping(&mut *conn)
-            .await
-            .map_err(|e| e.to_string())
     }
 
     async fn get_databases(
