@@ -2277,6 +2277,18 @@ impl DatabaseDriver for MysqlDriver {
         }
         let pool = crate::pool_manager::get_mysql_pool_with_id(params, conn_id).await?;
         let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+        // COM_PING does not touch the current schema, so it still succeeds
+        // after that database has been dropped. `USE` fails with errno 1049
+        // when the schema is gone and is a no-op when it is still selected.
+        let database = params.database.primary();
+        if !database.is_empty() {
+            let sql = format!("USE `{}`", escape_identifier(database));
+            return sqlx::query(&sql)
+                .execute(&mut *conn)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+        }
         sqlx::Connection::ping(&mut *conn)
             .await
             .map_err(|e| e.to_string())

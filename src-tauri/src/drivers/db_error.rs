@@ -1,0 +1,173 @@
+//! Structured classification of driver failures that otherwise collapse into
+//! one string. A missing database (MySQL 1049/1046, Postgres SQLSTATE 3D000,
+//! SQLite unable-to-open) has to stay distinct from a typo and from a server
+//! that cannot be reached.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DbErrorClass {
+    /// The named database, catalog, or SQLite file is gone.
+    /// `database` is `None` when the server did not name it (MySQL 1046,
+    /// SQLite's unable-to-open). Callers then use the database the operation
+    /// was aimed at.
+    DatabaseNotFound {
+        database: Option<String>,
+    },
+    Other,
+}
+
+/// Classify the string a driver already produced.
+///
+/// Built-in drivers format sqlx errors as `1049 (42000): …` and
+/// `(code: 14) unable to open database file`. Plugin drivers (Postgres is no
+/// longer built in) return their own text; SQLSTATE `3D000` and
+/// `database "…" does not exist` are recognized there.
+pub fn classify_message(message: &str) -> DbErrorClass {
+    if has_errno(message, "1049") || contains_ignore_ascii_case(message, "unknown database") {
+        return DbErrorClass::DatabaseNotFound {
+            database: unknown_database_name(message),
+        };
+    }
+    if has_errno(message, "1046") || contains_ignore_ascii_case(message, "no database selected") {
+        return DbErrorClass::DatabaseNotFound { database: None };
+    }
+    if let Some(database) = database_does_not_exist(message) {
+        return DbErrorClass::DatabaseNotFound {
+            database: Some(database),
+        };
+    }
+    if has_sqlstate(message, "3D000") || contains_ignore_ascii_case(message, "invalid_catalog_name")
+    {
+        return DbErrorClass::DatabaseNotFound { database: None };
+    }
+    if contains_ignore_ascii_case(message, "unable to open database file") {
+        return DbErrorClass::DatabaseNotFound { database: None };
+    }
+    DbErrorClass::Other
+}
+
+/// The database a classified error refers to. A name inside the message wins
+/// over `fallback`, so a query that mentions a database the session did not
+/// select stays a typo. `fallback` is the operation's current database, used
+/// when the server did not include a name.
+pub fn database_from_message(message: &str, fallback: Option<&str>) -> Option<String> {
+    match classify_message(message) {
+        DbErrorClass::Other => None,
+        DbErrorClass::DatabaseNotFound { database } => database
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| non_empty(fallback)),
+    }
+}
+
+/// Filesystem path a SQLite ping should stat. In-memory databases have no
+/// file; `COM_PING`-style pings of those keep using the open handle.
+pub fn sqlite_on_disk_path(database: &str) -> Option<&str> {
+    let name = database.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower == ":memory:" || lower.contains("mode=memory") {
+        return None;
+    }
+    // `file:` URIs are not a plain path. The open handle still answers a
+    // ping; callers leave those on the existing check.
+    if lower.starts_with("file:") {
+        return None;
+    }
+    Some(name)
+}
+
+fn non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+}
+
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    haystack.to_ascii_lowercase().contains(needle)
+}
+
+/// `code` as a whole token, so 1049 does not match inside 10490.
+fn has_errno(message: &str, code: &str) -> bool {
+    has_bounded_token(message, code, |byte| byte.is_ascii_digit())
+}
+
+fn has_sqlstate(message: &str, code: &str) -> bool {
+    has_bounded_token(message, code, |byte| byte.is_ascii_alphanumeric())
+}
+
+fn has_bounded_token(message: &str, token: &str, continues: impl Fn(u8) -> bool) -> bool {
+    let bytes = message.as_bytes();
+    let mut rest = message;
+    let mut offset = 0;
+    while let Some(rel) = rest.find(token) {
+        let at = offset + rel;
+        let before_ok = at == 0 || !continues(bytes[at - 1]);
+        let after = at + token.len();
+        let after_ok = after >= bytes.len() || !continues(bytes[after]);
+        if before_ok && after_ok {
+            return true;
+        }
+        let next = rel + token.len();
+        offset += next;
+        rest = &rest[next..];
+    }
+    false
+}
+
+fn unknown_database_name(message: &str) -> Option<String> {
+    let lower = message.to_ascii_lowercase();
+    let idx = lower.find("unknown database")?;
+    let rest = message[idx + "unknown database".len()..].trim();
+    let rest = rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
+    quoted_or_token(rest)
+}
+
+/// Postgres: `database "name" does not exist`.
+fn database_does_not_exist(message: &str) -> Option<String> {
+    let lower = message.to_ascii_lowercase();
+    let mut search_from = 0;
+    while let Some(rel) = lower[search_from..].find("database ") {
+        let at = search_from + rel;
+        let rest = message[at + "database ".len()..].trim_start();
+        if let Some(name) = quoted_or_token(rest) {
+            let consumed = quoted_len(rest).unwrap_or(name.len());
+            let after = rest[consumed..].trim_start();
+            if after.to_ascii_lowercase().starts_with("does not exist") {
+                return Some(name);
+            }
+        }
+        search_from = at + "database ".len();
+    }
+    None
+}
+
+fn quoted_len(text: &str) -> Option<usize> {
+    let mut chars = text.chars();
+    let quote = chars.next()?;
+    if !matches!(quote, '\'' | '"' | '`') {
+        return None;
+    }
+    let end = text[quote.len_utf8()..].find(quote)?;
+    Some(quote.len_utf8() + end + quote.len_utf8())
+}
+
+fn quoted_or_token(text: &str) -> Option<String> {
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    if matches!(first, '\'' | '"' | '`') {
+        let end = text[first.len_utf8()..].find(first)?;
+        let name = &text[first.len_utf8()..first.len_utf8() + end];
+        return (!name.is_empty()).then(|| name.to_string());
+    }
+    let name: String = text
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != ',' && *c != ';')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+#[cfg(test)]
+#[path = "db_error_tests.rs"]
+mod tests;

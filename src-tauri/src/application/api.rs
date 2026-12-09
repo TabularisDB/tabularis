@@ -412,9 +412,21 @@ impl ApplicationApi for RuntimeApplicationApi {
         context: ApplicationRequestContext,
         command: metadata::MetadataCommand,
     ) -> Result<Value, ApplicationError> {
-        metadata::execute(&self.runtime, context.session_id, command)
-            .await
-            .map_err(ApplicationError::new)
+        let connection_id = command.connection_id().to_string();
+        let database = command.database_hint().map(str::to_string);
+        let result = metadata::execute(&self.runtime, context.session_id, command).await;
+        if let Err(error) = &result {
+            super::missing_database::note_driver_failure(
+                &self.runtime,
+                &self.state,
+                context.session_id,
+                &connection_id,
+                database.as_deref(),
+                error,
+            )
+            .await;
+        }
+        result.map_err(ApplicationError::new)
     }
 
     async fn execute_database_object_command(

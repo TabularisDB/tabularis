@@ -354,6 +354,7 @@
     "manageDatabases": "데이터베이스 관리",
     "databaseSelectionUpdated": "데이터베이스 선택이 업데이트되었습니다",
     "droppedDatabasesRemoved": "서버에 더 이상 존재하지 않아 제거되었습니다: {{names}}",
+    "databaseSessionClosed": "데이터베이스 \"{{name}}\"이(가) 더 이상 없어서 이 세션을 끊었습니다. 저장된 연결은 그대로입니다.",
     "structure": "구조",
     "favorites": "즐겨찾기",
     "queryHistory": "기록",

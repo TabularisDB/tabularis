@@ -29,6 +29,8 @@ import {
     getEffectiveDatabase,
     getDatabaseList,
     reconcileDatabaseSelection,
+    decideMissingDatabase,
+    sessionDatabaseNames,
 } from '@/utils/database';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import type {TypedCommandCaller} from '@/api/contract';
@@ -2274,9 +2276,10 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
         };
     }, [client]);
 
-    // A `DROP DATABASE` that succeeded inside the app leaves the stored selection
-    // stale; the backend now says so instead of making the user press refresh
-    // (#525).
+    // A `DROP DATABASE` inside the app, or a driver error / health check that
+    // says the database is gone (#525, #526). The named database is pruned
+    // from a multi-database session. When it was the only one, the session is
+    // closed and the saved connection is left unchanged.
     //
     // Only the main window acts on it. `emit` broadcasts to every window and each
     // one mounts its own provider, but reconciling persists through
@@ -2285,6 +2288,14 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     // changes. The main window is the stable anchor: dedicated connection windows
     // close with their connection. Other windows pick the change up on their next
     // refresh.
+    const disconnectRef = useRef(disconnect);
+    disconnectRef.current = disconnect;
+    const setSelectedDatabasesRef = useRef(setSelectedDatabases);
+    setSelectedDatabasesRef.current = setSelectedDatabases;
+    const showToastRef = useRef(showToast);
+    showToastRef.current = showToast;
+    const translateRef = useRef(t);
+    translateRef.current = t;
     useEffect(() => {
         if (
             detectPlatformEnvironment() === 'tauri' &&
@@ -2293,6 +2304,61 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             return;
         }
         const unlisten = client.subscribe('database-dropped', (payload) => {
+            const data = connectionDataMapRef.current[payload.connectionId];
+            const selected = data
+                ? sessionDatabaseNames(data.selectedDatabases, data.databaseName)
+                : [];
+            const decision = decideMissingDatabase(
+                selected,
+                payload.database,
+                data?.allDatabasesMode === true,
+            );
+            if (decision.kind === 'tear-down') {
+                showToastRef.current(
+                    translateRef.current('sidebar.databaseSessionClosed', {name: payload.database}),
+                    {
+                        title: translateRef.current('sidebar.databaseSelectionUpdated'),
+                        kind: 'warning',
+                    },
+                );
+                void disconnectRef.current(payload.connectionId);
+                return;
+            }
+            if (decision.kind === 'prune') {
+                if (decision.persist) {
+                    setSelectedDatabasesRef.current(decision.remaining, payload.connectionId);
+                } else if (data) {
+                    updateConnectionData(payload.connectionId, {
+                        selectedDatabases: decision.remaining,
+                        databaseDataMap: Object.fromEntries(
+                            Object.entries(data.databaseDataMap).filter(([db]) =>
+                                decision.remaining.includes(db),
+                            ),
+                        ),
+                        nestedDatabaseDataMap: Object.fromEntries(
+                            Object.entries(data.nestedDatabaseDataMap).filter(([db]) =>
+                                decision.remaining.includes(db),
+                            ),
+                        ),
+                    });
+                }
+                showToastRef.current(
+                    translateRef.current('sidebar.droppedDatabasesRemoved', {
+                        names: payload.database,
+                    }),
+                    {
+                        title: translateRef.current('sidebar.databaseSelectionUpdated'),
+                        kind: 'warning',
+                    },
+                );
+                void client
+                    .call('log_frontend_event', {
+                        level: 'warn',
+                        message: `Removed ${payload.database} from the open session (no longer on the server)`,
+                    })
+                    .catch(() => {});
+                return;
+            }
             void refreshDatabaseSelectionRef.current(payload.connectionId, {
                 notifyWhenUnchanged: false,
             });
@@ -2300,7 +2366,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
         return () => {
             unlisten.then((fn) => fn());
         };
-    }, [client]);
+    }, [client, updateConnectionData]);
 
     // Connection Group methods
     const createGroup = useCallback(

@@ -1,12 +1,13 @@
 use crate::application::connection_lifecycle::{
-    auto_reconnect_for_tick, tunnel_discards, ConnectionLifecycle, ConnectionLifecycleEvent,
-    HealthTracker, PingOutcome, PingVerdict, TickPing, CONNECTION_LIFECYCLE_EVENT,
-    POOL_CLOSE_TIMEOUT, RECONNECT_TIMEOUT,
+    auto_reconnect_for_tick, outcome_from_ping_error, tunnel_discards, ConnectionLifecycle,
+    ConnectionLifecycleEvent, HealthTracker, PingOutcome, PingVerdict, TickPing,
+    CONNECTION_LIFECYCLE_EVENT, POOL_CLOSE_TIMEOUT, RECONNECT_TIMEOUT,
 };
 use crate::application::tunnels::{discard_ssh_tunnel, ssh_tunnel_lease, TunnelLease};
 pub(crate) use crate::health_check::*;
 use std::time::{Duration, SystemTime};
 use tauri::Emitter;
+use tauri::Manager;
 use tokio::sync::oneshot;
 
 /// Broadcast the current active-connection set to all windows.
@@ -100,7 +101,9 @@ async fn ping_all_connections(app: &tauri::AppHandle, tracker: &mut HealthTracke
     let tick: Vec<TickPing> = results
         .into_iter()
         .map(|(connection_id, lease, outcome)| TickPing {
-            verdict: tracker.record(&connection_id, outcome == PingOutcome::Ok),
+            // A missing database answered. Only a dead link counts toward
+            // tearing the whole connection down.
+            verdict: tracker.record(&connection_id, !outcome.is_link_failure()),
             connection_id,
             lease,
             outcome,
@@ -126,6 +129,19 @@ async fn ping_all_connections(app: &tauri::AppHandle, tracker: &mut HealthTracke
 
     for ping in tick {
         let conn_id = ping.connection_id;
+        if let Some(database) = ping.outcome.missing_database().map(str::to_string) {
+            log::warn!(
+                "Health check: database {database} on {conn_id} is gone; pruning or ending the session"
+            );
+            let runtime = (*app.state::<crate::runtime::RuntimeContext>()).clone();
+            let app_state =
+                (*app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>()).clone();
+            crate::application::missing_database::note_missing_database(
+                &runtime, &app_state, None, &conn_id, &database,
+            )
+            .await;
+            continue;
+        }
         let Some(err) = ping.outcome.error() else {
             continue;
         };
@@ -284,7 +300,7 @@ async fn ping_single_connection(
 
     let outcome = match tokio::time::timeout(PING_TIMEOUT, driver.ping(&params)).await {
         Ok(Ok(())) => PingOutcome::Ok,
-        Ok(Err(err)) => PingOutcome::Error(err),
+        Ok(Err(err)) => outcome_from_ping_error(params.database.primary(), &err),
         Err(_) => PingOutcome::TimedOut,
     };
     (lease, outcome)

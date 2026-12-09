@@ -413,6 +413,7 @@
     "manageDatabases": "Gestisci Database",
     "databaseSelectionUpdated": "Selezione database aggiornata",
     "droppedDatabasesRemoved": "Rimossi perché non più presenti sul server: {{names}}",
+    "databaseSessionClosed": "Il database \"{{name}}\" non esiste più, quindi questa sessione è stata chiusa. La connessione salvata è invariata.",
     "structure": "Struttura",
     "favorites": "Preferiti",
     "queryHistory": "Cronologia",

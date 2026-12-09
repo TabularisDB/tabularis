@@ -388,6 +388,7 @@
     "manageDatabases": "データベースを管理",
     "databaseSelectionUpdated": "データベースの選択を更新しました",
     "droppedDatabasesRemoved": "サーバーに存在しないため削除されました: {{names}}",
+    "databaseSessionClosed": "データベース「{{name}}」はもう存在しないため、このセッションを切断しました。保存済みの接続は変更していません。",
     "structure": "構造",
     "favorites": "お気に入り",
     "queryHistory": "履歴",

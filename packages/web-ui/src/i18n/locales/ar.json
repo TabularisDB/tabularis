@@ -388,6 +388,7 @@
     "manageDatabases": "إدارة قواعد البيانات",
     "databaseSelectionUpdated": "تم تحديث تحديد قواعد البيانات",
     "droppedDatabasesRemoved": "تمت الإزالة لعدم وجودها على الخادم بعد الآن: {{names}}",
+    "databaseSessionClosed": "قاعدة البيانات \"{{name}}\" لم تعد موجودة، لذا أُغلقت هذه الجلسة. الاتصال المحفوظ لم يتغير.",
     "structure": "البنية",
     "favorites": "المفضلة",
     "queryHistory": "المحفوظات",

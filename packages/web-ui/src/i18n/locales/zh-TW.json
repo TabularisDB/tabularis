@@ -388,6 +388,7 @@
         "manageDatabases": "管理資料庫",
         "databaseSelectionUpdated": "資料庫選擇已更新",
         "droppedDatabasesRemoved": "已移除伺服器上不再存在的資料庫：{{names}}",
+        "databaseSessionClosed": "資料庫「{{name}}」已不存在，因此本次工作階段已中斷。已儲存的連線未變更。",
         "structure": "結構",
         "favorites": "收藏",
         "queryHistory": "歷史",

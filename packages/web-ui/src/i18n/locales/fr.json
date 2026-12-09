@@ -388,6 +388,7 @@
     "manageDatabases": "Gérer les bases de données",
     "databaseSelectionUpdated": "Sélection des bases de données mise à jour",
     "droppedDatabasesRemoved": "Supprimées car absentes du serveur : {{names}}",
+    "databaseSessionClosed": "La base « {{name}} » n'existe plus : cette session a été fermée. La connexion enregistrée est inchangée.",
     "structure": "Structure",
     "favorites": "Favoris",
     "queryHistory": "Historique",

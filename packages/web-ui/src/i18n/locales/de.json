@@ -405,6 +405,7 @@
     "manageDatabases": "Datenbanken verwalten",
     "databaseSelectionUpdated": "Datenbankauswahl aktualisiert",
     "droppedDatabasesRemoved": "Entfernt, da nicht mehr auf dem Server vorhanden: {{names}}",
+    "databaseSessionClosed": "Die Datenbank „{{name}}“ existiert nicht mehr, daher wurde diese Sitzung getrennt. Die gespeicherte Verbindung bleibt unverändert.",
     "structure": "Struktur",
     "favorites": "Favoriten",
     "queryHistory": "Verlauf",
