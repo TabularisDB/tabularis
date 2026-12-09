@@ -59,7 +59,7 @@ pub fn database_from_message(message: &str, fallback: Option<&str>) -> Option<St
 }
 
 /// Filesystem path a SQLite ping should stat. In-memory databases have no
-/// file; `COM_PING`-style pings of those keep using the open handle.
+/// file; those pings keep using the open handle.
 pub fn sqlite_on_disk_path(database: &str) -> Option<&str> {
     let name = database.trim();
     if name.is_empty() {
@@ -75,6 +75,13 @@ pub fn sqlite_on_disk_path(database: &str) -> Option<&str> {
         return None;
     }
     Some(name)
+}
+
+/// Path the SQLite ping stats. `~/` and `~\` expand the same way the pool
+/// opens the file (`expand_sqlite_filename`); anything else is unchanged.
+pub fn sqlite_ping_path(database: &str) -> Option<std::path::PathBuf> {
+    let logical = sqlite_on_disk_path(database)?;
+    Some(crate::sqlite_database::expand_sqlite_filename(logical))
 }
 
 fn non_empty(value: Option<&str>) -> Option<String> {

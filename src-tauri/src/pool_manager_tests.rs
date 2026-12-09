@@ -1040,4 +1040,60 @@ mod bounded_close_tests {
             close_pools_for_connection_id_within("sqlite", &conn_id, Duration::from_secs(5)).await
         );
     }
+
+    #[tokio::test]
+    async fn closing_a_pruned_primary_pool_does_not_hold_the_pool_map() {
+        use crate::pool_manager::close_database_pool;
+        use std::time::Instant;
+
+        let kept = NamedTempFile::new().expect("temp file");
+        let pruned = NamedTempFile::new().expect("temp file");
+        let pruned_id = format!("pruned-primary-{}", ulid::Ulid::new());
+        let kept_id = format!("kept-primary-{}", ulid::Ulid::new());
+        let pruned_params = ConnectionParams {
+            driver: "sqlite".to_string(),
+            database: DatabaseSelection::Single(pruned.path().to_str().unwrap().to_string()),
+            connection_id: Some(pruned_id.clone()),
+            ..Default::default()
+        };
+        let kept_params = ConnectionParams {
+            driver: "sqlite".to_string(),
+            database: DatabaseSelection::Single(kept.path().to_str().unwrap().to_string()),
+            connection_id: Some(kept_id.clone()),
+            ..Default::default()
+        };
+        let pruned_pool = get_sqlite_pool_with_id(&pruned_params, Some(&pruned_id))
+            .await
+            .unwrap();
+        let checked_out = pruned_pool.acquire().await.unwrap();
+        get_sqlite_pool_with_id(&kept_params, Some(&kept_id))
+            .await
+            .unwrap();
+
+        let started = Instant::now();
+        let close = tokio::spawn({
+            let params = pruned_params.clone();
+            async move { close_database_pool(&params, params.database.primary()).await }
+        });
+        let fresh = tokio::time::timeout(
+            Duration::from_secs(2),
+            get_sqlite_pool_with_id(&kept_params, Some(&kept_id)),
+        )
+        .await
+        .expect("another pool can be opened while the pruned pool is closing");
+        fresh.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "pool map stayed locked for {:?}",
+            started.elapsed()
+        );
+        assert!(has_pool(&kept_params, Some(&kept_id)).await);
+
+        close.await.unwrap();
+        assert!(!has_pool(&pruned_params, Some(&pruned_id)).await);
+        drop(checked_out);
+        assert!(
+            close_pools_for_connection_id_within("sqlite", &kept_id, Duration::from_secs(5)).await
+        );
+    }
 }
