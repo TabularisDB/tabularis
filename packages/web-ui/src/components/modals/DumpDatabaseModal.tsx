@@ -1,4 +1,5 @@
-import {useState, useEffect, useMemo, useRef} from 'react';
+import {useState, useEffect, useId, useMemo, useRef} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {useAlert} from '@/hooks/useAlert';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -54,6 +55,7 @@ export const DumpDatabaseModal = ({
     const {showAlert} = useAlert();
     const [includeStructure, setIncludeStructure] = useState(true);
     const [sqlCapabilities, setSqlCapabilities] = useState<DatabaseSqlCapabilities | null>(null);
+    const formatSelectId = useId();
     const [format, setFormat] = useState('sql');
     const nativeBackupSpec = declaredNativeBackup(sqlCapabilities);
     const nativeBackup = nativeBackupSpec != null && format === nativeBackupSpec.format;
@@ -271,22 +273,23 @@ export const DumpDatabaseModal = ({
 
                 <div className="p-4 flex-1 overflow-y-auto flex flex-col gap-4">
                     {nativeBackupSpec && (
-                        <label className="flex flex-col gap-2 text-sm">
-                            {t('dump.format', 'Backup format')}
-                            <select
+                        <div className="flex flex-col gap-2 text-sm">
+                            <label htmlFor={formatSelectId}>
+                                {t('dump.format', 'Backup format')}
+                            </label>
+                            <Select
+                                id={formatSelectId}
+                                ariaLabel={t('dump.format', 'Backup format')}
                                 value={format}
                                 disabled={isExporting}
-                                onChange={(event) => setFormat(event.target.value)}
-                                className="bg-surface-secondary border border-default rounded px-3 py-2 text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                            >
-                                <option value="sql">
-                                    {t('dump.sqlFormat', 'SQL script (.sql)')}
-                                </option>
-                                <option value={nativeBackupSpec.format}>
-                                    {nativeBackupSpec.label}
-                                </option>
-                            </select>
-                        </label>
+                                onChange={setFormat}
+                                options={['sql', nativeBackupSpec.format]}
+                                labels={{
+                                    sql: t('dump.sqlFormat', 'SQL script (.sql)'),
+                                    [nativeBackupSpec.format]: nativeBackupSpec.label,
+                                }}
+                            />
+                        </div>
                     )}
                     {nativeBackup && nativeBackupSpec.description && (
                         <p className="text-sm text-muted">{nativeBackupSpec.description}</p>

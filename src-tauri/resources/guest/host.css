@@ -574,6 +574,9 @@
   .z-\[201\] {
     z-index: 201;
   }
+  .z-\[300\] {
+    z-index: 300;
+  }
   .z-\[9999\] {
     z-index: 9999;
   }
@@ -1390,6 +1393,9 @@
   .w-\[min\(640px\,calc\(100vw-2rem\)\)\] {
     width: min(640px, calc(100vw - 2rem));
   }
+  .w-auto {
+    width: auto;
+  }
   .w-fit {
     width: -moz-fit-content;
     width: fit-content;
@@ -1568,6 +1574,12 @@
   }
   .min-w-\[3\.25rem\] {
     min-width: 3.25rem;
+  }
+  .min-w-\[6rem\] {
+    min-width: 6rem;
+  }
+  .min-w-\[8rem\] {
+    min-width: 8rem;
   }
   .min-w-\[14px\] {
     min-width: 14px;
@@ -3456,9 +3468,6 @@
   .pr-3\.5 {
     padding-right: calc(var(--spacing) * 3.5);
   }
-  .pr-4 {
-    padding-right: calc(var(--spacing) * 4);
-  }
   .pr-5 {
     padding-right: calc(var(--spacing) * 5);
   }
@@ -3792,12 +3801,6 @@
       color: color-mix(in oklab, var(--color-accent-warning) 90%, transparent);
     }
   }
-  .text-accent\/50 {
-    color: var(--color-accent);
-    @supports (color: color-mix(in lab, red, red)) {
-      color: color-mix(in oklab, var(--color-accent) 50%, transparent);
-    }
-  }
   .text-accent\/70 {
     color: var(--color-accent);
     @supports (color: color-mix(in lab, red, red)) {
@@ -3808,12 +3811,6 @@
     color: var(--color-accent);
     @supports (color: color-mix(in lab, red, red)) {
       color: color-mix(in oklab, var(--color-accent) 80%, transparent);
-    }
-  }
-  .text-accent\/90 {
-    color: var(--color-accent);
-    @supports (color: color-mix(in lab, red, red)) {
-      color: color-mix(in oklab, var(--color-accent) 90%, transparent);
     }
   }
   .text-base {
@@ -4231,6 +4228,9 @@
   }
   .outline-accent-primary {
     outline-color: var(--color-accent-primary);
+  }
+  .outline-focus {
+    outline-color: var(--color-focus);
   }
   .blur {
     --tw-blur: blur(8px);
@@ -4747,10 +4747,22 @@
       inset: calc(var(--spacing) * 0);
     }
   }
+  .before\:inset-y-1 {
+    &::before {
+      content: var(--tw-content);
+      inset-block: calc(var(--spacing) * 1);
+    }
+  }
   .before\:top-2 {
     &::before {
       content: var(--tw-content);
       top: calc(var(--spacing) * 2);
+    }
+  }
+  .before\:left-0 {
+    &::before {
+      content: var(--tw-content);
+      left: calc(var(--spacing) * 0);
     }
   }
   .before\:left-1\.5 {
@@ -4771,10 +4783,22 @@
       height: calc(var(--spacing) * 1.5);
     }
   }
+  .before\:w-0\.5 {
+    &::before {
+      content: var(--tw-content);
+      width: calc(var(--spacing) * 0.5);
+    }
+  }
   .before\:w-1\.5 {
     &::before {
       content: var(--tw-content);
       width: calc(var(--spacing) * 1.5);
+    }
+  }
+  .before\:rounded {
+    &::before {
+      content: var(--tw-content);
+      border-radius: 0.25rem;
     }
   }
   .before\:rounded-full {
@@ -4866,6 +4890,12 @@
       @supports (color: color-mix(in lab, red, red)) {
         background-color: color-mix(in srgb,var(--surface-secondary) 40%,var(--bg-elevated));
       }
+    }
+  }
+  .before\:bg-accent {
+    &::before {
+      content: var(--tw-content);
+      background-color: var(--color-accent);
     }
   }
   .before\:bg-accent-primary\/60 {
@@ -5280,16 +5310,6 @@
         border-color: var(--color-default);
         @supports (color: color-mix(in lab, red, red)) {
           border-color: color-mix(in oklab, var(--color-default) 50%, transparent);
-        }
-      }
-    }
-  }
-  .hover\:border-default\/80 {
-    &:hover {
-      @media (hover: hover) {
-        border-color: var(--color-default);
-        @supports (color: color-mix(in lab, red, red)) {
-          border-color: color-mix(in oklab, var(--color-default) 80%, transparent);
         }
       }
     }
@@ -6876,6 +6896,11 @@
   }
   .\@\[800px\]\:inline {
     @container (width >= 800px) {
+      display: inline;
+    }
+  }
+  .\@\[960px\]\:inline {
+    @container (width >= 960px) {
       display: inline;
     }
   }

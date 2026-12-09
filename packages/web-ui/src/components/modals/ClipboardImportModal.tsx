@@ -60,6 +60,24 @@ class NoImportDataError extends Error {}
 type ImportMode = 'create' | 'append';
 type IfExistsStrategy = 'fail' | 'append' | 'replace';
 
+/** The columns and keys of the table at `destination`, once they have loaded. */
+interface TargetTable {
+    destination: string;
+    columns: TableColumn[];
+    keys: string[][];
+}
+
+const NO_TARGET: TargetTable = {destination: '', columns: [], keys: []};
+
+/** The row mode and key chosen for the table at `destination`. */
+interface RowChoice {
+    destination: string;
+    mode: ImportRowMode;
+    keyIndex: number;
+}
+
+const NO_ROW_CHOICE: RowChoice = {destination: '', mode: 'insert', keyIndex: 0};
+
 interface ClipboardImportModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -101,10 +119,8 @@ export function ClipboardImportModal({
     const [ifExists, setIfExists] = useState<IfExistsStrategy>('fail');
     const [existingTables, setExistingTables] = useState<string[]>([]);
     const [maximizedPane, setMaximizedPane] = useState<'schema' | 'preview' | null>(null);
-    const [targetColumns, setTargetColumns] = useState<TableColumn[]>([]);
-    const [tableKeys, setTableKeys] = useState<string[][]>([]);
-    const [rowMode, setRowMode] = useState<ImportRowMode>('insert');
-    const [keyIndex, setKeyIndex] = useState(0);
+    const [target, setTarget] = useState<TargetTable>(NO_TARGET);
+    const [rowChoice, setRowChoice] = useState<RowChoice>(NO_ROW_CHOICE);
 
     const sourceRequest = useRef(0);
     const invalidateSource = useCallback(() => {
@@ -248,23 +264,42 @@ export function ClipboardImportModal({
             setIfExists('fail');
             setWarningsExpanded(false);
             setMaximizedPane(null);
-            setTargetColumns([]);
-            setTableKeys([]);
+            setTarget(NO_TARGET);
+            setRowChoice(NO_ROW_CHOICE);
             readClipboard();
             loadTables();
         }
         return invalidateSource;
     }, [isOpen, readClipboard, loadTables, invalidateSource]);
 
+    // The existing table an append writes to. The columns, keys and row mode
+    // below belong to one destination, so a change of table never shows or
+    // sends the previous table's keys while the new ones load.
+    const destination =
+        importMode === 'append' && tableExists && activeConnectionId
+            ? JSON.stringify([activeConnectionId, targetSchema ?? null, tableName.trim()])
+            : '';
+    const loadedTarget = destination !== '' && target.destination === destination ? target : NO_TARGET;
+    const targetColumns = loadedTarget.columns;
+    const tableKeys = loadedTarget.keys;
+    const rowMode = rowChoice.destination === destination ? rowChoice.mode : 'insert';
+    const keyIndex = rowChoice.destination === destination ? rowChoice.keyIndex : 0;
+    const setRowMode = (mode: ImportRowMode) =>
+        setRowChoice((c) => ({
+            destination,
+            mode,
+            keyIndex: c.destination === destination ? c.keyIndex : 0,
+        }));
+    const setKeyIndex = (index: number) =>
+        setRowChoice((c) => ({
+            destination,
+            mode: c.destination === destination ? c.mode : 'insert',
+            keyIndex: index,
+        }));
+
     // Fetch the columns and keys of the existing target table when append mode is active.
     useEffect(() => {
-        setRowMode('insert');
-        setKeyIndex(0);
-        if (importMode !== 'append' || !tableExists || !activeConnectionId) {
-            setTargetColumns([]);
-            setTableKeys([]);
-            return;
-        }
+        if (!destination || !activeConnectionId) return;
         let cancelled = false;
         (async () => {
             const request = {
@@ -278,18 +313,16 @@ export function ClipboardImportModal({
                     client.call('get_indexes', request).catch(() => []),
                 ]);
                 if (cancelled) return;
-                setTargetColumns(cols);
-                setTableKeys(importKeys(cols, indexes));
+                setTarget({destination, columns: cols, keys: importKeys(cols, indexes)});
             } catch {
                 if (cancelled) return;
-                setTargetColumns([]);
-                setTableKeys([]);
+                setTarget({destination, columns: [], keys: []});
             }
         })();
         return () => {
             cancelled = true;
         };
-    }, [client, importMode, tableExists, tableName, activeConnectionId, targetSchema]);
+    }, [client, destination, tableName, activeConnectionId, targetSchema]);
 
     // Auto-map parsed columns to target columns by name (case-insensitive) when
     // entering append mode or when the target column list changes.

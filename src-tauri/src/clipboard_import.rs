@@ -414,7 +414,10 @@ async fn write_rows_by_key(
     let names: Vec<String> = req.columns.iter().map(|c| c.name.clone()).collect();
     let key = import_row_modes::check(req.row_mode, &req.key_columns, &names, &keys, &req.rows)?;
     let dialect = drv.manifest().capabilities.sql_dialect;
-    let strategy = import_row_modes::strategy(dialect, keys.len() == 1);
+    let strategy = import_row_modes::strategy(
+        dialect,
+        keys.len() == 1 && import_row_modes::has_one_unique_index(&table_columns, &indexes),
+    );
     let columns: Vec<String> = names.iter().map(|n| quote_identifier(n, quote)).collect();
 
     let (mut inserted, mut updated, mut skipped) = (0, 0, 0);

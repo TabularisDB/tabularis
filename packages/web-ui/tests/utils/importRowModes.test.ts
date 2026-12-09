@@ -41,10 +41,11 @@ describe('importKeys', () => {
         ]);
     });
 
-    it('leaves out plain and expression indexes', () => {
+    it('leaves out plain, expression and partial indexes', () => {
         const indexes = [
             index('ix_email', 'email', {is_unique: false}),
             index('uq_lower', 'lower(email)', {is_expression: true}),
+            index('uq_active_email', 'email', {is_partial: true}),
         ];
 
         expect(importKeys([column('id', true), column('email')], indexes)).toEqual([['id']]);

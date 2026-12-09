@@ -354,4 +354,33 @@ describe('ClipboardImportModal row modes', () => {
 
         expect(await screen.findByText('clipboardImport.successByKey')).toBeInTheDocument();
     });
+
+    it('does not offer the previous table\'s keys while another table loads', async () => {
+        let resolveOrders: (columns: ReturnType<typeof tableColumn>[]) => void = () => {};
+        invokeMock.mockImplementation(async (command, args) => {
+            if (command === 'get_tables') return [{name: 'items'}, {name: 'orders'}];
+            if (command === 'get_columns') {
+                if ((args as {tableName: string}).tableName === 'orders')
+                    return new Promise((resolve) => {
+                        resolveOrders = resolve;
+                    });
+                return [tableColumn('sku', true), tableColumn('name')];
+            }
+            return [];
+        });
+        await appendToItems();
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowModeUpdate'}));
+
+        fireEvent.click(screen.getByRole('button', {name: 'items'}));
+        fireEvent.click(await screen.findByRole('button', {name: 'orders'}));
+
+        await waitFor(() =>
+            expect(screen.queryByRole('button', {name: 'clipboardImport.rowMode'})).toBeNull(),
+        );
+        await act(async () => resolveOrders([tableColumn('sku', true), tableColumn('name')]));
+        expect(
+            await screen.findByRole('button', {name: 'clipboardImport.rowMode'}),
+        ).toHaveTextContent('clipboardImport.rowModeInsert');
+    });
 });

@@ -10,7 +10,7 @@ const sameColumns = (a: string[], b: string[]) =>
 
 /**
  * The keys an import can match rows by: the primary key, then each unique
- * index that lists only columns. Mirrors `unique_keys` in
+ * index that lists only columns and is not partial. Mirrors `unique_keys` in
  * `src-tauri/src/application/import_row_modes.rs`, which checks the key again.
  */
 export function importKeys(columns: TableColumn[], indexes: Index[]): string[][] {
@@ -22,7 +22,7 @@ export function importKeys(columns: TableColumn[], indexes: Index[]): string[][]
     ];
     for (const name of names) {
         const parts = indexes.filter((i) => i.name === name);
-        if (parts.some((i) => i.is_expression)) continue;
+        if (parts.some((i) => i.is_expression || i.is_partial)) continue;
         const key = [...parts]
             .sort((a, b) => (a.seq_in_index ?? 0) - (b.seq_in_index ?? 0))
             .map((i) => i.column_name);

@@ -720,6 +720,7 @@ pub async fn get_indexes(
                     0
                 }) as i32,
                 is_expression,
+                is_partial: false,
             }
         })
         .collect())
@@ -2133,6 +2134,7 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    table_copy: false,
                     table_export: None,
                     table_import: None,
                     triggers: true,

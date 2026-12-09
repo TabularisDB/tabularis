@@ -54,7 +54,9 @@ pub fn strategy(dialect: Option<SqlDialect>, key_is_only_unique: bool) -> Strate
 }
 
 /// The table's unique keys: its primary key, then each unique index that
-/// lists only columns, each as its column names.
+/// lists only columns and covers every row, each as its column names. A
+/// partial index is left out because `ON CONFLICT` only infers it when the
+/// statement repeats its `WHERE` clause.
 pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String>> {
     let mut keys = Vec::new();
     let primary: Vec<String> = columns
@@ -73,7 +75,7 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
     }
     for name in names {
         let mut parts: Vec<&Index> = indexes.iter().filter(|i| i.name == name).collect();
-        if parts.iter().any(|i| i.is_expression) {
+        if parts.iter().any(|i| i.is_expression || i.is_partial) {
             continue;
         }
         parts.sort_by_key(|i| i.seq_in_index);
@@ -83,6 +85,22 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
         }
     }
     keys
+}
+
+/// Whether the table has at most one primary or unique index, counting the
+/// expression and partial ones that [`unique_keys`] leaves out: MySQL's
+/// `ON DUPLICATE KEY UPDATE` reacts to a duplicate in any of them.
+pub fn has_one_unique_index(columns: &[TableColumn], indexes: &[Index]) -> bool {
+    let mut names: HashSet<&str> = indexes
+        .iter()
+        .filter(|i| i.is_unique || i.is_primary)
+        .map(|i| i.name.as_str())
+        .collect();
+    if columns.iter().any(|c| c.is_pk) && !indexes.iter().any(|i| i.is_primary) {
+        // A primary key the driver lists among the columns only.
+        names.insert("");
+    }
+    names.len() <= 1
 }
 
 fn same_columns(a: &[String], b: &[String]) -> bool {

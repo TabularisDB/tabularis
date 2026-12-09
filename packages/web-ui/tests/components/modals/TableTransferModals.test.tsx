@@ -1,4 +1,5 @@
 import {StrictMode} from 'react';
+import {chooseOption, openSelect} from '../../support/select';
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {ExportTableModal} from '@/components/modals/ExportTableModal';
@@ -268,9 +269,10 @@ describe('ImportTableModal', () => {
         fireEvent.change(screen.getByLabelText('tableTransfer.schema'), {
             target: {value: 'staging'},
         });
-        fireEvent.change(screen.getByLabelText('tableTransfer.ifExists'), {
-            target: {value: 'append'},
-        });
+        chooseOption(
+            screen.getByLabelText('tableTransfer.ifExists'),
+            'tableTransfer.ifExistsAppend',
+        );
         await act(async () => {
             fireEvent.click(screen.getByRole('button', {name: 'tableTransfer.import'}));
         });
@@ -340,6 +342,7 @@ describe('ImportTableModal', () => {
         expect(
             await screen.findByText('tableTransfer.generatedStructureWarning'),
         ).toBeInTheDocument();
+        openSelect(screen.getByLabelText('tableTransfer.ifExists'));
         expect(
             screen.queryByRole('option', {name: 'tableTransfer.ifExistsAppend'}),
         ).not.toBeInTheDocument();

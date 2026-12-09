@@ -1,4 +1,5 @@
 import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {chooseOption} from '../../support/select';
 import {invoke} from '@tauri-apps/api/core';
 import {useRef, useState, type ComponentProps, type ComponentType} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
@@ -763,8 +764,10 @@ describe('DataGrid replace in loaded results (#1710)', () => {
             openReplace('review');
             fireEvent.click(findButton('wholeCell'));
             expect(findButton('wholeCell')).toHaveAttribute('aria-pressed', 'true');
-            const scope = screen.getByRole('combobox', {name: 'dataGrid.find.scope'});
-            fireEvent.change(scope, {target: {value: 'selected'}});
+            chooseOption(
+                screen.getByRole('button', {name: 'dataGrid.find.scope'}),
+                'dataGrid.find.selectedColumns',
+            );
             expect(findButton('replaceAll')).toBeDisabled();
             fireEvent.click(screen.getByText('note'));
             fireEvent.click(findButton('replaceAll'));

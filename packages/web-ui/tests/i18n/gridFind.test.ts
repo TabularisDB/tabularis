@@ -6,8 +6,8 @@ const locales = import.meta.glob<{default: typeof en}>('../../src/i18n/locales/*
 });
 
 describe('find in results translations', () => {
-    it('loads all thirteen supported catalogs', () => {
-        expect(Object.keys(locales)).toHaveLength(13);
+    it('loads all fourteen supported catalogs', () => {
+        expect(Object.keys(locales)).toHaveLength(14);
     });
     it.each(Object.entries(locales))(
         'covers the find bar and its shortcut in %s',

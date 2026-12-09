@@ -69,6 +69,28 @@ fn editor_minimap_survives_partial_updates_and_config_reload() {
 }
 
 #[test]
+fn interface_scale_survives_partial_updates_and_config_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime(temp.path());
+    assert!(load_config(&runtime).interface_scale.is_none());
+
+    save_config(
+        &runtime,
+        serde_json::from_value(serde_json::json!({"interfaceScale": 125})).unwrap(),
+    )
+    .unwrap();
+    save_config(
+        &runtime,
+        serde_json::from_value(serde_json::json!({"fontSize": 16})).unwrap(),
+    )
+    .unwrap();
+
+    let reloaded = load_config(&runtime);
+    assert_eq!(reloaded.interface_scale, Some(125));
+    assert_eq!(reloaded.font_size, Some(16));
+}
+
+#[test]
 fn editor_statement_run_buttons_survives_partial_updates_and_config_reload() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime(temp.path());

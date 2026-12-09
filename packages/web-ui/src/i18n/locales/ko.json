@@ -826,6 +826,8 @@
       "rowDensityCompact": "컴팩트",
       "defaultSortDirection": "기본 정렬 방향",
       "defaultSortDirectionDesc": "열 머리글을 처음 클릭했을 때의 초기 정렬 순서입니다.",
+      "rememberTableLayout": "테이블 레이아웃 기억",
+      "rememberTableLayoutDesc": "테이블을 다시 열 때 숨겨진 열, 열 너비, 정렬 순서 및 구조화된 필터를 복원합니다.",
       "sortAscending": "오름차순",
       "sortDescending": "내림차순"
     },
@@ -1184,12 +1186,6 @@
               "label": "시간대",
               "description": "연결 후 MySQL로 전송되는 세션 시간대입니다."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "풀 최대 크기",
-              "description": "풀에 유지할 PostgreSQL 연결의 최대 개수입니다."
-            }
           }
         }
       },
@@ -1211,6 +1207,7 @@
       "runQueryEditor": "쿼리 실행 (에디터에서)",
       "runAll": "모든 문 실행",
       "runAllEditor": "모든 문 실행 (에디터에서)",
+      "runStatementAndAdvance": "문 실행 후 다음 문으로 이동 (에디터에서)",
       "tabSwitcher": "탭 전환",
       "copySelection": "선택 영역 복사",
       "toggleSidebar": "사이드바 토글",
@@ -1688,7 +1685,9 @@
     "waiting": "보안 키를 기다리는 중 — 터치하여 확인하세요."
   },
   "dateInput": {
-    "useShownValue": "이 값 사용"
+    "useShownValue": "이 값 사용",
+    "day": "일",
+    "month": "월"
   },
   "dataGrid": {
     "jumpToColumn": "열로 이동",
@@ -1770,6 +1769,13 @@
     "unfreezeColumns": "열 고정 해제",
     "freezeThroughRow": "이 행까지 고정",
     "unfreezeRows": "행 고정 해제",
+    "columnOrder": {
+      "moveLeft": "컬럼을 왼쪽으로 이동",
+      "moveRight": "컬럼을 오른쪽으로 이동",
+      "moveUp": "필드를 위로 이동",
+      "moveDown": "필드를 아래로 이동",
+      "reset": "컬럼 순서 초기화"
+    },
     "columnVisibility": {
       "hideColumn": "컬럼 숨기기",
       "hideColumns_one": "컬럼 {{count}}개 숨기기",
@@ -1787,6 +1793,7 @@
       "hiddenLabel_other": "숨긴 컬럼 {{count}}개"
     },
     "resetColumnWidths": "열 너비 초기화",
+    "resetLayout": "레이아웃 초기화",
     "copySelectedColumns": "선택한 열 복사 ({{count}})",
     "copyRangeN": "범위 복사 ({{rows}}×{{cols}})",
     "copyAllRows": "모두 복사 ({{count}})",
@@ -1974,6 +1981,7 @@
     "copyWithoutComments": "주석 없이 SQL 복사",
     "runStatement": "문 실행",
     "runAll": "모두 실행",
+    "runStatementAndAdvance": "문 실행 후 다음으로 이동",
     "export": "내보내기",
     "connected": "연결됨",
     "disconnected": "연결 해제됨",
@@ -3565,55 +3573,6 @@
     },
     "title": "연결 테스트 로그",
     "showLog": "로그 보기"
-  },
-  "migration": {
-    "banner": {
-      "nudge": "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다. 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다.",
-      "nudgeWithDate": "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다({{date}} 잠정). 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다.",
-      "offline": "PostgreSQL 플러그인을 다운로드할 수 없습니다 —다음 실행 시 다시 시도합니다. 계속되면 연결이나 네트워크를 확인하세요.",
-      "reviewConnections": "연결 검토"
-    },
-    "switchToPlugin": "플러그인으로 전환",
-    "switchToBuiltin": "내장 드라이버로 되돌리기",
-    "confirm": {
-      "title": "플러그인으로 전환하시겠습니까?",
-      "message": "{{name}}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 현재 연결되어 있다면 연결이 끊기고 플러그인으로 다시 열립니다.",
-      "uriMessage": "{{name}}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 키체인에 저장된 연결 문자열은 유지되지 않습니다 —다시 연결하려면 재입력해야 합니다.",
-      "confirmLabel": "전환",
-      "confirmLabelUri": "전환 후 나중에 재입력",
-      "undoTitle": "내장 드라이버로 되돌리시겠습니까?",
-      "undoMessage": "{{name}}을(를) 내장 PostgreSQL 드라이버로 되돌리시겠습니까? 현재 연결되어 있다면 연결이 끊기고 내장 드라이버로 다시 열립니다.",
-      "undoConfirmLabel": "되돌리기"
-    },
-    "toast": {
-      "success": "{{name}}을(를) PostgreSQL 플러그인으로 전환했습니다.",
-      "connectionFailure": "플러그인을 사용하여 {{name}}에 연결할 수 없습니다: {{error}}",
-      "connectionFailurePreexisting": "{{name}}은(는) 두 드라이버 모두로 연결할 수 없습니다: {{error}}. 플러그인 문제가 아닙니다 — 플러그인으로의 전환은 유지됩니다.",
-      "processFailureWithError": "PostgreSQL 플러그인이 시작되지 않았습니다: {{error}}. {{name}}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다.",
-      "processFailure": "PostgreSQL 플러그인이 시작되지 않았습니다. {{name}}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다.",
-      "failed": "{{name}}을(를) 플러그인으로 전환할 수 없습니다: {{error}}",
-      "undo": "실행 취소",
-      "undoFailed": "{{name}}을(를) 내장 드라이버로 다시 전환할 수 없습니다: {{error}}",
-      "reportIssue": "문제 신고"
-    },
-    "checklist": {
-      "title": "연결 검토",
-      "subtitle_one": "{{count}}개 연결이 아직 내장 드라이버를 사용 중",
-      "subtitle_other": "{{count}}개 연결이 아직 내장 드라이버를 사용 중",
-      "migrateSelected_one": "선택한 {{count}}개 마이그레이션",
-      "migrateSelected_other": "선택한 {{count}}개 마이그레이션",
-      "reportThisGap": "이 문제 신고",
-      "alreadyReported": "신고됨",
-      "testing": "연결 테스트 중…",
-      "uriWarning": "키체인에 저장된 연결 문자열은 유지되지 않습니다 —마이그레이션 후 다시 입력해야 합니다.",
-      "noGaps": "검토할 연결이 없습니다.",
-      "close": "닫기",
-      "migratingNotice": "이 창을 닫아도 마이그레이션은 계속 진행됩니다.",
-      "gap": {
-        "ssl": "SSL/TLS를 사용하며, 플러그인에서 아직 지원되지 않음",
-        "connection_uri": "연결 문자열을 사용하며, 플러그인에서 아직 지원되지 않음"
-      }
-    }
   },
   "themePackages": {
     "import": "테마 가져오기",

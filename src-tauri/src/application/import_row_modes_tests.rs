@@ -208,6 +208,7 @@ fn index(name: &str, column: &str, seq: i32, unique: bool, expression: bool) -> 
         is_primary: false,
         seq_in_index: seq,
         is_expression: expression,
+        is_partial: false,
     }
 }
 
@@ -217,6 +218,7 @@ fn unique_keys_are_the_primary_key_and_column_unique_indexes() {
         column("id", true),
         column("org", false),
         column("code", false),
+        column("name", false),
     ];
     let indexes = [
         index("pk", "id", 1, true, false),
@@ -224,6 +226,10 @@ fn unique_keys_are_the_primary_key_and_column_unique_indexes() {
         index("org_code", "org", 1, true, false),
         index("lower_code", "lower(code)", 1, true, true),
         index("by_org", "org", 1, false, false),
+        Index {
+            is_partial: true,
+            ..index("active_name", "name", 1, true, false)
+        },
     ];
     assert_eq!(
         unique_keys(&columns, &indexes),
@@ -289,4 +295,26 @@ fn check_refuses_what_would_write_the_wrong_rows() {
         repeated.unwrap_err(),
         "Row 2 repeats the key of an earlier row"
     );
+}
+
+#[test]
+fn one_unique_index_counts_the_expression_and_partial_ones() {
+    let columns = [column("id", true), column("email", false)];
+    let primary = || Index {
+        is_primary: true,
+        ..index("PRIMARY", "id", 1, true, false)
+    };
+    let functional = || index("uq_lower_email", "lower(email)", 1, true, true);
+    let partial = || Index {
+        is_partial: true,
+        ..index("uq_active_email", "email", 1, true, false)
+    };
+    let plain = || index("ix_email", "email", 1, false, false);
+
+    assert!(has_one_unique_index(&columns, &[primary(), plain()]));
+    assert!(!has_one_unique_index(&columns, &[primary(), functional()]));
+    assert!(!has_one_unique_index(&columns, &[primary(), partial()]));
+    // A primary key known from the columns only still counts.
+    assert!(!has_one_unique_index(&columns, &[functional()]));
+    assert!(has_one_unique_index(&columns, &[plain()]));
 }
