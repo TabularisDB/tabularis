@@ -279,7 +279,8 @@ export function ClipboardImportModal({
         importMode === 'append' && tableExists && activeConnectionId
             ? JSON.stringify([activeConnectionId, targetSchema ?? null, tableName.trim()])
             : '';
-    const loadedTarget = destination !== '' && target.destination === destination ? target : NO_TARGET;
+    const loadedTarget =
+        destination !== '' && target.destination === destination ? target : NO_TARGET;
     const targetColumns = loadedTarget.columns;
     const tableKeys = loadedTarget.keys;
     const rowMode = rowChoice.destination === destination ? rowChoice.mode : 'insert';

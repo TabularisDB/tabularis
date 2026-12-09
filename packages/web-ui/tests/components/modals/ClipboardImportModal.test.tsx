@@ -355,7 +355,7 @@ describe('ClipboardImportModal row modes', () => {
         expect(await screen.findByText('clipboardImport.successByKey')).toBeInTheDocument();
     });
 
-    it('does not offer the previous table\'s keys while another table loads', async () => {
+    it("does not offer the previous table's keys while another table loads", async () => {
         let resolveOrders: (columns: ReturnType<typeof tableColumn>[]) => void = () => {};
         invokeMock.mockImplementation(async (command, args) => {
             if (command === 'get_tables') return [{name: 'items'}, {name: 'orders'}];
