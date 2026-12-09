@@ -13,6 +13,7 @@ const locales = {
     tl: () => import('./locales/tl.json'),
     'pt-BR': () => import('./locales/pt-BR.json'),
     vi: () => import('./locales/vi.json'),
+    ar: () => import('./locales/ar.json'),
 };
 
 /** Bundled language chunks, including the browser's Filipino alias. No CDN. */
