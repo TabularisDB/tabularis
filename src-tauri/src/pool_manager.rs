@@ -1013,7 +1013,7 @@ pub async fn close_database_pool(params: &ConnectionParams, database: &str) {
     }
 }
 
-fn take_database_pools<P>(
+pub(crate) fn take_database_pools<P>(
     pools: &mut HashMap<String, P>,
     close_primary: bool,
     primary_key: &str,
