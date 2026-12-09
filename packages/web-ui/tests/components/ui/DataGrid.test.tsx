@@ -18,6 +18,16 @@ vi.mock('@/components/ui/CellCodeEditor', () => ({
     ),
 }));
 
+function trackStringifyCalls() {
+    const calls: {value: unknown; stack: string}[] = [];
+    const originalStringify = JSON.stringify;
+    const spy = vi.spyOn(JSON, 'stringify').mockImplementation((...args) => {
+        calls.push({value: args[0], stack: new Error().stack ?? ''});
+        return originalStringify.apply(JSON, args);
+    });
+    return {calls, restore: () => spy.mockRestore()};
+}
+
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => databaseMock(),
 }));
@@ -35,6 +45,7 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
         openExternalUrl: openUrl,
         writeClipboardHtml: writeHtmlMock,
         downloadFile: downloadFileMock,
+        readClipboard: readClipboardMock,
     }),
 }));
 
@@ -46,11 +57,13 @@ const {
     scrollToIndexMock,
     scrollToOffsetMock,
     virtualizerOptionsMock,
+    virtualizerMeasureMock,
     virtualizerRenderControl,
     sidebarState,
     writeHtmlMock,
     downloadFileMock,
     databaseMock,
+    readClipboardMock,
 } = vi.hoisted(() => ({
     openJsonViewerMock: vi.fn(),
     showToastMock: vi.fn(),
@@ -60,12 +73,14 @@ const {
     scrollToOffsetMock: vi.fn(),
     // Records the options each useVirtualizer call received.
     virtualizerOptionsMock: vi.fn(),
+    virtualizerMeasureMock: vi.fn(),
     // Lets a single test simulate the virtualizer's first, unmeasured commit,
     // where it has no virtual items yet.
     virtualizerRenderControl: {forceEmpty: false},
     sidebarState: {isOpen: false, activePanel: null as string | null},
     writeHtmlMock: vi.fn(),
     downloadFileMock: vi.fn(),
+    readClipboardMock: vi.fn().mockResolvedValue(null),
     databaseMock: vi.fn((): Record<string, unknown> => ({
         activeSchema: null,
         connections: [],
@@ -100,6 +115,7 @@ const {settingsState} = vi.hoisted(() => ({
     settingsState: {} as {
         nullDisplay?: 'default' | 'parenthesized' | 'emptySet' | 'empty';
         resultZebraStripes?: boolean;
+        resultGridDensity?: string;
     },
 }));
 
@@ -147,6 +163,7 @@ vi.mock('@tanstack/react-virtual', () => ({
             getVirtualItems: () => items,
             getTotalSize: () => count * 35,
             scrollToIndex: scrollToIndexMock,
+            measure: virtualizerMeasureMock,
             // The real virtualizer applies the offset to the scroll element
             // itself, and — like a real, unmeasured browser viewport — clamps it
             // to 0 when nothing has rendered yet.
@@ -408,6 +425,127 @@ describe('DataGrid NULL display (#1300)', () => {
         expect(cell(container, 1).textContent).toBe('');
         expect(cell(container, 1).querySelector('[data-null-marker]')).not.toBeNull();
         expect(cell(container, 2).querySelector('[data-null-marker]')).toBeNull();
+    });
+});
+
+describe('DataGrid row density (#339)', () => {
+    afterEach(() => {
+        delete settingsState.resultGridDensity;
+    });
+
+    const renderGrid = () =>
+        render(
+            <DataGrid
+                columns={['id', 'name']}
+                data={[
+                    [1, 'Alice'],
+                    [2, 'Bob'],
+                ]}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+    const firstRow = (container: HTMLElement) =>
+        container.querySelector<HTMLElement>('tr[data-row-index="0"]')!;
+    const dataCell = (container: HTMLElement) =>
+        firstRow(container).querySelector<HTMLElement>('td[data-col-index="0"]')!;
+    // The row virtualizer's own size estimate, from its latest options.
+    const estimatedRowHeight = () => {
+        const rowOptions = virtualizerOptionsMock.mock.calls
+            .map(([options]) => options)
+            .filter((options) => !options.horizontal);
+        return rowOptions.at(-1).estimateSize(0) as number;
+    };
+
+    it('renders 35 px rows with the default density', () => {
+        const {container} = renderGrid();
+        expect(firstRow(container).style.height).toBe('35px');
+        expect(estimatedRowHeight()).toBe(35);
+        expect(dataCell(container)).toHaveClass('py-1.5');
+    });
+
+    it('renders shorter rows with the compact density', () => {
+        settingsState.resultGridDensity = 'compact';
+        const {container} = renderGrid();
+        expect(parseFloat(firstRow(container).style.height)).toBeLessThan(35);
+    });
+
+    it('sizes the virtualizer to the compact row', () => {
+        settingsState.resultGridDensity = 'compact';
+        const {container} = renderGrid();
+        expect(estimatedRowHeight()).toBeLessThan(35);
+        expect(estimatedRowHeight()).toBe(parseFloat(firstRow(container).style.height));
+    });
+
+    it('tightens the cell padding with the compact density', () => {
+        settingsState.resultGridDensity = 'compact';
+        const {container} = renderGrid();
+        expect(dataCell(container)).not.toHaveClass('py-1.5');
+    });
+
+    it('top-aligns inline cell content such as Boolean checkboxes in compact rows', () => {
+        settingsState.resultGridDensity = 'compact';
+        const {container} = renderGrid();
+        expect(dataCell(container)).toHaveClass('[&_.inline-flex]:align-top');
+    });
+
+    it('leaves inline cell content on the baseline with the default density', () => {
+        const {container} = renderGrid();
+        expect(dataCell(container)).not.toHaveClass('[&_.inline-flex]:align-top');
+    });
+
+    it('gives the row number cell the compact padding too', () => {
+        settingsState.resultGridDensity = 'compact';
+        const {container} = renderGrid();
+        const rowNumberCell = firstRow(container).querySelector('td')!;
+        expect(rowNumberCell).toHaveClass('py-0.5');
+        expect(rowNumberCell).not.toHaveClass('py-1.5');
+    });
+
+    it('re-measures the rows when the density changes while mounted', () => {
+        virtualizerMeasureMock.mockClear();
+        const props = {
+            columns: ['id'],
+            data: [[1], [2]],
+            selectedRows: new Set<number>(),
+            onSelectionChange: vi.fn(),
+            readonly: true,
+        };
+        const {container, rerender} = render(<DataGrid {...props} />);
+        expect(virtualizerMeasureMock).not.toHaveBeenCalled();
+
+        // The mocked settings are not a context, so a new prop stands in for the
+        // re-render a settings change triggers in the app.
+        settingsState.resultGridDensity = 'compact';
+        rerender(<DataGrid {...props} selectedRows={new Set<number>()} />);
+
+        expect(virtualizerMeasureMock).toHaveBeenCalledTimes(1);
+        expect(estimatedRowHeight()).toBe(25);
+        expect(firstRow(container).style.height).toBe('25px');
+    });
+
+    it('pages by the compact row height', () => {
+        settingsState.resultGridDensity = 'compact';
+        const {container} = render(
+            <DataGrid
+                columns={['id']}
+                data={Array.from({length: 40}, (_, i) => [i])}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+        const grid = container.querySelector<HTMLElement>('div[tabindex="0"]')!;
+        Object.defineProperty(grid, 'clientHeight', {configurable: true, value: 400});
+        const cell = (row: number) =>
+            container.querySelector(`td[data-row-index="${row}"][data-col-index="0"]`)!;
+
+        fireEvent.click(cell(0));
+        fireEvent.keyDown(grid, {key: 'PageDown'});
+
+        // 400 px holds 16 compact rows of 25 px; one stays visible as the anchor.
+        expect(cell(15)).toHaveClass('ring-2');
     });
 });
 
@@ -1048,7 +1186,9 @@ describe('DataGrid keyboard editing', () => {
 
             fireEvent.click(cellAt(container, 0, 1));
             fireEvent.keyDown(gridOf(container), {key: 'Enter'});
-            fireEvent.keyDown(container.querySelector('td select')!, {key: 'Enter'});
+            fireEvent.keyDown(container.querySelector('td button[aria-haspopup="listbox"]')!, {
+                key: 'Enter',
+            });
 
             expect(onPendingChange).toHaveBeenCalledTimes(1);
             expect(onPendingChange).toHaveBeenCalledWith({id: 1}, 'due', '2026-09-27');
@@ -1070,6 +1210,8 @@ describe('DataGrid select all', () => {
 
     beforeEach(() => {
         writeText.mockClear();
+        readClipboardMock.mockReset();
+        readClipboardMock.mockResolvedValue(null);
         showToastMock.mockClear();
         translationMock.mockClear();
         Object.defineProperty(navigator, 'clipboard', {
@@ -1791,6 +1933,654 @@ describe('DataGrid cell range selection', () => {
         expect(screen.getByText('Denver').closest('td')).not.toHaveClass('bg-accent-primary/15');
     });
 
+    it('shows and copies numeric selection summary values', () => {
+        render(
+            <DataGrid
+                columns={['value', 'label']}
+                data={[
+                    [10, 'A'],
+                    [20, 'B'],
+                    [30, 'C'],
+                ]}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getByText('10'));
+        fireEvent.click(screen.getByText('30'), {shiftKey: true});
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '60',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '20',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '10',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
+
+        fireEvent.click(screen.getByText('dataGrid.selectionSum').closest('button')!);
+        expect(writeText).toHaveBeenCalledWith('60');
+    });
+
+    it('summarizes an entire selected column', () => {
+        render(<DataGrid columns={['amount']} data={[[10], [20]]} readonly />);
+
+        fireEvent.click(screen.getByLabelText('dataGrid.selectColumn'));
+
+        expect(screen.getByLabelText('dataGrid.selectionSummary')).toBeInTheDocument();
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '15',
+        );
+    });
+
+    it('uses staged cell values in a selected column', () => {
+        render(
+            <DataGrid
+                columns={['id', 'amount']}
+                data={[
+                    [1, 10],
+                    [2, 20],
+                ]}
+                pkColumns={['id']}
+                pendingChanges={{
+                    [serializePkKey({id: 2})]: {
+                        pkOriginalValue: {id: 2},
+                        changes: {amount: 25},
+                    },
+                }}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '35',
+        );
+    });
+
+    it('does not serialize keyless row identities when no selected cells have pending edits', () => {
+        const largeIdentityValue = 'x'.repeat(100_000);
+        const stringifyCalls = trackStringifyCalls();
+        try {
+            render(
+                <DataGrid
+                    columns={['id', 'payload', 'amount']}
+                    data={[
+                        [1, largeIdentityValue, 10],
+                        [2, largeIdentityValue, 20],
+                    ]}
+                    pkColumns={['id', 'payload', 'amount']}
+                    hiddenColumns={new Set([1])}
+                    pendingChanges={{}}
+                    readonly
+                />,
+            );
+
+            stringifyCalls.calls.length = 0;
+            fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+            expect(
+                screen.getByText('dataGrid.selectionCount').nextElementSibling,
+            ).toHaveTextContent('2');
+            expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+                '30',
+            );
+            expect(
+                stringifyCalls.calls.filter(
+                    ({value, stack}) =>
+                        value !== null &&
+                        typeof value === 'object' &&
+                        'payload' in value &&
+                        value.payload === largeIdentityValue &&
+                        stack.includes('addCell'),
+                ),
+            ).toHaveLength(0);
+        } finally {
+            stringifyCalls.restore();
+        }
+    });
+
+    it('does not resolve identities for pending changes on unselected columns', () => {
+        const largeIdentityValue = 'x'.repeat(100_000);
+        const stringifyCalls = trackStringifyCalls();
+        try {
+            render(
+                <DataGrid
+                    columns={['id', 'payload', 'amount']}
+                    data={[
+                        [1, largeIdentityValue, 10],
+                        [2, largeIdentityValue, 20],
+                    ]}
+                    pkColumns={['id', 'payload', 'amount']}
+                    hiddenColumns={new Set([1])}
+                    pendingChanges={{
+                        unrelated: {
+                            pkOriginalValue: {},
+                            changes: {payload: 'updated'},
+                        },
+                    }}
+                    readonly
+                />,
+            );
+
+            stringifyCalls.calls.length = 0;
+            fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+            expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+                '30',
+            );
+            expect(
+                stringifyCalls.calls.filter(
+                    ({value, stack}) =>
+                        value !== null &&
+                        typeof value === 'object' &&
+                        'payload' in value &&
+                        value.payload === largeIdentityValue &&
+                        stack.includes('addCell'),
+                ),
+            ).toHaveLength(0);
+        } finally {
+            stringifyCalls.restore();
+        }
+    });
+
+    it('bounds and memoizes pending-change inspection and suppresses summaries when edits may be beyond the limit', () => {
+        const pendingChanges: Record<
+            string,
+            {pkOriginalValue: unknown; changes: Record<string, unknown>}
+        > = {};
+        let unrelatedEntryReads = 0;
+        for (let index = 0; index < 20_000; index++) {
+            pendingChanges[`unrelated-${index}`] = {
+                pkOriginalValue: {},
+                changes: {payload: 'ignored'},
+            };
+        }
+        pendingChanges[serializePkKey({id: 2})] = {
+            pkOriginalValue: {id: 2},
+            changes: {amount: 50},
+        };
+        const trackedPendingChanges = new Proxy(pendingChanges, {
+            get(target, property, receiver) {
+                if (typeof property === 'string' && property.startsWith('unrelated-')) {
+                    unrelatedEntryReads++;
+                }
+                return Reflect.get(target, property, receiver);
+            },
+        });
+
+        render(
+            <DataGrid
+                columns={['id', 'amount']}
+                data={[
+                    [1, 10],
+                    [2, 20],
+                ]}
+                pkColumns={['id']}
+                pendingChanges={trackedPendingChanges}
+                readonly
+            />,
+        );
+
+        const readsAfterInitialRender = unrelatedEntryReads;
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+        expect(readsAfterInitialRender).toBeLessThanOrEqual(10_000);
+        expect(unrelatedEntryReads).toBe(readsAfterInitialRender);
+        expect(screen.queryByLabelText('dataGrid.selectionSummary')).not.toBeInTheDocument();
+    });
+
+    it('serializes a selected row identity only once when resolving a pending override', () => {
+        const pkKey = serializePkKey({id: 1});
+        const stringifyCalls = trackStringifyCalls();
+        try {
+            const {container} = render(
+                <DataGrid
+                    columns={['id', 'amount']}
+                    data={[[1, 10]]}
+                    pkColumns={['id']}
+                    pendingChanges={{
+                        [pkKey]: {
+                            pkOriginalValue: {id: 1},
+                            changes: {amount: 20},
+                        },
+                    }}
+                    readonly
+                />,
+            );
+            stringifyCalls.calls.length = 0;
+
+            fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+
+            expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+                '21',
+            );
+            expect(
+                stringifyCalls.calls.filter(
+                    ({value, stack}) =>
+                        value !== null &&
+                        typeof value === 'object' &&
+                        'id' in value &&
+                        Object.keys(value).length === 1 &&
+                        value.id === 1 &&
+                        stack.includes('addCell'),
+                ),
+            ).toHaveLength(1);
+        } finally {
+            stringifyCalls.restore();
+        }
+    });
+
+    it('resolves pending edits for JSON-compatible object identity values', () => {
+        const firstId = {region: 'west', sequence: 1};
+        const secondId = {region: 'east', sequence: 2};
+        render(
+            <DataGrid
+                columns={['id', 'amount']}
+                data={[
+                    [firstId, 10],
+                    [secondId, 20],
+                ]}
+                pkColumns={['id']}
+                pendingChanges={{
+                    [serializePkKey({id: firstId})]: {
+                        pkOriginalValue: {id: firstId},
+                        changes: {amount: 15},
+                    },
+                }}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '35',
+        );
+    });
+
+    it('summarizes an entire selected row', () => {
+        const {container} = render(
+            <DataGrid
+                columns={['first', 'second']}
+                data={[
+                    [10, 20],
+                    [30, 40],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+
+        expect(screen.getByLabelText('dataGrid.selectionSummary')).toBeInTheDocument();
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '10',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '20',
+        );
+    });
+
+    it('suppresses the entire summary when pending resolution exceeds the keyless identity budget', () => {
+        const largeIdentityValue = 'x'.repeat(5_000);
+        render(
+            <DataGrid
+                columns={['id', 'payload', 'amount']}
+                data={[
+                    [1, largeIdentityValue, 10],
+                    [2, largeIdentityValue, 20],
+                ]}
+                pkColumns={['id', 'payload', 'amount']}
+                hiddenColumns={new Set([1])}
+                pendingChanges={{
+                    unrelated: {
+                        pkOriginalValue: {},
+                        changes: {amount: 30},
+                    },
+                }}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+
+        expect(screen.queryByLabelText('dataGrid.selectionSummary')).not.toBeInTheDocument();
+    });
+
+    it('keeps grid shortcuts active after clicking a selection-summary value', () => {
+        const onSelectionChange = vi.fn();
+        const Harness = () => {
+            const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+            return (
+                <DataGrid
+                    columns={['first', 'second']}
+                    data={[
+                        [10, 20],
+                        [30, 40],
+                    ]}
+                    selectedRows={selectedRows}
+                    onSelectionChange={(next) => {
+                        onSelectionChange(next);
+                        setSelectedRows(next);
+                    }}
+                    readonly
+                />
+            );
+        };
+        const {container} = render(<Harness />);
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+        const summaryValue = screen.getByText('dataGrid.selectionCount').closest('button')!;
+        fireEvent.mouseDown(summaryValue);
+        fireEvent.click(summaryValue);
+        fireEvent.keyDown(document, {key: 'a', metaKey: true});
+
+        expect(onSelectionChange).toHaveBeenLastCalledWith(new Set([0, 1]));
+    });
+
+    it('deactivates the grid when the user clicks outside the complete grid', () => {
+        const onSelectionChange = vi.fn();
+        const Harness = () => {
+            const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+            return (
+                <>
+                    <button data-testid="outside-grid">Outside</button>
+                    <DataGrid
+                        columns={['first', 'second']}
+                        data={[
+                            [10, 20],
+                            [30, 40],
+                        ]}
+                        selectedRows={selectedRows}
+                        onSelectionChange={(next) => {
+                            onSelectionChange(next);
+                            setSelectedRows(next);
+                        }}
+                        readonly
+                    />
+                </>
+            );
+        };
+        const {container} = render(<Harness />);
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+        const summaryValue = screen.getByText('dataGrid.selectionCount').closest('button')!;
+        fireEvent.mouseDown(summaryValue);
+        fireEvent.click(summaryValue);
+        fireEvent.mouseDown(screen.getByTestId('outside-grid'));
+        fireEvent.keyDown(document, {key: 'a', metaKey: true});
+
+        expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not activate grid paste shortcuts from the find bar', () => {
+        readClipboardMock.mockReset();
+        readClipboardMock.mockResolvedValue(null);
+        const {container} = render(
+            <KeybindingsContext.Provider
+                value={{
+                    shortcuts: [],
+                    matchesShortcut: (event, id) =>
+                        id === 'find_in_grid' && event.ctrlKey && event.key.toLowerCase() === 'f',
+                    saveOverride: async () => {},
+                    resetOverride: async () => {},
+                    overrides: {},
+                    isMac: false,
+                }}
+            >
+                <DataGrid columns={['value']} data={[[42]]} />
+            </KeybindingsContext.Provider>,
+        );
+        const cell = container.querySelector('tr[data-row-index="0"] td')!;
+        fireEvent.click(cell);
+        fireEvent.keyDown(container.querySelector('div[tabindex="0"]')!, {
+            key: 'f',
+            ctrlKey: true,
+        });
+
+        const findInput = screen.getByRole('searchbox', {name: 'dataGrid.find.label'});
+        fireEvent.mouseDown(findInput);
+        fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+
+        expect(readClipboardMock).not.toHaveBeenCalled();
+    });
+
+    it('does not stage a pending clipboard paste into a newly active grid', async () => {
+        let resolveClipboard!: (text: string | null) => void;
+        const activeTabStaging = vi.fn();
+        let activeTabId = 'first-tab';
+        readClipboardMock.mockReset();
+        readClipboardMock.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    resolveClipboard = resolve;
+                }),
+        );
+        const {container, rerender} = render(
+            <DataGrid
+                key={activeTabId}
+                columns={['id', 'value']}
+                data={[[1, 'first']]}
+                tableName="records"
+                pkColumns={['id']}
+                onPendingChange={() => activeTabStaging(activeTabId)}
+            />,
+        );
+
+        const cell = container.querySelector('tr[data-row-index="0"] td[data-col-index="1"]')!;
+        fireEvent.mouseDown(cell);
+        fireEvent.click(cell);
+        fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        await waitFor(() => expect(readClipboardMock).toHaveBeenCalledOnce());
+
+        activeTabId = 'second-tab';
+        rerender(
+            <DataGrid
+                key={activeTabId}
+                columns={['id', 'value']}
+                data={[[2, 'second']]}
+                tableName="records"
+                pkColumns={['id']}
+                onPendingChange={() => activeTabStaging(activeTabId)}
+            />,
+        );
+        await act(async () => resolveClipboard('stale paste'));
+
+        expect(activeTabStaging).not.toHaveBeenCalled();
+    });
+
+    it('counts overlapping row and column selections only once', () => {
+        render(
+            <DataGrid
+                columns={['first', 'second']}
+                data={[
+                    [1, 10],
+                    [2, 20],
+                ]}
+                selectedRows={new Set([0])}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[0]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '13',
+        );
+    });
+
+    it.each([
+        {colIndex: 0, count: '2', sum: '3', average: '1.5', minimum: '1', maximum: '2'},
+        {colIndex: 1, count: '2', sum: '30', average: '15', minimum: '10', maximum: '20'},
+    ])('summarizes logical duplicate-name column $colIndex', (expected) => {
+        render(
+            <DataGrid
+                columns={['x', 'x']}
+                data={[
+                    [1, 10],
+                    [2, 20],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[expected.colIndex]);
+
+        for (const [key, value] of Object.entries(expected)) {
+            if (key === 'colIndex') continue;
+            const label = `dataGrid.selection${key[0].toUpperCase()}${key.slice(1)}`;
+            expect(screen.getByText(label).nextElementSibling).toHaveTextContent(String(value));
+        }
+    });
+
+    it('uses indexed originals with name-keyed staged edits for duplicate columns', () => {
+        render(
+            <DataGrid
+                columns={['id', 'x', 'x']}
+                data={[
+                    [1, 1, 10],
+                    [2, 2, 20],
+                ]}
+                pkColumns={['id']}
+                pendingChanges={{
+                    [serializePkKey({id: 1})]: {
+                        pkOriginalValue: {id: 1},
+                        changes: {x: 11},
+                    },
+                }}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '13',
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[2]);
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '31',
+        );
+    });
+
+    it('removes the summary when a range is collapsed to one cell', () => {
+        renderGrid();
+
+        fireEvent.click(screen.getByText('Alice'));
+        fireEvent.click(screen.getByText('Seattle'), {shiftKey: true});
+        expect(screen.getByLabelText('dataGrid.selectionSummary')).toBeInTheDocument();
+        expect(screen.getByText('dataGrid.selectionCount')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByText('Alice'));
+        expect(screen.queryByLabelText('dataGrid.selectionSummary')).not.toBeInTheDocument();
+        expect(screen.queryByText('dataGrid.selectionCount')).not.toBeInTheDocument();
+    });
+
+    it('excludes typed ZIP strings while aggregating DECIMAL strings', () => {
+        render(
+            <DataGrid
+                columns={['zip', 'amount']}
+                data={[
+                    ['00123', '9007199254740993.25'],
+                    ['90210', '0.75'],
+                ]}
+                columnMetadata={[
+                    {
+                        name: 'zip',
+                        data_type: 'TEXT',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                    {
+                        name: 'amount',
+                        data_type: 'DECIMAL(30,2)',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ]}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getByText('00123'));
+        fireEvent.click(screen.getByText('0.75'), {shiftKey: true});
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '4',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '9007199254740994',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '4503599627370497',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '0.75',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '9007199254740993.25',
+        );
+    });
+
+    it('excludes hidden columns from an existing range', () => {
+        const props = {
+            columns: ['first', 'hidden', 'last'],
+            data: [[10, 999, 20]],
+            selectedRows: new Set<number>(),
+            onSelectionChange: vi.fn(),
+            readonly: true,
+        };
+        const {rerender} = render(<DataGrid {...props} hiddenColumns={new Set()} />);
+
+        fireEvent.click(screen.getByText('10'));
+        fireEvent.click(screen.getByText('20'), {shiftKey: true});
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '1029',
+        );
+
+        rerender(<DataGrid {...props} hiddenColumns={new Set([1])} />);
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
+    });
+
     it('copies only the range with Cmd/Ctrl+C', async () => {
         renderGrid();
 
@@ -2130,6 +2920,99 @@ describe('DataGrid sensitive-column masking (#485)', () => {
             cellAt(container, 1, 1).querySelector('button[title="dataGrid.maskCell"]')!,
         );
         expect(cellAt(container, 1, 1)).toHaveTextContent('••••••');
+    });
+
+    it('keeps masked numeric values out of the summary until revealed', () => {
+        const {container} = render(
+            <DataGrid
+                columns={['id', 'credit_card']}
+                data={[
+                    [1, '4111111111111111'],
+                    [2, '5555555555554444'],
+                ]}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                readonly
+            />,
+        );
+
+        fireEvent.click(cellAt(container, 0, 0));
+        fireEvent.click(cellAt(container, 1, 1), {shiftKey: true});
+        const summary = screen.getByLabelText('dataGrid.selectionSummary');
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent('3');
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '1.5',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '1',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(summary).not.toHaveTextContent('4111111111111111');
+        expect(summary).not.toHaveTextContent('5555555555554444');
+
+        fireEvent.click(
+            cellAt(container, 0, 1).querySelector('button[title="dataGrid.revealCell"]')!,
+        );
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '4111111111111114',
+        );
+        expect(screen.getByText('dataGrid.selectionMinimum').nextElementSibling).toHaveTextContent(
+            '1',
+        );
+        expect(screen.getByText('dataGrid.selectionMaximum').nextElementSibling).toHaveTextContent(
+            '4111111111111111',
+        );
+        expect(summary).not.toHaveTextContent('5555555555554444');
+
+        fireEvent.click(container.querySelector('button[title="dataGrid.revealColumn"]')!);
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '4',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '9666666666665558',
+        );
+    });
+
+    it('excludes hidden and masked cells from row and column summaries', () => {
+        const {container} = render(
+            <DataGrid
+                columns={['amount', 'credit_card', 'hidden']}
+                data={[
+                    [10, '4111111111111111', 999],
+                    [20, '5555555555554444', 888],
+                ]}
+                hiddenColumns={new Set([2])}
+                readonly
+            />,
+        );
+
+        fireEvent.click(container.querySelector('tr[data-row-index="0"] td')!);
+        fireEvent.click(container.querySelector('tr[data-row-index="1"] td')!, {shiftKey: true});
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '30',
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[1]);
+        expect(screen.queryByLabelText('dataGrid.selectionSummary')).not.toBeInTheDocument();
+
+        fireEvent.click(container.querySelector('button[title="dataGrid.revealColumn"]')!);
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '9666666666665555',
+        );
     });
 
     it('copies the real value from a masked cell (display-only masking)', async () => {
@@ -3161,6 +4044,44 @@ describe('DataGrid Edit selection context menu (#1000)', () => {
         expect(onRedo).not.toHaveBeenCalled();
     });
 
+    it('keeps paste scoped to the scroll host and undo active from the selection summary', async () => {
+        readClipboardMock.mockReset();
+        readClipboardMock.mockResolvedValue(null);
+        const onUndo = vi.fn();
+        const Harness = () => {
+            const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
+            return (
+                <DataGrid
+                    columns={['first', 'second']}
+                    data={[
+                        [10, 20],
+                        [30, 40],
+                    ]}
+                    selectedRows={selectedRows}
+                    onSelectionChange={setSelectedRows}
+                    onUndo={onUndo}
+                    canUndo
+                />
+            );
+        };
+        const {container} = render(<Harness />);
+
+        const firstCell = container.querySelector('tr[data-row-index="0"] td')!;
+        fireEvent.mouseDown(firstCell);
+        fireEvent.click(firstCell);
+        fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        await waitFor(() => expect(readClipboardMock).toHaveBeenCalledOnce());
+
+        const summaryValue = screen.getByText('dataGrid.selectionCount').closest('button')!;
+        fireEvent.mouseDown(summaryValue);
+        fireEvent.click(summaryValue);
+        fireEvent.keyDown(document, {key: 'v', ctrlKey: true});
+        expect(readClipboardMock).toHaveBeenCalledOnce();
+
+        fireEvent.keyDown(document, {key: 'z', ctrlKey: true});
+        expect(onUndo).toHaveBeenCalledOnce();
+    });
+
     it('triggers onRedo when Cmd/Ctrl+Shift+Z or Ctrl+Y is pressed and canRedo is true', async () => {
         const onUndo = vi.fn();
         const onRedo = vi.fn();
@@ -3607,24 +4528,26 @@ describe('DataGrid column resizing (#1151)', () => {
         expect(separators()).toHaveLength(2);
     });
 
-    it('resizes a frozen first column with its offset and scroll padding in step', async () => {
-        const {container, col} = renderGrid();
+    it('moves the next frozen column and its boundary when a leading column is resized', async () => {
+        const {container, col, rerender} = renderGrid();
         const header = (index: number) =>
             container.querySelector<HTMLElement>(`th[data-col-index="${index}"]`)!;
         const grid = container.querySelector<HTMLElement>('div[tabindex="0"]')!;
-        fireEvent.contextMenu(header(2));
-        fireEvent.click(await screen.findByText('dataGrid.freezeFirstColumn'));
+        fireEvent.contextMenu(header(1));
+        fireEvent.click(await screen.findByText('dataGrid.freezeThroughColumn'));
 
         // The sticky cell is the handle's containing block, so it is not also
         // made relative; the other headers still are.
         expect(header(0)).toHaveClass('sticky');
         expect(header(0)).not.toHaveClass('relative');
-        expect(header(1)).toHaveClass('relative');
+        expect(header(2)).toHaveClass('relative');
         expect(header(0)).toContainElement(separators()[0]);
         // Right after the gutter, under its 1px collapsed border.
         const frozenLeft = `${MEASURED - 1}px`;
         expect(header(0).style.left).toBe(frozenLeft);
-        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2}px`);
+        expect(header(1).style.left).toBe(`${MEASURED * 2 - 1}px`);
+        expect(header(1)).toHaveClass('after:border-r-2', 'after:border-strong');
+        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 3}px`);
 
         fireEvent.mouseDown(separators()[0], {button: 0, clientX: 300});
         fireEvent.mouseMove(window, {clientX: 360});
@@ -3635,11 +4558,38 @@ describe('DataGrid column resizing (#1151)', () => {
         expect(container.querySelector<HTMLElement>('td[data-col-index="0"]')!.style.left).toBe(
             frozenLeft,
         );
-        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED + 160}px`);
+        expect(header(1).style.left).toBe(`${MEASURED + 160 - 1}px`);
+        expect(container.querySelector<HTMLElement>('td[data-col-index="1"]')!.style.left).toBe(
+            header(1).style.left,
+        );
+        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2 + 160}px`);
 
         fireEvent.keyDown(separators()[0], {key: 'ArrowLeft', shiftKey: true});
         expect(col(1).style.width).toBe('110px');
-        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED + 110}px`);
+        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2 + 110}px`);
+
+        const hideColumns = (hiddenColumns: Set<number>) =>
+            rerender(
+                <DataGrid
+                    columns={columns}
+                    data={data}
+                    selectedRows={new Set()}
+                    onSelectionChange={vi.fn()}
+                    readonly
+                    hiddenColumns={hiddenColumns}
+                />,
+            );
+        hideColumns(new Set([0]));
+        expect(header(1).style.left).toBe(frozenLeft);
+        expect(grid.style.scrollPaddingLeft).toBe(`${MEASURED * 2}px`);
+        hideColumns(new Set([0, 1]));
+        expect(header(2)).not.toHaveClass('sticky');
+        expect(header(2)).not.toHaveClass('after:border-r-2');
+        expect(grid.style.scrollPaddingLeft).toBe('');
+        fireEvent.contextMenu(header(2));
+        fireEvent.click(await screen.findByText('dataGrid.unfreezeColumns'));
+        hideColumns(new Set());
+        expect(header(0)).not.toHaveClass('sticky');
     });
 
     describe('fit to content on double-click (#1295)', () => {
@@ -3685,8 +4635,8 @@ describe('DataGrid column resizing (#1151)', () => {
                     ['Bob', 2],
                 ],
             });
-            fireEvent.contextMenu(container.querySelector('th[data-col-index="1"]')!);
-            fireEvent.click(await screen.findByText('dataGrid.freezeFirstColumn'));
+            fireEvent.contextMenu(container.querySelector('th[data-col-index="0"]')!);
+            fireEvent.click(await screen.findByText('dataGrid.freezeThroughColumn'));
 
             fireEvent.doubleClick(separators()[0]);
 
@@ -3708,7 +4658,7 @@ describe('DataGrid column resizing (#1151)', () => {
     });
 });
 
-describe('DataGrid freeze first column (#1152)', () => {
+describe('DataGrid freeze through a column (#1717)', () => {
     beforeAll(() => {
         vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
         vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(400);
@@ -3719,14 +4669,14 @@ describe('DataGrid freeze first column (#1152)', () => {
 
     const cellAt = (container: HTMLElement, rowIndex: number, colIndex: number) =>
         container.querySelector<HTMLElement>(
-            `tr[data-row-index="${rowIndex}"] td[data-col-index="${colIndex}"]`,
+            `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
         )!;
     const headerAt = (container: HTMLElement, colIndex: number) =>
         container.querySelector<HTMLElement>(`th[data-col-index="${colIndex}"]`)!;
     const gridOf = (container: HTMLElement) =>
         container.querySelector<HTMLElement>('div[tabindex="0"]')!;
 
-    const renderGrid = () =>
+    const renderGrid = (props: Partial<ComponentProps<typeof DataGrid>> = {}) =>
         render(
             <DataGrid
                 columns={['id', 'name', 'city']}
@@ -3739,11 +4689,12 @@ describe('DataGrid freeze first column (#1152)', () => {
                 onPendingChange={vi.fn()}
                 selectedRows={new Set()}
                 onSelectionChange={vi.fn()}
+                {...props}
             />,
         );
 
-    const toggleFreeze = async (container: HTMLElement, label: string) => {
-        fireEvent.contextMenu(headerAt(container, 2));
+    const toggleFreeze = async (container: HTMLElement, label: string, through = 0) => {
+        fireEvent.contextMenu(headerAt(container, through));
         fireEvent.click(await screen.findByText(label));
     };
 
@@ -3752,7 +4703,7 @@ describe('DataGrid freeze first column (#1152)', () => {
         expect(headerAt(container, 0)).not.toHaveClass('sticky');
         expect(cellAt(container, 0, 0)).not.toHaveClass('sticky');
 
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
 
         for (const cell of [
             headerAt(container, 0),
@@ -3768,7 +4719,7 @@ describe('DataGrid freeze first column (#1152)', () => {
         expect(headerAt(container, 1)).not.toHaveClass('sticky');
         expect(cellAt(container, 0, 1)).not.toHaveClass('sticky');
 
-        await toggleFreeze(container, 'dataGrid.unfreezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.unfreezeColumns');
 
         expect(headerAt(container, 0)).not.toHaveClass('sticky');
         expect(cellAt(container, 0, 0)).not.toHaveClass('sticky');
@@ -3779,16 +4730,16 @@ describe('DataGrid freeze first column (#1152)', () => {
         const {container} = renderGrid();
         expect(gridOf(container).style.scrollPaddingLeft).toBe('');
 
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
-        expect(gridOf(container).style.scrollPaddingLeft).toBe('50px');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
+        expect(gridOf(container).style.scrollPaddingLeft).toBe('98px');
 
-        await toggleFreeze(container, 'dataGrid.unfreezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.unfreezeColumns');
         expect(gridOf(container).style.scrollPaddingLeft).toBe('');
     });
 
-    it('does not scroll back to the start when a frozen cell gets focus', async () => {
+    it('preserves horizontal scroll even for the second frozen column', async () => {
         const {container} = renderGrid();
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn', 1);
         const grid = gridOf(container);
         grid.scrollLeft = 300;
         // Scroll padding makes the browser scroll a sticky cell back to the start.
@@ -3798,19 +4749,19 @@ describe('DataGrid freeze first column (#1152)', () => {
                 grid.scrollLeft = 0;
             });
 
-        fireEvent.click(cellAt(container, 1, 0));
+        fireEvent.click(cellAt(container, 1, 1));
         await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
         expect(grid.scrollLeft).toBe(300);
 
         // Other columns still scroll into view.
-        fireEvent.click(cellAt(container, 1, 1));
+        fireEvent.click(cellAt(container, 1, 2));
         await waitFor(() => expect(grid.scrollLeft).toBe(0));
         scrollIntoView.mockRestore();
     });
 
     it('keeps a frozen cell sticky while it is edited', async () => {
         const {container} = renderGrid();
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
 
         fireEvent.doubleClick(cellAt(container, 0, 0));
 
@@ -3821,7 +4772,7 @@ describe('DataGrid freeze first column (#1152)', () => {
 
     it("focuses a frozen cell's editor without scrolling the grid", async () => {
         const {container} = renderGrid();
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
         const focus = vi.spyOn(HTMLTextAreaElement.prototype, 'focus');
 
         fireEvent.doubleClick(cellAt(container, 0, 0));
@@ -3829,13 +4780,61 @@ describe('DataGrid freeze first column (#1152)', () => {
 
         fireEvent.keyDown(container.querySelector('textarea')!, {key: 'Escape'});
         fireEvent.doubleClick(cellAt(container, 0, 1));
-        expect(focus).toHaveBeenLastCalledWith({preventScroll: false});
+        expect(cellAt(container, 0, 1).querySelector('textarea')).toHaveFocus();
         focus.mockRestore();
     });
 
+    it.each([false, true])(
+        'selects, navigates and edits across the boundary (transposed=%s)',
+        async (transposed) => {
+            const onPendingChange = vi.fn();
+            const {container} = renderGrid({transposed, onPendingChange});
+            await toggleFreeze(
+                container,
+                transposed ? 'dataGrid.freezeThroughRow' : 'dataGrid.freezeThroughColumn',
+                1,
+            );
+            const grid = gridOf(container);
+            const edge = cellAt(container, 0, 1);
+            const moving = cellAt(container, 0, 2);
+            const direction = transposed ? 'ArrowDown' : 'ArrowRight';
+
+            expect(edge).toHaveClass(
+                transposed ? 'after:border-b-2' : 'after:border-r-2',
+                'after:border-strong',
+            );
+            expect(moving).not.toHaveClass('sticky');
+            fireEvent.click(edge);
+            fireEvent.click(cellAt(container, 1, 2), {shiftKey: true});
+            expect(edge).toHaveClass('bg-accent-primary/15');
+            expect(cellAt(container, 1, 2)).toHaveClass('bg-accent-primary/15');
+            expect(cellAt(container, 0, 0)).not.toHaveClass('bg-accent-primary/15');
+
+            fireEvent.click(edge);
+            fireEvent.keyDown(grid, {key: direction, shiftKey: true});
+            expect(moving).toHaveClass('bg-accent-primary/15');
+            fireEvent.keyDown(grid, {key: direction});
+            expect(moving).toHaveClass('ring-accent-primary');
+            fireEvent.keyDown(grid, {key: 'Home', ctrlKey: true});
+            expect(cellAt(container, 0, 0)).toHaveClass('outline-accent-primary');
+            fireEvent.keyDown(grid, {key: 'End', ctrlKey: true});
+            expect(cellAt(container, 1, 2)).toHaveClass('ring-accent-primary');
+
+            fireEvent.doubleClick(edge);
+            const editor = edge.querySelector('textarea')!;
+            expect(editor).toHaveFocus();
+            expect(edge).toHaveClass('sticky', 'z-[7]');
+            fireEvent.change(editor, {target: {value: 'Alicia'}});
+            fireEvent.keyDown(editor, {key: 'Tab'});
+            await waitFor(() => expect(moving.querySelector('textarea')).toHaveFocus());
+            expect(moving).toHaveClass('relative', 'z-[4]');
+            expect(onPendingChange).toHaveBeenCalledWith({id: 1}, 'name', 'Alicia');
+        },
+    );
+
     it('draws the focus indicator of a frozen cell above its backdrop', async () => {
         const {container} = renderGrid();
-        await toggleFreeze(container, 'dataGrid.freezeFirstColumn');
+        await toggleFreeze(container, 'dataGrid.freezeThroughColumn');
 
         fireEvent.click(cellAt(container, 0, 0));
 
@@ -4038,6 +5037,31 @@ describe('DataGrid transposed layout (#561)', () => {
         expect(cellAt(container, 1, 0)).not.toHaveClass('bg-accent-primary/15');
     });
 
+    it('summarizes a logical range across records', () => {
+        const {container} = renderTransposed({
+            columns: ['amount', 'label'],
+            data: [
+                [10, 'A'],
+                [20, 'B'],
+                [30, 'C'],
+            ],
+        });
+
+        fireEvent.click(cellAt(container, 0, 0));
+        fireEvent.click(cellAt(container, 2, 0), {shiftKey: true});
+
+        expect(screen.getByLabelText('dataGrid.selectionSummary')).toBeInTheDocument();
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '60',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '20',
+        );
+    });
+
     describe('zebra stripes', () => {
         afterEach(() => {
             delete settingsState.resultZebraStripes;
@@ -4106,43 +5130,94 @@ describe('DataGrid transposed layout (#561)', () => {
         expect(onSelectionChange).toHaveBeenCalledWith(new Set([1]));
     });
 
-    it('opens the column menu from a field label, offering to freeze the first row', async () => {
+    it('opens the column menu from a field label, offering to freeze through that row', async () => {
         const {container} = renderTransposed();
 
         fireEvent.contextMenu(container.querySelector('th[scope="row"][data-col-index="1"]')!);
 
         expect(await screen.findByText('dataGrid.copyColumnName')).toBeInTheDocument();
-        expect(screen.getByText('dataGrid.freezeFirstRow')).toBeInTheDocument();
-        expect(screen.queryByText('dataGrid.freezeFirstColumn')).not.toBeInTheDocument();
+        expect(screen.getByText('dataGrid.freezeThroughRow')).toBeInTheDocument();
+        expect(screen.queryByText('dataGrid.freezeThroughColumn')).not.toBeInTheDocument();
         expect(screen.queryByText('dataGrid.resetColumnWidths')).not.toBeInTheDocument();
     });
 
-    it('freezes the first field row, and keeps the first field frozen across layouts', async () => {
+    it('keeps the same fields frozen across layouts and moves the separator when a field is hidden', async () => {
         const props = {
-            columns,
-            data,
+            columns: ['id', 'name', 'city'],
+            data: [
+                [1, 'Alice', 'Rome'],
+                [2, 'Bob', 'Oslo'],
+            ],
             selectedRows: new Set<number>(),
             onSelectionChange: vi.fn(),
             readonly: true,
         };
         const {container, rerender} = render(<DataGrid {...props} transposed />);
+        const label = (index: number) =>
+            container.querySelector(`th[scope="row"][data-col-index="${index}"]`)!;
 
-        fireEvent.contextMenu(container.querySelector('th[scope="row"][data-col-index="1"]')!);
-        fireEvent.click(await screen.findByText('dataGrid.freezeFirstRow'));
+        fireEvent.contextMenu(label(1));
+        fireEvent.click(await screen.findByText('dataGrid.freezeThroughRow'));
+        expect(label(0)).toHaveStyle({top: '35px'});
+        expect(label(1)).toHaveStyle({top: '70px'});
+        expect(label(1)).toHaveClass('after:border-b-2', 'after:border-strong');
+        expect(cellAt(container, 1, 1)).toHaveStyle({top: '70px'});
+        expect(cellAt(container, 1, 2)).not.toHaveClass('sticky');
+        expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '105px'});
 
-        // Pinned right under the sticky record header row.
-        const frozenLabel = container.querySelector('th[scope="row"][data-col-index="0"]')!;
-        expect(frozenLabel).toHaveClass('sticky');
-        expect(frozenLabel).toHaveStyle({top: '35px'});
+        rerender(<DataGrid {...props} transposed hiddenColumns={new Set([0])} />);
+        expect(label(1)).toHaveStyle({top: '35px'});
+        expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '70px'});
+        rerender(<DataGrid {...props} transposed hiddenColumns={new Set([1])} />);
+        expect(label(0)).toHaveClass('after:border-b-2');
+
+        rerender(<DataGrid {...props} />);
         expect(cellAt(container, 1, 0)).toHaveClass('sticky');
-        expect(cellAt(container, 1, 0)).toHaveStyle({top: '35px'});
-        expect(cellAt(container, 1, 1)).not.toHaveClass('sticky');
+        expect(cellAt(container, 1, 1)).toHaveClass('sticky', 'after:border-r-2');
+        expect(cellAt(container, 1, 2)).not.toHaveClass('sticky');
 
-        // The same field stays frozen as a column in the normal layout.
-        rerender(<DataGrid {...props} transposed={false} />);
-        expect(cellAt(container, 1, 0)).toHaveClass('sticky');
-        expect(cellAt(container, 1, 0).getAttribute('style')).toContain('left');
+        rerender(<DataGrid {...props} transposed />);
+        fireEvent.contextMenu(label(2));
+        fireEvent.click(await screen.findByText('dataGrid.unfreezeRows'));
+        expect(cellAt(container, 1, 0)).not.toHaveClass('sticky');
         expect(cellAt(container, 1, 1)).not.toHaveClass('sticky');
+        expect(cellAt(container, 1, 1)).not.toHaveClass('after:border-b-2');
+        expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '35px'});
+    });
+
+    it('recomputes the frozen top offsets when a rendered field grows', async () => {
+        const notifyByTarget = new Map<Element, () => void>();
+        vi.stubGlobal(
+            'ResizeObserver',
+            class extends ResizeObserverMock {
+                constructor(private notify: () => void) {
+                    super();
+                }
+                override observe(target?: Element) {
+                    if (target) notifyByTarget.set(target, this.notify);
+                }
+            },
+        );
+        try {
+            const {container} = renderTransposed({
+                columns: ['id', 'name', 'city'],
+                data: [[1, 'Alice', 'Rome']],
+            });
+            const firstRow = container.querySelector('tr[data-field-index="0"]')!;
+            const firstHeight = vi
+                .spyOn(firstRow, 'getBoundingClientRect')
+                .mockReturnValue(DOMRect.fromRect({height: 38}));
+            fireEvent.contextMenu(container.querySelector('th[data-col-index="1"]')!);
+            fireEvent.click(await screen.findByText('dataGrid.freezeThroughRow'));
+            const stickyCell = cellAt(container, 0, 1);
+            expect(stickyCell).toHaveStyle({top: '73px'});
+            firstHeight.mockReturnValue(DOMRect.fromRect({height: 45}));
+            act(() => notifyByTarget.get(firstRow)!());
+            expect(stickyCell).toHaveStyle({top: '80px'});
+            expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '115px'});
+        } finally {
+            vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+        }
     });
 
     it('edits the logical cell under the cursor', () => {
@@ -4187,6 +5262,38 @@ describe('DataGrid transposed layout (#561)', () => {
         const {container} = renderTransposed();
 
         expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '35px'});
+    });
+
+    describe('with the compact row density (#339)', () => {
+        afterEach(() => {
+            delete settingsState.resultGridDensity;
+        });
+
+        const fieldRow = (container: HTMLElement, colIndex: number) =>
+            container.querySelector<HTMLElement>(`tbody tr[data-field-index="${colIndex}"]`)!;
+        const fieldLabel = (container: HTMLElement, colIndex: number) =>
+            container.querySelector(`th[scope="row"][data-col-index="${colIndex}"]`)!;
+
+        it('shortens the field rows and keeps the record header row at 35 px', () => {
+            settingsState.resultGridDensity = 'compact';
+            const {container} = renderTransposed();
+
+            expect(fieldRow(container, 0).style.height).toBe('25px');
+            expect(fieldLabel(container, 0)).toHaveClass('py-0.5');
+            expect(cellAt(container, 0, 1)).toHaveClass('py-0.5');
+            expect(container.querySelector<HTMLElement>('thead tr')!.style.height).toBe('35px');
+        });
+
+        it('pins the frozen first field under the 35 px header and pads by one compact row', async () => {
+            settingsState.resultGridDensity = 'compact';
+            const {container} = renderTransposed();
+
+            fireEvent.contextMenu(fieldLabel(container, 0));
+            fireEvent.click(await screen.findByText('dataGrid.freezeThroughRow'));
+
+            expect(fieldLabel(container, 0)).toHaveStyle({top: '35px'});
+            expect(gridOf(container)).toHaveStyle({scrollPaddingTop: '60px'});
+        });
     });
 
     it('starts at the top-left after switching layouts', () => {

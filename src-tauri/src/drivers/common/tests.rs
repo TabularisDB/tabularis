@@ -1,23 +1,32 @@
 use super::{
     build_paginated_query, build_paginated_query_for, calculate_query_timing,
     calculate_query_timing_from_start, decode_blob_wire_format, encode_blob, encode_blob_full,
-    full_type_if_distinct, i64_to_json, is_explainable_query, is_explainable_query_for,
-    is_select_query, is_select_query_for, parse_unsafe_bigint_string, returns_result_set,
-    returns_result_set_for, strip_leading_sql_comments, strip_leading_sql_comments_for,
-    strip_limit_offset, transaction_effect, u64_to_json, ScanRules, TransactionEffect,
-    DEFAULT_MAX_BLOB_SIZE, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT, MAX_BLOB_PREVIEW_SIZE,
+    full_type_if_distinct, has_unread_row_limit, i64_to_json, is_explainable_query,
+    is_explainable_query_for, is_select_query, is_select_query_for, parse_unsafe_bigint_string,
+    returns_result_set, returns_result_set_for, strip_leading_sql_comments,
+    strip_leading_sql_comments_for, strip_limit_offset, transaction_effect, u64_to_json, ScanRules,
+    TransactionEffect, DEFAULT_MAX_BLOB_SIZE, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT,
+    MAX_BLOB_PREVIEW_SIZE,
 };
 
 const MYSQL: ScanRules = ScanRules {
     hash_comments: true,
     line_comment_requires_space: true,
     backslash_escapes: true,
+    negative_limit_unbounded: false,
 };
 
 const POSTGRES_SQLITE: ScanRules = ScanRules {
     hash_comments: false,
     line_comment_requires_space: false,
     backslash_escapes: false,
+    negative_limit_unbounded: false,
+};
+
+/// SQLite's rules: as [`POSTGRES_SQLITE`], and a negative LIMIT is no limit.
+const SQLITE: ScanRules = ScanRules {
+    negative_limit_unbounded: true,
+    ..POSTGRES_SQLITE
 };
 
 #[test]
@@ -375,6 +384,176 @@ fn test_extract_user_limit_table_name_contains_limit_with_real_limit() {
         super::extract_user_limit("SELECT * FROM tapp_appointment_message_event_limit LIMIT 10"),
         Some(10)
     );
+}
+
+#[test]
+fn test_build_paginated_query_reads_sqlite_negative_limit_as_no_limit() {
+    // SQLite has no OFFSET without LIMIT; `LIMIT -1` means no upper bound.
+    // It used to be left in place, and a second LIMIT was appended.
+    for q in [
+        "SELECT * FROM t LIMIT -1 OFFSET 5",
+        "SELECT * FROM t LIMIT 5, -1",
+        "SELECT * FROM t ORDER BY id LIMIT -1 OFFSET 5;",
+    ] {
+        let base = if q.contains("ORDER BY") {
+            "SELECT * FROM t ORDER BY id"
+        } else {
+            "SELECT * FROM t"
+        };
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            format!("{base} LIMIT 101 OFFSET 105"),
+            "{q}"
+        );
+    }
+    assert_eq!(
+        build_paginated_query_for("SELECT * FROM t LIMIT -1", 100, 1, SQLITE),
+        "SELECT * FROM t LIMIT 101 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_keeps_an_offset_above_u32_max() {
+    // The offset used to be cut to `u32` and fall back to 0, so the editor
+    // showed rows the original query skips. Both SQLite spellings.
+    for q in [
+        "SELECT id FROM (SELECT 1 AS id) t LIMIT -1 OFFSET 4294967296",
+        "SELECT id FROM (SELECT 1 AS id) t LIMIT 4294967296, -1",
+    ] {
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, SQLITE),
+            "SELECT id FROM (SELECT 1 AS id) t LIMIT 101 OFFSET 4294967296",
+            "{q}"
+        );
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            "SELECT id FROM (SELECT 1 AS id) t LIMIT 101 OFFSET 4294967396",
+            "{q}"
+        );
+    }
+    // The same for the other drivers.
+    assert_eq!(
+        build_paginated_query("SELECT * FROM t LIMIT 10 OFFSET 4294967296", 100, 1),
+        "SELECT * FROM t LIMIT 10 OFFSET 4294967296"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_returns_empty_sqlite_page_past_i64_max() {
+    for q in [
+        "SELECT id FROM t LIMIT -1 OFFSET 9223372036854775807",
+        "SELECT id FROM t LIMIT 9223372036854775807, -1",
+    ] {
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, SQLITE),
+            "SELECT id FROM t LIMIT 101 OFFSET 9223372036854775807",
+            "{q}"
+        );
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            "SELECT id FROM t LIMIT 0 OFFSET 9223372036854775807",
+            "{q}"
+        );
+    }
+}
+
+#[test]
+fn test_build_paginated_query_leaves_negative_limit_to_mysql_and_postgres() {
+    // MySQL and PostgreSQL reject a negative LIMIT; the query must still reach
+    // them with it, so the user sees that error instead of a paged result.
+    let q = "SELECT * FROM orders LIMIT -1";
+    for result in [
+        build_paginated_query(q, 100, 1),
+        build_paginated_query_for(q, 100, 1, MYSQL),
+        build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+    ] {
+        assert!(
+            result.starts_with("SELECT * FROM orders LIMIT -1 "),
+            "{result}"
+        );
+    }
+    assert_eq!(
+        super::extract_user_limit("SELECT * FROM t LIMIT -1 OFFSET 5"),
+        None
+    );
+    assert_eq!(
+        strip_limit_offset("SELECT * FROM t LIMIT 5, -1"),
+        "SELECT * FROM t LIMIT 5, -1"
+    );
+}
+
+#[test]
+fn test_has_unread_row_limit_for_an_expression_count_or_offset() {
+    // SQLite takes any scalar expression there; the scanner reads numbers.
+    for q in [
+        "SELECT * FROM t LIMIT 2+3",
+        "SELECT * FROM t LIMIT 3 OFFSET 1+1",
+        "SELECT * FROM t LIMIT 5 OFFSET (2 - 1) * 5",
+        "SELECT * FROM t LIMIT (SELECT count(*) / 4 FROM t)",
+        "SELECT * FROM t LIMIT 1+1, 2+3",
+        // The offset is read, the count before it is not.
+        "SELECT * FROM t ORDER BY id LIMIT 2*3 OFFSET 4;",
+        "SELECT * FROM t LIMIT-1 OFFSET 5",
+        "SELECT * FROM t LIMIT 2+3 -- five",
+        "select * from t limit 2+3;\n-- done",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_clause_the_scanner_reads() {
+    for q in [
+        "SELECT * FROM t",
+        "SELECT * FROM t LIMIT 5",
+        "SELECT * FROM t LIMIT 5 OFFSET 10;",
+        "SELECT * FROM t LIMIT 10, 5 -- page 3",
+        "SELECT * FROM t LIMIT -1 OFFSET 5",
+        // LIMIT in a string, a quoted name, a comment or a subquery is not
+        // the query's own clause.
+        "SELECT 'LIMIT 2+3' AS \"limit\" FROM t",
+        "SELECT * FROM t -- LIMIT 2+3\nORDER BY id",
+        "SELECT * FROM (SELECT * FROM t LIMIT 2+3) s",
+        // Names that start with the keyword.
+        "SELECT limits, limit_rows FROM t ORDER BY limit_rows",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_for_a_keyword_glued_to_a_dot_or_a_bind_parameter() {
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name, so a leading-dot number or a bind parameter can follow it with
+    // no space.
+    for q in [
+        "SELECT * FROM t LIMIT.5*2",
+        "select * from t limit.5*2",
+        "SELECT * FROM t LIMIT.5*30 OFFSET 2",
+        "SELECT * FROM t LIMIT?1",
+        "SELECT * FROM t LIMIT:n",
+        "SELECT * FROM t LIMIT@n",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_name_that_starts_with_the_keyword() {
+    // `$` and digits continue a name in SQLite, so these are not the keyword.
+    for q in [
+        "SELECT limit$n, limit15 FROM t",
+        "SELECT * FROM t ORDER BY n LIMIT$n",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_reads_the_limit_after_a_union() {
+    let union = "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1";
+    assert!(has_unread_row_limit(&format!("{union} LIMIT 3+12"), SQLITE));
+    assert!(!has_unread_row_limit(&format!("{union} LIMIT 15"), SQLITE));
 }
 
 #[test]

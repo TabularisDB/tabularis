@@ -16,6 +16,8 @@ const mockDatabase = {
 const mockPlatform = {};
 
 vi.mock('lucide-react', () => ({
+    Check: () => null,
+    ChevronDown: () => null,
     Globe: () => null,
     KeyRound: () => null,
     Loader2: () => null,
@@ -187,7 +189,8 @@ describe('UserManagementView', () => {
 
         // Add a new schema scope via the schema/database switcher
         await user.click(screen.getByRole('button', {name: 'userManagement.addScope'}));
-        await user.selectOptions(screen.getByLabelText('userManagement.scopeType'), 'schema');
+        await user.click(screen.getByRole('button', {name: 'userManagement.scopeType'}));
+        await user.click(screen.getByRole('option', {name: 'userManagement.scopeSchemaOption'}));
         await user.type(screen.getByLabelText('userManagement.scopeSchemaOption'), 'analytics');
         await user.click(screen.getByRole('button', {name: 'userManagement.add'}));
 
@@ -243,6 +246,98 @@ describe('UserManagementView', () => {
                 user: 'writer',
                 host: '%',
                 password: 'pw',
+            });
+        });
+    });
+
+    it('keeps literal "*" schema separate, strips LOGIN when unchecked, and refreshes role badges', async () => {
+        let superuserGranted = false;
+        let canLogin = false;
+
+        mockCall.mockImplementation(async (command: string, payload?: Record<string, unknown>) => {
+            if (command === 'get_db_privilege_catalog') return PG_CATALOG;
+            if (command === 'get_db_users') {
+                return [
+                    {
+                        user: 'svc',
+                        host: '',
+                        locked: !canLogin,
+                        can_login: canLogin,
+                        is_superuser: superuserGranted,
+                    },
+                ];
+            }
+            if (command === 'get_db_user_grants') return [];
+            if (command === 'get_db_user_privileges') {
+                const privs = ['INHERIT'];
+                if (canLogin) privs.push('LOGIN');
+                if (superuserGranted) privs.push('SUPERUSER');
+                return [
+                    {database: null, schema: null, table: null, privileges: privs},
+                    {database: null, schema: '*', table: null, privileges: ['USAGE']},
+                ];
+            }
+            if (command === 'apply_db_user_privileges') {
+                const applied = payload?.privileges as string[];
+                if (applied.includes('SUPERUSER')) {
+                    superuserGranted = Boolean(payload?.grant);
+                }
+                if (applied.includes('LOGIN')) {
+                    canLogin = Boolean(payload?.grant);
+                }
+            }
+            return null;
+        });
+
+        render(<UserManagementView connectionId="pg-conn" isActive={true} />);
+
+        // Literal '*' schema must render separately from the mandatory global role card.
+        const svcBtn = await screen.findByRole('button', {name: /svc/});
+        await user.click(svcBtn);
+        await waitFor(() => {
+            expect(screen.getByText('userManagement.roleAttributesScope')).toBeInTheDocument();
+        });
+        expect(screen.getByText('userManagement.schemaScope')).toBeInTheDocument();
+
+        // Grant SUPERUSER on the role card -> metadata refreshes and badges appear.
+        const roleCard = screen
+            .getByText('userManagement.roleAttributesScope')
+            .closest('div.rounded-lg') as HTMLElement;
+        await user.click(within(roleCard).getByLabelText('SUPERUSER'));
+        await user.click(within(roleCard).getByRole('button', {name: 'userManagement.apply'}));
+
+        await waitFor(() => {
+            expect(screen.getAllByText('userManagement.superuser').length).toBeGreaterThanOrEqual(
+                2,
+            );
+        });
+
+        // Create role: selecting LOGIN then unchecking Can log in clears LOGIN and disables it.
+        await user.click(screen.getByTitle('userManagement.newUser'));
+        const createPanel = screen
+            .getByRole('heading', {name: 'userManagement.newUser'})
+            .closest('div.max-w-2xl') as HTMLElement;
+        await user.type(
+            within(createPanel).getByPlaceholderText('userManagement.userPlaceholder'),
+            'nologin_role',
+        );
+        await user.click(within(createPanel).getByLabelText('LOGIN'));
+        await user.click(within(createPanel).getByLabelText('SUPERUSER'));
+        await user.click(within(createPanel).getByLabelText('userManagement.canLogin'));
+        expect(within(createPanel).getByLabelText('LOGIN')).toBeDisabled();
+        expect(within(createPanel).getByLabelText('LOGIN')).not.toBeChecked();
+
+        await user.click(within(createPanel).getByRole('button', {name: 'userManagement.create'}));
+
+        await waitFor(() => {
+            expect(mockCall).toHaveBeenCalledWith('apply_db_user_privileges', {
+                connectionId: 'pg-conn',
+                user: 'nologin_role',
+                host: '',
+                database: null,
+                table: null,
+                privileges: ['SUPERUSER'],
+                grant: true,
             });
         });
     });

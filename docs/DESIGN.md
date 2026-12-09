@@ -74,6 +74,7 @@ hover state of a solid button. The status variables `--color-error*`,
 | Secondary button | `text-secondary hover:text-primary` |
 | Soft (tinted) button | `bg-accent-primary/15 border border-accent-primary/25 text-accent hover:bg-accent-primary/25` |
 | Text input | `bg-base border border-strong rounded-lg text-primary placeholder:text-muted focus:border-focus focus:outline-none` |
+| Select / dropdown | `Select` from `packages/web-ui/src/components/ui/Select.tsx` (never a native `<select>`), trigger via `variant` and `mono`, menu `bg-elevated border border-strong` |
 | Checkbox / radio | `accent-accent-primary` |
 | Modal header icon tile | `bg-accent-primary/15 rounded-lg` with `text-accent` icon |
 | Link, accent label, accent icon | `text-accent hover:text-primary` |
@@ -123,6 +124,8 @@ choose to stand out against their inputs (Highlighter uses pink on a yellow acce
 9. Exceptions are identities, not styling: brand marks, driver and paradigm colors,
    colors the user picked. They live in the `ALLOWLIST` of
    `scripts/check-theme-tokens.mjs` with a reason. Do not add UI files there.
+11. Selects are the themed `Select`, never a native `<select>` or `<option>`: the OS popup
+    ignores the theme. ESLint (`no-restricted-syntax`) enforces it; see `.rules/design.md`.
 
 ## Contrast
 

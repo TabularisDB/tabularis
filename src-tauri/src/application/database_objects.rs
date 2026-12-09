@@ -1,7 +1,7 @@
 use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
 use crate::models::{
     ColumnDefinition, ConnectionParams, DbPrivilegeCatalog, DbUserGrantSet, DbUserInfo,
-    RoutineCallArg, RoutineParameter,
+    RoutineCallArg, RoutineParameter, ServerSession,
 };
 use crate::runtime::RuntimeContext;
 use serde::Serialize;
@@ -243,6 +243,17 @@ pub enum DatabaseObjectCommand {
         table: Option<String>,
         privileges: Vec<String>,
         grant: bool,
+    },
+    ListServerSessions {
+        connection_id: String,
+    },
+    CancelServerSession {
+        connection_id: String,
+        session_id: String,
+    },
+    TerminateServerSession {
+        connection_id: String,
+        session_id: String,
     },
 }
 
@@ -676,6 +687,24 @@ pub async fn execute(
         }
         DatabaseObjectCommand::GetDbUsers { connection_id } => {
             json(get_db_users(runtime, session_id, &connection_id).await?)
+        }
+        DatabaseObjectCommand::ListServerSessions { connection_id } => {
+            json(list_server_sessions(runtime, session_id, &connection_id).await?)
+        }
+        DatabaseObjectCommand::CancelServerSession {
+            connection_id,
+            session_id: target_session_id,
+        } => {
+            cancel_server_session(runtime, session_id, &connection_id, target_session_id).await?;
+            Ok(Value::Null)
+        }
+        DatabaseObjectCommand::TerminateServerSession {
+            connection_id,
+            session_id: target_session_id,
+        } => {
+            terminate_server_session(runtime, session_id, &connection_id, target_session_id)
+                .await?;
+            Ok(Value::Null)
         }
         DatabaseObjectCommand::GetDbUserGrants {
             connection_id,
@@ -1281,6 +1310,44 @@ pub async fn get_db_users(
     driver.get_db_users(&params).await
 }
 
+pub async fn list_server_sessions(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<Vec<ServerSession>, String> {
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver.list_server_sessions(&params).await
+}
+
+pub async fn cancel_server_session(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    target_session_id: String,
+) -> Result<(), String> {
+    crate::application::read_only::ensure_writable(runtime, connection_id)?;
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver
+        .cancel_server_session(&params, &target_session_id)
+        .await
+}
+
+pub async fn terminate_server_session(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    target_session_id: String,
+) -> Result<(), String> {
+    crate::application::read_only::ensure_writable(runtime, connection_id)?;
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver
+        .terminate_server_session(&params, &target_session_id)
+        .await
+}
+
 pub async fn get_db_user_grants(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
@@ -1457,7 +1524,7 @@ pub async fn map_inferred_column_types(
     } else {
         crate::drivers::registry::get_driver(&driver)
             .await
-            .ok_or_else(|| format!("Unsupported driver: {driver}"))?
+            .ok_or_else(|| crate::drivers::registry::unsupported_driver_message(&driver))?
     };
     Ok(kinds
         .iter()

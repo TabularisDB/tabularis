@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useId, useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {bindPlatformConfirm} from '@/platform/dialogs';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
@@ -19,6 +19,7 @@ import {
 import {useDatabase} from '@/hooks/useDatabase';
 import {toErrorMessage} from '@/utils/errors';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {Select} from '@/components/ui/Select';
 import type {DbPrivilegeCatalog, DbUserGrantSet, DbUserInfo} from '@/api/contract';
 
 interface PrivilegeScope {
@@ -28,7 +29,7 @@ interface PrivilegeScope {
 }
 
 const scopeKey = (s: Pick<DbUserGrantSet, 'database' | 'schema' | 'table'>) =>
-    `${s.database ?? '*'}\0${s.schema ?? '*'}\0${s.table ?? '*'}`;
+    JSON.stringify([s.database ?? null, s.schema ?? null, s.table ?? null]);
 
 interface Props {
     connectionId: string;
@@ -197,6 +198,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
     );
 
     // Create-user form
+    const schemaInputId = useId();
     const [creating, setCreating] = useState(false);
     const [newUser, setNewUser] = useState('');
     const [newHost, setNewHost] = useState('%');
@@ -225,13 +227,19 @@ export function UserManagementView({connectionId, isActive}: Props) {
             });
     }, [client, connectionId]);
 
-    const refreshUsers = useCallback(() => {
+    const refreshUsers = useCallback((): Promise<DbUserInfo[] | null> => {
         setLoading(true);
         setLoadError(null);
         return client
             .call('get_db_users', {connectionId})
-            .then(setUsers)
-            .catch((e: unknown) => setLoadError(toErrorMessage(e)))
+            .then((list) => {
+                setUsers(list);
+                return list;
+            })
+            .catch((e: unknown) => {
+                setLoadError(toErrorMessage(e));
+                return null;
+            })
             .finally(() => setLoading(false));
     }, [client, connectionId]);
 
@@ -240,7 +248,7 @@ export function UserManagementView({connectionId, isActive}: Props) {
     }, [refreshUsers]);
 
     const refreshGrants = useCallback(
-        (account: DbUserInfo) => {
+        (account: Pick<DbUserInfo, 'user' | 'host'>) => {
             setGrantsLoading(true);
             setGrantsError(null);
             const target = {
@@ -262,15 +270,19 @@ export function UserManagementView({connectionId, isActive}: Props) {
         [client, connectionId],
     );
 
+    const selectedUser = selected?.user ?? null;
+    const selectedHost = selected?.host ?? null;
+
     useEffect(() => {
         setExtraScopes([]);
         setAddingScope(false);
-        if (selected) refreshGrants(selected);
-        else {
+        if (selectedUser !== null && selectedHost !== null) {
+            refreshGrants({user: selectedUser, host: selectedHost});
+        } else {
             setGrants([]);
             setGrantSets([]);
         }
-    }, [selected, refreshGrants]);
+    }, [selectedUser, selectedHost, refreshGrants]);
 
     const filteredUsers = useMemo(() => {
         const q = filter.trim().toLowerCase();
@@ -333,15 +345,20 @@ export function UserManagementView({connectionId, isActive}: Props) {
                 ...(supportsHost ? {} : {login: newCanLogin}),
             });
             // Initial privileges, scoped to the chosen database (or globally
-            // when the field is left empty on purpose).
-            if (newPrivs.size > 0) {
+            // when the field is left empty on purpose). Never emit `LOGIN`
+            // when "Can log in" is unchecked so creation keeps `login: false`.
+            const initialPrivileges =
+                supportsHost || newCanLogin
+                    ? [...newPrivs]
+                    : [...newPrivs].filter((p) => p !== 'LOGIN');
+            if (initialPrivileges.length > 0) {
                 await client.call('apply_db_user_privileges', {
                     connectionId,
                     user,
                     host,
                     database: newScopeDb.trim() || null,
                     table: null,
-                    privileges: [...newPrivs],
+                    privileges: initialPrivileges,
                     grant: true,
                 });
             }
@@ -352,13 +369,16 @@ export function UserManagementView({connectionId, isActive}: Props) {
             setNewCanLogin(true);
             setNewScopeDb('');
             setNewPrivs(new Set());
-            await refreshUsers();
-            setSelected({
-                user,
-                host,
-                locked: supportsHost ? false : !newCanLogin,
-                ...(supportsHost ? {} : {can_login: newCanLogin}),
-            });
+            const refreshedUsers = await refreshUsers();
+            const created = refreshedUsers?.find((u) => u.user === user && u.host === host);
+            setSelected(
+                created ?? {
+                    user,
+                    host,
+                    locked: supportsHost ? false : !newCanLogin,
+                    ...(supportsHost ? {} : {can_login: newCanLogin}),
+                },
+            );
         });
 
     const handleDrop = async (account: DbUserInfo) => {
@@ -451,7 +471,22 @@ export function UserManagementView({connectionId, isActive}: Props) {
                     grant: true,
                 });
             }
-            await refreshGrants(selected);
+            const isGlobalScope =
+                scope.database === null && scope.schema === null && scope.table === null;
+            if (isGlobalScope && !supportsHost) {
+                const [, updatedUsers] = await Promise.all([
+                    refreshGrants(selected),
+                    refreshUsers(),
+                ]);
+                const updated = updatedUsers?.find(
+                    (u) => u.user === selected.user && u.host === selected.host,
+                );
+                if (updated) {
+                    setSelected(updated);
+                }
+            } else {
+                await refreshGrants(selected);
+            }
         });
     };
 
@@ -616,7 +651,18 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                 <input
                                     type="checkbox"
                                     checked={newCanLogin}
-                                    onChange={(e) => setNewCanLogin(e.target.checked)}
+                                    onChange={(e) => {
+                                        const canLogin = e.target.checked;
+                                        setNewCanLogin(canLogin);
+                                        if (!canLogin) {
+                                            setNewPrivs((prev) => {
+                                                if (!prev.has('LOGIN')) return prev;
+                                                const next = new Set(prev);
+                                                next.delete('LOGIN');
+                                                return next;
+                                            });
+                                        }
+                                    }}
                                 />
                                 {t('userManagement.canLogin')}
                             </label>
@@ -671,26 +717,36 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                         ? [...catalog.database, ...catalog.global]
                                         : catalog.global
                                     : catalog.database
-                                ).map((p) => (
-                                    <label
-                                        key={p}
-                                        className="flex items-center gap-2 text-xs text-secondary cursor-pointer select-none hover:text-primary"
-                                    >
-                                        <input
-                                            type="checkbox"
-                                            checked={newPrivs.has(p)}
-                                            onChange={() =>
-                                                setNewPrivs((prev) => {
-                                                    const next = new Set(prev);
-                                                    if (next.has(p)) next.delete(p);
-                                                    else next.add(p);
-                                                    return next;
-                                                })
-                                            }
-                                        />
-                                        {p}
-                                    </label>
-                                ))}
+                                ).map((p) => {
+                                    const loginDisabled =
+                                        !supportsHost && !newCanLogin && p === 'LOGIN';
+                                    return (
+                                        <label
+                                            key={p}
+                                            className={clsx(
+                                                'flex items-center gap-2 text-xs select-none',
+                                                loginDisabled
+                                                    ? 'text-muted cursor-not-allowed opacity-60'
+                                                    : 'text-secondary cursor-pointer hover:text-primary',
+                                            )}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                disabled={loginDisabled}
+                                                checked={newPrivs.has(p)}
+                                                onChange={() =>
+                                                    setNewPrivs((prev) => {
+                                                        const next = new Set(prev);
+                                                        if (next.has(p)) next.delete(p);
+                                                        else next.add(p);
+                                                        return next;
+                                                    })
+                                                }
+                                            />
+                                            {p}
+                                        </label>
+                                    );
+                                })}
                             </div>
                         </div>
 
@@ -803,23 +859,21 @@ export function UserManagementView({connectionId, isActive}: Props) {
                             {addingScope && (
                                 <div className="flex items-center gap-2 flex-wrap max-w-xl p-2 rounded-lg border border-strong bg-elevated">
                                     {hasSchemas && (
-                                        <select
+                                        <Select
+                                            ariaLabel={t('userManagement.scopeType')}
                                             value={addScopeKind}
-                                            onChange={(e) =>
-                                                setAddScopeKind(
-                                                    e.target.value as 'database' | 'schema',
-                                                )
+                                            options={['database', 'schema']}
+                                            labels={{
+                                                database: t('userManagement.scopeDatabaseOption'),
+                                                schema: t('userManagement.scopeSchemaOption'),
+                                            }}
+                                            onChange={(value) =>
+                                                setAddScopeKind(value as 'database' | 'schema')
                                             }
-                                            aria-label={t('userManagement.scopeType')}
-                                            className="px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary focus:border-focus focus:outline-none"
-                                        >
-                                            <option value="database">
-                                                {t('userManagement.scopeDatabaseOption')}
-                                            </option>
-                                            <option value="schema">
-                                                {t('userManagement.scopeSchemaOption')}
-                                            </option>
-                                        </select>
+                                            variant="toolbar"
+                                            searchable={false}
+                                            triggerClassName="py-1.5 rounded-md border-strong text-primary"
+                                        />
                                     )}
                                     {(!hasSchemas || addScopeKind === 'database') && (
                                         <input
@@ -837,19 +891,24 @@ export function UserManagementView({connectionId, isActive}: Props) {
                                         />
                                     )}
                                     {hasSchemas && addScopeKind === 'schema' && (
-                                        <input
-                                            autoCorrect="off"
-                                            autoCapitalize="off"
-                                            autoComplete="off"
-                                            type="text"
-                                            value={addSchema}
-                                            onChange={(e) => setAddSchema(e.target.value)}
-                                            aria-label={t('userManagement.scopeSchemaOption')}
-                                            placeholder={t('userManagement.schemaPlaceholder')}
-                                            autoFocus
-                                            spellCheck={false}
-                                            className="w-36 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
-                                        />
+                                        <>
+                                            <label htmlFor={schemaInputId} className="sr-only">
+                                                {t('userManagement.scopeSchemaOption')}
+                                            </label>
+                                            <input
+                                                id={schemaInputId}
+                                                autoCorrect="off"
+                                                autoCapitalize="off"
+                                                autoComplete="off"
+                                                type="text"
+                                                value={addSchema}
+                                                onChange={(e) => setAddSchema(e.target.value)}
+                                                placeholder={t('userManagement.schemaPlaceholder')}
+                                                autoFocus
+                                                spellCheck={false}
+                                                className="w-36 px-2 py-1.5 bg-base border border-strong rounded-md text-xs text-primary placeholder:text-muted focus:border-focus focus:outline-none"
+                                            />
+                                        </>
                                     )}
                                     {(!hasSchemas || addScopeKind === 'schema') && (
                                         <>
@@ -955,6 +1014,9 @@ export function UserManagementView({connectionId, isActive}: Props) {
 
                 <datalist id="user-mgmt-databases">
                     {selectedDatabases.map((db) => (
+                        // Suggestions for a free-text input, not a select: a datalist only
+                        // takes <option>, and the themed Select has no free-text mode.
+                        // eslint-disable-next-line no-restricted-syntax
                         <option key={db} value={db} />
                     ))}
                 </datalist>
