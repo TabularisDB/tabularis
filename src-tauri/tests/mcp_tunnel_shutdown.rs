@@ -41,9 +41,8 @@ struct McpServer {
     responses: mpsc::Receiver<String>,
 }
 
-fn write_connections(config_dir: &Path) {
-    let tabularis = config_dir.join("tabularis");
-    fs::create_dir_all(&tabularis).unwrap();
+fn write_connections(storage_dir: &Path) {
+    fs::create_dir_all(storage_dir).unwrap();
     let connections = serde_json::json!({
         "groups": [],
         "connections": [{
@@ -63,7 +62,11 @@ fn write_connections(config_dir: &Path) {
             }
         }]
     });
-    fs::write(tabularis.join("connections.json"), connections.to_string()).unwrap();
+    fs::write(
+        storage_dir.join("connections.json"),
+        connections.to_string(),
+    )
+    .unwrap();
 }
 
 fn start_mcp_server() -> McpServer {
@@ -73,7 +76,10 @@ fn start_mcp_server() -> McpServer {
     let ssh = bin.join("ssh");
     fs::write(&ssh, FAKE_SSH).unwrap();
     fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
-    write_connections(&dir.path().join("config"));
+    // `TABULARIS_DATA_DIR` sets the config folder on every platform (macOS
+    // ignores `XDG_CONFIG_HOME`) and replaces any override the caller has.
+    let storage_dir = dir.path().join("config/tabularis");
+    write_connections(&storage_dir);
     let pid_file = dir.path().join("ssh.pid");
 
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
@@ -81,7 +87,7 @@ fn start_mcp_server() -> McpServer {
         .arg("--mcp")
         .env("PATH", path)
         .env("HOME", dir.path())
-        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("TABULARIS_DATA_DIR", &storage_dir)
         .env("XDG_DATA_HOME", dir.path().join("data"))
         .env("TABULARIS_DISABLE_PLUGIN_AUTO_INSTALL", "1")
         .env("FAKE_SSH_PID_FILE", &pid_file)
@@ -165,10 +171,24 @@ impl Drop for McpServer {
 }
 
 fn is_running(pid: i32) -> bool {
-    unsafe { libc::kill(pid, 0) == 0 }
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    // Where nothing reaps orphans (PID 1 in a bare container), a killed
+    // `ssh` stays a zombie: it has stopped, though `kill(pid, 0)` succeeds.
+    match Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+    {
+        Ok(output) => !String::from_utf8_lossy(&output.stdout)
+            .trim_start()
+            .starts_with('Z'),
+        Err(_) => true,
+    }
 }
 
-/// The orphaned `ssh` is reaped by init a moment after it is killed.
+/// The `ssh` is killed without being waited for, so poll until it is gone
+/// or a zombie.
 fn assert_stops(pid: i32) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while is_running(pid) {
