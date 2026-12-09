@@ -892,6 +892,8 @@
       "rowDensityCompact": "Compact",
       "defaultSortDirection": "Default na direksyon ng pag-uri-uri",
       "defaultSortDirectionDesc": "Paunang ayos ng pag-uri-uri kapag nag-click sa header ng column sa unang pagkakataon.",
+      "rememberTableLayout": "Tandaan ang layout ng talahanayan",
+      "rememberTableLayoutDesc": "Ibalik ang mga nakatagong column, lapad ng column, pag-uuri, at nakabalangkas na filter kapag binuksang muli ang talahanayan.",
       "sortAscending": "Pataas (Ascending)",
       "sortDescending": "Pababang (Descending)"
     },
@@ -1858,6 +1860,7 @@
       "hiddenLabel_other": "{{count}} na nakatagong column"
     },
     "resetColumnWidths": "I-reset ang lapad ng mga column",
+    "resetLayout": "I-reset ang layout",
     "copySelectedColumns": "Kopyahin ang Napiling Columns ({{count}})",
     "copyRangeN": "Kopyahin ang Range ({{rows}}×{{cols}})",
     "copyAllRows": "Kopyahin Lahat ({{count}})",

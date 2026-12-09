@@ -911,6 +911,8 @@
       "rowDensityCompact": "مضغوط",
       "defaultSortDirection": "اتجاه الفرز الافتراضي",
       "defaultSortDirectionDesc": "ترتيب الفرز الأولي عند النقر على رأس عمود للمرة الأولى.",
+      "rememberTableLayout": "تذكّر تخطيط الجدول",
+      "rememberTableLayoutDesc": "استعادة الأعمدة المخفية وعرض الأعمدة وترتيب الفرز وعوامل التصفية المهيكلة عند إعادة فتح الجدول.",
       "sortAscending": "تصاعدي",
       "sortDescending": "تنازلي",
       "fontFamily": "خط النتائج",
@@ -1949,6 +1951,7 @@
       "hiddenLabel_other": "{{count}} عمود مخفي"
     },
     "resetColumnWidths": "إعادة تعيين عرض الأعمدة",
+    "resetLayout": "إعادة تعيين التخطيط",
     "copySelectedColumns": "نسخ الأعمدة المحددة ({{count}})",
     "copyRangeN": "نسخ النطاق ({{rows}}×{{cols}})",
     "copyAllRows": "نسخ الكل ({{count}})",
