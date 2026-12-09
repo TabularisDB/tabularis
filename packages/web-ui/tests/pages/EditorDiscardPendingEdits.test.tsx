@@ -7,6 +7,7 @@ import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
 import type {Tab, QueryResult} from '@/types/editor';
 import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
+import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
 
 const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
@@ -343,6 +344,33 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(queries()).toHaveLength(0);
         expect(tab().filterClause).toBe('id > 0');
         expect(tab().pendingChanges).toEqual({'0': {pkOriginalValue: 1, changes: {id: 7}}});
+    });
+
+    it('saves a sort into the remembered table layout only once the change goes ahead', async () => {
+        const set = vi.spyOn(uiStateStore, 'set');
+        const saved = () =>
+            set.mock.calls.filter(([key]) => key === UI_STATE_KEYS.tableLayouts.key);
+        try {
+            render(<Harness initialTabs={[withEdit(initialTab())]} />);
+
+            // A declined change is not the table's layout, now or later.
+            act(() => toolbarUpdate?.('id > 5', 'id DESC', 200));
+            expect(saved()).toHaveLength(0);
+            act(() => {
+                fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
+            });
+            expect(saved()).toHaveLength(0);
+
+            // Once they agree, the sort is remembered like any other.
+            act(() => toolbarUpdate?.('id > 5', 'id DESC', 200));
+            await act(async () => {
+                fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
+            });
+            expect(saved().length).toBeGreaterThan(0);
+            expect(JSON.stringify(saved().at(-1))).toContain('id DESC');
+        } finally {
+            set.mockRestore();
+        }
     });
 
     it('has the toolbar show the applied clauses again when a filter change is declined, but not otherwise', async () => {

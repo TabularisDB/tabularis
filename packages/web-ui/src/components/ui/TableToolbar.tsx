@@ -1,6 +1,15 @@
 import React, {useState, useRef, useCallback, useId} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Filter, ArrowUpDown, ListFilter, Plus, SlidersHorizontal, X, RefreshCw} from 'lucide-react';
+import {
+    Filter,
+    ArrowUpDown,
+    ListFilter,
+    Plus,
+    SlidersHorizontal,
+    X,
+    RefreshCw,
+    RotateCcw,
+} from 'lucide-react';
 import type {AutoRefreshInterval, TableColumn} from '@/types/editor';
 import {AUTO_REFRESH_INTERVALS, normalizeAutoRefreshInterval} from '@/utils/autoRefresh';
 import {
@@ -54,6 +63,15 @@ interface TableToolbarProps {
      * value picker (issue #869) together with `tableName`.
      */
     onRunQuery?: (sql: string) => Promise<{rows: unknown[][]}>;
+    initialStructuredFilters?: StructuredFilter[];
+    initialCombinator?: FilterCombinator;
+    onStructuredFiltersPersist?: (
+        filters: StructuredFilter[],
+        combinator: FilterCombinator,
+    ) => void;
+    onDraftEdit?: () => void;
+    onResetLayout?: () => void;
+    hasCustomLayout?: boolean;
 }
 
 interface TableToolbarInternalProps extends TableToolbarProps {
@@ -99,6 +117,10 @@ const TableToolbarInternal = ({
     autoRefreshPausedReason = 'editing',
     tableSchema,
     onRunQuery,
+    onStructuredFiltersPersist,
+    onDraftEdit,
+    onResetLayout,
+    hasCustomLayout = false,
 }: TableToolbarInternalProps) => {
     const {t} = useTranslation();
     const {activeDriver, activeCapabilities, activeConnectionId, activeSchema} = useDatabase();
@@ -148,15 +170,28 @@ const TableToolbarInternal = ({
             const sortChanged = (sort || '') !== (initialSort || '');
             const limitChanged = limitVal !== initialLimit;
             if (filterChanged || sortChanged || limitChanged) {
+                if (filterChanged) {
+                    onStructuredFiltersPersist?.([], combinator);
+                }
                 onUpdate(filter, formatSortClause(sort, quotingDriver), limitVal);
             }
         },
-        [getLimitVal, initialFilter, initialSort, initialLimit, onUpdate, quotingDriver],
+        [
+            getLimitVal,
+            initialFilter,
+            initialSort,
+            initialLimit,
+            onUpdate,
+            quotingDriver,
+            onStructuredFiltersPersist,
+            combinator,
+        ],
     );
 
     // ── panel helpers ─────────────────────────────────────────────────────────────
 
     const openPanel = () => {
+        onDraftEdit?.();
         if (structuredFilters.length === 0 && hasColumns) {
             onStructuredFiltersChange([createEmptyFilter(columns)]);
         }
@@ -173,6 +208,7 @@ const TableToolbarInternal = ({
         );
         setFilterInput(clause);
         onPanelOpenChange(false);
+        onStructuredFiltersPersist?.(structuredFilters, combinator);
         onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
     }, [
         structuredFilters,
@@ -182,6 +218,7 @@ const TableToolbarInternal = ({
         getLimitVal,
         onUpdate,
         onPanelOpenChange,
+        onStructuredFiltersPersist,
         quotingDriver,
         columnMetadata,
     ]);
@@ -211,6 +248,7 @@ const TableToolbarInternal = ({
             'auto',
             columnMetadata,
         );
+        onStructuredFiltersPersist?.(structuredFilters, combinator);
         onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
         structuredFilters.forEach((f) => {
             if (f.enabled !== false && isFilterComplete(f)) {
@@ -226,6 +264,7 @@ const TableToolbarInternal = ({
         limitInput,
         getLimitVal,
         onUpdate,
+        onStructuredFiltersPersist,
         onTriggerApplied,
         onResetApplied,
         quotingDriver,
@@ -264,8 +303,16 @@ const TableToolbarInternal = ({
     // Applies only that single row's filter — resets Applied on all others
     const handleApplySingle = useCallback(
         (filter: StructuredFilter) => {
+            const complete = isFilterComplete(filter);
+            onStructuredFiltersPersist?.(
+                structuredFilters.map((f) => ({
+                    ...f,
+                    enabled: f.id === filter.id ? complete : false,
+                })),
+                combinator,
+            );
             onUpdate(
-                isFilterComplete(filter)
+                complete
                     ? buildSingleFilterClause(
                           filter,
                           quotingDriver,
@@ -277,13 +324,16 @@ const TableToolbarInternal = ({
                 getLimitVal(limitInput),
             );
             onResetAllApplied();
-            if (isFilterComplete(filter)) onTriggerApplied(filter.id);
+            if (complete) onTriggerApplied(filter.id);
         },
         [
+            structuredFilters,
+            combinator,
             sortInput,
             limitInput,
             getLimitVal,
             onUpdate,
+            onStructuredFiltersPersist,
             onResetAllApplied,
             onTriggerApplied,
             quotingDriver,
@@ -293,6 +343,7 @@ const TableToolbarInternal = ({
 
     const handleUnset = () => {
         onStructuredFiltersChange([]);
+        onStructuredFiltersPersist?.([], combinator);
         onUpdate('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
     };
 
@@ -347,6 +398,7 @@ const TableToolbarInternal = ({
 
     const handleWhereChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value;
+        onDraftEdit?.();
         setFilterInput(value);
 
         if (!hasColumns) return;
@@ -422,6 +474,7 @@ const TableToolbarInternal = ({
 
     const handleSortChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value;
+        onDraftEdit?.();
         setSortInput(value);
         if (!hasColumns) return;
         const cursorPos = e.target.selectionStart ?? value.length;
@@ -748,7 +801,10 @@ const TableToolbarInternal = ({
                         spellCheck={false}
                         type="number"
                         value={limitInput}
-                        onChange={(e) => setLimitInput(e.target.value)}
+                        onChange={(e) => {
+                            onDraftEdit?.();
+                            setLimitInput(e.target.value);
+                        }}
                         onBlur={handleLimitBlur}
                         onKeyDown={handleSortLimitKeyDown}
                         className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
@@ -806,6 +862,19 @@ const TableToolbarInternal = ({
                         </span>
                     </div>
                 )}
+                {onResetLayout && hasCustomLayout && (
+                    <button
+                        type="button"
+                        onClick={onResetLayout}
+                        aria-label={t('dataGrid.resetLayout')}
+                        title={t('dataGrid.resetLayout')}
+                        className="flex items-center gap-1 px-2 py-1 rounded text-xs text-muted hover:text-primary hover:bg-surface-secondary border border-default/70 transition-colors shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <RotateCcw size={12} />
+                        <span className="hidden @[960px]:inline">{t('dataGrid.resetLayout')}</span>
+                    </button>
+                )}
+
                 {/* Plugin extension slot */}
                 <SlotAnchor
                     name="data-grid.toolbar.actions"
@@ -963,8 +1032,12 @@ const TableToolbarInternal = ({
 
 export const TableToolbar = (props: TableToolbarProps) => {
     const [panelOpen, setPanelOpen] = useState(false);
-    const [structuredFilters, setStructuredFilters] = useState<StructuredFilter[]>([]);
-    const [combinator, setCombinator] = useState<FilterCombinator>('AND');
+    const [structuredFilters, setStructuredFilters] = useState<StructuredFilter[]>(
+        () => props.initialStructuredFilters ?? [],
+    );
+    const [combinator, setCombinator] = useState<FilterCombinator>(
+        () => props.initialCombinator ?? 'AND',
+    );
     const [appliedFilters, setAppliedFilters] = useState<Record<string, boolean>>({});
 
     const handleTriggerApplied = useCallback((filterId: string) => {
