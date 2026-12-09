@@ -4072,5 +4072,42 @@
     "searchActions": "Search Actions",
     "toggleSidebar": "Toggle Sidebar",
     "toggleRightSidebar": "Toggle Right Sidebar"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessions",
+    "title": "Server Sessions",
+    "searchPlaceholder": "Filter by user, host, database, or query…",
+    "activeOnly": "Active only",
+    "refresh": "Refresh",
+    "loading": "Loading server sessions…",
+    "empty": "No active sessions found.",
+    "currentBadge": "Current",
+    "viewFullQuery": "Full SQL",
+    "cancelQuery": "Cancel query",
+    "terminateSession": "Terminate",
+    "readOnlyNotice": "Read-only connection",
+    "readOnlyBlocked": "Blocked on read-only connections",
+    "currentSessionWarning": "This is Tabularis's own session. Interrupting it may disrupt the current connection.",
+    "columns": {
+      "id": "ID",
+      "user": "User",
+      "host": "Client Host",
+      "database": "Database",
+      "state": "State",
+      "duration": "Duration",
+      "statement": "Current Statement",
+      "actions": "Actions"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Current Statement"
+    },
+    "confirmCancel": {
+      "title": "Cancel running query?",
+      "message": "Cancel the active query on session #{{id}} (user: {{user}})? The session itself will remain open."
+    },
+    "confirmTerminate": {
+      "title": "Terminate server session?",
+      "message": "Terminate session #{{id}} (user: {{user}})? Its current query and connection will be forcefully closed."
+    }
   }
 }

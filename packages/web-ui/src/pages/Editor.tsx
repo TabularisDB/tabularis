@@ -113,6 +113,7 @@ import {
     Check,
     BookOpen,
     UsersRound,
+    Activity,
     Pencil,
     Pin,
     PinOff,
@@ -215,6 +216,7 @@ import {PluginWorkspaceView} from '@/components/plugins/PluginWorkspaceView';
 import {inlineSchema, inlineTables} from '@/utils/aiInlineCompletion';
 import {NotebookView} from '@/components/notebook/NotebookView';
 import {UserManagementView} from '@/components/users/UserManagementView';
+import {ServerSessionsView} from '@/components/sessions/ServerSessionsView';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {useSqlDiagnosticsOptions} from '@/hooks/useSqlDiagnosticsOptions';
 import {createNotebook, renameNotebook} from '@/utils/notebookStore';
@@ -741,6 +743,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const isNotebookTab = activeTab?.type === 'notebook';
     // Users tabs render full-height like notebooks: no SQL toolbar, no results panel.
     const isUsersTab = activeTab?.type === 'users';
+    const isSessionsTab = activeTab?.type === 'sessions';
     const isPluginWorkspaceTab = activeTab?.type === 'plugin-workspace';
     // Grid | Chart toggle for a query tab's single result (table tabs keep the grid).
     const resultChartEnabled =
@@ -5542,13 +5545,13 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         monaco: monacoInstance,
         schema: activeTabQuerySchema,
         database: activeTab?.database,
-        enabled: !isNotebookTab && !isUsersTab && !isPluginWorkspaceTab,
+        enabled: !isNotebookTab && !isUsersTab && !isSessionsTab && !isPluginWorkspaceTab,
     });
 
     const sqlDiagnostics = useSqlDiagnosticsOptions(activeConnectionId, {
         schema: activeTabQuerySchema,
         database: activeTab?.database,
-        enabled: !isNotebookTab && !isUsersTab,
+        enabled: !isNotebookTab && !isUsersTab && !isSessionsTab,
     });
 
     const inlineCompletion = useMemo(() => {
@@ -6205,6 +6208,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 <Cloud size={12} className="text-accent shrink-0" />
                             ) : tab.type === 'users' ? (
                                 <UsersRound size={12} className="text-accent-success shrink-0" />
+                            ) : tab.type === 'sessions' ? (
+                                <Activity size={12} className="text-accent shrink-0" />
                             ) : (
                                 <FileCode size={12} className="text-accent-secondary shrink-0" />
                             )}
@@ -6391,7 +6396,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
           keeps its dropdowns above the editor and the table toolbar (z-30):
           the container creates a stacking context that would otherwise paint
           below later siblings. */}
-            {!isNotebookTab && !isUsersTab && !isPluginWorkspaceTab && (
+            {!isNotebookTab && !isUsersTab && !isSessionsTab && !isPluginWorkspaceTab && (
                 <div className="@container relative z-40 flex items-center py-2 pl-2 pr-3 border-b border-default bg-elevated gap-1.5 @[560px]:gap-2 h-[50px]">
                     {!activeTab.readOnly && activeTab.isLoading ? (
                         <button
@@ -6866,6 +6871,25 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     );
                 }
 
+                if (tab.type === 'sessions') {
+                    const tabConnectionReadOnly =
+                        connections.find((c) => c.id === tab.connectionId)?.params.read_only ===
+                        true;
+                    return (
+                        <div
+                            key={tab.id}
+                            style={{display: isActive ? 'flex' : 'none'}}
+                            className="flex-1 flex flex-col min-h-0 overflow-hidden"
+                        >
+                            <ServerSessionsView
+                                connectionId={tab.connectionId}
+                                isActive={isActive}
+                                readOnly={driverReadonly || tabConnectionReadOnly}
+                            />
+                        </div>
+                    );
+                }
+
                 // Notebook tabs get full-height rendering
                 if (tab.type === 'notebook') {
                     return (
@@ -6976,6 +7000,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             {/* Resize Bar & Results Panel */}
             {!isNotebookTab &&
             !isUsersTab &&
+            !isSessionsTab &&
             !isPluginWorkspaceTab &&
             (isTableTab || !isResultsCollapsed) ? (
                 <>
@@ -7840,7 +7865,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         )}
                     </div>
                 </>
-            ) : isPluginWorkspaceTab ? null : (
+            ) : isPluginWorkspaceTab || isSessionsTab ? null : (
                 // Show Results Button (when collapsed)
                 <div className="h-10 bg-elevated border-t border-default flex items-center justify-end px-2">
                     <button
@@ -8038,6 +8063,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     'notebook',
                                     'query_builder',
                                     'users',
+                                    'sessions',
                                     'plugin-workspace',
                                 ].includes(contextTab?.type ?? '')
                                     ? [
