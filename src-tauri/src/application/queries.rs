@@ -674,63 +674,7 @@ pub async fn execute_query_batch(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn execute_transactional_batch(
-    runtime: &RuntimeContext,
-    cancellation: &crate::commands::QueryCancellationState,
-    scope: QueryRequestScope<'_>,
-    policy: QueryResponsePolicy,
-    connection_id: String,
-    queries: Vec<String>,
-    schema: Option<String>,
-    batch_id: Option<String>,
-    query_request_id: Option<String>,
-    database: Option<String>,
-) -> Result<TransactionalBatchResult, String> {
-    let (driver, params) =
-        driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
-    execute_transactional_batch_with_driver(
-        runtime,
-        cancellation,
-        scope,
-        policy,
-        &driver,
-        &params,
-        &connection_id,
-        queries,
-        schema,
-        batch_id,
-        query_request_id,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn execute_transactional_batch_with_driver(
-    runtime: &RuntimeContext,
-    cancellation: &crate::commands::QueryCancellationState,
-    scope: QueryRequestScope<'_>,
-    policy: QueryResponsePolicy,
-    driver: &Arc<dyn DatabaseDriver>,
-    params: &crate::models::ConnectionParams,
-    connection_id: &str,
-    queries: Vec<String>,
-    schema: Option<String>,
-    batch_id: Option<String>,
-    query_request_id: Option<String>,
-) -> Result<TransactionalBatchResult, String> {
-    if params.read_only || driver.manifest().capabilities.readonly {
-        return Err(
-            "Connection is read-only; transactional write batches are not allowed".to_string(),
-        );
-    }
-    if !driver.manifest().capabilities.transactional_batch {
-        return Err(
-            "This driver does not guarantee single-connection transactional batch execution"
-                .to_string(),
-        );
-    }
-
+fn prepare_transactional_queries(queries: &[String]) -> Result<Vec<String>, String> {
     let prepared_queries: Vec<String> = queries
         .iter()
         .map(|query| query.trim().trim_end_matches(';').to_string())
@@ -746,6 +690,168 @@ pub(crate) async fn execute_transactional_batch_with_driver(
                     .to_string(),
             );
         }
+    }
+
+    Ok(prepared_queries)
+}
+
+fn register_transactional_cancel_signal(
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    connection_id: &str,
+    query_request_id: Option<&str>,
+) -> (Arc<TransactionalCancelSignal>, SignalRegistration) {
+    let effective_request_id = query_request_id.or(scope.request_id);
+    let slot = scoped_cancellation_slot(scope.session_id, connection_id, effective_request_id);
+    let signal = Arc::new(TransactionalCancelSignal::new());
+    let registration = SignalRegistration::new(cancellation, slot, signal.clone());
+    (signal, registration)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_transactional_batch(
+    runtime: &RuntimeContext,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    connection_id: String,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+    database: Option<String>,
+) -> Result<TransactionalBatchResult, String> {
+    let conn_id = connection_id.clone();
+    execute_transactional_batch_with_resolver(
+        runtime,
+        cancellation,
+        scope,
+        policy,
+        &connection_id,
+        queries,
+        schema,
+        batch_id,
+        query_request_id,
+        async move { driver_and_params(runtime, scope.session_id, &conn_id, database).await },
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_transactional_batch_with_resolver<F>(
+    runtime: &RuntimeContext,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    connection_id: &str,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+    resolve_driver: F,
+) -> Result<TransactionalBatchResult, String>
+where
+    F: std::future::Future<
+        Output = Result<(Arc<dyn DatabaseDriver>, crate::models::ConnectionParams), String>,
+    >,
+{
+    // Register before driver/connection lookup so a cancel sent during startup
+    // isn't dropped with "No running transactional batch found".
+    let (signal, _registration) = register_transactional_cancel_signal(
+        cancellation,
+        scope,
+        connection_id,
+        query_request_id.as_deref(),
+    );
+    let prepared_queries = prepare_transactional_queries(&queries)?;
+
+    let (driver, params) = tokio::select! {
+        biased;
+        _ = signal.notified() => {
+            let result = TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches: prepared_queries.len(),
+                cancelled: true,
+                rollback_error: None,
+            };
+            enforce_response_size(policy, &result)?;
+            return Ok(result);
+        }
+        resolved = resolve_driver => resolved?,
+    };
+
+    execute_transactional_batch_with_signal(
+        runtime,
+        scope,
+        policy,
+        &driver,
+        &params,
+        prepared_queries,
+        schema,
+        batch_id,
+        &signal,
+    )
+    .await
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_transactional_batch_with_driver(
+    runtime: &RuntimeContext,
+    cancellation: &crate::commands::QueryCancellationState,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    driver: &Arc<dyn DatabaseDriver>,
+    params: &crate::models::ConnectionParams,
+    connection_id: &str,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
+) -> Result<TransactionalBatchResult, String> {
+    let (signal, _registration) = register_transactional_cancel_signal(
+        cancellation,
+        scope,
+        connection_id,
+        query_request_id.as_deref(),
+    );
+    let prepared_queries = prepare_transactional_queries(&queries)?;
+    execute_transactional_batch_with_signal(
+        runtime,
+        scope,
+        policy,
+        driver,
+        params,
+        prepared_queries,
+        schema,
+        batch_id,
+        &signal,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn execute_transactional_batch_with_signal(
+    runtime: &RuntimeContext,
+    scope: QueryRequestScope<'_>,
+    policy: QueryResponsePolicy,
+    driver: &Arc<dyn DatabaseDriver>,
+    params: &crate::models::ConnectionParams,
+    prepared_queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    signal: &TransactionalCancelSignal,
+) -> Result<TransactionalBatchResult, String> {
+    if params.read_only || driver.manifest().capabilities.readonly {
+        return Err(
+            "Connection is read-only; transactional write batches are not allowed".to_string(),
+        );
+    }
+    if !driver.manifest().capabilities.transactional_batch {
+        return Err(
+            "This driver does not guarantee single-connection transactional batch execution"
+                .to_string(),
+        );
     }
 
     let progress: Option<Arc<TransactionalProgressFn>> = batch_id.map(|batch_id| {
@@ -766,21 +872,12 @@ pub(crate) async fn execute_transactional_batch_with_driver(
         }) as Arc<TransactionalProgressFn>
     });
 
-    let effective_request_id = query_request_id.or_else(|| scope.request_id.map(str::to_string));
-    let slot = scoped_cancellation_slot(
-        scope.session_id,
-        connection_id,
-        effective_request_id.as_deref(),
-    );
-    let signal = Arc::new(TransactionalCancelSignal::new());
-    let _registration = SignalRegistration::new(cancellation, slot, signal.clone());
-
     let result = driver
         .execute_transactional_batch(
             params,
             &prepared_queries,
             schema.as_deref(),
-            &signal,
+            signal,
             progress.as_deref(),
         )
         .await?;

@@ -325,3 +325,68 @@ async fn transactional_batch_gating_rejects_drivers_without_guarantee() {
     .unwrap_err();
     assert!(err.contains("does not guarantee"));
 }
+
+#[tokio::test]
+async fn transactional_batch_cancels_while_resolving_driver() {
+    let runtime = Arc::new(RuntimeContext::system());
+    let state = Arc::new(QueryCancellationState::default());
+    let session_id = Uuid::new_v4();
+    let invoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let (_release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let runtime_task = runtime.clone();
+    let state_task = state.clone();
+    let invoked_task = invoked.clone();
+    let handle = tokio::spawn(async move {
+        let mut manifest = crate::plugins::driver::test_manifest();
+        manifest.id = "pre-cancel".into();
+        manifest.capabilities.transactional_batch = true;
+        let driver: Arc<dyn DatabaseDriver> = Arc::new(
+            crate::plugins::driver::test_driver_with_manifest(manifest, move |_req| {
+                invoked_task.store(true, std::sync::atomic::Ordering::SeqCst);
+                Err("driver should never execute after pre-connect cancel".into())
+            }),
+        );
+        let params = crate::models::ConnectionParams {
+            driver: "pre-cancel".into(),
+            ..Default::default()
+        };
+        let scope = QueryRequestScope {
+            session_id: Some(session_id),
+            request_id: Some("req-pre"),
+        };
+        execute_transactional_batch_with_resolver(
+            &runtime_task,
+            &state_task,
+            scope,
+            QueryResponsePolicy::Unbounded,
+            "conn-pre",
+            vec![
+                "INSERT INTO t VALUES (1);".into(),
+                "  ".into(),
+                "INSERT INTO t VALUES (2)".into(),
+            ],
+            None,
+            None,
+            Some("req-pre".into()),
+            async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok((driver, params))
+            },
+        )
+        .await
+    });
+
+    started_rx.await.unwrap();
+    cancel_transactional_batch(&state, Some(session_id), "conn-pre", Some("req-pre"))
+        .expect("signal must already be registered while resolving driver");
+
+    let result = handle.await.unwrap().unwrap();
+    assert!(result.cancelled);
+    assert_eq!(result.completed_batches, 0);
+    assert_eq!(result.total_batches, 2);
+    assert!(result.rollback_error.is_none());
+    assert!(!invoked.load(std::sync::atomic::Ordering::SeqCst));
+}
