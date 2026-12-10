@@ -4212,7 +4212,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const handleSort = useCallback(
         (
             colName: string,
-            {additive, keyboardColumnIndex}: {additive: boolean; keyboardColumnIndex?: number},
+            {additive, keyboardColumnIndex}: {additive: boolean; keyboardColumnIndex?: number} = {
+                additive: false,
+            },
         ) => {
             if (!activeTab) return;
 

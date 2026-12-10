@@ -320,7 +320,7 @@ interface DataGridProps {
     csvDelimiter?: string;
     csvIncludeHeaders?: boolean;
     sortClause?: string;
-    onSort?: (colName: string, options: {additive: boolean; keyboardColumnIndex?: number}) => void;
+    onSort?: (colName: string, options?: {additive: boolean; keyboardColumnIndex?: number}) => void;
     readonly?: boolean;
     /**
      * Total rows in the full result set when known (server-side pagination).

@@ -119,7 +119,6 @@ vi.mock('@/components/modals/QuerySelectionModal', () => ({
         return null;
     },
 }));
-vi.mock('@/components/modals/ConfirmModal', () => ({ConfirmModal: () => null}));
 vi.mock('@/components/modals/ExplainSelectionModal', () => ({
     ExplainSelectionModal: () => null,
 }));
@@ -659,11 +658,23 @@ describe('focus after additive keyboard sorting', () => {
                 JSON.stringify(stagedEdit),
             );
             expect(screen.getByTestId('grid-sort-clause').textContent).toBe(sortClause);
+            expect(
+                screen.queryByRole('dialog', {name: 'editor.discardTableEditsTitle'}),
+            ).not.toBeInTheDocument();
 
             // The executable term names id, so the visible name key can still change direction.
             const changedSort = 'name DESC, /*!80000 id DESC */';
             await act(async () => {
                 fireEvent.click(screen.getByRole('button', {name: 'Sort name'}), {shiftKey: true});
+            });
+            expect(
+                screen.getByRole('dialog', {name: 'editor.discardTableEditsTitle'}),
+            ).toBeVisible();
+            expect(executeQueryCalls()).toHaveLength(0);
+            expect(layoutWrites()).toHaveLength(0);
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', {name: 'editor.discardTableEdits'}));
             });
 
             const calls = executeQueryCalls();
@@ -675,6 +686,7 @@ describe('focus after additive keyboard sorting', () => {
             expect(layoutWrites()).toHaveLength(1);
             await completeSort();
             expect(screen.getByTestId('grid-sort-clause').textContent).toBe(changedSort);
+            expect(screen.getByTestId('grid-pending-changes')).toBeEmptyDOMElement();
         } finally {
             saveState.mockRestore();
             Object.assign(mocks, {capabilities, driver});
