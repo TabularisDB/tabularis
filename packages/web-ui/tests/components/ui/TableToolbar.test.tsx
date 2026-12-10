@@ -1,7 +1,9 @@
 import {registerActivePlatformCapabilities} from '../../../src/platform/activeCapabilities';
 import type {PlatformCapabilities} from '../../../src/platform/capabilities';
-import {describe, it, expect, vi, beforeEach} from 'vitest';
-import {render, screen, fireEvent, waitFor} from '@testing-library/react';
+import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
+import {render, screen, fireEvent, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
 import {TableToolbar} from '../../../src/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
@@ -50,12 +52,168 @@ describe('TableToolbar', () => {
         } as ReturnType<typeof useDatabase>);
     });
 
+    afterEach(() => localStorage.clear());
+
     it('renders with default state', () => {
         render(<TableToolbar {...defaultProps} />);
 
         expect(screen.getByText('WHERE')).toBeInTheDocument();
         expect(screen.getByText('ORDER BY')).toBeInTheDocument();
         expect(screen.getByText('LIMIT')).toBeInTheDocument();
+    });
+
+    it('searches and recalls a WHERE clause without applying it until Enter', async () => {
+        const user = userEvent.setup();
+        const scope = filterHistoryKey('test', null, null, 'orders');
+        render(<TableToolbar {...defaultProps} filterHistoryScope={scope} />);
+        const trigger = screen.getByRole('button', {name: 'toolbar.history.where'});
+        await user.click(trigger);
+        expect(screen.getByRole('status')).toHaveTextContent('toolbar.history.whereEmpty');
+        await user.keyboard('{Escape}');
+
+        recordFilterHistory(scope, 'where', 'id > 5');
+        recordFilterHistory(scope, 'where', "status = 'active'");
+        await user.click(trigger);
+        const list = within(screen.getByRole('listbox', {name: 'toolbar.history.where'}));
+        const search = screen.getByRole('combobox', {name: 'toolbar.history.search'});
+        expect(search).toHaveFocus();
+        expect(fireEvent.keyDown(search, {key: 'Enter', isComposing: true})).toBe(true);
+        expect(search).toHaveFocus();
+        await user.type(search, 'xyz');
+        expect(screen.getByRole('status')).toHaveTextContent('toolbar.history.whereNoMatches');
+        await user.clear(search);
+        await user.type(search, 'ID');
+        expect(list.queryByRole('option', {name: "status = 'active'"})).toBeNull();
+        await user.click(list.getByRole('option', {name: 'id > 5'}));
+
+        const input = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+        expect(input).toHaveValue('id > 5');
+        expect(input).toHaveFocus();
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+        await user.keyboard('{Enter}');
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 5', '', undefined);
+    });
+
+    it('clears ORDER BY history without clearing the current input', async () => {
+        const user = userEvent.setup();
+        const scope = filterHistoryKey('test', null, null, 'customers');
+        recordFilterHistory(scope, 'sort', 'name ASC');
+        render(<TableToolbar {...defaultProps} initialSort="id DESC" filterHistoryScope={scope} />);
+
+        const trigger = screen.getByRole('button', {name: 'toolbar.history.sort'});
+        await user.click(trigger);
+        const listbox = screen.getByRole('listbox', {name: 'toolbar.history.sort'});
+        expect(within(listbox).getByRole('option', {name: 'name ASC'})).toBeInTheDocument();
+        const search = () => screen.getByRole('combobox', {name: 'toolbar.history.search'});
+        await user.type(search(), 'xyz');
+        expect(screen.getByRole('status')).toHaveTextContent('toolbar.history.sortNoMatches');
+        expect(fireEvent.keyDown(search(), {key: 'Escape', isComposing: true})).toBe(true);
+        expect(search()).toHaveFocus();
+        expect(search()).toHaveValue('xyz');
+        await user.keyboard('{Escape}');
+        expect(trigger).toHaveFocus();
+        expect(
+            screen.queryByRole('listbox', {name: 'toolbar.history.sort'}),
+        ).not.toBeInTheDocument();
+        await user.keyboard('{Enter}');
+        await user.tab();
+        expect(screen.getByRole('listbox', {name: 'toolbar.history.sort'})).toHaveFocus();
+        await user.tab({shift: true});
+        expect(search()).toHaveFocus();
+        await user.tab();
+        await user.tab();
+        expect(screen.getByRole('button', {name: 'toolbar.history.clear'})).toHaveFocus();
+        await user.keyboard('{Enter}');
+        expect(screen.getByRole('status')).toHaveTextContent('toolbar.history.sortEmpty');
+        expect(search()).toHaveFocus();
+        await user.tab();
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        expect(sortInput).toHaveFocus();
+        expect(sortInput).toHaveValue('id DESC');
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+    });
+
+    it('navigates the history list with arrows, Home, End, and typeahead before picking a draft', async () => {
+        const user = userEvent.setup();
+        const scope = filterHistoryKey('test', null, null, 'products');
+        recordFilterHistory(scope, 'sort', 'id ASC');
+        recordFilterHistory(scope, 'sort', 'price DESC');
+        recordFilterHistory(scope, 'sort', 'name ASC');
+        render(<TableToolbar {...defaultProps} filterHistoryScope={scope} />);
+
+        await user.click(screen.getByRole('button', {name: 'toolbar.history.sort'}));
+        const listbox = screen.getByRole('listbox', {name: 'toolbar.history.sort'});
+        await user.keyboard('{ArrowDown}');
+        await user.tab();
+        const activeOption = () =>
+            document.getElementById(listbox.getAttribute('aria-activedescendant') ?? '');
+        expect(listbox).toHaveFocus();
+        expect(listbox).toHaveClass(
+            'm-1',
+            'focus-visible:outline',
+            'focus-visible:outline-2',
+            'focus-visible:outline-offset-2',
+            'focus-visible:outline-focus',
+        );
+        expect(activeOption()).toHaveTextContent('price DESC');
+        await user.keyboard('{End}');
+        expect(activeOption()).toHaveTextContent('id ASC');
+        await user.keyboard('{Home}');
+        expect(activeOption()).toHaveTextContent('name ASC');
+        await user.keyboard('p');
+        expect(activeOption()).toHaveTextContent('price DESC');
+        await user.keyboard('{Enter}');
+        expect(screen.getByPlaceholderText('created_at DESC')).toHaveValue('price DESC');
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+    });
+
+    it('starts with a fresh typeahead buffer when history is reopened', () => {
+        vi.useFakeTimers();
+        try {
+            const scope = filterHistoryKey('test', null, null, 'invoices');
+            recordFilterHistory(scope, 'sort', 'price DESC');
+            recordFilterHistory(scope, 'sort', 'id ASC');
+            render(<TableToolbar {...defaultProps} filterHistoryScope={scope} />);
+
+            const trigger = screen.getByRole('button', {name: 'toolbar.history.sort'});
+            fireEvent.click(trigger);
+            const listbox = () => screen.getByRole('listbox', {name: 'toolbar.history.sort'});
+            listbox().focus();
+            fireEvent.keyDown(listbox(), {key: 'p'});
+            expect(
+                document.getElementById(listbox().getAttribute('aria-activedescendant') ?? ''),
+            ).toHaveTextContent('price DESC');
+            fireEvent.keyDown(listbox(), {key: 'Escape'});
+            expect(trigger).toHaveFocus();
+
+            fireEvent.click(trigger);
+            listbox().focus();
+            fireEvent.keyDown(listbox(), {key: ' '});
+            expect(screen.getByPlaceholderText('created_at DESC')).toHaveValue('id ASC');
+            expect(mockOnUpdate).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('displays full history clauses that differ only at the end', async () => {
+        const user = userEvent.setup();
+        const scope = filterHistoryKey('test', null, null, 'accounts');
+        const prefix = "account_status = 'active' AND last_login_at IS NOT NULL AND region = ";
+        const clauses = [`${prefix}'North America'`, `${prefix}'South America'`];
+        for (const clause of clauses) {
+            recordFilterHistory(scope, 'where', clause);
+        }
+        render(<TableToolbar {...defaultProps} filterHistoryScope={scope} />);
+
+        await user.click(screen.getByRole('button', {name: 'toolbar.history.where'}));
+        const listbox = within(screen.getByRole('listbox', {name: 'toolbar.history.where'}));
+        for (const clause of clauses) {
+            const option = listbox.getByRole('option', {name: clause});
+            const label = within(option).getByText(clause);
+            expect(label).toHaveClass('whitespace-pre-wrap', 'wrap-anywhere');
+            expect(label).not.toHaveClass('line-clamp-2');
+        }
     });
 
     it('exposes a controlled, labeled refresh interval beside manual refresh', () => {

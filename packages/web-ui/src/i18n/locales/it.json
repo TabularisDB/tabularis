@@ -46,6 +46,16 @@
     "select": "Seleziona"
   },
   "toolbar": {
+    "history": {
+      "where": "Cronologia WHERE",
+      "sort": "Cronologia ORDER BY",
+      "search": "Cerca nella cronologia",
+      "whereEmpty": "Nessun filtro nella cronologia",
+      "whereNoMatches": "Nessun filtro corrispondente",
+      "sortEmpty": "Nessun ordinamento nella cronologia",
+      "sortNoMatches": "Nessun ordinamento corrispondente",
+      "clear": "Cancella cronologia"
+    },
     "valuePicker": {
       "open": "Scegli tra i valori",
       "title": "Scegli valori",

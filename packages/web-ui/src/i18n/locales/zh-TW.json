@@ -46,6 +46,16 @@
         "select": "選擇"
     },
     "toolbar": {
+        "history": {
+            "where": "WHERE 歷史記錄",
+            "sort": "ORDER BY 歷史記錄",
+            "search": "搜尋歷史記錄",
+            "whereEmpty": "歷史記錄中沒有篩選條件",
+            "whereNoMatches": "沒有符合的篩選條件",
+            "sortEmpty": "歷史記錄中沒有排序條件",
+            "sortNoMatches": "沒有符合的排序條件",
+            "clear": "清除歷史記錄"
+        },
         "valuePicker": {
             "open": "從值中選擇",
             "title": "選擇值",

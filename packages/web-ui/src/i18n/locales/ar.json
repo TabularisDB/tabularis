@@ -46,6 +46,16 @@
     "select": "تحديد"
   },
   "toolbar": {
+    "history": {
+      "where": "سجل شروط WHERE",
+      "sort": "سجل ترتيب ORDER BY",
+      "search": "البحث في السجل",
+      "whereEmpty": "لا توجد عوامل تصفية في السجل",
+      "whereNoMatches": "لا توجد عوامل تصفية مطابقة",
+      "sortEmpty": "لا توجد عمليات فرز في السجل",
+      "sortNoMatches": "لا توجد عمليات فرز مطابقة",
+      "clear": "مسح السجل"
+    },
     "valuePicker": {
       "open": "اختيار من القيم",
       "title": "اختيار القيم",

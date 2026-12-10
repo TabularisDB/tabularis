@@ -46,6 +46,16 @@
     "select": "Selecionar"
   },
   "toolbar": {
+    "history": {
+      "where": "Histórico de WHERE",
+      "sort": "Histórico de ORDER BY",
+      "search": "Buscar no histórico",
+      "whereEmpty": "Nenhum filtro no histórico",
+      "whereNoMatches": "Nenhum filtro encontrado",
+      "sortEmpty": "Nenhuma ordenação no histórico",
+      "sortNoMatches": "Nenhuma ordenação encontrada",
+      "clear": "Limpar histórico"
+    },
     "valuePicker": {
       "open": "Escolher entre os valores",
       "title": "Escolher valores",

@@ -46,6 +46,16 @@
     "select": "Piliin"
   },
   "toolbar": {
+    "history": {
+      "where": "Kasaysayan ng WHERE",
+      "sort": "Kasaysayan ng ORDER BY",
+      "search": "Maghanap sa kasaysayan",
+      "whereEmpty": "Walang filter sa kasaysayan",
+      "whereNoMatches": "Walang tumutugmang filter",
+      "sortEmpty": "Walang ayos ng pagkakasunod-sunod sa kasaysayan",
+      "sortNoMatches": "Walang tumutugmang ayos ng pagkakasunod-sunod",
+      "clear": "Burahin ang kasaysayan"
+    },
     "valuePicker": {
       "open": "Pumili mula sa mga value",
       "title": "Pumili ng mga value",
