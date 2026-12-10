@@ -13,6 +13,7 @@ import {CellHistoryPanel} from './CellHistoryPanel';
 
 interface NotebookCellWrapperProps {
     cell: NotebookCell;
+    cells?: NotebookCell[];
     index: number;
     totalCells: number;
     onUpdate: (partial: Partial<NotebookCell>) => void;
@@ -20,6 +21,8 @@ interface NotebookCellWrapperProps {
     onMoveUp: () => void;
     onMoveDown: () => void;
     onRun: () => void;
+    onRunAffected?: () => void;
+    isRunBusy?: boolean;
     onDuplicate?: () => void;
     canDuplicate?: boolean;
     connectionId: string;
@@ -39,6 +42,7 @@ interface NotebookCellWrapperProps {
 
 export function NotebookCellWrapper({
     cell,
+    cells,
     index,
     totalCells,
     onUpdate,
@@ -46,6 +50,8 @@ export function NotebookCellWrapper({
     onMoveUp,
     onMoveDown,
     onRun,
+    onRunAffected,
+    isRunBusy,
     onDuplicate,
     canDuplicate,
     connectionId,
@@ -94,6 +100,10 @@ export function NotebookCellWrapper({
                 onDuplicate={onDuplicate}
                 canDuplicate={canDuplicate}
                 onRun={cell.type === 'sql' ? onRun : undefined}
+                onRunAffected={
+                    cell.type === 'sql' && cell.content.trim() ? onRunAffected : undefined
+                }
+                isRunBusy={isRunBusy}
                 onTogglePreview={
                     cell.type === 'markdown'
                         ? () => onUpdate({isPreview: !cell.isPreview})
@@ -167,6 +177,7 @@ export function NotebookCellWrapper({
             ) : !cell.isCollapsed ? (
                 <MarkdownCell
                     cell={cell}
+                    cells={cells}
                     onContentChange={(content) => onUpdate({content})}
                     onTogglePreview={() => onUpdate({isPreview: !cell.isPreview})}
                 />

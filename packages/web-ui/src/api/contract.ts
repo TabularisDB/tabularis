@@ -68,6 +68,7 @@ import type {
     LinkedFileContent,
     LinkedFileSaved,
     LinkedFolder,
+    LinkedFolderSearchResult,
     LinkedFolderStatus,
 } from '@/types/linkedFolders';
 import type {RequestId} from './errors';
@@ -85,6 +86,7 @@ import type {
     TabularisChildProcess,
 } from '@/types/operations';
 import type {McpClientStatus} from '@/types/mcp';
+import type {McpApprovalMode} from '@/types/ai';
 import type {
     LocalThemePreview,
     NativeThemeCatalog,
@@ -171,6 +173,8 @@ export type UiStateEntries = Readonly<Record<string, unknown>>;
 
 export interface ConnectionParameters {
     read_only?: boolean;
+    /** Omit to preserve the current override on edit; send null to inherit. */
+    mcp_approval_mode?: McpApprovalMode | null;
     driver: string;
     database: string | string[];
     default_database?: string;
@@ -410,6 +414,18 @@ export interface DbUserInfo {
     user: string;
     host: string;
     locked: boolean;
+}
+
+export interface ServerSession {
+    id: string;
+    user: string;
+    host: string | null;
+    database: string | null;
+    command: string | null;
+    state: string | null;
+    duration_ms: number | null;
+    query: string | null;
+    is_current: boolean;
 }
 
 export interface DbPrivilegeCatalog {
@@ -676,9 +692,17 @@ export interface TableImportResult {
 export interface QueryExportRequest extends ConnectionIdRequest {
     sessionId?: string;
     query: string;
-    format: 'csv' | 'json' | 'ndjson' | 'markdown' | 'html';
+    format: 'csv' | 'json' | 'ndjson' | 'markdown' | 'html' | 'xlsx';
     csvDelimiter?: string;
     database?: string;
+    /** Desktop-only save path. Browser requests omit this and receive a download. */
+    filePath?: string;
+}
+
+/** Rows the client already holds (the grid's loaded rows), written as an Excel workbook. */
+export interface RowsXlsxExportRequest {
+    columns: string[];
+    rows: unknown[][];
     /** Desktop-only save path. Browser requests omit this and receive a download. */
     filePath?: string;
 }
@@ -1234,6 +1258,17 @@ export interface CommandMap {
         void,
         'sensitive'
     >;
+    list_server_sessions: CommandDefinition<ConnectionIdRequest, ServerSession[], 'session'>;
+    cancel_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'sensitive'
+    >;
+    terminate_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'sensitive'
+    >;
 
     execute_query: CommandDefinition<ExecuteQueryRequest, QueryResult, 'database'>;
     execute_plugin_read_only_query: CommandDefinition<
@@ -1381,6 +1416,7 @@ export interface CommandMap {
 
     cancel_export: CommandDefinition<ConnectionIdRequest, void, 'database'>;
     export_query_to_file: CommandDefinition<QueryExportRequest, GeneratedFile | null, 'database'>;
+    export_rows_to_xlsx: CommandDefinition<RowsXlsxExportRequest, GeneratedFile | null, 'database'>;
     export_ai_activity_json: CommandDefinition<undefined, string, 'sensitive'>;
     export_ai_activity_csv: CommandDefinition<undefined, string, 'sensitive'>;
     export_ai_session_as_notebook: CommandDefinition<
@@ -1611,6 +1647,16 @@ export interface CommandMap {
         LinkedFileSaved,
         'local-admin'
     >;
+    search_linked_folder: CommandDefinition<
+        {
+            id: string;
+            query: string;
+            caseSensitive: boolean;
+        },
+        LinkedFolderSearchResult,
+        'local-admin'
+    >;
+    cancel_linked_folder_search: CommandDefinition<undefined, void, 'local-admin'>;
 
     get_connection_metadata: CommandDefinition<
         ConnectionIdRequest,

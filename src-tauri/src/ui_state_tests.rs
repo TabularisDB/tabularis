@@ -13,6 +13,7 @@ fn accepts_existing_frontend_keys() {
         "tabularis_support_prompt_dismissed",
         "tabularis:discord-callout-v2-dismissed",
         "tabularis.format.v1",
+        "tabularis:table-layouts",
     ] {
         assert!(validate_key(key).is_ok(), "{key}");
     }
@@ -96,6 +97,45 @@ async fn persists_across_reopened_pools() {
         entries.get("tabularis_last_seen_version"),
         Some(&json!("0.25.0"))
     );
+    close(&database).await;
+}
+
+#[tokio::test]
+async fn persists_table_layouts_across_reopened_pools() {
+    let temp = tempfile::tempdir().unwrap();
+    let database = database_path(temp.path());
+    let payload = json!({
+        "conn-1": {
+            "[\"app\",\"public\",\"orders\"]": {
+                "hiddenColumns": ["internal_notes"],
+                "columnWidths": { "id": 80, "status": 160 },
+                "sortClause": "created_at DESC",
+                "structuredFilters": [
+                    { "id": "f1", "column": "status", "operator": "=", "value": "open", "enabled": true }
+                ],
+                "filterCombinator": "AND",
+                "updatedAt": 1700000000000_i64
+            }
+        }
+    });
+
+    set_entry(&database, "tabularis:table-layouts", &payload)
+        .await
+        .unwrap();
+    close(&database).await;
+
+    let entries = get_entries(&database, Some(&["tabularis:table-layouts".to_string()]))
+        .await
+        .unwrap();
+    assert_eq!(entries.get("tabularis:table-layouts"), Some(&payload));
+
+    assert!(delete_entry(&database, "tabularis:table-layouts")
+        .await
+        .unwrap());
+    assert!(get_entries(&database, Some(&["tabularis:table-layouts".to_string()]))
+        .await
+        .unwrap()
+        .is_empty());
     close(&database).await;
 }
 

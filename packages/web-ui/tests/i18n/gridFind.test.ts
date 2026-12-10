@@ -6,6 +6,9 @@ const locales = import.meta.glob<{default: typeof en}>('../../src/i18n/locales/*
 });
 
 describe('find in results translations', () => {
+    it('loads all fourteen supported catalogs', () => {
+        expect(Object.keys(locales)).toHaveLength(14);
+    });
     it.each(Object.entries(locales))(
         'covers the find bar and its shortcut in %s',
         (_path, locale) => {
@@ -20,6 +23,8 @@ describe('find in results translations', () => {
             expect(dataGrid.find.loadedRowsOnly).toContain('{{loaded}}');
             expect(dataGrid.find.loadedRowsOfTotal).toContain('{{loaded}}');
             expect(dataGrid.find.loadedRowsOfTotal).toContain('{{total}}');
+            expect(dataGrid.find.replaceSummary).toContain('{{replaced}}');
+            expect(dataGrid.find.replaceSummary).toContain('{{skipped}}');
         },
     );
 });
