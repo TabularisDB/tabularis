@@ -773,6 +773,9 @@ export const DataGrid = React.memo(function DataGrid({
                 : focusedCellState,
         [focusedCellState, hiddenColIndices, visibleColIndices],
     );
+    // Where a pointer last moved the focus to, consumed by the reveal effect so a
+    // click can be told apart from keyboard navigation.
+    const pointerRevealRef = useRef<{rowIndex: number; colIndex: number} | null>(null);
     const [jumpToColumnOpen, setJumpToColumnOpen] = useState(false);
     // The selection "Edit selection → Set to value…" is asking a value for.
     const [valuePromptSelection, setValuePromptSelection] = useState<EditSelection | null>(null);
@@ -1127,8 +1130,12 @@ export const DataGrid = React.memo(function DataGrid({
     const handleCellClick = useCallback(
         (rowIndex: number, colIndex: number, event: React.MouseEvent) => {
             if (event.shiftKey && focusedCell) {
-                setCellRange(buildCellRange(focusedCell, {rowIndex, colIndex}));
+                const range = buildCellRange(focusedCell, {rowIndex, colIndex});
+                setCellRange(range);
+                // A range reveals its far corner, not the clicked cell.
+                pointerRevealRef.current = getRangeCursor(focusedCell, range);
             } else {
+                pointerRevealRef.current = {rowIndex, colIndex};
                 setFocusedCell({rowIndex, colIndex});
                 setCellRange(null);
             }
@@ -4118,13 +4125,70 @@ export const DataGrid = React.memo(function DataGrid({
         () => findInputRef.current?.closest('[role="search"]')?.contains(document.activeElement),
         [findInputRef],
     );
+    // Whether a record already sits fully inside the scrollport, so the reveal has
+    // nothing to do. Asking the virtualizer to scroll to where it already is looks
+    // harmless but is not; see the note in `runSelectionReveal`.
+    const isRecordInView = useCallback(
+        (rowIndex: number) => {
+            const parent = parentRef.current;
+            if (!parent) return false;
+            // A grid with no measurable scrollport (hidden tab, no layout) cannot
+            // say what is visible; let the virtualizer decide.
+            if (!parent.clientWidth || !parent.clientHeight) return false;
+            const view = parent.getBoundingClientRect();
+            if (transposed) {
+                // Records run along the horizontal axis; the field labels stay
+                // pinned at the left edge.
+                const record = parent.querySelector<HTMLElement>(
+                    `td[data-row-index="${rowIndex}"]`,
+                );
+                if (!record) return false;
+                const rect = record.getBoundingClientRect();
+                return (
+                    getRevealScrollDelta(
+                        rect.left,
+                        rect.right,
+                        view.left + TRANSPOSED_FIELD_LABEL_WIDTH,
+                        view.left + parent.clientWidth,
+                    ) === 0
+                );
+            }
+            const row = parent.querySelector<HTMLElement>(`tr[data-row-index="${rowIndex}"]`);
+            if (!row) return false;
+            const header = parent.querySelector('thead');
+            const headerHeight =
+                header && getComputedStyle(header).position === 'sticky'
+                    ? header.getBoundingClientRect().height
+                    : 0;
+            const rect = row.getBoundingClientRect();
+            return (
+                getRevealScrollDelta(
+                    rect.top,
+                    rect.bottom,
+                    view.top + headerHeight,
+                    view.top + parent.clientHeight,
+                ) === 0
+            );
+        },
+        [transposed],
+    );
     const runSelectionReveal = useCallback(
         (rowIndex: number, colIndex: number) => {
             const parent = parentRef.current;
             if (!parent || isFindBarFocused()) return;
-            selectionRevealRef.current.recordAxisVirtualizer.scrollToIndex(rowIndex, {
-                align: 'auto',
-            });
+            // Scrolling to a row that is already on screen is a no-op for the
+            // grid, but not for TanStack Virtual: `scrollToIndex` starts a
+            // reconcile loop that re-issues `scrollTo` for up to five seconds
+            // whenever the element cannot sit exactly on the requested offset.
+            // Engines that snap scroll offsets to device pixels (WebKitGTK below
+            // a 1.0 device scale) land a pixel short every time, so the loop
+            // walks the grid to the top a pixel per frame, ignoring the wheel.
+            // Leaving an in-view record alone keeps that loop from ever starting.
+            if (!isRecordInView(rowIndex)) {
+                selectionRevealRef.current.recordAxisVirtualizer.scrollToIndex(rowIndex, {
+                    align: 'auto',
+                });
+            }
             // A virtualized row may mount on the next frame (e.g. after PageDown).
             const frame = requestAnimationFrame(() => {
                 if (
@@ -4141,15 +4205,22 @@ export const DataGrid = React.memo(function DataGrid({
             });
             return () => cancelAnimationFrame(frame);
         },
-        [isFindBarFocused],
+        [isFindBarFocused, isRecordInView],
     );
     const {rowIndex: revealRow, colIndex: revealCol} = focusedCell
         ? getRangeCursor(focusedCell, cellRange)
         : {};
     useEffect(() => {
         pendingSelectionRevealRef.current = null;
+        const pointerReveal = pointerRevealRef.current;
+        pointerRevealRef.current = null;
         // While using this grid's Find bar, keep its match as the scroll target.
         if (revealRow === undefined || revealCol === undefined || isFindBarFocused()) return;
+        // A pointer focus can opt out of moving the grid; keyboard navigation
+        // always reveals, so the focused cell never ends up off screen.
+        const fromPointer =
+            pointerReveal?.rowIndex === revealRow && pointerReveal?.colIndex === revealCol;
+        if (fromPointer && settings.scrollToClickedCell === false) return;
         if (selectionRevealRef.current.isResizePreviewActive) {
             pendingSelectionRevealRef.current = {
                 rowIndex: revealRow,
@@ -4159,7 +4230,14 @@ export const DataGrid = React.memo(function DataGrid({
             return;
         }
         return runSelectionReveal(revealRow, revealCol);
-    }, [revealRow, revealCol, transposed, isFindBarFocused, runSelectionReveal]);
+    }, [
+        revealRow,
+        revealCol,
+        transposed,
+        isFindBarFocused,
+        runSelectionReveal,
+        settings.scrollToClickedCell,
+    ]);
 
     // Ending a preview resumes a deferred selection change, not an old selection.
     useEffect(() => {

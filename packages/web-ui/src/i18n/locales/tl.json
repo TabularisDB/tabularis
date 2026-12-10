@@ -884,6 +884,8 @@
       "bottomBarDesc": "Nagpapakita ng makapal na bar sa kulay ng koneksyon sa ibabang bahagi ng window para mas madaling mapag-iba ang mga koneksyon."
     },
     "dataGrid": {
+      "scrollToClickedCell": "Mag-scroll sa na-click na cell",
+      "scrollToClickedCellDesc": "Kapag bahagya lamang na nakikita ang na-click na cell, ini-scroll ito nang buo sa view. Palaging ipinapakita ng keyboard navigation ang naka-focus na cell.",
       "zebraStripes": "Magkakahaliling background ng row",
       "zebraStripesDesc": "I-shade bawat ikalawang row para mas madaling sundan ang isang row sa mga malapad na table.",
       "rowDensity": "Density ng row",

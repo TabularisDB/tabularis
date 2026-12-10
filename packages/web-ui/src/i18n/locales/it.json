@@ -896,6 +896,8 @@
       "title": "Griglia dati",
       "stickyHeaders": "Intestazioni colonne fisse",
       "stickyHeadersDesc": "Mantieni le intestazioni delle colonne visibili in alto mentre scorri i risultati.",
+      "scrollToClickedCell": "Scorri alla cella cliccata",
+      "scrollToClickedCellDesc": "Quando una cella cliccata è solo parzialmente visibile, la porta completamente in vista. La navigazione da tastiera mantiene sempre visibile la cella attiva.",
       "zebraStripes": "Sfondo alternato delle righe",
       "zebraStripesDesc": "Ombreggia una riga sì e una no per seguire più facilmente le righe nelle tabelle larghe.",
       "rowDensity": "Densità delle righe",

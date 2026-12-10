@@ -315,6 +315,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         sticky_column_headers,
         default_sort_direction,
         remember_table_layout,
+        scroll_to_clicked_cell,
         plugin_shutdown_grace_seconds,
         editor_highlight_invisible_characters,
         editor_render_whitespace,
