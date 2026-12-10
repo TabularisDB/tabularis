@@ -657,6 +657,20 @@ export const ExplorerSidebar = ({
         };
     }, [activeConnectionId, client]);
 
+    // DDL run from a SQL console can add a column or index to a table that is
+    // already expanded. The provider reloads the object lists on `schema-changed`;
+    // bumping the version makes expanded tables re-read their columns, keys and
+    // indexes as well (#1787). The sidebar can show several connections, so any
+    // connection's change bumps it: the cost is one metadata re-read per DDL.
+    useEffect(() => {
+        const unlisten = client.subscribe('schema-changed', () => {
+            setSchemaVersion((v) => v + 1);
+        });
+        return () => {
+            unlisten.then((fn) => fn());
+        };
+    }, [client]);
+
     // The Notebooks section only lists the active connection's notebooks, so all
     // actions stay within activeConnectionId.
     const handleOpenNotebook = (nb: NotebookMetadata) => {
