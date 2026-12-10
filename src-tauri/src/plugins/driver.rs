@@ -18,8 +18,8 @@ use crate::drivers::driver_trait::{CopyInsertOutcome, CopyRows};
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DatabaseSelection, DbPrivilegeCatalog, DbUserInfo, ExplainQueryOutput, ForeignKey, Index,
-    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, TableColumn, TableInfo,
-    TableSchema, TriggerInfo, ViewInfo,
+    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, ServerSession, TableColumn,
+    TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
 use crate::plugins::connection_metadata::{ConnectionMetadataCache, ConnectionMetadataOverrides};
 use crate::plugins::rpc::{
@@ -2136,6 +2136,54 @@ impl DatabaseDriver for RpcDriver {
             )
             .await?;
         serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn list_server_sessions(
+        &self,
+        params: &ConnectionParams,
+    ) -> Result<Vec<ServerSession>, String> {
+        let res = self
+            .process
+            .call(
+                "list_server_sessions",
+                json!({ "params": self.with_primary_database(params) }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn cancel_server_session(
+        &self,
+        params: &ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        self.process
+            .call(
+                "cancel_server_session",
+                json!({
+                    "params": self.with_primary_database(params),
+                    "session_id": session_id
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn terminate_server_session(
+        &self,
+        params: &ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        self.process
+            .call(
+                "terminate_server_session",
+                json!({
+                    "params": self.with_primary_database(params),
+                    "session_id": session_id
+                }),
+            )
+            .await?;
+        Ok(())
     }
 
     async fn get_db_user_grants(

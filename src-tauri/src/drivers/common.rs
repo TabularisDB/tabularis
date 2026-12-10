@@ -11,7 +11,11 @@ pub use blob::{
     decode_blob_wire_format, encode_blob, encode_blob_full, resolve_blob_file_ref,
     DEFAULT_MAX_BLOB_SIZE, MAX_BLOB_PREVIEW_SIZE,
 };
-pub use column_type::full_type_if_distinct;
+pub use column_type::{
+    contains_unknown_srid, full_type_has_unknown_srid, full_type_if_distinct,
+    full_type_without_unknown_srid, unknown_srid_error, SRID_UNKNOWN_MARKER,
+    UNKNOWN_SRID_ERROR_CODE,
+};
 pub use query::{
     build_paginated_query, build_paginated_query_for, calculate_offset, calculate_query_timing,
     calculate_query_timing_from_start, extract_user_limit, extract_user_offset,

@@ -112,7 +112,14 @@ export type AutoRefreshInterval = 0 | 5000 | 10000 | 30000 | 60000;
 export interface Tab {
     id: string;
     title: string;
-    type: 'console' | 'table' | 'query_builder' | 'notebook' | 'users' | 'plugin-workspace';
+    type:
+        | 'console'
+        | 'table'
+        | 'query_builder'
+        | 'notebook'
+        | 'users'
+        | 'sessions'
+        | 'plugin-workspace';
     query: string;
     result: QueryResult | null;
     error: string;
