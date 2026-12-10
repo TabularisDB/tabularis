@@ -306,6 +306,27 @@ describe('connectionUrl', () => {
         });
     });
 
+    // Copied URLs other clients accept, but Tabularis' own import refuses.
+    describe('URLs the import cannot read back', () => {
+        it.each<[string, Partial<ConnectionUrlSource>, string, string]>([
+            [
+                'a PostgreSQL connection set to all databases',
+                {host: 'localhost', database: ''},
+                'postgres://localhost',
+                'Database name is required in connection string',
+            ],
+            [
+                'an IPv6 host with a zone id',
+                {host: 'fe80::1%eth0', database: 'd'},
+                'postgres://[fe80::1%25eth0]/d',
+                'Invalid connection string format',
+            ],
+        ])('should copy %s and fail on import', (_name, saved, url, error) => {
+            expect(build(saved)).toBe(url);
+            expect(parseConnectionString(url, DRIVERS)).toEqual({success: false, error});
+        });
+    });
+
     describe('names with leading or trailing spaces', () => {
         it.each<[string, Partial<ConnectionUrlSource>, string]>([
             [
