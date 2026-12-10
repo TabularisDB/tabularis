@@ -7,6 +7,7 @@ import {
     TRANSPOSED_RECORD_WIDTH,
 } from '@/utils/dataGrid';
 import {getFindMatchState} from '@/utils/gridFind';
+import type {EditSelection} from '@/utils/bulkCellEdit';
 import {DataGridCell} from './DataGridCell';
 import type {RowCtx} from './DataGridRow';
 import {getFormatRowClass, getFormatTextClass, type RowFormat} from '@/utils/conditionalFormatting';
@@ -52,6 +53,8 @@ export interface MemoTransposedRowProps {
     /** Row index of the editing/focused/expanded cell when it is in this field. */
     editingRowIndex: number | null;
     editingValue: unknown;
+    /** The cells the editor applies its value to, when it edits a selection (#1692). */
+    bulkSelection?: EditSelection;
     focusedRowIndex: number | null;
     expandedRowIndex: number | null;
     expandedKind: 'json' | 'text' | null;
@@ -91,6 +94,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
     paddingRight,
     editingRowIndex,
     editingValue,
+    bulkSelection,
     focusedRowIndex,
     expandedRowIndex,
     expandedKind,
@@ -161,6 +165,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     pkVal={record.pkVal}
                     isEditing={editingRowIndex === record.rowIndex}
                     editingValue={editingValue}
+                    bulkSelection={bulkSelection}
                     isFocused={focusedRowIndex === record.rowIndex}
                     expandedKind={expandedRowIndex === record.rowIndex ? expandedKind : null}
                     frozenLeft={null}
