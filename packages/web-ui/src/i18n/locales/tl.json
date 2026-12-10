@@ -2203,6 +2203,9 @@
     "unsavedSqlFileTitle": "Itapon ang mga hindi na-save na pagbabago?",
     "unsavedSqlFileMessage": "May hindi na-save na pagbabago ang isa o higit pang SQL file. Mawawala ang mga ito kapag isinara ang mga tab.",
     "discardSqlFileChanges": "Itapon ang mga pagbabago",
+    "discardTableEditsTitle": "Itapon ang mga hindi pa naka-save na pagbabago?",
+    "discardTableEditsMessage": "May mga hindi pa naka-save na pagbabago ang talahanayang ito. Mawawala ang mga ito kapag nag-load ng mga bagong hilera.",
+    "discardTableEdits": "Itapon ang mga pagbabago",
     "saveFile": "I-save",
     "saveFileAs": "I-save bilang…",
     "saveOptions": "Mga opsyon sa pag-save",
@@ -3923,5 +3926,42 @@
     "searchActions": "Maghanap ng mga aksyon",
     "toggleSidebar": "I-toggle ang sidebar",
     "toggleRightSidebar": "I-toggle ang kanang sidebar"
+  },
+  "serverSessions": {
+    "tabTitle": "Mga Session",
+    "title": "Mga Session ng Server",
+    "searchPlaceholder": "I-filter ayon sa user, host, database, o query…",
+    "activeOnly": "Aktibo lang",
+    "refresh": "I-refresh",
+    "loading": "Nilo-load ang mga session ng server…",
+    "empty": "Walang nakitang aktibong session.",
+    "currentBadge": "Kasalukuyan",
+    "viewFullQuery": "Buong SQL",
+    "cancelQuery": "Kanselahin ang query",
+    "terminateSession": "Wakasan",
+    "readOnlyNotice": "Read-only na koneksyon",
+    "readOnlyBlocked": "Nakabloke sa mga read-only na koneksyon",
+    "currentSessionWarning": "Ito ang sariling session ng Tabularis. Maaaring maapektuhan ang kasalukuyang koneksyon kung ititigil ito.",
+    "columns": {
+      "id": "ID",
+      "user": "User",
+      "host": "Client Host",
+      "database": "Database",
+      "state": "Estado",
+      "duration": "Tagal",
+      "statement": "Kasalukuyang Statement",
+      "actions": "Mga Aksyon"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Kasalukuyang Statement"
+    },
+    "confirmCancel": {
+      "title": "Kanselahin ang tumatakbong query?",
+      "message": "Kanselahin ang aktibong query sa session #{{id}} (user: {{user}})? Mananatiling bukas ang session."
+    },
+    "confirmTerminate": {
+      "title": "Wakasan ang server session?",
+      "message": "Wakasan ang session #{{id}} (user: {{user}})? Sapilitang isasara ang kasalukuyang query at koneksyon nito."
+    }
   }
 }

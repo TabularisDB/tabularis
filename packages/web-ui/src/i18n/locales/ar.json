@@ -2319,6 +2319,9 @@
     "unsavedSqlFileTitle": "هل تريد تجاهل تغييرات الملف غير المحفوظة؟",
     "unsavedSqlFileMessage": "يحتوي ملف SQL واحد أو أكثر على تغييرات غير محفوظة. سيؤدي إغلاق علامات التبويب هذه إلى تجاهل تلك التغييرات.",
     "discardSqlFileChanges": "تجاهل التغييرات",
+    "discardTableEditsTitle": "هل تريد تجاهل التعديلات غير المحفوظة؟",
+    "discardTableEditsMessage": "يحتوي هذا الجدول على تعديلات غير محفوظة. سيؤدي تحميل صفوف جديدة إلى تجاهلها.",
+    "discardTableEdits": "تجاهل التعديلات",
     "saveFile": "حفظ",
     "saveFileAs": "حفظ باسم…",
     "saveOptions": "خيارات الحفظ",
@@ -4212,5 +4215,42 @@
     "searchActions": "البحث في الإجراءات",
     "toggleSidebar": "إظهار/إخفاء الشريط الجانبي",
     "toggleRightSidebar": "إظهار/إخفاء الشريط الجانبي الأيمن"
+  },
+  "serverSessions": {
+    "tabTitle": "الجلسات",
+    "title": "جلسات الخادم",
+    "searchPlaceholder": "تصفية حسب المستخدم أو المضيف أو قاعدة البيانات أو الاستعلام…",
+    "activeOnly": "النشطة فقط",
+    "refresh": "تحديث",
+    "loading": "جارٍ تحميل جلسات الخادم…",
+    "empty": "لم يتم العثور على جلسات نشطة.",
+    "currentBadge": "الحالية",
+    "viewFullQuery": "SQL الكامل",
+    "cancelQuery": "إلغاء الاستعلام",
+    "terminateSession": "إنهاء الجلسة",
+    "readOnlyNotice": "اتصال للقراءة فقط",
+    "readOnlyBlocked": "محظور على اتصالات القراءة فقط",
+    "currentSessionWarning": "هذه هي جلسة Tabularis الخاصة. قد يؤدي إيقافها إلى قطع الاتصال الحالي.",
+    "columns": {
+      "id": "المعرّف",
+      "user": "المستخدم",
+      "host": "مضيف العميل",
+      "database": "قاعدة البيانات",
+      "state": "الحالة",
+      "duration": "المدة",
+      "statement": "الاستعلام الحالي",
+      "actions": "الإجراءات"
+    },
+    "queryModal": {
+      "title": "الجلسة #{{id}} — الاستعلام الحالي"
+    },
+    "confirmCancel": {
+      "title": "إلغاء الاستعلام قيد التشغيل؟",
+      "message": "إلغاء الاستعلام النشط في الجلسة #{{id}} (المستخدم: {{user}})؟ ستبقى الجلسة نفسها مفتوحة."
+    },
+    "confirmTerminate": {
+      "title": "إنهاء جلسة الخادم؟",
+      "message": "إنهاء الجلسة #{{id}} (المستخدم: {{user}})؟ سيتم إغلاق الاستعلام الحالي والاتصال بالقوة."
+    }
   }
 }
