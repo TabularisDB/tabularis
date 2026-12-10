@@ -71,6 +71,8 @@
       "errorLimit": "Questa tabella ha già {{max}} preset",
       "errorTooLarge": "Spazio insufficiente per salvare altri preset. Eliminane prima alcuni.",
       "errorNotFound": "Questo preset non esiste più",
+      "errorLoading": "I preset salvati sono ancora in caricamento. Riprova tra un momento.",
+      "errorLoadFailed": "Impossibile caricare i preset salvati, quindi non possono essere modificati. Riavvia Tabularis per riprovare.",
       "errorSave": "Impossibile salvare i preset: {{error}}"
     },
     "valuePicker": {

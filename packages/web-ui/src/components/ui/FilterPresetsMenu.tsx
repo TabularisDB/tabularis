@@ -11,6 +11,11 @@ interface FilterPresetsMenuProps {
     /** The current filters have a complete condition to save. */
     canSave: boolean;
     limitReached: boolean;
+    /**
+     * Why presets cannot be changed yet (still loading, or the load failed). Saving,
+     * renaming and deleting are blocked while it is set; applying still works.
+     */
+    blockedReason?: {message: string; failed: boolean};
     onApply: (preset: FilterPreset) => void;
     onSave: () => void;
     onRename: (preset: FilterPreset) => void;
@@ -31,6 +36,7 @@ export function FilterPresetsMenu({
     presets,
     canSave,
     limitReached,
+    blockedReason,
     onApply,
     onSave,
     onRename,
@@ -136,12 +142,14 @@ export function FilterPresetsMenu({
             event.currentTarget.focus({preventScroll: true});
     };
 
-    const saveBlocked = !canSave || limitReached;
-    const saveHint = limitReached
-        ? t('toolbar.filterPresets.limitReached', {max: MAX_FILTER_PRESETS_PER_TABLE})
-        : canSave
-          ? t('toolbar.filterPresets.save')
-          : t('toolbar.filterPresets.saveDisabled');
+    const saveBlocked = !!blockedReason || !canSave || limitReached;
+    const saveHint = blockedReason
+        ? blockedReason.message
+        : limitReached
+          ? t('toolbar.filterPresets.limitReached', {max: MAX_FILTER_PRESETS_PER_TABLE})
+          : canSave
+            ? t('toolbar.filterPresets.save')
+            : t('toolbar.filterPresets.saveDisabled');
 
     const itemClass =
         'flex h-8 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors focus:bg-surface-secondary focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed';
@@ -189,7 +197,7 @@ export function FilterPresetsMenu({
                         onKeyDown={handleMenuKeyDown}
                         className="fixed z-[200] w-72 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl border border-strong bg-elevated p-1 shadow-xl"
                     >
-                        {presets.length === 0 ? (
+                        {presets.length === 0 && !blockedReason ? (
                             <div role="none" className="px-2 py-2 text-xs text-muted">
                                 {t('toolbar.filterPresets.empty')}
                             </div>
@@ -214,34 +222,41 @@ export function FilterPresetsMenu({
                                             {preset.combinator}
                                         </span>
                                     </button>
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        tabIndex={-1}
-                                        aria-label={t('toolbar.filterPresets.renameLabel', {
-                                            name: preset.name,
-                                        })}
-                                        title={t('toolbar.filterPresets.rename')}
-                                        onPointerMove={focusOnHover}
-                                        onClick={() => select(() => onRename(preset))}
-                                        className={clsx(itemClass, 'text-muted hover:text-primary')}
-                                    >
-                                        <Pencil size={13} />
-                                    </button>
-                                    <button
-                                        type="button"
-                                        role="menuitem"
-                                        tabIndex={-1}
-                                        aria-label={t('toolbar.filterPresets.deleteLabel', {
-                                            name: preset.name,
-                                        })}
-                                        title={t('toolbar.filterPresets.delete')}
-                                        onPointerMove={focusOnHover}
-                                        onClick={() => select(() => onDelete(preset))}
-                                        className={clsx(itemClass, 'text-accent-error')}
-                                    >
-                                        <Trash2 size={13} />
-                                    </button>
+                                    {!blockedReason && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                role="menuitem"
+                                                tabIndex={-1}
+                                                aria-label={t('toolbar.filterPresets.renameLabel', {
+                                                    name: preset.name,
+                                                })}
+                                                title={t('toolbar.filterPresets.rename')}
+                                                onPointerMove={focusOnHover}
+                                                onClick={() => select(() => onRename(preset))}
+                                                className={clsx(
+                                                    itemClass,
+                                                    'text-muted hover:text-primary',
+                                                )}
+                                            >
+                                                <Pencil size={13} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                role="menuitem"
+                                                tabIndex={-1}
+                                                aria-label={t('toolbar.filterPresets.deleteLabel', {
+                                                    name: preset.name,
+                                                })}
+                                                title={t('toolbar.filterPresets.delete')}
+                                                onPointerMove={focusOnHover}
+                                                onClick={() => select(() => onDelete(preset))}
+                                                className={clsx(itemClass, 'text-accent-error')}
+                                            >
+                                                <Trash2 size={13} />
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
                             ))
                         )}
@@ -271,7 +286,10 @@ export function FilterPresetsMenu({
                                 <div
                                     id={hintId}
                                     role="none"
-                                    className="px-2 pb-1 text-[10px] text-muted"
+                                    className={clsx(
+                                        'px-2 pb-1 text-[10px]',
+                                        blockedReason?.failed ? 'text-accent-error' : 'text-muted',
+                                    )}
                                 >
                                     {saveHint}
                                 </div>

@@ -71,6 +71,8 @@
       "errorLimit": "Bảng này đã có {{max}} bộ lọc đã lưu",
       "errorTooLarge": "Không đủ chỗ để lưu thêm bộ lọc. Hãy xóa bớt trước.",
       "errorNotFound": "Bộ lọc này không còn tồn tại",
+      "errorLoading": "Các bộ lọc đã lưu vẫn đang được tải. Hãy thử lại sau giây lát.",
+      "errorLoadFailed": "Không thể tải các bộ lọc đã lưu nên không thể thay đổi chúng. Hãy khởi động lại Tabularis để thử lại.",
       "errorSave": "Không thể lưu bộ lọc: {{error}}"
     },
     "valuePicker": {

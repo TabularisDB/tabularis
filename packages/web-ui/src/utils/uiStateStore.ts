@@ -100,6 +100,12 @@ interface SetOptions {
 
 type Listener = () => void;
 
+/**
+ * Whether the backend values were read: `failed` when the read did not succeed,
+ * in which case the store holds local values only.
+ */
+export type UiStateLoadStatus = 'loading' | 'loaded' | 'failed';
+
 function safeStorage(): Storage | null {
     try {
         return typeof window === 'undefined' ? null : window.localStorage;
@@ -118,6 +124,7 @@ export class UiStateStore {
     private readonly definitions: UiStateKeyDefinition<unknown>[];
     private client: TabularisClient | null = null;
     private ready = false;
+    private loadStatus: UiStateLoadStatus = 'loading';
     private generation = 0;
 
     constructor(definitions: UiStateKeyDefinition<unknown>[] = DEFINITIONS) {
@@ -129,8 +136,17 @@ export class UiStateStore {
         return this.values.has(key) ? (this.values.get(key) as T) : fallback;
     }
 
+    /** True once the backend values were loaded or the load failed. */
     isReady(): boolean {
         return this.ready;
+    }
+
+    /**
+     * Unlike `isReady`, tells a failed load apart. A value written while it is not
+     * `loaded` can replace a stored one this store never saw.
+     */
+    getLoadStatus(): UiStateLoadStatus {
+        return this.loadStatus;
     }
 
     subscribe(listener: Listener): () => void {
@@ -180,6 +196,7 @@ export class UiStateStore {
         this.values.clear();
         this.client = null;
         this.ready = false;
+        this.loadStatus = 'loading';
         this.generation += 1;
         this.readFirstPaintCache();
         this.notify();
@@ -266,6 +283,7 @@ export class UiStateStore {
         }
 
         this.ready = true;
+        this.loadStatus = remote ? 'loaded' : 'failed';
         this.notify();
     }
 

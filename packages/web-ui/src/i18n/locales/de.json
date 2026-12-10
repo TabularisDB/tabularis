@@ -71,6 +71,8 @@
       "errorLimit": "Diese Tabelle hat bereits {{max}} Vorlagen",
       "errorTooLarge": "Nicht genug Platz für weitere Vorlagen. Löschen Sie zuerst einige.",
       "errorNotFound": "Diese Vorlage existiert nicht mehr",
+      "errorLoading": "Gespeicherte Vorlagen werden noch geladen. Versuchen Sie es gleich noch einmal.",
+      "errorLoadFailed": "Gespeicherte Vorlagen konnten nicht geladen werden und lassen sich daher nicht ändern. Starten Sie Tabularis neu, um es erneut zu versuchen.",
       "errorSave": "Vorlagen konnten nicht gespeichert werden: {{error}}"
     },
     "valuePicker": {

@@ -1,5 +1,10 @@
 import {useCallback, useSyncExternalStore} from 'react';
-import {uiStateStore, type UiStateKeyDefinition, type UiStateStore} from '@/utils/uiStateStore';
+import {
+    uiStateStore,
+    type UiStateKeyDefinition,
+    type UiStateLoadStatus,
+    type UiStateStore,
+} from '@/utils/uiStateStore';
 
 interface UseUiStateOptions {
     debounceMs?: number;
@@ -29,5 +34,13 @@ export function useUiStateReady(store: UiStateStore = uiStateStore): boolean {
     return useSyncExternalStore(
         useCallback((listener: () => void) => store.subscribe(listener), [store]),
         () => store.isReady(),
+    );
+}
+
+/** Whether the backend values were loaded, are still loading or failed to load. */
+export function useUiStateLoadStatus(store: UiStateStore = uiStateStore): UiStateLoadStatus {
+    return useSyncExternalStore(
+        useCallback((listener: () => void) => store.subscribe(listener), [store]),
+        () => store.getLoadStatus(),
     );
 }

@@ -71,6 +71,8 @@
       "errorLimit": "Cette table a déjà {{max}} préréglages",
       "errorTooLarge": "Pas assez d’espace pour enregistrer d’autres préréglages. Supprimez-en d’abord.",
       "errorNotFound": "Ce préréglage n’existe plus",
+      "errorLoading": "Les préréglages enregistrés sont encore en cours de chargement. Réessayez dans un instant.",
+      "errorLoadFailed": "Impossible de charger les préréglages enregistrés : ils ne peuvent donc pas être modifiés. Redémarrez Tabularis pour réessayer.",
       "errorSave": "Impossible d’enregistrer les préréglages : {{error}}"
     },
     "valuePicker": {

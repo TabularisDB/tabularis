@@ -17,22 +17,25 @@ const ORDERS = filterPresetsScope('shop', 'public', 'orders');
 const pending: StructuredFilter = {id: 'f1', column: 'status', operator: '=', value: 'pending'};
 const big: StructuredFilter = {id: 'f2', column: 'amount', operator: '>', value: '1000'};
 
-const newStore = () => new UiStateStore([UI_STATE_KEYS.filterPresets]);
+const bareStore = () => new UiStateStore([UI_STATE_KEYS.filterPresets]);
 
 const renderPresets = (store: UiStateStore, table: string | null = 'orders', conn = 'conn-1') =>
     renderHook(() => useFilterPresets(conn, 'shop', 'public', table, {store}));
 
 /**
- * A backend that keeps one value per key and holds every write until `release`,
- * so a test decides when each write lands.
+ * A backend that keeps one value per key. With `hold`, every write waits for
+ * `release`, so a test decides when each write lands.
  */
-function heldBackend(initial: Record<string, unknown> = {}) {
-    const data: Record<string, unknown> = {...initial};
+function heldBackend({hold = true, fail = false}: {hold?: boolean; fail?: boolean} = {}) {
+    const data: Record<string, unknown> = {};
     const held: (() => void)[] = [];
     const call = vi.fn(async (command: string, args: {key?: string; value?: unknown}) => {
-        if (command === 'get_ui_state') return {...data};
+        if (command === 'get_ui_state') {
+            if (fail) throw new Error('offline');
+            return {...data};
+        }
         if (command === 'set_ui_state') {
-            await new Promise<void>((resolve) => held.push(resolve));
+            if (hold) await new Promise<void>((resolve) => held.push(resolve));
             data[args.key as string] = args.value;
         }
         return undefined;
@@ -54,6 +57,14 @@ async function settle() {
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
 }
 
+/** A store whose initial load succeeded, writing to a backend that answers at once. */
+async function newStore() {
+    const store = bareStore();
+    store.attach(heldBackend({hold: false}).client);
+    await act(settle);
+    return store;
+}
+
 async function run(action: () => Promise<FilterPresetError | null>) {
     let result: FilterPresetError | null = null;
     await act(async () => {
@@ -64,7 +75,7 @@ async function run(action: () => Promise<FilterPresetError | null>) {
 
 describe('useFilterPresets', () => {
     it('saves presets with disabled conditions and the combinator', async () => {
-        const store = newStore();
+        const store = await newStore();
         const {result} = renderPresets(store);
 
         expect(result.current.available).toBe(true);
@@ -92,7 +103,7 @@ describe('useFilterPresets', () => {
     });
 
     it('renames and deletes a preset', async () => {
-        const store = newStore();
+        const store = await newStore();
         const {result} = renderPresets(store);
         await run(() => result.current.savePreset('Pending', [pending], 'AND'));
         await run(() => result.current.savePreset('Big', [big], 'AND'));
@@ -111,7 +122,7 @@ describe('useFilterPresets', () => {
     });
 
     it('reports why a change was not saved', async () => {
-        const store = newStore();
+        const store = await newStore();
         const {result} = renderPresets(store);
         await run(() => result.current.savePreset('Pending', [pending], 'AND'));
         const [preset] = result.current.presets;
@@ -133,7 +144,7 @@ describe('useFilterPresets', () => {
     });
 
     it('refuses more than the per-table limit', async () => {
-        const store = newStore();
+        const store = await newStore();
         const {result} = renderPresets(store);
         for (let i = 0; i < MAX_FILTER_PRESETS_PER_TABLE; i++) {
             expect(
@@ -147,7 +158,7 @@ describe('useFilterPresets', () => {
     });
 
     it('refuses a save that would not fit in one UI state value', async () => {
-        const store = newStore();
+        const store = await newStore();
         const huge: FilterPreset = {
             id: 'huge',
             name: 'Huge',
@@ -164,7 +175,7 @@ describe('useFilterPresets', () => {
     });
 
     it('keeps presets apart per connection and table', async () => {
-        const store = newStore();
+        const store = await newStore();
         const orders = renderPresets(store);
         const users = renderPresets(store, 'users');
         const otherConn = renderPresets(store, 'orders', 'conn-2');
@@ -181,7 +192,7 @@ describe('useFilterPresets', () => {
     });
 
     it('keeps changes another window saved in the meantime', async () => {
-        const store = newStore();
+        const store = await newStore();
         const {result} = renderPresets(store);
         const fromOtherWindow: FilterPreset = {
             id: 'remote',
@@ -200,7 +211,7 @@ describe('useFilterPresets', () => {
 
     it('keeps both of two saves in flight at the same time', async () => {
         const backend = heldBackend();
-        const store = newStore();
+        const store = bareStore();
         store.attach(backend.client);
         await act(settle);
         const orders = renderPresets(store, 'orders');
@@ -238,7 +249,7 @@ describe('useFilterPresets', () => {
     });
 
     it('runs the next change after one that failed', async () => {
-        const store = newStore();
+        const store = await newStore();
         const {result} = renderPresets(store);
         const commit = vi.spyOn(store, 'commit').mockRejectedValueOnce(new Error('disk full'));
 
@@ -256,15 +267,49 @@ describe('useFilterPresets', () => {
         expect(result.current.presets.map((p) => p.name)).toEqual(['Big']);
     });
 
-    it('ignores malformed stored values', () => {
-        const store = newStore();
+    it('ignores malformed stored values', async () => {
+        const store = await newStore();
         store.set(KEY, {'conn-1': {[ORDERS]: [{id: 'bad'}, 'nope']}});
         const {result} = renderPresets(store);
         expect(result.current.presets).toEqual([]);
     });
 
+    it('refuses changes until the stored presets were loaded', async () => {
+        const store = bareStore();
+        const {result} = renderPresets(store);
+
+        expect(result.current.loadStatus).toBe('loading');
+        expect(await run(() => result.current.savePreset('Pending', [pending], 'AND'))).toBe(
+            'loading',
+        );
+        expect(store.get(KEY, null)).toBeNull();
+
+        store.attach(heldBackend({hold: false}).client);
+        await act(settle);
+        expect(result.current.loadStatus).toBe('loaded');
+        expect(await run(() => result.current.savePreset('Pending', [pending], 'AND'))).toBeNull();
+    });
+
+    it('refuses changes after the stored presets failed to load', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const backend = heldBackend({hold: false, fail: true});
+        const store = bareStore();
+        store.attach(backend.client);
+        await act(settle);
+        const {result} = renderPresets(store);
+
+        // The store is ready (it fell back to local values), but did not load.
+        expect(store.isReady()).toBe(true);
+        expect(result.current.loadStatus).toBe('failed');
+        expect(await run(() => result.current.savePreset('Pending', [pending], 'AND'))).toBe(
+            'loadFailed',
+        );
+        expect(backend.client.call).not.toHaveBeenCalledWith('set_ui_state', expect.anything());
+        vi.restoreAllMocks();
+    });
+
     it('has no presets without a table', async () => {
-        const store = newStore();
+        const store = await newStore();
         const {result} = renderPresets(store, null);
 
         expect(result.current.available).toBe(false);

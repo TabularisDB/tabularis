@@ -781,6 +781,19 @@ const TableToolbarInternal = ({
                         presets={filterPresets.presets}
                         canSave={canSaveFilterPreset(presetSourceFilters)}
                         limitReached={isFilterPresetLimitReached(filterPresets.presets)}
+                        blockedReason={
+                            filterPresets.loadStatus === 'loaded'
+                                ? undefined
+                                : {
+                                      message: getFilterPresetErrorMessage(
+                                          filterPresets.loadStatus === 'failed'
+                                              ? 'loadFailed'
+                                              : 'loading',
+                                          t,
+                                      ),
+                                      failed: filterPresets.loadStatus === 'failed',
+                                  }
+                        }
                         onApply={handleApplyPreset}
                         onSave={() => setSavingPreset(true)}
                         onRename={setPresetToRename}

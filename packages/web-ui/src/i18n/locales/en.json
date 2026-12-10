@@ -71,6 +71,8 @@
       "errorLimit": "This table already has {{max}} presets",
       "errorTooLarge": "Not enough room to save more presets. Delete some first.",
       "errorNotFound": "This preset no longer exists",
+      "errorLoading": "Saved presets are still loading. Try again in a moment.",
+      "errorLoadFailed": "Saved presets could not be loaded, so they cannot be changed. Restart Tabularis to try again.",
       "errorSave": "Could not save presets: {{error}}"
     },
     "valuePicker": {

@@ -1,5 +1,5 @@
 import {useCallback, useMemo} from 'react';
-import {useUiState} from '@/hooks/useUiState';
+import {useUiState, useUiStateLoadStatus} from '@/hooks/useUiState';
 import {UI_STATE_KEYS, uiStateStore, type UiStateStore} from '@/utils/uiStateStore';
 import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import {
@@ -50,6 +50,7 @@ export function useFilterPresets(
     {store = uiStateStore}: {store?: UiStateStore} = {},
 ) {
     const [stored] = useUiState<unknown>(UI_STATE_KEYS.filterPresets, NO_PRESETS, {store});
+    const loadStatus = useUiStateLoadStatus(store);
     const all = useMemo(() => sanitizeFilterPresets(stored), [stored]);
     const scope = table ? filterPresetsScope(database, schema, table) : null;
 
@@ -59,7 +60,9 @@ export function useFilterPresets(
      * Applies `change` to this table's presets as currently stored (other windows'
      * edits included) and writes the result to the backend first, so a failed save
      * can be reported. Queued behind the store's earlier changes (see
-     * `enqueueChange`). Returns why nothing was written, or null once saved.
+     * `enqueueChange`). Nothing is written until the stored presets were loaded:
+     * the write replaces every table's presets, so writing over a value this window
+     * never read would drop them. Returns why nothing was written, or null once saved.
      */
     const update = useCallback(
         (
@@ -67,6 +70,8 @@ export function useFilterPresets(
         ): Promise<FilterPresetError | null> => {
             if (!connectionId || !scope) return Promise.resolve('notFound');
             return enqueueChange(store, async () => {
+                const status = store.getLoadStatus();
+                if (status !== 'loaded') return status === 'failed' ? 'loadFailed' : 'loading';
                 const {key} = UI_STATE_KEYS.filterPresets;
                 const current = sanitizeFilterPresets(store.get<unknown>(key, NO_PRESETS));
                 const next = change(getTableFilterPresets(current, connectionId, scope));
@@ -119,5 +124,7 @@ export function useFilterPresets(
         renamePreset,
         deletePreset,
         available: Boolean(connectionId && scope),
+        /** Changes are refused until this is `loaded`. */
+        loadStatus,
     };
 }

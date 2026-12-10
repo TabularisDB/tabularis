@@ -13,6 +13,7 @@ import {
 } from '@/utils/filterPresets';
 import {buildStructuredFilterClause, type StructuredFilter} from '@/utils/filterBar';
 import type {TableColumn} from '@/types/editor';
+import type {TabularisClient} from '@/api/client';
 
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: vi.fn(),
@@ -77,9 +78,22 @@ const baseProps = {
     presetSchema: null,
 };
 
+// Preset changes wait for the stored presets to load, so the shared store gets a
+// backend whose load succeeds and whose writes land at once.
+const backend = {
+    call: vi.fn(async (command: string) => (command === 'get_ui_state' ? {} : undefined)),
+    subscribe: vi.fn(async () => () => {}),
+} as unknown as TabularisClient;
+
 describe('TableToolbar filter presets', () => {
-    beforeEach(() => {
+    let detach: () => void;
+
+    beforeEach(async () => {
         vi.clearAllMocks();
+        detach = uiStateStore.attach(backend);
+        await act(async () => {
+            for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        });
         vi.mocked(useDatabase).mockReturnValue({
             activeDriver: null,
             activeConnectionId: 'conn-1',
@@ -90,6 +104,8 @@ describe('TableToolbar filter presets', () => {
         act(() => {
             uiStateStore.set(KEY, null);
         });
+        detach();
+        act(() => uiStateStore.reset());
     });
 
     it('lists no presets and blocks saving without a complete filter', () => {
@@ -103,6 +119,37 @@ describe('TableToolbar filter presets', () => {
 
         fireEvent.click(save);
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('blocks saving, renaming and deleting until the presets were loaded', () => {
+        seed([preset({})]);
+        detach();
+        // A new load starts and has not answered yet.
+        act(() => {
+            uiStateStore.reset();
+            uiStateStore.set(KEY, {'conn-1': {[SCOPE]: [preset({})]}});
+        });
+        render(
+            <TableToolbar
+                {...baseProps}
+                initialStructuredFilters={[pending]}
+                initialFilter={buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS)}
+                onUpdate={vi.fn()}
+            />,
+        );
+        const menu = openMenu();
+
+        const save = within(menu).getByRole('menuitem', {name: 'toolbar.filterPresets.save'});
+        expect(save).toHaveAttribute('aria-disabled', 'true');
+        expect(save).toHaveAccessibleDescription('toolbar.filterPresets.errorLoading');
+        expect(presetItem(menu, 'Pending')).toBeInTheDocument();
+        expect(
+            within(menu).queryByRole('menuitem', {name: 'toolbar.filterPresets.deleteLabel'}),
+        ).not.toBeInTheDocument();
+        expect(
+            within(menu).queryByRole('menuitem', {name: 'toolbar.filterPresets.renameLabel'}),
+        ).not.toBeInTheDocument();
+        detach = () => {};
     });
 
     it('replaces the filters with the preset and reruns the query', () => {

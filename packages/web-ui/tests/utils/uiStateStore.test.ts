@@ -52,9 +52,11 @@ describe('UiStateStore', () => {
         store.subscribe(listener);
 
         expect(store.isReady()).toBe(false);
+        expect(store.getLoadStatus()).toBe('loading');
         store.attach(mock.client);
         await settle();
 
+        expect(store.getLoadStatus()).toBe('loaded');
         expect(mock.call).toHaveBeenCalledTimes(1);
         expect(mock.call).toHaveBeenCalledWith('get_ui_state', {
             keys: Object.values(UI_STATE_KEYS).map(({key}) => key),
@@ -179,6 +181,8 @@ describe('UiStateStore', () => {
         await settle();
 
         expect(store.isReady()).toBe(true);
+        // Ready, but not loaded: callers that replace a whole value can tell.
+        expect(store.getLoadStatus()).toBe('failed');
         expect(store.get(SIDEBAR, 256)).toBe(300);
         expect(localStorage.getItem(SIDEBAR)).toBe('300');
     });

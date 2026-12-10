@@ -26,8 +26,13 @@ export type StoredFilterPresets = Record<string, Record<string, FilterPreset[]>>
 
 export type PresetNameError = 'empty' | 'tooLong' | 'duplicate';
 
-/** Why a preset change was not saved; a failed backend write rejects instead. */
-export type FilterPresetError = PresetNameError | 'noFilters' | 'limit' | 'tooLarge' | 'notFound';
+/**
+ * Why a preset change was not saved; a failed backend write rejects instead.
+ * `loading` and `loadFailed`: the stored presets were not read yet, or could not
+ * be, so a write could replace presets this window never saw.
+ */
+export type FilterPresetError =
+    PresetNameError | 'noFilters' | 'limit' | 'tooLarge' | 'notFound' | 'loading' | 'loadFailed';
 
 const ERROR_KEYS: Record<FilterPresetError, string> = {
     empty: 'toolbar.filterPresets.errorEmpty',
@@ -37,6 +42,8 @@ const ERROR_KEYS: Record<FilterPresetError, string> = {
     limit: 'toolbar.filterPresets.errorLimit',
     tooLarge: 'toolbar.filterPresets.errorTooLarge',
     notFound: 'toolbar.filterPresets.errorNotFound',
+    loading: 'toolbar.filterPresets.errorLoading',
+    loadFailed: 'toolbar.filterPresets.errorLoadFailed',
 };
 
 /** Where a table's presets live: its database, schema and name. */

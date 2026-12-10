@@ -71,6 +71,8 @@
       "errorLimit": "此表已有 {{max}} 个预设",
       "errorTooLarge": "空间不足，无法保存更多预设。请先删除一些。",
       "errorNotFound": "此预设已不存在",
+      "errorLoading": "已保存的预设仍在加载中，请稍后再试。",
+      "errorLoadFailed": "无法加载已保存的预设，因此无法更改。请重新启动 Tabularis 后再试。",
       "errorSave": "无法保存预设：{{error}}"
     },
     "valuePicker": {
