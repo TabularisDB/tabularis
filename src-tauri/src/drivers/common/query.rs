@@ -233,6 +233,8 @@ pub struct ScanRules {
     /// off`). In SQLite and PostgreSQL standard strings it is an ordinary
     /// character; PostgreSQL `E'...'` strings still escape.
     pub backslash_escapes: bool,
+    /// `$tag$...$tag$` and `$$...$$` are PostgreSQL string delimiters.
+    pub dollar_quoting: bool,
     /// A negative `LIMIT` count means no limit (SQLite only; MySQL and
     /// PostgreSQL reject it, and that error must reach the user).
     pub negative_limit_unbounded: bool,
@@ -244,6 +246,7 @@ const DEFAULT_SCAN_RULES: ScanRules = ScanRules {
     hash_comments: true,
     line_comment_requires_space: true,
     backslash_escapes: true,
+    dollar_quoting: false,
     negative_limit_unbounded: false,
 };
 
@@ -363,7 +366,7 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
 
         // In MySQL `$` is an identifier character, so only the other drivers
         // read dollar quotes.
-        if !rules.hash_comments {
+        if rules.dollar_quoting {
             if let Some(end) = dollar_quote_end(&chars, i) {
                 tokens.push((
                     chars[i..end].iter().map(|&(_, ch)| ch).collect(),
@@ -385,7 +388,7 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                 }
                 // A quote or parenthesis inside a dollar-quoted string
                 // (`length($$a"b$$)`) is data.
-                if !rules.hash_comments {
+                if rules.dollar_quoting {
                     if let Some(end) = dollar_quote_end(&chars, i) {
                         token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
                         i = end;

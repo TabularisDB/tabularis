@@ -13,6 +13,7 @@ const MYSQL: ScanRules = ScanRules {
     hash_comments: true,
     line_comment_requires_space: true,
     backslash_escapes: true,
+    dollar_quoting: false,
     negative_limit_unbounded: false,
 };
 
@@ -20,7 +21,13 @@ const POSTGRES_SQLITE: ScanRules = ScanRules {
     hash_comments: false,
     line_comment_requires_space: false,
     backslash_escapes: false,
+    dollar_quoting: false,
     negative_limit_unbounded: false,
+};
+
+const POSTGRES: ScanRules = ScanRules {
+    dollar_quoting: true,
+    ..POSTGRES_SQLITE
 };
 
 /// SQLite's rules: as [`POSTGRES_SQLITE`], and a negative LIMIT is no limit.
@@ -736,29 +743,32 @@ fn test_build_paginated_query_skips_postgres_dollar_quotes() {
     ] {
         let expected = q.replace(" LIMIT 5", " LIMIT 5 OFFSET 0");
         assert_eq!(
-            build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+            build_paginated_query_for(q, 100, 1, POSTGRES),
             expected,
             "{q}"
         );
     }
     // `$1` is a parameter and `a$b` an identifier, not dollar quotes.
     assert_eq!(
-        build_paginated_query_for(
-            "SELECT * FROM t WHERE id = $1 LIMIT 5",
-            100,
-            1,
-            POSTGRES_SQLITE
-        ),
+        build_paginated_query_for("SELECT * FROM t WHERE id = $1 LIMIT 5", 100, 1, POSTGRES),
         "SELECT * FROM t WHERE id = $1 LIMIT 5 OFFSET 0"
     );
     assert_eq!(
-        build_paginated_query_for("SELECT a$b$ FROM t LIMIT 5", 100, 1, POSTGRES_SQLITE),
+        build_paginated_query_for("SELECT a$b$ FROM t LIMIT 5", 100, 1, POSTGRES),
         "SELECT a$b$ FROM t LIMIT 5 OFFSET 0"
     );
     // In MySQL `$` belongs to identifiers: `$$` is no quote there.
     assert_eq!(
         build_paginated_query_for("SELECT a$$b FROM t LIMIT 5", 100, 1, MYSQL),
         "SELECT a$$b FROM t LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_keeps_sqlite_dollar_parameter() {
+    assert_eq!(
+        build_paginated_query_for("SELECT $tag$ LIMIT 5", 100, 1, SQLITE),
+        "SELECT $tag$ LIMIT 5 OFFSET 0"
     );
 }
 
