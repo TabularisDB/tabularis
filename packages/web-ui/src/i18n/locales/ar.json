@@ -557,6 +557,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "نسخ كعنوان URL للاتصال",
+    "connectionUrlCopied": "تم نسخ عنوان URL للاتصال (بدون كلمة المرور)",
+    "connectionUrlCopiedTunnel": "تم نسخ عنوان URL للاتصال (بدون كلمة المرور). نفق {{tunnel}} ليس جزءًا من العنوان: فهو يشير إلى قاعدة البيانات كما يصل إليها النفق.",
+    "connectionUrlCopyFailed": "تعذّر نسخ عنوان URL للاتصال",
     "title": "الاتصالات",
     "addConnection": "إضافة اتصال",
     "deprecated": "مُهمَل",

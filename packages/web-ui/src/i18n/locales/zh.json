@@ -544,6 +544,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "复制为连接 URL",
+    "connectionUrlCopied": "已复制连接 URL（不含密码）",
+    "connectionUrlCopiedTunnel": "已复制连接 URL（不含密码）。{{tunnel}} 隧道不包含在 URL 中：URL 指向隧道所到达的数据库。",
+    "connectionUrlCopyFailed": "无法复制连接 URL",
     "title": "连接",
     "addConnection": "添加连接",
     "deprecated": "已弃用",
