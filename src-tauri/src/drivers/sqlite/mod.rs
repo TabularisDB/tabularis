@@ -1239,6 +1239,15 @@ impl DatabaseDriver for SqliteDriver {
         if !crate::pool_manager::has_pool(params, conn_id).await {
             return Err("No active connection pool".into());
         }
+        // The worker answers a ping through the handle it already holds, which
+        // stays valid on Unix after the file is unlinked. Stat the same path
+        // the pool opened, including a leading `~/`.
+        if let Some(path) = crate::drivers::db_error::sqlite_ping_path(&params.database.to_string())
+        {
+            if !path.exists() {
+                return Err("unable to open database file".into());
+            }
+        }
         let pool = crate::pool_manager::get_sqlite_pool_with_id(params, conn_id).await?;
         let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
         sqlx::Connection::ping(&mut *conn)

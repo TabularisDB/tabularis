@@ -113,6 +113,59 @@ pub enum MetadataCommand {
     },
 }
 
+impl MetadataCommand {
+    pub(crate) fn connection_id(&self) -> &str {
+        match self {
+            Self::GetConnectionMetadata { connection_id }
+            | Self::GetAvailableDatabases { connection_id }
+            | Self::GetSchemas { connection_id, .. }
+            | Self::GetTables { connection_id, .. }
+            | Self::GetColumns { connection_id, .. }
+            | Self::GetApproximateRowCount { connection_id, .. }
+            | Self::GetForeignKeys { connection_id, .. }
+            | Self::GetIndexes { connection_id, .. }
+            | Self::GetViews { connection_id, .. }
+            | Self::GetViewColumns { connection_id, .. }
+            | Self::GetMaterializedViews { connection_id, .. }
+            | Self::GetMaterializedViewColumns { connection_id, .. }
+            | Self::GetMaterializedViewDefinition { connection_id, .. }
+            | Self::GetRoutines { connection_id, .. }
+            | Self::GetTriggers { connection_id, .. }
+            | Self::GetSchemaSnapshot { connection_id, .. }
+            | Self::GetSelectedSchemas { connection_id, .. }
+            | Self::SetSelectedSchemas { connection_id, .. }
+            | Self::GetSchemaPreference { connection_id, .. }
+            | Self::SetSchemaPreference { connection_id, .. } => connection_id,
+        }
+    }
+
+    /// Database the command was aimed at, when the caller named one.
+    pub(crate) fn database_hint(&self) -> Option<&str> {
+        let database = match self {
+            Self::GetConnectionMetadata { .. } | Self::GetAvailableDatabases { .. } => None,
+            Self::GetSchemas { database, .. }
+            | Self::GetTables { database, .. }
+            | Self::GetColumns { database, .. }
+            | Self::GetApproximateRowCount { database, .. }
+            | Self::GetForeignKeys { database, .. }
+            | Self::GetIndexes { database, .. }
+            | Self::GetViews { database, .. }
+            | Self::GetViewColumns { database, .. }
+            | Self::GetMaterializedViews { database, .. }
+            | Self::GetMaterializedViewColumns { database, .. }
+            | Self::GetMaterializedViewDefinition { database, .. }
+            | Self::GetRoutines { database, .. }
+            | Self::GetTriggers { database, .. }
+            | Self::GetSchemaSnapshot { database, .. }
+            | Self::GetSelectedSchemas { database, .. }
+            | Self::SetSelectedSchemas { database, .. }
+            | Self::GetSchemaPreference { database, .. }
+            | Self::SetSchemaPreference { database, .. } => database.as_deref(),
+        };
+        database.filter(|name| !name.is_empty())
+    }
+}
+
 pub async fn execute(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,

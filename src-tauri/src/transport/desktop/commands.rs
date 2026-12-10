@@ -1630,6 +1630,7 @@ pub async fn execute_query<R: Runtime>(
 ) -> Result<QueryResult, String> {
     crate::application::queries::execute_query(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         &state,
         crate::application::queries::QueryRequestScope::DESKTOP,
         crate::application::queries::QueryResponsePolicy::Unbounded,
@@ -1715,6 +1716,7 @@ pub async fn execute_query_batch<R: Runtime>(
 ) -> Result<Vec<BatchStatementResult>, String> {
     crate::application::queries::execute_query_batch(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         &state,
         crate::application::queries::QueryRequestScope::DESKTOP,
         crate::application::queries::QueryResponsePolicy::Unbounded,

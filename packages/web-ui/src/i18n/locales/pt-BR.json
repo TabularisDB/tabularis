@@ -381,6 +381,7 @@
     "manageDatabases": "Gerenciar Bancos de Dados",
     "databaseSelectionUpdated": "Seleção de bancos de dados atualizada",
     "droppedDatabasesRemoved": "Removidos por não existirem mais no servidor: {{names}}",
+    "databaseSessionClosed": "O banco \"{{name}}\" não existe mais, então esta sessão foi encerrada. A conexão salva não mudou.",
     "structure": "Estrutura",
     "favorites": "Favoritos",
     "queryHistory": "Histórico",

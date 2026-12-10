@@ -386,6 +386,7 @@
     "manageDatabases": "Quản lý cơ sở dữ liệu",
     "databaseSelectionUpdated": "Đã cập nhật danh sách cơ sở dữ liệu được chọn",
     "droppedDatabasesRemoved": "Đã gỡ vì không còn trên máy chủ: {{names}}",
+    "databaseSessionClosed": "Cơ sở dữ liệu \"{{name}}\" không còn tồn tại nên phiên này đã ngắt. Kết nối đã lưu không đổi.",
     "structure": "Cấu trúc",
     "favorites": "Yêu thích",
     "queryHistory": "Lịch sử",

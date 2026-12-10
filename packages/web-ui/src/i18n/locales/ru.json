@@ -388,6 +388,7 @@
     "manageDatabases": "Управление базами данных",
     "databaseSelectionUpdated": "Выбор баз данных обновлён",
     "droppedDatabasesRemoved": "Удалены, так как больше не существуют на сервере: {{names}}",
+    "databaseSessionClosed": "База данных «{{name}}» больше не существует, сеанс отключён. Сохранённое подключение не изменено.",
     "structure": "Структура",
     "favorites": "Избранное",
     "queryHistory": "История",

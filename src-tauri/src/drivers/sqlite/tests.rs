@@ -1009,3 +1009,65 @@ mod query_timeout {
         write.expect("the write succeeds");
     }
 }
+
+/// `~` follows `HOME` on Unix. The check runs in a subprocess so the shared
+/// test process keeps its own home directory. Windows resolves `~` from the
+/// profile folder instead, and the injected-home unit tests cover that path.
+#[cfg(unix)]
+#[test]
+fn ping_stats_a_home_relative_path_after_expanding_it() {
+    let home = tempfile::tempdir().expect("home");
+    std::fs::File::create(home.path().join("db.sqlite")).expect("create database file");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "drivers::sqlite::tests::ping_stats_a_home_relative_path_child",
+            "--nocapture",
+        ])
+        .env("HOME", home.path())
+        .env("TABULARIS_SQLITE_PING_HOME", "1")
+        .output()
+        .expect("re-run the ping test");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ping_stats_a_home_relative_path_child() {
+    if std::env::var_os("TABULARIS_SQLITE_PING_HOME").is_none() {
+        return;
+    }
+    use crate::drivers::driver_trait::DatabaseDriver as _;
+    use crate::pool_manager::{close_pools_for_connection_id, get_sqlite_pool_with_id};
+
+    let home = std::env::var("HOME").expect("HOME");
+    let expanded = std::path::Path::new(&home).join("db.sqlite");
+    let conn_id = format!("tilde-ping-{}", ulid::Ulid::new());
+    let params = ConnectionParams {
+        driver: "sqlite".to_string(),
+        database: DatabaseSelection::Single("~/db.sqlite".to_string()),
+        connection_id: Some(conn_id.clone()),
+        ..Default::default()
+    };
+    get_sqlite_pool_with_id(&params, Some(&conn_id))
+        .await
+        .expect("pool opens the expanded path");
+    assert!(expanded.is_file(), "pool opened {}", expanded.display());
+
+    let driver = super::SqliteDriver::new();
+    driver
+        .ping(&params)
+        .await
+        .expect("ping stats the expanded file");
+
+    std::fs::remove_file(&expanded).expect("remove database file");
+    let err = driver.ping(&params).await.expect_err("file is gone");
+    assert!(err.contains("unable to open database file"), "{err}");
+
+    close_pools_for_connection_id("sqlite", &conn_id).await;
+}

@@ -946,6 +946,110 @@ pub async fn close_pool_with_id(params: &ConnectionParams, connection_id: Option
     }
 }
 
+/// How long a pruned database's pool may spend in `Pool::close` before the
+/// caller moves on. A connection still checked out keeps `close` waiting;
+/// the pool has already left the map, and the close finishes in the
+/// background once that connection returns. Matches the health check's
+/// pool-close bound.
+const PRUNED_POOL_CLOSE_LIMIT: Duration = Duration::from_secs(5);
+
+/// Close the pool that was opened for `database` on this connection.
+///
+/// The primary pool is keyed by the selection's primary name. A per-database
+/// override pool is that key plus `:{database}`. Other databases on a
+/// multi-database connection keep their pools.
+///
+/// Pools are taken out of the map under the write lock and closed only after
+/// that lock is released, so one checked-out connection cannot block every
+/// other pool operation.
+pub async fn close_database_pool(params: &ConnectionParams, database: &str) {
+    let connection_id = params.connection_id.as_deref();
+    let close_primary = params.database.primary() == database;
+    let primary_key = build_connection_key(params, connection_id);
+    let override_key = format!("{primary_key}:{database}");
+    let read_only_key = format!("read_only:{override_key}");
+
+    match params.driver.as_str() {
+        "mysql" => {
+            if close_primary {
+                MYSQL_POOL_SESSION_IDS.write().await.remove(&primary_key);
+            }
+            let removed = {
+                let mut pools = MYSQL_POOLS.write().await;
+                take_database_pools(
+                    &mut pools,
+                    close_primary,
+                    &primary_key,
+                    &override_key,
+                    &read_only_key,
+                )
+            };
+            finish_pool_close("MySQL", async move {
+                for pool in removed {
+                    pool.close().await;
+                }
+            })
+            .await;
+        }
+        "sqlite" => {
+            let removed = {
+                let mut pools = SQLITE_POOLS.write().await;
+                take_database_pools(
+                    &mut pools,
+                    close_primary,
+                    &primary_key,
+                    &override_key,
+                    &read_only_key,
+                )
+            };
+            finish_pool_close("SQLite", async move {
+                for pool in removed {
+                    pool.close().await;
+                }
+            })
+            .await;
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn take_database_pools<P>(
+    pools: &mut HashMap<String, P>,
+    close_primary: bool,
+    primary_key: &str,
+    override_key: &str,
+    read_only_key: &str,
+) -> Vec<P> {
+    let mut removed = Vec::new();
+    if close_primary {
+        if let Some(pool) = pools.remove(primary_key) {
+            removed.push(pool);
+        }
+    }
+    if let Some(pool) = pools.remove(override_key) {
+        removed.push(pool);
+    }
+    if let Some(pool) = pools.remove(read_only_key) {
+        removed.push(pool);
+    }
+    removed
+}
+
+async fn finish_pool_close(
+    label: &str,
+    close: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    let close = tokio::spawn(close);
+    if tokio::time::timeout(PRUNED_POOL_CLOSE_LIMIT, close)
+        .await
+        .is_err()
+    {
+        log::warn!(
+            "{label} database pool is still closing; a checked-out connection has not been returned"
+        );
+    }
+}
+
 /// Pool-key prefix matching every pool created for a saved connection, across
 /// every database it has browsed. `build_connection_key` embeds the database
 /// (and TLS/startup-script suffixes) after `{driver}:conn:{id}:`, so a plain

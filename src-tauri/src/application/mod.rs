@@ -16,6 +16,7 @@ pub mod linked_folders;
 pub mod managed_policy;
 pub mod mcp_host;
 pub mod metadata;
+pub mod missing_database;
 pub mod notebooks;
 pub mod operations;
 pub mod persistence;
@@ -40,8 +41,8 @@ pub mod tunnels;
 pub mod ui_state;
 
 pub use api::{
-    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    RequestLease, RuntimeApplicationApi,
+    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel, RequestLease,
+    RuntimeApplicationApi,
 };
 pub use managed_policy::{
     ConnectionAction, ConnectionCapabilities, ConnectionPolicyMode, ManagedConnectionPolicy,

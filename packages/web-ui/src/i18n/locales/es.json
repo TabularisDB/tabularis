@@ -405,6 +405,7 @@
     "manageDatabases": "Gestionar Bases de Datos",
     "databaseSelectionUpdated": "Selección de bases de datos actualizada",
     "droppedDatabasesRemoved": "Se eliminaron porque ya no existen en el servidor: {{names}}",
+    "databaseSessionClosed": "La base de datos \"{{name}}\" ya no existe, así que se cerró esta sesión. La conexión guardada no cambió.",
     "structure": "Estructura",
     "favorites": "Favoritos",
     "queryHistory": "Historial",

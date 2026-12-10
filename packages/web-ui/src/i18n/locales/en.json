@@ -388,6 +388,7 @@
     "manageDatabases": "Manage Databases",
     "databaseSelectionUpdated": "Database selection updated",
     "droppedDatabasesRemoved": "Removed because no longer on the server: {{names}}",
+    "databaseSessionClosed": "Database \"{{name}}\" no longer exists, so this session was disconnected. The saved connection is unchanged.",
     "structure": "Structure",
     "favorites": "Favorites",
     "queryHistory": "History",
