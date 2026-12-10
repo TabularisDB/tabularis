@@ -1,6 +1,8 @@
 // SQL Analysis Utilities - Pure logic functions for parsing and analyzing SQL
 
 import {leadingKeyword} from './sqlSplitter/classify';
+import {resolveSqlSyntax, type SqlSyntax} from './sqlSyntax';
+import type {DriverCapabilities} from '@/types/plugins';
 
 export interface ParsedTableRef {
     name: string;
@@ -94,20 +96,306 @@ export const parseTablesFromQuery = (sql: string): Map<string, ParsedTableRef> |
     return tableMap.size > 0 ? tableMap : null;
 };
 
-// Strips comments and quoted literals so the keyword/depth scan below never
-// matches text that only looks like SQL because it's inside a string or a
-// comment. With `backslashEscapes` a backslash escapes the next quote (MySQL's
-// default string escaping); without it a backslash is an ordinary character and
-// a quote always closes the string (PostgreSQL's default standard strings). The
-// dialect is unknown here, so a caller can lex both ways and treat a keyword
-// that either reading exposes as real.
-const stripCommentsAndLiterals = (sql: string, backslashEscapes = true): string =>
-    sql
-        .replace(/--[^\n]*/g, ' ')
-        .replace(/\/\*[\s\S]*?\*\//g, ' ')
-        .replace(backslashEscapes ? /'(?:[^'\\]|\\.|'')*'/g : /'(?:[^']|'')*'/g, "''")
-        .replace(backslashEscapes ? /"(?:[^"\\]|\\.|"")*"/g : /"(?:[^"]|"")*"/g, '""')
-        .replace(/`(?:[^`]|``)*`/g, '``');
+interface DialectLexOptions {
+    backslashEscapes: boolean;
+    nestedBlockComments: boolean;
+    bracketIdentifiers: boolean;
+    hashComments: boolean;
+    eStrings?: boolean;
+    unterminatedNestedAsComment?: boolean;
+}
+
+export type SqlAnalysisDialect =
+    SqlSyntax | Pick<DriverCapabilities, 'sql_dialect' | 'sql_syntax'> | string | null | undefined;
+
+const MYSQL_LEX_OPTIONS: DialectLexOptions = {
+    backslashEscapes: true,
+    hashComments: true,
+    nestedBlockComments: false,
+    bracketIdentifiers: false,
+};
+
+const MYSQL_STANDARD_LEX_OPTIONS: DialectLexOptions = {
+    backslashEscapes: false,
+    hashComments: true,
+    nestedBlockComments: false,
+    bracketIdentifiers: false,
+};
+
+const POSTGRES_LEX_OPTIONS: DialectLexOptions = {
+    backslashEscapes: false,
+    hashComments: false,
+    nestedBlockComments: true,
+    bracketIdentifiers: false,
+    eStrings: true,
+};
+
+const SQLITE_LEX_OPTIONS: DialectLexOptions = {
+    backslashEscapes: false,
+    hashComments: false,
+    nestedBlockComments: false,
+    bracketIdentifiers: true,
+};
+
+const MSSQL_LEX_OPTIONS: DialectLexOptions = {
+    backslashEscapes: false,
+    hashComments: false,
+    nestedBlockComments: true,
+    bracketIdentifiers: true,
+};
+
+// Conservative cross-dialect profiles evaluated when the driver is unknown so
+// a comment, quote, or identifier rule specific to one dialect cannot hide a
+// missing WHERE clause. Inline `#` comments stay disabled here because `#` is
+// an operator in PostgreSQL; leading `#` comment lines are handled separately
+// in `executedStatement` and `classifyCleanedQuery`.
+const DANGEROUS_DIALECT_LEX_OPTIONS: readonly DialectLexOptions[] = [
+    {...MYSQL_LEX_OPTIONS, hashComments: false},
+    POSTGRES_LEX_OPTIONS,
+    SQLITE_LEX_OPTIONS,
+    MSSQL_LEX_OPTIONS,
+    {
+        backslashEscapes: true,
+        hashComments: false,
+        nestedBlockComments: true,
+        bracketIdentifiers: true,
+        eStrings: true,
+    },
+];
+
+// Read-only checks keep both inline-`#` and operator-`#` profiles when the
+// driver is unknown, and treat unterminated nested comments as running to EOF.
+const READ_ONLY_DIALECT_LEX_OPTIONS: readonly DialectLexOptions[] = [
+    {...MYSQL_LEX_OPTIONS, unterminatedNestedAsComment: true},
+    {...MYSQL_STANDARD_LEX_OPTIONS, unterminatedNestedAsComment: true},
+    {...POSTGRES_LEX_OPTIONS, unterminatedNestedAsComment: true},
+    {...SQLITE_LEX_OPTIONS, unterminatedNestedAsComment: true},
+    {
+        backslashEscapes: false,
+        hashComments: true,
+        nestedBlockComments: true,
+        bracketIdentifiers: true,
+        eStrings: true,
+        unterminatedNestedAsComment: true,
+    },
+    {
+        backslashEscapes: true,
+        hashComments: true,
+        nestedBlockComments: true,
+        bracketIdentifiers: true,
+        eStrings: true,
+        unterminatedNestedAsComment: true,
+    },
+];
+
+function applyReadOnlyOption(
+    profiles: readonly DialectLexOptions[],
+    forReadOnly: boolean,
+): readonly DialectLexOptions[] {
+    return forReadOnly
+        ? profiles.map((profile) =>
+              profile.unterminatedNestedAsComment
+                  ? profile
+                  : {...profile, unterminatedNestedAsComment: true},
+          )
+        : profiles;
+}
+
+function profilesFromSqlSyntax(syntax: SqlSyntax): readonly DialectLexOptions[] | null {
+    // Unknown `sql_dialect` with no custom `sql_syntax` stays on the
+    // cross-dialect fallback instead of trusting generic single-dialect rules.
+    if (!syntax.dialect && !syntax.declared) return null;
+
+    const {options} = syntax;
+    const singleBackslash = options.quotes.some(
+        (rule) => rule.open === "'" && rule.escape === '\\',
+    );
+    const bracketIdentifiers = options.quotes.some((rule) => rule.open === '[');
+    const base: DialectLexOptions = {
+        backslashEscapes: singleBackslash,
+        hashComments: options.hashComments,
+        nestedBlockComments: options.nestedBlockComments,
+        bracketIdentifiers,
+        eStrings: options.eString,
+    };
+
+    // MySQL/MariaDB servers may run with NO_BACKSLASH_ESCAPES enabled; check
+    // both escaping modes unless the syntax forces strictly backslash-only.
+    if (
+        (syntax.dialect === 'mysql' || syntax.stringEscape === 'mysql') &&
+        syntax.stringEscape !== 'backslash'
+    ) {
+        return [
+            {...base, backslashEscapes: true},
+            {...base, backslashEscapes: false},
+        ];
+    }
+
+    return [base];
+}
+
+function lexProfilesForDialect(
+    dialectOrCapabilities?: SqlAnalysisDialect,
+    forReadOnly = false,
+): readonly DialectLexOptions[] {
+    if (dialectOrCapabilities && typeof dialectOrCapabilities === 'object') {
+        const syntax =
+            'options' in dialectOrCapabilities
+                ? dialectOrCapabilities
+                : resolveSqlSyntax(dialectOrCapabilities);
+        const profiles = profilesFromSqlSyntax(syntax);
+        if (profiles) return applyReadOnlyOption(profiles, forReadOnly);
+        return forReadOnly ? READ_ONLY_DIALECT_LEX_OPTIONS : DANGEROUS_DIALECT_LEX_OPTIONS;
+    }
+
+    const normalized = dialectOrCapabilities?.trim().toLowerCase();
+    if (normalized === 'mysql' || normalized === 'mariadb') {
+        return applyReadOnlyOption([MYSQL_LEX_OPTIONS, MYSQL_STANDARD_LEX_OPTIONS], forReadOnly);
+    }
+    if (normalized === 'postgres' || normalized === 'postgresql') {
+        return applyReadOnlyOption([POSTGRES_LEX_OPTIONS], forReadOnly);
+    }
+    if (normalized === 'sqlite' || normalized === 'sqlite3') {
+        return applyReadOnlyOption([SQLITE_LEX_OPTIONS], forReadOnly);
+    }
+    if (normalized === 'mssql' || normalized === 'sqlserver') {
+        return applyReadOnlyOption([MSSQL_LEX_OPTIONS], forReadOnly);
+    }
+
+    return forReadOnly ? READ_ONLY_DIALECT_LEX_OPTIONS : DANGEROUS_DIALECT_LEX_OPTIONS;
+}
+
+function scanNestedBlockCommentEnd(sql: string, start: number): number {
+    let depth = 1;
+    let i = start + 2;
+    while (i < sql.length && depth > 0) {
+        if (sql[i] === '/' && sql[i + 1] === '*') {
+            depth++;
+            i += 2;
+        } else if (sql[i] === '*' && sql[i + 1] === '/') {
+            depth--;
+            i += 2;
+        } else {
+            i++;
+        }
+    }
+    return depth === 0 ? i : -1;
+}
+
+function scanBracketIdentifierEnd(sql: string, start: number): number {
+    for (let i = start + 1; i < sql.length; i++) {
+        const ch = sql[i];
+        if (ch === ']') {
+            if (sql[i + 1] === ']') {
+                i++;
+                continue;
+            }
+            return i + 1;
+        }
+    }
+    return -1;
+}
+
+function hasEscapeStringPrefix(sql: string, quoteIndex: number): boolean {
+    if (quoteIndex === 0) return false;
+    const prefix = sql[quoteIndex - 1];
+    if (prefix !== 'e' && prefix !== 'E') return false;
+    return quoteIndex === 1 || !/[A-Za-z0-9_$]/.test(sql[quoteIndex - 2]);
+}
+
+function scanQuotedTokenEnd(
+    sql: string,
+    start: number,
+    quote: string,
+    backslashEscapes: boolean,
+): number {
+    for (let i = start + 1; i < sql.length; i++) {
+        const ch = sql[i];
+        if (backslashEscapes && ch === '\\') {
+            i++;
+            continue;
+        }
+        if (ch === quote) {
+            if (sql[i + 1] === quote) {
+                i++;
+                continue;
+            }
+            return i + 1;
+        }
+    }
+    return -1;
+}
+
+// Tokenizes comments and quoted literals left-to-right in a single pass so `--`
+// or `#` inside a string never strips the rest of the line, and `'..."` inside
+// a comment or `[bracket]` identifier never breaks subsequent string scanning.
+const stripCommentsAndLiterals = (sql: string, opts: DialectLexOptions): string => {
+    let out = '';
+    let chunkStart = 0;
+    let i = 0;
+
+    const emitReplacement = (end: number, replacement: string): void => {
+        out += sql.slice(chunkStart, i) + replacement;
+        i = end;
+        chunkStart = end;
+    };
+
+    while (i < sql.length) {
+        const ch = sql[i];
+        if (ch === '-' && sql[i + 1] === '-') {
+            const nl = sql.indexOf('\n', i + 2);
+            emitReplacement(nl === -1 ? sql.length : nl, ' ');
+        } else if (opts.hashComments && ch === '#') {
+            const nl = sql.indexOf('\n', i + 1);
+            emitReplacement(nl === -1 ? sql.length : nl, ' ');
+        } else if (ch === '/' && sql[i + 1] === '*') {
+            const end = opts.nestedBlockComments
+                ? scanNestedBlockCommentEnd(sql, i)
+                : (() => {
+                      const idx = sql.indexOf('*/', i + 2);
+                      return idx === -1 ? -1 : idx + 2;
+                  })();
+            if (end !== -1) {
+                emitReplacement(end, ' ');
+            } else if (opts.nestedBlockComments && opts.unterminatedNestedAsComment) {
+                emitReplacement(sql.length, ' ');
+            } else {
+                i += 2;
+            }
+        } else if (opts.bracketIdentifiers && ch === '[') {
+            const end = scanBracketIdentifierEnd(sql, i);
+            if (end !== -1) {
+                // Replace matched bracket identifiers with a quoted-identifier
+                // placeholder so internal `;`, `--`, or quotes cannot split or
+                // corrupt statements, while non-bracket dialects keep `[into]` raw.
+                emitReplacement(end, '""');
+            } else {
+                i++;
+            }
+        } else if (ch === "'" || ch === '"') {
+            const useBackslash =
+                opts.backslashEscapes ||
+                (opts.eStrings === true && ch === "'" && hasEscapeStringPrefix(sql, i));
+            const end = scanQuotedTokenEnd(sql, i, ch, useBackslash);
+            if (end !== -1) {
+                emitReplacement(end, ch + ch);
+            } else {
+                i++;
+            }
+        } else if (ch === '`') {
+            const end = scanQuotedTokenEnd(sql, i, '`', false);
+            if (end !== -1) {
+                emitReplacement(end, '``');
+            } else {
+                i++;
+            }
+        } else {
+            i++;
+        }
+    }
+
+    return chunkStart === 0 ? sql : out + sql.slice(chunkStart);
+};
 
 const CTE_STATEMENT_KEYWORDS = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE']);
 
@@ -233,12 +521,7 @@ function executedStatement(cleaned: string): string {
     return analyze ? head.slice(analyze[0].length) : trimmed;
 }
 
-// Classifies a single statement's danger, or null when it is safe to run
-// without confirmation. Handles the same edge cases as the WHERE detection:
-// comments, string literals, data-modifying CTEs, and statements run by
-// EXPLAIN ANALYZE.
-export const classifyDangerousQuery = (sql: string): DangerousQueryKind | null => {
-    const cleaned = executedStatement(stripCommentsAndLiterals(sql));
+function classifyCleanedQuery(cleaned: string): DangerousQueryKind | null {
     // The dialect is unknown here. No dialect can start a statement with `#`,
     // so when nothing else precedes the keyword, read a leading `#` line as the
     // MySQL comment it would be rather than letting it hide a DROP.
@@ -254,16 +537,38 @@ export const classifyDangerousQuery = (sql: string): DangerousQueryKind | null =
         return 'no-where';
     }
     return null;
+}
+
+// Classifies a single statement's danger, or null when it is safe to run
+// without confirmation. Handles the same edge cases as the WHERE detection:
+// comments, string literals, bracket identifiers, data-modifying CTEs, and
+// statements run by EXPLAIN ANALYZE. Because the SQL dialect is unknown here,
+// the query is lexed under each dialect profile and any reading that triggers
+// a danger classification wins.
+export const classifyDangerousQuery = (
+    sql: string,
+    dialectOrCapabilities?: SqlAnalysisDialect,
+): DangerousQueryKind | null => {
+    for (const opts of lexProfilesForDialect(dialectOrCapabilities)) {
+        const danger = classifyCleanedQuery(executedStatement(stripCommentsAndLiterals(sql, opts)));
+        if (danger !== null) return danger;
+    }
+    return null;
 };
 
 // True when a statement should be gated behind a confirmation dialog.
-export const isDangerousQuery = (sql: string): boolean => classifyDangerousQuery(sql) !== null;
+export const isDangerousQuery = (
+    sql: string,
+    dialectOrCapabilities?: SqlAnalysisDialect,
+): boolean => classifyDangerousQuery(sql, dialectOrCapabilities) !== null;
 
 // Flags DELETE/UPDATE statements with no top-level WHERE clause — the
 // classic "forgot the WHERE" accident that wipes or overwrites a whole
 // table.
-export const isDestructiveWithoutWhere = (sql: string): boolean =>
-    classifyDangerousQuery(sql) === 'no-where';
+export const isDestructiveWithoutWhere = (
+    sql: string,
+    dialectOrCapabilities?: SqlAnalysisDialect,
+): boolean => classifyDangerousQuery(sql, dialectOrCapabilities) === 'no-where';
 
 // Statement types that never modify data. Everything else — including
 // anything unrecognized — is treated as a potential write, which is the safe
@@ -354,9 +659,10 @@ const everyStatementReadOnly = (cleaned: string): boolean =>
             return !/\bINTO\b/i.test(s);
         });
 
-export const isReadOnlyQuery = (sql: string): boolean =>
-    everyStatementReadOnly(stripCommentsAndLiterals(sql)) &&
-    everyStatementReadOnly(stripCommentsAndLiterals(sql, false));
+export const isReadOnlyQuery = (sql: string, dialectOrCapabilities?: SqlAnalysisDialect): boolean =>
+    lexProfilesForDialect(dialectOrCapabilities, true).every((opts) =>
+        everyStatementReadOnly(stripCommentsAndLiterals(sql, opts)),
+    );
 
 // Optimized statement extractor - avoid full text scan when possible
 export const getCurrentStatement = (

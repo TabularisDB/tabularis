@@ -1,5 +1,9 @@
 import {useCallback, useRef, useState} from 'react';
-import {classifyDangerousQuery, type DangerousQueryKind} from '@/utils/sqlAnalysis';
+import {
+    classifyDangerousQuery,
+    type DangerousQueryKind,
+    type SqlAnalysisDialect,
+} from '@/utils/sqlAnalysis';
 
 /** Details about the dangerous statement that triggered a confirmation. */
 export interface DangerousQueryInfo {
@@ -45,7 +49,7 @@ interface QueuedConfirmation {
  * left pending. Pass `false` to disable this guard when a higher-priority
  * safety prompt handles the action.
  */
-export function useDangerousQueryGuard(enabled = true) {
+export function useDangerousQueryGuard(enabled = true, dialect?: SqlAnalysisDialect) {
     const [pending, setPending] = useState<PendingDangerousQuery | null>(null);
     const queueRef = useRef<QueuedConfirmation[]>([]);
     const nextConfirmationId = useRef(0);
@@ -97,7 +101,7 @@ export function useDangerousQueryGuard(enabled = true) {
             let first: DangerousQueryInfo | null = null;
             let count = 0;
             for (const sql of statements) {
-                const kind = classifyDangerousQuery(sql);
+                const kind = classifyDangerousQuery(sql, dialect);
                 if (!kind) continue;
                 count++;
                 if (!first) first = {kind, sql, count: 0};
@@ -106,7 +110,7 @@ export function useDangerousQueryGuard(enabled = true) {
             if (!first) return Promise.resolve(true);
             return requestConfirmation({...first, count}, signal);
         },
-        [enabled, requestConfirmation],
+        [dialect, enabled, requestConfirmation],
     );
 
     return {pending, isPending: pending !== null, guardQuery, resolve};

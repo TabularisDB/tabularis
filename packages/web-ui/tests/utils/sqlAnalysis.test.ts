@@ -414,6 +414,87 @@ WHERE id = 1`;
             expect(classifyDangerousQuery('SELECT 1 -- DROP TABLE users')).toBe(null);
         });
 
+        it('keeps WHERE detection intact when strings contain -- or trailing backslashes', () => {
+            expect(
+                classifyDangerousQuery("UPDATE files SET note = 'run with --force' WHERE id = 1"),
+            ).toBe(null);
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE files SET name = 'report--final.csv', note = 'ask where it went'",
+                ),
+            ).toBe('no-where');
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE files SET dir = 'C:\\temp\\', note = 'ask where it went'",
+                ),
+            ).toBe('no-where');
+            expect(
+                classifyDangerousQuery("UPDATE files SET dir = 'C:\\\\', note = 'ok' WHERE id = 1"),
+            ).toBe(null);
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE files SET note = 'a' -- comment with 'unclosed quote\nWHERE id = 1",
+                ),
+            ).toBe(null);
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE files SET note = 'it\\'s ok', body = 'ask where it went'",
+                ),
+            ).toBe('no-where');
+            // Nested PostgreSQL block comments must not close early on an inner `*/`
+            // and expose a commented-out WHERE.
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE users SET active = 0 /* outer /* '--' */ WHERE id = 1 */",
+                ),
+            ).toBe('no-where');
+            expect(
+                classifyDangerousQuery(
+                    'UPDATE users SET active = 0 /* outer /* nested */ still comment */ WHERE id = 1',
+                ),
+            ).toBe(null);
+            // Quotes inside SQLite/MSSQL bracket identifiers must not open string
+            // literals that consume a following block comment and expose WHERE.
+            expect(
+                classifyDangerousQuery("UPDATE [O'Reilly] SET active = 0 /* don't forget WHERE */"),
+            ).toBe('no-where');
+            expect(classifyDangerousQuery("UPDATE [O'Reilly] SET active = 0 WHERE id = 1")).toBe(
+                null,
+            );
+            // Multiline bracket identifiers in SQLite/MSSQL follow the same rule.
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE [O'\nReilly] SET active = 0 /* don't forget WHERE */",
+                ),
+            ).toBe('no-where');
+            expect(classifyDangerousQuery("UPDATE [O'\nReilly] SET active = 0 WHERE id = 1")).toBe(
+                null,
+            );
+            // Unterminated nested block comment opening should not swallow a trailing WHERE.
+            expect(
+                classifyDangerousQuery('UPDATE t SET x = 1 /* a /* b */ WHERE id = 1'),
+            ).toBeNull();
+            // PostgreSQL `#` bitwise XOR operator must not comment out a trailing WHERE.
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE t SET note = 'a--b', flags = flags # 1 WHERE id = 7",
+                ),
+            ).toBeNull();
+            expect(
+                classifyDangerousQuery(
+                    "UPDATE t SET note = 'a--b', flags = flags # 1 WHERE id = 7",
+                    'postgres',
+                ),
+            ).toBeNull();
+            // When the driver is explicitly MySQL/MariaDB, inline `#` comments strip to EOL.
+            expect(classifyDangerousQuery('UPDATE t SET a = 1 # WHERE id = 1', 'mysql')).toBe(
+                'no-where',
+            );
+            expect(classifyDangerousQuery('UPDATE t SET a = 1 # WHERE id = 1', 'mariadb')).toBe(
+                'no-where',
+            );
+        });
+
         it('classifies the statement that EXPLAIN ANALYZE runs', () => {
             expect(classifyDangerousQuery('EXPLAIN ANALYZE DELETE FROM orders')).toBe('no-where');
             expect(classifyDangerousQuery('explain analyse delete from orders')).toBe('no-where');
@@ -581,6 +662,7 @@ describe('isReadOnlyQuery', () => {
         expect(isReadOnlyQuery("SELECT 'DROP TABLE users' AS threat")).toBe(true);
         expect(isReadOnlyQuery('/* UPDATE t */ SELECT 1')).toBe(true);
         expect(isReadOnlyQuery("SELECT ';DELETE FROM t;' FROM dual")).toBe(true);
+        expect(isReadOnlyQuery("SELECT 'a--b'; DELETE FROM t")).toBe(false);
     });
 
     it('flags a PRAGMA that sets a value or does work', () => {
@@ -646,5 +728,46 @@ describe('isReadOnlyQuery', () => {
         expect(isReadOnlyQuery('SELECT $$ insert into $$')).toBe(false);
         expect(isReadOnlyQuery('SELECT [into] FROM t')).toBe(false);
         expect(isReadOnlyQuery('SELECT 1 # into')).toBe(false);
+        // Semicolons and `--` inside bracket identifiers do not split or comment out code.
+        expect(isReadOnlyQuery('SELECT [status--; archived] FROM t')).toBe(true);
+        // Unterminated nested block comment openings run to EOF under nested dialects.
+        expect(isReadOnlyQuery('SELECT 1 /* example: SELECT INTO /* note */')).toBe(true);
+        expect(isReadOnlyQuery('SELECT 1 /* ; note /* */')).toBe(true);
+        expect(isReadOnlyQuery('SELECT 1 /* x /* y */ ; DELETE FROM t')).toBe(false);
+        // Known MySQL dialect (string or capabilities) recognizes inline `#` comments as non-code.
+        expect(isReadOnlyQuery('SELECT 1 # into', 'mysql')).toBe(true);
+        expect(isReadOnlyQuery('SELECT 1 # into', {sql_dialect: 'mysql'})).toBe(true);
+        // MySQL keeps both backslash-escape and NO_BACKSLASH_ESCAPES modes active.
+        expect(
+            isReadOnlyQuery("SELECT 'a\\' INTO t FROM u WHERE b = '1'", {sql_dialect: 'mysql'}),
+        ).toBe(false);
+        expect(isReadOnlyQuery("SELECT 'it\\'s' FROM t", {sql_dialect: 'mysql'})).toBe(true);
+        // PostgreSQL recognizes E'...' escape strings while standard strings treat \ literally.
+        expect(isReadOnlyQuery("SELECT E'it\\'s INTO t'", {sql_dialect: 'postgres'})).toBe(true);
+        expect(
+            isReadOnlyQuery("SELECT 'a\\' INTO t FROM u WHERE b = '1'", {sql_dialect: 'postgres'}),
+        ).toBe(false);
+        expect(
+            classifyDangerousQuery(
+                "UPDATE t SET note = E'it\\'s ok', flags = flags # 1 WHERE id = 7",
+                {sql_dialect: 'postgres'},
+            ),
+        ).toBeNull();
+        expect(
+            classifyDangerousQuery(
+                "UPDATE t SET note = 'C:\\temp\\', flags = flags # 1 WHERE id = 7",
+                {sql_dialect: 'postgres'},
+            ),
+        ).toBeNull();
+        // Unknown or unset capability dialect falls back to conservative cross-dialect profiles.
+        expect(isReadOnlyQuery('SELECT 1 # into', {sql_dialect: undefined})).toBe(false);
+        expect(
+            classifyDangerousQuery('UPDATE t SET flags = flags # 1 WHERE id = 7', {
+                sql_dialect: undefined,
+            }),
+        ).toBeNull();
+        // A quote inside a MySQL `#` comment ends at the newline, so a subsequent
+        // write statement in the batch stays visible.
+        expect(isReadOnlyQuery("SELECT 1 # '\n; DELETE FROM t; -- ")).toBe(false);
     });
 });

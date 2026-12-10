@@ -6,14 +6,19 @@ const guardState = vi.hoisted(() => ({
     connections: [] as Array<{
         id: string;
         environment?: 'development' | 'staging' | 'production';
+        params?: {driver?: string};
     }>,
+    connectionDataMap: {} as Record<string, {capabilities?: {sql_dialect?: string} | null}>,
     guardProduction: vi.fn(
         async (_connectionId: string | null | undefined, _sql?: string): Promise<boolean> => true,
     ),
 }));
 
 vi.mock('@/hooks/useDatabase', () => ({
-    useDatabase: () => ({connections: guardState.connections}),
+    useDatabase: () => ({
+        connections: guardState.connections,
+        connectionDataMap: guardState.connectionDataMap,
+    }),
 }));
 
 vi.mock('@/hooks/useProductionGuard', () => ({
@@ -23,6 +28,7 @@ vi.mock('@/hooks/useProductionGuard', () => ({
 describe('useQueryGuards', () => {
     beforeEach(() => {
         guardState.connections = [];
+        guardState.connectionDataMap = {};
         guardState.guardProduction.mockReset();
         guardState.guardProduction.mockResolvedValue(true);
     });
@@ -101,5 +107,52 @@ describe('useQueryGuards', () => {
             result.current.resolve(true);
             await confirmation;
         });
+    });
+
+    it('resolves MySQL comment handling from driver capabilities even under a custom plugin ID', async () => {
+        guardState.connections = [
+            {
+                id: 'mysql-plugin',
+                environment: 'development',
+                params: {driver: 'custom-mysql-plugin'},
+            },
+        ];
+        guardState.connectionDataMap = {
+            'mysql-plugin': {capabilities: {sql_dialect: 'mysql'}},
+        };
+        const {result} = renderHook(() => useQueryGuards('mysql-plugin'));
+
+        let confirmation!: Promise<boolean>;
+        await act(async () => {
+            confirmation = result.current.guardQuery('UPDATE users SET a = 1 # WHERE id = 1');
+            await Promise.resolve();
+        });
+
+        expect(result.current.pending).toMatchObject({kind: 'no-where', count: 1});
+
+        await act(async () => {
+            result.current.resolve(false);
+            await confirmation;
+        });
+    });
+
+    it('keeps the conservative fallback when driver capabilities omit sql_dialect', async () => {
+        guardState.connections = [
+            {id: 'opaque-plugin', environment: 'development', params: {driver: 'opaque-plugin'}},
+        ];
+        guardState.connectionDataMap = {
+            'opaque-plugin': {capabilities: {}},
+        };
+        const {result} = renderHook(() => useQueryGuards('opaque-plugin'));
+
+        let allowed: boolean | undefined;
+        await act(async () => {
+            allowed = await result.current.guardQuery(
+                'UPDATE users SET flags = flags # 1 WHERE id = 7',
+            );
+        });
+
+        expect(allowed).toBe(true);
+        expect(result.current.pending).toBeNull();
     });
 });
