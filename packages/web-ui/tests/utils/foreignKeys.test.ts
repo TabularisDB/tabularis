@@ -144,11 +144,16 @@ describe('foreignKeys', () => {
             );
         });
 
-        it('doubles backslashes in string values only on MySQL-style dialects', () => {
+        it('uses mode-independent MySQL literals for strings with backslashes', () => {
             expect(buildForeignKeyFilterClause(orgFk, "C:\\temp\\O'B", 'mysql')).toBe(
-                "`id` = 'C:\\\\temp\\\\O''B'",
+                "`id` = _utf8mb4 X'433a5c74656d705c4f2742'",
             );
-            expect(buildForeignKeyFilterClause(orgFk, 'a\\nb', 'mysql')).toBe("`id` = 'a\\\\nb'");
+            expect(buildForeignKeyFilterClause(orgFk, 'café\\', 'mysql')).toBe(
+                "`id` = _utf8mb4 X'636166c3a95c'",
+            );
+            expect(buildForeignKeyFilterClause(orgFk, 'a\0b', 'mysql')).toBe(
+                "`id` = _utf8mb4 X'610062'",
+            );
             expect(buildForeignKeyFilterClause(orgFk, 'C:\\temp\\', 'postgres')).toBe(
                 `"id" = 'C:\\temp\\'`,
             );
