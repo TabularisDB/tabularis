@@ -17,17 +17,28 @@ pub enum DbErrorClass {
 
 /// Classify the string a driver already produced.
 ///
-/// Built-in drivers format sqlx errors as `1049 (42000): …` and
-/// `(code: 14) unable to open database file`. Plugin drivers (Postgres is no
-/// longer built in) return their own text; SQLSTATE `3D000` and
-/// `database "…" does not exist` are recognized there.
+/// Built-in MySQL errors from sqlx put the errno in a leading code field,
+/// `1049 (42000): …` or `1049: …`, optionally after `error returned from
+/// database: `. Digits later in the text (a table name, a duplicate key) are
+/// not that field. Postgres plugins report SQLSTATE `3D000` next to the
+/// `SQLSTATE` label, or `database "…" does not exist`. SQLite reports
+/// `unable to open database file`.
 pub fn classify_message(message: &str) -> DbErrorClass {
-    if has_errno(message, "1049") || contains_ignore_ascii_case(message, "unknown database") {
+    match mysql_errno_field(message) {
+        Some(1049) => {
+            return DbErrorClass::DatabaseNotFound {
+                database: unknown_database_name(message),
+            };
+        }
+        Some(1046) => return DbErrorClass::DatabaseNotFound { database: None },
+        _ => {}
+    }
+    if contains_ignore_ascii_case(message, "unknown database") {
         return DbErrorClass::DatabaseNotFound {
             database: unknown_database_name(message),
         };
     }
-    if has_errno(message, "1046") || contains_ignore_ascii_case(message, "no database selected") {
+    if contains_ignore_ascii_case(message, "no database selected") {
         return DbErrorClass::DatabaseNotFound { database: None };
     }
     if let Some(database) = database_does_not_exist(message) {
@@ -35,14 +46,65 @@ pub fn classify_message(message: &str) -> DbErrorClass {
             database: Some(database),
         };
     }
-    if has_sqlstate(message, "3D000") || contains_ignore_ascii_case(message, "invalid_catalog_name")
-    {
+    if postgres_invalid_catalog(message) {
         return DbErrorClass::DatabaseNotFound { database: None };
     }
     if contains_ignore_ascii_case(message, "unable to open database file") {
         return DbErrorClass::DatabaseNotFound { database: None };
     }
     DbErrorClass::Other
+}
+
+/// The MySQL/MariaDB errno when it occupies the error-code field.
+///
+/// sqlx renders that field as `{errno} ({sqlstate}):` or, without a SQLSTATE,
+/// `{errno}:` at the start of the database error. A number that only appears
+/// inside the message is left alone.
+fn mysql_errno_field(message: &str) -> Option<u16> {
+    let bytes = message.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_digit() || (index > 0 && bytes[index - 1].is_ascii_digit()) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        let Ok(errno) = message[start..index].parse::<u16>() else {
+            continue;
+        };
+        if mysql_errno_is_code_field(message, start, &message[index..]) {
+            return Some(errno);
+        }
+    }
+    None
+}
+
+fn mysql_errno_is_code_field(message: &str, start: usize, after: &str) -> bool {
+    let after = after.trim_start();
+    if let Some(rest) = after.strip_prefix('(') {
+        let Some(end) = rest.find("):") else {
+            return false;
+        };
+        let sqlstate = &rest[..end];
+        return sqlstate.len() == 5 && sqlstate.chars().all(|c| c.is_ascii_alphanumeric());
+    }
+    if after.starts_with(':') {
+        let before = message[..start].trim_end();
+        return before.is_empty() || before.ends_with("error returned from database:");
+    }
+    false
+}
+
+/// Postgres SQLSTATE `3D000` (`invalid_catalog_name`), only when it is labeled
+/// as a SQLSTATE. A bare `3D000` inside an identifier is not that field.
+fn postgres_invalid_catalog(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("sqlstate 3d000")
+        || lower.contains("sqlstate: 3d000")
+        || lower.contains("invalid_catalog_name")
 }
 
 /// The database a classified error refers to. A name inside the message wins
@@ -93,34 +155,6 @@ fn non_empty(value: Option<&str>) -> Option<String> {
 
 fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     haystack.to_ascii_lowercase().contains(needle)
-}
-
-/// `code` as a whole token, so 1049 does not match inside 10490.
-fn has_errno(message: &str, code: &str) -> bool {
-    has_bounded_token(message, code, |byte| byte.is_ascii_digit())
-}
-
-fn has_sqlstate(message: &str, code: &str) -> bool {
-    has_bounded_token(message, code, |byte| byte.is_ascii_alphanumeric())
-}
-
-fn has_bounded_token(message: &str, token: &str, continues: impl Fn(u8) -> bool) -> bool {
-    let bytes = message.as_bytes();
-    let mut rest = message;
-    let mut offset = 0;
-    while let Some(rel) = rest.find(token) {
-        let at = offset + rel;
-        let before_ok = at == 0 || !continues(bytes[at - 1]);
-        let after = at + token.len();
-        let after_ok = after >= bytes.len() || !continues(bytes[after]);
-        if before_ok && after_ok {
-            return true;
-        }
-        let next = rel + token.len();
-        offset += next;
-        rest = &rest[next..];
-    }
-    false
 }
 
 fn unknown_database_name(message: &str) -> Option<String> {

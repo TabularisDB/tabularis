@@ -40,6 +40,39 @@ fn mysql_no_database_selected_has_no_name() {
 }
 
 #[test]
+fn a_missing_table_whose_name_contains_1049_is_not_a_missing_database() {
+    let message = "no such table: invoices_1049";
+    assert_eq!(classify_message(message), DbErrorClass::Other);
+    assert_eq!(database_from_message(message, Some("orders.db")), None);
+    assert_eq!(
+        database_from_message(
+            "error returned from database: (code: 1) no such table: invoices_1049",
+            Some("orders.db"),
+        ),
+        None
+    );
+    assert_eq!(
+        database_from_message("no such table: invoices_1046", Some("orders.db")),
+        None
+    );
+}
+
+#[test]
+fn a_duplicate_key_value_of_1049_is_not_a_missing_database() {
+    assert_eq!(
+        classify_message("1062 (23000): Duplicate entry '1049' for key 'PRIMARY'"),
+        DbErrorClass::Other
+    );
+    assert_eq!(
+        database_from_message(
+            "Duplicate entry '1049' for key 'PRIMARY'",
+            Some("orders.db"),
+        ),
+        None
+    );
+}
+
+#[test]
 fn a_nearby_errno_is_not_1049() {
     assert_eq!(
         classify_message("1146 (42S02): Table 'app.missing' doesn't exist"),
