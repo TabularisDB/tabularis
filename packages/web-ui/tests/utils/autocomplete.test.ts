@@ -1933,3 +1933,113 @@ describe('quoting identifiers that need it (issue #1260)', () => {
         expect(byLabel(suggestions, 'audit_log')?.insertText).toBe('"audit_log"');
     });
 });
+
+describe('built-in dialect function suggestions', () => {
+    type Suggestion = {
+        label: string;
+        kind: number;
+        detail?: string;
+        documentation?: string;
+        insertText: string;
+        insertTextRules?: number;
+    };
+
+    const FUNCTION_KIND = 10;
+    const createFunctionAwareMonaco = () => ({
+        languages: {
+            CompletionItemKind: {Field: 1, Keyword: 2, Class: 3, Function: FUNCTION_KIND},
+            CompletionItemInsertTextRule: {InsertAsSnippet: 4},
+            registerCompletionItemProvider: vi.fn(() => ({dispose: vi.fn()})),
+        },
+    });
+
+    const capabilities = (overrides: Partial<DriverCapabilities>): DriverCapabilities => ({
+        schemas: false,
+        views: true,
+        routines: false,
+        file_based: false,
+        folder_based: false,
+        identifier_quote: '`',
+        alter_primary_key: false,
+        ...overrides,
+    });
+    // A MySQL-compatible plugin under its own id: matched by sql_dialect, not id.
+    const mysqlPlugin = capabilities({sql_dialect: 'mysql'});
+    const postgresPlugin = capabilities({identifier_quote: '"', sql_dialect: 'postgres'});
+
+    const complete = async (
+        driver: string | DriverCapabilities,
+        before: string,
+        keywordCase?: AutocompleteKeywordCase,
+    ): Promise<Suggestion[]> => {
+        const monaco = createFunctionAwareMonaco();
+        registerSqlAutocomplete(
+            monaco as unknown as Parameters<typeof registerSqlAutocomplete>[0],
+            'conn1',
+            [],
+            undefined,
+            driver,
+            keywordCase,
+        );
+        const provider = monaco.languages.registerCompletionItemProvider.mock.calls[0][1] as {
+            provideCompletionItems: (
+                model: unknown,
+                position: {lineNumber: number; column: number},
+            ) => Promise<{suggestions: Suggestion[]}>;
+        };
+        const word = before.match(/[A-Za-z0-9_]*$/)?.[0] ?? '';
+        const model = {
+            ...createMockModel(before),
+            getWordUntilPosition: vi.fn(() => ({
+                word,
+                startColumn: before.length - word.length + 1,
+                endColumn: before.length + 1,
+            })),
+        };
+        const result = await provider.provideCompletionItems(model, {
+            lineNumber: 1,
+            column: before.length + 1,
+        });
+        return result.suggestions;
+    };
+
+    const byLabel = (suggestions: Suggestion[], label: string) =>
+        suggestions.find((s) => s.label === label);
+
+    it('offers MySQL functions with signature, docs and a call snippet', async () => {
+        const suggestions = await complete(mysqlPlugin, 'SELECT GROUP_');
+        const groupConcat = byLabel(suggestions, 'GROUP_CONCAT');
+        expect(groupConcat).toBeDefined();
+        expect(groupConcat?.kind).toBe(FUNCTION_KIND);
+        expect(groupConcat?.detail).toContain('SEPARATOR');
+        expect(groupConcat?.documentation).toBeTruthy();
+        expect(groupConcat?.insertText).toBe('GROUP_CONCAT($0)');
+        expect(groupConcat?.insertTextRules).toBe(4);
+    });
+
+    it('offers MySQL functions for the builtin mysql driver id', async () => {
+        const suggestions = await complete('mysql', 'SELECT JSON_EX');
+        expect(byLabel(suggestions, 'JSON_EXTRACT')?.kind).toBe(FUNCTION_KIND);
+    });
+
+    it('follows the keyword-case setting', async () => {
+        const suggestions = await complete(mysqlPlugin, 'select group_', 'match');
+        expect(byLabel(suggestions, 'group_concat')?.insertText).toBe('group_concat($0)');
+    });
+
+    it('keeps shared keywords as keywords, so INSERT does not become a call', async () => {
+        const suggestions = await complete(mysqlPlugin, 'INS');
+        const insert = byLabel(suggestions, 'INSERT');
+        expect(insert?.kind).toBe(2);
+        expect(insert?.insertText).toBe('INSERT');
+        expect(suggestions.filter((s) => s.label === 'INSERT')).toHaveLength(1);
+    });
+
+    it('does not offer MySQL functions on other dialects', async () => {
+        for (const driver of [postgresPlugin, 'postgres', 'sqlite']) {
+            const suggestions = await complete(driver, 'SELECT GROUP_');
+            expect(byLabel(suggestions, 'GROUP_CONCAT')).toBeUndefined();
+            expect(suggestions.some((s) => s.kind === FUNCTION_KIND)).toBe(false);
+        }
+    });
+});
