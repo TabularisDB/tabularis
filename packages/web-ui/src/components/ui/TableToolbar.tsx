@@ -1228,6 +1228,7 @@ const TableToolbarInternal = ({
                 })}
                 confirmLabel={t('toolbar.filterPresets.delete')}
                 variant="danger"
+                initialFocus="cancel"
                 busy={deletingPreset}
                 onConfirm={() => void handleConfirmDeletePreset()}
             />

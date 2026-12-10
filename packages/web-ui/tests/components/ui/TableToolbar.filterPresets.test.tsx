@@ -269,6 +269,92 @@ describe('TableToolbar filter presets', () => {
         await waitFor(() => expect(storedPresets().map((p) => p.name)).toEqual(['Pending']));
     });
 
+    it('keeps focus in the save dialog and returns it to the presets button', async () => {
+        const clause = buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS);
+        render(
+            <TableToolbar
+                {...baseProps}
+                initialFilter={clause}
+                initialStructuredFilters={[pending]}
+                onUpdate={vi.fn()}
+            />,
+        );
+
+        fireEvent.click(
+            within(openMenu()).getByRole('menuitem', {name: 'toolbar.filterPresets.save'}),
+        );
+        const dialog = screen.getByRole('dialog', {name: 'toolbar.filterPresets.saveTitle'});
+        const input = within(dialog).getByLabelText('toolbar.filterPresets.nameLabel');
+        const close = within(dialog).getAllByRole('button', {name: 'common.cancel'})[0];
+        const submit = within(dialog).getByRole('button', {name: 'common.save'});
+        expect(input).toHaveFocus();
+
+        // Tab wraps from the last control to the first, Shift+Tab back.
+        submit.focus();
+        fireEvent.keyDown(document, {key: 'Tab'});
+        expect(close).toHaveFocus();
+        fireEvent.keyDown(document, {key: 'Tab', shiftKey: true});
+        expect(submit).toHaveFocus();
+        // Focus that escaped the dialog is pulled back in.
+        presetsButton().focus();
+        fireEvent.keyDown(document, {key: 'Tab'});
+        expect(close).toHaveFocus();
+
+        fireEvent.keyDown(document, {key: 'Escape'});
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(presetsButton()).toHaveFocus();
+    });
+
+    it('shows progress while a preset is being saved', async () => {
+        const clause = buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS);
+        let finish!: () => void;
+        const commit = vi
+            .spyOn(uiStateStore, 'commit')
+            .mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+        render(
+            <TableToolbar
+                {...baseProps}
+                initialFilter={clause}
+                initialStructuredFilters={[pending]}
+                onUpdate={vi.fn()}
+            />,
+        );
+
+        fireEvent.click(
+            within(openMenu()).getByRole('menuitem', {name: 'toolbar.filterPresets.save'}),
+        );
+        const dialog = screen.getByRole('dialog', {name: 'toolbar.filterPresets.saveTitle'});
+        fireEvent.change(within(dialog).getByLabelText('toolbar.filterPresets.nameLabel'), {
+            target: {value: 'Pending'},
+        });
+        const submit = within(dialog).getByRole('button', {name: 'common.save'});
+        fireEvent.click(submit);
+
+        await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'));
+        expect(submit).toBeDisabled();
+
+        await act(async () => finish());
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        commit.mockRestore();
+    });
+
+    it('focuses Cancel in the delete confirmation and restores focus after', async () => {
+        seed([preset({})]);
+        render(<TableToolbar {...baseProps} onUpdate={vi.fn()} />);
+
+        fireEvent.click(
+            within(openMenu()).getByRole('menuitem', {name: 'toolbar.filterPresets.deleteLabel'}),
+        );
+
+        const cancel = await screen.findByRole('button', {name: 'common.cancel'});
+        await waitFor(() => expect(cancel).toHaveFocus());
+        fireEvent.click(cancel);
+
+        await waitFor(() => expect(presetsButton()).toHaveFocus());
+        expect(storedPresets()).toHaveLength(1);
+    });
+
     it('returns focus to the presets button after applying remounts the toolbar', async () => {
         seed([preset({})]);
         // Like the Editor: the applied filter comes back as initialFilter, which

@@ -152,7 +152,7 @@ export function FilterPresetsMenu({
             : t('toolbar.filterPresets.saveDisabled');
 
     const itemClass =
-        'flex h-8 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors focus:bg-surface-secondary focus:outline-none disabled:opacity-40 disabled:cursor-not-allowed';
+        'flex h-8 items-center gap-2 rounded-md px-2 text-left text-xs transition-colors focus:bg-surface-secondary focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-40 disabled:cursor-not-allowed';
 
     return (
         <>

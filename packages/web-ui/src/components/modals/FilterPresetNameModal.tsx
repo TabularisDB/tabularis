@@ -1,6 +1,6 @@
-import {useId, useState} from 'react';
+import {useEffect, useId, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Bookmark, X} from 'lucide-react';
+import {Bookmark, Loader2, X} from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
 import {
     getFilterPresetErrorMessage,
@@ -23,6 +23,45 @@ interface FilterPresetNameModalProps {
 
 type NameFormProps = Omit<FilterPresetNameModalProps, 'isOpen'>;
 
+const FOCUSABLE =
+    'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keeps Tab and Shift+Tab inside the dialog while it is mounted, and gives the
+ * focus back to whatever had it before (the presets button) once it unmounts.
+ */
+function useDialogFocus(dialog: React.RefObject<HTMLElement | null>) {
+    // Read on the first render: by the time effects run, autoFocus has already
+    // moved the focus into the dialog.
+    const [opener] = useState(() => document.activeElement);
+    useEffect(() => {
+        const trapTab = (event: KeyboardEvent) => {
+            const root = dialog.current;
+            if (event.key !== 'Tab' || !root) return;
+            const focusable = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE));
+            const first = focusable[0];
+            const last = focusable.at(-1);
+            if (!first || !last) return;
+            const active = document.activeElement;
+            if (!root.contains(active)) {
+                event.preventDefault();
+                first.focus();
+            } else if (event.shiftKey && active === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && active === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        };
+        document.addEventListener('keydown', trapTab, true);
+        return () => {
+            document.removeEventListener('keydown', trapTab, true);
+            if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+        };
+    }, [dialog, opener]);
+}
+
 // The form only exists while the modal is open, so its state starts fresh on
 // every open and needs no reset effect.
 const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) => {
@@ -34,6 +73,8 @@ const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) =>
     const [touched, setTouched] = useState(false);
     const [submitError, setSubmitError] = useState('');
     const [busy, setBusy] = useState(false);
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useDialogFocus(dialogRef);
 
     const nameError = validateFilterPresetName(presets, name, preset?.id);
     const visibleError =
@@ -60,6 +101,7 @@ const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) =>
 
     return (
         <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -131,8 +173,10 @@ const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) =>
                     <button
                         type="submit"
                         disabled={busy}
-                        className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium disabled:opacity-50 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                        aria-busy={busy || undefined}
+                        className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium disabled:opacity-50 transition-colors flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                     >
+                        {busy && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
                         {preset ? t('toolbar.filterPresets.rename') : t('common.save')}
                     </button>
                 </div>
