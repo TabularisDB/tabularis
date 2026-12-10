@@ -27,13 +27,14 @@ const notebookKeys = [
 ] as const;
 
 describe('notebook query plan translations', () => {
-    it('covers all 14 supported locale JSON files', () => {
+    it('covers all 15 supported locale JSON files', () => {
         expect(localeFiles).toEqual([
             'ar.json',
             'de.json',
             'en.json',
             'es.json',
             'fr.json',
+            'id.json',
             'it.json',
             'ja.json',
             'ko.json',
