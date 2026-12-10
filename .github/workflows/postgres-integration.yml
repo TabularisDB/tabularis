@@ -18,10 +18,10 @@ on:
   workflow_dispatch:
 
 env:
-  # The release the host's plugin contract is tested against: Unix sockets and
-  # the table-copy RPCs. Must be at least MINIMUM_PLUGIN_VERSIONS in
-  # src-tauri/src/plugins/force_install.rs; keep the web-e2e fixture in ci.yml
-  # on the same release.
+  # The release the host's plugin contract is tested against: Unix sockets, the
+  # table-copy RPCs, and the schema-changed event at transaction boundaries. Must
+  # be at least MINIMUM_PLUGIN_VERSIONS in src-tauri/src/plugins/force_install.rs;
+  # keep the web-e2e fixture in ci.yml on the same release.
   PG_PLUGIN_VERSION: v1.0.0-rc.16
 
 jobs:
@@ -95,3 +95,7 @@ jobs:
           RUST_TEST_THREADS: "1"
           TABULARIS_TEST_PSQL: psql postgresql://postgres:password@127.0.0.1:54320/testdb
         run: cargo test --test postgres_plugin_table_copy -- --include-ignored
+
+      - name: Release schema changes at the transaction boundary through the plugin
+        working-directory: src-tauri
+        run: cargo test --test postgres_plugin_schema_changed -- --ignored --nocapture

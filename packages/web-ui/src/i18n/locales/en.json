@@ -584,6 +584,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copy as Connection URL",
+    "connectionUrlCopied": "Connection URL copied (without the password)",
+    "connectionUrlCopiedTunnel": "Connection URL copied (without the password). The {{tunnel}} tunnel is not part of the URL: it points at the database as the tunnel reaches it.",
+    "connectionUrlCopyFailed": "Could not copy the connection URL",
     "title": "Connections",
     "addConnection": "Add Connection",
     "deprecated": "Deprecated",
@@ -1947,6 +1951,14 @@
     "editSelectionNoKey": "no primary key",
     "editSelectionNoChange": "Nothing to change in the selection",
     "editedCells": "Edited {{count}} cell(s)",
+    "typedEditTypeMismatch": "The value \"{{value}}\" doesn't fit the type of column(s) {{columns}}",
+    "typeEditValue": "Value for column {{column}}",
+    "typeEditValueSelected": "Value for {{count}} selected cells in column(s) {{columns}}",
+    "typedEditNotEditable": "This result can't be edited ({{reason}})",
+    "typedEditPrimaryKey": "Primary key column(s) {{columns}} can't be edited by typing",
+    "typedEditMaskedColumn": "Masked column(s) {{columns}} can't be edited by typing — reveal them first",
+    "typedEditUnsupportedColumn": "Column(s) {{columns}} take a value of their own and can't be edited by typing",
+    "typedEditSridColumn": "Column(s) {{columns}} use a coordinate system (SRID) and can't be edited by typing",
     "fillDown": "Fill down",
     "setToValue": "Set to value…",
     "setToValueTitle": "Set selected cells to a value",
@@ -2276,6 +2288,9 @@
     "unsavedSqlFileTitle": "Discard unsaved file changes?",
     "unsavedSqlFileMessage": "One or more SQL files have unsaved changes. Closing these tabs will discard those changes.",
     "discardSqlFileChanges": "Discard Changes",
+    "discardTableEditsTitle": "Discard unsaved edits?",
+    "discardTableEditsMessage": "This table has unsaved edits. Loading new rows will discard them.",
+    "discardTableEdits": "Discard Edits",
     "saveFile": "Save",
     "saveFileAs": "Save As…",
     "saveOptions": "Save options",
@@ -2852,7 +2867,8 @@
     "noChanges": "No changes detected",
     "unsupported": "Unsupported driver",
     "pkNotSupported": "This driver only supports primary keys at table creation time",
-    "requiresExtension": "Requires extension: {{ext}}"
+    "requiresExtension": "Requires extension: {{ext}}",
+    "unknownSrid": "The reference system (SRID) of this column could not be read, so its type cannot be changed."
   },
   "createIndex": {
     "title": "Create Index",
@@ -3638,7 +3654,20 @@
     "addScope": "Add database / table",
     "databasePlaceholder": "database",
     "tablePlaceholder": "table (optional)",
-    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
+    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally.",
+    "roleAttributesScope": "Role attributes (Global)",
+    "roleAttributesLabel": "role attributes",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Can log in (LOGIN)",
+    "scopePlaceholderRole": "Empty = role attributes",
+    "initialPrivilegesHintRole": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes.",
+    "scopeType": "Scope type",
+    "scopeDatabaseOption": "Database",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "schema"
   },
   "deepLink": {
     "installTitle": "Install plugin from registry",

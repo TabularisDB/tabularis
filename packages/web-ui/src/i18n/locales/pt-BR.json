@@ -577,6 +577,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copiar como URL de conexão",
+    "connectionUrlCopied": "URL de conexão copiada (sem a senha)",
+    "connectionUrlCopiedTunnel": "URL de conexão copiada (sem a senha). O túnel {{tunnel}} não faz parte da URL: ela aponta para o banco de dados como o túnel o alcança.",
+    "connectionUrlCopyFailed": "Não foi possível copiar a URL de conexão",
     "title": "Conexões",
     "addConnection": "Adicionar Conexão",
     "deprecated": "Descontinuado",
@@ -1943,6 +1947,14 @@
     "editSelectionNoKey": "sem chave primária",
     "editSelectionNoChange": "Nada a alterar na seleção",
     "editedCells": "{{count}} célula(s) editada(s)",
+    "typedEditTypeMismatch": "O valor \"{{value}}\" não corresponde ao tipo da(s) coluna(s) {{columns}}",
+    "typeEditValue": "Valor da coluna {{column}}",
+    "typeEditValueSelected": "Valor para {{count}} células selecionadas na(s) coluna(s) {{columns}}",
+    "typedEditNotEditable": "Este resultado não pode ser editado ({{reason}})",
+    "typedEditPrimaryKey": "A(s) coluna(s) de chave primária {{columns}} não podem ser editadas digitando",
+    "typedEditMaskedColumn": "A(s) coluna(s) mascarada(s) {{columns}} não podem ser editadas digitando — revele-as primeiro",
+    "typedEditUnsupportedColumn": "A(s) coluna(s) {{columns}} aceitam um valor próprio e não podem ser editadas digitando",
+    "typedEditSridColumn": "As colunas {{columns}} usam um sistema de coordenadas (SRID) e não podem ser editadas digitando",
     "fillDown": "Preencher para baixo",
     "setToValue": "Definir valor…",
     "setToValueTitle": "Definir um valor nas células selecionadas",
@@ -2272,6 +2284,9 @@
     "unsavedSqlFileTitle": "Descartar alterações não salvas?",
     "unsavedSqlFileMessage": "Um ou mais arquivos SQL têm alterações não salvas. Fechar essas abas descartará as alterações.",
     "discardSqlFileChanges": "Descartar alterações",
+    "discardTableEditsTitle": "Descartar as alterações não salvas?",
+    "discardTableEditsMessage": "Esta tabela tem alterações não salvas. Elas serão descartadas ao carregar novas linhas.",
+    "discardTableEdits": "Descartar alterações",
     "saveFile": "Salvar",
     "saveFileAs": "Salvar como…",
     "saveOptions": "Opções de salvamento",
@@ -2849,7 +2864,8 @@
     "noChanges": "Nenhuma alteração detectada",
     "unsupported": "Driver não suportado",
     "pkNotSupported": "Este driver só suporta chaves primárias no momento da criação da tabela",
-    "requiresExtension": "Requer extensão: {{ext}}"
+    "requiresExtension": "Requer extensão: {{ext}}",
+    "unknownSrid": "O sistema de referência (SRID) desta coluna não pôde ser lido, portanto seu tipo não pode ser alterado."
   },
   "createIndex": {
     "title": "Criar Índice",
@@ -3635,7 +3651,20 @@
     "addScope": "Adicionar banco de dados / tabela",
     "databasePlaceholder": "banco de dados",
     "tablePlaceholder": "tabela (opcional)",
-    "initialPrivilegesHint": "Opcional: privilégios iniciais concedidos logo após a criação. Escolha um banco de dados ou deixe vazio para conceder globalmente."
+    "initialPrivilegesHint": "Opcional: privilégios iniciais concedidos logo após a criação. Escolha um banco de dados ou deixe vazio para conceder globalmente.",
+    "roleAttributesScope": "Atributos da função (Global)",
+    "roleAttributesLabel": "atributos da função",
+    "databaseScope": "BANCO {{database}}",
+    "schemaScope": "ESQUEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Pode fazer login (LOGIN)",
+    "scopePlaceholderRole": "Vazio = atributos da função",
+    "initialPrivilegesHintRole": "Opcional: privilégios iniciais concedidos após a criação. Escolha um banco ou deixe vazio para atributos da função.",
+    "scopeType": "Tipo de escopo",
+    "scopeDatabaseOption": "Banco de dados",
+    "scopeSchemaOption": "Esquema",
+    "schemaPlaceholder": "esquema"
   },
   "deepLink": {
     "installTitle": "Instalar plugin do registro",

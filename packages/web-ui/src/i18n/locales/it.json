@@ -605,6 +605,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copia come URL di connessione",
+    "connectionUrlCopied": "URL di connessione copiato (senza password)",
+    "connectionUrlCopiedTunnel": "URL di connessione copiato (senza password). Il tunnel {{tunnel}} non fa parte dell'URL: punta al database così come lo raggiunge il tunnel.",
+    "connectionUrlCopyFailed": "Impossibile copiare l'URL di connessione",
     "title": "Connessioni",
     "addConnection": "Aggiungi Connessione",
     "deprecated": "Deprecato",
@@ -1945,6 +1949,14 @@
     "editSelectionNoKey": "nessuna chiave primaria",
     "editSelectionNoChange": "Nulla da modificare nella selezione",
     "editedCells": "{{count}} cella/e modificata/e",
+    "typedEditTypeMismatch": "Il valore \"{{value}}\" non corrisponde al tipo della colonna/e {{columns}}",
+    "typeEditValue": "Valore della colonna {{column}}",
+    "typeEditValueSelected": "Valore per {{count}} celle selezionate nella/e colonna/e {{columns}}",
+    "typedEditNotEditable": "Questo risultato non può essere modificato ({{reason}})",
+    "typedEditPrimaryKey": "La/e colonna/e chiave primaria {{columns}} non possono essere modificate digitando",
+    "typedEditMaskedColumn": "La/e colonna/e mascherata/e {{columns}} non possono essere modificate digitando — mostrale prima",
+    "typedEditUnsupportedColumn": "La/e colonna/e {{columns}} accettano un valore proprio e non possono essere modificate digitando",
+    "typedEditSridColumn": "Le colonne {{columns}} usano un sistema di coordinate (SRID) e non possono essere modificate digitando",
     "fillDown": "Riempi verso il basso",
     "setToValue": "Imposta valore…",
     "setToValueTitle": "Imposta un valore per le celle selezionate",
@@ -2266,6 +2278,9 @@
     "unsavedSqlFileTitle": "Scartare le modifiche non salvate?",
     "unsavedSqlFileMessage": "Uno o più file SQL contengono modifiche non salvate. Chiudendo queste schede, le modifiche verranno perse.",
     "discardSqlFileChanges": "Scarta modifiche",
+    "discardTableEditsTitle": "Scartare le modifiche non salvate?",
+    "discardTableEditsMessage": "Questa tabella ha modifiche non salvate. Andranno perse caricando nuove righe.",
+    "discardTableEdits": "Scarta modifiche",
     "saveFile": "Salva",
     "saveFileAs": "Salva con nome…",
     "saveOptions": "Opzioni di salvataggio",
@@ -2843,7 +2858,8 @@
     "noChanges": "Nessuna modifica rilevata",
     "unsupported": "Driver non supportato",
     "pkNotSupported": "Questo driver supporta le chiavi primarie solo in fase di creazione della tabella",
-    "requiresExtension": "Richiede estensione: {{ext}}"
+    "requiresExtension": "Richiede estensione: {{ext}}",
+    "unknownSrid": "Il sistema di riferimento (SRID) di questa colonna non è stato letto, quindi il suo tipo non può essere modificato."
   },
   "createIndex": {
     "title": "Crea Indice",
@@ -3559,7 +3575,20 @@
     "addScope": "Aggiungi database / tabella",
     "databasePlaceholder": "database",
     "tablePlaceholder": "tabella (opzionale)",
-    "initialPrivilegesHint": "Opzionale: privilegi iniziali concessi subito dopo la creazione. Scegli un database, o lascia vuoto per concederli globalmente."
+    "initialPrivilegesHint": "Opzionale: privilegi iniziali concessi subito dopo la creazione. Scegli un database, o lascia vuoto per concederli globalmente.",
+    "roleAttributesScope": "Attributi ruolo (Globale)",
+    "roleAttributesLabel": "attributi ruolo",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Può accedere (LOGIN)",
+    "scopePlaceholderRole": "Vuoto = attributi ruolo",
+    "initialPrivilegesHintRole": "Opzionale: privilegi iniziali concessi subito dopo la creazione. Scegli un database o lascia vuoto per gli attributi ruolo.",
+    "scopeType": "Tipo di ambito",
+    "scopeDatabaseOption": "Database",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "schema"
   },
   "deepLink": {
     "installTitle": "Installa plugin dal registro",

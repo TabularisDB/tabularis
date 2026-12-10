@@ -12,6 +12,9 @@ struct Session {
     driver: Arc<dyn DatabaseDriver>,
     active_runs: usize,
     saw_transaction: bool,
+    /// DDL ran inside a transaction that is still open, so `schema-changed`
+    /// has not gone out yet (see `schema_changes::settle`).
+    pending_schema_change: bool,
 }
 
 fn sessions() -> &'static Mutex<HashMap<String, Session>> {
@@ -38,9 +41,54 @@ pub fn register(
         driver,
         active_runs: 0,
         saw_transaction: false,
+        pending_schema_change: false,
     });
     session.active_runs += 1;
     key
+}
+
+/// Records a finished run on its tab and says whether `schema-changed` is due.
+///
+/// Call it before [`report`], which may drop a tab that never used a
+/// transaction. A run without a tab session, or one whose session is gone,
+/// cannot be inside a transaction we track, so its change is announced at once.
+pub fn settle_schema_change(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    ran_ddl: bool,
+    in_transaction: bool,
+) -> bool {
+    settle_schema_run(
+        owner,
+        connection_id,
+        tab_id,
+        super::schema_changes::Run::changed(ran_ddl),
+        in_transaction,
+    )
+}
+
+/// [`settle_schema_change`] for a run that may have ended a transaction, which
+/// releases what the tab held even when a new transaction is already open.
+pub(super) fn settle_schema_run(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    run: super::schema_changes::Run,
+    in_transaction: bool,
+) -> bool {
+    let Some(tab_id) = tab_id else {
+        return run.changed || run.changed_before_boundary;
+    };
+    let key = key(owner, connection_id, tab_id);
+    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(session) = sessions.get_mut(&key) else {
+        return run.changed || run.changed_before_boundary;
+    };
+    let settled =
+        super::schema_changes::settle_run(session.pending_schema_change, run, in_transaction);
+    session.pending_schema_change = settled.pending;
+    settled.emit
 }
 
 pub fn report(

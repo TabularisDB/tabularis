@@ -110,13 +110,11 @@ describe('TableToolbar filter presets', () => {
             preset({id: 'p2', name: 'Pending or big', filters: [pending, big], combinator: 'OR'}),
         ]);
         const onUpdate = vi.fn();
-        const onPersist = vi.fn();
         render(
             <TableToolbar
                 {...baseProps}
                 initialStructuredFilters={[{...pending, id: 'old', value: 'shipped'}]}
                 onUpdate={onUpdate}
-                onStructuredFiltersPersist={onPersist}
             />,
         );
 
@@ -127,7 +125,7 @@ describe('TableToolbar filter presets', () => {
         expect(onUpdate.mock.calls[0][0]).toBe(expected);
         expect(expected).toMatch(/status.*OR.*amount/u);
 
-        const [filters, combinator] = onPersist.mock.calls[0];
+        const {filters, combinator} = onUpdate.mock.calls[0][3];
         expect(combinator).toBe('OR');
         expect(filters.map(({column, value}: StructuredFilter) => [column, value])).toEqual([
             ['status', 'pending'],
@@ -145,21 +143,16 @@ describe('TableToolbar filter presets', () => {
             }),
         ]);
         const onUpdate = vi.fn();
-        const onPersist = vi.fn();
         const showToast = vi.fn();
         render(
             <ToastContext.Provider value={{showToast}}>
-                <TableToolbar
-                    {...baseProps}
-                    onUpdate={onUpdate}
-                    onStructuredFiltersPersist={onPersist}
-                />
+                <TableToolbar {...baseProps} onUpdate={onUpdate} />
             </ToastContext.Provider>,
         );
 
         fireEvent.click(presetItem(openMenu(), 'Pending'));
 
-        const [filters] = onPersist.mock.calls[0];
+        const {filters} = onUpdate.mock.calls[0][3];
         expect(filters.find((f: StructuredFilter) => f.column === 'region').enabled).toBe(false);
         expect(filters.find((f: StructuredFilter) => f.column === 'status').enabled).not.toBe(
             false,
