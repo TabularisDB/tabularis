@@ -46,6 +46,33 @@
     "select": "選択"
   },
   "toolbar": {
+    "filterPresets": {
+      "menu": "フィルタープリセット",
+      "empty": "保存済みのプリセットはありません",
+      "save": "現在のフィルターを保存…",
+      "saveDisabled": "プリセットを保存するには完全なフィルターを追加してください",
+      "limitReached": "このテーブルのプリセットは上限の {{max}} 件に達しています",
+      "apply": "プリセット {{name}} を適用",
+      "rename": "名前を変更",
+      "renameLabel": "プリセット {{name}} の名前を変更",
+      "delete": "削除",
+      "deleteLabel": "プリセット {{name}} を削除",
+      "saveTitle": "フィルタープリセットを保存",
+      "renameTitle": "フィルタープリセットの名前を変更",
+      "nameLabel": "プリセット名",
+      "namePlaceholder": "例: 有効な顧客",
+      "deleteTitle": "フィルタープリセットを削除",
+      "deleteMessage": "プリセット「{{name}}」を削除しますか？この操作は元に戻せません。",
+      "columnsDisabled": "列が存在しなくなったため、一部の条件を無効にしました。",
+      "errorEmpty": "名前を入力してください",
+      "errorTooLong": "{{max}} 文字以内で入力してください",
+      "errorDuplicate": "同じ名前のプリセットが既に存在します",
+      "errorNoFilters": "先に完全なフィルターを追加してください",
+      "errorLimit": "このテーブルには既に {{max}} 件のプリセットがあります",
+      "errorTooLarge": "プリセットを保存する容量が足りません。先にいくつか削除してください。",
+      "errorNotFound": "このプリセットは存在しません",
+      "errorSave": "プリセットを保存できませんでした: {{error}}"
+    },
     "valuePicker": {
       "open": "値から選択",
       "title": "値を選択",

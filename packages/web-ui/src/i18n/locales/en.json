@@ -46,6 +46,33 @@
     "select": "Select"
   },
   "toolbar": {
+    "filterPresets": {
+      "menu": "Filter presets",
+      "empty": "No saved presets",
+      "save": "Save current filters…",
+      "saveDisabled": "Add a complete filter to save a preset",
+      "limitReached": "This table has the maximum of {{max}} presets",
+      "apply": "Apply preset {{name}}",
+      "rename": "Rename",
+      "renameLabel": "Rename preset {{name}}",
+      "delete": "Delete",
+      "deleteLabel": "Delete preset {{name}}",
+      "saveTitle": "Save filter preset",
+      "renameTitle": "Rename filter preset",
+      "nameLabel": "Preset name",
+      "namePlaceholder": "e.g. Active customers",
+      "deleteTitle": "Delete filter preset",
+      "deleteMessage": "Delete the preset \"{{name}}\"? This cannot be undone.",
+      "columnsDisabled": "Some conditions were disabled because their columns no longer exist.",
+      "errorEmpty": "Enter a name",
+      "errorTooLong": "Use at most {{max}} characters",
+      "errorDuplicate": "A preset with this name already exists",
+      "errorNoFilters": "Add a complete filter first",
+      "errorLimit": "This table already has {{max}} presets",
+      "errorTooLarge": "Not enough room to save more presets. Delete some first.",
+      "errorNotFound": "This preset no longer exists",
+      "errorSave": "Could not save presets: {{error}}"
+    },
     "valuePicker": {
       "open": "Pick from values",
       "title": "Pick values",

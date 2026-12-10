@@ -46,6 +46,33 @@
     "select": "Seleziona"
   },
   "toolbar": {
+    "filterPresets": {
+      "menu": "Preset dei filtri",
+      "empty": "Nessun preset salvato",
+      "save": "Salva i filtri correnti…",
+      "saveDisabled": "Aggiungi un filtro completo per salvare un preset",
+      "limitReached": "Questa tabella ha già il massimo di {{max}} preset",
+      "apply": "Applica il preset {{name}}",
+      "rename": "Rinomina",
+      "renameLabel": "Rinomina il preset {{name}}",
+      "delete": "Elimina",
+      "deleteLabel": "Elimina il preset {{name}}",
+      "saveTitle": "Salva preset dei filtri",
+      "renameTitle": "Rinomina preset dei filtri",
+      "nameLabel": "Nome del preset",
+      "namePlaceholder": "es. Clienti attivi",
+      "deleteTitle": "Elimina preset dei filtri",
+      "deleteMessage": "Eliminare il preset \"{{name}}\"? L’operazione non può essere annullata.",
+      "columnsDisabled": "Alcune condizioni sono state disattivate perché le loro colonne non esistono più.",
+      "errorEmpty": "Inserisci un nome",
+      "errorTooLong": "Usa al massimo {{max}} caratteri",
+      "errorDuplicate": "Esiste già un preset con questo nome",
+      "errorNoFilters": "Aggiungi prima un filtro completo",
+      "errorLimit": "Questa tabella ha già {{max}} preset",
+      "errorTooLarge": "Spazio insufficiente per salvare altri preset. Eliminane prima alcuni.",
+      "errorNotFound": "Questo preset non esiste più",
+      "errorSave": "Impossibile salvare i preset: {{error}}"
+    },
     "valuePicker": {
       "open": "Scegli tra i valori",
       "title": "Scegli valori",

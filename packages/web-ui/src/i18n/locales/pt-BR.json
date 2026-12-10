@@ -46,6 +46,33 @@
     "select": "Selecionar"
   },
   "toolbar": {
+    "filterPresets": {
+      "menu": "Predefinições de filtro",
+      "empty": "Nenhuma predefinição salva",
+      "save": "Salvar filtros atuais…",
+      "saveDisabled": "Adicione um filtro completo para salvar uma predefinição",
+      "limitReached": "Esta tabela atingiu o máximo de {{max}} predefinições",
+      "apply": "Aplicar predefinição {{name}}",
+      "rename": "Renomear",
+      "renameLabel": "Renomear predefinição {{name}}",
+      "delete": "Excluir",
+      "deleteLabel": "Excluir predefinição {{name}}",
+      "saveTitle": "Salvar predefinição de filtro",
+      "renameTitle": "Renomear predefinição de filtro",
+      "nameLabel": "Nome da predefinição",
+      "namePlaceholder": "ex.: Clientes ativos",
+      "deleteTitle": "Excluir predefinição de filtro",
+      "deleteMessage": "Excluir a predefinição \"{{name}}\"? Esta ação não pode ser desfeita.",
+      "columnsDisabled": "Algumas condições foram desativadas porque suas colunas não existem mais.",
+      "errorEmpty": "Digite um nome",
+      "errorTooLong": "Use no máximo {{max}} caracteres",
+      "errorDuplicate": "Já existe uma predefinição com este nome",
+      "errorNoFilters": "Adicione primeiro um filtro completo",
+      "errorLimit": "Esta tabela já tem {{max}} predefinições",
+      "errorTooLarge": "Sem espaço para salvar mais predefinições. Exclua algumas primeiro.",
+      "errorNotFound": "Esta predefinição não existe mais",
+      "errorSave": "Não foi possível salvar as predefinições: {{error}}"
+    },
     "valuePicker": {
       "open": "Escolher entre os valores",
       "title": "Escolher valores",

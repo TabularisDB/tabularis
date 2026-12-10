@@ -46,6 +46,33 @@
     "select": "Chọn"
   },
   "toolbar": {
+    "filterPresets": {
+      "menu": "Bộ lọc đã lưu",
+      "empty": "Chưa có bộ lọc nào được lưu",
+      "save": "Lưu bộ lọc hiện tại…",
+      "saveDisabled": "Thêm một bộ lọc hoàn chỉnh để lưu",
+      "limitReached": "Bảng này đã đạt tối đa {{max}} bộ lọc đã lưu",
+      "apply": "Áp dụng bộ lọc {{name}}",
+      "rename": "Đổi tên",
+      "renameLabel": "Đổi tên bộ lọc {{name}}",
+      "delete": "Xóa",
+      "deleteLabel": "Xóa bộ lọc {{name}}",
+      "saveTitle": "Lưu bộ lọc",
+      "renameTitle": "Đổi tên bộ lọc đã lưu",
+      "nameLabel": "Tên bộ lọc",
+      "namePlaceholder": "vd. Khách hàng đang hoạt động",
+      "deleteTitle": "Xóa bộ lọc đã lưu",
+      "deleteMessage": "Xóa bộ lọc \"{{name}}\"? Không thể hoàn tác thao tác này.",
+      "columnsDisabled": "Một số điều kiện đã bị tắt vì các cột của chúng không còn tồn tại.",
+      "errorEmpty": "Nhập tên",
+      "errorTooLong": "Dùng tối đa {{max}} ký tự",
+      "errorDuplicate": "Đã có bộ lọc với tên này",
+      "errorNoFilters": "Hãy thêm một bộ lọc hoàn chỉnh trước",
+      "errorLimit": "Bảng này đã có {{max}} bộ lọc đã lưu",
+      "errorTooLarge": "Không đủ chỗ để lưu thêm bộ lọc. Hãy xóa bớt trước.",
+      "errorNotFound": "Bộ lọc này không còn tồn tại",
+      "errorSave": "Không thể lưu bộ lọc: {{error}}"
+    },
     "valuePicker": {
       "open": "Chọn từ các giá trị",
       "title": "Chọn giá trị",
