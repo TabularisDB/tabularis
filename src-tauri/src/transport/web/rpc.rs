@@ -17,7 +17,7 @@ use crate::application::{
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    ManagedConnectionPolicy, PolicyDenial,
+    ManagedConnectionPolicy, PolicyDenial, RequestLease,
 };
 use crate::models::{
     ColumnDefinition, ConnectionAppearance, ConnectionParams, K8sConnectionInput, RoutineCallArg,
@@ -295,6 +295,7 @@ enum GenericExportRpcCommand {
     ExportQuery,
     ExportTable,
     CancelExport,
+    ExportRowsToXlsx,
     ExportAiActivityJson,
     ExportAiActivityCsv,
     ExportAiSessionAsNotebook,
@@ -437,6 +438,9 @@ enum DatabaseObjectRpcCommand {
     DropDbUser,
     SetDbUserPassword,
     ApplyDbUserPrivileges,
+    ListServerSessions,
+    CancelServerSession,
+    TerminateServerSession,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1160,6 +1164,13 @@ struct DbUserTargetRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ServerSessionTargetRequest {
+    connection_id: String,
+    session_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DbUserPasswordRequest {
     connection_id: String,
     user: String,
@@ -1266,6 +1277,13 @@ struct QueryExportRequest {
     csv_delimiter: Option<String>,
     database: Option<String>,
     session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RowsXlsxExportRequest {
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1708,7 +1726,7 @@ impl RpcDispatcher {
                 )
             }
         };
-        let _concurrency_permit = match self.concurrency.try_acquire(session_id) {
+        let concurrency_permit = match self.concurrency.try_acquire(session_id) {
             Ok(permit) => permit,
             Err(RpcAdmissionError::SessionBusy) => {
                 return failure(
@@ -1749,6 +1767,7 @@ impl RpcDispatcher {
             cancellation_id,
             authorization: granted_authorization,
             session_id,
+            lease: RequestLease::new(concurrency_permit),
         };
         let scrub_context = context.clone();
         let invocation = self.invoke(command, context, &body, granted_authorization);
@@ -1938,24 +1957,43 @@ impl RpcDispatcher {
                     .map_err(InvocationError::Application)
             }
             RpcCommand::Connection(command) => {
-                let command = decode_connection_command(command, context.session_id, body)
-                    .map_err(InvocationError::InvalidPayload)?;
+                let mut command = decode_connection_command(
+                    command,
+                    context.session_id,
+                    granted_authorization,
+                    body,
+                )
+                .map_err(InvocationError::InvalidPayload)?;
+                let restricted_copy = matches!(
+                    command,
+                    ConnectionCommand::DuplicateConnection {
+                        allow_approval_override: false,
+                        ..
+                    }
+                );
                 connection_policy::authorize(&command, granted_authorization)
                     .map_err(InvocationError::Forbidden)?;
                 connection_policy::authorize_saved_credentials(
                     self.application.as_ref(),
                     &context,
-                    &command,
+                    &mut command,
                     granted_authorization,
                 )
                 .await?;
                 self.application
                     .execute_connection_command(context, command)
                     .await
-                    .map_err(InvocationError::Application)
+                    .map_err(|error| {
+                        use crate::application::connections::DUPLICATE_APPROVAL_REQUIRES_ADMIN;
+                        if restricted_copy && error.message == DUPLICATE_APPROVAL_REQUIRES_ADMIN {
+                            InvocationError::Forbidden(DUPLICATE_APPROVAL_REQUIRES_ADMIN)
+                        } else {
+                            InvocationError::Application(error)
+                        }
+                    })
             }
             RpcCommand::ConnectionFiles(command) => {
-                let command = decode_connection_files_command(command, body)
+                let command = decode_connection_files_command(command, granted_authorization, body)
                     .map_err(InvocationError::InvalidPayload)?;
                 self.application
                     .execute_connection_files_command(context, command)
@@ -2488,6 +2526,7 @@ impl GenericExportRpcCommand {
             "export_query_to_file" => Self::ExportQuery,
             "export_table_to_sql" => Self::ExportTable,
             "cancel_export" => Self::CancelExport,
+            "export_rows_to_xlsx" => Self::ExportRowsToXlsx,
             "export_ai_activity_json" => Self::ExportAiActivityJson,
             "export_ai_activity_csv" => Self::ExportAiActivityCsv,
             "export_ai_session_as_notebook" => Self::ExportAiSessionAsNotebook,
@@ -2498,7 +2537,9 @@ impl GenericExportRpcCommand {
 
     fn authorization(self) -> AuthorizationLevel {
         match self {
-            Self::ExportQuery | Self::CancelExport => AuthorizationLevel::Database,
+            Self::ExportQuery | Self::CancelExport | Self::ExportRowsToXlsx => {
+                AuthorizationLevel::Database
+            }
             Self::ExportTable
             | Self::ExportAiActivityJson
             | Self::ExportAiActivityCsv
@@ -2712,6 +2753,9 @@ impl DatabaseObjectRpcCommand {
             "drop_db_user" => Self::DropDbUser,
             "set_db_user_password" => Self::SetDbUserPassword,
             "apply_db_user_privileges" => Self::ApplyDbUserPrivileges,
+            "list_server_sessions" => Self::ListServerSessions,
+            "cancel_server_session" => Self::CancelServerSession,
+            "terminate_server_session" => Self::TerminateServerSession,
             _ => return None,
         })
     }
@@ -2727,6 +2771,8 @@ impl DatabaseObjectRpcCommand {
                 | Self::DropDbUser
                 | Self::SetDbUserPassword
                 | Self::ApplyDbUserPrivileges
+                | Self::CancelServerSession
+                | Self::TerminateServerSession
         )
     }
 }
@@ -3011,15 +3057,21 @@ fn decode_database_transfer_command(
         }
         DatabaseTransferRpcCommand::PlanTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::PlanTableTransfer { request: request.request }
+            DatabaseTransferCommand::PlanTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::RunTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::RunTableTransfer { request: request.request }
+            DatabaseTransferCommand::RunTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::CancelTableTransfer => {
             let request: CancelTableTransferRequest = decode_payload(body)?;
-            DatabaseTransferCommand::CancelTableTransfer { transfer_id: request.transfer_id }
+            DatabaseTransferCommand::CancelTableTransfer {
+                transfer_id: request.transfer_id,
+            }
         }
         DatabaseTransferRpcCommand::PreviewTableImport => {
             let request: ReadTableSqlHeaderRequest = decode_payload(body)?;
@@ -3074,6 +3126,13 @@ fn decode_generic_export_command(
                 connection_id: request.connection_id,
             }
         }
+        GenericExportRpcCommand::ExportRowsToXlsx => {
+            let request: RowsXlsxExportRequest = decode_payload(body)?;
+            GenericExportCommand::ExportRowsToXlsx {
+                columns: request.columns,
+                rows: request.rows,
+            }
+        }
         GenericExportRpcCommand::ExportAiActivityJson => {
             decode_empty_payload(body)?;
             GenericExportCommand::ExportAiActivityJson
@@ -3097,6 +3156,7 @@ fn decode_generic_export_command(
 
 fn decode_connection_files_command(
     command: ConnectionFilesRpcCommand,
+    authorization: AuthorizationLevel,
     body: &[u8],
 ) -> Result<ConnectionFilesCommand, String> {
     Ok(match command {
@@ -3138,6 +3198,7 @@ fn decode_connection_files_command(
             let request: ApplyPreparedImportRequest = decode_payload(body)?;
             ConnectionFilesCommand::ApplyPreparedTabularisImport {
                 resolutions: request.resolutions,
+                allow_approval_overrides: authorization.permits(AuthorizationLevel::LocalAdmin),
             }
         }
         ConnectionFilesRpcCommand::GetDatabaseBackupStatus => {
@@ -4098,6 +4159,31 @@ fn decode_database_object_command(
                 connection_id: request.connection_id,
             }
         }
+        DatabaseObjectRpcCommand::ListServerSessions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ListServerSessions {
+                connection_id: request.connection_id,
+            }
+        }
+        DatabaseObjectRpcCommand::CancelServerSession
+        | DatabaseObjectRpcCommand::TerminateServerSession => {
+            let request: ServerSessionTargetRequest = decode_payload(body)?;
+            match command {
+                DatabaseObjectRpcCommand::CancelServerSession => {
+                    DatabaseObjectCommand::CancelServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                DatabaseObjectRpcCommand::TerminateServerSession => {
+                    DatabaseObjectCommand::TerminateServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
         DatabaseObjectRpcCommand::GetDbUserGrants
         | DatabaseObjectRpcCommand::GetDbUserPrivileges
         | DatabaseObjectRpcCommand::DropDbUser => {
@@ -4465,6 +4551,7 @@ fn decode_optional_payload<T: for<'de> Deserialize<'de> + Default>(
 fn decode_connection_command(
     command: ConnectionRpcCommand,
     session_id: Option<uuid::Uuid>,
+    authorization: AuthorizationLevel,
     body: &[u8],
 ) -> Result<ConnectionCommand, String> {
     Ok(match command {
@@ -4510,7 +4597,10 @@ fn decode_connection_command(
         }
         ConnectionRpcCommand::DuplicateConnection => {
             let request: IdRequest = decode_payload(body)?;
-            ConnectionCommand::DuplicateConnection { id: request.id }
+            ConnectionCommand::DuplicateConnection {
+                id: request.id,
+                allow_approval_override: authorization.permits(AuthorizationLevel::LocalAdmin),
+            }
         }
         ConnectionRpcCommand::SetConnectionAppearance => {
             let request: AppearanceRequest = decode_payload(body)?;

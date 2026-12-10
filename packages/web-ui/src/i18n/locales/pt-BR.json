@@ -135,6 +135,7 @@
     "charactersHint": "Pontos de código Unicode, não clusters de grafemas"
   },
   "common": {
+    "clear": "Limpar",
     "save": "Salvar",
     "close": "Fechar",
     "resizeColumn": "Redimensionar coluna",
@@ -629,7 +630,15 @@
       "title": "Importar de Aplicativo",
       "subtitle": "Importe conexões de outro cliente SQL instalado",
       "previewSubtitle": "Revisar conexões de {{source}}",
-      "notInstalled": "Não instalado",
+      "searchLabel": "Pesquisar fontes de importação",
+      "searchPlaceholder": "Pesquisar apps…",
+      "noSourcesMatch": "Nenhuma fonte corresponde à sua pesquisa.",
+      "viewAllSources": "Ver todas as fontes de importação compatíveis",
+      "groupSourceCount_one": "{{count}} app",
+      "groupSourceCount_other": "{{count}} apps",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Escolha um arquivo de exportação para importar",
       "chooseConfigPath": "Escolha a pasta de configuração do app para importar",
       "connectionsFound_one": "1 conexão encontrada",
@@ -873,8 +882,14 @@
       "stickyHeadersDesc": "Mantém os cabeçalhos das colunas visíveis no topo ao rolar pelos resultados.",
       "zebraStripes": "Fundo de linhas alternadas",
       "zebraStripesDesc": "Sombreia as linhas alternadas para ficar mais fácil acompanhar uma linha em tabelas largas.",
+      "rowDensity": "Densidade das linhas",
+      "rowDensityDesc": "Compacta usa linhas mais baixas e com menos espaçamento, para caber mais linhas na tela.",
+      "rowDensityComfortable": "Confortável",
+      "rowDensityCompact": "Compacta",
       "defaultSortDirection": "Direção padrão de ordenação",
       "defaultSortDirectionDesc": "Ordem de ordenação inicial ao clicar no cabeçalho de uma coluna pela primeira vez.",
+      "rememberTableLayout": "Lembrar layout da tabela",
+      "rememberTableLayoutDesc": "Restaurar colunas ocultas, larguras de coluna, ordenação e filtros estruturados ao reabrir uma tabela.",
       "sortAscending": "Crescente",
       "sortDescending": "Decrescente",
       "fontFamily": "Fonte dos resultados",
@@ -910,6 +925,8 @@
     "queryExecution": "Execução de Consultas",
     "runStatementUnderCursor": "Executar instrução sob o cursor",
     "runStatementUnderCursorDesc": "Quando um script tem várias instruções, executa a que está sob o cursor em vez de mostrar o seletor de consultas. Selecione um texto para executar um intervalo específico.",
+    "editorStatementRunButtons": "Botões de execução ao lado das instruções",
+    "editorStatementRunButtonsDesc": "Mostra um botão de execução na margem do editor SQL na primeira linha de cada instrução. Clicar nele executa essa instrução.",
     "safetyConfirmationDelay": "Atrasar confirmações de segurança",
     "safetyConfirmationDelayDesc": "Desativa os botões de confirmação por cinco segundos para consultas destrutivas e gravações em produção.",
     "notifyLongQueries": "Notificar quando consultas longas terminarem",
@@ -1197,6 +1214,9 @@
       "openFolder": "Abrir pasta de plugins",
       "legacyGoogleSheetsOAuthHint": "Atualize o plugin Google Sheets para restaurar o login do Google nesta versão do Tabularis.",
       "closePluginOverlay": "Fechar janela do plugin",
+      "saveFileTitle": "Salvar um arquivo de um plugin",
+      "saveFileMessage": "“{{plugin}}” quer baixar “{{fileName}}” ({{size}}).",
+      "saveFileConfirm": "Baixar",
       "installError": {
         "title": "Falha na Instalação",
         "subtitle": "Ocorreu um erro ao instalar o plugin. Veja os detalhes abaixo.",
@@ -1257,12 +1277,6 @@
               "label": "Fuso Horário",
               "description": "Fuso horário de sessão enviado ao MySQL após a conexão."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Tamanho Máximo do Pool",
-              "description": "Número máximo de conexões PostgreSQL mantidas no pool."
-            }
           }
         }
       },
@@ -1275,6 +1289,7 @@
       "title": "Atalhos de Teclado",
       "searchPlaceholder": "Buscar ações ou atalhos",
       "noMatches": "Nenhum atalho corresponde à pesquisa.",
+      "customized": "personalizado",
       "categories": {
         "editor": "Editor",
         "navigation": "Navegação",
@@ -1285,6 +1300,7 @@
       "runQueryEditor": "Executar consulta (no editor)",
       "runAll": "Executar todas as instruções",
       "runAllEditor": "Executar todas as instruções (no editor)",
+      "runStatementAndAdvance": "Executar instrução e ir para a próxima (no editor)",
       "tabSwitcher": "Trocar de aba",
       "copySelection": "Copiar seleção",
       "toggleSidebar": "Alternar barra lateral",
@@ -1323,7 +1339,10 @@
       "findInGrid": "Localizar nos resultados",
       "extendCellRangeToEdge": "Estender intervalo até a borda",
       "selectRow": "Selecionar linha",
-      "selectColumn": "Selecionar coluna"
+      "selectColumn": "Selecionar coluna",
+      "showShortcuts": "Mostrar atalhos de teclado",
+      "overlaySubtitle": "Pressione ? fora de um campo de texto para abrir esta lista",
+      "editInSettings": "Editar nas configurações"
     },
     "aiActivity": "Atividade de IA",
     "storage": {
@@ -1521,6 +1540,9 @@
     "configError": "Configure o provedor de IA em Configurações e digite um prompt."
   },
   "newConnection": {
+    "mcpApprovalMode": "Aprovação de consultas MCP",
+    "mcpApprovalInherit": "Herdar configuração global ({{mode}})",
+    "mcpApprovalReadOnly": "Esta conexão somente leitura bloqueia gravações em todos os modos de aprovação.",
     "ssmForwardHint": "Resolve para {{document}}: encaminha para {{host}}:{{port}} através do nó gerenciado. Altere o endereço de destino na aba Geral; um host de loopback significa o próprio nó.",
     "ssmIamHint": "Requer ssm:StartSession no destino e no documento resolvido.",
     "ssmNotAvailable": "O AWS SSM não está disponível para este driver.",
@@ -1766,7 +1788,9 @@
     "waiting": "Aguardando sua chave de segurança — toque nela para confirmar."
   },
   "dateInput": {
-    "useShownValue": "Usar este valor"
+    "useShownValue": "Usar este valor",
+    "day": "Dia",
+    "month": "Mês"
   },
   "dataGrid": {
     "jumpToColumn": "Ir para coluna",
@@ -1783,7 +1807,19 @@
       "noResults": "Nenhum resultado",
       "loadedRowsOnly": "Somente linhas carregadas ({{loaded}})",
       "loadedRowsOfTotal": "Somente linhas carregadas ({{loaded}} de {{total}})",
-      "loadedRowsHint": "A busca considera apenas as linhas já carregadas na grade. Filtre a tabela ou refine a consulta para buscar em todas as linhas."
+      "loadedRowsHint": "A busca considera apenas as linhas já carregadas na grade. Filtre a tabela ou refine a consulta para buscar em todas as linhas.",
+      "wholeCell": "Corresponder à célula inteira",
+      "regex": "Usar expressão regular",
+      "invalidRegex": "Expressão regular inválida",
+      "scope": "Buscar em",
+      "allColumns": "Todas as colunas",
+      "selectedColumns": "Colunas selecionadas",
+      "replaceOptions": "Substituir…",
+      "replacement": "Substituir por",
+      "replaceCurrent": "Substituir",
+      "replaceAll": "Substituir tudo",
+      "replaceSummary": "Células substituídas: {{replaced}} · Ignoradas: {{skipped}}",
+      "replaceLoadedRowsHint": "Somente as linhas carregadas podem ser alteradas. As alterações ficam pendentes até serem salvas."
     },
     "noRowIdentity": "Não é possível editar as linhas: \"{{table}}\" não tem chave primária, então a edição exige que o resultado inclua todas as colunas da tabela. Selecione todas as colunas (ex.: SELECT *) ou adicione uma chave primária.",
     "resizeRelatedPanel": "Arraste para redimensionar o painel",
@@ -1791,6 +1827,13 @@
     "keylessDeleteNotFound": "Nenhuma linha correspondeu aos valores originais ao excluir. A tabela não tem chave primária e os dados podem ter mudado: atualize e tente novamente.",
     "newRow": "NOVO",
     "noData": "Nenhum dado para exibir",
+    "selectionSummary": "Resumo da seleção",
+    "selectionCount": "Contagem",
+    "selectionSum": "Soma",
+    "selectionAverage": "Média",
+    "selectionMinimum": "Mínimo",
+    "selectionMaximum": "Máximo",
+    "selectionCopy": "Copiar {{label}}: {{value}}",
     "editRow": "Editar Linha",
     "deleteRow": "Excluir Linha",
     "deleteRows": "Excluir {{count}} linhas",
@@ -1826,8 +1869,17 @@
     "exportedRows": "{{count}} linha(s) exportada(s)",
     "selectColumn": "Selecionar Coluna",
     "deselectColumn": "Desmarcar Coluna",
-    "freezeFirstColumn": "Congelar a primeira coluna",
-    "unfreezeFirstColumn": "Descongelar a primeira coluna",
+    "freezeThroughColumn": "Congelar até esta coluna",
+    "unfreezeColumns": "Descongelar colunas",
+    "freezeThroughRow": "Congelar até esta linha",
+    "unfreezeRows": "Descongelar linhas",
+    "columnOrder": {
+      "moveLeft": "Mover coluna para a esquerda",
+      "moveRight": "Mover coluna para a direita",
+      "moveUp": "Mover campo para cima",
+      "moveDown": "Mover campo para baixo",
+      "reset": "Redefinir a ordem das colunas"
+    },
     "columnVisibility": {
       "hideColumn": "Ocultar coluna",
       "hideColumns_one": "Ocultar {{count}} coluna",
@@ -1844,9 +1896,8 @@
       "hiddenLabel_one": "{{count}} coluna oculta",
       "hiddenLabel_other": "{{count}} colunas ocultas"
     },
-    "freezeFirstRow": "Congelar a primeira linha",
-    "unfreezeFirstRow": "Descongelar a primeira linha",
     "resetColumnWidths": "Redefinir largura das colunas",
+    "resetLayout": "Redefinir layout",
     "copySelectedColumns": "Copiar Colunas Selecionadas ({{count}})",
     "copyRangeN": "Copiar Intervalo ({{rows}}×{{cols}})",
     "copyAllRows": "Copiar Tudo ({{count}})",
@@ -1865,6 +1916,14 @@
     "editSelectionNoKey": "sem chave primária",
     "editSelectionNoChange": "Nada a alterar na seleção",
     "editedCells": "{{count}} célula(s) editada(s)",
+    "typedEditTypeMismatch": "O valor \"{{value}}\" não corresponde ao tipo da(s) coluna(s) {{columns}}",
+    "typeEditValue": "Valor da coluna {{column}}",
+    "typeEditValueSelected": "Valor para {{count}} células selecionadas na(s) coluna(s) {{columns}}",
+    "typedEditNotEditable": "Este resultado não pode ser editado ({{reason}})",
+    "typedEditPrimaryKey": "A(s) coluna(s) de chave primária {{columns}} não podem ser editadas digitando",
+    "typedEditMaskedColumn": "A(s) coluna(s) mascarada(s) {{columns}} não podem ser editadas digitando — revele-as primeiro",
+    "typedEditUnsupportedColumn": "A(s) coluna(s) {{columns}} aceitam um valor próprio e não podem ser editadas digitando",
+    "typedEditSridColumn": "As colunas {{columns}} usam um sistema de coordenadas (SRID) e não podem ser editadas digitando",
     "fillDown": "Preencher para baixo",
     "setToValue": "Definir valor…",
     "setToValueTitle": "Definir um valor nas células selecionadas",
@@ -2035,6 +2094,7 @@
     "run": "Executar",
     "runSelection": "Executar seleção",
     "runAll": "Executar Tudo",
+    "runStatementAndAdvance": "Executar instrução e ir para a próxima",
     "export": "Exportar",
     "connected": "Conectado",
     "disconnected": "Desconectado",
@@ -2164,6 +2224,8 @@
     "queryParameters": "Parâmetros da Consulta",
     "formatSql": "Formatar SQL",
     "selectCurrentStatement": "Selecionar a instrução atual",
+    "runStatementOnLine": "Executar a instrução da linha {{line}}",
+    "runStatementGutterTooltip": "Executar esta instrução",
     "convertSelectionToSqlList": "Converter seleção em lista SQL",
     "transformToUppercase": "Converter para maiúsculas",
     "transformToLowercase": "Converter para minúsculas",
@@ -2191,6 +2253,9 @@
     "unsavedSqlFileTitle": "Descartar alterações não salvas?",
     "unsavedSqlFileMessage": "Um ou mais arquivos SQL têm alterações não salvas. Fechar essas abas descartará as alterações.",
     "discardSqlFileChanges": "Descartar alterações",
+    "discardTableEditsTitle": "Descartar as alterações não salvas?",
+    "discardTableEditsMessage": "Esta tabela tem alterações não salvas. Elas serão descartadas ao carregar novas linhas.",
+    "discardTableEdits": "Descartar alterações",
     "saveFile": "Salvar",
     "saveFileAs": "Salvar como…",
     "saveOptions": "Opções de salvamento",
@@ -2380,8 +2445,23 @@
       "addCell": "Adicionar",
       "resizeResult": "Redimensionar resultado",
       "runAll": "Executar Tudo",
-      "runAllTooltip": "Executar todas as células SQL de cima para baixo",
+      "runAllTooltip": "Executar todas as células SQL ativadas em ordem de dependência",
       "runCell": "Executar Célula",
+      "execution": {
+        "runAffected": "Executar células afetadas",
+        "busy": "Já há uma execução do notebook em andamento.",
+        "complete": "Execução do notebook concluída",
+        "preflightFailed": "A execução do notebook foi interrompida antes de executar SQL",
+        "cell": "Célula nº {{number}}",
+        "self": "{{cell}} faz referência a si mesma.",
+        "cycle": "Dependência circular: {{path}}.",
+        "missing": "{{cell}} referencia {{reference}}, que deve apontar para uma célula SQL não vazia.",
+        "disabled": "{{cell}} depende de {{reference}}, que está desativada. Ative-a e tente novamente.",
+        "guardDenied": "A consulta não foi aprovada.",
+        "unconfirmedWrite": "Não foi possível confirmar o resultado da gravação. Verifique o banco de dados antes de executar esta célula novamente.",
+        "blockedBy": "foi bloqueada por",
+        "changed": "foi ignorada porque foi editada, desativada ou removida."
+      },
       "deleteCell": "Excluir Célula",
       "copySource": "Copiar fonte",
       "copiedSource": "Fonte copiada para a área de transferência",
@@ -2404,7 +2484,7 @@
       "runningAll": "Executando todas as células...",
       "cellResult": "{{count}} linhas · {{time}}ms",
       "stopOnError": "Parar em Caso de Erro",
-      "stopOnErrorTooltip": "Interromper a execução quando uma célula falhar",
+      "stopOnErrorTooltip": "Em caso de falha, ignorar as células restantes desse banco de dados",
       "runAllComplete": "Execução de Todas Concluída",
       "succeeded": "com sucesso",
       "failed": "com falha",
@@ -2453,7 +2533,6 @@
           "noOptions": "Adicione pelo menos uma opção",
           "required": "Um valor é obrigatório",
           "emptyNeedsNull": "Digite um valor ou marque NULL",
-          "cellReference": "Um valor tipado não pode conter uma referência a uma célula",
           "unknownType": "Esta versão do Tabularis não conhece este tipo"
         },
         "errors": {
@@ -2462,7 +2541,7 @@
           "unsupported": "O parâmetro @{{name}} tem um tipo, e parâmetros tipados não estão disponíveis nesta conexão. Volte-o para Bruto para usá-lo aqui."
         }
       },
-      "parallelExecution": "Execução Paralela (Executar Tudo)",
+      "parallelExecution": "Permitir leituras paralelas em bancos de dados diferentes",
       "disableCell": "Desativar célula",
       "enableCell": "Ativar célula",
       "cellDisabled": "Desativada",
@@ -2561,7 +2640,29 @@
       "excludedFromReport": "Excluído do relatório",
       "reportOutdated": "Desatualizado",
       "reportNoOutput": "Sem resultados ainda. Execute o notebook para carregar.",
-      "reportEmpty": "Nenhuma célula está incluída neste relatório."
+      "reportEmpty": "Nenhuma célula está incluída neste relatório.",
+      "scalarRef": {
+          "syntaxHint": "Digite {{ para inserir um escalar SQL: {{value:cell_1.column}} ou {{value:alias.column}}",
+          "helpLabel": "Ajuda",
+          "helpToggle": "Alternar ajuda de sintaxe de referência escalar",
+          "helpDescription": "Referencie um valor SQL de linha única no Markdown. Use cell_N.coluna ou um alias único.",
+          "helpExample": "Exemplo: {{value:cell_1.total}} ou {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Sugestões de referência escalar",
+          "outdatedShort": "desatualizado",
+          "outdatedTooltip": "A consulta da célula SQL mudou desde a última execução",
+          "notRun": "[{{target}}: não executada]",
+          "loading": "[{{target}}: executando…]",
+          "error": "[{{target}}: erro]",
+          "noRows": "[{{target}}: sem linhas]",
+          "multipleRows": "[{{target}}: {{count}} linhas (esperado 1)]",
+          "missingColumn": "[{{target}}: coluna \"{{column}}\" ausente]",
+          "ambiguousColumn": "[{{target}}: coluna ambígua \"{{column}}\"]",
+          "missingCell": "[{{target}}: não encontrada]",
+          "ambiguousCell": "[{{target}}: nome de célula ambíguo]",
+          "notSqlCell": "[{{target}}: não é uma célula SQL]",
+          "invalid": "[referência inválida: {{raw}}]",
+          "cellLabel": "Célula {{number}}"
+      }
     },
     "querySelection": {
       "title": "Selecionar Consulta para Executar",
@@ -2589,6 +2690,9 @@
       "chartType": "Tipo de gráfico",
       "typeBar": "Barras",
       "typeLine": "Linhas",
+      "typeArea": "Áreas",
+      "typeScatter": "Dispersão",
+      "typePie": "Pizza",
       "xAxis": "Eixo X",
       "yAxis": "Eixo Y",
       "rowNumber": "Número da linha",
@@ -2601,6 +2705,16 @@
       "emptyNoNumericHint": "Um gráfico precisa de pelo menos uma coluna numérica. A grade continua mostrando todos os valores.",
       "emptySingleValueTitle": "Só há um valor para plotar",
       "emptySingleValueHint": "Adicione uma segunda coluna para o eixo X ou retorne mais linhas para plotá-las em ordem. A grade mostra o valor.",
+      "emptyScatterNoNumericXTitle": "Um gráfico de dispersão precisa de um eixo X numérico",
+      "emptyScatterNoNumericXHint": "Escolha uma coluna numérica para o eixo X. Um gráfico de dispersão compara duas colunas numéricas, então o resultado precisa de pelo menos duas.",
+      "emptyScatterNoPairsTitle": "Nenhuma linha tem valores nos dois eixos",
+      "emptyScatterNoPairsHint": "Toda linha tem NULL no eixo X ou no eixo Y. Escolha outras colunas ou filtre os NULLs.",
+      "emptyPieSeveralValuesTitle": "Um gráfico de pizza mostra uma única coluna de valores",
+      "emptyPieSeveralValuesHint": "Escolha uma única coluna no eixo Y.",
+      "emptyPieNotPositiveTitle": "Um gráfico de pizza precisa de valores positivos",
+      "emptyPieNotPositiveHint": "Cada fatia é uma parte do total, então os valores não podem ser negativos e pelo menos um precisa ser maior que zero. Um gráfico de barras pode mostrar esses valores.",
+      "emptyPieTooManySlicesTitle": "Fatias demais para um gráfico de pizza",
+      "emptyPieTooManySlicesHint": "Um gráfico de pizza mostra até {{max}} fatias. Filtre ou agrupe as linhas, ou use um gráfico de barras.",
       "showGrid": "Mostrar grade",
       "loadFailed": "Não foi possível carregar o gráfico",
       "retry": "Tentar novamente",
@@ -2719,7 +2833,8 @@
     "noChanges": "Nenhuma alteração detectada",
     "unsupported": "Driver não suportado",
     "pkNotSupported": "Este driver só suporta chaves primárias no momento da criação da tabela",
-    "requiresExtension": "Requer extensão: {{ext}}"
+    "requiresExtension": "Requer extensão: {{ext}}",
+    "unknownSrid": "O sistema de referência (SRID) desta coluna não pôde ser lido, portanto seu tipo não pode ser alterado."
   },
   "createIndex": {
     "title": "Criar Índice",
@@ -2774,6 +2889,8 @@
     "exportSuccess": "Diagrama exportado",
     "exportDbml": "Exportar como DBML",
     "exportMarkdown": "Exportar como Markdown",
+    "exportDot": "Exportar como Graphviz (DOT)",
+    "exportHtml": "Exportar como HTML",
     "export": "Exportar",
     "legend": "Legenda",
     "primaryKey": "Chave primária",
@@ -3521,55 +3638,6 @@
     "updateConfirm": "Atualizar para v{{version}}",
     "alreadyInstalled": "A versão {{version}} já está instalada."
   },
-  "migration": {
-    "banner": {
-      "nudge": "Experimente o novo plugin do PostgreSQL — o driver integrado do PostgreSQL está sendo descontinuado. O plugin tem os mesmos recursos e recebe atualizações mais rápido.",
-      "nudgeWithDate": "Experimente o novo plugin do PostgreSQL — o driver integrado do PostgreSQL está sendo descontinuado (provisoriamente em {{date}}). O plugin tem os mesmos recursos e recebe atualizações mais rápido.",
-      "offline": "O plugin do PostgreSQL não pôde ser baixado — tentaremos novamente no próximo início. Verifique sua conexão ou rede se isso persistir.",
-      "reviewConnections": "Revisar conexões"
-    },
-    "switchToPlugin": "Mudar para o plugin",
-    "switchToBuiltin": "Voltar para o integrado",
-    "confirm": {
-      "title": "Mudar para o plugin?",
-      "message": "Mudar {{name}} para o plugin do PostgreSQL? Se estiver conectado atualmente, será desconectado e reaberto usando o plugin.",
-      "uriMessage": "Mudar {{name}} para o plugin do PostgreSQL? A string de conexão armazenada no chaveiro não será transferida — você precisará digitá-la novamente para reconectar.",
-      "confirmLabel": "Mudar",
-      "confirmLabelUri": "Mudar e digitar novamente depois",
-      "undoTitle": "Voltar para o driver integrado?",
-      "undoMessage": "Voltar {{name}} para o driver integrado do PostgreSQL? Se estiver conectado atualmente, será desconectado e reaberto usando o driver integrado.",
-      "undoConfirmLabel": "Voltar"
-    },
-    "toast": {
-      "success": "{{name}} foi alterado para o plugin do PostgreSQL.",
-      "connectionFailure": "Não foi possível conectar a {{name}} usando o plugin: {{error}}",
-      "connectionFailurePreexisting": "Não foi possível conectar a {{name}} com nenhum dos drivers: {{error}}. Não é um problema do plugin — a troca para o plugin foi mantida.",
-      "processFailureWithError": "O plugin do PostgreSQL não iniciou: {{error}}. Isso não é específico de {{name}} — nenhuma conexão foi tentada.",
-      "processFailure": "O plugin do PostgreSQL não iniciou. Isso não é específico de {{name}} — nenhuma conexão foi tentada.",
-      "failed": "Não foi possível alterar {{name}} para o plugin: {{error}}",
-      "undo": "Desfazer",
-      "undoFailed": "Não foi possível voltar {{name}} para o driver integrado: {{error}}",
-      "reportIssue": "Reportar um problema"
-    },
-    "checklist": {
-      "title": "Revisar conexões",
-      "subtitle_one": "{{count}} conexão ainda no driver integrado",
-      "subtitle_other": "{{count}} conexões ainda no driver integrado",
-      "migrateSelected_one": "Migrar {{count}} selecionada",
-      "migrateSelected_other": "Migrar {{count}} selecionadas",
-      "reportThisGap": "Reportar este problema",
-      "alreadyReported": "Reportado",
-      "testing": "Testando conexão…",
-      "uriWarning": "A string de conexão armazenada no chaveiro não será transferida — você precisará digitá-la novamente após a migração.",
-      "noGaps": "Nenhuma conexão para revisar.",
-      "close": "Fechar",
-      "migratingNotice": "A migração continua mesmo se você fechar esta janela.",
-      "gap": {
-        "ssl": "Usa SSL/TLS, ainda não suportado pelo plugin",
-        "connection_uri": "Usa uma string de conexão, ainda não suportada pelo plugin"
-      }
-    }
-  },
   "connectionCatalogue": {
     "searchPlaceholder": "Buscar bancos de dados…",
     "clearSearch": "Limpar busca",
@@ -3823,6 +3891,28 @@
     "choose": "Selecione um script para revisar suas diferenças antes de incluí-lo.",
     "message": "Mensagem do commit"
   },
+  "linkedFolderSearch": {
+    "title": "Pesquisar em {{name}}",
+    "buttonLabel": "Pesquisar na pasta",
+    "inputPlaceholder": "Pesquisar arquivos SQL…",
+    "clearInput": "Limpar pesquisa",
+    "matchCase": "Diferenciar maiúsculas/minúsculas",
+    "matchesSummary": "{{matches}} em {{files}}",
+    "matchesCount_one": "{{count}} correspondência",
+    "matchesCount_other": "{{count}} correspondências",
+    "filesCount_one": "{{count}} arquivo",
+    "filesCount_other": "{{count}} arquivos",
+    "skippedFiles": "{{count}} ignorados",
+    "truncatedWarning": "Resultados truncados (limite atingido)",
+    "typeToSearch": "Digite para pesquisar nos arquivos SQL desta pasta",
+    "noMatchesTitle": "Nenhuma correspondência encontrada",
+    "noMatchesMessage": "Nenhuma ocorrência de \"{{query}}\" encontrada nesta pasta.",
+    "resultsListLabel": "Resultados da pesquisa",
+    "openInEditor": "Abrir no editor",
+    "selectToPreview": "Selecione uma correspondência para visualizar",
+
+    "linesOmitted": "... {{count}} linhas omitidas ..."
+  },
   "aiInline": {
     "title": "Conclusão de IA em linha",
     "enable": "Sugerir SQL ao digitar",
@@ -3954,5 +4044,56 @@
     "saveBeforeExport": "Salve suas alterações antes de exportar.",
     "discardTitle": "Descartar as notas não salvas?",
     "discardMessage": "Suas alterações nas notas não foram salvas. Fechar agora vai descartá-las."
+  },
+  "appMenu": {
+    "checkForUpdates": "Verificar atualizações…",
+    "settings": "Ajustes…",
+    "website": "Site do Tabularis",
+    "reportIssue": "Relatar um problema…",
+    "discord": "Comunidade no Discord",
+    "newConnection": "Nova conexão…",
+    "openConnections": "Abrir conexões",
+    "commandPalette": "Paleta de Comandos",
+    "quickNavigator": "Navegador Rápido",
+    "searchActions": "Buscar ações",
+    "toggleSidebar": "Alternar barra lateral",
+    "toggleRightSidebar": "Alternar barra lateral direita"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessões",
+    "title": "Sessões do servidor",
+    "searchPlaceholder": "Filtrar por usuário, host, banco ou consulta…",
+    "activeOnly": "Somente ativas",
+    "refresh": "Atualizar",
+    "loading": "Carregando sessões do servidor…",
+    "empty": "Nenhuma sessão ativa encontrada.",
+    "currentBadge": "Atual",
+    "viewFullQuery": "SQL completo",
+    "cancelQuery": "Cancelar consulta",
+    "terminateSession": "Encerrar",
+    "readOnlyNotice": "Conexão somente leitura",
+    "readOnlyBlocked": "Bloqueado em conexões somente leitura",
+    "currentSessionWarning": "Esta é a própria sessão do Tabularis. Interrompê-la pode afetar a conexão atual.",
+    "columns": {
+      "id": "ID",
+      "user": "Usuário",
+      "host": "Host cliente",
+      "database": "Banco de dados",
+      "state": "Estado",
+      "duration": "Duração",
+      "statement": "Instrução atual",
+      "actions": "Ações"
+    },
+    "queryModal": {
+      "title": "Sessão #{{id}} — Instrução atual"
+    },
+    "confirmCancel": {
+      "title": "Cancelar consulta em execução?",
+      "message": "Cancelar a consulta ativa na sessão #{{id}} (usuário: {{user}})? A sessão permanecerá aberta."
+    },
+    "confirmTerminate": {
+      "title": "Encerrar sessão do servidor?",
+      "message": "Encerrar a sessão #{{id}} (usuário: {{user}})? A consulta atual e a conexão serão fechadas à força."
+    }
   }
 }

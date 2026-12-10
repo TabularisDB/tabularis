@@ -5,12 +5,15 @@ import {
     calculateSelectionRange,
     toggleSetValue,
     isZebraStripedRow,
+    getDataGridRowHeight,
+    getDataGridCellDensityClass,
     USE_DEFAULT_SENTINEL,
     resolveInsertionCellDisplay,
     resolveExistingCellDisplay,
     getCellStateClass,
     buildPkMap,
     serializePkKey,
+    estimateIdentityValueLength,
     parsePasteMatrix,
     stripHeaderRow,
     computePasteTargets,
@@ -25,12 +28,19 @@ import {
     resolveLockedColumnWidths,
     resizeLockedColumn,
     getResizedTableWidth,
-    getFrozenFirstColumnLayout,
+    getFrozenFieldLayout,
     getFrozenCellBackdropClass,
     isUuidColumnType,
+    canSelectEditorText,
+    focusEditorInput,
     isOriginalCellValue,
     navigateCell,
     toLogicalArrowKey,
+    summarizeSelection,
+    countSelectionSummaryCandidateCells,
+    MAX_SELECTION_SUMMARY_CELLS,
+    MAX_SELECTION_SUMMARY_VALUE_LENGTH,
+    MAX_SELECTION_SUMMARY_PARSE_CHARACTERS,
 } from '@/utils/dataGrid';
 import {rowsToCSV, rowsToCSVWithHeaders} from '@/utils/clipboard';
 
@@ -853,6 +863,77 @@ describe('dataGrid utils', () => {
         it('handles string pk values', () => {
             expect(serializePkKey({slug: 'hello-world'})).toBe('{"slug":"hello-world"}');
         });
+
+        it('rejects BigInt values because JSON.stringify cannot serialize them', () => {
+            expect(() => serializePkKey({id: BigInt(42)})).toThrow(TypeError);
+        });
+    });
+
+    describe('estimateIdentityValueLength', () => {
+        it('estimates scalar values within the available character budget', () => {
+            expect(estimateIdentityValueLength(null, 4)).toBe(4);
+            expect(estimateIdentityValueLength('x', 8)).toBe(8);
+            expect(estimateIdentityValueLength('x', 7)).toBeNull();
+            expect(estimateIdentityValueLength(42, 2)).toBe(2);
+            expect(estimateIdentityValueLength(true, 4)).toBe(4);
+            expect(estimateIdentityValueLength(undefined, 4)).toBe(4);
+        });
+
+        it('rejects strings beyond the per-value bound before estimating them', () => {
+            expect(estimateIdentityValueLength('x'.repeat(4_096), 30_000)).not.toBeNull();
+            expect(estimateIdentityValueLength('x'.repeat(4_097), 30_000)).toBeNull();
+        });
+
+        it('accounts for valid and invalid dates and rejects custom date serialization', () => {
+            expect(estimateIdentityValueLength(new Date(0), 26)).toBe(26);
+            expect(estimateIdentityValueLength(new Date(Number.NaN), 4)).toBe(4);
+
+            const dateWithOwnHook = new Date(0);
+            dateWithOwnHook.toJSON = () => 'custom';
+            expect(estimateIdentityValueLength(dateWithOwnHook, 100)).toBeNull();
+        });
+
+        it('estimates arrays and nested plain objects within the remaining budget', () => {
+            expect(estimateIdentityValueLength([1, 'x'], 12)).toBe(12);
+            expect(estimateIdentityValueLength({a: 1}, 12)).toBe(12);
+            expect(estimateIdentityValueLength({a: {b: 1}}, 23)).toBe(23);
+            expect(estimateIdentityValueLength(new Array(10_001), 100_000)).toBeNull();
+        });
+
+        it('rejects values whose shape cannot be safely preflighted', () => {
+            const cyclic: Record<string, unknown> = {};
+            cyclic.self = cyclic;
+
+            const accessor = Object.defineProperty({}, 'value', {
+                enumerable: true,
+                get: () => {
+                    throw new Error('must not invoke accessors');
+                },
+            });
+            const withHook = {toJSON: () => ({})};
+            const customPrototype = Object.create({inherited: true}) as {value: number};
+            customPrototype.value = 1;
+            const arrayWithHook: unknown[] = [];
+            Object.defineProperty(arrayWithHook, 'toJSON', {value: () => []});
+
+            expect(estimateIdentityValueLength(cyclic, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(accessor, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(withHook, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(customPrototype, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(arrayWithHook, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(42n, 100)).toBeNull();
+        });
+
+        it('respects the maximum nesting depth', () => {
+            const nested = (depth: number): unknown => {
+                let value: unknown = 1;
+                for (let index = 0; index < depth; index++) value = [value];
+                return value;
+            };
+
+            expect(estimateIdentityValueLength(nested(64), 1_000)).not.toBeNull();
+            expect(estimateIdentityValueLength(nested(65), 1_000)).toBeNull();
+        });
     });
 
     describe('parsePasteMatrix', () => {
@@ -1328,6 +1409,40 @@ describe('dataGrid utils', () => {
             expect(isZebraStripedRow(3, false)).toBe(false);
         });
     });
+
+    describe('getDataGridRowHeight (#339)', () => {
+        it('keeps 35 px comfortable rows at every font size', () => {
+            for (const fontSize of [10, 14, 20]) {
+                expect(getDataGridRowHeight('comfortable', fontSize)).toBe(35);
+            }
+        });
+
+        it('scales compact rows with the font size, 1.75rem rounded to whole px', () => {
+            expect(getDataGridRowHeight('compact', 10)).toBe(18);
+            expect(getDataGridRowHeight('compact', 14)).toBe(25);
+            expect(getDataGridRowHeight('compact', 20)).toBe(35);
+        });
+
+        it('uses the default 14 px font size when none is set', () => {
+            expect(getDataGridRowHeight('compact', undefined)).toBe(25);
+            expect(getDataGridRowHeight('compact', 0)).toBe(25);
+        });
+
+        it('treats a missing or unknown density as comfortable', () => {
+            expect(getDataGridRowHeight(undefined, 14)).toBe(35);
+            expect(getDataGridRowHeight('spacious' as unknown as 'comfortable', 14)).toBe(35);
+        });
+    });
+
+    describe('getDataGridCellDensityClass (#339)', () => {
+        it('tightens the vertical padding and top-aligns inline content only for compact rows', () => {
+            expect(getDataGridCellDensityClass('compact')).toBe(
+                'py-0.5 [&_.inline-flex]:align-top',
+            );
+            expect(getDataGridCellDensityClass('comfortable')).toBe('py-1.5');
+            expect(getDataGridCellDensityClass(undefined)).toBe('py-1.5');
+        });
+    });
 });
 
 describe('getColumnLayoutKey', () => {
@@ -1385,22 +1500,153 @@ describe('resolveLockedColumnWidths', () => {
     });
 });
 
-describe('getFrozenFirstColumnLayout', () => {
-    it('should sit after the fallback gutter width before columns are measured', () => {
-        expect(getFrozenFirstColumnLayout(null)).toEqual({
-            left: 49,
-            scrollPaddingLeft: 50,
+describe('getFrozenFieldLayout', () => {
+    const options = {
+        visibleColIndices: [0, 2, 5],
+        frozenThrough: 2,
+        columnWidths: [58, 120, 90, 200],
+        transposed: false,
+        stickyColumnHeaders: true,
+        rowHeight: 25,
+        viewportSize: 0,
+    };
+
+    it.each([{frozenThrough: null}, {visibleColIndices: []}, {visibleColIndices: [3, 5]}])(
+        'leaves no boundary or offsets without visible frozen columns (%o)',
+        (overrides) => {
+            expect(getFrozenFieldLayout({...options, ...overrides})).toEqual({
+                offsets: new Map(),
+                boundaryColIndex: null,
+                scrollPadding: 58,
+            });
+        },
+    );
+
+    it('anchors the first field under the shared 1px border before measurement', () => {
+        expect(getFrozenFieldLayout({...options, frozenThrough: 0, columnWidths: null})).toEqual({
+            offsets: new Map([[0, 49]]),
+            boundaryColIndex: 0,
+            scrollPadding: 98,
         });
     });
 
-    // The collapsed border between the gutter and the column belongs to the
-    // column's box but is painted by the table where the column started, so the
-    // sticky cell is pulled 1px under the gutter to cover it.
-    it('should overlap the gutter by the shared 1px border', () => {
-        expect(getFrozenFirstColumnLayout([58, 120, 200])).toEqual({
-            left: 57,
-            scrollPaddingLeft: 178,
+    it('accumulates rendered widths, skipping hidden logical columns', () => {
+        expect(getFrozenFieldLayout(options)).toEqual({
+            offsets: new Map([
+                [0, 57],
+                [2, 177],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 268,
         });
+    });
+
+    it('clamps the prefix to the last visible column and preserves space on a narrow viewport', () => {
+        expect(getFrozenFieldLayout({...options, frozenThrough: 30})).toEqual({
+            offsets: new Map([
+                [0, 57],
+                [2, 177],
+                [5, 267],
+            ]),
+            boundaryColIndex: 5,
+            scrollPadding: 468,
+        });
+        expect(getFrozenFieldLayout({...options, viewportSize: 300})).toEqual({
+            offsets: new Map([[0, 57]]),
+            boundaryColIndex: 0,
+            scrollPadding: 178,
+        });
+    });
+
+    const narrowOptions = {
+        ...options,
+        visibleColIndices: [0, 1],
+        frozenThrough: 0,
+        columnWidths: [50, 150, 40],
+        viewportSize: 242,
+    };
+
+    it.each([
+        {visibleColIndices: [0, 1], columnWidths: [50, 150, 40]},
+        {visibleColIndices: [0, 1, 2], columnWidths: [50, 150, 20, 20]},
+    ])('freezes when all the remaining columns fit (%o)', (overrides) => {
+        expect(getFrozenFieldLayout({...narrowOptions, ...overrides})).toEqual({
+            offsets: new Map([[0, 49]]),
+            boundaryColIndex: 0,
+            scrollPadding: 200,
+        });
+    });
+
+    it.each([
+        {columnWidths: [50, 150, 40], viewportSize: 239},
+        {columnWidths: [50, 150, 100], viewportSize: 242},
+    ])('does not freeze without room for the required scrollable area (%o)', (overrides) => {
+        expect(getFrozenFieldLayout({...narrowOptions, ...overrides})).toEqual({
+            offsets: new Map(),
+            boundaryColIndex: null,
+            scrollPadding: 50,
+        });
+    });
+
+    it('freezes the entire requested prefix when it exactly fits the viewport', () => {
+        expect(
+            getFrozenFieldLayout({...narrowOptions, frozenThrough: 1, viewportSize: 240}),
+        ).toEqual({
+            offsets: new Map([
+                [0, 49],
+                [1, 199],
+            ]),
+            boundaryColIndex: 1,
+            scrollPadding: 240,
+        });
+    });
+
+    it('freezes a transposed field when the shorter measured remaining row fits', () => {
+        expect(
+            getFrozenFieldLayout({
+                ...narrowOptions,
+                transposed: true,
+                transposedHeights: {
+                    header: 40,
+                    fields: new Map([
+                        [0, 32],
+                        [1, 20],
+                    ]),
+                },
+                viewportSize: 93,
+            }),
+        ).toEqual({
+            offsets: new Map([[0, 40]]),
+            boundaryColIndex: 0,
+            scrollPadding: 72,
+        });
+    });
+
+    it('uses measured field heights and optional record header height in transposed mode', () => {
+        const transposed = {
+            ...options,
+            transposed: true,
+            transposedHeights: {header: 40, fields: new Map([[0, 32]])},
+        };
+        expect(getFrozenFieldLayout(transposed)).toEqual({
+            offsets: new Map([
+                [0, 40],
+                [2, 72],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 97,
+        });
+        expect(getFrozenFieldLayout({...transposed, stickyColumnHeaders: false})).toEqual({
+            offsets: new Map([
+                [0, 0],
+                [2, 32],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 57,
+        });
+        expect(getFrozenFieldLayout({...transposed, viewportSize: 100}).offsets).toEqual(
+            new Map([[0, 40]]),
+        );
     });
 });
 
@@ -1615,5 +1861,405 @@ describe('navigateCell', () => {
     it('ignores keys that do not navigate', () => {
         expect(nav('Enter')).toBeNull();
         expect(nav('a', true)).toBeNull();
+    });
+});
+
+describe('canSelectEditorText', () => {
+    it('accepts a textarea and a text input', () => {
+        expect(canSelectEditorText(document.createElement('textarea'))).toBe(true);
+        expect(canSelectEditorText(document.createElement('input'))).toBe(true);
+        const password = document.createElement('input');
+        password.type = 'password';
+        expect(canSelectEditorText(password)).toBe(true);
+    });
+
+    it('refuses the inputs that have no selectable text', () => {
+        const number = document.createElement('input');
+        number.type = 'number';
+        expect(canSelectEditorText(number)).toBe(false);
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        expect(canSelectEditorText(checkbox)).toBe(false);
+        expect(canSelectEditorText(document.createElement('div'))).toBe(false);
+        expect(canSelectEditorText(null)).toBe(false);
+    });
+});
+
+describe('focusEditorInput', () => {
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+
+    it('focuses an input that is already mounted', () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        focusEditorInput(() => input);
+        expect(document.activeElement).toBe(input);
+        input.remove();
+    });
+
+    it('waits for a virtualized input that mounts later', async () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        let mounted = false;
+        focusEditorInput(() => (mounted ? input : null));
+        expect(document.activeElement).not.toBe(input);
+
+        mounted = true;
+        await nextFrame();
+        await nextFrame();
+        expect(document.activeElement).toBe(input);
+        input.remove();
+    });
+
+    it('stops waiting when the editor is closed', async () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        const cancel = focusEditorInput(() => null);
+        cancel();
+        await nextFrame();
+        await nextFrame();
+        expect(document.activeElement).not.toBe(input);
+        input.remove();
+    });
+
+    it('gives up after the frame budget', async () => {
+        const onGiveUp = vi.fn();
+        focusEditorInput(() => null, {maxFrames: 2, maxWaitMs: 60_000, onGiveUp});
+        await nextFrame();
+        await nextFrame();
+        await nextFrame();
+        expect(onGiveUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up when the input does not mount in time', async () => {
+        const onGiveUp = vi.fn();
+        // The frames are plentiful, but the wait is over: a backgrounded tab
+        // must not leave the editor open without a focused input.
+        focusEditorInput(() => null, {maxFrames: 100, maxWaitMs: 10, onGiveUp});
+        await nextFrame();
+        await nextFrame();
+        expect(onGiveUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('selects the whole value when the editor asks for it', () => {
+        const input = document.createElement('textarea');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'all'});
+        expect(input.selectionStart).toBe(0);
+        expect(input.selectionEnd).toBe('Alice'.length);
+        input.remove();
+    });
+
+    it('puts the caret behind the value when the editor asks for it', () => {
+        const input = document.createElement('input');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'end'});
+        expect(input.selectionStart).toBe('Alice'.length);
+        expect(input.selectionEnd).toBe('Alice'.length);
+        input.remove();
+    });
+
+    it('leaves the text alone when the editor asks for it', () => {
+        const input = document.createElement('textarea');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'none'});
+        // The value is not selected, so typing appends to it instead of
+        // replacing it — the behaviour Enter and F2 keep.
+        expect(input.selectionStart === 0 && input.selectionEnd === 'Alice'.length).toBe(false);
+        input.remove();
+    });
+
+    it('does not select an input that has no selectable text', () => {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.value = '42';
+        document.body.appendChild(input);
+        expect(() => focusEditorInput(() => input, {selection: 'all'})).not.toThrow();
+        expect(document.activeElement).toBe(input);
+        input.remove();
+    });
+});
+
+describe('summarizeSelection', () => {
+    it('returns the count for an empty selection', () => {
+        expect(summarizeSelection([])).toEqual({
+            count: 0,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+    });
+
+    it('summarizes one numeric cell', () => {
+        expect(summarizeSelection([42])).toEqual({
+            count: 1,
+            sum: '42',
+            average: '42',
+            minimum: '42',
+            maximum: '42',
+        });
+    });
+
+    it('handles integers, decimals, negative values, and numeric strings', () => {
+        expect(summarizeSelection([1, 2, 3])).toMatchObject({
+            sum: '6',
+            average: '2',
+            minimum: '1',
+            maximum: '3',
+        });
+        expect(summarizeSelection([1.25, 2.75])).toMatchObject({
+            sum: '4',
+            average: '2',
+            minimum: '1.25',
+            maximum: '2.75',
+        });
+        expect(summarizeSelection([-10, -2, 5])).toMatchObject({
+            sum: '-7',
+            average: '-2.333333333333',
+            minimum: '-10',
+            maximum: '5',
+        });
+        expect(summarizeSelection(['10', '20.5'])).toMatchObject({
+            sum: '30.5',
+            average: '15.25',
+            minimum: '10',
+            maximum: '20.5',
+        });
+    });
+
+    it('uses text metadata to exclude numeric-looking strings without losing DECIMAL precision', () => {
+        expect(
+            summarizeSelection(
+                ['00123', '90210', '9007199254740993.25', '0.75', 2n],
+                ['TEXT', 'VARCHAR(10)', 'DECIMAL(30,2)', 'NUMERIC', 'BIGINT'],
+            ),
+        ).toEqual({
+            count: 5,
+            sum: '9007199254740996',
+            average: '3002399751580332',
+            minimum: '0.75',
+            maximum: '9007199254740993.25',
+        });
+        expect(summarizeSelection(['00123', '90210'])?.sum).toBe('90333');
+    });
+
+    it('excludes null, undefined, blank, text, boolean, and unsupported values', () => {
+        expect(
+            summarizeSelection([null, undefined, '', '   ', 'abc', true, false, {}, 4]),
+        ).toMatchObject({
+            count: 9,
+            sum: '4',
+            average: '4',
+            minimum: '4',
+            maximum: '4',
+        });
+        expect(summarizeSelection([null, undefined, 'text', true])).toEqual({
+            count: 4,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+    });
+
+    it('supports BigInt and integers beyond Number.MAX_SAFE_INTEGER exactly', () => {
+        expect(summarizeSelection([9007199254740992n, 9007199254740993n])).toMatchObject({
+            sum: '18014398509481985',
+            average: '9007199254740992.5',
+            minimum: '9007199254740992',
+            maximum: '9007199254740993',
+        });
+        expect(summarizeSelection(['9007199254740992', '9007199254740994'])?.sum).toBe(
+            '18014398509481986',
+        );
+    });
+
+    it('suppresses overlong numeric strings with missing or numeric metadata', () => {
+        const overlong = '9'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH + 1);
+        expect(summarizeSelection([overlong, '1'])).toBeNull();
+        expect(summarizeSelection([overlong, '1'], ['NUMERIC', 'INTEGER'])).toBeNull();
+    });
+
+    it('suppresses a BigInt whose decimal representation exceeds the per-value limit', () => {
+        const overlong = 10n ** BigInt(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        expect(summarizeSelection([overlong, 1])).toBeNull();
+    });
+
+    it('preserves exact aggregation for a large numeric string within the per-value limit', () => {
+        const large = '9'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        const summary = summarizeSelection([large, '1']);
+        expect(summary?.sum).toBe((BigInt(large) + 1n).toString());
+    });
+
+    it('suppresses the entire summary when cumulative numeric input exceeds its budget', () => {
+        const supportedValue = '7'.repeat(MAX_SELECTION_SUMMARY_VALUE_LENGTH);
+        const values = Array.from(
+            {
+                length:
+                    Math.floor(MAX_SELECTION_SUMMARY_PARSE_CHARACTERS / supportedValue.length) + 1,
+            },
+            () => supportedValue,
+        );
+
+        expect(values.every((value) => value.length <= MAX_SELECTION_SUMMARY_VALUE_LENGTH)).toBe(
+            true,
+        );
+        expect(summarizeSelection(values)).toBeNull();
+    });
+
+    it('does not charge known text columns against the numeric parsing budget', () => {
+        const longText = 'x'.repeat(MAX_SELECTION_SUMMARY_PARSE_CHARACTERS + 1);
+        expect(summarizeSelection([longText, '2'], ['TEXT', 'INTEGER'])).toMatchObject({
+            count: 2,
+            sum: '2',
+            average: '2',
+            minimum: '2',
+            maximum: '2',
+        });
+    });
+
+    it('mixes BigInt, decimal, and exponent values without precision loss', () => {
+        expect(summarizeSelection([9007199254740993n, 0.125, '1.25e2', '1e-2'])).toEqual({
+            count: 4,
+            sum: '9007199254741118.135',
+            average: '2251799813685279.53375',
+            minimum: '0.01',
+            maximum: '9007199254740993',
+        });
+    });
+
+    it('handles large negative integers and decimal scaling', () => {
+        expect(summarizeSelection([-9007199254740993n, '-9007199254740994', 1.5])).toEqual({
+            count: 3,
+            sum: '-18014398509481985.5',
+            average: '-6004799503160661.833333333333',
+            minimum: '-9007199254740994',
+            maximum: '1.5',
+        });
+    });
+
+    it('rounds negative averages away from zero and normalizes negative zero', () => {
+        expect(summarizeSelection([-0.0000000000005])).toMatchObject({
+            average: '-0.000000000001',
+        });
+        expect(summarizeSelection([-0.0000000000004])).toMatchObject({
+            average: '0',
+        });
+    });
+
+    it('supports common exponent notation and rejects impractical exponents', () => {
+        expect(summarizeSelection(['1.25e2', '5e-1', '2e3'])).toMatchObject({
+            sum: '2125.5',
+            average: '708.5',
+            minimum: '0.5',
+            maximum: '2000',
+        });
+        expect(summarizeSelection(['1e10001', 1])).toMatchObject({
+            count: 2,
+            sum: '1',
+            average: '1',
+            minimum: '1',
+            maximum: '1',
+        });
+    });
+
+    it('bounds exponent and ordinary fractional scales at 1000 places', () => {
+        const smallest = `0.${'0'.repeat(999)}1`;
+        const tooSmall = `0.${'0'.repeat(1000)}1`;
+        expect(summarizeSelection(['1e-1000', 0])).toMatchObject({
+            count: 2,
+            sum: smallest,
+            minimum: '0',
+            maximum: smallest,
+        });
+        expect(summarizeSelection([smallest, 0])?.sum).toBe(smallest);
+        expect(summarizeSelection(['1e-1001', tooSmall, 2])).toMatchObject({
+            count: 3,
+            sum: '2',
+            average: '2',
+            minimum: '2',
+            maximum: '2',
+        });
+        expect(summarizeSelection(['1e1000'])?.sum).toBe(`1${'0'.repeat(1000)}`);
+        expect(summarizeSelection(['1e1001', 3])?.sum).toBe('3');
+    });
+
+    it('rejects NaN and infinite numbers', () => {
+        expect(summarizeSelection([NaN, Infinity, -Infinity, 1])).toMatchObject({
+            count: 4,
+            sum: '1',
+            average: '1',
+            minimum: '1',
+            maximum: '1',
+        });
+    });
+
+    it('formats decimal averages consistently', () => {
+        expect(summarizeSelection([1, 2])).toMatchObject({average: '1.5'});
+        expect(summarizeSelection([1, 1, 1, 2])).toMatchObject({average: '1.25'});
+        expect(summarizeSelection([1, 2, 3, 4, 5, 6])).toMatchObject({
+            average: '3.5',
+        });
+    });
+
+    it('does not mutate the input array', () => {
+        const values: unknown[] = [3, 1, 2];
+        const copy = [...values];
+        summarizeSelection(values);
+        expect(values).toEqual(copy);
+    });
+});
+
+describe('countSelectionSummaryCandidateCells', () => {
+    it('counts overlapping ranges, rows, and columns once', () => {
+        expect(
+            countSelectionSummaryCandidateCells({
+                rowCount: 4,
+                columnCount: 3,
+                visibleColumnIndices: [0, 1, 2],
+                hiddenColumnIndices: new Set(),
+                selectedRowIndices: new Set([1, 3]),
+                selectedColumnIndices: new Set([1, 2]),
+                cellRange: {minRow: 1, maxRow: 2, minCol: 0, maxCol: 1},
+            }),
+        ).toBe(11);
+    });
+
+    it('excludes hidden columns and saturates at the summary work budget', () => {
+        const hiddenColumnRangeCount = countSelectionSummaryCandidateCells({
+            rowCount: 2,
+            columnCount: 3,
+            visibleColumnIndices: [0, 2],
+            hiddenColumnIndices: new Set([1]),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([1]),
+            cellRange: {minRow: 0, maxRow: 1, minCol: 0, maxCol: 2},
+        });
+        expect(hiddenColumnRangeCount).toBe(4);
+
+        const underBudget = countSelectionSummaryCandidateCells({
+            rowCount: MAX_SELECTION_SUMMARY_CELLS,
+            columnCount: 1,
+            visibleColumnIndices: [0],
+            hiddenColumnIndices: new Set(),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([0]),
+            cellRange: null,
+        });
+        const overBudget = countSelectionSummaryCandidateCells({
+            rowCount: MAX_SELECTION_SUMMARY_CELLS + 1,
+            columnCount: 1,
+            visibleColumnIndices: [0],
+            hiddenColumnIndices: new Set(),
+            selectedRowIndices: new Set(),
+            selectedColumnIndices: new Set([0]),
+            cellRange: null,
+        });
+
+        expect(underBudget).toBe(MAX_SELECTION_SUMMARY_CELLS);
+        expect(overBudget).toBe(MAX_SELECTION_SUMMARY_CELLS + 1);
     });
 });

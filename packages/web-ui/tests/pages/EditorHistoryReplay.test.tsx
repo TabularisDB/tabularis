@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     noop: vi.fn(),
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
+    selectedRowSets: [] as ReadonlySet<number>[],
     // A plain, single-database PostgreSQL connection: schemas: true (so
     // isMultiDatabaseCapable requires schemas === false — never satisfied),
     // and selectedDatabases is empty (not opted into multi-db browsing).
@@ -116,12 +117,15 @@ vi.mock('@/components/ui/DataGrid', () => ({
     DataGrid: function Grid({
         ref,
         data,
+        selectedRows,
         onEditingChange,
     }: {
         ref: Ref<DataGridCommandTarget>;
         data: unknown[][];
+        selectedRows: ReadonlySet<number>;
         onEditingChange?: (editing: boolean) => void;
     }) {
+        mocks.selectedRowSets.push(selectedRows);
         const [editing, setEditing] = useState(false);
         useImperativeHandle(
             ref,
@@ -221,6 +225,29 @@ describe('history recording on a plain (non-opted-in) PostgreSQL connection', ()
         );
     });
     afterEach(() => vi.restoreAllMocks());
+
+    it('reuses the selected-row Set across unrelated Editor rerenders', () => {
+        mocks.selectedRowSets.length = 0;
+        const selectedRows = [0];
+        render(
+            <Harness
+                initialTabs={[
+                    {
+                        ...consoleTab(),
+                        result: queryResult,
+                        selectedRows,
+                    },
+                ]}
+            />,
+        );
+
+        expect(mocks.selectedRowSets.length).toBeGreaterThan(0);
+        const originalSet = mocks.selectedRowSets[0];
+        act(() => context.updateTab('console-1', {title: 'Updated title'}));
+
+        expect(mocks.selectedRowSets.length).toBeGreaterThan(1);
+        expect(mocks.selectedRowSets.every((set) => set === originalSet)).toBe(true);
+    });
 
     it('preserves a normalized transport error in the editor and query history', async () => {
         const message = 'relation "missing_table" does not exist';

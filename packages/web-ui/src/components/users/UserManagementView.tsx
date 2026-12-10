@@ -798,6 +798,9 @@ export function UserManagementView({connectionId, isActive}: Props) {
 
                 <datalist id="user-mgmt-databases">
                     {selectedDatabases.map((db) => (
+                        // Suggestions for a free-text input, not a select: a datalist only
+                        // takes <option>, and the themed Select has no free-text mode.
+                        // eslint-disable-next-line no-restricted-syntax
                         <option key={db} value={db} />
                     ))}
                 </datalist>

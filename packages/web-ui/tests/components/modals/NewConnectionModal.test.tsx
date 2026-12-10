@@ -16,10 +16,13 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
             return reference ? {reference} : null;
         },
         chooseServerPath: vi.fn(),
+        chooseConnectionIcon: async () => 'connection-icons/draft.png',
+        resolveAppAsset: async () => null,
     }),
 }));
-vi.mock('@/hooks/useCanManageCredentialProfiles', () => ({
-    useCanManageCredentialProfiles: () => true,
+const localAdmin = vi.hoisted(() => vi.fn(() => true));
+vi.mock('@/hooks/useLocalAdminAccess', () => ({
+    useLocalAdminAccess: localAdmin,
 }));
 import {NewConnectionModal} from '@/components/modals/NewConnectionModal';
 import {PluginSlotContext} from '@/contexts/PluginSlotContext';
@@ -393,10 +396,6 @@ vi.mock('@/utils/k8s', () => ({
             ? k8sMocks.getK8sResourcePorts(context, namespace, resourceType, resourceName)
             : k8sMocks.getK8sResourcePorts(context, namespace, resourceType, resourceName, options),
     validateK8sPath: (path: string, kind: string) => k8sMocks.validateK8sPath(path, kind),
-}));
-
-vi.mock('@/components/modals/NewConnectionModal/AppearanceSection', () => ({
-    AppearanceSection: () => null,
 }));
 
 vi.mock('@/components/modals/SshConnectionsModal', () => ({
@@ -3055,6 +3054,46 @@ describe('NewConnectionModal plugin-owned setup', () => {
         return {onSave, onClose, contexts};
     }
 
+    it('mounts an optional driver action inside the standard creation wizard and closes after import', async () => {
+        driverState.setupDeclared = false;
+        const onSave = vi.fn();
+        const onClose = vi.fn();
+        const registry = registryWith({
+            pluginId: 'cloud-provider',
+            slot: 'connection-modal.actions',
+            component: ({context}) => (
+                <button onClick={() => void (context.onConnectionCreated as () => void)()}>
+                    Import {String(context.connectionName)}
+                </button>
+            ),
+        });
+        const {unmount} = render(
+            <PluginSlotContext.Provider value={registry}>
+                <NewConnectionModal isOpen onClose={onClose} onSave={onSave} />
+            </PluginSlotContext.Provider>,
+        );
+        expect(screen.queryByRole('button', {name: /^Import /})).not.toBeInTheDocument();
+        pickEngineFromCatalogue();
+        const input = await screen.findByPlaceholderText('newConnection.namePlaceholder');
+        fireEvent.change(input, {target: {value: 'Analytics'}});
+        expect(
+            screen.getByRole('button', {name: 'newConnection.testConnection'}),
+        ).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: /appearance/i}));
+        fireEvent.click(screen.getByRole('tab', {name: /image/i}));
+        fireEvent.click(screen.getByRole('button', {name: 'choose image'}));
+        fireEvent.click(await screen.findByRole('button', {name: 'remove image'}));
+        fireEvent.click(screen.getByRole('button', {name: 'newConnection.general'}));
+        fireEvent.click(screen.getByRole('button', {name: 'Import Analytics'}));
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        unmount();
+        expect(invoke).toHaveBeenCalledWith('delete_connection_icon', {
+            relativePath: 'connection-icons/draft.png',
+        });
+        expect(onSave).toHaveBeenCalledOnce();
+        expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'save_connection')).toBe(false);
+    });
+
     it('replaces the new connection form and actions with owner setup and refreshes before closing', async () => {
         const {onSave, onClose, contexts} = renderSetup();
         pickEngineFromCatalogue();
@@ -3166,19 +3205,83 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(screen.queryByRole('button', {name: 'SSL'})).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'SSH'})).not.toBeInTheDocument();
         expect(
-            screen.queryByRole('button', {name: 'newConnection.advanced'}),
-        ).not.toBeInTheDocument();
-        expect(
             screen.queryByRole('button', {name: 'newConnection.testConnection'}),
         ).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'newConnection.advanced'}));
+        expect(screen.queryByText('newConnection.connectTimeout')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByRole('combobox', {name: 'newConnection.mcpApprovalMode'}), {
+            target: {value: 'off'},
+        });
         fireEvent.click(screen.getByRole('button', {name: 'newConnection.appearance'}));
         expect(screen.getByRole('button', {name: 'settings.privacy'})).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', {name: 'newConnection.save'}));
         await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
-        expect(updateConnectionPayload()).toMatchObject(initial.params);
+        expect(updateConnectionPayload()).toMatchObject({
+            ...initial.params,
+            mcp_approval_mode: 'off',
+        });
         expect(updateConnectionPayload()).not.toHaveProperty('password');
         expect(vi.mocked(invoke).mock.calls.some(([c]) => c === 'save_connection')).toBe(false);
     });
+});
+
+describe('NewConnectionModal MCP approval', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        driverState.defaultPort = 15432;
+        driverState.multiDatabase = false;
+        vi.mocked(invoke).mockResolvedValue('ok');
+        sshMocks.loadSshConnections.mockResolvedValue([]);
+        eventMocks.listen.mockResolvedValue(eventMocks.unlisten);
+        k8sMocks.loadK8sConnections.mockResolvedValue([]);
+    });
+
+    it('omits host policy from the editor and update for a database-only session', async () => {
+        localAdmin.mockReturnValue(false);
+        try {
+            renderModal(createInitialConnection({host: 'localhost', mcp_approval_mode: 'off'}));
+            fireEvent.click(await screen.findByText('newConnection.advanced'));
+            expect(
+                screen.queryByRole('combobox', {name: 'newConnection.mcpApprovalMode'}),
+            ).toBeNull();
+            fireEvent.click(screen.getByText('newConnection.save'));
+            await waitFor(() =>
+                expect(invoke).toHaveBeenCalledWith('update_connection', expect.anything()),
+            );
+            expect(updateConnectionPayload()).not.toHaveProperty('mcp_approval_mode');
+        } finally {
+            localAdmin.mockReturnValue(true);
+        }
+    });
+
+    it.each([
+        [undefined, 'all', 'all'],
+        ['off', '', null],
+        ['writes_only', 'writes_only', 'writes_only'],
+    ] as const)(
+        'passes the chosen override when the saved value is %s',
+        async (before, after, saved) => {
+            renderModal(createInitialConnection({host: 'localhost', mcp_approval_mode: before}));
+            fireEvent.click(await screen.findByText('newConnection.advanced'));
+            const picker = screen.getByRole('combobox', {name: 'newConnection.mcpApprovalMode'});
+            expect(picker).toHaveValue(before ?? '');
+            expect(
+                screen.getByRole('option', {name: 'newConnection.mcpApprovalInherit'}),
+            ).toHaveValue('');
+            if (after !== before) {
+                fireEvent.change(picker, {target: {value: after}});
+            }
+            fireEvent.click(screen.getByText('newConnection.save'));
+            await waitFor(() =>
+                expect(invoke).toHaveBeenCalledWith(
+                    'update_connection',
+                    expect.objectContaining({
+                        params: expect.objectContaining({mcp_approval_mode: saved}),
+                    }),
+                ),
+            );
+        },
+    );
 });
 
 describe('NewConnectionModal connect timeout', () => {

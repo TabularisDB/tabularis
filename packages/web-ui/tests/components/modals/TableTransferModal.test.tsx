@@ -1,4 +1,5 @@
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {chooseOption, openSelect, optionLabels} from '../../support/select';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {TableTransferModal} from '@/components/modals/TableTransferModal';
 import type {TableTransferPlan, TableTransferResult} from '@/api/contract';
@@ -108,20 +109,19 @@ function setup(
 
 async function reachReview() {
     await act(async () => {});
-    fireEvent.change(screen.getByLabelText('tableRowTransfer.targetConnection'), {
-        target: {value: 'lite-1'},
-    });
+    chooseOption(screen.getByLabelText('tableRowTransfer.targetConnection'), 'Local SQLite');
     // The select renders as soon as a target connection is chosen, but its
     // options arrive after get_schemas/get_tables resolve (and loading resets
     // the selected table), so wait for them instead of for the select itself.
     await waitFor(() => {
         const select = screen.getByLabelText('tableRowTransfer.targetTable');
         expect(select).toBeEnabled();
-        expect(within(select).getByRole('option', {name: 'customers'})).toBeInTheDocument();
+        fireEvent.click(select);
+        expect(
+            within(screen.getByRole('listbox')).getByRole('option', {name: 'customers'}),
+        ).toBeInTheDocument();
     });
-    fireEvent.change(screen.getByLabelText('tableRowTransfer.targetTable'), {
-        target: {value: 'customers'},
-    });
+    fireEvent.click(screen.getByRole('option', {name: 'customers'}));
     fireEvent.click(screen.getByRole('button', {name: 'tableRowTransfer.review'}));
     await waitFor(() =>
         expect(screen.getByRole('button', {name: 'tableRowTransfer.start'})).toBeInTheDocument(),
@@ -138,7 +138,8 @@ describe('TableTransferModal', () => {
     it('offers only connections the capability matrix allows as a target', async () => {
         setup();
         await act(async () => {});
-        const options = screen.getAllByRole('option').map((option) => option.textContent);
+        openSelect(screen.getByLabelText('tableRowTransfer.targetConnection'));
+        const options = optionLabels();
         expect(options).toContain('Staging PG');
         expect(options).toContain('Local SQLite');
         expect(options).not.toContain('MySQL');

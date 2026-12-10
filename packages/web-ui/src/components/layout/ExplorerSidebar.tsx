@@ -44,6 +44,7 @@ import {
     BookOpen,
     FolderTree,
     UsersRound,
+    Activity,
     Folder,
     FolderOpen,
     FolderPlus,
@@ -136,6 +137,7 @@ import {
 } from '@/utils/linkedFolders';
 import {
     renameNotebook,
+    isNotebookDeleting,
     deleteNotebook,
     listNotebooks,
     NOTEBOOKS_CHANGED_EVENT,
@@ -269,6 +271,22 @@ export const ExplorerSidebar = ({
             addTab({
                 type: 'users',
                 title: t('userManagement.tabTitle'),
+                connectionId: activeConnectionId!,
+            });
+        }
+    };
+
+    const openServerSessions = () => {
+        if (!activeConnectionId) return;
+        const existing = tabs.find(
+            (tab) => tab.type === 'sessions' && tab.connectionId === activeConnectionId,
+        );
+        if (existing) {
+            setActiveTabId(existing.id);
+        } else {
+            addTab({
+                type: 'sessions',
+                title: t('serverSessions.tabTitle'),
                 connectionId: activeConnectionId!,
             });
         }
@@ -642,14 +660,18 @@ export const ExplorerSidebar = ({
     // The Notebooks section only lists the active connection's notebooks, so all
     // actions stay within activeConnectionId.
     const handleOpenNotebook = (nb: NotebookMetadata) => {
-        if (!activeConnectionId) return;
+        if (!activeConnectionId || isNotebookDeleting(nb.id)) return;
         openNotebook(activeConnectionId, nb.id, nb.title);
         navigate('/editor');
     };
 
     // A linked file already open (same canonical path) is focused, never re-read
     // over its tab, so unsaved edits survive a second click.
-    const handleOpenLinkedFile = async (folderId: string, relativePath: string) => {
+    const handleOpenLinkedFile = async (
+        folderId: string,
+        relativePath: string,
+        location?: {lineNumber: number; columnNumber: number},
+    ) => {
         if (!activeConnectionId) {
             showAlert(t('linkedFolders.needsConnection'), {kind: 'info'});
             return;
@@ -659,8 +681,14 @@ export const ExplorerSidebar = ({
             const existing = findOpenLinkedFileTab(tabs, file.path);
             if (existing) {
                 setActiveTabId(existing.id);
+                if (location) {
+                    updateTab(existing.id, {pendingLocation: location});
+                }
             } else {
-                addTab(createLinkedFileTab(folderId, relativePath, file));
+                addTab({
+                    ...createLinkedFileTab(folderId, relativePath, file),
+                    ...(location ? {pendingLocation: location} : {}),
+                });
             }
             navigate('/editor');
         } catch (error) {
@@ -673,7 +701,7 @@ export const ExplorerSidebar = ({
     };
 
     const handleRenameNotebook = async (notebookId: string, title: string) => {
-        if (!activeConnectionId) return;
+        if (!activeConnectionId || isNotebookDeleting(notebookId)) return;
         await renameNotebook(notebookId, activeConnectionId, title, client);
         const open = tabs.find((tb) => tb.notebookId === notebookId);
         if (open) updateTab(open.id, {title});
@@ -681,7 +709,6 @@ export const ExplorerSidebar = ({
 
     const handleDeleteNotebook = async (notebookId: string) => {
         if (!activeConnectionId) return;
-        // Clears cache + timers first, so closing the tab below won't re-save it.
         await deleteNotebook(notebookId, activeConnectionId, client);
         const open = tabs.find((tb) => tb.notebookId === notebookId);
         if (open) closeTab(open.id);
@@ -1451,6 +1478,22 @@ export const ExplorerSidebar = ({
                                                         <span>{t('userManagement.tabTitle')}</span>
                                                     </button>
                                                 )}
+                                                {activeCapabilities?.server_sessions === true && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            openServerSessions();
+                                                            setIsActionsDropdownOpen(false);
+                                                        }}
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                    >
+                                                        <Activity
+                                                            size={16}
+                                                            className="text-accent shrink-0"
+                                                        />
+                                                        <span>{t('serverSessions.tabTitle')}</span>
+                                                    </button>
+                                                )}
                                             </div>
                                         </>
                                     )}
@@ -1519,6 +1562,17 @@ export const ExplorerSidebar = ({
                                             <UsersRound size={16} />
                                         </button>
                                     )}
+                                    {activeCapabilities?.server_sessions === true && (
+                                        <button
+                                            type="button"
+                                            onClick={openServerSessions}
+                                            className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                            title={t('serverSessions.tabTitle')}
+                                            aria-label={t('serverSessions.tabTitle')}
+                                        >
+                                            <Activity size={16} />
+                                        </button>
+                                    )}
                                 </>
                             ))}
                         {/* User management is server-level, so unlike the per-database
@@ -1532,6 +1586,18 @@ export const ExplorerSidebar = ({
                                 <UsersRound size={16} />
                             </button>
                         )}
+                        {(isMultiDb || isNestedMultiDb) &&
+                            activeCapabilities?.server_sessions === true && (
+                                <button
+                                    type="button"
+                                    onClick={openServerSessions}
+                                    className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                    title={t('serverSessions.tabTitle')}
+                                    aria-label={t('serverSessions.tabTitle')}
+                                >
+                                    <Activity size={16} />
+                                </button>
+                            )}
                         <button
                             onClick={onCollapse}
                             className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded"
