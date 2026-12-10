@@ -2319,6 +2319,36 @@
       "copyDetailsFailed": "Error al copiar los detalles del nodo al portapapeles",
       "nodeDetails": "Detalles del nodo"
     },
+    "deleteImpact": {
+      "title": "¿Eliminar de {{table}}?",
+      "subtitle": "Filas a eliminar: {{rows}}",
+      "loading": "Comprobando qué filas hacen referencia a la selección…",
+      "error": "No se pudieron comprobar las referencias: {{error}}",
+      "tooManyRows": "Filas seleccionadas: {{rows}}. La comprobación de referencias se ejecuta con {{cap}} filas como máximo.",
+      "timedOut": "La comprobación de referencias se detuvo tras {{seconds}} s. Puede que se eliminen o cambien filas de otras tablas.",
+      "blocked": "Otras filas hacen referencia a esta selección y una clave foránea impide eliminarla. Elimina o cambia primero esas filas.",
+      "summary": "Efecto por acción",
+      "colTable": "Tabla",
+      "colReferences": "Referencia",
+      "colRows": "Filas",
+      "colEffect": "Efecto",
+      "limitReached": "La comprobación de referencias se detuvo antes de seguir todas las referencias (hasta {{depth}} niveles). Puede que se eliminen o cambien filas de otras tablas.",
+      "incomplete": "No se pudieron leer las claves foráneas de algunos esquemas, así que no se cuentan las referencias desde sus tablas. Puede que se eliminen o cambien filas de otras tablas.",
+      "cycle": "↺ marca una tabla que se referencia a sí misma o a una tabla anterior. Sus filas se cuentan por nivel.",
+      "canDiffer": "Los recuentos son de ahora y pueden cambiar antes de eliminar. No incluyen triggers.",
+      "cancel": "Cancelar",
+      "skip": "Eliminar sin comprobar",
+      "checkAnyway": "Comprobar igualmente",
+      "deleteWithoutCheck": "Eliminar sin comprobar",
+      "confirm": "Eliminar",
+      "action": {
+        "cascade": "También se eliminan",
+        "setNull": "Se ponen a NULL",
+        "setDefault": "Se ponen al valor por defecto",
+        "block": "Impide eliminar",
+        "unknown": "No informado"
+      }
+    },
     "dmlPreview": {
       "action": "Vista previa de cambios",
       "title": "Vista previa de cambios",

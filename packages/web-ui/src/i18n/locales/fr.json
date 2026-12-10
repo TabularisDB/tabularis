@@ -2379,6 +2379,36 @@
       "copyDetailsFailed": "Échec de la copie des détails du nœud dans le presse-papiers",
       "nodeDetails": "Détails du nœud"
     },
+    "deleteImpact": {
+      "title": "Supprimer de {{table}} ?",
+      "subtitle": "Lignes à supprimer : {{rows}}",
+      "loading": "Vérification des lignes qui référencent la sélection…",
+      "error": "Impossible de vérifier les références : {{error}}",
+      "tooManyRows": "Lignes sélectionnées : {{rows}}. La vérification des références porte sur {{cap}} lignes au plus.",
+      "timedOut": "La vérification des références s’est arrêtée après {{seconds}} s. Des lignes d’autres tables peuvent quand même être supprimées ou modifiées.",
+      "blocked": "D’autres lignes référencent cette sélection et une clé étrangère interdit la suppression. Supprimez ou modifiez d’abord ces lignes.",
+      "summary": "Effet par action",
+      "colTable": "Table",
+      "colReferences": "Référence",
+      "colRows": "Lignes",
+      "colEffect": "Effet",
+      "limitReached": "La vérification des références s’est arrêtée avant de suivre toutes les références (jusqu’à {{depth}} niveaux). Des lignes d’autres tables peuvent quand même être supprimées ou modifiées.",
+      "incomplete": "Les clés étrangères de certains schémas n’ont pas pu être lues : les références depuis leurs tables ne sont pas comptées. Des lignes d’autres tables peuvent quand même être supprimées ou modifiées.",
+      "cycle": "↺ indique une table qui se référence elle-même ou une table précédente. Ses lignes sont comptées par niveau.",
+      "canDiffer": "Les nombres valent pour maintenant et peuvent changer avant la suppression. Les triggers ne sont pas inclus.",
+      "cancel": "Annuler",
+      "skip": "Supprimer sans vérifier",
+      "checkAnyway": "Vérifier quand même",
+      "deleteWithoutCheck": "Supprimer sans vérifier",
+      "confirm": "Supprimer",
+      "action": {
+        "cascade": "Supprimées aussi",
+        "setNull": "Mises à NULL",
+        "setDefault": "Mises à la valeur par défaut",
+        "block": "Bloque la suppression",
+        "unknown": "Non indiqué"
+      }
+    },
     "dmlPreview": {
       "action": "Prévisualiser les modifications",
       "title": "Prévisualiser les modifications",

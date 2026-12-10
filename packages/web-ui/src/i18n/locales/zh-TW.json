@@ -2388,6 +2388,36 @@
             "copyDetailsFailed": "無法將節點詳情複製到剪貼簿",
             "nodeDetails": "節點詳情"
         },
+        "deleteImpact": {
+            "title": "從 {{table}} 刪除？",
+            "subtitle": "要刪除的列：{{rows}}",
+            "loading": "正在檢查哪些列參照了所選內容…",
+            "error": "無法檢查參照：{{error}}",
+            "tooManyRows": "已選列數：{{rows}}。參照檢查最多針對 {{cap}} 列執行。",
+            "timedOut": "參照檢查在 {{seconds}} 秒後停止。其他資料表中的列仍可能被刪除或修改。",
+            "blocked": "其他列參照了所選內容，外鍵禁止刪除。請先刪除或修改這些列。",
+            "summary": "依操作統計的影響",
+            "colTable": "資料表",
+            "colReferences": "參照",
+            "colRows": "列數",
+            "colEffect": "影響",
+            "limitReached": "參照檢查在追蹤完所有參照前就停止了（最多 {{depth}} 層）。其他資料表中的列仍可能被刪除或修改。",
+            "incomplete": "無法讀取部分 schema 的外鍵，因此未計入來自其中資料表的參照。其他資料表中的列仍可能被刪除或修改。",
+            "cycle": "↺ 表示參照自身或前面某個資料表的資料表，其列依層分別統計。",
+            "canDiffer": "計數基於目前資料，刪除前可能變化。不包括觸發器。",
+            "cancel": "取消",
+            "skip": "不檢查直接刪除",
+            "checkAnyway": "仍要檢查",
+            "deleteWithoutCheck": "不檢查直接刪除",
+            "confirm": "刪除",
+            "action": {
+                "cascade": "一併刪除",
+                "setNull": "設為 NULL",
+                "setDefault": "設為預設值",
+                "block": "阻止刪除",
+                "unknown": "未回報"
+            }
+        },
         "dmlPreview": {
             "action": "預覽變更",
             "title": "預覽變更",

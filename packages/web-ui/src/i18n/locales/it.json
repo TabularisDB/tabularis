@@ -2406,6 +2406,36 @@
       "copyDetailsFailed": "Impossibile copiare i dettagli del nodo negli appunti",
       "nodeDetails": "Dettagli nodo"
     },
+    "deleteImpact": {
+      "title": "Eliminare da {{table}}?",
+      "subtitle": "Righe da eliminare: {{rows}}",
+      "loading": "Verifica delle righe che fanno riferimento alla selezione…",
+      "error": "Impossibile verificare i riferimenti: {{error}}",
+      "tooManyRows": "Righe selezionate: {{rows}}. La verifica dei riferimenti riguarda al massimo {{cap}} righe.",
+      "timedOut": "La verifica dei riferimenti si è fermata dopo {{seconds}} s. Righe di altre tabelle potrebbero comunque essere eliminate o modificate.",
+      "blocked": "Altre righe fanno riferimento a questa selezione e una chiave esterna impedisce l’eliminazione. Rimuovi o modifica prima quelle righe.",
+      "summary": "Effetto per azione",
+      "colTable": "Tabella",
+      "colReferences": "Riferimento",
+      "colRows": "Righe",
+      "colEffect": "Effetto",
+      "limitReached": "La verifica dei riferimenti si è fermata prima di seguire tutti i riferimenti (fino a {{depth}} livelli). Righe di altre tabelle potrebbero comunque essere eliminate o modificate.",
+      "incomplete": "Non è stato possibile leggere le chiavi esterne di alcuni schemi, quindi i riferimenti dalle loro tabelle non sono contati. Righe di altre tabelle potrebbero comunque essere eliminate o modificate.",
+      "cycle": "↺ indica una tabella che fa riferimento a sé stessa o a una tabella precedente. Le sue righe sono contate per livello.",
+      "canDiffer": "I conteggi valgono ora e possono cambiare prima dell’eliminazione. I trigger non sono inclusi.",
+      "cancel": "Annulla",
+      "skip": "Elimina senza verificare",
+      "checkAnyway": "Verifica comunque",
+      "deleteWithoutCheck": "Elimina senza verificare",
+      "confirm": "Elimina",
+      "action": {
+        "cascade": "Eliminate anche",
+        "setNull": "Impostate a NULL",
+        "setDefault": "Impostate al valore predefinito",
+        "block": "Blocca l’eliminazione",
+        "unknown": "Non indicato"
+      }
+    },
     "dmlPreview": {
       "action": "Anteprima modifiche",
       "title": "Anteprima modifiche",

@@ -1754,6 +1754,32 @@ pub async fn explain_query_plan<R: Runtime>(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn preview_delete_impact<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    table: String,
+    schema: Option<String>,
+    database: Option<String>,
+    rows: Vec<crate::application::delete_impact::RowIdentity>,
+    force: Option<bool>,
+) -> Result<crate::application::delete_impact::DeleteImpact, String> {
+    crate::application::delete_impact::check(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        crate::application::delete_impact::DeleteImpactRequest {
+            connection_id,
+            table,
+            schema,
+            database,
+            rows,
+            force: force.unwrap_or(false),
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn preview_dml_changes<R: Runtime>(
     app: AppHandle<R>,
     connection_id: String,

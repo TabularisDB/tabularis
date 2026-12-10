@@ -2381,6 +2381,36 @@
       "copyDetailsFailed": "Không thể sao chép chi tiết nút vào khay nhớ tạm",
       "nodeDetails": "Chi tiết nút"
     },
+    "deleteImpact": {
+      "title": "Xóa khỏi {{table}}?",
+      "subtitle": "Số hàng sẽ xóa: {{rows}}",
+      "loading": "Đang kiểm tra các hàng tham chiếu đến lựa chọn…",
+      "error": "Không thể kiểm tra tham chiếu: {{error}}",
+      "tooManyRows": "Số hàng đã chọn: {{rows}}. Việc kiểm tra tham chiếu chỉ chạy tối đa {{cap}} hàng.",
+      "timedOut": "Việc kiểm tra tham chiếu dừng sau {{seconds}} giây. Các hàng ở bảng khác vẫn có thể bị xóa hoặc thay đổi.",
+      "blocked": "Có hàng khác tham chiếu đến lựa chọn này và khóa ngoại không cho phép xóa. Hãy xóa hoặc sửa các hàng đó trước.",
+      "summary": "Ảnh hưởng theo hành động",
+      "colTable": "Bảng",
+      "colReferences": "Tham chiếu",
+      "colRows": "Số hàng",
+      "colEffect": "Ảnh hưởng",
+      "limitReached": "Việc kiểm tra tham chiếu dừng trước khi đi hết mọi tham chiếu (tối đa {{depth}} cấp). Các hàng ở bảng khác vẫn có thể bị xóa hoặc thay đổi.",
+      "incomplete": "Không đọc được khóa ngoại của một số schema, nên các tham chiếu từ bảng ở đó không được tính. Các hàng ở bảng khác vẫn có thể bị xóa hoặc thay đổi.",
+      "cycle": "↺ đánh dấu bảng tham chiếu đến chính nó hoặc một bảng trước đó. Các hàng của nó được đếm theo từng cấp.",
+      "canDiffer": "Số liệu lấy tại thời điểm này và có thể thay đổi trước khi xóa. Không bao gồm trigger.",
+      "cancel": "Hủy",
+      "skip": "Xóa không kiểm tra",
+      "checkAnyway": "Vẫn kiểm tra",
+      "deleteWithoutCheck": "Xóa không kiểm tra",
+      "confirm": "Xóa",
+      "action": {
+        "cascade": "Cũng bị xóa",
+        "setNull": "Đặt thành NULL",
+        "setDefault": "Đặt về mặc định",
+        "block": "Chặn xóa",
+        "unknown": "Không rõ"
+      }
+    },
     "dmlPreview": {
       "action": "Xem trước thay đổi",
       "title": "Xem trước thay đổi",

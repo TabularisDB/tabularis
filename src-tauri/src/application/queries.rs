@@ -70,6 +70,9 @@ pub enum QueryCommand {
         database: Option<String>,
         limit: Option<u32>,
     },
+    DeleteImpact {
+        request: super::delete_impact::DeleteImpactRequest,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -255,6 +258,11 @@ pub async fn execute(
         )
         .await
         .and_then(json),
+        QueryCommand::DeleteImpact { request } => {
+            super::delete_impact::check(runtime, scope.session_id, request)
+                .await
+                .and_then(json)
+        }
     };
 
     emit_query_status(
@@ -281,6 +289,7 @@ impl QueryCommand {
             | Self::GetServerNow { connection_id }
             | Self::PreviewDml { connection_id, .. }
             | Self::ReleaseSession { connection_id, .. } => connection_id,
+            Self::DeleteImpact { request } => &request.connection_id,
         }
     }
 }
