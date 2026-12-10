@@ -183,6 +183,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `unix_socket` | bool | `true` if the driver supports connecting through a local Unix socket file instead of TCP host:port. When enabled, the connection form allows toggling between Host/Port and Socket Path. When connecting over a local socket, the plugin receives the socket path in `unix_socket_path` in `ConnectionParams` (and `host`/`port` are omitted or bypassed). Over an SSH tunnel, the SSH server forwards the connection to the socket path, and the plugin receives an established local TCP forward port without seeing `unix_socket_path`. Defaults to `false`. |
 | `supports_ssl` | bool | `true` to show the SSL/TLS configuration tab (mode + CA/client cert/key) in the connection modal. The values are forwarded to the plugin as `ssl_mode`, `ssl_ca`, `ssl_cert`, and `ssl_key` in `ConnectionParams`. Network drivers only. Also accepted as camelCase `supportsSsl`. Defaults to `false`. |
 | `query_timeout` | bool | `true` when the driver honours `query_timeout_secs` — stops a statement on the server once the limit passes. Shows the query-timeout field in the connection modal. Built-in PostgreSQL, MySQL and SQLite set this; plugins that can cancel a running statement should opt in. Defaults to `false`. |
+| `optimistic_concurrency` | bool | `true` when the driver checks optional `expected_values` in `update_record` and returns `0` affected rows if any checked column changed or the row was deleted on the server. Built-in PostgreSQL, MySQL and SQLite set this. Plugins that omit it default to `false` and get a best-effort SQL preflight check when using a generic SQL dialect, or `0`-row conflict reporting otherwise. |
 | `socks5_proxy` | bool | `true` when the driver sends every database connection through the SOCKS5 proxy the host passes in `socks5_proxy_host` / `socks5_proxy_port` (and `socks5_proxy_username` / `socks5_proxy_password` when set). With SSH enabled, the host then opens a dynamic forward instead of rewriting `host` / `port`, so a connection that names several endpoints (an SRV seedlist, a replica set) reaches all of them. Also accepted as camelCase `socks5Proxy`. Defaults to `false`. See [SSH Tunnels through a SOCKS5 Proxy](#ssh-tunnels-through-a-socks5-proxy). |
 
 For drivers with several URL forms, declare the single example as the placeholder and add selectable presets:
@@ -1818,6 +1819,8 @@ Update a single field in a row.
   "new_val": "Robert"
 }
 ```
+
+When the plugin declares `capabilities.optimistic_concurrency: true`, the host also passes an optional `"expected_values": { "name": "Bob" }` map containing the original loaded values of comparable edited columns. The driver should restrict the update with those expected values (using `IS NULL` for `null`) and return `0` affected rows when no row matched.
 
 **Result:** Number of affected rows (e.g. `1`), or an error.
 

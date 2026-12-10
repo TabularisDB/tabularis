@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 import {useTranslation} from 'react-i18next';
 import {isBooleanColumnType} from '@/utils/boolean';
+import {isOptimisticComparableValue} from '@/utils/gridConflicts';
 import {
     useReactTable,
     getCoreRowModel,
@@ -1824,15 +1825,29 @@ export const DataGrid = React.memo(function DataGrid({
 
             // Legacy immediate update
             try {
-                await client.call('update_record', {
+                const colMeta = columnMetadata?.find((c) => c.name === colName);
+                const expectedValues =
+                    isOptimisticComparableValue(originalValue, colMeta) && !(colName in pkMapVal)
+                        ? {[colName]: originalValue}
+                        : undefined;
+                const affected = await client.call('update_record', {
                     connectionId,
                     table: tableName,
                     pkMap: pkMapVal,
                     colName,
                     newVal: value,
+                    ...(expectedValues ? {expectedValues} : {}),
                     ...(activeSchema ? {schema: activeSchema} : {}),
                     ...(database ? {database} : {}),
                 });
+                if (affected === 0) {
+                    showAlert(t('dataGrid.conflict.immediateZeroAffected'), {
+                        title: t('common.error'),
+                        kind: 'warning',
+                    });
+                    closeEditor();
+                    return;
+                }
                 if (onRefresh) onRefresh();
             } catch (e) {
                 console.error('Update failed:', e);
@@ -1861,6 +1876,7 @@ export const DataGrid = React.memo(function DataGrid({
         t,
         guardProductionWrite,
         client,
+        columnMetadata,
     ]);
 
     const handleKeyDown = useCallback(

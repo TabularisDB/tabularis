@@ -17,6 +17,8 @@ export function registerPendingEditorFlush(flush: PendingFlush): () => void {
 }
 
 /** Hands every held-back editor change to its owner now. */
+export * from './gridConflicts';
+
 export function flushPendingEditorChanges(): void {
     for (const flush of Array.from(pendingFlushes)) {
         flush();

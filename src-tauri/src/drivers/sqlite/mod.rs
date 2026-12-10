@@ -513,6 +513,27 @@ pub async fn update_record(
     new_val: serde_json::Value,
     max_blob_size: u64,
 ) -> Result<u64, String> {
+    update_record_with_expected(
+        params,
+        table,
+        pk_map,
+        col_name,
+        new_val,
+        None,
+        max_blob_size,
+    )
+    .await
+}
+
+pub async fn update_record_with_expected(
+    params: &ConnectionParams,
+    table: &str,
+    pk_map: &HashMap<String, serde_json::Value>,
+    col_name: &str,
+    new_val: serde_json::Value,
+    expected_values: Option<&HashMap<String, serde_json::Value>>,
+    max_blob_size: u64,
+) -> Result<u64, String> {
     if is_generated_column(params, table, col_name).await? {
         return Err(format!("Cannot update generated column: {col_name}"));
     }
@@ -555,8 +576,9 @@ pub async fn update_record(
         _ => return Err("Unsupported Value type".into()),
     }
 
+    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
     qb.push(" WHERE ");
-    sqlite_push_pk_where(&mut qb, pk_map)?;
+    sqlite_push_pk_where(&mut qb, &where_map)?;
 
     let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
     Ok(result.rows_affected())
@@ -1167,6 +1189,7 @@ impl SqliteDriver {
                     column_stats: false,
                     query_classification: false,
                     query_timeout: true,
+                    optimistic_concurrency: true,
                     alter_column: false,
                     create_foreign_keys: false,
                     no_connection_required: false,
@@ -1492,6 +1515,29 @@ impl DatabaseDriver for SqliteDriver {
         max_blob_size: u64,
     ) -> Result<u64, String> {
         update_record(params, table, pk_map, col_name, new_val, max_blob_size).await
+    }
+
+    async fn update_record_with_expected(
+        &self,
+        params: &crate::models::ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        _schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        update_record_with_expected(
+            params,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            expected_values,
+            max_blob_size,
+        )
+        .await
     }
 
     async fn delete_record(

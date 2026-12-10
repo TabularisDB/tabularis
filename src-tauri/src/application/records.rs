@@ -35,6 +35,7 @@ pub enum RecordCommand {
         pk_map: HashMap<String, Value>,
         col_name: String,
         new_val: Value,
+        expected_values: Option<HashMap<String, Value>>,
         schema: Option<String>,
         database: Option<String>,
     },
@@ -108,6 +109,7 @@ pub async fn execute(
             pk_map,
             col_name,
             new_val,
+            expected_values,
             schema,
             database,
         } => serde_json::to_value(
@@ -119,6 +121,7 @@ pub async fn execute(
                 pk_map,
                 col_name,
                 new_val,
+                expected_values,
                 schema,
                 database,
             )
@@ -218,6 +221,7 @@ pub async fn update_record(
     pk_map: HashMap<String, Value>,
     col_name: String,
     mut new_val: Value,
+    expected_values: Option<HashMap<String, Value>>,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
@@ -230,6 +234,9 @@ pub async fn update_record(
     );
     let max_blob_size = max_blob_size(runtime);
     reject_server_file_refs(session_id, pk_map.values())?;
+    if let Some(ref expected) = expected_values {
+        reject_server_file_refs(session_id, expected.values())?;
+    }
     let upload = resolve_upload_value(
         runtime.paths.data_dir(),
         session_id,
@@ -245,12 +252,13 @@ pub async fn update_record(
     apply_database(&mut params.database, database);
     let result = driver_for(&params)
         .await?
-        .update_record(
+        .update_record_with_expected(
             &params,
             &table,
             &pk_map,
             &col_name,
             new_val,
+            expected_values.as_ref(),
             schema.as_deref(),
             max_blob_size,
         )

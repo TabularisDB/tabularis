@@ -1310,6 +1310,8 @@ struct UpdateRecordRequest {
     pk_map: std::collections::HashMap<String, Value>,
     col_name: String,
     new_val: Value,
+    #[serde(default)]
+    expected_values: Option<std::collections::HashMap<String, Value>>,
     schema: Option<String>,
     database: Option<String>,
 }
@@ -3822,6 +3824,7 @@ fn decode_record_command(command: RecordRpcCommand, body: &[u8]) -> Result<Recor
                 pk_map: request.pk_map,
                 col_name: request.col_name,
                 new_val: request.new_val,
+                expected_values: request.expected_values,
                 schema: request.schema,
                 database: request.database,
             }

@@ -492,6 +492,86 @@ async fn test_generated_table_columns_are_not_inserted_or_updated() {
     crate::pool_manager::close_pool(&params).await;
 }
 
+#[tokio::test]
+async fn update_record_with_expected_detects_conflicts_and_deletions() {
+    let (params, _file) = setup_test_db().await;
+    let path = params.database.primary().to_string();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .expect("connect to test DB");
+
+    sqlx::query("ALTER TABLE users ADD COLUMN note TEXT")
+        .execute(&pool)
+        .await
+        .expect("add nullable note column");
+
+    let mut pk_alice = HashMap::new();
+    pk_alice.insert("id".to_string(), serde_json::json!(1));
+    let expected_alice = HashMap::from([
+        ("name".to_string(), serde_json::json!("Alice")),
+        ("note".to_string(), serde_json::Value::Null),
+    ]);
+
+    // Non-conflicting update matching expected value and IS NULL succeeds with 1 row.
+    let updated = super::update_record_with_expected(
+        &params,
+        "users",
+        &pk_alice,
+        "name",
+        serde_json::json!("Alicia"),
+        Some(&expected_alice),
+        1024,
+    )
+    .await
+    .expect("non-conflicting update should run");
+    assert_eq!(updated, 1);
+
+    // Stale expected value after server change returns 0 and leaves DB untouched.
+    let conflict = super::update_record_with_expected(
+        &params,
+        "users",
+        &pk_alice,
+        "name",
+        serde_json::json!("Alice-Overwrite"),
+        Some(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!("Alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("conflicting update should not error");
+    assert_eq!(conflict, 0);
+
+    let persisted: (String,) = sqlx::query_as("SELECT name FROM users WHERE id = 1")
+        .fetch_one(&pool)
+        .await
+        .expect("read user 1");
+    assert_eq!(persisted.0, "Alicia");
+
+    // Deleted row returns 0 affected rows.
+    let deleted_pk = HashMap::from([("id".to_string(), serde_json::json!(999))]);
+    let missing = super::update_record_with_expected(
+        &params,
+        "users",
+        &deleted_pk,
+        "name",
+        serde_json::json!("Ghost"),
+        Some(&HashMap::from([(
+            "name".to_string(),
+            serde_json::json!("Gone"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("missing row returns 0");
+    assert_eq!(missing, 0);
+
+    pool.close().await;
+    crate::pool_manager::close_pool(&params).await;
+}
+
 mod sqlite_push_pk_where_tests {
     use super::*;
 

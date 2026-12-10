@@ -1460,6 +1460,7 @@ pub async fn delete_record<R: Runtime>(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn update_record<R: Runtime>(
     app: AppHandle<R>,
@@ -1468,6 +1469,7 @@ pub async fn update_record<R: Runtime>(
     pk_map: std::collections::HashMap<String, serde_json::Value>,
     col_name: String,
     new_val: serde_json::Value,
+    expected_values: Option<std::collections::HashMap<String, serde_json::Value>>,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
@@ -1479,6 +1481,7 @@ pub async fn update_record<R: Runtime>(
         pk_map,
         col_name,
         new_val,
+        expected_values,
         schema,
         database,
     )

@@ -1686,6 +1686,42 @@ impl DatabaseDriver for RpcDriver {
         serde_json::from_value(res).map_err(|e| e.to_string())
     }
 
+    async fn update_record_with_expected(
+        &self,
+        params: &ConnectionParams,
+        table: &str,
+        pk_map: &std::collections::HashMap<String, serde_json::Value>,
+        col_name: &str,
+        new_val: serde_json::Value,
+        expected_values: Option<&std::collections::HashMap<String, serde_json::Value>>,
+        schema: Option<&str>,
+        max_blob_size: u64,
+    ) -> Result<u64, String> {
+        if self.manifest.capabilities.optimistic_concurrency {
+            if let Some(expected) = expected_values {
+                let res = self
+                    .process
+                    .call(
+                        "update_record",
+                        json!({
+                            "params": self.with_primary_database(params),
+                            "table": table,
+                            "pk_map": pk_map,
+                            "col_name": col_name,
+                            "new_val": new_val,
+                            "expected_values": expected,
+                            "schema": schema,
+                            "max_blob_size": max_blob_size
+                        }),
+                    )
+                    .await?;
+                return serde_json::from_value(res).map_err(|e| e.to_string());
+            }
+        }
+        self.update_record(params, table, pk_map, col_name, new_val, schema, max_blob_size)
+            .await
+    }
+
     async fn delete_record(
         &self,
         params: &ConnectionParams,

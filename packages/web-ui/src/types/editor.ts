@@ -1,5 +1,5 @@
 import type {ForeignKey} from './schema';
-import type {GridHistory} from '@/utils/gridUndo';
+import type {GridHistory, PendingOriginalValuesMap} from '@/utils/gridUndo';
 import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import type {LinkedFileRef} from './linkedFolders';
 
@@ -133,6 +133,8 @@ export interface Tab {
     connectionId: string;
     flowState?: FlowState;
     pendingChanges?: Record<string, {pkOriginalValue: unknown; changes: Record<string, unknown>}>;
+    /** Pre-edit column values captured per serialized row key for conflict detection. */
+    pendingOriginalValues?: PendingOriginalValuesMap;
     gridHistory?: GridHistory;
     pendingDeletions?: Record<string, unknown>; // Map of stringified PK -> original PK value
     pendingInsertions?: Record<string, PendingInsertion>; // Map of tempId -> pending insertion
