@@ -1,5 +1,6 @@
 import type {ForeignKey} from './schema';
 import type {GridHistory} from '@/utils/gridUndo';
+import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import type {LinkedFileRef} from './linkedFolders';
 
 export type {ForeignKey};
@@ -105,7 +106,14 @@ export type AutoRefreshInterval = 0 | 5000 | 10000 | 30000 | 60000;
 export interface Tab {
     id: string;
     title: string;
-    type: 'console' | 'table' | 'query_builder' | 'notebook' | 'users' | 'plugin-workspace';
+    type:
+        | 'console'
+        | 'table'
+        | 'query_builder'
+        | 'notebook'
+        | 'users'
+        | 'sessions'
+        | 'plugin-workspace';
     query: string;
     result: QueryResult | null;
     error: string;
@@ -133,6 +141,8 @@ export interface Tab {
     filterClause?: string; // SQL WHERE clause (without "WHERE")
     sortClause?: string; // SQL ORDER BY clause (without "ORDER BY")
     limitClause?: number; // SQL LIMIT value
+    structuredFilters?: StructuredFilter[];
+    filterCombinator?: FilterCombinator;
     // Grid shows columns as rows and records as columns (#561)
     transposed?: boolean;
     pageSize?: number; // Per-tab rows-per-page override; 0 = fetch all rows (no pagination); unset = follow the global setting

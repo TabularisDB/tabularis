@@ -14,11 +14,12 @@ use crate::drivers::driver_trait::{
     BatchProgressFn, DatabaseDriver, DatabaseSqlCapabilities, DatabaseSqlExportOptions,
     DatabaseSqlExportResult, DatabaseSqlImportResult, PluginManifest,
 };
+use crate::drivers::driver_trait::{CopyInsertOutcome, CopyRows};
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DatabaseSelection, DbPrivilegeCatalog, DbUserInfo, ExplainQueryOutput, ForeignKey, Index,
-    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, TableColumn, TableInfo,
-    TableSchema, TriggerInfo, ViewInfo,
+    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, ServerSession, TableColumn,
+    TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
 use crate::plugins::connection_metadata::{ConnectionMetadataCache, ConnectionMetadataOverrides};
 use crate::plugins::rpc::{
@@ -1541,6 +1542,55 @@ impl DatabaseDriver for RpcDriver {
         states.get(session_id).copied()
     }
 
+    async fn read_rows(
+        &self,
+        params: &ConnectionParams,
+        query: &str,
+        limit: u32,
+        page: u32,
+        schema: Option<&str>,
+        session_id: &str,
+    ) -> Result<CopyRows, String> {
+        if !self.manifest.capabilities.table_copy {
+            return Err("This plugin does not support table copy".to_string());
+        }
+        let res = self
+            .process
+            .call(
+                "read_rows",
+                json!({
+                    "params": self.with_primary_database(params), "query": query,
+                    "limit": limit, "page": page, "schema": schema, "session_id": session_id,
+                }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn insert_records(
+        &self,
+        params: &ConnectionParams,
+        table: &str,
+        schema: Option<&str>,
+        rows: Vec<serde_json::Map<String, Value>>,
+        skip_conflicts: bool,
+    ) -> Result<CopyInsertOutcome, String> {
+        if !self.manifest.capabilities.table_copy {
+            return Err("This plugin does not support table copy".to_string());
+        }
+        let res = self
+            .process
+            .call(
+                "insert_records",
+                json!({
+                    "params": self.with_primary_database(params), "table": table, "schema": schema,
+                    "rows": rows, "on_conflict": if skip_conflicts { "skip" } else { "fail" },
+                }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
     async fn release_session(&self, session_id: &str) {
         plugin_session_states()
             .lock()
@@ -2086,6 +2136,54 @@ impl DatabaseDriver for RpcDriver {
             )
             .await?;
         serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn list_server_sessions(
+        &self,
+        params: &ConnectionParams,
+    ) -> Result<Vec<ServerSession>, String> {
+        let res = self
+            .process
+            .call(
+                "list_server_sessions",
+                json!({ "params": self.with_primary_database(params) }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn cancel_server_session(
+        &self,
+        params: &ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        self.process
+            .call(
+                "cancel_server_session",
+                json!({
+                    "params": self.with_primary_database(params),
+                    "session_id": session_id
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn terminate_server_session(
+        &self,
+        params: &ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        self.process
+            .call(
+                "terminate_server_session",
+                json!({
+                    "params": self.with_primary_database(params),
+                    "session_id": session_id
+                }),
+            )
+            .await?;
+        Ok(())
     }
 
     async fn get_db_user_grants(

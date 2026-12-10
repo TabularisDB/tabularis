@@ -25,6 +25,11 @@ export interface PluginSecretFieldState {
  * `packages/web-ui/src/contexts/PluginSlotProvider.tsx` and related renderers.
  */
 export type SlotContextMap = {
+    'connection-modal.actions': {
+        driver: string;
+        connectionName: string;
+        onConnectionCreated: () => void | Promise<void>;
+    };
     'connection-modal.setup': {
         driver: string;
         connectionId: string | null;

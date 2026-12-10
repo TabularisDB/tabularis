@@ -60,6 +60,12 @@ interface SqlEditorWrapperProps {
     /** Run the whole editor content (Mod+Shift+Enter). */
     onRunAll?: () => void;
     /**
+     * Run the statement under the cursor, then move the cursor to the next
+     * statement (remappable `run_statement_and_advance` shortcut). Editors
+     * that don't pass it leave the key combination to Monaco.
+     */
+    onRunStatementAndAdvance?: () => void;
+    /**
      * Shows a run button in the gutter beside each statement and calls this
      * with the statement's SQL when one is clicked. Requires `dialect`; omit
      * to keep the gutter empty.
@@ -140,6 +146,7 @@ const SqlEditorInternal = ({
     options,
     dialect,
     onRunAll,
+    onRunStatementAndAdvance,
     onRunStatement,
     onRunContextChange,
     foldPreview = false,
@@ -167,6 +174,8 @@ const SqlEditorInternal = ({
     onRunRef.current = onRun;
     const onRunAllRef = useRef(onRunAll);
     onRunAllRef.current = onRunAll;
+    const onRunStatementAndAdvanceRef = useRef(onRunStatementAndAdvance);
+    onRunStatementAndAdvanceRef.current = onRunStatementAndAdvance;
     const onRunStatementRef = useRef(onRunStatement);
     onRunStatementRef.current = onRunStatement;
     const statementRunButtons = onRunStatement !== undefined && dialect !== undefined;
@@ -824,6 +833,17 @@ const SqlEditorInternal = ({
                 e.preventDefault();
                 e.stopPropagation();
                 editor.trigger('keyboard', 'editor.action.triggerSuggest', {});
+                return;
+            }
+
+            const runStatementAndAdvance = onRunStatementAndAdvanceRef.current;
+            if (
+                runStatementAndAdvance &&
+                matchesShortcutRef.current(e.browserEvent, 'run_statement_and_advance')
+            ) {
+                e.preventDefault();
+                e.stopPropagation();
+                runStatementAndAdvance();
                 return;
             }
 

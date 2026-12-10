@@ -1275,6 +1275,53 @@ describe('SqlEditorWrapper', () => {
         expect(trigger).not.toHaveBeenCalled();
     });
 
+    describe('Run statement and move to next shortcut', () => {
+        const pressRunAndAdvance = (onRunStatementAndAdvance?: () => void) => {
+            matchesShortcutMock.mockImplementation(
+                (_event, id) => id === 'run_statement_and_advance',
+            );
+            render(
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    onRunStatementAndAdvance={onRunStatementAndAdvance}
+                    editorKey="run-and-advance"
+                />,
+                {wrapper},
+            );
+            const {keyDownHandlers} = mountCapturedEditor();
+            const event = {
+                browserEvent: new KeyboardEvent('keydown', {
+                    key: 'Enter',
+                    shiftKey: true,
+                    altKey: true,
+                }),
+                preventDefault: vi.fn(),
+                stopPropagation: vi.fn(),
+            };
+            keyDownHandlers[0](event);
+            return event;
+        };
+
+        it('calls the handler and keeps the key from Monaco', () => {
+            const onRunStatementAndAdvance = vi.fn();
+            const event = pressRunAndAdvance(onRunStatementAndAdvance);
+
+            expect(onRunStatementAndAdvance).toHaveBeenCalledOnce();
+            expect(event.preventDefault).toHaveBeenCalledOnce();
+            expect(event.stopPropagation).toHaveBeenCalledOnce();
+            expect(mockOnRun).not.toHaveBeenCalled();
+        });
+
+        it('leaves the key to Monaco in editors without the handler', () => {
+            const event = pressRunAndAdvance();
+
+            expect(event.preventDefault).not.toHaveBeenCalled();
+            expect(event.stopPropagation).not.toHaveBeenCalled();
+        });
+    });
+
     it('leaves the unified palette shortcut available to Monaco chords', () => {
         matchesShortcutMock.mockImplementation((_event, id) => id === 'command_palette');
         render(
