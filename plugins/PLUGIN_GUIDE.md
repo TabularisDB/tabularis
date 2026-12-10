@@ -1521,7 +1521,7 @@ Execute a SQL query and return results.
 ```json
 {
   "params": ConnectionParams,
-  "query": "SELECT * FROM users",
+  "query": "SELECT * FROM users u",
   "limit": 100,
   "page": 1,
   "schema": null
@@ -1542,7 +1542,7 @@ Execute a SQL query and return results.
   "pagination": { "page": 1, "page_size": 100, "total_rows": 1, "has_more": false },
   "column_sources": [
     { "schema": "public", "table": "users", "column": "id", "table_alias": "u" },
-    { "schema": "public", "table": "users", "column": "name" },
+    { "schema": "public", "table": "users", "column": "name", "table_alias": "u" },
     null
   ],
   "server_time_ms": 10.5,
@@ -1557,7 +1557,7 @@ Execute a SQL query and return results.
 | Entry | Meaning |
 |-------|---------|
 | `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
-| `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal). It stays read-only. |
+| `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
 
 If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
