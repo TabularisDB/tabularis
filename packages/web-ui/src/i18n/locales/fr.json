@@ -3345,7 +3345,16 @@
     "targetColumnPlaceholder": "Choisir la cible...",
     "skipColumn": "Ignorer (ne pas importer)",
     "createNewColumn": "Créer une nouvelle colonne",
-    "typePlaceholder": "Type"
+    "typePlaceholder": "Type",
+    "rowMode": "Lignes existantes",
+    "rowModeInsert": "Insérer chaque ligne (une clé en double échoue)",
+    "rowModeUpdate": "Mettre à jour les lignes dont la clé existe, ignorer le reste",
+    "rowModeUpsert": "Mettre à jour les lignes dont la clé existe, insérer le reste",
+    "rowModeSkip": "Insérer les nouvelles lignes, ignorer celles dont la clé existe",
+    "matchKey": "Faire correspondre les lignes par",
+    "matchKeyOption": "Clé ({{columns}})",
+    "keyNotMapped": "Associez la ou les colonnes clés {{columns}} pour faire correspondre les lignes",
+    "successByKey": "{{inserted}} insérées, {{updated}} mises à jour, {{skipped}} ignorées dans \"{{table}}\""
   },
   "aiActivity": {
     "title": "Activité IA",

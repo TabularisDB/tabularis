@@ -1082,6 +1082,69 @@ pub trait DatabaseDriver: Send + Sync {
     /// connections have nothing to do.
     async fn release_session(&self, _session_id: &str) {}
 
+    /// Runs `queries` in one transaction: either all of them apply, or none
+    /// does and the first failure is returned. Returns one result per query.
+    ///
+    /// The default opens the transaction under a session of its own
+    /// ([`Self::execute_batch_in_session`]) and ends it with `COMMIT` or
+    /// `ROLLBACK`, so it needs a driver that keeps a session's connection while
+    /// its transaction is open. A driver that does not is refused after the
+    /// `BEGIN`, before any of `queries` runs. Drivers that run a whole batch on
+    /// one connection override this to stop at the first failure.
+    async fn execute_in_transaction(
+        &self,
+        params: &ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+    ) -> Result<Vec<QueryResult>, String> {
+        let session = format!("transaction-{}", uuid::Uuid::new_v4());
+        let begin = match self.manifest().capabilities.sql_dialect {
+            Some(SqlDialect::Mssql) => "BEGIN TRANSACTION",
+            _ => "BEGIN",
+        };
+        let outcome = async {
+            let (_, in_transaction) = self
+                .execute_query_in_session(params, begin, None, 1, schema, Some(&session))
+                .await?;
+            if !in_transaction {
+                return Err(format!(
+                    "{} keeps no transaction open across statements",
+                    self.manifest().name
+                ));
+            }
+            let (results, _) = self
+                .execute_batch_in_session(params, queries, None, 1, schema, Some(&session), None)
+                .await?;
+            let mut applied = Vec::with_capacity(results.len());
+            for statement in results {
+                match (statement.result, statement.error) {
+                    (Some(result), None) => applied.push(result),
+                    (_, error) => {
+                        let error =
+                            error.unwrap_or_else(|| "A statement produced no result".into());
+                        let _ = self
+                            .execute_query_in_session(
+                                params,
+                                "ROLLBACK",
+                                None,
+                                1,
+                                schema,
+                                Some(&session),
+                            )
+                            .await;
+                        return Err(error);
+                    }
+                }
+            }
+            self.execute_query_in_session(params, "COMMIT", None, 1, schema, Some(&session))
+                .await?;
+            Ok(applied)
+        }
+        .await;
+        self.release_session(&session).await;
+        outcome
+    }
+
     /// Lossless page of a `SELECT`, for table-to-table copy. Only called when
     /// `capabilities.table_copy` is set. `session_id` pins one snapshot (and
     /// one cursor) across pages; the caller releases it with

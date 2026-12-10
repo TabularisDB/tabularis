@@ -3266,7 +3266,16 @@
     "targetColumnPlaceholder": "Ziel wählen...",
     "skipColumn": "Überspringen (nicht importieren)",
     "createNewColumn": "Neue Spalte erstellen",
-    "typePlaceholder": "Typ"
+    "typePlaceholder": "Typ",
+    "rowMode": "Vorhandene Zeilen",
+    "rowModeInsert": "Jede Zeile einfügen (doppelter Schlüssel schlägt fehl)",
+    "rowModeUpdate": "Zeilen mit vorhandenem Schlüssel aktualisieren, Rest ignorieren",
+    "rowModeUpsert": "Zeilen mit vorhandenem Schlüssel aktualisieren, Rest einfügen",
+    "rowModeSkip": "Neue Zeilen einfügen, Zeilen mit vorhandenem Schlüssel überspringen",
+    "matchKey": "Zeilen abgleichen über",
+    "matchKeyOption": "Schlüssel ({{columns}})",
+    "keyNotMapped": "Ordne die Schlüsselspalte(n) {{columns}} zu, um Zeilen abzugleichen",
+    "successByKey": "{{inserted}} eingefügt, {{updated}} aktualisiert, {{skipped}} übersprungen in \"{{table}}\""
   },
   "aiActivity": {
     "title": "KI-Aktivität",

@@ -3334,7 +3334,16 @@
     "targetColumnPlaceholder": "Pumili ng target...",
     "skipColumn": "Laktawan (huwag i-import)",
     "createNewColumn": "Gumawa ng bagong column",
-    "typePlaceholder": "Uri"
+    "typePlaceholder": "Uri",
+    "rowMode": "Mga umiiral na row",
+    "rowModeInsert": "Ipasok ang bawat row (pumapalya kapag duplicate ang key)",
+    "rowModeUpdate": "I-update ang mga row na may umiiral na key, huwag pansinin ang iba",
+    "rowModeUpsert": "I-update ang mga row na may umiiral na key, ipasok ang iba",
+    "rowModeSkip": "Ipasok ang mga bagong row, laktawan ang may umiiral na key",
+    "matchKey": "Itugma ang mga row ayon sa",
+    "matchKeyOption": "Key ({{columns}})",
+    "keyNotMapped": "I-map ang key column {{columns}} para maitugma ang mga row",
+    "successByKey": "{{inserted}} naipasok, {{updated}} na-update, {{skipped}} nilaktawan sa \"{{table}}\""
   },
   "aiActivity": {
     "title": "AI Activity",

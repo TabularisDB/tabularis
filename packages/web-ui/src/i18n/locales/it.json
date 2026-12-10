@@ -3302,7 +3302,16 @@
     "targetColumnPlaceholder": "Scegli destinazione...",
     "skipColumn": "Salta (non importare)",
     "createNewColumn": "Crea nuova colonna",
-    "typePlaceholder": "Tipo"
+    "typePlaceholder": "Tipo",
+    "rowMode": "Righe esistenti",
+    "rowModeInsert": "Inserisci ogni riga (una chiave duplicata fallisce)",
+    "rowModeUpdate": "Aggiorna le righe la cui chiave esiste, ignora le altre",
+    "rowModeUpsert": "Aggiorna le righe la cui chiave esiste, inserisci le altre",
+    "rowModeSkip": "Inserisci le righe nuove, salta quelle la cui chiave esiste",
+    "matchKey": "Abbina le righe per",
+    "matchKeyOption": "Chiave ({{columns}})",
+    "keyNotMapped": "Mappa la/e colonna/e chiave {{columns}} per abbinare le righe",
+    "successByKey": "{{inserted}} inserite, {{updated}} aggiornate, {{skipped}} saltate in \"{{table}}\""
   },
   "aiActivity": {
     "title": "Attività AI",

@@ -284,6 +284,7 @@ pub async fn get_indexes(
         let name: String = idx_row.try_get("name").unwrap_or_default();
         let unique: i32 = idx_row.try_get("unique").unwrap_or(0);
         let origin: String = idx_row.try_get("origin").unwrap_or_default(); // pk for primary key
+        let partial: i32 = idx_row.try_get("partial").unwrap_or(0);
 
         let info_rows = sqlx::query("SELECT * FROM pragma_index_info(?1)")
             .bind(&name)
@@ -315,6 +316,7 @@ pub async fn get_indexes(
                 is_primary: origin == "pk",
                 seq_in_index: seqno,
                 is_expression,
+                is_partial: partial > 0,
             });
         }
     }
@@ -923,6 +925,37 @@ pub async fn execute_batch(
     Ok(results)
 }
 
+/// Runs `queries` in one transaction on one connection. At the first failure
+/// the transaction is rolled back and that error is returned; if the rollback
+/// fails too, the connection is closed rather than pooled.
+pub async fn execute_in_transaction(
+    params: &ConnectionParams,
+    queries: &[String],
+) -> Result<Vec<crate::models::QueryResult>, String> {
+    let mut run = acquire_sqlite_run(params).await?;
+    run.exec_within_query_timeout(params, "BEGIN", None, 1)
+        .await??;
+    let mut results = Vec::with_capacity(queries.len());
+    for query in queries {
+        match run.exec_within_query_timeout(params, query, None, 1).await {
+            Ok(Ok(result)) => results.push(result),
+            Ok(Err(error)) | Err(error) => {
+                if let Ok(Ok(_)) = run
+                    .exec_within_query_timeout(params, "ROLLBACK", None, 1)
+                    .await
+                {
+                    run.release().await;
+                }
+                return Err(error);
+            }
+        }
+    }
+    run.exec_within_query_timeout(params, "COMMIT", None, 1)
+        .await??;
+    run.release().await;
+    Ok(results)
+}
+
 pub async fn get_views(params: &ConnectionParams) -> Result<Vec<ViewInfo>, String> {
     log::debug!("SQLite: Fetching views for database: {}", params.database);
     let pool = get_sqlite_pool(params).await?;
@@ -1458,6 +1491,15 @@ impl DatabaseDriver for SqliteDriver {
         on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
     ) -> Result<Vec<crate::models::BatchStatementResult>, String> {
         execute_batch(params, queries, limit, page, on_progress).await
+    }
+
+    async fn execute_in_transaction(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        _schema: Option<&str>,
+    ) -> Result<Vec<crate::models::QueryResult>, String> {
+        execute_in_transaction(params, queries).await
     }
 
     async fn explain_query(

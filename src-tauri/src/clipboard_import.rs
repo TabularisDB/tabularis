@@ -1,3 +1,4 @@
+use crate::application::import_row_modes::{self, Batch, RowMode};
 use crate::drivers::sql_syntax::{quote_string_literal, BooleanLiterals, LiteralStyle, SqlSyntax};
 use crate::models::TableColumn;
 use crate::{drivers::driver_trait::DatabaseDriver, models::ColumnDefinition};
@@ -17,6 +18,13 @@ pub struct ClipboardImportRequest {
     /// inserting rows. Only applied when `create_table` is false.
     #[serde(default)]
     pub add_columns: Vec<ColumnDefinition>,
+    /// What to do with rows whose key exists. Anything but `insert` needs an
+    /// existing table (`create_table` false, or `if_exists` append).
+    #[serde(default)]
+    pub row_mode: RowMode,
+    /// The primary or unique key that `row_mode` matches rows by.
+    #[serde(default)]
+    pub key_columns: Vec<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -30,6 +38,8 @@ pub enum IfExistsStrategy {
 #[derive(Serialize, Debug)]
 pub struct ClipboardImportResult {
     pub rows_inserted: usize,
+    pub rows_updated: usize,
+    pub rows_skipped: usize,
     pub table_created: bool,
 }
 
@@ -135,8 +145,19 @@ fn row_to_values_clause(
     boolean_style: BooleanLiterals,
     literal_style: LiteralStyle,
 ) -> String {
-    let values: Vec<String> = row
-        .iter()
+    format!(
+        "({})",
+        row_literals(row, boolean_columns, boolean_style, literal_style).join(", ")
+    )
+}
+
+fn row_literals(
+    row: &[Option<String>],
+    boolean_columns: &[bool],
+    boolean_style: BooleanLiterals,
+    literal_style: LiteralStyle,
+) -> Vec<String> {
+    row.iter()
         .enumerate()
         .map(|(i, cell)| match cell {
             None => "NULL".to_string(),
@@ -146,8 +167,7 @@ fn row_to_values_clause(
                 _ => escape_sql_string(v, literal_style),
             },
         })
-        .collect();
-    format!("({})", values.join(", "))
+        .collect()
 }
 
 /// The driver's declared identifier quote, for static and dynamic drivers alike
@@ -177,6 +197,12 @@ pub async fn import_with_runtime(
     req: ClipboardImportRequest,
 ) -> Result<ClipboardImportResult, String> {
     crate::application::read_only::ensure_writable(runtime, &req.connection_id)?;
+    if req.row_mode != RowMode::Insert
+        && req.create_table
+        && !matches!(req.if_exists, IfExistsStrategy::Append)
+    {
+        return Err("Updating, upserting or skipping rows needs an existing table".to_string());
+    }
     log::info!(
         "Clipboard import: table='{}', rows={}, create_table={}",
         req.table_name,
@@ -288,6 +314,8 @@ async fn insert_rows(
     if req.rows.is_empty() {
         return Ok(ClipboardImportResult {
             rows_inserted: 0,
+            rows_updated: 0,
+            rows_skipped: 0,
             table_created,
         });
     }
@@ -310,6 +338,17 @@ async fn insert_rows(
     let boolean_style = syntax.boolean_literals.unwrap_or(BooleanLiterals::Keywords);
     let literal_style = syntax.string_escape;
     const BATCH_SIZE: usize = 500;
+    if req.row_mode != RowMode::Insert {
+        let literals: Vec<Vec<String>> = req
+            .rows
+            .iter()
+            .map(|r| row_literals(r, &boolean_columns, boolean_style, literal_style))
+            .collect();
+        return write_rows_by_key(
+            drv, params, req, schema_ref, tbl_ref, quote, &literals, BATCH_SIZE,
+        )
+        .await;
+    }
     let mut rows_inserted = 0;
 
     for chunk in req.rows.chunks(BATCH_SIZE) {
@@ -343,8 +382,98 @@ async fn insert_rows(
     );
     Ok(ClipboardImportResult {
         rows_inserted,
+        rows_updated: 0,
+        rows_skipped: 0,
         table_created,
     })
+}
+
+/// Writes the rows of an import into an existing table in `req.row_mode`
+/// (see [`import_row_modes`]), each batch in one transaction that first
+/// counts the batch's rows whose key exists.
+#[allow(clippy::too_many_arguments)]
+async fn write_rows_by_key(
+    drv: &dyn DatabaseDriver,
+    params: &crate::models::ConnectionParams,
+    req: &ClipboardImportRequest,
+    schema_ref: Option<&str>,
+    tbl_ref: &str,
+    quote: &str,
+    literals: &[Vec<String>],
+    batch_size: usize,
+) -> Result<ClipboardImportResult, String> {
+    let table_columns = drv
+        .get_columns(params, &req.table_name, schema_ref)
+        .await
+        .map_err(|e| format!("Failed to read the columns of the table: {e}"))?;
+    let indexes = drv
+        .get_indexes(params, &req.table_name, schema_ref)
+        .await
+        .map_err(|e| format!("Failed to read the keys of the table: {e}"))?;
+    let keys = import_row_modes::unique_keys(&table_columns, &indexes);
+    let names: Vec<String> = req.columns.iter().map(|c| c.name.clone()).collect();
+    let key = import_row_modes::check(req.row_mode, &req.key_columns, &names, &keys, &req.rows)?;
+    let dialect = drv.manifest().capabilities.sql_dialect;
+    let strategy = import_row_modes::strategy(
+        dialect,
+        keys.len() == 1 && import_row_modes::has_one_unique_index(&table_columns, &indexes),
+    );
+    let columns: Vec<String> = names.iter().map(|n| quote_identifier(n, quote)).collect();
+
+    let (mut inserted, mut updated, mut skipped) = (0, 0, 0);
+    for (n, rows) in literals.chunks(batch_size).enumerate() {
+        let batch = Batch {
+            table: tbl_ref,
+            columns: &columns,
+            key: &key,
+            rows,
+        };
+        let mut statements = vec![import_row_modes::count_existing(&batch)];
+        statements.extend(import_row_modes::write_statements(
+            req.row_mode,
+            strategy,
+            dialect,
+            &batch,
+        ));
+        let results = drv
+            .execute_in_transaction(params, &statements, schema_ref)
+            .await
+            .map_err(|e| {
+                format!(
+                    "Failed to import rows (batch starting at row {}): {e}",
+                    n * batch_size + 1
+                )
+            })?;
+        let existing = results
+            .first()
+            .and_then(|r| r.rows.first())
+            .and_then(|row| row.first())
+            .and_then(count_value)
+            .ok_or_else(|| "Could not read how many rows of the batch exist".to_string())?;
+        let (i, u, s) = import_row_modes::counts(req.row_mode, rows.len(), existing);
+        inserted += i;
+        updated += u;
+        skipped += s;
+    }
+
+    log::info!(
+        "Clipboard import complete: {inserted} inserted, {updated} updated, {skipped} skipped in {tbl_ref}"
+    );
+    Ok(ClipboardImportResult {
+        rows_inserted: inserted,
+        rows_updated: updated,
+        rows_skipped: skipped,
+        table_created: false,
+    })
+}
+
+/// A `COUNT(*)` as the driver returns it: a number, or its digits.
+fn count_value(value: &serde_json::Value) -> Option<usize> {
+    match value {
+        serde_json::Value::Number(n) => n.as_u64().map(|n| n as usize),
+        serde_json::Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

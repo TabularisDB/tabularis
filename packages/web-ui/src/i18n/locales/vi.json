@@ -3340,7 +3340,16 @@
     "targetColumnPlaceholder": "Chọn cột đích...",
     "skipColumn": "Bỏ qua (không nhập)",
     "createNewColumn": "Tạo cột mới",
-    "typePlaceholder": "Kiểu"
+    "typePlaceholder": "Kiểu",
+    "rowMode": "Hàng hiện có",
+    "rowModeInsert": "Chèn mọi hàng (khóa trùng sẽ lỗi)",
+    "rowModeUpdate": "Cập nhật hàng có khóa đã tồn tại, bỏ qua phần còn lại",
+    "rowModeUpsert": "Cập nhật hàng có khóa đã tồn tại, chèn phần còn lại",
+    "rowModeSkip": "Chèn hàng mới, bỏ qua hàng có khóa đã tồn tại",
+    "matchKey": "Khớp hàng theo",
+    "matchKeyOption": "Khóa ({{columns}})",
+    "keyNotMapped": "Ánh xạ cột khóa {{columns}} để khớp hàng",
+    "successByKey": "Đã chèn {{inserted}}, cập nhật {{updated}}, bỏ qua {{skipped}} trong \"{{table}}\""
   },
   "aiActivity": {
     "title": "Hoạt động AI",

@@ -58,4 +58,6 @@ export interface Index {
     is_primary: boolean;
     seq_in_index?: number;
     is_expression?: boolean;
+    /** The index has a WHERE clause (a partial index in PostgreSQL and SQLite). */
+    is_partial?: boolean;
 }

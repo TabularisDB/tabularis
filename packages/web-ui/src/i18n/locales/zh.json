@@ -3210,7 +3210,16 @@
     "targetColumnPlaceholder": "选择目标...",
     "skipColumn": "跳过（不导入）",
     "createNewColumn": "创建新列",
-    "typePlaceholder": "类型"
+    "typePlaceholder": "类型",
+    "rowMode": "已有行",
+    "rowModeInsert": "插入所有行（键重复时失败）",
+    "rowModeUpdate": "更新键已存在的行，忽略其余",
+    "rowModeUpsert": "更新键已存在的行，插入其余",
+    "rowModeSkip": "插入新行，跳过键已存在的行",
+    "matchKey": "匹配行依据",
+    "matchKeyOption": "键 ({{columns}})",
+    "keyNotMapped": "请映射键列 {{columns}} 以匹配行",
+    "successByKey": "在“{{table}}”中插入 {{inserted}} 行、更新 {{updated}} 行、跳过 {{skipped}} 行"
   },
   "aiActivity": {
     "title": "AI 活动",

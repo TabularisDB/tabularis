@@ -3308,7 +3308,16 @@
         "targetColumnPlaceholder": "選擇目標...",
         "skipColumn": "跳過（不匯入）",
         "createNewColumn": "建立新欄",
-        "typePlaceholder": "類型"
+        "typePlaceholder": "類型",
+        "rowMode": "既有資料列",
+        "rowModeInsert": "插入所有資料列（鍵重複時失敗）",
+        "rowModeUpdate": "更新鍵已存在的資料列，忽略其餘",
+        "rowModeUpsert": "更新鍵已存在的資料列，插入其餘",
+        "rowModeSkip": "插入新資料列，略過鍵已存在的資料列",
+        "matchKey": "比對資料列依據",
+        "matchKeyOption": "鍵 ({{columns}})",
+        "keyNotMapped": "請對應鍵欄位 {{columns}} 以比對資料列",
+        "successByKey": "在「{{table}}」中插入 {{inserted}} 列、更新 {{updated}} 列、略過 {{skipped}} 列"
     },
     "aiActivity": {
         "title": "AI 活動",
