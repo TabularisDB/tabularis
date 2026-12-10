@@ -557,6 +557,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Копировать как URL подключения",
+    "connectionUrlCopied": "URL подключения скопирован (без пароля)",
+    "connectionUrlCopiedTunnel": "URL подключения скопирован (без пароля). Туннель {{tunnel}} не входит в URL: он указывает на базу данных так, как её видит туннель.",
+    "connectionUrlCopyFailed": "Не удалось скопировать URL подключения",
     "title": "Подключения",
     "addConnection": "Добавить подключение",
     "deprecated": "Устарел",
@@ -1857,6 +1861,14 @@
     "editSelectionNoKey": "нет первичного ключа",
     "editSelectionNoChange": "В выделении нечего менять",
     "editedCells": "Изменено ячеек: {{count}}",
+    "typedEditTypeMismatch": "Значение \"{{value}}\" не соответствует типу столбца (столбцов) {{columns}}",
+    "typeEditValue": "Значение для столбца {{column}}",
+    "typeEditValueSelected": "Значение для {{count}} выбранных ячеек в столбце (столбцах) {{columns}}",
+    "typedEditNotEditable": "Этот результат нельзя изменить ({{reason}})",
+    "typedEditPrimaryKey": "Столбец (столбцы) первичного ключа {{columns}} нельзя изменить вводом",
+    "typedEditMaskedColumn": "Замаскированный столбец (столбцы) {{columns}} нельзя изменить вводом — сначала покажите его",
+    "typedEditUnsupportedColumn": "Столбец (столбцы) {{columns}} принимает собственное значение, его нельзя изменить вводом",
+    "typedEditSridColumn": "Столбцы {{columns}} используют систему координат (SRID) и не могут быть изменены вводом",
     "fillDown": "Заполнить вниз",
     "setToValue": "Задать значение…",
     "setToValueTitle": "Задать значение выбранным ячейкам",
@@ -2188,6 +2200,9 @@
     "unsavedSqlFileTitle": "Отменить несохранённые изменения?",
     "unsavedSqlFileMessage": "В одном или нескольких SQL-файлах есть несохранённые изменения. При закрытии вкладок они будут потеряны.",
     "discardSqlFileChanges": "Отменить изменения",
+    "discardTableEditsTitle": "Отменить несохранённые изменения?",
+    "discardTableEditsMessage": "В этой таблице есть несохранённые изменения. Они будут потеряны при загрузке новых строк.",
+    "discardTableEdits": "Отменить изменения",
     "saveFile": "Сохранить",
     "saveFileAs": "Сохранить как…",
     "saveOptions": "Параметры сохранения",
@@ -2775,7 +2790,8 @@
     "noChanges": "Изменений не обнаружено",
     "unsupported": "Драйвер не поддерживается",
     "pkNotSupported": "Этот драйвер поддерживает первичные ключи только при создании таблицы",
-    "requiresExtension": "Требуется расширение: {{ext}}"
+    "requiresExtension": "Требуется расширение: {{ext}}",
+    "unknownSrid": "Система отсчёта (SRID) этого столбца не была прочитана, поэтому его тип нельзя изменить."
   },
   "createIndex": {
     "title": "Создать индекс",
