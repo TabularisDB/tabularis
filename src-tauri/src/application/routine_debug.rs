@@ -323,20 +323,40 @@ fn cancelled_preview(id: String) -> DebugResponse {
 }
 
 pub async fn release(owner: Option<Uuid>, connection_id: Option<&str>) {
-    let pending = {
-        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        let keys: Vec<_> = sessions
-            .iter()
-            .filter(|(_, s)| {
-                s.owner == owner && connection_id.map_or(true, |id| id == s.connection_id)
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
+    release_taken(take(owner, connection_id)).await;
+}
+
+/// Debugger sessions taken out of the registry by [`take`], to be stopped by
+/// [`release_taken`]. A debugger started after the take is not among them.
+#[derive(Default)]
+pub struct TakenDebuggers(Vec<(String, Session)>);
+
+/// Take the debugger sessions of `owner` (on `connection_id`, or on every
+/// connection) out of the registry without stopping them. Synchronous, so it
+/// can run under another lock.
+pub fn take(owner: Option<Uuid>, connection_id: Option<&str>) -> TakenDebuggers {
+    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let keys: Vec<_> = sessions
+        .iter()
+        .filter(|(_, s)| s.owner == owner && connection_id.map_or(true, |id| id == s.connection_id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    TakenDebuggers(
         keys.into_iter()
             .filter_map(|id| sessions.remove(&id).map(|s| (id, s)))
-            .collect::<Vec<_>>()
-    };
-    release_sessions(pending).await;
+            .collect(),
+    )
+}
+
+impl TakenDebuggers {
+    pub fn merge(&mut self, other: TakenDebuggers) {
+        self.0.extend(other.0);
+    }
+}
+
+/// Stop debugger sessions taken by [`take`].
+pub async fn release_taken(taken: TakenDebuggers) {
+    release_sessions(taken.0).await;
 }
 
 async fn release_sessions(pending: Vec<(String, Session)>) {

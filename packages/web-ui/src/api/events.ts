@@ -21,7 +21,11 @@ export interface EventMap {
         'database'
     >;
     'connection-test-progress': EventDefinition<ConnectionTestProgressPayload, 'database'>;
-    'connection-health-failed': EventDefinition<{connectionId: string; error: string}, 'database'>;
+    /** `generation` is the failed hold's, as `register_active_connection` returned it (web only). */
+    'connection-health-failed': EventDefinition<
+        {connectionId: string; error: string; generation?: number},
+        'database'
+    >;
     'connection-lifecycle': EventDefinition<ConnectionLifecycleEvent, 'database'>;
     'connections:active-changed': EventDefinition<string[], 'database'>;
     'database-dropped': EventDefinition<{connectionId: string; database: string}, 'database'>;

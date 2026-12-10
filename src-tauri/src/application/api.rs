@@ -277,6 +277,11 @@ impl ApplicationApi for RuntimeApplicationApi {
             .unwrap_or_else(|error| error.into_inner())
             .remove(&session_id);
         self.state
+            .web_hold_generations
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retain(|(owner, _), _| *owner != session_id);
+        self.state
             .web_approval_owners
             .lock()
             .unwrap_or_else(|error| error.into_inner())

@@ -15,6 +15,11 @@ pub struct ApplicationState {
     pub import_envelope_cache: Arc<ImportEnvelopeCache>,
     pub pending_explain_file: Arc<crate::explain_import::PendingExplainFile>,
     pub web_active_connections: Mutex<HashMap<Uuid, HashSet<String>>>,
+    /// Which hold of a connection a browser session has: every time a session
+    /// opens a connection it gets a new number here, so cleanup that took an
+    /// earlier hold can tell a later one apart (see `connection_health`).
+    /// Updated together with `web_active_connections`, locked after it.
+    pub web_hold_generations: Mutex<HashMap<(Uuid, String), u64>>,
     pub web_approval_owners: Mutex<HashMap<String, Uuid>>,
     pub web_preferences:
         Mutex<HashMap<Uuid, crate::application::persistence::WebSessionPreferences>>,
@@ -55,6 +60,7 @@ impl Default for ApplicationState {
             import_envelope_cache: Arc::new(ImportEnvelopeCache::default()),
             pending_explain_file: Arc::new(crate::explain_import::PendingExplainFile::default()),
             web_active_connections: Mutex::new(HashMap::new()),
+            web_hold_generations: Mutex::new(HashMap::new()),
             web_approval_owners: Mutex::new(HashMap::new()),
             web_preferences: Mutex::new(HashMap::new()),
         }
