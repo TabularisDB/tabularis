@@ -2316,7 +2316,7 @@
       "topIssues": "Masalah Utama",
       "noIssues": "Tidak terdeteksi masalah besar di ringkasan rencana saat ini.",
       "highestCost": "Biaya Tertinggi",
-      "slowestStep": "Langkah Terlambat",
+      "slowestStep": "Langkah Paling Lambat",
       "largestEstimateGap": "Selisih Perkiraan",
       "overEstimate": "Baris aktual melebihi perkiraan",
       "underEstimate": "Perkiraan melebihi baris aktual",
@@ -2384,7 +2384,7 @@
       "diagramView": "Diagram",
       "statsView": "Statistik",
       "highestSelfCost": "Biaya Sendiri Tertinggi",
-      "slowestSelfStep": "Langkah Terlambat",
+      "slowestSelfStep": "Langkah Paling Lambat",
       "diagnostics": {
         "title": "Temuan",
         "hotspot": "Hotspot",
