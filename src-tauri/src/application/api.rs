@@ -31,6 +31,28 @@ pub struct ApplicationRequestContext {
     pub cancellation_id: Option<String>,
     pub authorization: AuthorizationLevel,
     pub session_id: Option<Uuid>,
+    pub lease: RequestLease,
+}
+
+/// Holds what the transport admitted a request with, such as its concurrency
+/// permits. Work that can outlive the request keeps a clone, so the admission
+/// lasts until that work ends.
+#[derive(Clone, Default)]
+pub struct RequestLease(Option<Arc<dyn Send + Sync>>);
+
+impl RequestLease {
+    pub fn new(admission: impl Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(admission)))
+    }
+}
+
+impl std::fmt::Debug for RequestLease {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("RequestLease")
+            .field(&self.0.is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -50,6 +72,13 @@ impl ApplicationError {
 
 #[async_trait]
 pub trait ApplicationApi: Send + Sync {
+    async fn provision_connection(
+        &self,
+        _command: super::provisioning::ProvisionCommand,
+    ) -> Result<Value, ApplicationError> {
+        Err(ApplicationError::new("provisioning_unavailable"))
+    }
+
     fn clear_session(&self, session_id: Uuid);
 
     async fn is_debug_mode(
@@ -74,6 +103,16 @@ pub trait ApplicationApi: Send + Sync {
             .into_iter()
             .find(|connection| connection.id == connection_id)
             .map(|connection| connection.params))
+    }
+
+    /// Credential values the instance holds, used only to scrub text sent to
+    /// browsers in managed mode. Implementations without stored credentials
+    /// return none.
+    async fn connection_secret_values(
+        &self,
+        _context: ApplicationRequestContext,
+    ) -> Result<Vec<String>, ApplicationError> {
+        Ok(Vec::new())
     }
 
     async fn cancel_query(
@@ -211,10 +250,20 @@ impl RuntimeApplicationApi {
 
 #[async_trait]
 impl ApplicationApi for RuntimeApplicationApi {
+    async fn provision_connection(
+        &self,
+        command: super::provisioning::ProvisionCommand,
+    ) -> Result<Value, ApplicationError> {
+        connections::provisioning::execute(&self.runtime, &self.state, command)
+            .await
+            .map_err(ApplicationError::new)
+    }
+
     fn clear_session(&self, session_id: Uuid) {
         self.state.import_envelope_cache.clear_session(session_id);
         queries::cancel_session_queries(&self.state.query_cancellation, session_id);
         super::query_sessions::clear_owner(session_id);
+        crate::async_rt::spawn(super::routine_debug::release(Some(session_id), None));
         database_transfers::cancel_session_jobs(&self.state.dump_cancellation, session_id);
         generic_exports::cancel_session_exports(&self.state.export_cancellation, session_id);
         self.state
@@ -249,6 +298,19 @@ impl ApplicationApi for RuntimeApplicationApi {
         tokio::task::spawn_blocking(move || connections::load_redacted_connections(&path))
             .await
             .map_err(|error| ApplicationError::new(format!("Failed to load connections: {error}")))?
+            .map_err(ApplicationError::new)
+    }
+
+    async fn connection_secret_values(
+        &self,
+        _context: ApplicationRequestContext,
+    ) -> Result<Vec<String>, ApplicationError> {
+        let runtime = self.runtime.clone();
+        tokio::task::spawn_blocking(move || connections::collect_secret_values(&runtime))
+            .await
+            .map_err(|error| {
+                ApplicationError::new(format!("Failed to collect connection secrets: {error}"))
+            })?
             .map_err(ApplicationError::new)
     }
 
@@ -288,6 +350,7 @@ impl ApplicationApi for RuntimeApplicationApi {
         context: ApplicationRequestContext,
         command: connections::ConnectionCommand,
     ) -> Result<Value, ApplicationError> {
+        let _guard = self.state.provisioning_lock.lock().await;
         connections::execute_for_session(&self.runtime, &self.state, context.session_id, command)
             .await
             .map_err(ApplicationError::new)
@@ -327,6 +390,7 @@ impl ApplicationApi for RuntimeApplicationApi {
             &self.runtime,
             &self.state.export_cancellation,
             context.session_id,
+            context.lease,
             command,
         )
         .await
@@ -413,9 +477,29 @@ impl ApplicationApi for RuntimeApplicationApi {
 
     async fn execute_plugin_command(
         &self,
-        _context: ApplicationRequestContext,
+        context: ApplicationRequestContext,
         command: plugins::PluginCommand,
     ) -> Result<Value, ApplicationError> {
+        if let plugins::PluginCommand::Account(request) = command {
+            return super::plugin_accounts::execute(
+                &self.runtime,
+                &self.state,
+                context.authorization,
+                request,
+            )
+            .await
+            .map_err(ApplicationError::new);
+        }
+        if let plugins::PluginCommand::Extension(command) = command {
+            return super::plugin_extensions::execute(
+                &self.runtime,
+                context.session_id,
+                context.authorization,
+                command,
+            )
+            .await
+            .map_err(ApplicationError::new);
+        }
         plugins::execute(&self.runtime, command)
             .await
             .map_err(ApplicationError::new)

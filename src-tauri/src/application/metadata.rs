@@ -32,6 +32,12 @@ pub enum MetadataCommand {
         schema: Option<String>,
         database: Option<String>,
     },
+    GetApproximateRowCount {
+        connection_id: String,
+        table_name: String,
+        schema: Option<String>,
+        database: Option<String>,
+    },
     GetForeignKeys {
         connection_id: String,
         table_name: String,
@@ -135,6 +141,22 @@ pub async fn execute(
             database,
         } => json(
             get_columns(
+                runtime,
+                session_id,
+                &connection_id,
+                table_name,
+                schema,
+                database,
+            )
+            .await?,
+        ),
+        MetadataCommand::GetApproximateRowCount {
+            connection_id,
+            table_name,
+            schema,
+            database,
+        } => json(
+            get_approximate_row_count(
                 runtime,
                 session_id,
                 &connection_id,
@@ -316,7 +338,7 @@ pub async fn get_connection_metadata(
         crate::application::connections::saved_connection_driver(runtime, connection_id)?;
     let driver = crate::drivers::registry::get_driver(&driver_id)
         .await
-        .ok_or_else(|| format!("Unsupported driver: {driver_id}"))?;
+        .ok_or_else(|| crate::drivers::registry::unsupported_driver_message(&driver_id))?;
     if !driver.has_connection_metadata() {
         return Ok(None);
     }
@@ -337,7 +359,8 @@ pub async fn get_ai_schema_context(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<String, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
+    let (driver, params) =
+        driver_and_params(runtime, session_id, connection_id, database.clone()).await?;
 
     let identifier_quote = driver.manifest().capabilities.identifier_quote.as_str();
     let context = driver
@@ -347,10 +370,25 @@ pub async fn get_ai_schema_context(
             crate::ai_schema_context::DEFAULT_MAX_TABLES,
         )
         .await?;
-    Ok(crate::ai_schema_context::format_for_prompt(
-        &context,
-        identifier_quote,
-    ))
+    let mut prompt = crate::ai_schema_context::format_for_prompt(&context, identifier_quote);
+    let tables: Vec<String> = context
+        .tables
+        .iter()
+        .map(|table| table.name.clone())
+        .collect();
+    if let Some(notes) = crate::application::schema_notes::prompt_section(
+        runtime.paths.config_dir(),
+        connection_id,
+        &tables,
+        database.as_deref(),
+        schema.as_deref(),
+    ) {
+        if !prompt.is_empty() {
+            prompt.push_str("\n\n");
+        }
+        prompt.push_str(&notes);
+    }
+    Ok(prompt)
 }
 
 pub async fn get_available_databases(
@@ -397,6 +435,23 @@ pub async fn get_columns(
 
     driver
         .get_columns(&params, &table_name, schema.as_deref())
+        .await
+}
+
+/// The table's approximate row count from the engine's statistics, or
+/// `None` when the driver has none (#709).
+pub async fn get_approximate_row_count(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    table_name: String,
+    schema: Option<String>,
+    database: Option<String>,
+) -> Result<Option<u64>, String> {
+    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
+
+    driver
+        .get_approximate_row_count(&params, &table_name, schema.as_deref())
         .await
 }
 

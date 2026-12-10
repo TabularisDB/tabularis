@@ -1,6 +1,15 @@
 import React, {useState, useRef, useCallback, useId} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Filter, ArrowUpDown, ListFilter, Plus, SlidersHorizontal, X, RefreshCw} from 'lucide-react';
+import {
+    Filter,
+    ArrowUpDown,
+    ListFilter,
+    Plus,
+    SlidersHorizontal,
+    X,
+    RefreshCw,
+    RotateCcw,
+} from 'lucide-react';
 import type {AutoRefreshInterval, TableColumn} from '@/types/editor';
 import {AUTO_REFRESH_INTERVALS, normalizeAutoRefreshInterval} from '@/utils/autoRefresh';
 import {
@@ -24,17 +33,38 @@ import {StyledSelect} from './StyledSelect';
 import {SlotAnchor} from './SlotAnchor';
 import {useDatabase} from '@/hooks/useDatabase';
 
+export interface ToolbarStructuredFilters {
+    filters: StructuredFilter[];
+    combinator: FilterCombinator;
+}
+
 interface TableToolbarProps {
     initialFilter?: string;
     initialSort?: string;
     initialLimit?: number | null;
+    /**
+     * Changing this drops what was typed and shows the applied filter, sort and
+     * limit again, for a change the caller turned down. The structured filter
+     * panel goes back to `initialStructuredFilters` and `initialCombinator`.
+     */
+    resetToken?: number;
     placeholderColumn: string;
     placeholderSort: string;
     defaultLimit: number;
     columnMetadata?: TableColumn[];
     /** Active table for plugin slot context (`data-grid.toolbar.actions`). */
     tableName?: string | null;
-    onUpdate: (filter: string, sort: string, limit: number | undefined) => void;
+    /**
+     * Applies the clauses. `structured` is passed when the change also replaces the
+     * saved structured filters; the caller saves them together with the clauses, so
+     * a change it turns down leaves both as they were.
+     */
+    onUpdate: (
+        filter: string,
+        sort: string,
+        limit: number | undefined,
+        structured?: ToolbarStructuredFilters,
+    ) => void;
     onRefresh?: () => void;
     refreshDisabled?: boolean;
     autoRefreshIntervalMs?: AutoRefreshInterval;
@@ -49,6 +79,11 @@ interface TableToolbarProps {
      * value picker (issue #869) together with `tableName`.
      */
     onRunQuery?: (sql: string) => Promise<{rows: unknown[][]}>;
+    initialStructuredFilters?: StructuredFilter[];
+    initialCombinator?: FilterCombinator;
+    onDraftEdit?: () => void;
+    onResetLayout?: () => void;
+    hasCustomLayout?: boolean;
 }
 
 interface TableToolbarInternalProps extends TableToolbarProps {
@@ -94,6 +129,9 @@ const TableToolbarInternal = ({
     autoRefreshPausedReason = 'editing',
     tableSchema,
     onRunQuery,
+    onDraftEdit,
+    onResetLayout,
+    hasCustomLayout = false,
 }: TableToolbarInternalProps) => {
     const {t} = useTranslation();
     const {activeDriver, activeCapabilities, activeConnectionId, activeSchema} = useDatabase();
@@ -136,22 +174,61 @@ const TableToolbarInternal = ({
         [],
     );
 
+    // The change last handed to `onUpdate`. The caller can take a while to apply it
+    // (a confirmation, a parameters dialog, a query still running), and until it does
+    // the boxes differ from what is applied: leaving a box meanwhile must not hand
+    // the same change over again. Enter, Apply and the buttons are deliberate, so
+    // they always go through.
+    const lastHandedOver = useRef('');
+    const changeKey = (filter: string, sort: string, limit: number | undefined) =>
+        JSON.stringify([filter, sort, limit ?? null]);
+    const handOver = useCallback(
+        (
+            filter: string,
+            sort: string,
+            limit: number | undefined,
+            structured?: ToolbarStructuredFilters,
+        ) => {
+            lastHandedOver.current = changeKey(filter, sort, limit);
+            if (structured) onUpdate(filter, sort, limit, structured);
+            else onUpdate(filter, sort, limit);
+        },
+        [onUpdate],
+    );
+
     const commitSql = useCallback(
-        (filter: string, sort: string, limit: string) => {
+        (filter: string, sort: string, limit: string, fromBlur = false) => {
             const limitVal = getLimitVal(limit);
             const filterChanged = (filter || '') !== (initialFilter || '');
             const sortChanged = (sort || '') !== (initialSort || '');
             const limitChanged = limitVal !== initialLimit;
             if (filterChanged || sortChanged || limitChanged) {
-                onUpdate(filter, formatSortClause(sort, quotingDriver), limitVal);
+                const sortClause = formatSortClause(sort, quotingDriver);
+                if (fromBlur && lastHandedOver.current === changeKey(filter, sortClause, limitVal))
+                    return;
+                if (filterChanged) {
+                    // A typed WHERE clause replaces the structured filters.
+                    handOver(filter, sortClause, limitVal, {filters: [], combinator});
+                } else {
+                    handOver(filter, sortClause, limitVal);
+                }
             }
         },
-        [getLimitVal, initialFilter, initialSort, initialLimit, onUpdate, quotingDriver],
+        [
+            getLimitVal,
+            initialFilter,
+            initialSort,
+            initialLimit,
+            handOver,
+            quotingDriver,
+            combinator,
+        ],
     );
 
     // ── panel helpers ─────────────────────────────────────────────────────────────
 
     const openPanel = () => {
+        onDraftEdit?.();
         if (structuredFilters.length === 0 && hasColumns) {
             onStructuredFiltersChange([createEmptyFilter(columns)]);
         }
@@ -168,14 +245,17 @@ const TableToolbarInternal = ({
         );
         setFilterInput(clause);
         onPanelOpenChange(false);
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        handOver(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+            filters: structuredFilters,
+            combinator,
+        });
     }, [
         structuredFilters,
         combinator,
         sortInput,
         limitInput,
         getLimitVal,
-        onUpdate,
+        handOver,
         onPanelOpenChange,
         quotingDriver,
         columnMetadata,
@@ -206,7 +286,10 @@ const TableToolbarInternal = ({
             'auto',
             columnMetadata,
         );
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        handOver(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+            filters: structuredFilters,
+            combinator,
+        });
         structuredFilters.forEach((f) => {
             if (f.enabled !== false && isFilterComplete(f)) {
                 onTriggerApplied(f.id);
@@ -220,7 +303,7 @@ const TableToolbarInternal = ({
         sortInput,
         limitInput,
         getLimitVal,
-        onUpdate,
+        handOver,
         onTriggerApplied,
         onResetApplied,
         quotingDriver,
@@ -259,8 +342,9 @@ const TableToolbarInternal = ({
     // Applies only that single row's filter — resets Applied on all others
     const handleApplySingle = useCallback(
         (filter: StructuredFilter) => {
-            onUpdate(
-                isFilterComplete(filter)
+            const complete = isFilterComplete(filter);
+            handOver(
+                complete
                     ? buildSingleFilterClause(
                           filter,
                           quotingDriver,
@@ -270,15 +354,24 @@ const TableToolbarInternal = ({
                     : '',
                 formatSortClause(sortInput, quotingDriver),
                 getLimitVal(limitInput),
+                {
+                    filters: structuredFilters.map((f) => ({
+                        ...f,
+                        enabled: f.id === filter.id ? complete : false,
+                    })),
+                    combinator,
+                },
             );
             onResetAllApplied();
-            if (isFilterComplete(filter)) onTriggerApplied(filter.id);
+            if (complete) onTriggerApplied(filter.id);
         },
         [
+            structuredFilters,
+            combinator,
             sortInput,
             limitInput,
             getLimitVal,
-            onUpdate,
+            handOver,
             onResetAllApplied,
             onTriggerApplied,
             quotingDriver,
@@ -288,7 +381,10 @@ const TableToolbarInternal = ({
 
     const handleUnset = () => {
         onStructuredFiltersChange([]);
-        onUpdate('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        handOver('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+            filters: [],
+            combinator,
+        });
     };
 
     const handleAddFilter = () => {
@@ -342,6 +438,7 @@ const TableToolbarInternal = ({
 
     const handleWhereChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value;
+        onDraftEdit?.();
         setFilterInput(value);
 
         if (!hasColumns) return;
@@ -403,6 +500,9 @@ const TableToolbarInternal = ({
             }
         }
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             commitSql(filterInput, sortInput, limitInput);
         }
     };
@@ -410,13 +510,14 @@ const TableToolbarInternal = ({
     const handleWhereBlur = () => {
         if (autocompleteMouseDown.current) return;
         setAutocompleteOpen(false);
-        commitSql(filterInput, sortInput, limitInput);
+        commitSql(filterInput, sortInput, limitInput, true);
     };
 
     // ── ORDER BY autocomplete ────────────────────────────────────────────────────
 
     const handleSortChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const value = e.target.value;
+        onDraftEdit?.();
         setSortInput(value);
         if (!hasColumns) return;
         const cursorPos = e.target.selectionStart ?? value.length;
@@ -475,6 +576,9 @@ const TableToolbarInternal = ({
             }
         }
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             if (!panelOpen) {
                 commitSql(filterInput, sortInput, limitInput);
             } else {
@@ -485,46 +589,49 @@ const TableToolbarInternal = ({
 
     // ── shared ORDER BY / LIMIT ─────────────────────────────────────────────────
 
+    // Leaving ORDER BY or LIMIT with the panel open applies them with the panel's rows,
+    // unless that is what is already applied or already on its way.
+    const applyFromPanelOnBlur = () => {
+        const filter = buildStructuredFilterClause(
+            structuredFilters,
+            quotingDriver,
+            combinator,
+            'auto',
+            columnMetadata,
+        );
+        const sortClause = formatSortClause(sortInput, quotingDriver);
+        const limitVal = getLimitVal(limitInput);
+        const unchanged =
+            filter === (initialFilter || '') &&
+            sortInput === (initialSort || '') &&
+            limitVal === initialLimit;
+        if (unchanged || lastHandedOver.current === changeKey(filter, sortClause, limitVal)) return;
+        handOver(filter, sortClause, limitVal);
+    };
+
     const handleSortBlur = () => {
         if (sortAcMouseDown.current) return;
         setSortAcOpen(false);
         if (!panelOpen) {
-            commitSql(filterInput, sortInput, limitInput);
+            commitSql(filterInput, sortInput, limitInput, true);
         } else {
-            onUpdate(
-                buildStructuredFilterClause(
-                    structuredFilters,
-                    quotingDriver,
-                    combinator,
-                    'auto',
-                    columnMetadata,
-                ),
-                formatSortClause(sortInput, quotingDriver),
-                getLimitVal(limitInput),
-            );
+            applyFromPanelOnBlur();
         }
     };
 
     const handleLimitBlur = () => {
         if (!panelOpen) {
-            commitSql(filterInput, sortInput, limitInput);
+            commitSql(filterInput, sortInput, limitInput, true);
         } else {
-            onUpdate(
-                buildStructuredFilterClause(
-                    structuredFilters,
-                    quotingDriver,
-                    combinator,
-                    'auto',
-                    columnMetadata,
-                ),
-                formatSortClause(sortInput, quotingDriver),
-                getLimitVal(limitInput),
-            );
+            applyFromPanelOnBlur();
         }
     };
 
     const handleSortLimitKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             if (!panelOpen) {
                 commitSql(filterInput, sortInput, limitInput);
             } else {
@@ -743,7 +850,10 @@ const TableToolbarInternal = ({
                         spellCheck={false}
                         type="number"
                         value={limitInput}
-                        onChange={(e) => setLimitInput(e.target.value)}
+                        onChange={(e) => {
+                            onDraftEdit?.();
+                            setLimitInput(e.target.value);
+                        }}
                         onBlur={handleLimitBlur}
                         onKeyDown={handleSortLimitKeyDown}
                         className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
@@ -801,6 +911,19 @@ const TableToolbarInternal = ({
                         </span>
                     </div>
                 )}
+                {onResetLayout && hasCustomLayout && (
+                    <button
+                        type="button"
+                        onClick={onResetLayout}
+                        aria-label={t('dataGrid.resetLayout')}
+                        title={t('dataGrid.resetLayout')}
+                        className="flex items-center gap-1 px-2 py-1 rounded text-xs text-muted hover:text-primary hover:bg-surface-secondary border border-default/70 transition-colors shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <RotateCcw size={12} />
+                        <span className="hidden @[960px]:inline">{t('dataGrid.resetLayout')}</span>
+                    </button>
+                )}
+
                 {/* Plugin extension slot */}
                 <SlotAnchor
                     name="data-grid.toolbar.actions"
@@ -958,9 +1081,25 @@ const TableToolbarInternal = ({
 
 export const TableToolbar = (props: TableToolbarProps) => {
     const [panelOpen, setPanelOpen] = useState(false);
-    const [structuredFilters, setStructuredFilters] = useState<StructuredFilter[]>([]);
-    const [combinator, setCombinator] = useState<FilterCombinator>('AND');
+    const [structuredFilters, setStructuredFilters] = useState<StructuredFilter[]>(
+        () => props.initialStructuredFilters ?? [],
+    );
+    const [combinator, setCombinator] = useState<FilterCombinator>(
+        () => props.initialCombinator ?? 'AND',
+    );
     const [appliedFilters, setAppliedFilters] = useState<Record<string, boolean>>({});
+
+    // A declined change turns the toolbar back to what the caller still has: the
+    // panel rows, their match mode and their "Applied" marks are rebuilt from the
+    // saved filters, like the text boxes are, which the key below remounts.
+    const resetToken = props.resetToken ?? 0;
+    const [seenResetToken, setSeenResetToken] = useState(resetToken);
+    if (resetToken !== seenResetToken) {
+        setSeenResetToken(resetToken);
+        setStructuredFilters(props.initialStructuredFilters ?? []);
+        setCombinator(props.initialCombinator ?? 'AND');
+        setAppliedFilters({});
+    }
 
     const handleTriggerApplied = useCallback((filterId: string) => {
         setAppliedFilters((prev) => ({...prev, [filterId]: true}));
@@ -978,7 +1117,7 @@ export const TableToolbar = (props: TableToolbarProps) => {
         setAppliedFilters({});
     }, []);
 
-    const stateKey = `${props.initialFilter}-${props.initialSort}-${props.initialLimit}`;
+    const stateKey = `${props.initialFilter}-${props.initialSort}-${props.initialLimit}-${props.resetToken ?? 0}`;
     return (
         <TableToolbarInternal
             key={stateKey}

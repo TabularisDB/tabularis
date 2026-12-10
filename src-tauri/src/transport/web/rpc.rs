@@ -14,8 +14,10 @@ use crate::application::{
     productivity::ProductivityCommand,
     queries::QueryCommand,
     records::RecordCommand,
+    secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
+    ManagedConnectionPolicy, PolicyDenial, RequestLease,
 };
 use crate::models::{
     ColumnDefinition, ConnectionAppearance, ConnectionParams, K8sConnectionInput, RoutineCallArg,
@@ -36,6 +38,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 #[path = "rpc_connection_policy.rs"]
 mod connection_policy;
+
+#[path = "rpc_managed_policy.rs"]
+mod managed_policy;
 
 #[path = "rpc_host_commands.rs"]
 mod host_commands;
@@ -146,6 +151,9 @@ impl RpcConcurrency {
 pub(crate) struct RpcAccessPolicy {
     pub mcp_host_configuration: bool,
     pub server_file_browser_roots: Arc<[PathBuf]>,
+    pub connection_policy: ManagedConnectionPolicy,
+    /// Scrubs credentials from error text in managed mode.
+    pub secret_redactor: SecretRedactor,
 }
 
 impl Default for RpcAccessPolicy {
@@ -153,6 +161,8 @@ impl Default for RpcAccessPolicy {
         Self {
             mcp_host_configuration: false,
             server_file_browser_roots: Arc::default(),
+            connection_policy: ManagedConnectionPolicy::standalone(),
+            secret_redactor: SecretRedactor::default(),
         }
     }
 }
@@ -169,6 +179,7 @@ enum RpcCommand {
     ResolveServerSaveTarget,
     CreateSqliteFile,
     CreateSqliteDatabase,
+    OpenDataFile,
     ReadSqlFile,
     WriteSqlFile,
     Theme(ThemeRpcCommand),
@@ -214,6 +225,11 @@ enum OperationalRpcCommand {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PluginRpcCommand {
+    Account,
+    CallExtension,
+    SetSecrets,
+    SecretFields,
+    DeleteSecrets,
     GetRuntimeWarnings,
     FetchRegistry,
     FetchPreview,
@@ -228,18 +244,24 @@ enum PluginRpcCommand {
     GetStartupErrors,
     KillProcess,
     RestartProcess,
+    SyncSettings,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AiRpcCommand {
+    GetProviders,
+    MigrateProviders,
     SetKey,
     DeleteKey,
     CheckKey,
     CheckKeyStatus,
     GetModels,
     GenerateQuery,
+    CompleteInline,
+    CancelInline,
     ExplainQuery,
     AnalyzeExplainPlan,
+    AnalyzeCrashReport,
     GenerateCellName,
     GenerateTabRename,
     SuggestTableName,
@@ -254,16 +276,26 @@ enum AiRpcCommand {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DatabaseTransferRpcCommand {
+    Capabilities,
     Dump,
     CancelDump,
     Import,
     CancelImport,
+    GetTableTransferCapabilities,
+    PlanTableTransfer,
+    RunTableTransfer,
+    CancelTableTransfer,
+    PreviewTableImport,
+    ImportTable,
+    CancelTableImport,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GenericExportRpcCommand {
     ExportQuery,
+    ExportTable,
     CancelExport,
+    ExportRowsToXlsx,
     ExportAiActivityJson,
     ExportAiActivityCsv,
     ExportAiSessionAsNotebook,
@@ -303,6 +335,8 @@ enum ProductivityRpcCommand {
     SaveQuery,
     UpdateSavedQuery,
     DeleteSavedQuery,
+    GetSavedQueryVersions,
+    RestoreSavedQueryVersion,
     GetSavedQueryFolders,
     CreateSavedQueryFolder,
     RenameSavedQueryFolder,
@@ -312,6 +346,12 @@ enum ProductivityRpcCommand {
     AddQueryHistoryEntry,
     DeleteQueryHistoryEntry,
     ClearQueryHistory,
+    GetQueryHistoryInsights,
+    GetSchemaNotes,
+    SetSchemaNote,
+    SetSchemaNotesAiContext,
+    ImportSchemaNotes,
+    ExportSchemaNotes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -341,10 +381,12 @@ enum PersistenceRpcCommand {
 enum QueryRpcCommand {
     ReleaseSession,
     Execute,
+    PluginReadOnly,
     ExecuteBatch,
     Count,
     Explain,
     GetServerNow,
+    PreviewDml,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -359,6 +401,7 @@ enum RecordRpcCommand {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DatabaseObjectRpcCommand {
+    RoutineDebug,
     GetTableQueryTemplate,
     GetColumnStats,
     GetDropTableSql,
@@ -395,6 +438,9 @@ enum DatabaseObjectRpcCommand {
     DropDbUser,
     SetDbUserPassword,
     ApplyDbUserPrivileges,
+    ListServerSessions,
+    CancelServerSession,
+    TerminateServerSession,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -404,6 +450,7 @@ enum MetadataRpcCommand {
     GetSchemas,
     GetTables,
     GetColumns,
+    GetApproximateRowCount,
     GetForeignKeys,
     GetIndexes,
     GetViews,
@@ -468,6 +515,10 @@ enum ConnectionRpcCommand {
     UpdateConnectionTag,
     DeleteConnectionTag,
     SetConnectionTags,
+    ListCredentialProfiles,
+    CreateCredentialProfile,
+    UpdateCredentialProfile,
+    DeleteCredentialProfile,
     GetRegisteredDrivers,
     GetDriverManifest,
     GetActiveConnections,
@@ -475,6 +526,7 @@ enum ConnectionRpcCommand {
     DisconnectConnection,
     TestConnection,
     ListDatabases,
+    OpenSavedConnection,
 }
 
 #[derive(Clone, Copy)]
@@ -508,6 +560,13 @@ struct ResolveServerSaveTargetRequest {
 #[serde(deny_unknown_fields)]
 struct SqlitePathRequest {
     path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct OpenDataFileRequest {
+    upload_token: String,
+    workspace_name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -642,12 +701,48 @@ struct DumpDatabaseRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TableTransferRpcRequest {
+    request: crate::table_transfer::TableTransferRequest,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CancelTableTransferRequest {
+    transfer_id: String,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ImportDatabaseRequest {
+    #[serde(default)]
+    create_database: bool,
     connection_id: String,
     upload_token: String,
     schema: Option<String>,
     database: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExportTableRequest {
+    connection_id: String,
+    options: crate::application::table_transfers::TableExportOptions,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReadTableSqlHeaderRequest {
+    connection_id: String,
+    upload_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImportTableRequest {
+    connection_id: String,
+    upload_token: String,
+    options: crate::application::table_transfers::TableImportOptions,
 }
 
 #[derive(Debug, Deserialize)]
@@ -777,6 +872,29 @@ struct SaveQueryRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SetSchemaNoteRequest {
+    connection_id: String,
+    target: Option<crate::schema_notes::SchemaNoteTarget>,
+    domain: Option<String>,
+    note: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SetSchemaNotesAiContextRequest {
+    connection_id: String,
+    enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImportSchemaNotesRequest {
+    connection_id: String,
+    contents: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct UpdateSavedQueryRequest {
     connection_id: String,
     id: String,
@@ -826,6 +944,24 @@ struct AddQueryHistoryEntryRequest {
     rows_affected: Option<i64>,
     error: Option<String>,
     database: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct GetQueryHistoryInsightsRpcRequest {
+    connection_id: String,
+    #[serde(default)]
+    database: Option<String>,
+    #[serde(default)]
+    window_hours: Option<u32>,
+    #[serde(default)]
+    dialect: Option<String>,
+    #[serde(default)]
+    now: Option<String>,
+    #[serde(default)]
+    max_groups: Option<usize>,
+    #[serde(default)]
+    max_executions_per_group: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -1028,6 +1164,24 @@ struct DbUserTargetRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateDbUserRequest {
+    connection_id: String,
+    user: String,
+    host: String,
+    password: String,
+    #[serde(default)]
+    login: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ServerSessionTargetRequest {
+    connection_id: String,
+    session_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DbUserPasswordRequest {
     connection_id: String,
     user: String,
@@ -1042,6 +1196,8 @@ struct ApplyDbUserPrivilegesRequest {
     user: String,
     host: String,
     database: Option<String>,
+    #[serde(default)]
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -1080,6 +1236,16 @@ struct ExecuteQueryRequest {
     schema: Option<String>,
     session_id: Option<String>,
     database: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewDmlChangesRequest {
+    connection_id: String,
+    sql: String,
+    schema: Option<String>,
+    database: Option<String>,
+    limit: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1124,6 +1290,13 @@ struct QueryExportRequest {
     csv_delimiter: Option<String>,
     database: Option<String>,
     session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RowsXlsxExportRequest {
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1291,6 +1464,23 @@ struct TagMutationRequest {
 struct CreateTagRequest {
     name: String,
     color: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateCredentialProfileRequest {
+    name: String,
+    username: String,
+    password: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpdateCredentialProfileRequest {
+    id: String,
+    name: String,
+    username: String,
+    password: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1509,6 +1699,12 @@ impl RpcDispatcher {
             );
         }
 
+        if let Err(denial) =
+            managed_policy::authorize(&self.access_policy.connection_policy, command)
+        {
+            return managed_denial(denial, request_id.0);
+        }
+
         if !body.is_empty() && !has_json_content_type(headers) {
             return failure(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -1543,7 +1739,7 @@ impl RpcDispatcher {
                 )
             }
         };
-        let _concurrency_permit = match self.concurrency.try_acquire(session_id) {
+        let concurrency_permit = match self.concurrency.try_acquire(session_id) {
             Ok(permit) => permit,
             Err(RpcAdmissionError::SessionBusy) => {
                 return failure(
@@ -1584,7 +1780,9 @@ impl RpcDispatcher {
             cancellation_id,
             authorization: granted_authorization,
             session_id,
+            lease: RequestLease::new(concurrency_permit),
         };
+        let scrub_context = context.clone();
         let invocation = self.invoke(command, context, &body, granted_authorization);
         match tokio::time::timeout(deadline, invocation).await {
             Ok(Ok(data)) => success(data),
@@ -1602,13 +1800,16 @@ impl RpcDispatcher {
                 None,
                 request_id.0,
             ),
-            Ok(Err(InvocationError::Application(error))) => failure(
-                metadata.application_error_status,
-                metadata.application_error_code,
-                error.message,
-                error.details,
-                request_id.0,
-            ),
+            Ok(Err(InvocationError::Application(error))) => {
+                let error = self.scrub_error(scrub_context, error).await;
+                failure(
+                    metadata.application_error_status,
+                    metadata.application_error_code,
+                    error.message,
+                    error.details,
+                    request_id.0,
+                )
+            }
             Err(_) => failure(
                 StatusCode::GATEWAY_TIMEOUT,
                 "DEADLINE_EXCEEDED",
@@ -1617,6 +1818,27 @@ impl RpcDispatcher {
                 request_id.0,
             ),
         }
+    }
+
+    /// In managed mode a driver or tunnel error must not carry a stored
+    /// credential to the browser. Refreshes the known secrets first, because
+    /// the administrator may have rotated them since the last error.
+    async fn scrub_error(
+        &self,
+        context: ApplicationRequestContext,
+        mut error: ApplicationError,
+    ) -> ApplicationError {
+        if !self.access_policy.connection_policy.is_managed_only() {
+            return error;
+        }
+        if let Ok(values) = self.application.connection_secret_values(context).await {
+            self.access_policy.secret_redactor.extend(values);
+        }
+        error.message = self.access_policy.secret_redactor.redact(&error.message);
+        if let Some(details) = error.details.as_mut() {
+            self.access_policy.secret_redactor.redact_value(details);
+        }
+        error
     }
 
     async fn invoke(
@@ -1717,6 +1939,28 @@ impl RpcDispatcher {
                     .await
                     .map_err(InvocationError::Application)
             }
+            RpcCommand::OpenDataFile => {
+                let request: OpenDataFileRequest =
+                    decode_payload(body).map_err(InvocationError::InvalidPayload)?;
+                let owner = context.session_id.ok_or_else(|| {
+                    InvocationError::InvalidPayload(
+                        "An authenticated upload session is required".to_string(),
+                    )
+                })?;
+                self.application
+                    .execute_connection_command(
+                        context,
+                        ConnectionCommand::OpenDataFile {
+                            source: crate::application::data_files::DataFileSource::SessionUpload {
+                                owner,
+                                token: request.upload_token,
+                            },
+                            workspace_name: request.workspace_name,
+                        },
+                    )
+                    .await
+                    .map_err(InvocationError::Application)
+            }
             RpcCommand::Query(command) => {
                 let command =
                     decode_query_command(command, body).map_err(InvocationError::InvalidPayload)?;
@@ -1726,24 +1970,43 @@ impl RpcDispatcher {
                     .map_err(InvocationError::Application)
             }
             RpcCommand::Connection(command) => {
-                let command = decode_connection_command(command, context.session_id, body)
-                    .map_err(InvocationError::InvalidPayload)?;
+                let mut command = decode_connection_command(
+                    command,
+                    context.session_id,
+                    granted_authorization,
+                    body,
+                )
+                .map_err(InvocationError::InvalidPayload)?;
+                let restricted_copy = matches!(
+                    command,
+                    ConnectionCommand::DuplicateConnection {
+                        allow_approval_override: false,
+                        ..
+                    }
+                );
                 connection_policy::authorize(&command, granted_authorization)
                     .map_err(InvocationError::Forbidden)?;
                 connection_policy::authorize_saved_credentials(
                     self.application.as_ref(),
                     &context,
-                    &command,
+                    &mut command,
                     granted_authorization,
                 )
                 .await?;
                 self.application
                     .execute_connection_command(context, command)
                     .await
-                    .map_err(InvocationError::Application)
+                    .map_err(|error| {
+                        use crate::application::connections::DUPLICATE_APPROVAL_REQUIRES_ADMIN;
+                        if restricted_copy && error.message == DUPLICATE_APPROVAL_REQUIRES_ADMIN {
+                            InvocationError::Forbidden(DUPLICATE_APPROVAL_REQUIRES_ADMIN)
+                        } else {
+                            InvocationError::Application(error)
+                        }
+                    })
             }
             RpcCommand::ConnectionFiles(command) => {
-                let command = decode_connection_files_command(command, body)
+                let command = decode_connection_files_command(command, granted_authorization, body)
                     .map_err(InvocationError::InvalidPayload)?;
                 self.application
                     .execute_connection_files_command(context, command)
@@ -1956,6 +2219,7 @@ impl RpcCommand {
             "resolve_server_save_target" => Some(Self::ResolveServerSaveTarget),
             "create_sqlite_file" => Some(Self::CreateSqliteFile),
             "create_sqlite_database" => Some(Self::CreateSqliteDatabase),
+            "open_data_file" => Some(Self::OpenDataFile),
             "read_sql_file" => Some(Self::ReadSqlFile),
             "write_sql_file" => Some(Self::WriteSqlFile),
             name => QueryRpcCommand::parse(name)
@@ -2013,13 +2277,20 @@ impl RpcCommand {
                 application_error_code: "SQLITE_DATABASE_CREATE_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
+            // The workspace is a file-backed database whose SQL can read host
+            // files, like the other local-path drivers.
+            Self::OpenDataFile => CommandMetadata {
+                authorization: AuthorizationLevel::LocalAdmin,
+                application_error_code: "DATA_FILE_OPEN_FAILED",
+                application_error_status: StatusCode::CONFLICT,
+            },
             Self::Query(_) => CommandMetadata {
                 authorization: AuthorizationLevel::Database,
                 application_error_code: "QUERY_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
-            Self::Connection(_) => CommandMetadata {
-                authorization: AuthorizationLevel::Database,
+            Self::Connection(command) => CommandMetadata {
+                authorization: command.authorization(),
                 application_error_code: "CONNECTION_COMMAND_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
@@ -2039,7 +2310,9 @@ impl RpcCommand {
                 application_error_status: StatusCode::CONFLICT,
             },
             Self::Ai(command) => CommandMetadata {
-                authorization: if command == AiRpcCommand::GetSchemaContext {
+                authorization: if command == AiRpcCommand::MigrateProviders {
+                    AuthorizationLevel::LocalAdmin
+                } else if command == AiRpcCommand::GetSchemaContext {
                     AuthorizationLevel::Database
                 } else {
                     AuthorizationLevel::Sensitive
@@ -2097,8 +2370,12 @@ impl RpcCommand {
                 application_error_code: "NOTEBOOK_COMMAND_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
-            Self::Plugin(_) => CommandMetadata {
-                authorization: AuthorizationLevel::LocalAdmin,
+            Self::Plugin(command) => CommandMetadata {
+                authorization: if command == PluginRpcCommand::SecretFields {
+                    AuthorizationLevel::Database
+                } else {
+                    AuthorizationLevel::LocalAdmin
+                },
                 application_error_code: "PLUGIN_COMMAND_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
@@ -2180,6 +2457,11 @@ impl OperationalRpcCommand {
 impl PluginRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
+            "plugin_account" => Self::Account,
+            "call_plugin_extension" => Self::CallExtension,
+            "set_plugin_secrets" => Self::SetSecrets,
+            "get_plugin_secret_fields" => Self::SecretFields,
+            "delete_plugin_secrets" => Self::DeleteSecrets,
             "get_plugin_runtime_warnings" => Self::GetRuntimeWarnings,
             "fetch_plugin_registry" => Self::FetchRegistry,
             "fetch_tabularium_plugin_preview" => Self::FetchPreview,
@@ -2194,6 +2476,7 @@ impl PluginRpcCommand {
             "get_plugin_startup_errors" => Self::GetStartupErrors,
             "kill_plugin_process" => Self::KillProcess,
             "restart_plugin_process" => Self::RestartProcess,
+            "sync_plugin_settings" => Self::SyncSettings,
             _ => return None,
         })
     }
@@ -2202,14 +2485,19 @@ impl PluginRpcCommand {
 impl AiRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
+            "get_ai_providers" => Self::GetProviders,
+            "migrate_ai_providers" => Self::MigrateProviders,
             "set_ai_key" => Self::SetKey,
             "delete_ai_key" => Self::DeleteKey,
             "check_ai_key" => Self::CheckKey,
             "check_ai_key_status" => Self::CheckKeyStatus,
             "get_ai_models" => Self::GetModels,
             "generate_ai_query" => Self::GenerateQuery,
+            "complete_ai_inline" => Self::CompleteInline,
+            "cancel_ai_inline" => Self::CancelInline,
             "explain_ai_query" => Self::ExplainQuery,
             "analyze_ai_explain_plan" => Self::AnalyzeExplainPlan,
+            "analyze_ai_crash_report" => Self::AnalyzeCrashReport,
             "generate_cell_name" => Self::GenerateCellName,
             "generate_tab_rename" => Self::GenerateTabRename,
             "suggest_table_name" => Self::SuggestTableName,
@@ -2228,10 +2516,18 @@ impl AiRpcCommand {
 impl DatabaseTransferRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
+            "get_database_sql_capabilities" => Self::Capabilities,
             "dump_database" => Self::Dump,
             "cancel_dump" => Self::CancelDump,
             "import_database" => Self::Import,
             "cancel_import" => Self::CancelImport,
+            "get_table_transfer_capabilities" => Self::GetTableTransferCapabilities,
+            "plan_table_transfer" => Self::PlanTableTransfer,
+            "run_table_transfer" => Self::RunTableTransfer,
+            "cancel_table_transfer" => Self::CancelTableTransfer,
+            "read_table_sql_header" => Self::PreviewTableImport,
+            "import_table_from_sql" => Self::ImportTable,
+            "cancel_table_import" => Self::CancelTableImport,
             _ => return None,
         })
     }
@@ -2241,7 +2537,9 @@ impl GenericExportRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "export_query_to_file" => Self::ExportQuery,
+            "export_table_to_sql" => Self::ExportTable,
             "cancel_export" => Self::CancelExport,
+            "export_rows_to_xlsx" => Self::ExportRowsToXlsx,
             "export_ai_activity_json" => Self::ExportAiActivityJson,
             "export_ai_activity_csv" => Self::ExportAiActivityCsv,
             "export_ai_session_as_notebook" => Self::ExportAiSessionAsNotebook,
@@ -2252,8 +2550,11 @@ impl GenericExportRpcCommand {
 
     fn authorization(self) -> AuthorizationLevel {
         match self {
-            Self::ExportQuery | Self::CancelExport => AuthorizationLevel::Database,
-            Self::ExportAiActivityJson
+            Self::ExportQuery | Self::CancelExport | Self::ExportRowsToXlsx => {
+                AuthorizationLevel::Database
+            }
+            Self::ExportTable
+            | Self::ExportAiActivityJson
             | Self::ExportAiActivityCsv
             | Self::ExportAiSessionAsNotebook
             | Self::ExportLogs => AuthorizationLevel::Sensitive,
@@ -2286,7 +2587,10 @@ impl ConnectionFilesRpcCommand {
             Self::ListImportSources
             | Self::PreviewForeignImport
             | Self::ApplyForeignImport
-            | Self::GetBackupStatus | Self::GetDatabaseBackupStatus | Self::RunDatabaseBackup | Self::CancelDatabaseBackup => AuthorizationLevel::LocalAdmin,
+            | Self::GetBackupStatus
+            | Self::GetDatabaseBackupStatus
+            | Self::RunDatabaseBackup
+            | Self::CancelDatabaseBackup => AuthorizationLevel::LocalAdmin,
             Self::Export
             | Self::PreviewTabularisImport
             | Self::ApplyPreparedTabularisImport
@@ -2318,6 +2622,8 @@ impl ProductivityRpcCommand {
             "save_query" => Self::SaveQuery,
             "update_saved_query" => Self::UpdateSavedQuery,
             "delete_saved_query" => Self::DeleteSavedQuery,
+            "get_saved_query_versions" => Self::GetSavedQueryVersions,
+            "restore_saved_query_version" => Self::RestoreSavedQueryVersion,
             "get_saved_query_folders" => Self::GetSavedQueryFolders,
             "create_saved_query_folder" => Self::CreateSavedQueryFolder,
             "rename_saved_query_folder" => Self::RenameSavedQueryFolder,
@@ -2327,6 +2633,12 @@ impl ProductivityRpcCommand {
             "add_query_history_entry" => Self::AddQueryHistoryEntry,
             "delete_query_history_entry" => Self::DeleteQueryHistoryEntry,
             "clear_query_history" => Self::ClearQueryHistory,
+            "get_query_history_insights" => Self::GetQueryHistoryInsights,
+            "get_schema_notes" => Self::GetSchemaNotes,
+            "set_schema_note" => Self::SetSchemaNote,
+            "set_schema_notes_ai_context" => Self::SetSchemaNotesAiContext,
+            "import_schema_notes" => Self::ImportSchemaNotes,
+            "export_schema_notes" => Self::ExportSchemaNotes,
             _ => return None,
         })
     }
@@ -2390,10 +2702,12 @@ impl QueryRpcCommand {
         Some(match name {
             "release_query_session" => Self::ReleaseSession,
             "execute_query" => Self::Execute,
+            "execute_plugin_read_only_query" => Self::PluginReadOnly,
             "execute_query_batch" => Self::ExecuteBatch,
             "count_query" => Self::Count,
             "explain_query_plan" => Self::Explain,
             "get_server_now" => Self::GetServerNow,
+            "preview_dml_changes" => Self::PreviewDml,
             _ => return None,
         })
     }
@@ -2416,6 +2730,7 @@ impl RecordRpcCommand {
 impl DatabaseObjectRpcCommand {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
+            "routine_debug" => Self::RoutineDebug,
             "get_table_query_template" => Self::GetTableQueryTemplate,
             "get_column_stats" => Self::GetColumnStats,
             "get_drop_table_sql" => Self::GetDropTableSql,
@@ -2451,6 +2766,9 @@ impl DatabaseObjectRpcCommand {
             "drop_db_user" => Self::DropDbUser,
             "set_db_user_password" => Self::SetDbUserPassword,
             "apply_db_user_privileges" => Self::ApplyDbUserPrivileges,
+            "list_server_sessions" => Self::ListServerSessions,
+            "cancel_server_session" => Self::CancelServerSession,
+            "terminate_server_session" => Self::TerminateServerSession,
             _ => return None,
         })
     }
@@ -2466,6 +2784,8 @@ impl DatabaseObjectRpcCommand {
                 | Self::DropDbUser
                 | Self::SetDbUserPassword
                 | Self::ApplyDbUserPrivileges
+                | Self::CancelServerSession
+                | Self::TerminateServerSession
         )
     }
 }
@@ -2478,6 +2798,7 @@ impl MetadataRpcCommand {
             "get_schemas" => Self::GetSchemas,
             "get_tables" => Self::GetTables,
             "get_columns" => Self::GetColumns,
+            "get_approximate_row_count" => Self::GetApproximateRowCount,
             "get_foreign_keys" => Self::GetForeignKeys,
             "get_indexes" => Self::GetIndexes,
             "get_views" => Self::GetViews,
@@ -2549,6 +2870,10 @@ impl ConnectionRpcCommand {
             "update_connection_tag" => Self::UpdateConnectionTag,
             "delete_connection_tag" => Self::DeleteConnectionTag,
             "set_connection_tags" => Self::SetConnectionTags,
+            "list_credential_profiles" => Self::ListCredentialProfiles,
+            "create_credential_profile" => Self::CreateCredentialProfile,
+            "update_credential_profile" => Self::UpdateCredentialProfile,
+            "delete_credential_profile" => Self::DeleteCredentialProfile,
             "get_registered_drivers" => Self::GetRegisteredDrivers,
             "get_driver_manifest" => Self::GetDriverManifest,
             "get_active_connections" => Self::GetActiveConnections,
@@ -2556,13 +2881,32 @@ impl ConnectionRpcCommand {
             "disconnect_connection" => Self::DisconnectConnection,
             "test_connection" => Self::TestConnection,
             "list_databases" => Self::ListDatabases,
+            "open_saved_connection" => Self::OpenSavedConnection,
             _ => return None,
         })
+    }
+
+    fn authorization(self) -> AuthorizationLevel {
+        match self {
+            Self::ListCredentialProfiles
+            | Self::CreateCredentialProfile
+            | Self::UpdateCredentialProfile
+            | Self::DeleteCredentialProfile => AuthorizationLevel::LocalAdmin,
+            _ => AuthorizationLevel::Database,
+        }
     }
 }
 
 fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, String> {
     Ok(match command {
+        AiRpcCommand::GetProviders => {
+            decode_payload::<Option<Value>>(body)?;
+            AiCommand::GetProviders
+        }
+        AiRpcCommand::MigrateProviders => {
+            decode_payload::<Option<Value>>(body)?;
+            AiCommand::MigrateProviders
+        }
         AiRpcCommand::SetKey => {
             let request: SetAiKeyRequest = decode_payload(body)?;
             AiCommand::SetKey {
@@ -2595,6 +2939,21 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
             let request: AiRequest<crate::ai::AiGenerateRequest> = decode_payload(body)?;
             AiCommand::GenerateQuery(request.req)
         }
+        AiRpcCommand::CompleteInline => {
+            let request: AiRequest<crate::ai::inline::InlineRequest> = decode_payload(body)?;
+            AiCommand::CompleteInline(request.req)
+        }
+        AiRpcCommand::CancelInline => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Cancel {
+                request_id: String,
+            }
+            let request: Cancel = decode_payload(body)?;
+            AiCommand::CancelInline {
+                request_id: request.request_id,
+            }
+        }
         AiRpcCommand::ExplainQuery => {
             let request: AiRequest<crate::ai::AiExplainRequest> = decode_payload(body)?;
             AiCommand::ExplainQuery(request.req)
@@ -2602,6 +2961,10 @@ fn decode_ai_command(command: AiRpcCommand, body: &[u8]) -> Result<AiCommand, St
         AiRpcCommand::AnalyzeExplainPlan => {
             let request: AiRequest<crate::ai::AiExplainRequest> = decode_payload(body)?;
             AiCommand::AnalyzeExplainPlan(request.req)
+        }
+        AiRpcCommand::AnalyzeCrashReport => {
+            let request: AiRequest<crate::ai::AiExplainRequest> = decode_payload(body)?;
+            AiCommand::AnalyzeCrashReport(request.req)
         }
         AiRpcCommand::GenerateCellName => {
             let request: AiRequest<crate::ai::AiCellNameRequest> = decode_payload(body)?;
@@ -2664,6 +3027,12 @@ fn decode_database_transfer_command(
     body: &[u8],
 ) -> Result<DatabaseTransferCommand, String> {
     Ok(match command {
+        DatabaseTransferRpcCommand::Capabilities => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseTransferCommand::Capabilities {
+                connection_id: request.connection_id,
+            }
+        }
         DatabaseTransferRpcCommand::Dump => {
             let request: DumpDatabaseRequest = decode_payload(body)?;
             DatabaseTransferCommand::Dump {
@@ -2686,11 +3055,55 @@ fn decode_database_transfer_command(
                 upload_token: request.upload_token,
                 schema: request.schema,
                 database: request.database,
+                create_database: request.create_database,
             }
         }
         DatabaseTransferRpcCommand::CancelImport => {
             let request: ConnectionIdRequest = decode_payload(body)?;
             DatabaseTransferCommand::CancelImport {
+                connection_id: request.connection_id,
+            }
+        }
+        DatabaseTransferRpcCommand::GetTableTransferCapabilities => {
+            decode_empty_payload(body)?;
+            DatabaseTransferCommand::GetTableTransferCapabilities
+        }
+        DatabaseTransferRpcCommand::PlanTableTransfer => {
+            let request: TableTransferRpcRequest = decode_payload(body)?;
+            DatabaseTransferCommand::PlanTableTransfer {
+                request: request.request,
+            }
+        }
+        DatabaseTransferRpcCommand::RunTableTransfer => {
+            let request: TableTransferRpcRequest = decode_payload(body)?;
+            DatabaseTransferCommand::RunTableTransfer {
+                request: request.request,
+            }
+        }
+        DatabaseTransferRpcCommand::CancelTableTransfer => {
+            let request: CancelTableTransferRequest = decode_payload(body)?;
+            DatabaseTransferCommand::CancelTableTransfer {
+                transfer_id: request.transfer_id,
+            }
+        }
+        DatabaseTransferRpcCommand::PreviewTableImport => {
+            let request: ReadTableSqlHeaderRequest = decode_payload(body)?;
+            DatabaseTransferCommand::PreviewTableImport {
+                connection_id: request.connection_id,
+                upload_token: request.upload_token,
+            }
+        }
+        DatabaseTransferRpcCommand::ImportTable => {
+            let request: ImportTableRequest = decode_payload(body)?;
+            DatabaseTransferCommand::ImportTable {
+                connection_id: request.connection_id,
+                upload_token: request.upload_token,
+                options: request.options,
+            }
+        }
+        DatabaseTransferRpcCommand::CancelTableImport => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseTransferCommand::CancelTableImport {
                 connection_id: request.connection_id,
             }
         }
@@ -2713,10 +3126,24 @@ fn decode_generic_export_command(
                 query_session_id: request.session_id,
             }
         }
+        GenericExportRpcCommand::ExportTable => {
+            let request: ExportTableRequest = decode_payload(body)?;
+            GenericExportCommand::ExportTable {
+                connection_id: request.connection_id,
+                options: request.options,
+            }
+        }
         GenericExportRpcCommand::CancelExport => {
             let request: ConnectionIdRequest = decode_payload(body)?;
             GenericExportCommand::CancelExport {
                 connection_id: request.connection_id,
+            }
+        }
+        GenericExportRpcCommand::ExportRowsToXlsx => {
+            let request: RowsXlsxExportRequest = decode_payload(body)?;
+            GenericExportCommand::ExportRowsToXlsx {
+                columns: request.columns,
+                rows: request.rows,
             }
         }
         GenericExportRpcCommand::ExportAiActivityJson => {
@@ -2742,6 +3169,7 @@ fn decode_generic_export_command(
 
 fn decode_connection_files_command(
     command: ConnectionFilesRpcCommand,
+    authorization: AuthorizationLevel,
     body: &[u8],
 ) -> Result<ConnectionFilesCommand, String> {
     Ok(match command {
@@ -2783,6 +3211,7 @@ fn decode_connection_files_command(
             let request: ApplyPreparedImportRequest = decode_payload(body)?;
             ConnectionFilesCommand::ApplyPreparedTabularisImport {
                 resolutions: request.resolutions,
+                allow_approval_overrides: authorization.permits(AuthorizationLevel::LocalAdmin),
             }
         }
         ConnectionFilesRpcCommand::GetDatabaseBackupStatus => {
@@ -2943,7 +3372,21 @@ fn decode_mcp_host_command(
 }
 
 fn decode_plugin_command(command: PluginRpcCommand, body: &[u8]) -> Result<PluginCommand, String> {
+    use crate::application::plugin_extensions::ExtensionCommand;
     Ok(match command {
+        PluginRpcCommand::Account => PluginCommand::Account(decode_payload(body)?),
+        PluginRpcCommand::CallExtension => {
+            PluginCommand::Extension(ExtensionCommand::Call(decode_payload(body)?))
+        }
+        PluginRpcCommand::SetSecrets => {
+            PluginCommand::Extension(ExtensionCommand::SetSecrets(decode_payload(body)?))
+        }
+        PluginRpcCommand::SecretFields => {
+            PluginCommand::Extension(ExtensionCommand::SecretFields(decode_payload(body)?))
+        }
+        PluginRpcCommand::DeleteSecrets => {
+            PluginCommand::Extension(ExtensionCommand::DeleteSecrets(decode_payload(body)?))
+        }
         PluginRpcCommand::FetchRegistry => {
             decode_empty_payload(body)?;
             PluginCommand::FetchRegistry
@@ -3026,6 +3469,12 @@ fn decode_plugin_command(command: PluginRpcCommand, body: &[u8]) -> Result<Plugi
                 plugin_id: request.plugin_id,
             }
         }
+        PluginRpcCommand::SyncSettings => {
+            let request: PluginIdRequest = decode_payload(body)?;
+            PluginCommand::SyncSettings {
+                plugin_id: request.plugin_id,
+            }
+        }
     })
 }
 
@@ -3064,6 +3513,21 @@ fn decode_productivity_command(
             ProductivityCommand::DeleteSavedQuery {
                 connection_id: Some(request.connection_id),
                 id: request.id,
+            }
+        }
+        ProductivityRpcCommand::GetSavedQueryVersions => {
+            let request: ConnectionItemRequest = decode_payload(body)?;
+            ProductivityCommand::GetSavedQueryVersions {
+                connection_id: Some(request.connection_id),
+                id: request.id,
+            }
+        }
+        ProductivityRpcCommand::RestoreSavedQueryVersion => {
+            let request: RestoreSavedQueryVersionRequest = decode_payload(body)?;
+            ProductivityCommand::RestoreSavedQueryVersion {
+                connection_id: Some(request.connection_id),
+                id: request.id,
+                version_id: request.version_id,
             }
         }
         ProductivityRpcCommand::GetSavedQueryFolders => {
@@ -3131,6 +3595,55 @@ fn decode_productivity_command(
         ProductivityRpcCommand::ClearQueryHistory => {
             let request: ConnectionIdRequest = decode_payload(body)?;
             ProductivityCommand::ClearQueryHistory {
+                connection_id: request.connection_id,
+            }
+        }
+        ProductivityRpcCommand::GetQueryHistoryInsights => {
+            let request: GetQueryHistoryInsightsRpcRequest = decode_payload(body)?;
+            ProductivityCommand::GetQueryHistoryInsights {
+                request: crate::query_history::QueryHistoryInsightsRequest {
+                    connection_id: request.connection_id,
+                    database: request.database,
+                    window_hours: request.window_hours,
+                    dialect: request.dialect,
+                    now: request.now,
+                    max_groups: request.max_groups,
+                    max_executions_per_group: request.max_executions_per_group,
+                },
+            }
+        }
+        ProductivityRpcCommand::GetSchemaNotes => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            ProductivityCommand::GetSchemaNotes {
+                connection_id: request.connection_id,
+            }
+        }
+        ProductivityRpcCommand::SetSchemaNote => {
+            let request: SetSchemaNoteRequest = decode_payload(body)?;
+            ProductivityCommand::SetSchemaNote {
+                connection_id: request.connection_id,
+                target: request.target,
+                domain: request.domain,
+                note: request.note,
+            }
+        }
+        ProductivityRpcCommand::SetSchemaNotesAiContext => {
+            let request: SetSchemaNotesAiContextRequest = decode_payload(body)?;
+            ProductivityCommand::SetSchemaNotesAiContext {
+                connection_id: request.connection_id,
+                enabled: request.enabled,
+            }
+        }
+        ProductivityRpcCommand::ImportSchemaNotes => {
+            let request: ImportSchemaNotesRequest = decode_payload(body)?;
+            ProductivityCommand::ImportSchemaNotes {
+                connection_id: request.connection_id,
+                contents: request.contents,
+            }
+        }
+        ProductivityRpcCommand::ExportSchemaNotes => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            ProductivityCommand::ExportSchemaNotes {
                 connection_id: request.connection_id,
             }
         }
@@ -3242,6 +3755,14 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 database: request.database,
             }
         }
+        QueryRpcCommand::PluginReadOnly => {
+            let request: ExecuteQueryRequest = decode_payload(body)?;
+            QueryCommand::PluginReadOnly {
+                connection_id: request.connection_id,
+                query: request.query,
+                schema: request.schema,
+            }
+        }
         QueryRpcCommand::ExecuteBatch => {
             let request: ExecuteQueryBatchRequest = decode_payload(body)?;
             QueryCommand::ExecuteBatch {
@@ -3279,6 +3800,16 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
             let request: ConnectionIdRequest = decode_payload(body)?;
             QueryCommand::GetServerNow {
                 connection_id: request.connection_id,
+            }
+        }
+        QueryRpcCommand::PreviewDml => {
+            let request: PreviewDmlChangesRequest = decode_payload(body)?;
+            QueryCommand::PreviewDml {
+                connection_id: request.connection_id,
+                sql: request.sql,
+                schema: request.schema,
+                database: request.database,
+                limit: request.limit,
             }
         }
     })
@@ -3349,6 +3880,21 @@ fn decode_database_object_command(
     body: &[u8],
 ) -> Result<DatabaseObjectCommand, String> {
     Ok(match command {
+        DatabaseObjectRpcCommand::RoutineDebug => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct Request {
+                connection_id: String,
+                version: u32,
+                command: crate::routine_debug::DebugCommand,
+            }
+            let request: Request = decode_payload(body)?;
+            DatabaseObjectCommand::RoutineDebug {
+                connection_id: request.connection_id,
+                version: request.version,
+                command: request.command,
+            }
+        }
         DatabaseObjectRpcCommand::GetColumnStats => {
             let request: ColumnStatsRpcRequest = decode_payload(body)?;
             DatabaseObjectCommand::GetColumnStats {
@@ -3626,6 +4172,31 @@ fn decode_database_object_command(
                 connection_id: request.connection_id,
             }
         }
+        DatabaseObjectRpcCommand::ListServerSessions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ListServerSessions {
+                connection_id: request.connection_id,
+            }
+        }
+        DatabaseObjectRpcCommand::CancelServerSession
+        | DatabaseObjectRpcCommand::TerminateServerSession => {
+            let request: ServerSessionTargetRequest = decode_payload(body)?;
+            match command {
+                DatabaseObjectRpcCommand::CancelServerSession => {
+                    DatabaseObjectCommand::CancelServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                DatabaseObjectRpcCommand::TerminateServerSession => {
+                    DatabaseObjectCommand::TerminateServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
         DatabaseObjectRpcCommand::GetDbUserGrants
         | DatabaseObjectRpcCommand::GetDbUserPrivileges
         | DatabaseObjectRpcCommand::DropDbUser => {
@@ -3653,22 +4224,23 @@ fn decode_database_object_command(
                 _ => unreachable!(),
             }
         }
-        DatabaseObjectRpcCommand::CreateDbUser | DatabaseObjectRpcCommand::SetDbUserPassword => {
+        DatabaseObjectRpcCommand::CreateDbUser => {
+            let request: CreateDbUserRequest = decode_payload(body)?;
+            DatabaseObjectCommand::CreateDbUser {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
+                login: request.login,
+            }
+        }
+        DatabaseObjectRpcCommand::SetDbUserPassword => {
             let request: DbUserPasswordRequest = decode_payload(body)?;
-            if command == DatabaseObjectRpcCommand::CreateDbUser {
-                DatabaseObjectCommand::CreateDbUser {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
-            } else {
-                DatabaseObjectCommand::SetDbUserPassword {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
+            DatabaseObjectCommand::SetDbUserPassword {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
             }
         }
         DatabaseObjectRpcCommand::ApplyDbUserPrivileges => {
@@ -3678,6 +4250,7 @@ fn decode_database_object_command(
                 user: request.user,
                 host: request.host,
                 database: request.database,
+                schema: request.schema,
                 table: request.table,
                 privileges: request.privileges,
                 grant: request.grant,
@@ -3721,6 +4294,15 @@ fn decode_metadata_command(
         MetadataRpcCommand::GetColumns => {
             let request: TableMetadataRequest = decode_payload(body)?;
             MetadataCommand::GetColumns {
+                connection_id: request.connection_id,
+                table_name: request.table_name,
+                schema: request.schema,
+                database: request.database,
+            }
+        }
+        MetadataRpcCommand::GetApproximateRowCount => {
+            let request: TableMetadataRequest = decode_payload(body)?;
+            MetadataCommand::GetApproximateRowCount {
                 connection_id: request.connection_id,
                 table_name: request.table_name,
                 schema: request.schema,
@@ -3984,6 +4566,7 @@ fn decode_optional_payload<T: for<'de> Deserialize<'de> + Default>(
 fn decode_connection_command(
     command: ConnectionRpcCommand,
     session_id: Option<uuid::Uuid>,
+    authorization: AuthorizationLevel,
     body: &[u8],
 ) -> Result<ConnectionCommand, String> {
     Ok(match command {
@@ -4029,7 +4612,10 @@ fn decode_connection_command(
         }
         ConnectionRpcCommand::DuplicateConnection => {
             let request: IdRequest = decode_payload(body)?;
-            ConnectionCommand::DuplicateConnection { id: request.id }
+            ConnectionCommand::DuplicateConnection {
+                id: request.id,
+                allow_approval_override: authorization.permits(AuthorizationLevel::LocalAdmin),
+            }
         }
         ConnectionRpcCommand::SetConnectionAppearance => {
             let request: AppearanceRequest = decode_payload(body)?;
@@ -4141,6 +4727,31 @@ fn decode_connection_command(
                 tag_ids: request.tag_ids,
             }
         }
+        ConnectionRpcCommand::ListCredentialProfiles => {
+            decode_empty_payload(body)?;
+            ConnectionCommand::ListCredentialProfiles
+        }
+        ConnectionRpcCommand::CreateCredentialProfile => {
+            let request: CreateCredentialProfileRequest = decode_payload(body)?;
+            ConnectionCommand::CreateCredentialProfile {
+                name: request.name,
+                username: request.username,
+                password: request.password,
+            }
+        }
+        ConnectionRpcCommand::UpdateCredentialProfile => {
+            let request: UpdateCredentialProfileRequest = decode_payload(body)?;
+            ConnectionCommand::UpdateCredentialProfile {
+                id: request.id,
+                name: request.name,
+                username: request.username,
+                password: request.password,
+            }
+        }
+        ConnectionRpcCommand::DeleteCredentialProfile => {
+            let request: IdRequest = decode_payload(body)?;
+            ConnectionCommand::DeleteCredentialProfile { id: request.id }
+        }
         ConnectionRpcCommand::GetRegisteredDrivers => {
             decode_empty_payload(body)?;
             ConnectionCommand::GetRegisteredDrivers
@@ -4177,6 +4788,12 @@ fn decode_connection_command(
             let request: TestRequest = decode_payload(body)?;
             ConnectionCommand::ListDatabases {
                 request: request.request,
+            }
+        }
+        ConnectionRpcCommand::OpenSavedConnection => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            ConnectionCommand::OpenSavedConnection {
+                connection_id: request.connection_id,
             }
         }
     })
@@ -4278,6 +4895,17 @@ fn success(data: Value) -> Response {
         .into_response()
 }
 
+/// The envelope every managed-mode denial uses, including the upload endpoints.
+pub(crate) fn managed_denial(denial: PolicyDenial, request_id: String) -> Response {
+    failure(
+        StatusCode::FORBIDDEN,
+        denial.code(),
+        "This connection is managed by an administrator and cannot be changed here".to_string(),
+        Some(serde_json::json!({ "action": denial.action.as_str() })),
+        request_id,
+    )
+}
+
 fn failure(
     status: StatusCode,
     code: &'static str,
@@ -4305,6 +4933,10 @@ fn failure(
 #[path = "rpc_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "rpc_managed_tests.rs"]
+mod managed_tests;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CreateSavedQueryFolderRequest {
@@ -4318,6 +4950,14 @@ struct RenameSavedQueryFolderRequest {
     connection_id: String,
     id: String,
     name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RestoreSavedQueryVersionRequest {
+    connection_id: String,
+    id: String,
+    version_id: String,
 }
 
 #[derive(Debug, Deserialize)]

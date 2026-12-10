@@ -69,6 +69,8 @@ pub(super) fn privilege_catalog() -> crate::models::DbPrivilegeCatalog {
         database,
         global: to_vec(GLOBAL_ONLY_PRIVILEGES),
         table: to_vec(TABLE_PRIVILEGES),
+        schema: Vec::new(),
+        supports_host: true,
     }
 }
 
@@ -318,6 +320,7 @@ pub(super) fn parse_grant_line(line: &str) -> Option<DbUserGrantSet> {
     }
     Some(DbUserGrantSet {
         database,
+        schema: None,
         table,
         privileges,
     })
@@ -489,16 +492,10 @@ mod tests {
         )
         .is_err());
         // But fine globally.
-        assert!(apply_privileges_sql(
-            "bob",
-            "%",
-            None,
-            None,
-            &["SUPER".to_string()],
-            true,
-            false
-        )
-        .is_ok());
+        assert!(
+            apply_privileges_sql("bob", "%", None, None, &["SUPER".to_string()], true, false)
+                .is_ok()
+        );
         // Empty selection.
         assert!(apply_privileges_sql("bob", "%", None, None, &[], true, false).is_err());
     }
@@ -516,6 +513,7 @@ mod tests {
             vec![
                 DbUserGrantSet {
                     database: None,
+                    schema: None,
                     table: None,
                     privileges: vec![
                         "SELECT".to_string(),
@@ -525,11 +523,13 @@ mod tests {
                 },
                 DbUserGrantSet {
                     database: Some("shop".to_string()),
+                    schema: None,
                     table: None,
                     privileges: vec!["ALL PRIVILEGES".to_string()],
                 },
                 DbUserGrantSet {
                     database: Some("shop".to_string()),
+                    schema: None,
                     table: Some("orders".to_string()),
                     privileges: vec!["SELECT".to_string(), "UPDATE".to_string()],
                 },
@@ -540,10 +540,7 @@ mod tests {
     #[test]
     fn usage_only_proxy_and_unquoted_lines() {
         // USAGE-only line (every account has one) carries no privilege.
-        assert_eq!(
-            parse_grant_line("GRANT USAGE ON *.* TO 'bob'@'%'"),
-            None
-        );
+        assert_eq!(parse_grant_line("GRANT USAGE ON *.* TO 'bob'@'%'"), None);
         // MariaDB PROXY grants are not representable in the editor.
         assert_eq!(
             parse_grant_line("GRANT PROXY ON ''@'%' TO 'root'@'localhost' WITH GRANT OPTION"),
@@ -554,6 +551,7 @@ mod tests {
             parse_grant_line("GRANT SELECT ON shop.* TO 'bob'@'%'"),
             Some(DbUserGrantSet {
                 database: Some("shop".to_string()),
+                schema: None,
                 table: None,
                 privileges: vec!["SELECT".to_string()],
             })
@@ -563,6 +561,7 @@ mod tests {
             parse_grant_line("GRANT SELECT ON `my``db`.* TO 'bob'@'%'"),
             Some(DbUserGrantSet {
                 database: Some("my`db".to_string()),
+                schema: None,
                 table: None,
                 privileges: vec!["SELECT".to_string()],
             })

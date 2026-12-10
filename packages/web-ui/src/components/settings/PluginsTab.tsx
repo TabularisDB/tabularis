@@ -1,3 +1,5 @@
+import {useAiProviders} from '@/hooks/useAiProviders';
+import {mergeLocalAiProviders} from '@/utils/aiProviders';
 import {
     useState,
     useCallback,
@@ -30,6 +32,7 @@ import {
     FolderOpen,
     CircleStop,
     Palette,
+    Sparkles,
 } from 'lucide-react';
 import clsx from 'clsx';
 import {useSettings} from '@/hooks/useSettings';
@@ -46,11 +49,13 @@ import {useDatabase} from '@/hooks/useDatabase';
 import {PluginCard, PLUGIN_ICON_BUTTON_CLASS} from '@/components/plugins/PluginCard';
 import {getPluginVersionState} from '@/utils/pluginVersions';
 import {mergeLocalThemePlugins} from '@/utils/localThemePlugins';
+import {removedPluginKey, withoutRemovedPlugins} from '@/utils/pluginRemoval';
 import {getPluginUpdates} from '@/utils/pluginUpdates';
 import {
     matchesPluginKind,
     parsePluginKindFilter,
     pluginKind,
+    type PluginKind,
     type PluginKindFilter,
 } from '@/utils/plugins';
 import {removePluginConfig} from '@/utils/pluginConfig';
@@ -345,6 +350,7 @@ function PluginVersionActions({
     plugin,
     selectedVersion,
     installingPluginId,
+    finishingPluginId,
     cancellingPluginId,
     onSelectVersion,
     onInstall,
@@ -353,6 +359,8 @@ function PluginVersionActions({
     plugin: RegistryPluginWithStatus;
     selectedVersion?: string;
     installingPluginId: string | null;
+    /** Installed, with the plugin lists still reloading: busy, no longer cancellable. */
+    finishingPluginId: string | null;
     cancellingPluginId: string | null;
     onSelectVersion: (version: string) => void;
     onInstall: (pluginId: string, version: string) => void;
@@ -360,7 +368,8 @@ function PluginVersionActions({
 }) {
     const {t} = useTranslation();
     const version = getPluginVersionState(plugin, selectedVersion, APP_VERSION);
-    const isInstalling = installingPluginId === plugin.id;
+    const isFinishing = finishingPluginId === plugin.id;
+    const isInstalling = installingPluginId === plugin.id && !isFinishing;
     const isCancelling = cancellingPluginId === plugin.id;
     const hasPicker = version.options.length > 1;
     const pickerLabel = version.isDefaultSelection
@@ -428,7 +437,10 @@ function PluginVersionActions({
             ? 'border-accent-warning/30 bg-accent-warning/12 text-accent-warning hover:bg-accent-warning/20'
             : 'border-accent-primary/30 bg-accent-primary/12 text-accent hover:bg-accent-primary/20';
     const disabled =
-        !version.isCompatible || (installingPluginId !== null && !isInstalling) || isCancelling;
+        !version.isCompatible ||
+        (installingPluginId !== null && !isInstalling) ||
+        isCancelling ||
+        isFinishing;
 
     return (
         <div className="flex min-w-0 flex-col gap-1.5">
@@ -440,6 +452,7 @@ function PluginVersionActions({
                             : onInstall(plugin.id, version.selectedVersion)
                     }
                     disabled={disabled}
+                    aria-busy={isFinishing || undefined}
                     title={
                         !version.isCompatible
                             ? t('settings.plugins.requiresVersion', {version: version.minVersion})
@@ -447,11 +460,11 @@ function PluginVersionActions({
                     }
                     className={clsx(
                         'flex h-7 min-w-0 items-center justify-center gap-1.5 border px-2.5 text-[11px] font-semibold transition-colors disabled:opacity-50',
-                        hasPicker && !isInstalling ? 'rounded-l-md' : 'rounded-md',
+                        hasPicker && !isInstalling && !isFinishing ? 'rounded-l-md' : 'rounded-md',
                         toneClass,
                     )}
                 >
-                    {isCancelling ? (
+                    {isCancelling || isFinishing ? (
                         <Loader2 size={11} className="animate-spin" />
                     ) : isInstalling ? (
                         <CircleStop size={11} />
@@ -464,7 +477,7 @@ function PluginVersionActions({
                     )}
                     {isInstalling ? t('common.cancel') : actionLabel}
                 </button>
-                {hasPicker && !isInstalling && (
+                {hasPicker && !isInstalling && !isFinishing && (
                     // Split button: the arrow opens the release list, so the version
                     // choice lives on the action itself instead of a second control.
                     <VersionDropdown
@@ -624,6 +637,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
     const {settings, updateSetting} = useSettings();
     const {allDrivers, installedPlugins, refresh: refreshDrivers} = useDrivers();
     const {catalog, refreshCatalog} = useTheme();
+    const {providers: aiProviders, refresh: refreshAiProviders} = useAiProviders();
     const {
         plugins: remotePlugins,
         loading: registryLoading,
@@ -636,13 +650,21 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
         void refreshConnectionCatalogue();
         return refreshPluginRegistry();
     }, [refreshPluginRegistry, refreshConnectionCatalogue]);
+    // Removed here, while the registry snapshot may still say "installed".
+    const [removedPlugins, setRemovedPlugins] = useState<ReadonlySet<string>>(() => new Set());
+    const markRemoved = useCallback((kind: PluginKind, pluginId: string) => {
+        setRemovedPlugins((previous) => new Set(previous).add(removedPluginKey(kind, pluginId)));
+    }, []);
     const registryPlugins = useMemo(
         () =>
-            mergeLocalThemePlugins(
-                remotePlugins,
-                catalog.themes.map(({entry}) => entry),
+            mergeLocalAiProviders(
+                mergeLocalThemePlugins(
+                    withoutRemovedPlugins(remotePlugins, removedPlugins, installedPlugins),
+                    catalog.themes.map(({entry}) => entry),
+                ),
+                aiProviders,
             ),
-        [remotePlugins, catalog.themes],
+        [remotePlugins, removedPlugins, installedPlugins, catalog.themes, aiProviders],
     );
     const pluginUpdates = useMemo(
         () => getPluginUpdates(registryPlugins, APP_VERSION),
@@ -651,6 +673,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
     const {openConnectionIds, connectionDataMap, disconnect, connections} = useDatabase();
 
     const [installingPluginId, setInstallingPluginId] = useState<string | null>(null);
+    const [finishingPluginId, setFinishingPluginId] = useState<string | null>(null);
     const [cancellingPluginId, setCancellingPluginId] = useState<string | null>(null);
     const [pluginInstallError, setPluginInstallError] = useState<{
         pluginId: string;
@@ -759,15 +782,26 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
             all: registryPlugins.length,
             driver: registryPlugins.filter((p) => pluginKind(p) === 'driver').length,
             theme: registryPlugins.filter((p) => pluginKind(p) === 'theme').length,
+            'ai-assistant': registryPlugins.filter((p) => pluginKind(p) === 'ai-assistant').length,
         }),
         [registryPlugins],
     );
     // Local and registry themes share the list, but never driver manifests.
     const installedThemes = useMemo(
         () =>
-            activeKind === 'driver'
+            activeKind !== 'all' && activeKind !== 'theme'
                 ? []
                 : registryPlugins.filter((p) => pluginKind(p) === 'theme' && !!p.installed_version),
+        [registryPlugins, activeKind],
+    );
+    const installedAssistants = useMemo(
+        () =>
+            activeKind === 'all' || activeKind === 'ai-assistant'
+                ? registryPlugins.filter(
+                      (plugin) =>
+                          pluginKind(plugin) === 'ai-assistant' && !!plugin.installed_version,
+                  )
+                : [],
         [registryPlugins, activeKind],
     );
     const updateCount = kindUpdates.length;
@@ -866,6 +900,17 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                     delete next[pluginId];
                     return next;
                 });
+            // The card only shows the new state once the lists that feed it are back,
+            // and the registry is a network round trip: stay busy until then, or the
+            // button reads "Install" again in between.
+            const reload = async (...lists: Array<Promise<unknown> | void>) => {
+                setFinishingPluginId(pluginId);
+                try {
+                    await Promise.all(lists);
+                } finally {
+                    forgetSelection();
+                }
+            };
             const registryPlugin = registryPlugins.find((plugin) => plugin.id === pluginId);
             try {
                 if (registryPlugin && pluginKind(registryPlugin) === 'theme') {
@@ -880,9 +925,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         expectedRegistryKey: snapshot.registryKey,
                         version,
                     });
-                    forgetSelection();
-                    await refreshCatalog();
-                    refreshRegistry();
+                    await reload(refreshCatalog(), refreshRegistry());
                     return;
                 }
                 await client.call(
@@ -890,7 +933,10 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                     {pluginId, version},
                     {deadlineMs: PLUGIN_INSTALL_DEADLINE_MS},
                 );
-                forgetSelection();
+                if (registryPlugin?.kind === 'ai-assistant') {
+                    await reload(refreshAiProviders(), refreshRegistry());
+                    return;
+                }
                 await updateSettingRef.current(
                     'activeExternalDrivers',
                     Array.from(
@@ -901,8 +947,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         ]),
                     ),
                 );
-                refreshRegistry();
-                refreshDrivers();
+                await reload(refreshRegistry(), refreshDrivers());
                 const pluginName =
                     registryPlugins.find((plugin) => plugin.id === pluginId)?.name ?? pluginId;
                 onPluginsChanged?.({type: 'install', pluginId, pluginName});
@@ -917,6 +962,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
             } finally {
                 themeRegistryKeys.current.delete(pluginId);
                 setInstallingPluginId(null);
+                setFinishingPluginId(null);
                 setCancellingPluginId(null);
             }
         },
@@ -925,6 +971,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
             refreshRegistry,
             refreshDrivers,
             refreshCatalog,
+            refreshAiProviders,
             onPluginsChanged,
             registryPlugins,
         ],
@@ -968,6 +1015,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         );
                         await Promise.all(toDisconnect.map((id) => disconnect(id)));
                         await client.call('uninstall_plugin', {pluginId});
+                        markRemoved('driver', pluginId);
                         const currentSettings = settingsRef.current;
                         await updateSettingRef.current(
                             'plugins',
@@ -1004,6 +1052,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
             refreshRegistry,
             onPluginsChanged,
             client,
+            markRemoved,
         ],
     );
 
@@ -1072,6 +1121,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                 registryKey,
                 packageName,
             });
+            markRemoved('theme', packageName);
             setThemeRemoveConfirm(
                 (current) => current && {...current, committed: true, warnings: result.warnings},
             );
@@ -1102,6 +1152,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
             plugin={plugin}
             selectedVersion={selectedVersions[plugin.id]}
             installingPluginId={installingPluginId}
+            finishingPluginId={finishingPluginId}
             cancellingPluginId={cancellingPluginId}
             onSelectVersion={(version) =>
                 setSelectedVersions((previous) => ({
@@ -1118,6 +1169,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
     // path differs (driver installer vs. theme package dialog).
     const renderRegistryCard = (plugin: RegistryPluginWithStatus) => {
         const isTheme = pluginKind(plugin) === 'theme';
+        const isAssistant = pluginKind(plugin) === 'ai-assistant';
         const themeEntry = isTheme
             ? catalog.themes.find(
                   ({entry}) =>
@@ -1163,7 +1215,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
         return (
             <PluginCard
                 key={`${pluginKind(plugin)}:${plugin.id}`}
-                kind={isTheme ? 'theme' : 'driver'}
+                kind={pluginKind(plugin)}
                 name={plugin.name}
                 description={plugin.description}
                 author={plugin.author}
@@ -1228,7 +1280,43 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                 }
                 actions={isLocalOnly ? undefined : renderVersionActions(plugin)}
                 secondaryActions={
-                    isTheme && plugin.installed_version ? (
+                    isAssistant && plugin.installed_version ? (
+                        <button
+                            type="button"
+                            onClick={() =>
+                                setPluginRemoveConfirm({
+                                    pluginId: plugin.id,
+                                    pluginName: plugin.name,
+                                    onConfirm: async () => {
+                                        setPluginRemoveConfirm(null);
+                                        setUninstallingPluginId(plugin.id);
+                                        try {
+                                            await client.call('uninstall_plugin', {
+                                                pluginId: plugin.id,
+                                            });
+                                            markRemoved('ai-assistant', plugin.id);
+                                            await refreshAiProviders();
+                                            await refreshRegistry();
+                                        } catch (error) {
+                                            setPluginInstallError({
+                                                pluginId: plugin.id,
+                                                error: String(error),
+                                                operation: 'uninstall',
+                                            });
+                                        } finally {
+                                            setUninstallingPluginId(null);
+                                        }
+                                    },
+                                })
+                            }
+                            disabled={uninstallingPluginId !== null || installingPluginId !== null}
+                            aria-label={t('settings.plugins.remove')}
+                            title={t('settings.plugins.remove')}
+                            className={FOOTER_ICON_DANGER}
+                        >
+                            <Trash2 size={14} />
+                        </button>
+                    ) : isTheme && plugin.installed_version ? (
                         <>
                             <button
                                 type="button"
@@ -1321,7 +1409,10 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                         <StatCard
                             icon={<PackageCheck size={15} />}
                             value={
-                                (activeKind === 'theme' ? 0 : installedPlugins.length) +
+                                (activeKind === 'theme' || activeKind === 'ai-assistant'
+                                    ? 0
+                                    : installedPlugins.length) +
+                                installedAssistants.length +
                                 installedThemes.length
                             }
                             label={t('settings.plugins.installedMetric')}
@@ -1403,12 +1494,14 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                         id: 'installed' as const,
                                         label: t('settings.plugins.filterInstalled'),
                                         count:
-                                            (activeKind === 'theme'
+                                            (activeKind === 'theme' || activeKind === 'ai-assistant'
                                                 ? 0
                                                 : allDrivers.length +
                                                   installedPlugins.filter(
                                                       (p) => !allDrivers.some((d) => d.id === p.id),
-                                                  ).length) + installedThemes.length,
+                                                  ).length) +
+                                            installedThemes.length +
+                                            installedAssistants.length,
                                     },
                                     {
                                         id: 'updates' as const,
@@ -1462,6 +1555,11 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                         label: t('settings.plugins.kindThemes'),
                                         icon: <Palette size={11} />,
                                     },
+                                    {
+                                        id: 'ai-assistant' as const,
+                                        label: t('settings.plugins.kindAiAssistants'),
+                                        icon: <Sparkles size={11} />,
+                                    },
                                 ] satisfies Array<{
                                     id: PluginKindFilter;
                                     label: string;
@@ -1497,19 +1595,24 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                     !sq ||
                                     item.name.toLowerCase().includes(sq) ||
                                     item.description.toLowerCase().includes(sq);
-                                const kindDrivers = activeKind === 'theme' ? [] : allDrivers;
+                                const kindDrivers =
+                                    activeKind === 'theme' || activeKind === 'ai-assistant'
+                                        ? []
+                                        : allDrivers;
                                 const activeDrivers = kindDrivers.filter(matchesSearch);
                                 const disabledPlugins =
-                                    activeKind === 'theme'
+                                    activeKind === 'theme' || activeKind === 'ai-assistant'
                                         ? []
                                         : installedPlugins
                                               .filter((p) => !allDrivers.some((d) => d.id === p.id))
                                               .filter(matchesSearch);
                                 const visibleThemes = installedThemes.filter(matchesSearch);
+                                const visibleAssistants = installedAssistants.filter(matchesSearch);
                                 const isEmpty =
                                     activeDrivers.length === 0 &&
                                     disabledPlugins.length === 0 &&
-                                    visibleThemes.length === 0;
+                                    visibleThemes.length === 0 &&
+                                    visibleAssistants.length === 0;
                                 return (
                                     <div className="grid gap-4 xl:grid-cols-2 lg:grid-cols-2 sm:grid-cols-1">
                                         {activeDrivers.map((driver: PluginManifest) => {
@@ -1839,6 +1942,7 @@ export function PluginsTab({onOpenPluginSettings, onPluginsChanged}: PluginsTabP
                                         })}
 
                                         {visibleThemes.map(renderRegistryCard)}
+                                        {visibleAssistants.map(renderRegistryCard)}
 
                                         {isEmpty && (
                                             <p className="col-span-full text-sm text-muted py-4">

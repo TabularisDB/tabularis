@@ -1,4 +1,5 @@
 import {render, screen, waitFor, fireEvent} from '@testing-library/react';
+import {chooseOption, openSelect, optionLabels} from '../support/select';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 // useSearchParams returns a getter for the test's current search string.
@@ -32,6 +33,11 @@ vi.mock('lucide-react', () => ({
     Maximize2: () => null,
     Minimize2: () => null,
     RefreshCw: () => null,
+    // The schema picker is the themed Select, which draws these.
+    Check: () => null,
+    ChevronDown: () => null,
+    Search: () => null,
+    X: () => null,
 }));
 
 // DatabaseProvider / EditorProvider are heavy contexts the page wraps in; mock
@@ -98,15 +104,14 @@ describe('SchemaDiagramPage schema picker', () => {
         });
 
         // The select renders with all fetched schemas, defaulting to the initial one.
-        const select = await screen.findByRole('combobox');
-        expect(Array.from(select.querySelectorAll('option')).map((o) => o.textContent)).toEqual([
-            'public',
-            'store',
-            'analytics',
-        ]);
-        expect(select).toHaveValue('public');
+        const select = await screen.findByRole('button', {name: 'sidebar.schemas'});
+        openSelect(select);
+        expect(optionLabels()).toEqual(['public', 'store', 'analytics']);
+        expect(screen.getByRole('option', {selected: true})).toHaveTextContent('public');
+        fireEvent.keyDown(screen.getByRole('listbox'), {key: 'Escape'});
         // The picker exposes an accessible name (accessibility rule 5: every control has a name).
         expect(select).toHaveAttribute('aria-label', 'sidebar.schemas');
+        expect(select).toHaveAttribute('aria-haspopup', 'listbox');
     });
 
     it("updates the diagram's schema and triggers a refresh when the picker changes", async () => {
@@ -116,7 +121,7 @@ describe('SchemaDiagramPage schema picker', () => {
 
         render(<SchemaDiagramPage />);
 
-        const select = await screen.findByRole('combobox');
+        const select = await screen.findByRole('button', {name: 'sidebar.schemas'});
         // Initial render passes the initial schema and refreshTrigger 0.
         const diagram = screen.getByTestId('schema-diagram');
         expect(diagram).toHaveAttribute('data-schema', 'public');
@@ -124,7 +129,7 @@ describe('SchemaDiagramPage schema picker', () => {
         expect(diagram).toHaveAttribute('data-database', 'analytics');
 
         // Switch to a different schema.
-        fireEvent.change(select, {target: {value: 'store'}});
+        chooseOption(select, 'store');
 
         // The diagram now receives the new schema and an incremented refresh trigger.
         await waitFor(() => {
@@ -146,6 +151,6 @@ describe('SchemaDiagramPage schema picker', () => {
         await waitFor(() => {
             expect(mocks.invokeMock).not.toHaveBeenCalled();
         });
-        expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'sidebar.schemas'})).not.toBeInTheDocument();
     });
 });

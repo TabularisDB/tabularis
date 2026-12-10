@@ -3,6 +3,7 @@ import {lazy, Suspense, useState, useEffect, useMemo, useRef, useCallback} from 
 import {createPortal} from 'react-dom';
 import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
+import {SlotAnchor} from '@/components/ui/SlotAnchor';
 import {LoadingState} from '@/components/ui/LoadingState';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExportConnectionsModal, type ExportMode} from '@/components/modals/ExportConnectionsModal';
@@ -18,11 +19,12 @@ import {
     FolderPlus,
     Folder,
     Download,
+    FileSpreadsheet,
     FolderInput,
     FolderTree,
     ChevronDown,
     AppWindow,
-    ArrowLeftRight,
+    Link,
     Loader2,
 } from 'lucide-react';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -32,6 +34,11 @@ import clsx from 'clsx';
 import {ContextMenu} from '@/components/ui/ContextMenu';
 import type {SavedConnection} from '@/contexts/DatabaseContext';
 import {flattenGroupTree} from '@/utils/groupTree';
+import {
+    buildConnectionUrl,
+    CONNECTION_URL_TUNNEL_NAMES,
+    type ConnectionUrlTunnel,
+} from '@/utils/connectionUrl';
 import {toErrorMessage} from '@/utils/errors';
 import {
     connectionOrderAfterMove,
@@ -40,45 +47,34 @@ import {
     groupDropZone,
     type ConnectionDropPosition,
     type GroupDropPosition,
-    migrationDirectionForDriver,
 } from '@/utils/connections';
 import {fuzzyFilter} from '@/utils/fuzzy';
 import {useOpenConnectionInNewWindow} from '@/hooks/useOpenConnectionInNewWindow';
 import {useConnectionTags} from '@/hooks/useConnectionTags';
+import {useConnectionCapabilities} from '@/hooks/useConnectionCapabilities';
+import {ManagedConnectionsNotice} from '@/components/connections/ManagedConnectionsNotice';
 import {GroupHeader} from '@/components/connections/GroupHeader';
 import {ConnectionCard} from '@/components/connections/ConnectionCard';
 import {ConnectionListItem} from '@/components/connections/ConnectionListItem';
 import {ConnectionErrorBanner} from '@/components/ConnectionErrorBanner';
-import {PostgresPluginMigrationBanner} from '@/components/banners/PostgresPluginMigrationBanner';
 import {BetaBadge} from '@/components/ui/BetaBadge';
 import {useCreateSqliteDatabase} from '@/hooks/useCreateSqliteDatabase';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
-import {saveGeneratedFile} from '@/utils/connectionFiles';
-import {buildEditorRoute} from '@/routing';
-import {
-    useBuiltinPostgresMigration,
-    type MigrationOutcome,
-} from '@/hooks/useBuiltinDriverMigration';
-import {useConnectionCatalogue} from '@/hooks/useConnectionCatalogue';
 import {useToast} from '@/hooks/useToast';
+import {saveGeneratedFile} from '@/utils/connectionFiles';
+import {requestOpenDataFiles} from '@/utils/dataFiles';
+import {buildEditorRoute, type ConnectionsRouteState} from '@/routing';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
-import {buildPluginIssueUrl, resolvePluginRepoUrl} from '@/utils/pluginIssueReport';
-import {APP_VERSION} from '@/version';
 
 const NewConnectionModal = lazy(() =>
-    import('@/components/modals/NewConnectionModal').then((m) => ({
+    import('../components/modals/NewConnectionModal').then((m) => ({
         default: m.NewConnectionModal,
     })),
 );
 const ImportFromAppModal = lazy(() =>
-    import('@/components/modals/ImportFromAppModal').then((m) => ({
+    import('../components/modals/ImportFromAppModal').then((m) => ({
         default: m.ImportFromAppModal,
-    })),
-);
-const MigrationChecklistModal = lazy(() =>
-    import('@/components/modals/MigrationChecklistModal').then((m) => ({
-        default: m.MigrationChecklistModal,
     })),
 );
 
@@ -88,6 +84,10 @@ export const Connections = () => {
     const {t} = useTranslation();
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
+    const {showToast} = useToast();
+    const caps = useConnectionCapabilities();
+    // Bulk selection only exists to export, move or delete.
+    const canSelect = caps.canExport || caps.canEditOrganization || caps.canDelete;
     const {settings, isLoading: isSettingsLoading} = useSettings();
     const navigate = useNavigate();
     const location = useLocation();
@@ -109,17 +109,13 @@ export const Connections = () => {
         loadConnections,
         connections: contextConnections,
     } = useDatabase();
-    const {drivers, allDrivers, installedPlugins} = useDrivers();
+    const {drivers, allDrivers} = useDrivers();
     const {tags, refresh: refreshTags} = useConnectionTags();
     const openConnectionInNewWindow = useOpenConnectionInNewWindow();
     const {createSqliteDatabase, isCreating: isCreatingSqliteDatabase} = useCreateSqliteDatabase();
-    const migration = useBuiltinPostgresMigration();
-    const {registry: catalogueRegistry} = useConnectionCatalogue(false);
-    const {showToast} = useToast();
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isImportAppModalOpen, setIsImportAppModalOpen] = useState(false);
     const [isImportMenuOpen, setIsImportMenuOpen] = useState(false);
-    const [isMigrationChecklistOpen, setIsMigrationChecklistOpen] = useState(false);
     const importMenuBtnRef = useRef<HTMLButtonElement>(null);
     const [importMenuPos, setImportMenuPos] = useState({top: 0, right: 0});
     const closeImportMenu = useCallback(() => setIsImportMenuOpen(false), []);
@@ -139,7 +135,12 @@ export const Connections = () => {
     };
     const [editingConnection, setEditingConnection] = useState<SavedConnection | null>(null);
     const connections = contextConnections as SavedConnection[];
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(() => {
+        const linkError = (location.state as ConnectionsRouteState | null)?.connectionLinkError;
+        return linkError === undefined
+            ? null
+            : `${t('connections.linkUnavailable')}\n\nError: ${linkError}`;
+    });
     const [connectingId, setConnectingId] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -195,145 +196,6 @@ export const Connections = () => {
     // the only way back — the per-connection action stays bidirectional even
     // after this toast is dismissed.
     //
-    // Called directly where migrateConnection resolves (in handleMigrate's
-    // onConfirm below), not from a useEffect watching a "lastOutcome" piece of
-    // hook state — `migrateConnection` already resolves with the outcome, so
-    // routing it through state just to re-derive a toast from it on the next
-    // render violated .rules/react.md #2 (no synchronous setState-in-effect)
-    // for no benefit. It also meant every migrateConnection call anywhere —
-    // including MigrationChecklistModal's bulk "Migrate N selected" loop,
-    // which has its own per-row status UI — set that same shared state and
-    // fired this toast a second time on top of the checklist's own feedback.
-    const {builtinId, pluginId: defaultPluginId, undoMigration} = migration;
-    const showMigrationOutcomeToast = useCallback(
-        (outcome: MigrationOutcome) => {
-            const handleUndo = () => {
-                void undoMigration(outcome.connectionId).then((result) => {
-                    if (!result.ok) {
-                        showToast(
-                            t('migration.toast.undoFailed', {
-                                name: outcome.connectionName,
-                                error: result.error ?? 'unknown error',
-                            }),
-                            {kind: 'error', duration: 0},
-                        );
-                    }
-                });
-            };
-
-            const handleReportIssue = (failureMode: 'connection' | 'process') => {
-                const pluginId = outcome.pluginId ?? defaultPluginId;
-                const registryEntry = catalogueRegistry.find((p) => p.id === pluginId);
-                const repoUrl = resolvePluginRepoUrl(pluginId, registryEntry?.repo_url);
-                if (!repoUrl) {
-                    // No registry entry and no known fallback — nothing to link to; the
-                    // toast action simply has nowhere to send the user.
-                    return;
-                }
-                const installed = installedPlugins.find((p) => p.id === pluginId);
-                const url = buildPluginIssueUrl({
-                    pluginId,
-                    pluginVersion:
-                        installed?.version ?? registryEntry?.installed_version ?? 'unknown',
-                    repoUrl,
-                    appVersion: APP_VERSION,
-                    os: navigator.platform,
-                    template: 'migration-failure',
-                    failureMode,
-                    error: outcome.error ?? outcome.startupError ?? 'unknown error',
-                    migratedFromDriver: builtinId,
-                });
-                void platform.openExternalUrl(url);
-            };
-
-            if (outcome.status === 'ok') {
-                showToast(t('migration.toast.success', {name: outcome.connectionName}), {
-                    kind: 'success',
-                    duration: 0,
-                    actions: [{label: t('migration.toast.undo'), onClick: handleUndo}],
-                });
-            } else if (outcome.status === 'connection' && outcome.preexisting) {
-                // The built-in driver couldn't reach this host either — not a
-                // plugin regression, so no "Report an issue" action.
-                showToast(
-                    t('migration.toast.connectionFailurePreexisting', {
-                        name: outcome.connectionName,
-                        error: outcome.error,
-                    }),
-                    {
-                        kind: 'warning',
-                        duration: 0,
-                        actions: [{label: t('migration.toast.undo'), onClick: handleUndo}],
-                    },
-                );
-            } else if (outcome.status === 'connection') {
-                showToast(
-                    t('migration.toast.connectionFailure', {
-                        name: outcome.connectionName,
-                        error: outcome.error,
-                    }),
-                    {
-                        kind: 'error',
-                        duration: 0,
-                        actions: [
-                            {label: t('migration.toast.undo'), onClick: handleUndo},
-                            {
-                                label: t('migration.toast.reportIssue'),
-                                onClick: () => handleReportIssue('connection'),
-                            },
-                        ],
-                    },
-                );
-            } else if (outcome.status === 'process') {
-                showToast(
-                    outcome.startupError
-                        ? t('migration.toast.processFailureWithError', {
-                              name: outcome.connectionName,
-                              error: outcome.startupError,
-                          })
-                        : t('migration.toast.processFailure', {name: outcome.connectionName}),
-                    {
-                        kind: 'error',
-                        duration: 0,
-                        actions: [
-                            {label: t('migration.toast.undo'), onClick: handleUndo},
-                            {
-                                label: t('migration.toast.reportIssue'),
-                                onClick: () => handleReportIssue('process'),
-                            },
-                        ],
-                    },
-                );
-            } else {
-                // status === "failed": something unexpected happened before the driver
-                // flip could even be confirmed (e.g. the connection vanished
-                // concurrently, or the write itself errored) — Undo is still offered
-                // since flipping back to the built-in driver is safe either way.
-                showToast(
-                    t('migration.toast.failed', {
-                        name: outcome.connectionName,
-                        error: outcome.error ?? 'unknown error',
-                    }),
-                    {
-                        kind: 'error',
-                        duration: 0,
-                        actions: [{label: t('migration.toast.undo'), onClick: handleUndo}],
-                    },
-                );
-            }
-        },
-        [
-            builtinId,
-            defaultPluginId,
-            undoMigration,
-            catalogueRegistry,
-            installedPlugins,
-            platform,
-            showToast,
-            t,
-        ],
-    );
-
     useEffect(() => {
         if (autoConnectAttempted) return;
         // Dedicated connection windows have their own URL-driven restore flow.
@@ -509,7 +371,9 @@ export const Connections = () => {
             }
             return next;
         });
-        await toggleGroupCollapsed(groupId);
+        // Collapsing is stored with the shared groups, so a session that cannot
+        // change them keeps the state in this view only.
+        if (caps.canEditOrganization) await toggleGroupCollapsed(groupId);
     };
 
     const handleExport = async (mode: ExportMode, password?: string) => {
@@ -522,6 +386,7 @@ export const Connections = () => {
             });
             await saveGeneratedFile(client, platform, generated);
         } catch (e) {
+            if (String(e).includes('SECRET_EXPORT_CANCELLED')) return;
             console.error('Export failed:', e);
             setError(toErrorMessage(e));
         }
@@ -671,17 +536,14 @@ export const Connections = () => {
     };
 
     useEffect(() => {
-        if ((location.state as {openNew?: boolean} | null)?.openNew) {
+        if ((location.state as ConnectionsRouteState | null)?.openNew) {
             setEditingConnection(null);
             setIsModalOpen(true);
         }
     }, [location.state]);
 
-    const handleSave = () => {
-        void loadConnections();
-        setIsModalOpen(false);
-        setEditingConnection(null);
-    };
+    // The modal owns closing, so plugin setup can show import results and warnings first.
+    const handleSave = () => loadConnections();
 
     const handleConnect = async (conn: SavedConnection) => {
         setError(null);
@@ -721,6 +583,32 @@ export const Connections = () => {
             setError(`${t('connections.newSqliteDatabase.error')}\n\nError: ${toErrorMessage(e)}`);
         }
     };
+
+    // The drivers the connection-string import knows, so a copied URL uses a
+    // scheme that imports back to the same driver (plugins included).
+    const connectionUrlDrivers = useMemo(
+        () => drivers.map((item) => ({id: item.id, capabilities: item.capabilities})),
+        [drivers],
+    );
+
+    const handleCopyConnectionUrl = useCallback(
+        async (url: string, tunnel?: ConnectionUrlTunnel) => {
+            try {
+                await platform.writeClipboard(url);
+                showToast(
+                    tunnel
+                        ? t('connections.connectionUrlCopiedTunnel', {
+                              tunnel: CONNECTION_URL_TUNNEL_NAMES[tunnel],
+                          })
+                        : t('connections.connectionUrlCopied'),
+                    {kind: 'success'},
+                );
+            } catch {
+                showToast(t('connections.connectionUrlCopyFailed'), {kind: 'error'});
+            }
+        },
+        [platform, showToast, t],
+    );
 
     const handleOpenInNewWindow = async (conn: SavedConnection) => {
         setError(null);
@@ -768,47 +656,6 @@ export const Connections = () => {
     // connection gets an extra warning: the driver flip drops the stored URI
     // (by design), so re-entering it after switching is the tradeoff being
     // confirmed, not a surprise discovered after the fact.
-    const handleMigrate = (conn: SavedConnection, direction: 'to-plugin' | 'to-builtin') => {
-        const isUriBased = conn.params.connection_uri_in_keychain === true;
-        if (direction === 'to-plugin') {
-            setConfirmModal({
-                title: t('migration.confirm.title'),
-                message: isUriBased
-                    ? t('migration.confirm.uriMessage', {name: conn.name})
-                    : t('migration.confirm.message', {name: conn.name}),
-                confirmLabel: isUriBased
-                    ? t('migration.confirm.confirmLabelUri')
-                    : t('migration.confirm.confirmLabel'),
-                variant: isUriBased ? 'warning' : 'info',
-                onConfirm: () => {
-                    setConfirmModal(null);
-                    void migration.migrateConnection(conn.id).then(showMigrationOutcomeToast);
-                },
-            });
-        } else {
-            setConfirmModal({
-                title: t('migration.confirm.undoTitle'),
-                message: t('migration.confirm.undoMessage', {name: conn.name}),
-                confirmLabel: t('migration.confirm.undoConfirmLabel'),
-                variant: 'info',
-                onConfirm: () => {
-                    setConfirmModal(null);
-                    void migration.undoMigration(conn.id).then((result) => {
-                        if (!result.ok) {
-                            showToast(
-                                t('migration.toast.undoFailed', {
-                                    name: conn.name,
-                                    error: result.error ?? 'unknown error',
-                                }),
-                                {kind: 'error', duration: 0},
-                            );
-                        }
-                    });
-                },
-            });
-        }
-    };
-
     const openEdit = async (conn: SavedConnection) => {
         if (isConnectionOpenAnywhere(conn.id)) {
             await disconnect(conn.id);
@@ -877,17 +724,16 @@ export const Connections = () => {
         onDuplicate: () => handleDuplicate(conn.id),
         onDelete: () => handleDelete(conn.id),
         onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => handleConnContextMenu(e, conn),
-        onMouseDown: (e: React.MouseEvent<HTMLDivElement>) =>
-            handleConnectionMouseDown(e, conn.id, conn.group_id),
+        // Dragging moves a connection between groups, which is organization.
+        onMouseDown: caps.canEditOrganization
+            ? (e: React.MouseEvent<HTMLDivElement>) =>
+                  handleConnectionMouseDown(e, conn.id, conn.group_id)
+            : undefined,
         selected: selectedIds.has(conn.id),
         dropPosition: connectionDrop?.id === conn.id ? connectionDrop.position : null,
         dropAxis: connectionDrop?.axis ?? 'y',
         selectionActive: selectedIds.size > 0,
-        onToggleSelect: () => toggleSelect(conn.id),
-        onMigrate: () => {
-            const direction = migrationDirectionForDriver(conn.params.driver, allDrivers);
-            if (direction) handleMigrate(conn, direction);
-        },
+        onToggleSelect: canSelect ? () => toggleSelect(conn.id) : undefined,
     });
 
     const handleConnectionMouseDown = (
@@ -1036,15 +882,18 @@ export const Connections = () => {
         editGroupName,
         isRenameCancelledRef,
         onToggleCollapse: () => void handleToggleGroupCollapsed(group.id),
-        onOpenContextMenu: (x: number, y: number, groupId: string) =>
-            setGroupContextMenu({x, y, groupId}),
+        onOpenContextMenu: caps.canEditOrganization
+            ? (x: number, y: number, groupId: string) => setGroupContextMenu({x, y, groupId})
+            : undefined,
         setEditGroupName,
         setEditingGroupId,
         onRenameConfirm: handleRenameGroup,
-        onGripMouseDown: (e: React.MouseEvent) => handleGripMouseDown(e, group.id),
+        onGripMouseDown: caps.canEditOrganization
+            ? (e: React.MouseEvent) => handleGripMouseDown(e, group.id)
+            : undefined,
         isDragOver: dragOverGroupId === group.id,
         dropPosition: groupDrop?.id === group.id ? groupDrop.position : null,
-        onCreateSubgroup: startInlineSubgroupInput,
+        onCreateSubgroup: caps.canEditOrganization ? startInlineSubgroupInput : undefined,
     });
 
     const renderGroupTree = (
@@ -1211,82 +1060,123 @@ export const Connections = () => {
                     </div>
                 </div>
 
-                <div className="relative flex items-stretch shadow-lg shadow-accent-primary/20 rounded-xl">
-                    <button
-                        onClick={() => {
-                            setEditingConnection(null);
-                            setIsModalOpen(true);
-                        }}
-                        className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse pl-4 pr-3.5 py-2.5 rounded-l-xl font-semibold text-sm transition-colors duration-150"
-                    >
-                        <Plus size={15} />
-                        {t('connections.addConnection')}
-                    </button>
-                    <button
-                        ref={importMenuBtnRef}
-                        onClick={toggleImportMenu}
-                        className="flex items-center bg-accent-primary hover:bg-accent-primary/90 text-inverse px-2 rounded-r-xl border-l border-inverse/20 transition-colors duration-150"
-                        title={t('connections.addConnection')}
-                        aria-haspopup="menu"
-                        aria-expanded={isImportMenuOpen}
-                    >
-                        <ChevronDown
-                            size={15}
-                            className={clsx(
-                                'transition-transform',
-                                isImportMenuOpen && 'rotate-180',
-                            )}
+                {caps.canCreate && (
+                    <div className="flex items-center gap-3">
+                        <SlotAnchor
+                            name="connections.actions"
+                            context={{onConnectionCreated: loadConnections}}
+                            className="flex items-center gap-2"
                         />
-                    </button>
-                    {isImportMenuOpen &&
-                        createPortal(
-                            <>
-                                <div
-                                    role="presentation"
-                                    className="fixed inset-0 z-[200]"
-                                    onClick={closeImportMenu}
+                        <div className="relative flex items-stretch shadow-lg shadow-accent-primary/20 rounded-xl">
+                            <button
+                                onClick={() => {
+                                    setEditingConnection(null);
+                                    setIsModalOpen(true);
+                                }}
+                                className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse pl-4 pr-3.5 py-2.5 rounded-l-xl font-semibold text-sm transition-colors duration-150"
+                            >
+                                <Plus size={15} />
+                                {t('connections.addConnection')}
+                            </button>
+                            <button
+                                ref={importMenuBtnRef}
+                                onClick={toggleImportMenu}
+                                className="flex items-center bg-accent-primary hover:bg-accent-primary/90 text-inverse px-2 rounded-r-xl border-l border-inverse/20 transition-colors duration-150"
+                                title={t('connections.addConnection')}
+                                aria-haspopup="menu"
+                                aria-expanded={isImportMenuOpen}
+                            >
+                                <ChevronDown
+                                    size={15}
+                                    className={clsx(
+                                        'transition-transform',
+                                        isImportMenuOpen && 'rotate-180',
+                                    )}
                                 />
-                                <div
-                                    style={{top: importMenuPos.top, right: importMenuPos.right}}
-                                    className="fixed z-[201] w-60 bg-elevated border border-strong rounded-xl shadow-2xl py-1 overflow-hidden"
-                                >
-                                    <button
-                                        onClick={() => void handleCreateSqliteDatabase()}
-                                        disabled={isCreatingSqliteDatabase}
-                                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-left"
-                                    >
-                                        {isCreatingSqliteDatabase ? (
-                                            <Loader2
-                                                size={15}
-                                                className="shrink-0 text-accent animate-spin"
-                                            />
-                                        ) : (
-                                            <Database size={15} className="shrink-0 text-accent" />
-                                        )}
-                                        <span className="flex-1">
-                                            {t('connections.newSqliteDatabase.menuLabel')}
-                                        </span>
-                                    </button>
-                                    <div className="h-px bg-default mx-2" />
-                                    <button
-                                        onClick={() => {
-                                            setIsImportMenuOpen(false);
-                                            setIsImportAppModalOpen(true);
-                                        }}
-                                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-left"
-                                    >
-                                        <FolderInput size={15} className="shrink-0 text-accent" />
-                                        <span className="flex-1">
-                                            {t('connections.importFromApp.menuLabel')}
-                                        </span>
-                                        <BetaBadge />
-                                    </button>
-                                </div>
-                            </>,
-                            document.body,
-                        )}
-                </div>
+                            </button>
+                            {isImportMenuOpen &&
+                                createPortal(
+                                    <>
+                                        <div
+                                            role="presentation"
+                                            className="fixed inset-0 z-[200]"
+                                            onClick={closeImportMenu}
+                                        />
+                                        <div
+                                            style={{
+                                                top: importMenuPos.top,
+                                                right: importMenuPos.right,
+                                            }}
+                                            className="fixed z-[201] w-60 bg-elevated border border-strong rounded-xl shadow-2xl py-1 overflow-hidden"
+                                        >
+                                            <button
+                                                onClick={() => void handleCreateSqliteDatabase()}
+                                                disabled={isCreatingSqliteDatabase}
+                                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-left"
+                                            >
+                                                {isCreatingSqliteDatabase ? (
+                                                    <Loader2
+                                                        size={15}
+                                                        className="shrink-0 text-accent animate-spin"
+                                                    />
+                                                ) : (
+                                                    <Database
+                                                        size={15}
+                                                        className="shrink-0 text-accent"
+                                                    />
+                                                )}
+                                                <span className="flex-1">
+                                                    {t('connections.newSqliteDatabase.menuLabel')}
+                                                </span>
+                                            </button>
+                                            <button
+                                                onClick={() => {
+                                                    setIsImportMenuOpen(false);
+                                                    requestOpenDataFiles();
+                                                }}
+                                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-left"
+                                            >
+                                                <FileSpreadsheet
+                                                    size={15}
+                                                    className="shrink-0 text-accent"
+                                                />
+                                                <span className="flex-1">
+                                                    {t('dataFiles.openMenu')}
+                                                </span>
+                                            </button>
+                                            {caps.canImport && (
+                                                <>
+                                                    <div className="h-px bg-default mx-2" />
+                                                    <button
+                                                        onClick={() => {
+                                                            setIsImportMenuOpen(false);
+                                                            setIsImportAppModalOpen(true);
+                                                        }}
+                                                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-left"
+                                                    >
+                                                        <FolderInput
+                                                            size={15}
+                                                            className="shrink-0 text-accent"
+                                                        />
+                                                        <span className="flex-1">
+                                                            {t(
+                                                                'connections.importFromApp.menuLabel',
+                                                            )}
+                                                        </span>
+                                                        <BetaBadge />
+                                                    </button>
+                                                </>
+                                            )}
+                                        </div>
+                                    </>,
+                                    document.body,
+                                )}
+                        </div>
+                    </div>
+                )}
             </div>
+
+            {caps.managed && <ManagedConnectionsNotice />}
 
             {/* ── Error banner ──────────────────────────────────────────────────── */}
             {error && (
@@ -1294,18 +1184,6 @@ export const Connections = () => {
             )}
 
             {/* ── Built-in → plugin migration banner ────────────────────────────── */}
-            {migration.banner?.visible && (
-                <PostgresPluginMigrationBanner
-                    variant={migration.banner.variant}
-                    removalDate={
-                        allDrivers.find((d) => d.id === migration.builtinId)?.deprecated
-                            ?.removal_date
-                    }
-                    onDismiss={migration.dismissBanner}
-                    onReview={() => setIsMigrationChecklistOpen(true)}
-                />
-            )}
-
             {/* ── Selection bar (bulk actions) ──────────────────────────────────── */}
             {selectedIds.size > 0 && (
                 <div className="flex items-center gap-2.5 px-6 py-2.5 bg-elevated border-b border-accent-primary/40 shadow-sm shrink-0">
@@ -1313,33 +1191,39 @@ export const Connections = () => {
                         {t('connections.selectedCount', {count: selectedIds.size})}
                     </span>
                     <div className="flex-1" />
-                    <button
-                        onClick={() => {
-                            setExportSelectionOnly(true);
-                            setIsExportModalOpen(true);
-                        }}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-base border border-strong text-sm text-secondary hover:text-accent hover:border-accent-primary/50 transition-colors"
-                    >
-                        <Download size={14} />
-                        {t('connections.exportSelected')}
-                    </button>
-                    <button
-                        onClick={(e) => {
-                            const r = e.currentTarget.getBoundingClientRect();
-                            setBulkMoveMenu({x: r.left, y: r.bottom + 4});
-                        }}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-base border border-strong text-sm text-secondary hover:text-accent-warning hover:border-accent-warning/50 transition-colors"
-                    >
-                        <FolderInput size={14} />
-                        {t('connections.moveSelected')}
-                    </button>
-                    <button
-                        onClick={handleBulkDelete}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-error/10 border border-accent-error/30 text-sm text-accent-error hover:bg-accent-error/20 transition-colors"
-                    >
-                        <Trash2 size={14} />
-                        {t('connections.deleteSelected')}
-                    </button>
+                    {caps.canExport && (
+                        <button
+                            onClick={() => {
+                                setExportSelectionOnly(true);
+                                setIsExportModalOpen(true);
+                            }}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-base border border-strong text-sm text-secondary hover:text-accent hover:border-accent-primary/50 transition-colors"
+                        >
+                            <Download size={14} />
+                            {t('connections.exportSelected')}
+                        </button>
+                    )}
+                    {caps.canEditOrganization && (
+                        <button
+                            onClick={(e) => {
+                                const r = e.currentTarget.getBoundingClientRect();
+                                setBulkMoveMenu({x: r.left, y: r.bottom + 4});
+                            }}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-base border border-strong text-sm text-secondary hover:text-accent-warning hover:border-accent-warning/50 transition-colors"
+                        >
+                            <FolderInput size={14} />
+                            {t('connections.moveSelected')}
+                        </button>
+                    )}
+                    {caps.canDelete && (
+                        <button
+                            onClick={handleBulkDelete}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-error/10 border border-accent-error/30 text-sm text-accent-error hover:bg-accent-error/20 transition-colors"
+                        >
+                            <Trash2 size={14} />
+                            {t('connections.deleteSelected')}
+                        </button>
+                    )}
                     <button
                         onClick={clearSelection}
                         className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-surface-secondary transition-colors"
@@ -1367,39 +1251,54 @@ export const Connections = () => {
                             {t('connections.noConnections')}
                         </p>
                         <p className="text-sm text-muted mb-6 max-w-xs leading-relaxed">
-                            {t('connections.noConnectionsHint')}
+                            {caps.canCreate
+                                ? t('connections.noConnectionsHint')
+                                : t('managed.noConnections')}
                         </p>
                         <div className="flex flex-wrap items-center justify-center gap-2.5">
-                            <button
-                                onClick={() => {
-                                    setEditingConnection(null);
-                                    setIsModalOpen(true);
-                                }}
-                                className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse px-4 py-2.5 rounded-xl font-semibold text-sm transition-all shadow-lg shadow-accent-primary/20 hover:-translate-y-px"
-                            >
-                                <Plus size={14} />
-                                {t('connections.createFirst')}
-                            </button>
-                            <button
-                                onClick={() => void handleCreateSqliteDatabase()}
-                                disabled={isCreatingSqliteDatabase}
-                                className="flex items-center gap-2 bg-elevated border border-strong hover:border-accent-primary/50 text-secondary hover:text-accent disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 rounded-xl font-semibold text-sm transition-all hover:-translate-y-px"
-                            >
-                                {isCreatingSqliteDatabase ? (
-                                    <Loader2 size={14} className="animate-spin" />
-                                ) : (
-                                    <Database size={14} />
-                                )}
-                                {t('connections.newSqliteDatabase.menuLabel')}
-                            </button>
-                            <button
-                                onClick={() => setIsImportAppModalOpen(true)}
-                                className="flex items-center gap-2 bg-elevated border border-strong hover:border-accent-primary/50 text-secondary hover:text-accent px-4 py-2.5 rounded-xl font-semibold text-sm transition-all hover:-translate-y-px"
-                            >
-                                <FolderInput size={14} />
-                                {t('connections.importFromApp.menuLabel')}
-                                <BetaBadge />
-                            </button>
+                            {caps.canCreate && (
+                                <>
+                                    <button
+                                        onClick={() => {
+                                            setEditingConnection(null);
+                                            setIsModalOpen(true);
+                                        }}
+                                        className="flex items-center gap-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse px-4 py-2.5 rounded-xl font-semibold text-sm transition-all shadow-lg shadow-accent-primary/20 hover:-translate-y-px"
+                                    >
+                                        <Plus size={14} />
+                                        {t('connections.createFirst')}
+                                    </button>
+                                    <button
+                                        onClick={() => void handleCreateSqliteDatabase()}
+                                        disabled={isCreatingSqliteDatabase}
+                                        className="flex items-center gap-2 bg-elevated border border-strong hover:border-accent-primary/50 text-secondary hover:text-accent disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 rounded-xl font-semibold text-sm transition-all hover:-translate-y-px"
+                                    >
+                                        {isCreatingSqliteDatabase ? (
+                                            <Loader2 size={14} className="animate-spin" />
+                                        ) : (
+                                            <Database size={14} />
+                                        )}
+                                        {t('connections.newSqliteDatabase.menuLabel')}
+                                    </button>
+                                    <button
+                                        onClick={() => requestOpenDataFiles()}
+                                        className="flex items-center gap-2 bg-elevated border border-strong hover:border-accent-primary/50 text-secondary hover:text-accent px-4 py-2.5 rounded-xl font-semibold text-sm transition-all hover:-translate-y-px"
+                                    >
+                                        <FileSpreadsheet size={14} />
+                                        {t('dataFiles.openMenu')}
+                                    </button>
+                                </>
+                            )}
+                            {caps.canImport && (
+                                <button
+                                    onClick={() => setIsImportAppModalOpen(true)}
+                                    className="flex items-center gap-2 bg-elevated border border-strong hover:border-accent-primary/50 text-secondary hover:text-accent px-4 py-2.5 rounded-xl font-semibold text-sm transition-all hover:-translate-y-px"
+                                >
+                                    <FolderInput size={14} />
+                                    {t('connections.importFromApp.menuLabel')}
+                                    <BetaBadge />
+                                </button>
+                            )}
                         </div>
                     </div>
                 ) : (
@@ -1433,7 +1332,7 @@ export const Connections = () => {
                             </div>
 
                             {/* New Group button or input */}
-                            {isCreatingGroup ? (
+                            {!caps.canEditOrganization ? null : isCreatingGroup ? (
                                 <div className="flex items-center gap-2 shrink-0">
                                     <input
                                         autoCorrect="off"
@@ -1485,18 +1384,20 @@ export const Connections = () => {
                             )}
 
                             {/* Export button (import lives in the New Connection dropup) */}
-                            <div className="flex items-center gap-1.5 px-1 py-1 bg-elevated border border-strong rounded-xl shrink-0">
-                                <button
-                                    onClick={() => {
-                                        setExportSelectionOnly(false);
-                                        setIsExportModalOpen(true);
-                                    }}
-                                    className="p-1.5 rounded-lg text-muted hover:text-accent hover:bg-accent-primary/10 transition-all duration-150"
-                                    title={t('connections.export')}
-                                >
-                                    <Download size={14} />
-                                </button>
-                            </div>
+                            {caps.canExport && (
+                                <div className="flex items-center gap-1.5 px-1 py-1 bg-elevated border border-strong rounded-xl shrink-0">
+                                    <button
+                                        onClick={() => {
+                                            setExportSelectionOnly(false);
+                                            setIsExportModalOpen(true);
+                                        }}
+                                        className="p-1.5 rounded-lg text-muted hover:text-accent hover:bg-accent-primary/10 transition-all duration-150"
+                                        title={t('connections.export')}
+                                    >
+                                        <Download size={14} />
+                                    </button>
+                                </div>
+                            )}
 
                             {/* View toggle */}
                             <div className="flex items-center gap-0.5 bg-elevated border border-strong rounded-xl p-1 shrink-0">
@@ -1642,25 +1543,6 @@ export const Connections = () => {
                         onImported={() => void loadConnections()}
                     />
                 )}
-                {isMigrationChecklistOpen && (
-                    <MigrationChecklistModal
-                        isOpen={isMigrationChecklistOpen}
-                        onClose={() => setIsMigrationChecklistOpen(false)}
-                        connections={migration.builtinConnections}
-                        manifest={allDrivers.find((d) => d.id === migration.pluginId)}
-                        repoUrl={resolvePluginRepoUrl(
-                            migration.pluginId,
-                            catalogueRegistry.find((p) => p.id === migration.pluginId)?.repo_url,
-                        )}
-                        pluginVersion={
-                            installedPlugins.find((p) => p.id === migration.pluginId)?.version ??
-                            catalogueRegistry.find((p) => p.id === migration.pluginId)
-                                ?.installed_version ??
-                            'unknown'
-                        }
-                        migrateConnection={migration.migrateConnection}
-                    />
-                )}
             </Suspense>
             <ConfirmModal
                 isOpen={confirmModal !== null}
@@ -1741,30 +1623,28 @@ export const Connections = () => {
                                         if (conn) void handleOpenInNewWindow(conn);
                                     },
                                 },
-                                // Bidirectional "Switch to plugin" / "Switch back to builtin"
-                                // per-connection action. Direction is driven by the current
-                                // driver — always available, even after the banner is
-                                // dismissed. Uses the same confirm flow as the card button.
+                                // Only for drivers whose connection-string scheme is known;
+                                // hidden otherwise. The password is never part of the URL.
                                 ...(() => {
                                     if (!conn) return [];
-                                    const direction = migrationDirectionForDriver(
-                                        conn.params.driver,
-                                        allDrivers,
+                                    const connectionUrl = buildConnectionUrl(
+                                        conn.params,
+                                        connectionUrlDrivers,
                                     );
-                                    if (!direction) return [];
+                                    if (!connectionUrl.success) return [];
                                     return [
-                                        {separator: true as const},
                                         {
-                                            label:
-                                                direction === 'to-plugin'
-                                                    ? t('migration.switchToPlugin')
-                                                    : t('migration.switchToBuiltin'),
-                                            icon: ArrowLeftRight,
-                                            action: () => handleMigrate(conn, direction),
+                                            label: t('connections.copyAsConnectionUrl'),
+                                            icon: Link,
+                                            action: () =>
+                                                void handleCopyConnectionUrl(
+                                                    connectionUrl.url,
+                                                    connectionUrl.tunnel,
+                                                ),
                                         },
                                     ];
                                 })(),
-                                ...(hasAvailableGroups
+                                ...(caps.canEditOrganization && hasAvailableGroups
                                     ? [
                                           {separator: true as const},
                                           {
@@ -1783,7 +1663,7 @@ export const Connections = () => {
                                           },
                                       ]
                                     : []),
-                                ...(isInGroup
+                                ...(caps.canEditOrganization && isInGroup
                                     ? [
                                           {separator: true as const},
                                           {

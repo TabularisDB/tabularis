@@ -35,11 +35,16 @@ impl RuntimeSecrets for NoSecrets {
 }
 
 fn runtime(temp: &tempfile::TempDir) -> (RuntimeContext, Arc<RecordingEvents>) {
+    // Theme storage refuses any path that passes through a symlink, and macOS
+    // keeps temporary files under /var, a symlink to /private/var.
+    let root = temp.path().to_path_buf();
+    #[cfg(unix)]
+    let root = root.canonicalize().unwrap();
     let events = Arc::new(RecordingEvents::default());
     let runtime = RuntimeContext::new(
         Arc::new(FixedRuntimePaths::new(
-            temp.path().join("config"),
-            temp.path().join("data"),
+            root.join("config"),
+            root.join("data"),
         )),
         events.clone(),
         Arc::new(NoSecrets),
@@ -97,7 +102,10 @@ async fn announces_committed_personal_theme_changes() {
 }
 
 fn catalog_contains(runtime: &RuntimeContext, name: &str) -> bool {
-    catalog(runtime).themes.iter().any(|entry| entry.name == name)
+    catalog(runtime)
+        .themes
+        .iter()
+        .any(|entry| entry.name == name)
 }
 
 #[tokio::test]
@@ -124,9 +132,11 @@ async fn reads_uploaded_archives_without_consuming_the_token() {
         assert_eq!(bytes, b"PK-bytes");
     }
     // Another session, or another purpose, cannot use the token.
-    assert!(read_uploaded_archive(&runtime, Uuid::new_v4(), &metadata.token)
-        .await
-        .is_err());
+    assert!(
+        read_uploaded_archive(&runtime, Uuid::new_v4(), &metadata.token)
+            .await
+            .is_err()
+    );
     // Invalid archives surface the package validator's error.
     assert!(execute(
         &runtime,

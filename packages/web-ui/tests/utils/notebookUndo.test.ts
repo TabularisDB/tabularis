@@ -12,6 +12,7 @@ import {
     HISTORY_LIMIT,
     COALESCE_MS,
 } from '@/utils/notebookUndo';
+import {duplicateCellToEnd} from '@/utils/notebook';
 import type {NotebookCell} from '@/types/notebook';
 
 function state(content: string, extra: Partial<NotebookState> = {}): NotebookState {
@@ -51,6 +52,27 @@ describe('notebookUndo', () => {
             expect(documentSignature(state('X'))).not.toBe(
                 documentSignature(state('X', {params: [{name: 'p', value: '1'}]})),
             );
+        });
+    });
+
+    describe('KPI configuration', () => {
+        it('is part of the document, so KPI changes can be undone and redone', () => {
+            const prev = state('SELECT 1');
+            const next: NotebookState = {
+                cells: [{...prev.cells[0], kpiConfig: {column: 'n', label: 'Users'}}],
+            };
+            expect(documentSignature(next)).not.toBe(documentSignature(prev));
+            const history = recordEdit(createHistory(), prev, next, 10_000);
+            const back = undo(history, next);
+            expect(back?.state.cells[0].kpiConfig).toBeUndefined();
+            const forward = redo(back!.history, back!.state);
+            expect(forward?.state.cells[0].kpiConfig).toEqual({column: 'n', label: 'Users'});
+        });
+
+        it('ignores KPI visibility like chart visibility', () => {
+            const prev = state('SELECT 1');
+            const next: NotebookState = {cells: [{...prev.cells[0], isKpiVisible: true}]};
+            expect(documentSignature(next)).toBe(documentSignature(prev));
         });
     });
 
@@ -131,6 +153,42 @@ describe('notebookUndo', () => {
             expect(redone.history.future).toHaveLength(0);
         });
 
+        it('undoes and redoes applied parameters as one step', () => {
+            const before = state('a', {
+                params: [
+                    {name: 'start', value: '2026-01-01', type: 'date'},
+                    {
+                        name: 'country',
+                        value: 'Brazil',
+                        type: 'select',
+                        options: ['Brazil', 'Chile'],
+                    },
+                ],
+            });
+            // One Apply commits every drafted row in a single change.
+            const after = state('a', {
+                params: [
+                    {name: 'start', value: '2026-02-01', type: 'date'},
+                    {name: 'country', value: 'Chile', type: 'select', options: ['Brazil', 'Chile']},
+                ],
+            });
+            const h = recordEdit(createHistory(), before, after, 1000);
+            expect(h.past).toHaveLength(1);
+            expect(describeChange(before, after)).toMatchObject({kind: 'params'});
+
+            const undone = undo(h, after)!;
+            expect(undone.state.params).toEqual(before.params);
+            const redone = redo(undone.history, undone.state)!;
+            expect(redone.state.params).toEqual(after.params);
+        });
+
+        it('records a change of parameter type alone', () => {
+            const raw = state('a', {params: [{name: 'p', value: '1'}]});
+            const typed = state('a', {params: [{name: 'p', value: '1', type: 'number'}]});
+            expect(documentSignature(raw)).not.toBe(documentSignature(typed));
+            expect(recordEdit(createHistory(), raw, typed, 1000).past).toEqual([raw]);
+        });
+
         it('walks back through multiple steps', () => {
             let h = createHistory();
             h = recordEdit(h, state('a'), state('b'), 1000);
@@ -208,6 +266,12 @@ describe('notebookUndo', () => {
             });
         });
 
+        it('detects a changed KPI configuration', () => {
+            const prev = ns([cell('a'), cell('b', {kpiConfig: {column: 'n'}})]);
+            const next = ns([cell('a'), cell('b', {kpiConfig: {column: 'n', decimals: 2}})]);
+            expect(describeChange(prev, next)).toMatchObject({kind: 'kpiCell', n: 2});
+        });
+
         it('detects an added SQL cell at its position', () => {
             const prev = ns([cell('a')]);
             const next = ns([cell('a'), cell('b', {content: 'NEW'})]);
@@ -218,6 +282,30 @@ describe('notebookUndo', () => {
             const prev = ns([cell('a')]);
             const next = ns([cell('a'), cell('b', {type: 'markdown'})]);
             expect(describeChange(prev, next).kind).toBe('addMarkdown');
+        });
+
+        it('records a duplicate as one added cell at the end, undone and redone whole', () => {
+            const prev = ns([
+                cell('a', {content: 'SELECT 1'}),
+                cell('b', {content: 'SELECT * FROM {{cell_1}}', result: null}),
+                cell('c', {type: 'markdown', content: '# Notes'}),
+            ]);
+            const next = ns(duplicateCellToEnd(prev.cells, 'b'));
+            expect(describeChange(prev, next)).toMatchObject({
+                kind: 'addSql',
+                n: 4,
+                detail: 'SELECT * FROM {{cell_1}}',
+            });
+            expect(describeChange(next, ns(duplicateCellToEnd(next.cells, 'c'))).kind).toBe(
+                'addMarkdown',
+            );
+
+            const history = recordEdit(createHistory(), prev, next, 10_000);
+            expect(history.past).toEqual([prev]);
+            const undone = undo(history, next);
+            expect(undone?.state).toBe(prev);
+            const redone = undone && redo(undone.history, undone.state);
+            expect(redone?.state).toBe(next);
         });
 
         it('detects a deleted cell by its old position', () => {
@@ -254,5 +342,51 @@ describe('notebookUndo', () => {
                 describeChange(ns([cell('a')]), ns([cell('a')], {stopOnError: true} as never)),
             ).toMatchObject({kind: 'stopOnError'});
         });
+        it('tracks includeInReport changes in undo/redo and describeChange', () => {
+            const c1 = {...cell('c1'), includeInReport: undefined};
+            const s1: NotebookState = {cells: [c1]};
+            const s2: NotebookState = {cells: [{...c1, includeInReport: false}]};
+            const s3: NotebookState = {cells: [{...c1, includeInReport: true}]};
+
+            expect(documentSignature(s1)).not.toBe(documentSignature(s2));
+            // undefined and true both mean included
+            expect(documentSignature(s1)).toBe(documentSignature(s3));
+
+            expect(describeChange(s1, s2)).toEqual({kind: 'reportInclusion', n: 1});
+
+            const h = recordEdit(createHistory(), s1, s2, 1000);
+            expect(h.past).toHaveLength(1);
+            const undone = undo(h, s2);
+            expect(undone?.state.cells[0].includeInReport).toBeUndefined();
+            const redone = redo(undone!.history, undone!.state);
+            expect(redone?.state.cells[0].includeInReport).toBe(false);
+        });
+    });
+});
+
+describe('notebookUndo disabled cells', () => {
+    const on: NotebookState = {cells: [{id: 'c1', type: 'sql', content: 'SELECT 1'}]};
+    const off: NotebookState = {
+        cells: [{id: 'c1', type: 'sql', content: 'SELECT 1', isDisabled: true}],
+    };
+
+    it('makes disabling a document change and treats a missing flag as enabled', () => {
+        expect(documentSignature(on)).not.toBe(documentSignature(off));
+        expect(documentSignature(on)).toBe(
+            documentSignature({cells: [{...on.cells[0], isDisabled: false}]}),
+        );
+    });
+
+    it('describes disabling and enabling a cell', () => {
+        expect(describeChange(on, off)).toEqual({kind: 'disableCell', n: 1});
+        expect(describeChange(off, on)).toEqual({kind: 'enableCell', n: 1});
+    });
+
+    it('undoes and redoes a disable', () => {
+        const history = recordEdit(createHistory(), on, off, 10_000);
+        const back = undo(history, off);
+        expect(back?.state.cells[0].isDisabled).toBeUndefined();
+        const forward = back && redo(back.history, back.state);
+        expect(forward?.state.cells[0].isDisabled).toBe(true);
     });
 });

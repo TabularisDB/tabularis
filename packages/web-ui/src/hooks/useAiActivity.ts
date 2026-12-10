@@ -183,9 +183,14 @@ export function usePendingApprovals(): UsePendingApprovalsResult {
 
     useEffect(() => {
         refetch();
-        const unsubscribe = client.subscribe(PENDING_APPROVAL_EVENT, () => {
-            refetchRef.current();
-        });
+        const unsubscribe = client
+            .subscribe(PENDING_APPROVAL_EVENT, () => {
+                refetchRef.current();
+            })
+            .catch((error: unknown) => {
+                console.error('Failed to subscribe to pending AI approvals:', error);
+                return () => {};
+            });
         return () => {
             unsubscribe.then((fn) => fn()).catch(() => {});
         };
@@ -193,12 +198,19 @@ export function usePendingApprovals(): UsePendingApprovalsResult {
 
     const decide = useCallback(
         async ({approvalId, decision, reason, editedQuery}: ApprovalDecisionPayload) => {
-            await client.call('decide_pending_approval', {
-                approvalId,
-                decision,
-                reason,
-                editedQuery,
-            });
+            try {
+                await client.call('decide_pending_approval', {
+                    approvalId,
+                    decision,
+                    reason,
+                    editedQuery,
+                });
+            } catch (err) {
+                // The list can hold a request that no longer exists. Reloading
+                // drops it, so the modal does not keep buttons that always fail.
+                await refetchRef.current();
+                throw err;
+            }
             // Optimistically drop the approval from the list — the file watcher
             // will reconcile if anything else changes.
             setPending((prev) => prev.filter((p) => p.id !== approvalId));

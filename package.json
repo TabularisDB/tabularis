@@ -1,9 +1,10 @@
 {
   "name": "tabularis",
   "private": true,
-  "version": "0.30.0",
+  "version": "0.35.0",
   "type": "module",
   "links": {
+    "website": "https://tabularis.dev",
     "discord": "https://discord.com/invite/K2hmhfHRSt",
     "github": "https://github.com/TabularisDB/tabularis",
     "github-issues": "https://github.com/TabularisDB/tabularis/issues",
@@ -16,6 +17,7 @@
     "dev": "pnpm --filter @tabularis/web-ui dev",
     "dev:web": "node scripts/dev-web.mjs",
     "build": "pnpm --filter @tabularis/web-ui build",
+    "build:plugin-guest": "node packages/plugin-guest/build.mjs",
     "lint": "pnpm --filter @tabularis/web-ui lint",
     "lint:theme": "node scripts/check-theme-tokens.mjs",
     "test:contrast": "vitest --config packages/web-ui/vitest.config.ts run packages/web-ui/tests/utils/themeContrast.test.ts",
@@ -30,8 +32,6 @@
     "test:web-e2e": "bash e2e/web/run.sh --project=chromium",
     "test:web-e2e:browsers": "bash e2e/web/run.sh",
     "test:all": "pnpm test:rust && pnpm test:coverage",
-    "web:inventory": "node scripts/web/generate-web-ui-api-inventory.mjs --check",
-    "web:inventory:write": "node scripts/web/generate-web-ui-api-inventory.mjs --write",
     "web:boundaries": "node scripts/web/check-web-ui-frontend-boundaries.mjs --check",
     "web:packaging": "node --test scripts/web/check-web-ui-packaging.test.mjs tests/web/verify-linux-web-package.test.mjs",
     "web:docs": "node --test scripts/web/check-web-ui-documentation.test.mjs",
@@ -46,7 +46,7 @@
     "roadmap": "node scripts/update-roadmap.js",
     "sync-links": "node scripts/sync-links.js",
     "sync-sponsors": "node scripts/sync-sponsors.js",
-    "version": "node scripts/sync-version.js && conventional-changelog -p angular -i CHANGELOG.md -s && git add README.md docs/translations/README.*.md CHANGELOG.md src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock packages/web-ui/src/version.ts",
+    "version": "node scripts/sync-version.js && conventional-changelog -p angular -i CHANGELOG.md -s && git add README.md docs/translations/README.*.md CHANGELOG.md src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock packages/web-ui/package.json packages/web-ui/src/version.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
@@ -77,7 +77,9 @@
     "json-edit-react": "^1.29.1",
     "jsonc-parser": "^3.3.1",
     "lucide-react": "^0.563.0",
+    "mdast-util-from-markdown": "^2.0.3",
     "monaco-editor": "^0.55.1",
+    "monaco-vim": "^0.4.4",
     "process": "^0.11.10",
     "react": "^19.2.4",
     "react-colorful": "^5.7.0",
@@ -112,6 +114,7 @@
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.26",
+    "esbuild": "^0.27.4",
     "gitnexus": "^1.6.9",
     "globals": "^16.5.0",
     "jsdom": "^28.1.0",
@@ -121,7 +124,8 @@
     "typescript-eslint": "^8.58.0",
     "vite": "^7.3.1",
     "vitest": "^4.1.2",
-    "prettier": "^3.9.10"
+    "prettier": "^3.9.10",
+    "undici-types": "7.16.0"
   },
   "packageManager": "pnpm@10.30.3"
 }

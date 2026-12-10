@@ -21,12 +21,19 @@ interface ConnectionParams {
     ssh_key_file?: string;
     ssh_key_passphrase?: string;
     ssh_allow_passphrase_prompt?: boolean;
+    unix_socket_path?: string;
     save_in_keychain?: boolean;
+    credential_profile_id?: string;
+    use_iam_auth?: boolean;
     /** Opaque plugin-specific connection fields, persisted as-is and forwarded
      * verbatim to the driver/plugin. */
     extra?: Record<string, string>;
     /** Connection pooler mode for PgBouncer / transaction-mode poolers. */
     pooler_mode?: string;
+    /** Seconds to wait for a new connection; unset keeps the driver default. */
+    connect_timeout_secs?: number;
+    /** Seconds a statement may run before it is cancelled on the server; unset or 0 means no limit. */
+    query_timeout_secs?: number;
 }
 
 export interface SavedConnectionWithCredentials {

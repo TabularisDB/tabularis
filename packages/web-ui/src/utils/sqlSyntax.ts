@@ -143,7 +143,8 @@ const DECLARED = new WeakMap<SqlSyntaxDescriptor, Map<string | undefined, SqlSyn
  * so the same capabilities always yield the same object.
  */
 export function resolveSqlSyntax(
-    driver: PluginManifest | DriverCapabilities | null | undefined,
+    driver:
+        PluginManifest | Pick<DriverCapabilities, 'sql_dialect' | 'sql_syntax'> | null | undefined,
 ): SqlSyntax {
     const caps = driver && 'capabilities' in driver ? driver.capabilities : driver;
     const dialect = caps?.sql_dialect;
@@ -206,6 +207,8 @@ function applyDescriptor(
             preset.lineCommentRequiresSpace,
         ),
         scriptBlocks: flag(descriptor.script_blocks, preset.scriptBlocks),
+        psqlBlocks: flag(descriptor.psql_blocks, preset.psqlBlocks),
+        qQuoting: preset.qQuoting || descriptor.psql_blocks === true,
         dollarQuoting: flag(descriptor.dollar_quoting, preset.dollarQuoting),
     };
     const stringEscape = declaredStringEscape(descriptor.string_escape, base.stringEscape);

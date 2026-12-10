@@ -12,6 +12,7 @@ interface CreateActiveEditorCommandsOptions {
     aiEnabled: boolean;
     labels: {
         run: string;
+        runStatementAndAdvance: string;
         runAll: string;
         saveSqlFile: string;
         closeTab: string;
@@ -20,6 +21,7 @@ interface CreateActiveEditorCommandsOptions {
     };
     actions: {
         run: () => void | Promise<void>;
+        runStatementAndAdvance: () => void | Promise<void>;
         runAll: () => void | Promise<void>;
         saveSqlFile: () => void | Promise<void>;
         closeTab: () => void | Promise<void>;
@@ -68,7 +70,9 @@ export function createActiveEditorCommands({
         !isReadOnly &&
         !isLoading &&
         tabType !== 'notebook' &&
-        tabType !== 'users';
+        tabType !== 'users' &&
+        tabType !== 'sessions' &&
+        tabType !== 'plugin-workspace';
 
     if (!canRun) return {...closeTabCommand, ...saveSqlFileCommand, ...aiCommands};
 
@@ -77,6 +81,16 @@ export function createActiveEditorCommands({
         ...saveSqlFileCommand,
         ...aiCommands,
         run: {label: labels.run, execute: actions.run},
+        // Statement-based, so only SQL consoles; offered for any statement count
+        // to keep its shortcut discoverable (on one statement it just runs it).
+        ...(tabType === 'console'
+            ? {
+                  runStatementAndAdvance: {
+                      label: labels.runStatementAndAdvance,
+                      execute: actions.runStatementAndAdvance,
+                  },
+              }
+            : {}),
         ...(tabType === 'console' && statementCount > 1
             ? {runAll: {label: labels.runAll, execute: actions.runAll}}
             : {}),

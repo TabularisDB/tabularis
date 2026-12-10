@@ -18,7 +18,11 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
             expect(request).toBeUndefined();
             return {groups: [], connections: []};
         }
-        if (command === 'get_ssh_connections' || command === 'get_k8s_connections') {
+        if (
+            command === 'get_ssh_connections' ||
+            command === 'get_k8s_connections' ||
+            command === 'list_credential_profiles'
+        ) {
             expect(request).toBeUndefined();
             return [];
         }
@@ -65,6 +69,16 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                 mimeType: 'text/csv',
                 token: 'query-export-download-token',
                 size: 14,
+            };
+        }
+        if (command === 'export_rows_to_xlsx') {
+            expect(request).toEqual({columns: ['id', 'name'], rows: [[1, 'Ada']]});
+            return {
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
             };
         }
         if (command === 'cancel_export') return null;
@@ -196,6 +210,7 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
             command === 'enable_plugin' ||
             command === 'kill_plugin_process' ||
             command === 'restart_plugin_process' ||
+            command === 'sync_plugin_settings' ||
             command === 'uninstall_plugin'
         ) {
             return null;
@@ -528,6 +543,41 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                     format: 'sqlite-eqp-rows',
                     payload: '[]',
                     original_query: 'SELECT 1 AS value',
+                },
+            };
+        }
+        if (command === 'preview_dml_changes') {
+            expect(request).toEqual({
+                connectionId: 'query-fixture',
+                sql: "UPDATE orders SET status = 'paid' WHERE id = 1",
+                limit: 100,
+            });
+            return {
+                kind: 'update',
+                target: '"public"."orders"',
+                sourceSql: "UPDATE orders SET status = 'paid' WHERE id = 1",
+                connectionId: 'query-fixture',
+                schema: null,
+                database: null,
+                previewSql:
+                    'SELECT "status" AS "status (current)", \'paid\' AS "status (proposed)", "orders".* FROM "orders" WHERE ("id" OPERATOR(pg_catalog.=) 1) LIMIT 101',
+                assignedColumns: ['status'],
+                hasFilter: true,
+                limit: 100,
+                truncated: false,
+                triggers: 0,
+                rules: 0,
+                result: {
+                    columns: ['value'],
+                    rows: [[1]],
+                    affected_rows: 0,
+                    truncated: false,
+                    pagination: {
+                        page: 1,
+                        page_size: 100,
+                        total_rows: null,
+                        has_more: false,
+                    },
                 },
             };
         }

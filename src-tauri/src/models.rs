@@ -101,10 +101,7 @@ pub fn single_db_before_multi_transition(
     if previous.is_multi() || !new.is_multi() {
         return None;
     }
-    previous
-        .as_vec()
-        .into_iter()
-        .find(|s| !s.trim().is_empty())
+    previous.as_vec().into_iter().find(|s| !s.trim().is_empty())
 }
 
 impl std::fmt::Display for DatabaseSelection {
@@ -117,6 +114,15 @@ impl Default for DatabaseSelection {
     fn default() -> Self {
         DatabaseSelection::Single(String::new())
     }
+}
+
+/// Reusable database login metadata. Passwords live in the OS keychain under
+/// `{id}:profile:db`, never in this record or in `connections.json`.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+pub struct CredentialProfile {
+    pub id: String,
+    pub name: String,
+    pub username: String,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -182,11 +188,52 @@ pub struct SshTestParams {
     pub progress_id: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum McpApprovalMode {
+    All,
+    WritesOnly,
+    Off,
+}
+
+fn deserialize_mcp_approval_mode<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<McpApprovalMode>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, Default, PartialEq, Eq)]
 pub struct ConnectionParams {
     pub driver: String,
+    /// User-selected connection policy. Missing in older saved connections.
+    #[serde(
+        default,
+        alias = "readOnly",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub read_only: bool,
+    /// Omit to preserve the current override on update; send null to inherit.
+    /// Persisted connections omit the field when they inherit.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_mcp_approval_mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mcp_approval_mode: Option<Option<McpApprovalMode>>,
     pub host: Option<String>,
     pub port: Option<u16>,
+    /// Absolute path of the Unix socket the database listens on, at the
+    /// connection's destination — like host/port, its perspective follows the
+    /// tunnel state. Without a tunnel, the drivers dial this socket on the
+    /// local machine instead of host:port. With SSH, the SSH server connects
+    /// to it (the tunnel forwards there instead of host:port). Ignored while
+    /// a Kubernetes tunnel is enabled. Either way database TLS is disabled: a
+    /// socket peer cannot negotiate it, and the path is local or SSH-encrypted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unix_socket_path: Option<String>,
     pub username: Option<String>,
     pub password: Option<String>,
     /// Opaque driver-specific connection URI forwarded verbatim to the driver
@@ -206,6 +253,12 @@ pub struct ConnectionParams {
     )]
     pub connection_uri_in_keychain: Option<bool>,
     pub database: DatabaseSelection,
+    /// Database a plugin driver gets as `database` while the connection selects
+    /// none ("All databases"). Typed on the connection modal's Databases tab
+    /// by flat multi-database plugins that declare `connection_fields.database`,
+    /// such as the `namespace/database` a SurrealDB user signs in to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_database: Option<String>,
     pub ssl_mode: Option<String>,
     pub ssl_ca: Option<String>,
     pub ssl_cert: Option<String>,
@@ -243,6 +296,10 @@ pub struct ConnectionParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_allow_passphrase_prompt: Option<bool>,
     pub save_in_keychain: Option<bool>,
+    /// When set, `username` (and the DB password in the keychain) are taken
+    /// from this shared [`CredentialProfile`] instead of the inline fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_profile_id: Option<String>,
     // Kubernetes Tunnel (mutually exclusive with SSH)
     #[serde(default)]
     pub k8s_enabled: Option<bool>,
@@ -292,6 +349,17 @@ pub struct ConnectionParams {
     /// connections.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pooler_mode: Option<String>, // "transaction" | "session" | None
+    /// Seconds to wait for a new connection before failing. None or 0 keeps the
+    /// driver default (the global MySQL `connectTimeout` setting, no limit on
+    /// PostgreSQL). Forwarded to driver plugins as part of `params`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_timeout_secs: Option<u32>,
+    /// Seconds a statement may run before it is cancelled on the server. None
+    /// or 0 means no limit. The built-in PostgreSQL driver applies it to each
+    /// statement run through `execute_query`. Driver plugins receive it in
+    /// `params` and may honor it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query_timeout_secs: Option<u32>,
     /// Opaque, plugin-specific connection fields. The host does not interpret
     /// these — they are persisted verbatim and forwarded to the driver plugin
     /// as part of `params`, so plugins can carry custom connection settings
@@ -307,9 +375,53 @@ pub struct ConnectionParams {
         skip_serializing_if = "crate::proxy::types::skip_optional_proxy_override"
     )]
     pub proxy: Option<crate::proxy::ProxyOverride>,
+    /// Local SOCKS5 proxy the host opened through the SSH tunnel for a
+    /// driver with the `socks5_proxy` capability. Set at runtime only, by
+    /// tunnel resolution, which clears any value a caller sent; the driver
+    /// routes every endpoint through it (e.g. all nodes of a
+    /// `mongodb+srv://` cluster).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socks5_proxy_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socks5_proxy_port: Option<u16>,
+    /// RFC 1929 credentials the local SOCKS5 proxy requires. Generated per
+    /// tunnel; absent when the listener cannot authenticate (system `ssh -D`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socks5_proxy_username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socks5_proxy_password: Option<String>,
     // Connection ID for stable pooling (not persisted, set at runtime)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connection_id: Option<String>,
+}
+
+impl ConnectionParams {
+    pub(crate) fn strip_host_policy_for_plugin(&mut self) {
+        self.mcp_approval_mode = None;
+    }
+
+    pub(crate) fn normalize_saved_approval(&mut self) {
+        self.mcp_approval_mode = self.mcp_approval_mode.flatten().map(Some);
+    }
+
+    /// The configured Unix socket path: trimmed and non-empty. Where it is
+    /// dialed from depends on the tunnel state — see `unix_socket_path`.
+    pub fn unix_socket_path(&self) -> Option<&str> {
+        self.unix_socket_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+    }
+
+    /// The Unix socket path the drivers dial *locally*: `None` while an SSH
+    /// or Kubernetes tunnel is enabled — the tunnel owns the route to the
+    /// database, so the socket must not override it at the driver level.
+    pub fn local_unix_socket_path(&self) -> Option<&str> {
+        if self.ssh_enabled.unwrap_or(false) || self.k8s_enabled.unwrap_or(false) {
+            return None;
+        }
+        self.unix_socket_path()
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -356,6 +468,11 @@ pub struct SavedConnection {
     /// write-confirmation warning and the visual identity in the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
+    /// Set on connections provisioned by an administrator. A missing value
+    /// reads as `false`. The Web instance policy decides what the marker
+    /// protects: managed-only mode protects every connection regardless of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub managed: bool,
 }
 
 /// A user-defined colored label. Tags are purely organizational: a
@@ -390,6 +507,8 @@ pub struct ConnectionsFile {
     pub connections: Vec<SavedConnection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<ConnectionTag>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credential_profiles: Vec<CredentialProfile>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
@@ -443,6 +562,12 @@ pub struct ExportPayload {
     pub k8s_connections: Vec<K8sConnection>,
     #[serde(default)]
     pub tags: Vec<ConnectionTag>,
+    #[serde(default)]
+    pub credential_profiles: Vec<CredentialProfile>,
+    /// Export-only DB passwords keyed by [`CredentialProfile::id`]. Never written
+    /// to `connections.json` or duplicated on connection records.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub credential_profile_secrets: HashMap<String, String>,
     /// Export-only secret material keyed by connection id and plugin field.
     /// This remains empty for metadata-only exports and never appears in
     /// `connections.json`.
@@ -500,6 +625,16 @@ pub struct TableColumn {
     /// `data_type`, which keeps the base name other code matches on (#1277).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_type: Option<String>,
+    /// The column default as SQL that can go after `DEFAULT` in DDL as is
+    /// (`'new'`, `CURRENT_TIMESTAMP`, `(uuid())`). `default_value` is what the
+    /// server reports, which for MySQL is raw text (`new`), so the column
+    /// editor uses this one to restate the default on ALTER (#271).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_sql: Option<String>,
+    /// `ON UPDATE` expression of the column (MySQL `CURRENT_TIMESTAMP`), so
+    /// an ALTER that restates the column keeps it (#271).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_update: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -508,6 +643,12 @@ pub struct ForeignKey {
     pub column_name: String,
     pub ref_table: String,
     pub ref_column: String,
+    /// Schema of the referenced table, for drivers with schemas (PostgreSQL).
+    /// The referenced table can live in another schema than the source table,
+    /// so callers must not qualify `ref_table` with the source schema when this
+    /// is set. `None` means "same schema as the source table".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_schema: Option<String>,
     pub on_delete: Option<String>,
     pub on_update: Option<String>,
     /// 1-based position of this column within its (possibly composite) foreign
@@ -537,6 +678,23 @@ pub struct Pagination {
     pub has_more: bool,
 }
 
+/// Where one result column comes from, as reported by the driver.
+///
+/// Drivers only report origins; whether a column is editable is decided by
+/// the host. `schema` is `None` for engines without schemas. `table_alias` is
+/// set only when the driver can report it (MySQL), so the host can tell the
+/// two sides of a self-join apart. Non-SQL plugins can fill `table` with a
+/// collection name and `column` with a field name.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ColumnSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub table: String,
+    pub column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_alias: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct QueryResult {
     pub columns: Vec<String>,
@@ -551,6 +709,12 @@ pub struct QueryResult {
     /// of multi-result statements keep working unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub additional_results: Option<Vec<QueryResult>>,
+    /// Origin of each column, aligned with `columns`. An entry is `null` for
+    /// an expression or computed column. When the whole field is absent the
+    /// driver does not report origins, so every column is treated as of
+    /// unknown origin (read-only). Plugins that omit it keep working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column_sources: Option<Vec<Option<ColumnSource>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_time_ms: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -690,9 +854,13 @@ pub struct ViewInfo {
 pub struct TriggerInfo {
     pub name: String,
     pub table_name: String,
-    pub event: String,   // e.g. "INSERT", "UPDATE", "DELETE", "INSERT OR UPDATE"
-    pub timing: String,  // "BEFORE", "AFTER", "INSTEAD OF"
+    pub event: String,  // e.g. "INSERT", "UPDATE", "DELETE", "INSERT OR UPDATE"
+    pub timing: String, // "BEFORE", "AFTER", "INSTEAD OF"
     pub definition: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// One database account as listed by the server (MySQL/MariaDB:
@@ -704,12 +872,32 @@ pub struct DbUserInfo {
     /// Account is locked (`ALTER USER ... ACCOUNT LOCK`); `false` when the
     /// server does not expose the flag.
     pub locked: bool,
+    /// Optional login capability (PostgreSQL `rolcanlogin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_login: Option<bool>,
+    /// Optional superuser flag (PostgreSQL `rolsuper`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_superuser: Option<bool>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct ServerSession {
+    pub id: String,
+    pub user: String,
+    pub host: Option<String>,
+    pub database: Option<String>,
+    pub command: Option<String>,
+    pub state: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub query: Option<String>,
+    #[serde(default)]
+    pub is_current: bool,
 }
 
 /// The privilege keywords a driver accepts in `apply_db_user_privileges`,
 /// split by scope. Sent to the frontend so the privilege editor renders the
 /// dialect's own catalog instead of hardcoding one.
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DbPrivilegeCatalog {
     /// Privileges valid at the database scope (and also globally).
     pub database: Vec<String>,
@@ -717,14 +905,35 @@ pub struct DbPrivilegeCatalog {
     pub global: Vec<String>,
     /// Privileges valid at the table scope.
     pub table: Vec<String>,
+    /// Privileges valid at the schema scope (PostgreSQL).
+    #[serde(default)]
+    pub schema: Vec<String>,
+    /// Whether accounts are scoped by `@host` (true for MySQL/MariaDB, false for PostgreSQL).
+    #[serde(default = "default_true")]
+    pub supports_host: bool,
+}
+
+impl Default for DbPrivilegeCatalog {
+    fn default() -> Self {
+        Self {
+            database: Vec::new(),
+            global: Vec::new(),
+            table: Vec::new(),
+            schema: Vec::new(),
+            supports_host: true,
+        }
+    }
 }
 
 /// One account's privileges on one scope, parsed from the server's grant
 /// metadata (MySQL: one `SHOW GRANTS` line). `database == None` is the
-/// global scope; `table` is only ever `Some` when `database` is.
+/// global scope (unless `schema` is `Some`); `table` requires `database`
+/// (MySQL) or `schema` (PostgreSQL).
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct DbUserGrantSet {
     pub database: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
     pub table: Option<String>,
     /// Canonical privilege keywords, `GRANT OPTION` included as an entry.
     pub privileges: Vec<String>,
@@ -742,6 +951,10 @@ pub struct ColumnDefinition {
     /// omitted from the payload when unset so legacy request shapes hold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// `ON UPDATE` expression to keep when a column is restated (MySQL
+    /// `CHANGE` / `MODIFY`). Omitted from the payload when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_update: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -769,7 +982,9 @@ mod appearance_tests {
 
     #[test]
     fn icon_override_pack_roundtrip() {
-        let v = IconOverride::Pack { id: "server".into() };
+        let v = IconOverride::Pack {
+            id: "server".into(),
+        };
         let s = serde_json::to_string(&v).unwrap();
         assert_eq!(s, r#"{"type":"pack","id":"server"}"#);
         let back: IconOverride = serde_json::from_str(&s).unwrap();
@@ -778,7 +993,9 @@ mod appearance_tests {
 
     #[test]
     fn icon_override_emoji_roundtrip() {
-        let v = IconOverride::Emoji { value: "🐘".into() };
+        let v = IconOverride::Emoji {
+            value: "🐘".into()
+        };
         let s = serde_json::to_string(&v).unwrap();
         assert_eq!(s, r#"{"type":"emoji","value":"🐘"}"#);
         let back: IconOverride = serde_json::from_str(&s).unwrap();
@@ -787,7 +1004,9 @@ mod appearance_tests {
 
     #[test]
     fn icon_override_image_roundtrip() {
-        let v = IconOverride::Image { path: "connection-icons/abc.png".into() };
+        let v = IconOverride::Image {
+            path: "connection-icons/abc.png".into(),
+        };
         let s = serde_json::to_string(&v).unwrap();
         assert_eq!(s, r#"{"type":"image","path":"connection-icons/abc.png"}"#);
         let back: IconOverride = serde_json::from_str(&s).unwrap();
@@ -803,7 +1022,10 @@ mod appearance_tests {
 
     #[test]
     fn connection_appearance_with_only_color_serializes_compactly() {
-        let a = ConnectionAppearance { icon: None, accent_color: Some("#ff0000".into()) };
+        let a = ConnectionAppearance {
+            icon: None,
+            accent_color: Some("#ff0000".into()),
+        };
         let s = serde_json::to_string(&a).unwrap();
         assert_eq!(s, r##"{"accentColor":"#ff0000"}"##);
     }
@@ -817,6 +1039,7 @@ mod appearance_tests {
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: Some(12.5),
             fetch_time_ms: Some(3.2),
         };
@@ -826,5 +1049,67 @@ mod appearance_tests {
         let back: QueryResult = serde_json::from_str(&s).unwrap();
         assert_eq!(back.server_time_ms, Some(12.5));
         assert_eq!(back.fetch_time_ms, Some(3.2));
+    }
+
+    #[test]
+    fn query_result_without_column_sources_omits_the_field() {
+        let qr = QueryResult {
+            columns: vec!["id".into()],
+            rows: vec![],
+            affected_rows: 0,
+            truncated: false,
+            pagination: None,
+            additional_results: None,
+            column_sources: None,
+            server_time_ms: None,
+            fetch_time_ms: None,
+        };
+        let v = serde_json::to_value(&qr).unwrap();
+        assert!(v.get("column_sources").is_none());
+    }
+
+    #[test]
+    fn query_result_from_a_plugin_without_column_sources_still_parses() {
+        let json = r#"{"columns":["id"],"rows":[[1]],"affected_rows":0}"#;
+        let qr: QueryResult = serde_json::from_str(json).unwrap();
+        assert!(qr.column_sources.is_none());
+    }
+
+    #[test]
+    fn query_result_column_sources_roundtrip_with_nulls_for_expressions() {
+        let json = r#"{
+            "columns": ["id", "name", "total"],
+            "rows": [],
+            "affected_rows": 0,
+            "column_sources": [
+                {"schema": "public", "table": "orders", "column": "id", "table_alias": "o"},
+                {"table": "customers", "column": "name"},
+                null
+            ]
+        }"#;
+        let qr: QueryResult = serde_json::from_str(json).unwrap();
+        let sources = qr.column_sources.as_ref().unwrap();
+        assert_eq!(sources.len(), 3);
+        assert_eq!(
+            sources[0],
+            Some(ColumnSource {
+                schema: Some("public".into()),
+                table: "orders".into(),
+                column: "id".into(),
+                table_alias: Some("o".into()),
+            })
+        );
+        assert_eq!(sources[1].as_ref().unwrap().schema, None);
+        assert_eq!(sources[2], None);
+
+        let back = serde_json::to_value(&qr).unwrap();
+        assert_eq!(
+            back["column_sources"],
+            serde_json::json!([
+                {"schema": "public", "table": "orders", "column": "id", "table_alias": "o"},
+                {"table": "customers", "column": "name"},
+                null
+            ])
+        );
     }
 }

@@ -1,4 +1,5 @@
 import {describe, it, expect} from 'vitest';
+import {rowsToMarkdown} from '@/utils/clipboard';
 import {parseClipboardText, reParseWithHeaderOption} from '@/utils/clipboardParser';
 
 describe('detectFormat', () => {
@@ -55,6 +56,33 @@ describe('JSON parsing', () => {
         expect(result.hasHeaderRow).toBe(false);
     });
 
+    it('takes headers from every object, not only the first', () => {
+        // A key missing from the first object (often a null left out by the
+        // export) used to drop that column for every row.
+        const json = '[{"id":1},{"id":2,"email":"c@d.com"},{"note":"x","id":3}]';
+        const result = parseClipboardText(json);
+        expect(result.headers).toEqual(['id', 'email', 'note']);
+        expect(result.rows).toEqual([
+            ['1', '', ''],
+            ['2', 'c@d.com', ''],
+            ['3', '', 'x'],
+        ]);
+        expect(reParseWithHeaderOption(json, true, result).headers).toEqual([
+            'id',
+            'email',
+            'note',
+        ]);
+    });
+
+    it('leaves a cell empty when an object lacks a key named like an Object method', () => {
+        const result = parseClipboardText('[{"id":1},{"id":2,"constructor":"A","toString":"B"}]');
+        expect(result.headers).toEqual(['id', 'constructor', 'tostring']);
+        expect(result.rows).toEqual([
+            ['1', '', ''],
+            ['2', 'A', 'B'],
+        ]);
+    });
+
     it('handles single JSON object', () => {
         const result = parseClipboardText('{"name":"Alice","age":30}');
         expect(result.headers).toEqual(['name', 'age']);
@@ -102,6 +130,39 @@ describe('CSV parsing', () => {
         expect(result.rows).toHaveLength(2);
     });
 
+    it('keeps a quote inside a field as text', () => {
+        // Only a quote at the start of a field opens a quoted field. One in the
+        // middle used to swallow the separators and line breaks after it.
+        expect(parseClipboardText('name,size\nTV,55" screen\nPhone,6"', 'csv').rows).toEqual([
+            ['TV', '55" screen'],
+            ['Phone', '6"'],
+        ]);
+        expect(parseClipboardText('id;note\n1;say "hi" now\n2;x', 'csv').rows).toEqual([
+            ['1', 'say "hi" now'],
+            ['2', 'x'],
+        ]);
+    });
+
+    it('reads a quoted first field after a UTF-8 BOM', () => {
+        const text = '\uFEFF"Last, first, middle";id\n"Brown, Alice, M";4';
+        const result = parseClipboardText(text, 'csv');
+        expect(result.headers).toHaveLength(2);
+        expect(result.rows).toEqual([['Brown, Alice, M', '4']]);
+        expect(parseClipboardText(text).rows).toEqual([['Brown, Alice, M', '4']]);
+    });
+
+    it('still opens a quoted field after blanks', () => {
+        expect(parseClipboardText('id,place\n1, "Rome, Italy"', 'csv').rows).toEqual([
+            ['1', 'Rome, Italy'],
+        ]);
+    });
+
+    it('chooses the delimiter past a quote inside a header field', () => {
+        expect(parseClipboardText('size 5";note,x;y\n1;a,b;c', 'csv').rows).toEqual([
+            ['1', 'a,b', 'c'],
+        ]);
+    });
+
     it('handles quoted fields with commas', () => {
         const result = parseClipboardText('name,address\nAlice,"Rome, Italy"\nBob,"Milan, Italy"');
         expect(result.rows[0][1]).toBe('Rome, Italy');
@@ -121,6 +182,27 @@ describe('Markdown table parsing', () => {
         expect(result.headers).toEqual(['id', 'name', 'city']);
         expect(result.rows).toHaveLength(2);
         expect(result.rows[0]).toEqual(['1', 'Alice', 'Rome']);
+    });
+
+    it('keeps an escaped pipe inside its cell, as Copy as Markdown writes it', () => {
+        const md = rowsToMarkdown(
+            [
+                ['a|b', 'x'],
+                ['|', 'y'],
+            ],
+            ['col1', 'col2'],
+        );
+        const result = parseClipboardText(md);
+        expect(result.headers).toEqual(['col1', 'col2']);
+        expect(result.rows).toEqual([
+            ['a|b', 'x'],
+            ['|', 'y'],
+        ]);
+    });
+
+    it('splits at a pipe that follows an escaped backslash', () => {
+        const result = parseClipboardText('| a | b |\n|---|---|\n| x\\\\| y |');
+        expect(result.rows).toEqual([['x\\\\', 'y']]);
     });
 });
 
@@ -235,5 +317,74 @@ describe('file format hints', () => {
         const result = parseClipboardText('id,value\n' + '1,a\n'.repeat(150000), 'csv');
         expect(result.rowCount).toBe(150000);
         expect(result.rows[149999]).toEqual(['1', 'a']);
+    });
+});
+
+describe('cells copied from a spreadsheet', () => {
+    it('keeps a quoted cell with a line break in one cell', () => {
+        const result = parseClipboardText('name\tnote\nAlice\t"line 1\nline 2"\nBob\tok');
+        expect(result.rows).toEqual([
+            ['Alice', 'line 1\nline 2'],
+            ['Bob', 'ok'],
+        ]);
+    });
+
+    it('reads doubled quotes and tabs inside a quoted cell', () => {
+        const result = parseClipboardText('a\tb\n"say ""hi""\tthere"\tx');
+        expect(result.rows).toEqual([['say "hi"\tthere', 'x']]);
+    });
+
+    it('keeps CRLF line breaks inside and between quoted cells', () => {
+        const result = parseClipboardText('a\tb\r\n"one\r\ntwo"\tx\r\ny\tz');
+        expect(result.rows).toEqual([
+            ['one\r\ntwo', 'x'],
+            ['y', 'z'],
+        ]);
+    });
+
+    it('keeps an empty first cell so the first row stays aligned', () => {
+        const text = '\tname\tage\n1\tAlice\t30\n2\tBob\t41';
+        const result = parseClipboardText(text);
+        expect(result.headers.slice(1)).toEqual(['name', 'age']);
+        expect(result.rows).toEqual([
+            ['1', 'Alice', '30'],
+            ['2', 'Bob', '41'],
+        ]);
+
+        const reparsed = reParseWithHeaderOption(text, false, result);
+        expect(reparsed.rows[0]).toEqual(['', 'name', 'age']);
+    });
+
+    it('still ignores line breaks around the copied range', () => {
+        const result = parseClipboardText('\r\nname\tage\r\nAlice\t30\r\n');
+        expect(result.headers).toEqual(['name', 'age']);
+        expect(result.rows).toEqual([['Alice', '30']]);
+    });
+
+    it('treats a quote that does not wrap the whole cell as text', () => {
+        const result = parseClipboardText('size\tlabel\n5"\t"quoted" text\n6"\tplain');
+        expect(result.rows).toEqual([
+            ['5"', '"quoted" text'],
+            ['6"', 'plain'],
+        ]);
+    });
+});
+
+describe('leading zeros', () => {
+    it('infers TEXT for codes with leading zeros, so they are kept', () => {
+        const result = parseClipboardText(
+            'zip\tphone\tid\n00123\t0612345678\t1\n02134\t0698765432\t2',
+        );
+        const type = (name: string) => result.inferredColumns.find((c) => c.name === name)?.sqlType;
+        expect(type('zip')).toBe('TEXT');
+        expect(type('phone')).toBe('TEXT');
+        expect(type('id')).toBe('INTEGER');
+    });
+
+    it('keeps zero itself and decimals below one numeric', () => {
+        const result = parseClipboardText('n\tr\n0\t0.5\n10\t1.25');
+        const type = (name: string) => result.inferredColumns.find((c) => c.name === name)?.sqlType;
+        expect(type('n')).toBe('INTEGER');
+        expect(type('r')).toBe('REAL');
     });
 });

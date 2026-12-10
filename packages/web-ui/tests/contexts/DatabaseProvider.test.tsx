@@ -3,6 +3,8 @@ import {renderHook, waitFor, act} from '@testing-library/react';
 import {DatabaseProvider} from '@/contexts/DatabaseProvider';
 import {ToastContext} from '@/contexts/ToastContext';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {clearAutocompleteCache} from '@/utils/autocomplete';
 import {invoke, isTauri} from '@tauri-apps/api/core';
 import React from 'react';
 
@@ -100,7 +102,7 @@ describe('DatabaseProvider', () => {
         // Default mock implementation that handles all invoke calls
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_connections') return Promise.resolve(mockConnections);
-            if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
             if (cmd === 'get_tables') return Promise.resolve(mockTables);
             if (cmd === 'get_views') return Promise.resolve(mockViews);
             if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
@@ -113,6 +115,64 @@ describe('DatabaseProvider', () => {
 
     afterEach(() => {
         vi.restoreAllMocks();
+    });
+
+    it('scopes read-only capabilities per connection and keeps their identity stable', async () => {
+        const records = [
+            {
+                ...mockConnections[0],
+                id: 'protected',
+                params: {...mockConnections[0].params, read_only: true},
+            },
+            {...mockConnections[0], id: 'writable'},
+        ];
+        const manifest = {
+            ...mockMysqlManifest,
+            capabilities: {
+                ...mockMysqlManifest.capabilities,
+                single_database: true,
+                read_only_queries: true,
+                manage_tables: true,
+            },
+        };
+        vi.mocked(invoke).mockImplementation(async (command) => {
+            if (command === 'get_connections') return records;
+            if (command === 'get_connections_with_groups')
+                return {
+                    connections: records.map((connection) => ({
+                        ...connection,
+                        params: {...connection.params},
+                    })),
+                    groups: [],
+                };
+            if (command === 'get_driver_manifest') return manifest;
+            return [];
+        });
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+        const {result} = renderHook(useDatabase, {wrapper});
+        await act(async () => {
+            await result.current.loadConnections();
+            await result.current.connect('protected');
+        });
+        const protectedData = result.current.getConnectionData('protected');
+        expect(result.current.connectionDataMap.protected).toBe(protectedData);
+        expect(protectedData?.capabilities).toMatchObject({readonly: true, manage_tables: false});
+        expect(result.current.getConnectionData('protected')).toBe(protectedData);
+        expect(result.current.activeCapabilities?.readonly).toBe(true);
+        await act(async () => {
+            await result.current.connect('writable', {activate: false});
+        });
+        expect(result.current.getConnectionData('writable')?.capabilities?.readonly).not.toBe(true);
+        expect(result.current.activeCapabilities?.readonly).toBe(true);
+        expect(manifest.capabilities.manage_tables).toBe(true);
+        records[0].params.read_only = false;
+        await act(async () => {
+            await result.current.loadConnections();
+        });
+        expect(result.current.getConnectionData('protected')?.capabilities?.readonly).not.toBe(
+            true,
+        );
     });
 
     it('shares concurrent connection-list loads but refreshes on a later call', async () => {
@@ -144,6 +204,33 @@ describe('DatabaseProvider', () => {
                 .mocked(invoke)
                 .mock.calls.filter(([command]) => command === 'get_connections_with_groups'),
         ).toHaveLength(2);
+    });
+
+    it('reloads saved connections when a plugin is activated in the background', async () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+        vi.mocked(invoke).mockImplementation(async (command) =>
+            command === 'get_connections_with_groups'
+                ? {connections: mockConnections, groups: []}
+                : [],
+        );
+        const client = useTabularisClient();
+        const {result} = renderHook(() => useDatabase(), {wrapper});
+        await waitFor(() => expect(client.subscribe).toHaveBeenCalled());
+        const loads = () =>
+            vi
+                .mocked(invoke)
+                .mock.calls.filter(([command]) => command === 'get_connections_with_groups').length;
+        const before = loads();
+        const activated = vi
+            .mocked(client.subscribe)
+            .mock.calls.find(([event]) => event === 'tabularis://plugin-activated');
+        expect(activated).toBeDefined();
+        await act(async () => {
+            (activated![1] as (payload: {pluginId: string}) => void)({pluginId: 'postgresql'});
+        });
+        await waitFor(() => expect(loads()).toBe(before + 1));
+        expect(result.current).toBeDefined();
     });
 
     it('does not reuse or publish a stale bootstrap read after an explicit refresh', async () => {
@@ -191,8 +278,8 @@ describe('DatabaseProvider', () => {
                     capabilities: {...mockMysqlManifest.capabilities, single_database: true},
                 };
             if (
-                command === 'test_connection' &&
-                (args as {request: {connection_id: string}}).request.connection_id === 'broken'
+                command === 'open_saved_connection' &&
+                (args as {connectionId: string}).connectionId === 'broken'
             )
                 throw new Error('offline');
             if (command === 'get_tables') return mockTables;
@@ -322,7 +409,7 @@ describe('DatabaseProvider', () => {
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_connections') return Promise.resolve(singleDbConnection);
             if (cmd === 'get_driver_manifest') return Promise.resolve(mockMysqlManifest);
-            if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
             if (cmd === 'register_active_connection') return Promise.resolve(undefined);
             if (cmd === 'get_available_databases') return Promise.resolve(['onlydb', 'otherdb']);
             if (cmd === 'get_tables') return Promise.resolve(mockTables);
@@ -366,7 +453,7 @@ describe('DatabaseProvider', () => {
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_connections') return Promise.resolve(twoDbConnection);
             if (cmd === 'get_driver_manifest') return Promise.resolve(mockMysqlManifest);
-            if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
             if (cmd === 'register_active_connection') return Promise.resolve(undefined);
             if (cmd === 'get_available_databases') return Promise.resolve(['firstdb', 'seconddb']);
             if (cmd === 'get_tables') return Promise.resolve(mockTables);
@@ -400,7 +487,7 @@ describe('DatabaseProvider', () => {
         const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_connections') return Promise.resolve(mockConnections);
-            if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
             if (cmd === 'get_tables') return Promise.resolve(mockTables);
             if (cmd === 'get_views') return Promise.resolve(mockViews);
             if (cmd === 'get_routines')
@@ -465,7 +552,7 @@ describe('DatabaseProvider', () => {
     it('should disconnect and reset state', async () => {
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_connections') return Promise.resolve(mockConnections);
-            if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
             if (cmd === 'get_tables') return Promise.resolve(mockTables);
             if (cmd === 'get_views') return Promise.resolve(mockViews);
             if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
@@ -504,7 +591,7 @@ describe('DatabaseProvider', () => {
     it('should keep previous connection open when connecting to a new one', async () => {
         vi.mocked(invoke).mockImplementation((cmd: string, args?: Record<string, unknown>) => {
             if (cmd === 'get_connections') return Promise.resolve(mockConnections);
-            if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
             if (cmd === 'get_tables') return Promise.resolve(mockTables);
             if (cmd === 'get_views') return Promise.resolve(mockViews);
             if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
@@ -543,7 +630,7 @@ describe('DatabaseProvider', () => {
         vi.mocked(invoke).mockImplementation((cmd: string, args?: Record<string, unknown>) => {
             if (cmd === 'get_connections')
                 return Promise.resolve([...mockConnections, secondConnection]);
-            if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
             if (cmd === 'get_schemas') return Promise.resolve(['public']);
             if (cmd === 'get_selected_schemas') return Promise.resolve(['public']);
             if (cmd === 'get_schema_preference') return Promise.resolve('public');
@@ -589,7 +676,7 @@ describe('DatabaseProvider', () => {
         const updatedTables = [...mockTables, {name: 'new_table'}];
         vi.mocked(invoke).mockImplementation((cmd: string) => {
             if (cmd === 'get_connections') return Promise.resolve(mockConnections);
-            if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+            if (cmd === 'open_saved_connection') return Promise.resolve('Connection successful!');
             if (cmd === 'get_tables') return Promise.resolve(updatedTables);
             if (cmd === 'get_views') return Promise.resolve(mockViews);
             if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
@@ -716,7 +803,8 @@ describe('DatabaseProvider', () => {
             const updatedViews = [...mockViews, {name: 'new_view'}];
             vi.mocked(invoke).mockImplementation((cmd: string) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_tables') return Promise.resolve(mockTables);
                 if (cmd === 'get_views') return Promise.resolve(updatedViews);
                 if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
@@ -812,7 +900,8 @@ describe('DatabaseProvider', () => {
         it('should set needsSchemaSelection=true when no saved selection exists', async () => {
             vi.mocked(invoke).mockImplementation((cmd: string) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_schemas') return Promise.resolve(mockSchemas);
                 if (cmd === 'get_selected_schemas') return Promise.resolve([]);
@@ -842,7 +931,8 @@ describe('DatabaseProvider', () => {
         it('should load only selected schemas when saved selection exists', async () => {
             vi.mocked(invoke).mockImplementation((cmd: string, args?: Record<string, unknown>) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_schemas') return Promise.resolve(mockSchemas);
                 if (cmd === 'get_selected_schemas') return Promise.resolve(['public']);
@@ -878,7 +968,8 @@ describe('DatabaseProvider', () => {
             // Start with no saved selection (needsSchemaSelection=true)
             vi.mocked(invoke).mockImplementation((cmd: string) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_schemas') return Promise.resolve(mockSchemas);
                 if (cmd === 'get_selected_schemas') return Promise.resolve([]);
@@ -928,7 +1019,8 @@ describe('DatabaseProvider', () => {
             const delayBySchema: Record<string, number> = {analytics: 0, public: 20};
             vi.mocked(invoke).mockImplementation((cmd: string, args?: Record<string, unknown>) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_schemas') return Promise.resolve(mockSchemas);
                 if (cmd === 'get_selected_schemas') return Promise.resolve([]);
@@ -983,7 +1075,8 @@ describe('DatabaseProvider', () => {
             const delayBySchema: Record<string, number> = {public: 0, analytics: 20};
             vi.mocked(invoke).mockImplementation((cmd: string, args?: Record<string, unknown>) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_schemas') return Promise.resolve(mockSchemas);
                 if (cmd === 'get_selected_schemas') return Promise.resolve(['public', 'analytics']);
@@ -1042,7 +1135,8 @@ describe('DatabaseProvider', () => {
         it('should update activeSchema when removed from selection', async () => {
             vi.mocked(invoke).mockImplementation((cmd: string) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_schemas') return Promise.resolve(mockSchemas);
                 if (cmd === 'get_selected_schemas') return Promise.resolve(['public', 'analytics']);
@@ -1079,7 +1173,8 @@ describe('DatabaseProvider', () => {
         it('should reset schema selection state on disconnect', async () => {
             vi.mocked(invoke).mockImplementation((cmd: string) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_schemas') return Promise.resolve(mockSchemas);
                 if (cmd === 'get_selected_schemas') return Promise.resolve(['public']);
@@ -1112,7 +1207,8 @@ describe('DatabaseProvider', () => {
         it('should filter saved selection against available schemas', async () => {
             vi.mocked(invoke).mockImplementation((cmd: string) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_schemas') return Promise.resolve(['public', 'analytics']); // 'deleted_schema' not available
                 if (cmd === 'get_selected_schemas')
@@ -1167,7 +1263,8 @@ describe('DatabaseProvider', () => {
         it("pre-loads the first database's schemas and tables into nestedDatabaseDataMap", async () => {
             vi.mocked(invoke).mockImplementation((cmd: string, args?: Record<string, unknown>) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockNestedPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_available_databases')
                     return Promise.resolve(['analytics', 'reporting']);
@@ -1219,7 +1316,8 @@ describe('DatabaseProvider', () => {
         it('marks needsSchemaSelection on the nested database when it has no saved schema selection', async () => {
             vi.mocked(invoke).mockImplementation((cmd: string) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockNestedPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_available_databases')
                     return Promise.resolve(['analytics', 'reporting']);
@@ -1254,7 +1352,8 @@ describe('DatabaseProvider', () => {
             // nothing checked and no schema ever loaded.
             vi.mocked(invoke).mockImplementation((cmd: string, args?: Record<string, unknown>) => {
                 if (cmd === 'get_connections') return Promise.resolve(mockNestedPgConnections);
-                if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
                 if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                 if (cmd === 'get_available_databases')
                     return Promise.resolve(['analytics', 'reporting']);
@@ -1315,7 +1414,8 @@ describe('DatabaseProvider', () => {
                 let schemaListCallCount = 0;
                 vi.mocked(invoke).mockImplementation((cmd: string) => {
                     if (cmd === 'get_connections') return Promise.resolve(mockNestedPgConnections);
-                    if (cmd === 'test_connection') return Promise.resolve('Connection successful!');
+                    if (cmd === 'open_saved_connection')
+                        return Promise.resolve('Connection successful!');
                     if (cmd === 'get_driver_manifest') return Promise.resolve(mockPostgresManifest);
                     if (cmd === 'get_available_databases')
                         return Promise.resolve(['analytics', 'reporting']);
@@ -1373,5 +1473,465 @@ describe('DatabaseProvider', () => {
                 ]);
             },
         );
+    });
+
+    describe('schema-changed (#1787)', () => {
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(DatabaseProvider, null, children);
+
+        const pgConnections = [
+            {
+                id: 'pg-conn',
+                name: 'Local Postgres',
+                params: {driver: 'postgres', host: 'localhost', database: 'mydb'},
+            },
+        ];
+        const nestedConnections = [
+            {
+                id: 'pg-nested-conn',
+                name: 'Multi-DB Postgres',
+                params: {
+                    driver: 'postgres',
+                    host: 'localhost',
+                    database: ['analytics', 'reporting'],
+                },
+            },
+        ];
+
+        /** The handler the provider registered for `schema-changed`. */
+        const schemaChangedHandler = () => {
+            const call = vi
+                .mocked(useTabularisClient().subscribe)
+                .mock.calls.find(([name]) => name === 'schema-changed');
+            expect(call, 'the provider subscribes to schema-changed').toBeDefined();
+            return call![1] as (payload: {connectionId: string}) => void;
+        };
+
+        const answers = (
+            tables: (schema?: string) => unknown[],
+            extra: Record<string, unknown> = {},
+        ) =>
+            vi.mocked(invoke).mockImplementation((cmd: string, args?: unknown) => {
+                if (cmd === 'get_connections')
+                    return Promise.resolve(extra.connections ?? mockConnections);
+                if (cmd === 'open_saved_connection')
+                    return Promise.resolve('Connection successful!');
+                if (cmd === 'get_driver_manifest')
+                    return extra.manifest
+                        ? Promise.resolve(extra.manifest)
+                        : Promise.reject(new Error('no manifest'));
+                if (cmd === 'get_available_databases')
+                    return Promise.resolve(['analytics', 'reporting']);
+                if (cmd === 'get_schemas')
+                    return Promise.resolve(
+                        typeof extra.schemas === 'function'
+                            ? (
+                                  extra.schemas as (
+                                      database?: string,
+                                  ) => string[] | Promise<string[]>
+                              )((args as {database?: string} | undefined)?.database)
+                            : ['public'],
+                    );
+                if (cmd === 'get_selected_schemas')
+                    return Promise.resolve(
+                        typeof extra.selected === 'function'
+                            ? (extra.selected as () => string[] | Promise<string[]>)()
+                            : ['public'],
+                    );
+                if (cmd === 'get_schema_preference') return Promise.resolve('public');
+                if (cmd === 'get_tables')
+                    return Promise.resolve(tables((args as {schema?: string} | undefined)?.schema));
+                if (cmd === 'get_views') return Promise.resolve(mockViews);
+                if (cmd === 'get_routines') return Promise.resolve(mockRoutines);
+                if (cmd === 'set_window_title') return Promise.resolve(undefined);
+                if (cmd === 'disconnect_connection') return Promise.resolve(undefined);
+                if (cmd === 'register_active_connection') return Promise.resolve(undefined);
+                return Promise.resolve(undefined);
+            });
+
+        it('reloads the lists of a flat connection and drops its autocomplete cache', async () => {
+            let tables: unknown[] = mockTables;
+            answers(() => tables);
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() => expect(result.current.tables).toHaveLength(3));
+
+            tables = [...mockTables, {name: 'created_in_console'}];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'conn-123'});
+            });
+
+            await waitFor(() => expect(result.current.tables).toHaveLength(4));
+            expect(result.current.tables.map((t) => t.name)).toContain('created_in_console');
+            expect(clearAutocompleteCache).toHaveBeenCalledWith('conn-123');
+        });
+
+        it('reloads each schema the Explorer has already loaded', async () => {
+            let tables: unknown[] = [{name: 'users'}];
+            answers(() => tables, {connections: pgConnections, manifest: mockPostgresManifest});
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.schemaDataMap['public']?.isLoaded).toBe(true),
+            );
+
+            tables = [{name: 'users'}, {name: 'created_in_console'}];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-conn'});
+            });
+
+            await waitFor(() =>
+                expect(result.current.schemaDataMap['public']?.tables).toHaveLength(2),
+            );
+        });
+
+        it('reloads each schema loaded under a nested database', async () => {
+            let tables: unknown[] = [{name: 'events'}];
+            answers(() => tables, {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(
+                    result.current.nestedDatabaseDataMap['analytics']?.schemaDataMap['public']
+                        ?.isLoaded,
+                ).toBe(true),
+            );
+
+            tables = [{name: 'events'}, {name: 'created_in_console'}];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+
+            await waitFor(() =>
+                expect(
+                    result.current.nestedDatabaseDataMap['analytics']?.schemaDataMap['public']
+                        ?.tables,
+                ).toHaveLength(2),
+            );
+        });
+
+        it('reloads the schema list of a nested database and keeps the selection', async () => {
+            let schemas = ['public'];
+            answers(() => [{name: 'events'}], {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+                schemas: () => schemas,
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemasLoaded).toBe(true),
+            );
+
+            schemas = ['public', 'audit'];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemas).toEqual([
+                    'public',
+                    'audit',
+                ]),
+            );
+            const nested = result.current.nestedDatabaseDataMap['analytics'];
+            expect(nested?.selectedSchemas).toEqual(['public']);
+            expect(nested?.needsSchemaSelection).toBe(false);
+        });
+
+        it('keeps a newer schema list when an older Refresh of the database finishes last', async () => {
+            let schemas = ['public'];
+            let releaseSelection: (() => void) | undefined;
+            let holdSelection = false;
+            answers(() => [{name: 'events'}], {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+                schemas: () => schemas,
+                // The Refresh reads the list, then waits on the saved selection.
+                selected: () =>
+                    holdSelection
+                        ? new Promise<string[]>((resolve) => {
+                              releaseSelection = () => resolve(['public']);
+                          })
+                        : ['public'],
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemasLoaded).toBe(true),
+            );
+
+            // The database row's Refresh reads ['public'] and then stalls.
+            holdSelection = true;
+            let refresh: Promise<void> | undefined;
+            act(() => {
+                refresh = result.current.loadNestedSchemas('analytics', 'pg-nested-conn', true);
+            });
+            await waitFor(() => expect(releaseSelection).toBeDefined());
+
+            // CREATE SCHEMA audit runs in a console and its refresh finishes first.
+            schemas = ['public', 'audit'];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemas).toEqual([
+                    'public',
+                    'audit',
+                ]),
+            );
+
+            await act(async () => {
+                releaseSelection?.();
+                await refresh;
+            });
+
+            const nested = result.current.nestedDatabaseDataMap['analytics'];
+            expect(nested?.schemas).toEqual(['public', 'audit']);
+            // The older Refresh still settles its own flag and the selection.
+            expect(nested?.isLoadingSchemas).toBe(false);
+            expect(nested?.selectedSchemas).toEqual(['public']);
+        });
+
+        it('keeps a newer schema list when an older event refresh finishes last', async () => {
+            let schemas = ['public'];
+            let releaseEventRead: (() => void) | undefined;
+            let holdNextRead = false;
+            answers(() => [{name: 'events'}], {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+                schemas: () => {
+                    if (!holdNextRead) return schemas;
+                    holdNextRead = false;
+                    const outdated = schemas;
+                    return new Promise<string[]>((resolve) => {
+                        releaseEventRead = () => resolve(outdated);
+                    });
+                },
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemasLoaded).toBe(true),
+            );
+
+            // The event refresh reads ['public'] and stalls on the wire.
+            holdNextRead = true;
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+            await waitFor(() => expect(releaseEventRead).toBeDefined());
+
+            // A Refresh started afterwards sees the new schema and finishes first.
+            schemas = ['public', 'audit'];
+            await act(async () => {
+                await result.current.loadNestedSchemas('analytics', 'pg-nested-conn', true);
+            });
+            expect(result.current.nestedDatabaseDataMap['analytics']?.schemas).toEqual([
+                'public',
+                'audit',
+            ]);
+
+            await act(async () => {
+                releaseEventRead?.();
+            });
+            await act(async () => {});
+
+            expect(result.current.nestedDatabaseDataMap['analytics']?.schemas).toEqual([
+                'public',
+                'audit',
+            ]);
+        });
+
+        it('leaves the top-level schema list of a multi-database connection empty', async () => {
+            answers(() => [{name: 'events'}], {
+                connections: nestedConnections,
+                manifest: mockPostgresManifest,
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-nested-conn');
+            });
+            await waitFor(() =>
+                expect(result.current.nestedDatabaseDataMap['analytics']?.schemasLoaded).toBe(true),
+            );
+            expect(result.current.schemas).toEqual([]);
+            vi.mocked(invoke).mockClear();
+
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-nested-conn'});
+            });
+            await waitFor(() =>
+                expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+                    'get_schemas',
+                    expect.objectContaining({database: 'analytics'}),
+                ),
+            );
+
+            // A filled top-level list would switch the Explorer to its
+            // single-database layout and hide both database trees.
+            expect(result.current.schemas).toEqual([]);
+            const withoutDatabase = vi
+                .mocked(invoke)
+                .mock.calls.filter(
+                    ([cmd, args]) =>
+                        cmd === 'get_schemas' &&
+                        !(args as {database?: string} | undefined)?.database,
+                );
+            expect(withoutDatabase).toEqual([]);
+        });
+
+        it('reloads each database a multi-database connection has loaded', async () => {
+            let tables: unknown[] = [{name: 'users'}];
+            answers(() => tables, {manifest: mockMysqlManifest});
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() =>
+                expect(result.current.databaseDataMap['testdb']?.isLoaded).toBe(true),
+            );
+
+            tables = [{name: 'users'}, {name: 'created_in_console'}];
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'conn-123'});
+            });
+
+            await waitFor(() =>
+                expect(result.current.databaseDataMap['testdb']?.tables).toHaveLength(2),
+            );
+        });
+
+        it('keeps every database refreshed when several finish at once', async () => {
+            // Each refresh used to rebuild the whole database map from the state it
+            // captured before its requests, so the last one to land put every other
+            // database back to its old tables.
+            let created = false;
+            answers(
+                (schema) =>
+                    created ? [{name: `${schema}_old`}, {name: 'made'}] : [{name: `${schema}_old`}],
+                {
+                    manifest: mockMysqlManifest,
+                },
+            );
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() =>
+                expect(result.current.databaseDataMap['testdb']?.isLoaded).toBe(true),
+            );
+            await act(async () => {
+                await result.current.loadDatabaseData('otherdb');
+            });
+            await waitFor(() =>
+                expect(result.current.databaseDataMap['otherdb']?.isLoaded).toBe(true),
+            );
+
+            created = true;
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'conn-123'});
+            });
+
+            await waitFor(() => {
+                expect(result.current.databaseDataMap['testdb']?.tables).toHaveLength(2);
+                expect(result.current.databaseDataMap['otherdb']?.tables).toHaveLength(2);
+            });
+            expect(result.current.databaseDataMap['testdb']?.isLoading).toBe(false);
+            expect(result.current.databaseDataMap['otherdb']?.isLoading).toBe(false);
+        });
+
+        it('runs one refresh at a time and folds extra events into one follow-up', async () => {
+            let tables: unknown[] = mockTables;
+            answers(() => tables);
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() => expect(result.current.tables).toHaveLength(3));
+
+            const answer = vi.mocked(invoke).getMockImplementation()!;
+            const gates: Array<() => void> = [];
+            vi.mocked(invoke).mockImplementation(((cmd: string, args?: unknown) =>
+                cmd === 'get_tables'
+                    ? new Promise((resolve) => gates.push(() => resolve(answer(cmd, args))))
+                    : answer(cmd, args)) as typeof invoke);
+            const tableReads = () =>
+                vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'get_tables').length;
+            const before = tableReads();
+
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'conn-123'});
+                schemaChangedHandler()({connectionId: 'conn-123'});
+                schemaChangedHandler()({connectionId: 'conn-123'});
+            });
+            expect(tableReads() - before, 'a second pass must wait for the first').toBe(1);
+
+            tables = [...mockTables, {name: 'created_in_console'}];
+            await act(async () => gates.shift()!());
+            await waitFor(() => expect(tableReads() - before).toBe(2));
+            await act(async () => gates.shift()!());
+
+            await waitFor(() => expect(result.current.tables).toHaveLength(4));
+            expect(tableReads() - before, 'three events, one follow-up').toBe(2);
+        });
+
+        it('reloads the schema list so a created or dropped schema reaches the picker', async () => {
+            answers(() => [{name: 'users'}], {
+                connections: pgConnections,
+                manifest: mockPostgresManifest,
+            });
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('pg-conn');
+            });
+            await waitFor(() => expect(result.current.schemas).toEqual(['public']));
+
+            const answer = vi.mocked(invoke).getMockImplementation()!;
+            vi.mocked(invoke).mockImplementation(((cmd: string, args?: unknown) =>
+                cmd === 'get_schemas'
+                    ? Promise.resolve(['public', 'made_in_console'])
+                    : answer(cmd, args)) as typeof invoke);
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'pg-conn'});
+            });
+
+            await waitFor(() =>
+                expect(result.current.schemas).toEqual(['public', 'made_in_console']),
+            );
+        });
+
+        it('ignores a connection this window does not have open', async () => {
+            answers(() => mockTables);
+            const {result} = renderHook(() => useDatabase(), {wrapper});
+            await act(async () => {
+                await result.current.connect('conn-123');
+            });
+            await waitFor(() => expect(result.current.tables).toHaveLength(3));
+            vi.mocked(invoke).mockClear();
+            vi.mocked(clearAutocompleteCache).mockClear();
+
+            await act(async () => {
+                schemaChangedHandler()({connectionId: 'someone-elses-connection'});
+            });
+
+            expect(invoke).not.toHaveBeenCalled();
+            expect(clearAutocompleteCache).not.toHaveBeenCalled();
+        });
     });
 });

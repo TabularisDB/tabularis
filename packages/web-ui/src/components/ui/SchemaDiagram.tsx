@@ -17,6 +17,7 @@ import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
 import {useEditor} from '@/hooks/useEditor';
 import {SchemaTableNodeComponent} from './SchemaTableNode';
+import {SchemaDiagramLegend} from './SchemaDiagramLegend';
 import {
     Loader2,
     ArrowLeftRight,
@@ -28,7 +29,15 @@ import {
     Lock,
     LockOpen,
 } from 'lucide-react';
-import {generateMermaidErDiagram, generateDbml} from '@/utils/schemaExport';
+import {
+    generateMermaidErDiagram,
+    generateDbml,
+    generateMarkdownSchema,
+    generateGraphvizDot,
+    generateHtmlSchema,
+} from '@/utils/schemaExport';
+import type {TableSchema} from '@/types/editor';
+import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {formatColumnType} from '@/utils/columnType';
 import {useAlert} from '@/hooks/useAlert';
 import {toErrorMessage} from '@/utils/errors';
@@ -47,6 +56,19 @@ const nodeTypes = {
 };
 
 const ANIMATION_THRESHOLD = 50;
+
+type SchemaExportFormat = 'mermaid' | 'dbml' | 'markdown' | 'dot' | 'html';
+
+const EXPORT_FILE_TYPES: Record<
+    SchemaExportFormat,
+    {extension: string; filterName: string; mimeType: string}
+> = {
+    mermaid: {extension: 'mmd', filterName: 'Mermaid', mimeType: 'text/plain'},
+    dbml: {extension: 'dbml', filterName: 'DBML', mimeType: 'text/plain'},
+    markdown: {extension: 'md', filterName: 'Markdown', mimeType: 'text/markdown'},
+    dot: {extension: 'dot', filterName: 'Graphviz DOT', mimeType: 'text/vnd.graphviz'},
+    html: {extension: 'html', filterName: 'HTML', mimeType: 'text/html'},
+};
 
 // The table node grows with its content (min-w-[220px], no max width), so the
 // layout must estimate the rendered size per node: a fixed width lets wide
@@ -132,6 +154,7 @@ const SchemaDiagramContent = ({
     const {showAlert} = useAlert();
     const {settings} = useSettings();
     const platform = usePlatformCapabilities();
+    const client = useTabularisClient();
     const {currentTheme} = useTheme();
     const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
     const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -153,6 +176,9 @@ const SchemaDiagramContent = ({
     const [nodesLocked, setNodesLocked] = useState(true);
     const [allNodes, setAllNodes] = useState<Node[]>([]);
     const [allEdges, setAllEdges] = useState<Edge[]>([]);
+    // The full metadata (nullability, defaults, comments, every foreign key),
+    // which the diagram nodes leave out; the HTML data dictionary needs it.
+    const [allTables, setAllTables] = useState<TableSchema[]>([]);
     const [contextMenu, setContextMenu] = useState<{
         x: number;
         y: number;
@@ -188,30 +214,55 @@ const SchemaDiagramContent = ({
         });
     }, [layoutDirectionFromSettings]);
 
-    // Export the full schema as a Mermaid erDiagram. Uses allNodes/allEdges
-    // rather than the rendered nodes so the export stays complete even while a
-    // single table is focused.
+    // Export the full schema. Uses allNodes/allEdges rather than the rendered
+    // nodes so the export stays complete even while a single table is focused.
     const handleExport = useCallback(
-        async (format: 'mermaid' | 'dbml') => {
+        async (format: SchemaExportFormat) => {
             if (allNodes.length === 0) return;
 
-            const isMermaid = format === 'mermaid';
-            const extension = isMermaid ? 'mmd' : 'dbml';
+            const {extension, filterName, mimeType} = EXPORT_FILE_TYPES[format];
 
             try {
-                const content = isMermaid
-                    ? generateMermaidErDiagram(allNodes, allEdges)
-                    : generateDbml(allNodes, allEdges);
+                let content: string;
+                if (format === 'mermaid') {
+                    content = generateMermaidErDiagram(allNodes, allEdges);
+                } else if (format === 'dbml') {
+                    content = generateDbml(allNodes, allEdges);
+                } else if (format === 'dot') {
+                    content = generateGraphvizDot(allNodes, allEdges);
+                } else if (format === 'markdown') {
+                    const scope = [database, schema].filter(Boolean).join('.');
+                    content = generateMarkdownSchema(allNodes, allEdges, {scope});
+                } else {
+                    // Notes and table comments enrich the document; it is still
+                    // worth exporting when either cannot be loaded.
+                    const metadataScope = {
+                        connectionId,
+                        ...(database ? {database} : {}),
+                        ...(schema ? {schema} : {}),
+                    };
+                    const [notes, tableInfos] = await Promise.allSettled([
+                        client.call('get_schema_notes', {connectionId}),
+                        client.call('get_tables', metadataScope),
+                    ]);
+                    content = generateHtmlSchema(allTables, {
+                        scope: [database, schema].filter(Boolean).join('.'),
+                        database,
+                        schema,
+                        notes: notes.status === 'fulfilled' ? notes.value : null,
+                        tableComments:
+                            tableInfos.status === 'fulfilled'
+                                ? new Map(
+                                      tableInfos.value.map((table) => [table.name, table.comment]),
+                                  )
+                                : undefined,
+                    });
+                }
                 const downloaded = await downloadTextFile(platform, {
                     fileName: `schema_${new Date().toISOString().slice(0, 10)}.${extension}`,
                     contents: content,
-                    mimeType: 'text/plain',
-                    filters: [
-                        {
-                            name: isMermaid ? 'Mermaid' : 'DBML',
-                            extensions: [extension],
-                        },
-                    ],
+                    mimeType,
+                    filters: [{name: filterName, extensions: [extension]}],
                 });
                 if (downloaded) {
                     showAlert(t('erDiagram.exportSuccess'), {kind: 'info'});
@@ -220,7 +271,18 @@ const SchemaDiagramContent = ({
                 showAlert(String(err), {kind: 'error'});
             }
         },
-        [allNodes, allEdges, platform, showAlert, t],
+        [
+            allNodes,
+            allEdges,
+            allTables,
+            client,
+            connectionId,
+            database,
+            schema,
+            platform,
+            showAlert,
+            t,
+        ],
     );
 
     // Callback per tornare alla vista completa
@@ -315,6 +377,7 @@ const SchemaDiagramContent = ({
                 );
 
                 if (isMounted) {
+                    setAllTables(fetchedSchema);
                     setAllNodes(layoutedNodes);
                     setAllEdges(layoutedEdges);
                     setNodes(layoutedNodes);
@@ -335,6 +398,13 @@ const SchemaDiagramContent = ({
                 // missing an optional batch RPC before the RpcDriver-level fallback
                 // for it existed.
                 if (isMounted) {
+                    // Drop the previously loaded schema, so the canvas and every
+                    // export never show it under the newly selected scope.
+                    setAllTables([]);
+                    setAllNodes([]);
+                    setAllEdges([]);
+                    setNodes([]);
+                    setEdges([]);
                     showAlert(t('erDiagram.loadError', {message: toErrorMessage(e)}), {
                         kind: 'error',
                     });
@@ -427,7 +497,9 @@ const SchemaDiagramContent = ({
             )}
 
             {/* Toolbar per i controlli */}
-            <div className="absolute top-4 left-4 z-10 flex gap-2">
+            <div className="absolute top-4 left-4 z-10 flex items-start gap-2">
+                <SchemaDiagramLegend />
+
                 <button
                     onClick={toggleLayoutDirection}
                     className="flex items-center gap-2 px-3 py-2 bg-elevated hover:bg-surface-secondary text-primary rounded-lg border border-strong transition-colors shadow-lg text-sm font-medium"
@@ -541,6 +613,21 @@ const SchemaDiagramContent = ({
                             label: t('erDiagram.exportDbml'),
                             icon: Download,
                             action: () => handleExport('dbml'),
+                        },
+                        {
+                            label: t('erDiagram.exportMarkdown'),
+                            icon: Download,
+                            action: () => handleExport('markdown'),
+                        },
+                        {
+                            label: t('erDiagram.exportDot'),
+                            icon: Download,
+                            action: () => handleExport('dot'),
+                        },
+                        {
+                            label: t('erDiagram.exportHtml'),
+                            icon: Download,
+                            action: () => handleExport('html'),
                         },
                     ]}
                 />

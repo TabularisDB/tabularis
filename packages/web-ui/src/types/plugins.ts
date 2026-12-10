@@ -1,5 +1,37 @@
 import type {Dialect} from '@/utils/sqlSplitter';
 
+/**
+ * Where one result column comes from, as reported by the driver in
+ * `QueryResult.column_sources`. Mirrors `src-tauri/src/models.rs::ColumnSource`.
+ * The driver only reports origins; the host decides what is editable.
+ */
+export interface ColumnSource {
+    /** Omitted for engines without schemas. */
+    schema?: string;
+    /** Original table name (a collection name for non-SQL plugins). */
+    table: string;
+    /** Original column name, not the output label (a field name for non-SQL plugins). */
+    column: string;
+    /** Alias of the table in the query; only set when the driver knows it. */
+    table_alias?: string;
+}
+
+/** Plugin-declared native whole-file backup. The host echoes `format`. */
+export interface NativeBackupCapability {
+    format: string;
+    extension: string;
+    label: string;
+    description?: string;
+}
+
+export interface DatabaseSqlCapabilities {
+    format: string;
+    native_backup?: NativeBackupCapability | null;
+    create_database: boolean;
+    requires_empty_target: boolean;
+    target_label: string;
+}
+
 export interface ConnectionStringExample {
     label: string;
     value: string;
@@ -18,6 +50,10 @@ export interface DriverCapabilities {
     in_memory?: boolean;
     /** CamelCase alias accepted for plugin compatibility. */
     inMemory?: boolean;
+    /** Data file formats (`csv`, `tsv`, `json`, `ndjson`, `parquet`, ...) the driver
+     * exposes as a queryable relation through the optional `open_data_file` RPC.
+     * Requires `file_based`. Omitted or empty: the driver does not open data files. */
+    data_files?: string[];
     /** The driver exposes a single implicit database (e.g. a flat search/document
      * store like Meilisearch). Skips the database tab + database-name field. */
     single_database?: boolean;
@@ -45,6 +81,13 @@ export interface DriverCapabilities {
     connection_uri_schemes?: string[];
     /** CamelCase alias accepted for plugin compatibility. */
     connectionUriSchemes?: string[];
+    /** The driver sends its connections through the SOCKS5 proxy given in
+     * `socks5_proxy_host`/`socks5_proxy_port` (plus `socks5_proxy_username`/
+     * `socks5_proxy_password` when set). With SSH enabled, the host then opens
+     * a dynamic forward instead of rewriting host/port. Defaults to false. */
+    socks5_proxy?: boolean;
+    /** CamelCase alias accepted for plugin compatibility. */
+    socks5Proxy?: boolean;
     identifier_quote: string;
     alter_primary_key: boolean;
     // SQL generation capabilities (optional, default to '' / false when not present)
@@ -61,23 +104,48 @@ export interface DriverCapabilities {
      * Defaults to false: SQL-compatible drivers (see `speaksGenericSql`) keep the
      * host's generic SQL, the others don't show the menu entry. */
     column_stats?: boolean;
+    /** The driver classifies queries in its own query language through the
+     * optional classify_query RPC, for the read-only policies: the MCP read-only
+     * mode, the MCP approval gate and saved read-only connections. Defaults to
+     * false: the host reads every query as SQL. A `select` verdict only counts
+     * when the driver also declares `read_only_queries` (or `readonly`). */
+    query_classification?: boolean;
+    /** Honours query_timeout_secs: the driver stops a statement on the server
+     * once the limit passes. Shows the query-timeout field in the connection
+     * modal. Built-in PostgreSQL sets this; plugins opt in. Defaults to false. */
+    query_timeout?: boolean;
     // DDL capabilities (optional, default to false when not present)
     alter_column?: boolean;
     create_foreign_keys?: boolean;
     /** true for API-based plugins that need no host/port/credentials (e.g. public REST APIs). Hides the entire connection form. */
     no_connection_required?: boolean;
+    /** Supports connecting through a Unix socket on this machine instead of host:port
+     * (shows the local Socket Path field in the connection modal).
+     * Built-in network drivers (postgres, mysql) set this; plugins opt in via their manifest. Defaults to false. */
+    unix_socket?: boolean;
     /** Whether the driver supports table and column management (CREATE TABLE, ADD/MODIFY/DROP COLUMN, DROP TABLE). Does not control index or FK operations. Defaults to true. */
     manage_tables?: boolean;
     /** When true, the driver is read-only: all data modification operations (INSERT, UPDATE, DELETE) are disabled in the UI. Table/column management is also hidden regardless of manage_tables. Defaults to false. */
     readonly?: boolean;
+    /** Implements the protected execute_read_only_query RPC. Defaults to false. */
+    read_only_queries?: boolean;
+    /** Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so tables can be copied row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to false. */
+    table_copy?: boolean;
+    /** Offers "Export table to SQL" on table nodes. Defaults to true; non-SQL plugins set false. */
+    table_export?: boolean;
+    /** Offers "Import table from SQL" on database and schema nodes. Defaults to true; ignored (off) when readonly. */
+    table_import?: boolean;
     /** Supports EXPLAIN / query plan visualization. When false, the Visual Explain UI is hidden for connections using this driver. Defaults to false. */
     explain?: boolean;
     /** Supports listing and managing database triggers. Defaults to false. */
     triggers?: boolean;
     /** Supports listing and managing server accounts (users, grants). Defaults to false. */
     user_management?: boolean;
+    server_sessions?: boolean;
     /** Supports managing stored routines (run with parameters, create from template, edit, drop). Defaults to false. */
     routine_management?: boolean;
+    /** Versioned native routine debugger protocol. Omitted means unsupported. */
+    routine_debug?: number;
     /** Supports materialized views (e.g. PostgreSQL). When false, the frontend skips fetching materialized views entirely. Defaults to false. */
     materialized_views?: boolean;
     /** Shows the SSL/TLS configuration tab (mode + CA/client cert/key) in the connection modal.
@@ -130,6 +198,8 @@ export interface SqlSyntaxDescriptor {
     nested_block_comments?: boolean;
     line_comment_requires_space?: boolean;
     script_blocks?: boolean;
+    /** Firebird PSQL bodies, alternative q-quotes and isql SET TERM directives. */
+    psql_blocks?: boolean;
     dollar_quoting?: boolean;
     /** Generated string literals: `standard` (`''`) or `backslash` (`\'`). */
     string_escape?: 'standard' | 'backslash';
@@ -229,7 +299,9 @@ export interface PluginManifest {
     /** Optional map of generic inferred type names to driver-specific types.
      * Used during paste/import to resolve map_inferred_type() locally. */
     type_mappings?: Record<string, string>;
-    /** UI extension declarations for slot-based rendering (Phase 2). */
+    /** UI slot declarations. External drivers declaring `connection-modal.setup`
+     * own onboarding and hide generic SQL fields even when their UI fails to load.
+     * `connection-modal.actions` adds optional setup actions to the standard creation form. */
     ui_extensions?: UIExtensionManifestEntry[];
     /** Deprecation notice for a built-in driver being retired in favour of a
      * plugin. Absent/undefined for non-deprecated drivers. */

@@ -22,6 +22,7 @@ import {
     updateTabInList,
     shouldUseCachedSchema,
     createSchemaCacheEntry,
+    dropSchemaCacheForConnection,
     reconstructTableQuery,
     formatExportFileName,
     validatePageNumber,
@@ -831,6 +832,34 @@ describe('editor', () => {
         });
     });
 
+    describe('dropSchemaCacheForConnection', () => {
+        const entry = (): SchemaCache => ({data: [], version: 0, timestamp: Date.now()});
+
+        it('drops every snapshot of the connection and keeps the others', () => {
+            const cache = {
+                conn: entry(),
+                'conn:public': entry(),
+                'conn:db:public': entry(),
+                'conn-2': entry(),
+                'conn-2:public': entry(),
+            };
+            expect(Object.keys(dropSchemaCacheForConnection(cache, 'conn'))).toEqual([
+                'conn-2',
+                'conn-2:public',
+            ]);
+        });
+
+        it('does not touch the cache it was given', () => {
+            const cache = {conn: entry()};
+            dropSchemaCacheForConnection(cache, 'conn');
+            expect(Object.keys(cache)).toEqual(['conn']);
+        });
+
+        it('returns an empty cache for an empty cache', () => {
+            expect(dropSchemaCacheForConnection({}, 'conn')).toEqual({});
+        });
+    });
+
     describe('shouldUseCachedSchema', () => {
         const createMockSchemaCache = (overrides: Partial<SchemaCache> = {}): SchemaCache => ({
             data: [],
@@ -978,6 +1007,17 @@ describe('editor', () => {
             expect(result).toContain('WHERE');
             expect(result).toContain('ORDER BY');
             expect(result).not.toMatch(/\s{2,}/);
+        });
+
+        it.each([
+            ['postgres', "name = 'John  Smith'  AND  note = 'a\n b'"],
+            ['mysql', "name = 'it\\'s  here'"],
+        ])('should keep whitespace inside string literals on %s', (driver, filterClause) => {
+            const tab = createMockTab({filterClause});
+            const result = reconstructTableQuery(tab, driver);
+            const literals = filterClause.match(/'(?:\\.|[^'])*'/g) ?? [];
+            for (const literal of literals) expect(result).toContain(literal);
+            expect(result).not.toMatch(/AND {2}/);
         });
 
         it('should fold macOS smart quotes in the filter to straight ASCII', () => {
@@ -1446,6 +1486,62 @@ describe('editor', () => {
                 'a1',
                 'copy',
             ]);
+        });
+    });
+
+    describe('bulk close actions with pinned tabs (#1304)', () => {
+        const makeTab = (id: string, pinned = false, connectionId = 'conn-1'): Tab => ({
+            id,
+            title: id,
+            type: 'console',
+            query: '',
+            result: null,
+            error: '',
+            executionTime: null,
+            page: 1,
+            activeTable: null,
+            pkColumns: null,
+            connectionId,
+            ...(pinned ? {pinned} : {}),
+        });
+        // p1 and p2 are pinned, so they come first like in the tab bar.
+        const tabs = [
+            makeTab('p1', true),
+            makeTab('p2', true),
+            makeTab('a'),
+            makeTab('b'),
+            makeTab('x', false, 'conn-2'),
+        ];
+
+        it('Close all keeps pinned tabs and an active pinned tab', () => {
+            const result = closeAllTabsForConnection(tabs, 'conn-1', 'p1');
+            expect(result.newTabs.map((t) => t.id)).toEqual(['p1', 'p2', 'x']);
+            expect(result.newActiveTabId).toBe('p1');
+        });
+
+        it('Close all activates the last pinned tab when the active tab closes', () => {
+            expect(closeAllTabsForConnection(tabs, 'conn-1', 'b').newActiveTabId).toBe('p2');
+        });
+
+        it('Close other tabs keeps pinned tabs', () => {
+            expect(closeOtherTabsForConnection(tabs, 'conn-1', 'b').map((t) => t.id)).toEqual([
+                'p1',
+                'p2',
+                'b',
+                'x',
+            ]);
+        });
+
+        it('Close tabs to the left keeps pinned tabs', () => {
+            const result = closeTabsToLeft(tabs, 'conn-1', 'b', 'a');
+            expect(result.newTabs.map((t) => t.id)).toEqual(['x', 'p1', 'p2', 'b']);
+            expect(result.newActiveTabId).toBe('b');
+        });
+
+        it('Close tabs to the right of a pinned tab keeps the other pinned tabs', () => {
+            const result = closeTabsToRight(tabs, 'conn-1', 'p1', 'a');
+            expect(result.newTabs.map((t) => t.id)).toEqual(['x', 'p1', 'p2']);
+            expect(result.newActiveTabId).toBe('p1');
         });
     });
 });

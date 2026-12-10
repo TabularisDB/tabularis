@@ -12,6 +12,8 @@ ARG DEBIAN_VERSION=trixie
 
 # ── Frontend: platform independent, built once on the build host ───────────
 FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-${DEBIAN_VERSION}-slim AS web-ui
+ARG TABULARIS_BASE_PATH=/
+ENV TABULARIS_BASE_PATH=${TABULARIS_BASE_PATH}
 WORKDIR /src
 RUN corepack enable
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
@@ -20,6 +22,8 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
 COPY roadmap.json ./
 COPY packages ./packages
 COPY plugins/manifest.schema.json ./plugins/manifest.schema.json
+# vite.config.ts generates the theme schema validators with this script.
+COPY scripts/generate-theme-schema-validators.ts ./scripts/generate-theme-schema-validators.ts
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --offline \
     && pnpm build
@@ -33,8 +37,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libdbus-1-dev pkg-config perl make \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-# JSON schemas and themes the crate embeds from outside src-tauri.
+# JSON schemas, built-in AI assistant manifests and themes the crate embeds
+# from outside src-tauri.
 COPY plugins/manifest.schema.json ./plugins/manifest.schema.json
+COPY plugins/ai-assistants/manifest.schema.json ./plugins/ai-assistants/manifest.schema.json
+COPY plugins/ai-assistants/packages ./plugins/ai-assistants/packages
 COPY packages/web-ui/src/schemas ./packages/web-ui/src/schemas
 COPY packages/web-ui/src/themes ./packages/web-ui/src/themes
 COPY src-tauri ./src-tauri

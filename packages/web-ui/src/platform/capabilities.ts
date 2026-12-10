@@ -14,6 +14,7 @@ export const PLATFORM_CAPABILITY_NAMES = [
     'requestAttention',
     'restartApplication',
     'openStorageLocation',
+    'linkLocalFolders',
 ] as const;
 
 export type PlatformCapabilityName = (typeof PLATFORM_CAPABILITY_NAMES)[number];
@@ -148,6 +149,20 @@ export type NativeWindowTheme = 'light' | 'dark';
 
 export type SystemThemeListener = (isDark: boolean) => void;
 
+export interface AppMenuItemSpec {
+    readonly id: string;
+    readonly label: string;
+    readonly run: () => void;
+}
+
+export interface AppMenuSectionSpec {
+    /** Title of an existing submenu in the default menu; null for the application submenu. */
+    readonly submenu: string | null;
+    /** Index in that submenu where the entries go; null appends them at the end. */
+    readonly position: number | null;
+    readonly entries: readonly (AppMenuItemSpec | 'separator')[];
+}
+
 export interface PlatformCapabilities {
     readonly negotiation: PlatformCapabilityNegotiation;
 
@@ -165,6 +180,8 @@ export interface PlatformCapabilities {
     fetchBlobReference(value: unknown): Promise<FetchedBlob>;
     fetchDatabaseBlob(request: BlobRecordRequest): Promise<FetchedBlob>;
     resolveAppAsset(relativePath: string): Promise<string>;
+    /** Base URL (ending in `/`) under which sandboxed plugin frames are served. */
+    pluginFrameBaseUrl(): string;
     readClipboard(): Promise<string>;
     writeClipboard(text: string): Promise<void>;
     /** Writes an HTML flavor with `altText` as the plain-text flavor (same capability as writeClipboard). */
@@ -186,6 +203,15 @@ export interface PlatformCapabilities {
     openStorageLocation(): Promise<void>;
     /** Apply the theme to native window chrome; a no-op where there is none. */
     setNativeWindowTheme(theme: NativeWindowTheme | null): Promise<void>;
+    /** Native engine zoom; browsers retain their own page zoom controls. */
+    setInterfaceScale?(factor: number): Promise<void>;
+    /**
+     * Adds entries to the platform's default menu and installs it for the whole
+     * application. The caller decides on which platforms and windows to call it.
+     */
+    setAppMenu?(sections: readonly AppMenuSectionSpec[]): Promise<void>;
+    /** Shows, restores and focuses the hosting window. */
+    focusCurrentWindow?(): Promise<void>;
     getSystemIsDark(): Promise<boolean>;
     /**
      * Subscribe to operating-system light/dark changes. The listener is also

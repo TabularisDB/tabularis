@@ -129,6 +129,7 @@ describe('multiResult', () => {
             );
             expect(entries).toHaveLength(3);
             expect(entries[0].id).toBe('tab-1-result-0');
+            expect(entries.every((e) => e.fromResultSets)).toBe(true);
             expect(entries[0].result?.rows).toEqual([['First result']]);
             expect(entries[1].result?.rows).toEqual([['Second result']]);
             expect(entries[2].result?.rows).toEqual([['Third result']]);
@@ -524,6 +525,12 @@ describe('multiResult', () => {
 
         it('should cap at custom maxHeight', () => {
             expect(getStackedGridHeight(20, 250)).toBe(250);
+        });
+
+        it('should size the rows with a compact row height (#339)', () => {
+            // header (35) + 5 compact rows (25) = 160
+            expect(getStackedGridHeight(5, undefined, 25)).toBe(160);
+            expect(getStackedGridHeight(20, undefined, 25)).toBe(400);
         });
 
         it('should return header height for zero rows', () => {

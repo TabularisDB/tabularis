@@ -8,6 +8,16 @@ Tabularis supports extending its capabilities via a JSON-RPC based external plug
 
 This guide details how to implement and register a custom external plugin.
 
+AI providers use a separate, declarative `ai-assistant` package contract. See the
+[AI assistant package guide](./ai-assistants/README.md); those packages contain
+HTTP templates and JSON selectors and do not use the executable driver protocol.
+
+Native routine debugging is an optional, versioned capability. See
+[Routine debugger protocol v1](./ROUTINE_DEBUG.md) for the RPC, lifecycle,
+write protections and required native integration evidence.
+Implement `stop` for unused native preview IDs as well as execution session IDs,
+so closing or expiring a preview discards its saved state without execution.
+
 Plugins that connect to more than one database engine can opt in to
 [connection metadata discovery](./CONNECTION_METADATA.md) to report capabilities
 and data types for each connection. Existing plugins keep their static manifests.
@@ -35,6 +45,12 @@ For plugins with `capabilities.schemas: true`, the host does **not** rewrite
 `params.database`. A schema can have the same name as a database, and the
 plugin must use `schema` to select the namespace within its database.
 Single-database values and requests with no matching selection are unchanged.
+
+For plugins with `capabilities.schemas: false`, a connection saved with **All
+databases** selects none: the host lists them with `get_databases` when it
+connects, and `schema` names the one the explorer is on. `params.database` is
+then the connection's `default_database` when the plugin asks for one (see
+[Connection Fields](#connection-fields)), and empty otherwise.
 
 ### Lifecycle
 
@@ -118,6 +134,7 @@ One manifest tells Tabularis everything about your plugin — and, when you publ
 | `version` | string | Plugin version (semver, **no leading `v`**). Must equal the release tag with any `v` prefix stripped — the registry rejects tag/manifest mismatches. |
 | `description` | string | Short description shown in the plugins list. Optional for the registry; max **280 chars**. |
 | `default_port` | number \| null | Default TCP port. Use `null` for file-based databases. |
+| `default_username` | string | Optional username pre-filled in the connection modal for a new connection (e.g. `"root"`). |
 | `executable` | string | Relative path to the executable inside the plugin folder. |
 | `capabilities` | object | Feature flags (see below). |
 | `data_types` | array | List of supported data types (see below). |
@@ -137,6 +154,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `materialized_views` | bool | `true` if the database supports materialized views. Enables the materialized views section in the explorer (see [Materialized Views](#materialized-views)). Defaults to `false`. |
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
+| `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
 | `folder_based` | bool | `true` for plugins that connect to a directory rather than a single file (e.g. CSV plugin). Replaces host/port with a folder picker. |
@@ -146,17 +164,26 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `connection_string_examples` | array | Optional connection string presets shown beside the import field. Each item has a required `label` and `value`, plus an optional `description`. Selecting one fills the field; `connection_string_example` remains the placeholder. Also accepted as camelCase `connectionStringExamples`. |
 | `identifier_quote` | string | Character used to quote SQL identifiers. Use `"\""` for ANSI standard or `` "`" `` for MySQL style. |
 | `serial_type` | string | Replacement data type for auto-increment columns in generated DDL (e.g. `"SERIAL"` for PostgreSQL). Empty if not applicable. When set to `"SERIAL"`, the host widens it to match the column's integer width: `smallint` → `SMALLSERIAL`, `integer` → `SERIAL`, `bigint` → `BIGSERIAL`. Plugins whose serial syntax is not width-tied should use a distinct literal (e.g. `"BIGINT GENERATED BY DEFAULT AS IDENTITY"`) to avoid widening. |
+| `data_files` | string[] | Requires `file_based`. Data file formats (`csv`, `tsv`, `json`, `ndjson`, `parquet`, `xlsx`) the driver exposes as a queryable relation through the optional `open_data_file` RPC. **Open data file** uses the first registered driver that declares the file's format. Also accepted as camelCase `dataFiles`. Defaults to `[]`. See [Data Files](#data-files). |
 | `table_query_templates` | bool | Opts the Generate SQL dialog into the optional `get_table_query_template` RPC for SELECT/UPDATE/DELETE previews. Defaults to `false`; older plugins and built-in drivers keep the existing host templates. See [Table Query Templates](#table-query-templates). |
 | `column_comments` | bool | The DDL generation RPCs honour `ColumnDefinition.comment` (for example `OPTIONS(description=...)` or a `COMMENT` clause), so the column editor shows a description field. Defaults to `false`; the field is hidden otherwise and `comment` is omitted from requests when unset. |
 | `column_stats` | bool | Opts the data grid's **Column statistics** popover into the optional `get_column_stats` RPC. Defaults to `false`: plugins whose `sql_syntax.extends` or `sql_dialect` is `postgres`, `mysql` or `sqlite` keep the host's generic SQL, and the others don't show the menu entry. See [Column Statistics](#column-statistics). |
+| `query_classification` | bool | Opts the read-only policies (the MCP read-only mode, the MCP approval gate and saved read-only connections) into the optional `classify_query` RPC, so a driver whose query language is not SQL can say whether a query only reads. Defaults to `false`: the host reads every query as SQL, which is wrong for a non-SQL language (a plain read usually comes out `unknown`: blocked in read-only mode and needing approval). A `select` verdict only counts together with `read_only_queries` (or `readonly`). See [Query Classification](#query-classification). |
 | `drop_table_sql` | bool | Opts the explorer's **Drop table** action into the optional `get_drop_table_sql` RPC, so the plugin can return its own statement (for example `DROP SNAPSHOT TABLE`). Defaults to `false`: the RPC is never called and the host runs a generic `DROP TABLE` with your `identifier_quote`. See [`get_drop_table_sql`](#get_drop_table_sql). |
-| `sql_dialect` | string | Optional SQL dialect preset: `postgres`, `mysql`, `mssql`, `sqlite`, `oracle`, or `generic`. Drives statement splitting, the AI/MCP read-only check, generated SQL and literals. Oracle-like plugins, including DM/Dameng, should use `"oracle"`. A host loads a dialect it doesn't know as `generic` and logs a warning. For an engine no preset describes, keep the closest preset here and declare `sql_syntax`. |
+| `sql_dialect` | string | Optional SQL dialect preset: `postgres`, `mysql`, `mssql`, `sqlite`, `oracle`, or `generic`. Drives statement splitting, the AI/MCP read-only check, generated SQL and literals. A driver whose query language is not SQL declares `query_classification` instead of relying on the read-only check (see [Query Classification](#query-classification)). Oracle-like plugins, including DM/Dameng, should use `"oracle"`. A host loads a dialect it doesn't know as `generic` and logs a warning. For an engine no preset describes, keep the closest preset here and declare `sql_syntax`. |
 | `sql_syntax` | object | Optional declarative SQL syntax that extends a preset: quotes, comments, triple-quoted and prefixed strings, procedural blocks, string and boolean literals, `LIKE … ESCAPE`, formatter and autocomplete words. Hosts that predate it ignore it and use `sql_dialect`. See [SQL Syntax](#sql-syntax-sql_syntax). |
 | `alter_primary_key` | bool | `true` if the database supports altering primary keys after table creation. |
 | `manage_tables` | bool | `true` to enable table and column management UI (Create Table, Add/Modify/Drop Column, Drop Table). Does not control index or FK operations. Defaults to `true`. |
 | `readonly` | bool | When `true`, the driver is read-only: all data modification operations (INSERT, UPDATE, DELETE) are disabled in the UI. The add/delete row buttons, inline cell editing, and context menu edit actions are hidden. Table and column management is also hidden regardless of `manage_tables`. Defaults to `false`. |
+| `read_only_queries` | bool | Implements the optional database-enforced `execute_read_only_query` RPC, allowing users to enable read-only mode per connection. Defaults to `false`. See [Optional protected read-only queries](#optional-protected-read-only-queries). |
+| `table_copy` | bool | Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so the host can copy a table row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to `false`. See [Table copy](#table-copy-optional). |
+| `table_export` | bool | Offers **Export table to SQL...** on table nodes. Defaults to `true`; set `false` for non-SQL plugins. See [Table Export and Import](#table-export-and-import). |
+| `table_import` | bool | Offers **Import table from SQL...** on database and schema nodes. Defaults to `true`; set `false` for non-SQL plugins. Always off when `readonly` is `true`. |
 | `explain` | bool | `true` if the driver implements the `explain_query` method (EXPLAIN / query plan support). Enables the Visual EXPLAIN button in the SQL editor and notebook cells; when `false` or omitted, the Visual EXPLAIN UI is hidden for connections using this driver. Defaults to `false`. |
+| `unix_socket` | bool | `true` if the driver supports connecting through a local Unix socket file instead of TCP host:port. When enabled, the connection form allows toggling between Host/Port and Socket Path. When connecting over a local socket, the plugin receives the socket path in `unix_socket_path` in `ConnectionParams` (and `host`/`port` are omitted or bypassed). Over an SSH tunnel, the SSH server forwards the connection to the socket path, and the plugin receives an established local TCP forward port without seeing `unix_socket_path`. Defaults to `false`. |
 | `supports_ssl` | bool | `true` to show the SSL/TLS configuration tab (mode + CA/client cert/key) in the connection modal. The values are forwarded to the plugin as `ssl_mode`, `ssl_ca`, `ssl_cert`, and `ssl_key` in `ConnectionParams`. Network drivers only. Also accepted as camelCase `supportsSsl`. Defaults to `false`. |
+| `query_timeout` | bool | `true` when the driver honours `query_timeout_secs` — stops a statement on the server once the limit passes. Shows the query-timeout field in the connection modal. Built-in PostgreSQL, MySQL and SQLite set this; plugins that can cancel a running statement should opt in. Defaults to `false`. |
+| `socks5_proxy` | bool | `true` when the driver sends every database connection through the SOCKS5 proxy the host passes in `socks5_proxy_host` / `socks5_proxy_port` (and `socks5_proxy_username` / `socks5_proxy_password` when set). With SSH enabled, the host then opens a dynamic forward instead of rewriting `host` / `port`, so a connection that names several endpoints (an SRV seedlist, a replica set) reaches all of them. Also accepted as camelCase `socks5Proxy`. Defaults to `false`. See [SSH Tunnels through a SOCKS5 Proxy](#ssh-tunnels-through-a-socks5-proxy). |
 
 For drivers with several URL forms, declare the single example as the placeholder and add selectable presets:
 
@@ -173,6 +200,55 @@ For URI passthrough drivers, an opaque placeholder (such as `jdbc:h2:mem:test`) 
 }
 ```
 
+### Optional protected read-only queries
+
+Writable drivers can opt in to the connection's **Read-only mode** by declaring
+`capabilities.read_only_queries: true`. This is distinct from `readonly: true`,
+which describes a driver that is always read-only. The default is `false`: older
+plugins continue working, but cannot enable this connection policy.
+
+Implement the `execute_read_only_query` JSON-RPC method. Its request and response
+have the same shape as `execute_query` (a bare `QueryResult` response):
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 42,
+  "method": "execute_read_only_query",
+  "params": {
+    "params": {"driver": "example", "database": "analytics", "read_only": true},
+    "query": "SELECT * FROM items",
+    "limit": 100,
+    "page": 1,
+    "schema": null
+  }
+}
+```
+
+The host preflights the SQL using the declared dialect (a driver whose query
+language is not SQL declares `query_classification` and the preflight uses the
+driver's own verdict, see [Query Classification](#query-classification)), but a
+keyword filter cannot detect side effects in stored functions. The plugin must enforce write
+protection using its database's transaction, session or equivalent mechanism,
+including for calls whose SQL looks like a read. If protection cannot be enabled,
+return an error. An unsupported method, timeout or protection failure never falls
+back to `execute_query`. Restore or discard the physical connection on every
+success, error and cancellation path; protection must not leak to writable users.
+
+`ConnectionParams.read_only` is persisted per connection and forwarded to all
+driver calls, including connection testing and metadata discovery. The host omits
+the saved `startup_script` while it is enabled. Plugins must also ensure their
+own initialization and metadata operations cannot write in this mode. A driver
+that loses the capability must refuse protected execution until the user updates
+the plugin or explicitly disables the policy.
+
+Read-only batches are preflighted in full, then each statement uses the protected
+RPC independently. Explicit transaction/session-control statements are refused;
+connection-local state is not shared between these calls. Visual EXPLAIN is
+unavailable because its separate RPC has no protected execution contract; raw
+EXPLAIN statements can use the protected query RPC. Existing `readonly` drivers
+continue using their normal execution method and need no new RPC.
+
 ### Declare `sql_dialect` (or `sql_syntax`)
 
 Always set `sql_dialect` to the closest preset, and add `sql_syntax` when no preset describes your engine. A plugin that declares neither (or only `generic`) still loads, but the host can't know how its SQL is tokenized, so it assumes the worst:
@@ -185,6 +261,7 @@ Always set `sql_dialect` to the closest preset, and add `sql_syntax` when no pre
   - `--` not followed by a space (`1--1` is arithmetic in MySQL);
   - a `;` that any dialect reads as a statement separator, even inside what your engine treats as a string or comment.
 - **Generated SQL and literals.** Filters, dumps, notebook cell CTEs and Copy as INSERT fall back to standard quoting (`'` doubled, backslashes left as is), and dumps write booleans as `1`/`0`. On an engine where `\` is an escape character this is wrong, so declare `mysql` (or `sql_syntax.string_escape`) there; on one that rejects `1`/`0` for a boolean column, declare `sql_syntax.boolean_literals`.
+- **Typed notebook parameters.** A notebook parameter with a type is written into the cell's SQL as a literal by the host, so types are offered only when `sql_syntax.extends` or `sql_dialect` is `postgres`, `mysql` or `sqlite`. Without one of those the type selector is disabled with the reason and parameters stay raw. See [Notebook Parameters](#notebook-parameters).
 
 ### SQL Syntax (`sql_syntax`)
 
@@ -206,10 +283,11 @@ Always set `sql_dialect` to the closest preset, and add `sql_syntax` when no pre
 | `nested_block_comments` | bool | preset (`postgres`, `mssql`: `true`) | `/* … */` comments nest. |
 | `line_comment_requires_space` | bool | preset (`mysql`: `true`) | `--` only starts a comment when followed by whitespace (`1--1` is arithmetic). |
 | `script_blocks` | bool | `false` | Procedural blocks stay one statement: `BEGIN … END` (not `BEGIN TRANSACTION`), `EXCEPTION WHEN ERROR THEN`, `IF … END IF`, `LOOP`, `WHILE`, `REPEAT`, `FOR … DO`, `CASE … END CASE`, labels and `CREATE PROCEDURE` bodies. |
+| `psql_blocks` | bool | `false` | Firebird PSQL: preserve declarations and nested BEGIN/CASE blocks in procedures, functions, triggers, packages and EXECUTE BLOCK. Enable alternative q-quotes and consume standalone isql SET TERM directives. Ordinary transaction statements remain separate. Requires a host and registry schema supporting this field. |
 | `dollar_quoting` | bool | preset (`postgres`: `true`) | `$tag$ … $tag$` strings. |
-| `string_escape` | string | preset (`mysql`: doubled quote plus doubled backslash; others: `"standard"`) | How the host writes string literals in filters, foreign-key filters, Copy as INSERT / IN list, clipboard import, dumps and notebook cell CTEs: `"standard"` (`'it''s'`) or `"backslash"` (`'it\'s'`, with `\\`, NUL (`\0`), `\n` and `\r` escaped too). On a `mysql` base (`extends: "mysql"`, or `sql_dialect: "mysql"` without `extends`) `"standard"` is ignored with a warning, since the engine still reads `\` as an escape character; `"backslash"` is allowed. |
+| `string_escape` | string | preset (`mysql`: doubled quote plus doubled backslash; others: `"standard"`) | How the host writes string literals in filters, foreign-key filters, Copy as INSERT / IN list, clipboard import, dumps, notebook cell CTEs and typed notebook parameters: `"standard"` (`'it''s'`) or `"backslash"` (`'it\'s'`, with `\\`, NUL (`\0`), `\n` and `\r` escaped too). On a `mysql` base (`extends: "mysql"`, or `sql_dialect: "mysql"` without `extends`) `"standard"` is ignored with a warning, since the engine still reads `\` as an escape character; `"backslash"` is allowed. |
 | `like_escape` | bool | `true` | Whether `LIKE … ESCAPE '!'` is supported. With `false`, literal LIKE filters escape `%`, `_` and `\` with a backslash (the engine's default LIKE escape) and omit `ESCAPE`. |
-| `boolean_literals` | string | each generator's default (dumps: `TRUE`/`FALSE` on `postgres`, `1`/`0` elsewhere; Copy as INSERT and filters: `TRUE`/`FALSE`; notebook cell CTEs: `'true'`) | How the host writes boolean values in SQL it generates: `"keywords"` (`TRUE` / `FALSE`) or `"numeric"` (`1` / `0`). Applies to dumps, Copy as INSERT / IN list, foreign-key and cell-value filters, filters on `BOOL` / `BOOLEAN` columns (`true`, `false`, `1`, `0`), notebook cell CTEs and the BOOLEAN columns a clipboard import creates. Declare `"keywords"` when the engine has no implicit integer-to-boolean coercion (GoogleSQL rejects `1` for a `BOOL` column). Any other value is ignored. |
+| `boolean_literals` | string | each generator's default (dumps: `TRUE`/`FALSE` on `postgres`, `1`/`0` elsewhere; Copy as INSERT and filters: `TRUE`/`FALSE`; notebook cell CTEs: `'true'`) | How the host writes boolean values in SQL it generates: `"keywords"` (`TRUE` / `FALSE`) or `"numeric"` (`1` / `0`). Applies to dumps, Copy as INSERT / IN list, foreign-key and cell-value filters, filters on `BOOL` / `BOOLEAN` columns (`true`, `false`, `1`, `0`), notebook cell CTEs, typed notebook parameters and the BOOLEAN columns a clipboard import creates. Declare `"keywords"` when the engine has no implicit integer-to-boolean coercion (GoogleSQL rejects `1` for a `BOOL` column). Any other value is ignored. |
 | `formatter` | string | preset | `sql-formatter` language for Format SQL: `bigquery`, `clickhouse`, `db2`, `db2i`, `duckdb`, `hive`, `mariadb`, `mysql`, `n1ql`, `plsql`, `postgresql`, `redshift`, `singlestoredb`, `snowflake`, `spark`, `sql`, `sqlite`, `tidb`, `transactsql` or `trino`. |
 | `keywords` | string[] | `[]` | Extra autocomplete keywords. At most 1000 entries of up to 64 characters: an ASCII letter or `_`, then letters, digits, `_`, `$`, `.` or single inner spaces (`"FOR SYSTEM_TIME AS OF"`, `"SAFE."`). |
 | `functions` | string[] | `[]` | Extra autocomplete function names, same limits as `keywords`. |
@@ -284,6 +362,38 @@ The GoogleSQL descriptor of a BigQuery driver, with `"sql_dialect": "mysql"` as 
   ]
 }
 ```
+
+### Notebook Parameters
+
+A notebook parameter is referenced in a cell as `@name` or `${name}`. Each parameter is in one of two modes.
+
+**Raw** is the default, and the mode of every parameter saved before types existed. The value is pasted into the SQL exactly as typed, on every driver: a string needs its own quotes, a value can be any SQL fragment, and `'${name}'` is replaced inside quotes. A raw value takes effect as it is typed.
+
+**Typed** is opt-in per parameter. The host validates the value and writes it into the SQL as a literal. Typed rows are edited as drafts and committed together with **Apply**, which changes the applied values once and never runs a cell.
+
+Typed parameters depend on the driver's capabilities, not on its id:
+
+| Driver | Parameters |
+|--------|------------|
+| Built-in driver, or plugin whose `sql_syntax.extends` or `sql_dialect` is `postgres`, `mysql` or `sqlite` | raw and typed |
+| Any other plugin (`mssql`, `oracle`, `generic`, or no declared dialect) | raw only: the type selector is disabled with the reason, and a cell that references a typed parameter stops with an error instead of running |
+
+The dialect is resolved as for [Column Statistics](#column-statistics): a valid `extends` wins, and declaring neither does not count. Those three are the dialects the literals below were run on. `mssql` and `oracle` are left out because nothing was run there (SQL Server may need `N'…'` for Unicode text).
+
+| Type | Accepted value | Written into the SQL as |
+|------|----------------|-------------------------|
+| Text | any text; the empty string is a value | a string literal in the driver's `string_escape` style |
+| Number | digits with an optional leading `-` and fraction (`42`, `-0.10`); no exponent, no `+`, no locale separators | the digits as typed, a negative number in parentheses; never converted to a float |
+| Boolean | true or false | `TRUE` / `FALSE`, or `1` / `0` with `boolean_literals: "numeric"` |
+| Date | a calendar date, `YYYY-MM-DD` | a quoted string (`'2026-01-31'`), with no `DATE` keyword |
+| List | one of the options configured on the parameter | a string literal, as Text |
+| Any type with NULL ticked | | `NULL` |
+
+A parameter marked Required accepts neither NULL nor an empty text. A date is a date: compare a timestamp column with a range, since engines differ on `timestamp = 'YYYY-MM-DD'`.
+
+A typed reference is replaced only in SQL code. `${name}` inside a string or a quoted identifier stops the cell with an error naming the parameter (remove the quotes, or keep that parameter raw); inside a comment it is left as written. `@name` inside a string or a comment stays text, as it does for a raw parameter.
+
+In the notebook file a typed parameter adds `type` (`text`, `number`, `boolean`, `date` or `select`) and, where set, `isNull`, `required` and `options` to its `name` and `value`. A parameter without `type` is raw. A host that predates typed parameters ignores the new fields and pastes the value as raw text. A `type` the host does not know (a later version may add one) is kept in the file as written: the parameter is shown as unknown, and a cell that references it stops with an error instead of running.
 
 ### Data Types
 
@@ -365,6 +475,7 @@ The optional `connection_fields` object adapts the host-owned inputs of the conn
 - Overrides are presentation only: a hidden input is not rendered, but the value already saved for it is left untouched and still sent to the driver.
 - A hidden `database` input is not required on Test Connection or Save.
 - Hiding `host` also hides the "Load databases" action next to the database input.
+- A flat multi-database driver (`schemas: false`, not file- or folder-based, not `single_database`) has no Database input: its `database` holds the databases picked on the Databases tab, or none for All databases. Declaring `database` without `hidden` adds the input to the top of that tab, with your label and placeholder, for a value the driver needs besides that selection (SurrealDB's `namespace/database` to sign in to). Load Databases sends it as `params.database`, and so does Test Connection while no database is chosen. The connection saves it as `params.default_database`, and the host sends it as `params.database` while the connection selects none. Drivers that don't declare `database` are unchanged.
 - Use the `connection-modal.extra_fields` slot for the inputs the driver needs instead, and `setSecretField` for credentials (see [SlotContext](#slotcontext)).
 
 ---
@@ -454,6 +565,7 @@ Immediately after spawning the plugin process, Tabularis sends an `initialize` c
 - Returning an error response is safe — Tabularis silently ignores any `initialize` failure.
 - Plugins that do not implement `initialize` are unaffected (the error is ignored).
 - Use `initialize` to store settings in your plugin's state before any query arrives.
+- Google Sheets may receive another `initialize` after its OAuth settings change. It must replace the settings safely while requests are in progress; the host keeps the plugin process running. Updating shared plugin settings requires administrator authorization in Web mode.
 
 #### Handling `initialize` in Rust
 
@@ -537,11 +649,55 @@ Add an optional `ui_extensions` array to your manifest:
 | `row-editor-sidebar.header.actions` | Sidebar header action buttons | `connectionId`, `tableName`, `schema`, `driver`, `rowData`, `rowIndex` | "Copy as JSON", audit links |
 | `data-grid.toolbar.actions` | Table toolbar (right side) | `connectionId`, `tableName`, `schema`, `driver` | Export buttons, analysis tools |
 | `data-grid.context-menu.items` | Right-click context menu on grid rows | `connectionId`, `tableName`, `schema`, `driver`, `columnName`, `rowIndex`, `rowData` | Row-level custom actions |
-| `sidebar.footer.actions` | Explorer sidebar footer | `connectionId`, `driver` | Status indicators, quick actions |
+| `editor.workspace.content` | Full-height main editor workspace | `pluginId`, `workspaceId`, `connectionId`, `driver`, `schema`, `connectionName?` | Provider-owned service UI; only the owning plugin renders |
+| `explorer.services` | Scrollable Explorer Structure body, before schema/tree sections | `connectionId`, `connectionName`, `driver`, `schema` | Native provider service rows opening main tabs |
+| `explorer.connection.actions` | Connection explorer, below its header | `connectionId`, `connectionName`, `driver`, `schema` | Connection-specific service tools |
+| `sidebar.footer.actions` | Narrow navigation icon rail footer (icon-sized controls) | `connectionId`, `driver` | Status indicators, quick actions |
 | `settings.plugin.actions` | Per-plugin actions in Settings modal | `targetPluginId` | Diagnostics, re-auth buttons |
 | `settings.plugin.before_settings` | Content above plugin settings form | `targetPluginId` | OAuth panels, status banners |
-| `connection-modal.connection_content` | Inside the connection form | `driver` | Custom connection fields |
-| `connection-modal.extra_fields` | Below host/port in the connection form | `driver`, `extra`, `setExtraField`, `credentialFieldsHidden`, `setCredentialFieldsHidden`, `secretFields`, `setSecretField` | Plugin-specific connection fields (e.g. AWS region), including values stored per connection in the OS keychain. `setCredentialFieldsHidden(true)` hides and clears the host username/password inputs for drivers that authenticate without a login; while hidden the host also ignores the login of an imported connection string and drops the stored password on save |
+| `connection-modal.actions` | General tab when creating a connection | `driver`, `connectionName`, `onConnectionCreated` | Optional setup action owned by the selected driver. After successfully creating a connection, await the callback to refresh the list and close the wizard. Cancelling a plugin dialog returns to the standard form. |
+| `connection-modal.setup` | Add Connection after choosing the driver; General when editing | `driver`, `connectionId`, `isEditing`, `onConnectionCreated`, `onClose` | Provider-owned login and connection import; only the selected driver plugin renders. Requires runtime API `0.4.1` |
+| `connection-modal.connection_content` | Inside the connection form | `driver`, `database`, `connectionName`, `onDatabaseChange` | Custom connection fields; the callback is bridged over host RPC |
+| `connection-modal.extra_fields` | Below host/port in the connection form | `driver`, `extra`, `setExtraField`, `credentialFieldsHidden`, `setCredentialFieldsHidden`, `secretFields`, `setSecretField` | Plugin-specific connection fields (e.g. AWS region), including values stored per connection in the OS keychain. `setCredentialFieldsHidden(true)` hides and clears the host username/password inputs for drivers that authenticate without a login; while hidden the host also ignores the login of an imported connection string and drops the stored password on save. These callbacks are host RPC methods; callback functions are not cloned into the guest context. |
+
+### Provider-owned connection setup
+
+> Provider UI bundles use sandbox API `0.4.1`. The guest facade exposes scoped account, connection-service and workspace hooks. Native Monaco editors and read-only grids are rendered by trusted host components, clipped to the owning frame, with callbacks transported over its MessagePort. Plugin code never executes in the host window. Prototype API `0.2.7` bundles remain rejected; rebuild them against the current SDK.
+
+An external driver can own its Add Connection flow by declaring a
+`connection-modal.setup` entry in `ui_extensions` with `api_version: "0.4.1"`.
+Use this for provider login, project/branch selection and connection import.
+This is a UI opt-in; it does not require `no_connection_required` or a new
+backend capability. Declare the driver's real database capabilities normally.
+
+The host reads the selected driver's manifest, so a missing or incompatible
+bundle shows an unavailable message instead of generic SQL fields. The slot
+only accepts contributions owned by that driver. Existing `connection_content`
+and `extra_fields` integrations keep their current behavior.
+
+```tsx
+import {defineSlot} from "@tabularis/plugin-api";
+
+export default defineSlot("connection-modal.setup", ({context}) => {
+  // context: {driver: string, connectionId: string | null, isEditing: boolean,
+  //   onConnectionCreated: () => void | Promise<void>, onClose: () => void}
+  return <ProviderSetup context={context} />;
+}).component;
+```
+
+For a new connection, the plugin replaces the full form body and supplies its
+own actions; host name/environment inputs, tabs and Test/Save are hidden. Keep
+login and imports inside the plugin, for example through `usePluginAccount`.
+After a successful import, await `context.onConnectionCreated()` to refresh the
+host list. This marks the session saved without closing it, allowing success or
+warning messages. Call `context.onClose()` when the user finishes. The catalogue
+and Change database navigation stay available.
+
+When `context.isEditing` is true, display the existing binding identified by
+`connectionId` and offer account reconnection as needed; do not import another
+connection. The host renders the setup in General, retains name/environment,
+Appearance and Privacy, and saves metadata with existing connection parameters
+and secrets intact. Generic SQL/network fields and Test stay hidden.
 
 ### SlotContext
 
@@ -690,20 +846,33 @@ export default function FieldPreview({ context }: SlotComponentProps) {
 
 Slot components can import these hooks from `@tabularis/plugin-api`:
 
+The iframe boundary, RPC capability list, and migration contract are described
+in [`UI_SANDBOX_DESIGN.md`](./UI_SANDBOX_DESIGN.md).
+
 | Hook | Returns | Purpose |
 |------|---------|---------|
-| `usePluginQuery()` | `(query: string) => Promise<{ columns, rows }>` | Execute read-only queries on the active connection |
+| `usePluginQuery()` | `(query: string) => Promise<{ columns, rows }>` | Execute classified read-only SQL through a database-enforced read-only mode on supported built-in drivers; unsupported drivers reject the call |
 | `usePluginConnection()` | `{ connectionId, driver, schema }` | Access active connection metadata |
 | `usePluginToast()` | `{ showInfo(), showError(), showWarning() }` | Show toast notifications |
-| `usePluginModal()` | `{ openModal(options), closeModal() }` | Open host-managed modals with custom content |
+| `usePluginModal()` | `{ openModal(options), closeModal() }` | Show custom React content in a modal contained in the plugin iframe |
 | `usePluginSetting(pluginId)` | `{ getSetting(key), setSetting(key, value) }` | Read/write plugin settings |
 | `usePluginTheme()` | `{ themeId, themeName, isDark, colors }` | Access current theme info |
 | `usePluginTranslation(pluginId)` | `t(key)` | Access plugin-specific i18n translations |
 | `openUrl(url)` | `Promise<void>` | Open a URL in the system browser |
+| `exchangeGoogleOAuthToken(request)` | `Promise<GoogleOAuthTokenResponse>` | Exchange or refresh Google OAuth tokens at the host-fixed Google endpoint |
+
+`usePluginQuery().executeQuery()` rejects results larger than 10,000 rows or
+16 MiB instead of returning an incomplete result. Add a SQL `LIMIT` clause or
+otherwise narrow the query when a result exceeds either bound.
 
 #### Plugin Modal
 
-`usePluginModal()` lets you open a host-managed modal from within a slot component:
+`usePluginModal()` lets you open a modal from within a slot component. Its React
+content stays inside the sandboxed plugin iframe; it cannot render into the
+host application's React tree. Keep the plugin frame open while the modal is
+in use, and provide a close button in longer workflows. `setSetting` and
+`setSettings` now return promises; await them when the next operation depends
+on the saved value.
 
 ```tsx
 const { openModal, closeModal } = usePluginModal();
@@ -789,9 +958,13 @@ must not be absolute or contain `..`.
 
 Build the module as an IIFE named `__tabularis_explain_parser__`, externalize
 `@tabularis/explain` to `__TABULARIS_EXPLAIN__`, and default-export either one
-`RegisteredExplainParser` or an array. The host reads each declared module
-once, matches exports by exact `engine` and `format`, applies the manifest
-label, and calls `registerExplainParser`. For example:
+`RegisteredExplainParser` or an array. The sandbox reads each declared module
+once, sends only parser metadata to the host, and the host matches exports by
+exact `engine` and `format` before registering an asynchronous proxy. Parser
+functions stay inside the sandbox. EXPLAIN helpers that dispatch to parsers are
+asynchronous and must be awaited. For migration details, see
+[`EXPLAIN_SANDBOX_DESIGN.md`](./EXPLAIN_SANDBOX_DESIGN.md).
+For example:
 
 ```ts
 import type { RegisteredExplainParser } from "@tabularis/explain";
@@ -860,6 +1033,32 @@ Your plugin must run an event loop that:
 
 The `params.params` object is a `ConnectionParams` — the same values the user entered in the connection form. The top-level `params` may contain additional method-specific fields (e.g., `schema`, `table`, `column_name`, etc.).
 
+Optional settings appear only when the user set them. For example, `connect_timeout_secs` is the number of seconds to wait for a new connection. A plugin that supports a connect timeout should honor it and use its own default when it is absent. Likewise, `query_timeout_secs` is the number of seconds a statement may run; 0 or absent means no limit. Declare `capabilities.query_timeout: true` only when the plugin can cancel a running statement and will stop it on the server once the limit passes; the connection modal shows the field solely for that capability.
+
+### SSH Tunnels through a SOCKS5 Proxy
+
+By default, when a connection has SSH enabled, the host forwards one local port to the connection's `host` / `port` and sends the plugin `127.0.0.1` and that port instead. That cannot serve a connection that names several endpoints, such as a `mongodb+srv://` URI or a replica-set seedlist: the driver discovers the other nodes and connects to them directly.
+
+A driver that declares `capabilities.socks5_proxy: true` gets a SOCKS5 proxy through the SSH session instead. The host leaves `host`, `port` and `connection_uri` as the user entered them and adds:
+
+| Field | Type | Description |
+|---|---|---|
+| `socks5_proxy_host` | string | Always `127.0.0.1`. |
+| `socks5_proxy_port` | number | Local port of the proxy. |
+| `socks5_proxy_username` | string | Username the proxy requires (RFC 1929). Absent when the proxy does not authenticate. |
+| `socks5_proxy_password` | string | Password the proxy requires. Absent when the proxy does not authenticate. Treat it as a secret: never log it or show it in an error. |
+
+The fields are only present while SSH is enabled; the host drops any value a client sends. A plugin with this capability must:
+
+- Send every connection to the database through the proxy, passing hostnames unresolved (SOCKS5 domain-name addresses), so the SSH server resolves them.
+- Fail with a clear error when the user's connection already configures a different proxy, rather than picking one of the two silently. Otherwise the SSH tab looks active while the traffic takes another route.
+
+Limits:
+
+- **Authentication depends on the SSH backend.** When the connection uses an SSH password and no key file, the host runs the proxy itself and requires a random username and password, generated per tunnel. Otherwise (a key file, ssh-agent or default keys) the host normally runs the system `ssh -D`, whose listener cannot authenticate clients: the username and password are absent and any local process can use the proxy while the tunnel is open. Always send them when present. In every case the proxy listens on `127.0.0.1` only.
+- **DNS lookups the driver makes itself stay local.** Only the destinations the driver connects to go through the proxy. Lookups it performs before connecting, such as the SRV and TXT queries for a `mongodb+srv://` URI, use this machine's resolver. If those records exist only in the private network's DNS, the connection fails; the user can switch to a seedlist URI that names the nodes.
+- **One tunnel per bastion.** Connections that use the same SSH user, host and port share one proxy. Disconnecting one connection does not close it; it stays open until Tabularis exits or the proxy settings change, and is reopened on the next connection after its SSH session ends.
+
 ### Successful Response
 
 ```json
@@ -897,7 +1096,7 @@ The `params.params` object is a `ConnectionParams` — the same values the user 
 
 ### Cancel Notification (Optional)
 
-When a call exceeds the configured plugin call timeout, Tabularis stops waiting and reports the error to the user. Right after that it writes a JSON-RPC **notification** (no top-level `id`) naming the abandoned request:
+When a call exceeds the configured plugin call timeout, or its awaiting task is explicitly aborted, Tabularis stops waiting and writes a JSON-RPC **notification** (no top-level `id`) naming the abandoned request:
 
 ```json
 { "jsonrpc": "2.0", "method": "cancel", "params": { "id": 1 } }
@@ -908,7 +1107,13 @@ When a call exceeds the configured plugin call timeout, Tabularis stops waiting 
 - **Do not reply.** A notification has no response; writing one would put an unexpected line on `stdout`.
 - **Ignore unknown ids** (already finished, already cancelled, or not cancellable). A late or duplicate cancel must never be treated as an error.
 - **Keep reading `stdin` while a request runs.** A plugin that processes requests strictly one at a time only sees the cancel after the long call has finished.
-- No cancel is sent when the timeout is disabled (`0`): the call simply waits.
+- Disabling the timeout (`0`) disables automatic deadline cancellation; explicit caller cancellation still sends the notification. Calls abandoned before dispatch are not sent to the plugin.
+
+### Session State Refresh (Optional)
+
+Session-aware drivers can implement `get_session_state` with params `{ "session_id": "..." }` and result `{ "in_transaction": true }` (or `false`). Report the actual retained session state after earlier requests have settled; an unknown or released session reports `false`. This RPC must not create a new transaction or execute the original query again.
+
+The host uses this read-only probe after a failed or cancelled query/batch, because the abandoned response may have carried a transaction-state change. It waits at most five seconds. Return JSON-RPC `-32601` when unsupported. Unsupported, failed or malformed probes retain the last cached state, if any; an unavailable probe does not prove that a transaction closed. Cancellation may preserve or abort a transaction depending on the driver, so the host does not infer the state solely from cancellation.
 
 ---
 
@@ -1009,6 +1214,8 @@ Get column information for a table.
 >
 > **Full column type:** `full_type` is an optional additive field (same backward-compatibility rules as `comment`) carrying the full declared type with its modifiers, e.g. `varchar(255)`, `decimal(10,2)`, `int unsigned` or `integer[]`. When present, the explorer's Columns list, the table schema view and the ER diagram show it instead of `data_type`; keep the base type name in `data_type`, since value handling, editing and DDL generation match on it. Send it only when it says more than `data_type`. Without it, the host shows `data_type` with `character_maximum_length` / `numeric_precision` / `numeric_scale` appended when present (e.g. `varchar(50)`, `numeric(10,2)`), so a plugin whose `data_type` already embeds the modifiers needs no change.
 >
+> **Defaults for the column editor:** `default_sql` and `on_update` are optional additive fields (same backward-compatibility rules as `comment`). `default_sql` is the column default as SQL that can follow `DEFAULT` unchanged (`'new'`, `CURRENT_TIMESTAMP`, `(uuid())`), and `on_update` is the column's `ON UPDATE` expression. When `default_sql` is present, the Modify Column dialog starts with it as the default and sends it back in both `old_column.default_value` and `new_column.default_value`, so a rename keeps the default; `on_update` is passed through as `ColumnDefinition.on_update`. Without `default_sql` the default field starts empty, as before. `default_value` keeps whatever the server reports.
+>
 > **JSON / JSONB columns:** Set `data_type` to `"JSON"` or `"JSONB"` (matched case-insensitively) to make Tabularis render the cell with syntax highlighting and expose the JSON editor window. In `execute_query` row data, send the cell as either a native JSON value (object/array/scalar) or a JSON-formatted string — both are accepted. For text-typed columns that hold JSON, end users can opt in per connection via the **Detect JSON in text columns** setting; no plugin change required.
 
 ---
@@ -1027,6 +1234,7 @@ Get foreign key relationships for a table.
     "column_name": "user_id",
     "ref_table": "users",
     "ref_column": "id",
+    "ref_schema": "auth",
     "on_update": "CASCADE",
     "on_delete": "SET NULL",
     "seq_in_fk": 1
@@ -1035,6 +1243,8 @@ Get foreign key relationships for a table.
 ```
 
 > **Composite foreign keys:** For a multi-column foreign key, return one entry per column, all sharing the same `name`; set `seq_in_fk` to the 1-based position of each column within its constraint. Tabularis groups entries by `name` (ordered by `seq_in_fk`, falling back to row order) and emits a single multi-column `FOREIGN KEY (a, b) REFERENCES t (x, y)` clause. `seq_in_fk` is optional and additive; older plugins may omit it for single-column FKs.
+>
+> **Cross-schema references:** `ref_schema` is an optional additive field (same backward-compatibility rules as `seq_in_fk`) naming the schema of `ref_table`. Drivers with `capabilities.schemas = true` should set it, because a foreign key can reference a table in another schema (`billing.invoices.org_id → core.organizations.id`). The Related Records panel and "Open referenced table" then query `ref_schema.ref_table`; without it, Tabularis assumes the referenced table is in the source table's schema. Omit it or return `null` for drivers without schemas.
 
 ---
 
@@ -1237,9 +1447,70 @@ Get the SQL body of a stored routine.
 
 ---
 
+### Server Sessions
+
+Set `capabilities.server_sessions` to `true` when your driver implements the server session RPCs. Tabularis uses this flag to show the per-connection **Sessions** view. Cancel and terminate requests are blocked by the host on read-only connections.
+
+#### `list_server_sessions`
+
+List active sessions and running queries visible to the connected account.
+
+**Params:** `{ "params": ConnectionParams }`
+
+**Result:**
+```json
+[
+  {
+    "id": "42",
+    "user": "app",
+    "host": "127.0.0.1:54321",
+    "database": "production",
+    "command": "Query",
+    "state": "executing",
+    "duration_ms": 12500,
+    "query": "SELECT * FROM orders WHERE status = 'open'",
+    "is_current": false
+  }
+]
+```
+
+Set `is_current` to `true` for the session executing the request (or the driver's own connection). `host`, `database`, `command`, `state`, `duration_ms`, and `query` are nullable.
+
+---
+
+#### `cancel_server_session`
+
+Cancel the currently running query on a session without closing the session (e.g. `KILL QUERY <id>` in MySQL, `pg_cancel_backend(<pid>)` in PostgreSQL). Return database permission errors as-is.
+
+**Params:** `{ "params": ConnectionParams, "session_id": string }`
+
+**Result:** `null`
+
+---
+
+#### `terminate_server_session`
+
+Terminate a server session (e.g. `KILL CONNECTION <id>` in MySQL, `pg_terminate_backend(<pid>)` in PostgreSQL). Return database permission errors as-is.
+
+**Params:** `{ "params": ConnectionParams, "session_id": string }`
+
+**Result:** `null`
+
+---
+
 ### Triggers
 
 Set `capabilities.triggers` to `true` when your driver implements the trigger RPCs. Tabularis uses this flag to show trigger-related UI.
+
+Drivers that advertise `triggers` and whose dialect is not postgres, mysql or
+sqlite — including `generic`, `mssql` and `oracle` — use a complete-SQL editor.
+The host sends the entire statement, including procedural bodies, to
+`create_trigger` once. It never drops the existing trigger before saving. Return
+an engine-native edit script from `get_trigger_definition` (for example,
+`CREATE OR ALTER TRIGGER`) when the engine supports one. A failed save leaves
+the editor open; the driver must keep the old trigger intact when the
+replacement statement fails. The new-trigger editor seeds `ON <table>` when a
+table name is supplied.
 
 #### `get_triggers`
 
@@ -1302,11 +1573,14 @@ Execute a SQL query and return results.
 ```json
 {
   "params": ConnectionParams,
-  "query": "SELECT * FROM users",
+  "query": "SELECT * FROM users u",
+  "limit": 100,
   "page": 1,
-  "page_size": 100
+  "schema": null
 }
 ```
+
+`limit` and `schema` are `null` when the caller did not pick them; `page` is 1-based.
 
 **Result:**
 ```json
@@ -1315,10 +1589,29 @@ Execute a SQL query and return results.
   "rows": [
     [1, "Alice", "alice@example.com"]
   ],
-  "total_count": 1,
-  "execution_time_ms": 12
+  "affected_rows": 0,
+  "truncated": false,
+  "pagination": { "page": 1, "page_size": 100, "total_rows": 1, "has_more": false },
+  "column_sources": [
+    { "schema": "public", "table": "users", "column": "id", "table_alias": "u" },
+    { "schema": "public", "table": "users", "column": "name", "table_alias": "u" },
+    null
+  ],
+  "server_time_ms": 10.5,
+  "fetch_time_ms": 1.2
 }
 ```
+
+`columns`, `rows` and `affected_rows` are required. `truncated` defaults to `false`, and `pagination`, `column_sources` and the timing fields are optional. Report `truncated: true` when the query produced more rows than you returned, so the caller sees the cut-off instead of a complete-looking result.
+
+**`column_sources` (optional)** tells the host where each result column comes from, so it can make columns of a join editable per table. It is an array aligned with `columns` (same length, same order):
+
+| Entry | Meaning |
+|-------|---------|
+| `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
+| `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
+
+If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 
@@ -1389,6 +1682,117 @@ A plugin returning the raw shape requires a Tabularis host new enough to
 understand raw plugin output and load that bundle, so set `min_runtime_version`
 to the first compatible host release. Older parsed-plan plugins remain
 supported permanently.
+
+---
+
+### Query Classification
+
+Three gates ask the same question of a query: is it a clean read?
+
+- The MCP **read-only mode** rejects anything that is not a read.
+- The MCP **approval gate** asks the user before running anything that is not a
+  read (in the default `writes_only` mode).
+- A connection saved with **Read-only mode** (see
+  [Optional protected read-only queries](#optional-protected-read-only-queries))
+  rejects anything that is not a read before it reaches the driver, in the
+  editor, in exports and for MCP clients alike.
+
+The host enforces all three. A driver only answers the question; the gates, and
+the check of a query the user edited in the approval dialog, stay in the host.
+
+For a SQL driver the host answers by reading the SQL, using `sql_dialect` and
+`sql_syntax`. For any other driver it still reads the text as SQL, which cannot
+work for a query language it does not know (a document store's shell syntax, a
+key-value protocol, a search DSL). A plain `find` comes out `unknown`, so
+read-only mode blocks it, the approval gate asks for it and a saved read-only
+connection rejects it; and text that happens to look like a SQL `SELECT` is
+trusted as one, whatever it means to the driver. A driver takes over with two
+capabilities, one of them the existing database-enforced read-only execution:
+
+| Capability | RPC | The driver |
+|------------|-----|------------|
+| `query_classification` | `classify_query` | says what kind of statement a query is |
+| `read_only_queries` | `execute_read_only_query` | runs a query and refuses anything that is not a read (see [Optional protected read-only queries](#optional-protected-read-only-queries)) |
+
+A non-SQL driver declares both. A `select` verdict from `classify_query` is only
+trusted (allowed in read-only mode, no approval needed, accepted by a saved
+read-only connection) when the driver also declares `read_only_queries`, or is
+`readonly` and cannot write at all. A classifier alone is not an execution-time
+guarantee. The host runs a query it classified as a read through
+`execute_read_only_query` when the connection is read-only or the query skipped
+approval, and a failed protected call is never retried through `execute_query`.
+
+#### `classify_query` *(optional)*
+
+Called only when `capabilities.query_classification` is `true`, with the exact
+text that is about to run: the same string the host then sends to `execute_query`
+or `execute_read_only_query`. The host does not split it into statements, strip
+comments from it or otherwise rewrite it.
+
+**Params:**
+
+```json
+{
+  "params": ConnectionParams,
+  "query": "db.users.find({ \"active\": true })"
+}
+```
+
+**Result:**
+
+```json
+{ "kind": "select" }
+```
+
+| `kind` | Meaning |
+|--------|---------|
+| `select` | Exactly one statement (or command) that only reads. It changes no data, schema, server state or file, and has no side effect: no aggregation stage that writes, no function that writes. |
+| `write` | Changes data. |
+| `ddl` | Changes structure: collections, indexes, tables. |
+| `unknown` | Anything else: text the driver cannot parse, more than one statement, an operation it does not know to be safe. |
+
+Rules for the driver:
+
+- Classify with **the parser `execute_query` uses**, on the same text. A
+  classifier that reads a query differently from the executor can be handed a
+  write that looks like a read, for example when one of them drops comment lines
+  and the other keeps them, or when they split the collection name at different
+  dots.
+- Be conservative: when in doubt, answer `unknown`. Classifying must not run the
+  query.
+- The result is an object, and fields beyond `kind` are ignored.
+
+What the host does:
+
+- Without the capability no RPC is sent and the host reads the query as SQL.
+- With it the host never reads the query as SQL. An RPC error (`-32601`
+  included), a transport error, a timeout, a result that is not an object with a
+  `kind`, and a `kind` other than the four above all count as `unknown`.
+- A `select` counts only when the driver also has an execution guarantee,
+  `read_only_queries` or `readonly`; otherwise the host reports `unknown`. A
+  saved read-only connection requires one of them anyway.
+- Every text is classified on its own. A query the user edits in the approval
+  dialog is classified again before it runs, and the gates apply to the edited
+  text.
+- A saved read-only connection classifies a query in the preflight and again
+  inside the protected execution, which also runs once per statement of a batch
+  and once per page of an export. Keep `classify_query` cheap.
+
+Compatibility:
+
+- Without `query_classification` no new RPC is sent and nothing changes, for
+  plugins and built-in drivers alike.
+- A driver that declared the capability is never read as SQL, so a plugin that
+  declares it without implementing the method reads as `unknown` everywhere.
+- Older hosts ignore the capability and never call the method: they keep reading
+  the queries of a non-SQL driver as SQL, as before. Plugins need not raise
+  `min_runtime_version` solely for this optional feature.
+- The capability is a static manifest opt-in, not a connection-metadata
+  override.
+
+Registry rollout: as for `table_query_templates`, add the optional boolean
+`query_classification` (default false) to the driver kind's
+`capabilities.properties` in Tabularium before publishing a plugin that sets it.
 
 ---
 
@@ -1760,6 +2164,68 @@ in Tabularium before publishing a plugin that sets it.
 
 ---
 
+### Data Files
+
+`open_data_file` is an **optional, additive** RPC, called only for a format
+listed in `capabilities.data_files`. It exposes one data file as a read-only
+relation (a view, typically) so the grid, the SQL editor and exports work on the
+file like on any table.
+
+**Params:**
+
+```json
+{
+  "params": { "driver": "duckdb", "database": "/…/data-files/duckdb/workspace.db" },
+  "path": "/home/me/exports/orders.csv",
+  "format": "csv",
+  "table": "orders"
+}
+```
+
+`params` is the usual resolved `ConnectionParams`. `params.database` is the
+driver's **workspace database**: a file the host owns under its data directory
+(`data-files/<driver id>/workspace.db`) and passes on every call; the driver
+creates it on first use. `path` is an absolute host path to a regular file.
+`format` is one of the declared `data_files` values; the host derives it from
+the file extension (`csv`; `tsv`/`tab`; `json`; `ndjson`/`jsonl`;
+`parquet`/`pq`; `xlsx`). `table` is an **unquoted identifier** made of letters,
+digits and underscores; the driver must quote it and must treat `path` as data,
+not SQL.
+
+**Result:** `null`. The relation named `table` must then be listed by
+`get_views` (or `get_tables`) and be queryable with `execute_query`. Opening the
+same `table` again **replaces** the relation.
+
+Behaviour the host relies on:
+
+- Keep the relation lazy: scan the file when it is queried instead of copying
+  it, and do not hold the file open between queries, so a large file opens at
+  once and nothing stays locked.
+- Fail the call when the file cannot be read as `format`; the host shows the
+  error and creates nothing.
+- The user closes a file with the regular drop action for the relation
+  (`drop_view`). For a file uploaded from the Web UI the host stores the file
+  beside the workspace (`uploads/<table>/`) and removes it once `get_views` no
+  longer lists `table`.
+
+Compatibility:
+
+- Missing or empty capability: the RPC is never sent. When no registered driver
+  declares a file's format, the host offers to install the DuckDB plugin.
+- The host saves one regular connection to the workspace database, named by the
+  user's locale ("Data files"), and reuses it for every file the driver opens.
+- In the Web UI the command requires local-administrator authorization, like
+  the other file-backed drivers, because the workspace's SQL can read host files.
+- Built-in drivers are unchanged. Older hosts ignore the capability and never
+  call the method.
+- The capability is a static manifest opt-in, not a connection-metadata override.
+
+Registry rollout: as for `table_query_templates`, add an optional string array
+`data_files` (default `[]`) to the driver kind's `capabilities.properties` in
+Tabularium before publishing a plugin that sets it.
+
+---
+
 ### DDL Generation
 
 These methods generate SQL statements. Tabularis may display the SQL to the user before executing it. When `get_tables` / `get_columns` return comments, the host preserves them in generated inspection SQL for MySQL-family dialects and dialects that use `COMMENT ON` (currently PostgreSQL and Oracle). Other dialects continue to receive the existing DDL without comments; no manifest change is required.
@@ -1815,6 +2281,8 @@ means the description was cleared.
 **Params:** `{ "params": ConnectionParams, "schema": string | null, "table": string, "old_column": ColumnDefinition, "new_column": ColumnDefinition }`
 
 **Result:** `["ALTER TABLE users MODIFY COLUMN ..."]`
+
+The dialog fills both columns from the existing column, so an unchanged default arrives as the same `default_value` in `old_column` and `new_column`. Compare them before emitting a default change. A dialect that restates the whole column (MySQL `CHANGE` / `MODIFY`) should also restate `new_column.on_update` when it is set.
 
 ---
 
@@ -1881,6 +2349,130 @@ the flag and always run the generic statement.
 **Params:** `{ "params": ConnectionParams, "schema": string | null, "table": string, "constraint_name": string }`
 
 **Result:** `null` on success, or an error.
+
+---
+
+### Table Export and Import
+
+**Export table to SQL...** writes one table, its structure and optionally its
+rows, to a `.sql` file in your driver's dialect; **Import table from SQL...**
+reads such a file back into a connection that uses the same driver. Both work
+for a plugin that implements nothing new:
+
+- **Structure:** the host calls `get_table_ddl` below; without it, it builds
+  `CREATE TABLE` from `get_columns` and `get_create_table_sql`, and marks the
+  file `Structure-Source: generated` (indexes, constraints and defaults may be
+  missing).
+- **Rows:** the host pages `execute_query` with 1000 rows per page, ordered by
+  the primary key. Your paging must be deterministic and report
+  `pagination.has_more` correctly, or rows are lost or repeated.
+- **Literals:** without `render_insert_statements` below, the host renders
+  `INSERT` statements from `identifier_quote`, `sql_dialect` and
+  `sql_syntax` (string escaping and boolean literals).
+- **Import:** the host runs each statement through `execute_query` with the
+  target `schema`, and drops the table again when an import that created it
+  fails. Without `manage_tables` only **Append rows** into an existing table
+  is possible.
+
+Identifiers in the file are not schema-qualified, so a file can be imported
+into any database or schema of a server using the same driver. Set
+`table_export` and `table_import` to `false` when your engine has no SQL.
+
+#### `get_table_ddl` *(optional)*
+
+The engine's own `CREATE TABLE` (and index statements) for an existing table,
+also used by **Dump Database**. Return it unqualified, or qualified exactly as
+`<quoted schema>.<quoted table>` with your `identifier_quote` (the host strips
+that prefix). Answer `-32601` Method not found when you can't.
+
+**Params:** `{ "params": ConnectionParams, "table": string, "schema": string | null }`
+
+**Result:** `"CREATE TABLE [orders] (\n  [id] int NOT NULL PRIMARY KEY\n);"`
+
+---
+
+### Whole-database SQL transfers (optional)
+
+The host negotiates complete database transfers through runtime RPCs, without
+assuming that a table DDL dump reconstructs routines, permissions or dependencies.
+Missing methods (JSON-RPC -32601) and null results retain the existing host path;
+all other errors stop the operation. Built-in drivers default to that path.
+
+- `get_database_sql_capabilities`: `{params: ConnectionParams}` returns null or
+  `{format: string, native_backup?: {format: string, extension: string, label: string, description?: string}, create_database: boolean, requires_empty_target: boolean, target_label: string}`.
+  `format` is the SQL dump format id (typically `"sql"`). The import dialog uses
+  `target_label` as the destination field caption and asks for an explicit start
+  action for this protocol.
+  When the plugin can produce a native whole-file backup, set `native_backup`:
+  - `format`: id the host echoes in `export_database_sql` `options.format`
+  - `extension`: ASCII alphanumeric file extension, 1–16 characters, no leading
+    dot or path separators (for example `"fbk"`). The host rejects anything else.
+  - `label`: dump-dialog option text (for example `"Complete Firebird backup (.fbk)"`)
+  - `description`: optional help shown when that format is selected
+  The host never infers a native format from the driver id. A plugin that omits
+  `native_backup` only offers SQL. A boolean `native_backup` (for example `true`
+  from Firebird plugin v1.0.0) is accepted and treated as omitted: the host
+  still offers SQL, but not a native dump, until the plugin sends the object.
+- `export_database_sql`: `{params, file_path: string, options: {format?: string, structure: boolean, data: boolean, tables: string[] | null}}`
+  returns null or `{rows: number, tables: number}`. `options.format` is omitted or
+  `"sql"` for SQL, or the `native_backup.format` id for a native backup. Do not
+  fall back to SQL when a native format was requested. The path is a private
+  host-owned pending file. Finish and close it before returning success. The host
+  publishes it atomically; errors preserve any previous destination. Reject
+  unsupported partial-schema selections explicitly, or return null to use the
+  host renderer.
+- `import_database_sql`: `{params, file_path: string, create_database: boolean}`
+  returns null for an unrecognized ordinary SQL file, or `{statements: number}`.
+  Validate the complete file before modifying the destination. Own statement
+  boundaries, dependencies, transaction policy, cancellation and cleanup. A new
+  target must never overwrite an existing database. The host never falls back to
+  ordinary SQL execution when creation was requested but the RPC returns null.
+  Native backup files are recognized by `native_backup.extension`.
+
+Connection parameters are supplied directly before metadata specialization, so
+new database creation does not first require a successful attachment to that target.
+Desktop file paths come from the native chooser; browser requests still use opaque
+session-owned upload/download tokens. ZIP imports pass the extracted SQL file while
+retaining its cleanup guard. A gzip (`.sql.gz`) import is extracted the same way only for
+a plugin that returns `get_database_sql_capabilities`; a gzip-compressed file matching
+its `native_backup.extension` is passed as-is. The `.zip` check comes first, before
+capabilities are consulted: a file named `.zip` is always extracted, so a plugin that
+declares `zip` as its `native_backup.extension` still receives the extracted SQL file.
+For a plugin without those capabilities, `import_database_sql` is not called for gzip
+input: the host decompresses it while running the statements one by one through
+`execute_query`. No browser client supplies a server file path.
+
+Whole-file import/export RPCs do not inherit the ordinary 120-second plugin
+timeout. Explicit global or per-plugin call timeouts still apply, including
+zero to disable them. Transfer cancellation and the client transfer deadline
+remain active.
+
+#### `render_insert_statements` *(optional)*
+
+Renders complete `INSERT` statements for one batch of up to 500 rows, for
+engines whose literals the host can't write (dates, decimals, binary, arrays,
+JSON, `N'...'` strings). `rows` are positional arrays matching `columns`, with
+values as your own `execute_query` returned them. No database access: this is
+pure rendering. Each statement may end with `;` or not.
+
+**Params:** `{ "table": string, "schema": string | null, "columns": string[], "rows": any[][] }`
+
+**Result:** `["INSERT INTO [orders] ([id], [note]) VALUES (1, N'it''s'), (2, NULL);"]`
+
+A `-32601` Method not found error makes the host render this and every later
+batch itself. Any other error stops the export.
+
+---
+
+#### `get_approximate_row_count` *(optional)*
+
+The table's approximate row count from the engine's own statistics, shown in
+the **Export table to SQL...** dialog. Keep it cheap: no table scan. Return
+`null` when there is no estimate; `-32601` Method not found shows none.
+
+**Params:** `{ "params": ConnectionParams, "table": string, "schema": string | null }`
+
+**Result:** `128400`
 
 ---
 
@@ -1971,8 +2563,8 @@ fn dispatch(method: &str, params: &Value, id: Value) -> Value {
                 "result": {
                     "columns": ["id", "name"],
                     "rows": [[1, "Alice"]],
-                    "total_count": 1,
-                    "execution_time_ms": 5
+                    "affected_rows": 0,
+                    "truncated": false
                 },
                 "id": id
             })
@@ -2041,3 +2633,105 @@ The legacy path — a pull request adding an entry to `plugins/registry.json` (f
 > **Note:** `min_tabularis_version` is specified per-release inside the `releases[]` array,
 > not at the root plugin level. This allows older Tabularis installs to install an older
 > compatible release even when a newer release requires a higher app version.
+
+### Connection-bound editor workspaces
+
+Account prerequisites and interactive sign-in setup can use
+`usePluginAccount(pluginId).prepare(method, args)` (API `0.4.1`). Like account
+calls, it requires local-admin authorization. The host forwards no stored
+account/SQL credentials, only `{method,args,secrets:{},context:{plugin_id,
+scope:"account-setup"}}` to the enabled external plugin. Keep an explicit setup
+method allowlist, bound any child processes or polling, start login only after
+a user action, and return metadata rather than credentials or raw process output.
+`account_import` cannot be called through preparation. `copyText(text)` provides
+host-native clipboard access for commands and diagnostic text.
+
+`saveFile({data, suggestedName, mimeType?})` (API `0.4.2`) lets the user save
+data the plugin holds, such as a BLOB it displays, as a file. `data` is a `Blob`,
+`ArrayBuffer` or typed array of at most 64 MiB. The desktop app opens its save
+dialog; the browser host first asks the user to confirm the file name and size
+in its own dialog, then starts a download. The plugin frame keeps its
+`allow-scripts`-only sandbox: the host writes the file. Call it from a click
+handler, because the host refuses a save without a recent user interaction in
+the plugin frame, and only one save per frame can be open at a time. The host
+keeps only the base name of `suggestedName`, without folders or control
+characters, shortened to 255 UTF-8 bytes. The promise resolves
+to `true` when the desktop save dialog saved the file or the browser started the
+download, and `false` when the user cancelled the host's confirmation or the
+desktop save dialog. The browser host can't tell whether the browser kept the
+download.
+
+```tsx
+import { saveFile } from "@tabularis/plugin-api";
+
+<button onClick={() => saveFile({ data: bytes, suggestedName: "photo.jpg", mimeType: "image/jpeg" })}>
+  Save image
+</button>
+```
+
+Use `usePluginWorkspace(pluginId).openWorkspace({id, title, connectionId?})` from an
+`explorer.services` contribution to open a provider service as a main
+editor tab. Register its content in `editor.workspace.content` (with `api_version:
+"0.4.1"`). Reopening the same plugin/workspace/connection focuses the existing tab;
+other connections keep separate tabs. The optional connection ID must match both
+the current slot connection and the editor connection. Mismatches throw instead of
+switching connections or assigning the workspace to another connection.
+
+Only tab metadata and the plugin/workspace identifiers are saved. Do not put
+credentials in workspace IDs or titles. SQL controls and query shortcuts are
+unavailable on workspace tabs. Disabled, removed, or unloadable plugins show an
+unavailable state; their tabs can still be closed and reopened. Background
+workspaces stay mounted and retain their iframe state. Content unmounts when its
+tab closes or the plugin is disabled or removed, so clean up polling,
+subscriptions and pending requests in React effect cleanup. Bind service calls with
+`usePluginRpc(pluginId, context.connectionId)` rather than a changing global selection.
+
+`PluginExplorerSection` renders a native collapsible Explorer section. Pass
+`pluginId`, `providerName`, optional `connectionId`/`icon`/`disabled`, and
+`items: [{id, label, icon?}]`. Each row opens its own main tab, titled
+`Provider · Service`, and repeated clicks focus that tab. Selection is scoped to
+the owning plugin, service and connection. Supported item icon names are
+`overview`, `branches`, `database`, `users`, `storage`, `functions`, `ai`, `realtime`, `settings`,
+`documents` and `security`; unknown icons use the document icon. Scope errors
+appear inline. The provider mark stays small and uses the native section header.
+
+`PluginWorkspaceShell` supplies a compact native header and bounded scrolling
+content. Pass `title`, optional `subtitle`/`icon`/`actions`, and `children` for the
+current service. It renders full-width content with no internal navigation by
+default. Existing callers can still pass `tabs: [{id, label, icon?}]`, `activeTab`,
+`onTabChange`, and optional `brandColor` for the navigation indicator.
+`PluginConnectionAction` remains supported for existing connection actions.
+
+`PluginDataGrid` renders the actual host data grid for read-only provider results.
+Pass `columns: string[]`, `rows: unknown[][]`, optional `connectionId`, and optional
+accessible `label`. It has a bounded height and uses native copy preferences,
+selection and column resizing. It exposes no mutation callbacks or generated SQL.
+
+API `0.4.1` adds `PluginResourceList` and `PluginCodeEditor`. Declare at least
+`api_version: "0.4.1"` before using them; Earlier sandbox hosts do not expose these
+components. Older plugin bundles remain supported by the newer host.
+
+`PluginResourceList` takes `items: [{id, title, subtitle?, status?}]`, `onOpen(id)`,
+`emptyMessage`, and an optional accessible `label`. Open resource details with
+`usePluginWorkspace`, keeping connection ownership and resource IDs explicit.
+
+`PluginCodeEditor` takes controlled `value`/`onChange`, optional `language`
+(`javascript`, `typescript`, `json`, or `plaintext`), `readOnly`, and an accessible `label`.
+Its parent supplies the height. It shares the host's lazy Monaco instance,
+editor theme and font preferences, and does not register SQL execution actions.
+Keep provider deployment, secrets and draft persistence policies in the plugin.
+
+### Searchable provider form controls
+
+API `0.4.1` exposes a themed, searchable `PluginSelect` popup for sandboxed provider forms.
+Declare `api_version: "0.4.1"` before using `placeholder`, `loading`, `loadingLabel`
+and option descriptions. Pass `value`, `onChange(value)` and
+`options: [{value, label, description?}]`. Empty-string values remain valid for a
+personal account; placeholders are separate from selectable values.
+
+Link a translated label with `id`, or pass `ariaLabel`; use `disabled` and
+`ariaDescribedBy` for prerequisites. Set `loading` and a translated `loadingLabel`
+while fetching dependent options. The host renders the spinner, announces the
+loading state and closes any stale popup. It also handles search, keyboard
+navigation, Escape layering, scrolling and theme colors instead of delegating
+the popup to the operating system.

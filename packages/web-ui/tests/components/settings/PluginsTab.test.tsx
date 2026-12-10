@@ -19,11 +19,15 @@ await i18n.init({lng: 'en', resources: {en: {translation: en}}});
 vi.mock('react-i18next', () => ({useTranslation: () => ({t: i18n.t.bind(i18n)})}));
 vi.mock('lucide-react', async () => await vi.importActual('lucide-react'));
 vi.mock('@tauri-apps/api/event', () => ({listen: vi.fn().mockResolvedValue(() => {})}));
+vi.mock('@/hooks/useAiProviders', () => ({
+    useAiProviders: () => ({providers: [], refresh: mocks.refreshAiProviders}),
+}));
 vi.mock('@/hooks/usePluginRegistry', () => ({usePluginRegistry: vi.fn()}));
 vi.mock('@/hooks/useConnectionCatalogue', () => ({
     useConnectionCatalogue: () => ({refresh: mocks.refreshCatalogue}),
 }));
 const mocks = vi.hoisted(() => ({
+    refreshAiProviders: vi.fn().mockResolvedValue(undefined),
     refreshDrivers: vi.fn(),
     refreshRegistry: vi.fn(),
     refreshCatalogue: vi.fn(),
@@ -151,7 +155,7 @@ function setRegistry(plugins: RegistryPluginWithStatus[]) {
         refresh: mocks.refreshRegistry,
     });
 }
-function renderTab(filter = 'all', kind?: 'driver' | 'theme') {
+function renderTab(filter = 'all', kind?: 'driver' | 'theme' | 'ai-assistant') {
     const query = `tab=plugins&filter=${filter}${kind ? `&kind=${kind}` : ''}`;
     return render(
         <MemoryRouter initialEntries={[`/settings?${query}`]}>
@@ -177,6 +181,31 @@ describe('PluginsTab filters and version controls', () => {
         });
     });
 
+    it('installs AI packages without adding them to active database drivers', async () => {
+        const ai = {
+            ...plugin,
+            id: 'community-ai',
+            name: 'Community AI',
+            kind: 'ai-assistant',
+            installed_version: null,
+        };
+        setRegistry([plugin, ai]);
+        renderTab('all', 'ai-assistant');
+        expect(screen.queryByText('PostgreSQL')).not.toBeInTheDocument();
+        fireEvent.click(card('Community AI').getByRole('button', {name: 'Install v2.0.0'}));
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('install_plugin', {
+                pluginId: 'community-ai',
+                version: '2.0.0',
+            }),
+        );
+        await waitFor(() => expect(mocks.refreshAiProviders).toHaveBeenCalled());
+        expect(mocks.updateSetting).not.toHaveBeenCalledWith(
+            'activeExternalDrivers',
+            expect.anything(),
+        );
+    });
+
     it('refreshes the connection catalogue after installing a driver', async () => {
         renderTab('all');
         fireEvent.click(card('PostgreSQL').getByRole('button', {name: 'Older versions'}));
@@ -184,6 +213,39 @@ describe('PluginsTab filters and version controls', () => {
         fireEvent.click(card('PostgreSQL').getByRole('button', {name: 'Downgrade to v1.0.0'}));
         await waitFor(() => expect(mocks.refreshRegistry).toHaveBeenCalled());
         await waitFor(() => expect(mocks.refreshCatalogue).toHaveBeenCalled());
+    });
+
+    it('keeps the install button busy until the plugin lists are reloaded', async () => {
+        let finishInstall!: () => void;
+        let finishRegistry!: () => void;
+        vi.mocked(invoke).mockImplementation(async (command) => {
+            if (command === 'get_plugin_startup_errors') return [];
+            if (command === 'install_plugin')
+                return new Promise<void>((resolve) => {
+                    finishInstall = resolve;
+                });
+        });
+        mocks.refreshRegistry.mockReturnValueOnce(
+            new Promise<void>((resolve) => {
+                finishRegistry = resolve;
+            }),
+        );
+        renderTab('all');
+        fireEvent.click(card('MongoDB').getByRole('button', {name: 'Install v2.0.0'}));
+        expect(card('MongoDB').getByRole('button', {name: 'Cancel'})).toBeEnabled();
+        await act(async () => finishInstall());
+        // Installed, but the registry has not answered: busy, and nothing left to cancel.
+        const busy = card('MongoDB').getByRole('button', {name: 'Install v2.0.0'});
+        expect(busy).toBeDisabled();
+        expect(busy).toHaveAttribute('aria-busy', 'true');
+        expect(card('MongoDB').queryByRole('button', {name: 'Cancel'})).not.toBeInTheDocument();
+        expect(card('Redis').getByRole('button', {name: 'Update v2.0.0'})).toBeDisabled();
+        expect(mocks.refreshDrivers).toHaveBeenCalled();
+        await act(async () => finishRegistry());
+        const idle = card('MongoDB').getByRole('button', {name: 'Install v2.0.0'});
+        expect(idle).toBeEnabled();
+        expect(idle).not.toHaveAttribute('aria-busy');
+        expect(card('Redis').getByRole('button', {name: 'Update v2.0.0'})).toBeEnabled();
     });
 
     it.each(['installed', 'all'])(
@@ -727,6 +789,31 @@ describe('PluginsTab theme package removal', () => {
             expect(invoke).not.toHaveBeenCalledWith('uninstall_plugin', expect.anything());
         },
     );
+
+    it('drops a removed package from Installed before the registry catches up', async () => {
+        // The registry is a network round trip behind and still reports the package.
+        setRegistry([{...dracula, id: 'ember-theme', name: 'Ember'}]);
+        mocks.refreshCatalog.mockImplementationOnce(async () => {
+            mocks.catalog = {themes: [], issues: []};
+        });
+        renderTab('installed', 'theme');
+        const installedTab = () => screen.getByRole('button', {name: /^Installed/});
+        expect(installedTab()).toHaveTextContent('Installed1');
+        fireEvent.click(card('Ember').getByRole('button', {name: 'Uninstall package'}));
+        fireEvent.click(
+            within(screen.getByRole('dialog', {name: 'Remove Plugin'})).getByRole('button', {
+                name: 'Remove',
+            }),
+        );
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(screen.queryByText('Ember')).not.toBeInTheDocument();
+        // The count badge hides at zero.
+        expect(installedTab()).toHaveTextContent(/^Installed$/);
+        // It is still offered for install, with nothing left to update.
+        fireEvent.click(screen.getByRole('button', {name: /^All ?\d/}));
+        expect(card('Ember').getByRole('button', {name: 'Install v1.2.0'})).toBeEnabled();
+        expect(card('Ember').queryByText(/^Installed v/)).not.toBeInTheDocument();
+    });
 
     it('cancels without uninstalling the package', () => {
         renderTab('installed', 'theme');

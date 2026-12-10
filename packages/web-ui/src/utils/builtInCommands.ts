@@ -1,17 +1,24 @@
 import type {CommandScope} from '@/types/commands';
 import type {TableTarget} from '@/types/databaseObjects';
 import type {PaletteItem} from '@/types/palette';
+import {requestOpenDataFiles} from './dataFiles';
 import {createTableCountRequest, createTableConsoleRequest} from './databaseObjectActions';
 import {PINNED_PALETTE_RELEVANCE} from './paletteItems';
+import {requestShortcutsOverlay} from './shortcutsOverlay';
+import type {TableTransferCommands} from './tableTransferCommands';
 
 interface BuiltInCommandLabels {
     openSettings: string;
     openConnections: string;
+    openDataFile: string;
+    showShortcuts: string;
     newConsole: string;
     openTableInConsole: string;
     inspectTable: string;
     generateSql: string;
     countRows: string;
+    exportTableToSql?: string;
+    importTableFromSql?: string;
     navigationCategory: string;
     connectionCategory: string;
     editorCategory: string;
@@ -44,6 +51,7 @@ export function createBuiltInCommandItems(
     modals: BuiltInCommandModals,
     getShortcut: (shortcutId: string) => string | undefined,
     editorActions?: BuiltInCommandEditorActions,
+    tableTransfer?: TableTransferCommands,
 ): PaletteItem[] {
     const items: PaletteItem[] = [
         {
@@ -70,6 +78,31 @@ export function createBuiltInCommandItems(
                 id: 'app.open-connections',
                 label: labels.openConnections,
                 execute: () => scope.runtime.navigate('/connections'),
+            },
+        },
+        {
+            id: 'app.open-data-file',
+            title: labels.openDataFile,
+            group: labels.navigationCategory,
+            keywords: ['csv', 'tsv', 'json', 'ndjson', 'parquet', 'file', 'import'],
+            icon: 'command',
+            primaryAction: {
+                id: 'app.open-data-file',
+                label: labels.openDataFile,
+                execute: () => requestOpenDataFiles(),
+            },
+        },
+        {
+            id: 'app.show-shortcuts',
+            shortcut: getShortcut('show_shortcuts'),
+            title: labels.showShortcuts,
+            group: labels.navigationCategory,
+            keywords: ['keyboard', 'shortcuts', 'keybindings', 'hotkeys', 'help'],
+            icon: 'command',
+            primaryAction: {
+                id: 'app.show-shortcuts',
+                label: labels.showShortcuts,
+                execute: () => requestShortcutsOverlay(),
             },
         },
     ];
@@ -199,6 +232,40 @@ export function createBuiltInCommandItems(
         );
     }
 
+    // Registered by the explorer sidebar for its selected node (#709).
+    const exportTable = tableTransfer?.exportTable;
+    if (exportTable && labels.exportTableToSql) {
+        items.push({
+            id: 'table.export-to-sql',
+            title: labels.exportTableToSql,
+            description: exportTable.description,
+            group: labels.tableCategory,
+            keywords: ['export', 'sql', 'dump', 'backup', 'table', 'file'],
+            icon: 'command',
+            primaryAction: {
+                id: 'table.export-to-sql',
+                label: labels.exportTableToSql,
+                execute: exportTable.run,
+            },
+        });
+    }
+    const importTable = tableTransfer?.importTable;
+    if (importTable && labels.importTableFromSql) {
+        items.push({
+            id: 'table.import-from-sql',
+            title: labels.importTableFromSql,
+            description: importTable.description,
+            group: labels.tableCategory,
+            keywords: ['import', 'sql', 'restore', 'table', 'file'],
+            icon: 'command',
+            primaryAction: {
+                id: 'table.import-from-sql',
+                label: labels.importTableFromSql,
+                execute: importTable.run,
+            },
+        });
+    }
+
     const editorCommands = scope.getEditorCommands?.();
     const addEditorCommand = (
         id: string,
@@ -228,6 +295,14 @@ export function createBuiltInCommandItems(
             editorCommands.run,
             ['run', 'execute', 'query', 'selection', 'statement'],
             'run_query_editor',
+        );
+    }
+    if (editorCommands?.runStatementAndAdvance) {
+        addEditorCommand(
+            'editor.run-statement-and-advance',
+            editorCommands.runStatementAndAdvance,
+            ['run', 'execute', 'statement', 'next', 'step', 'advance'],
+            'run_statement_and_advance',
         );
     }
     if (editorCommands?.runAll) {

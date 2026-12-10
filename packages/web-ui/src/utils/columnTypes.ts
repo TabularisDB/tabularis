@@ -1,4 +1,27 @@
 import type {DataTypeInfo} from '@/types/dataTypes';
+import {formatColumnType} from './columnType';
+import type {ColumnTypeParts} from './columnType';
+import {hasUnknownSrid} from './wkt';
+
+/**
+ * The code the backend marks an error about a spatial column whose reference
+ * system could not be read with.
+ *
+ * The backend refuses to restate the definition of such a column, so the
+ * frontend translates the error instead of showing the backend's text.
+ */
+export const UNKNOWN_SRID_ERROR_CODE = 'unknown_srid';
+
+/**
+ * Whether the backend refused a change because the reference system of a
+ * spatial column could not be read.
+ *
+ * The backend marks such an error with the code, so the frontend shows the
+ * translated message instead of the backend's text.
+ */
+export function isUnknownSridError(message: string): boolean {
+    return message.includes(UNKNOWN_SRID_ERROR_CODE);
+}
 
 export interface ParsedType {
     type: string;
@@ -14,6 +37,8 @@ export interface ColumnDefinition {
     default_value: string | null;
     /** Column description; omitted when blank so legacy payloads are unchanged. */
     comment?: string | null;
+    /** `ON UPDATE` expression to keep when the column is restated; omitted when unset. */
+    on_update?: string | null;
 }
 
 export interface ColumnFormData {
@@ -25,12 +50,19 @@ export interface ColumnFormData {
     isPk: boolean;
     isAutoInc: boolean;
     comment?: string;
+    /** `ON UPDATE` expression of an existing column, passed through unchanged. */
+    onUpdate?: string;
 }
 
 /**
  * Parse a full data type string into its base type and length/precision components.
  * If the full type name matches a known type (e.g. "GEOMETRY(Point, 4326)"),
  * it is kept intact with no length extraction.
+ *
+ * The marker that says the reference system of a spatial column could not be
+ * read (`point SRID unknown`) is kept: it is not a declaration, so the form
+ * shows that the reference system is unknown instead of a plain point, and the
+ * editor refuses to restate the type.
  */
 export function parseColumnType(fullType: string, availableTypes: DataTypeInfo[]): ParsedType {
     const upperFull = fullType.toUpperCase().trim();
@@ -46,7 +78,60 @@ export function parseColumnType(fullType: string, availableTypes: DataTypeInfo[]
 }
 
 /**
+ * Parse an existing column's type for editing. Drivers report the length or
+ * precision apart from `data_type` (`full_type`, `character_maximum_length`,
+ * ...), so parsing `data_type` alone turns `varchar(255)` into a bare
+ * `VARCHAR` and the ALTER statement loses the size (#271).
+ */
+export function parseExistingColumnType(
+    column: ColumnTypeParts,
+    availableTypes: DataTypeInfo[],
+): ParsedType {
+    return parseColumnType(formatColumnType(column), availableTypes);
+}
+
+/** The parts of an existing column the column editor starts from. */
+export interface ExistingColumn extends ColumnTypeParts {
+    name: string;
+    is_nullable: boolean;
+    is_pk: boolean;
+    is_auto_increment: boolean;
+    comment?: string | null;
+    default_sql?: string | null;
+    on_update?: string | null;
+}
+
+/**
+ * The column editor's form for an existing column. It is both what the dialog
+ * starts with and the "old column" sent with the ALTER, so a field the user
+ * leaves alone is restated unchanged: the length (#271), the default as SQL
+ * (`default_sql`, empty when the driver doesn't send it) and `ON UPDATE`.
+ */
+export function existingColumnForm(
+    column: ExistingColumn,
+    availableTypes: DataTypeInfo[],
+    withComment: boolean,
+): ColumnFormData {
+    const {type, length} = parseExistingColumnType(column, availableTypes);
+    return {
+        name: column.name,
+        type,
+        length,
+        isNullable: column.is_nullable,
+        defaultValue: column.is_auto_increment ? '' : (column.default_sql ?? ''),
+        isPk: column.is_pk || false,
+        isAutoInc: column.is_auto_increment || false,
+        comment: withComment ? (column.comment ?? '') : undefined,
+        ...(column.on_update ? {onUpdate: column.on_update} : {}),
+    };
+}
+
+/**
  * Build a ColumnDefinition (backend-compatible) from a form data object.
+ *
+ * The type keeps the marker that says the reference system of a spatial column
+ * could not be read: the backend has to see it to know that the definition
+ * must not be restated. The marker never reaches a statement.
  */
 export function buildColumnDefinition(form: ColumnFormData): ColumnDefinition {
     const typeDef = `${form.type}${form.length ? `(${form.length})` : ''}`;
@@ -56,9 +141,34 @@ export function buildColumnDefinition(form: ColumnFormData): ColumnDefinition {
         is_nullable: form.isNullable,
         is_pk: form.isPk,
         is_auto_increment: form.isAutoInc,
-        default_value: form.defaultValue || null,
-        ...(form.comment?.trim() ? {comment: form.comment.trim()} : {}),
+        // The default field is disabled for auto-increment columns, which can't have one.
+        default_value: (!form.isAutoInc && form.defaultValue) || null,
+        ...(form.comment?.trim() ? {comment: form.comment} : {}),
+        // ON UPDATE only applies to TIMESTAMP / DATETIME; drop it if the type changed.
+        ...(form.onUpdate && /^(timestamp|datetime)\b/i.test(form.type)
+            ? {on_update: form.onUpdate}
+            : {}),
     };
+}
+
+/**
+ * Whether the edit restates the type of a column whose reference system could
+ * not be read.
+ *
+ * The marker says the column may carry a reference system that this path
+ * cannot name. Restating the type without it would drop the reference system
+ * the column has, so the edit is refused instead of changing the column
+ * silently.
+ *
+ * An edit that leaves the type as it is does not restate it, so it is not
+ * refused here: the backend decides whether it can be applied without
+ * restating the definition.
+ */
+export function restatesUnknownSridType(originalType: string, builtType: string): boolean {
+    if (!hasUnknownSrid(originalType)) {
+        return false;
+    }
+    return originalType.trim().toUpperCase() !== builtType.trim().toUpperCase();
 }
 
 /**

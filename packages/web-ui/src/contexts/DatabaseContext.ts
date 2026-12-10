@@ -1,5 +1,6 @@
 import {createContext} from 'react';
 import type {ProxyOverride} from '@/types/proxy';
+import type {McpApprovalMode} from '@/types/ai';
 import type {ConnectionMetadata, DriverCapabilities} from '@/types/plugins';
 
 export interface TableInfo {
@@ -54,13 +55,19 @@ export interface SavedConnection {
     plugin_secret_keys?: string[];
     params: {
         driver: string;
+        read_only?: boolean;
+        mcp_approval_mode?: McpApprovalMode | null;
         host?: string;
         database: string | string[];
         default_database?: string;
         save_in_keychain?: boolean;
         port?: number;
+        /** Local Unix socket the drivers dial instead of host:port (no tunnel). */
+        unix_socket_path?: string;
         username?: string;
         password?: string;
+        /** Shared credential profile supplying the username and password. */
+        credential_profile_id?: string;
         ssh_enabled?: boolean;
         ssh_connection_id?: string;
         k8s_enabled?: boolean;
@@ -68,8 +75,7 @@ export interface SavedConnection {
         ssm_enabled?: boolean;
         ssm_target?: string;
         startup_script?: string;
-        /** SSL/TLS mode (e.g. "verify-ca"); empty/absent means SSL is off. Used
-         * by findUnsupportedFeatures to detect a plugin capability gap. */
+        /** SSL/TLS mode (e.g. "verify-ca"); empty/absent means SSL is off. */
         ssl_mode?: string;
         /** Raw driver-specific connection URI, when present at runtime (never
          * persisted to disk — see connection_uri_in_keychain below). */
@@ -90,6 +96,8 @@ export interface SavedConnection {
     tag_ids?: string[];
     /** Deployment environment; production drives warnings and visuals. */
     environment?: 'development' | 'staging' | 'production';
+    /** Set on administrator-provisioned connections; absent means false. */
+    managed?: boolean;
 }
 
 export interface ConnectionGroup {
@@ -222,6 +230,8 @@ export interface DatabaseContextType {
     loadSchemaData: (schema: string, connectionId?: string) => Promise<void>;
     refreshSchemaData: (schema: string, connectionId?: string) => Promise<void>;
     setSelectedSchemas: (schemas: string[], connectionId?: string) => Promise<void>;
+    /** Re-fetches the schema list for a single-database schema-capable connection. */
+    refreshSchemas: (connectionId?: string) => Promise<string[]>;
     loadDatabaseData: (database: string, connectionId?: string) => Promise<void>;
     refreshDatabaseData: (database: string, connectionId?: string) => Promise<void>;
     setSelectedDatabases: (databases: string[], connectionId?: string) => void;

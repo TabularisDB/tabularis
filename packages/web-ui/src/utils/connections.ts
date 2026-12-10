@@ -7,11 +7,11 @@ import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import type {ConnectionGroup, SavedConnection} from '@/contexts/DatabaseContext';
 import type {ProxyOverride} from '@/types/proxy';
 import {isLocalDriver} from './driverCapabilities';
-import {isMultiDatabaseCapable} from './database';
+import {hasOptedIntoDatabaseSelection} from './database';
 
 export type DatabaseDriver = string;
 
-export const BUILTIN_DRIVER_IDS = ['postgres', 'mysql', 'sqlite'] as const;
+export const BUILTIN_DRIVER_IDS = ['mysql', 'sqlite'] as const;
 export type BuiltinDriverId = (typeof BUILTIN_DRIVER_IDS)[number];
 
 /** Which direction a per-connection migration action would go, or `null` if
@@ -27,7 +27,7 @@ export type MigrationDirection = 'to-plugin' | 'to-builtin' | null;
  * triggering an action for a driver nothing actually handles yet. Add a pair
  * here in the same commit that wires its `useBuiltinDriverMigration` call.
  */
-const MIGRATABLE_DRIVER_PAIRS: ReadonlySet<string> = new Set(['postgres:postgresql']);
+const MIGRATABLE_DRIVER_PAIRS: ReadonlySet<string> = new Set();
 
 /**
  * Determine whether a connection's current driver is a deprecated built-in
@@ -63,6 +63,11 @@ export interface ConnectionParams {
     host?: string;
     database: string;
     port?: number;
+    /**
+     * Unix socket at the connection's destination, replacing host:port:
+     * dialed locally without a tunnel, by the SSH server with SSH enabled.
+     */
+    unix_socket_path?: string;
     username?: string;
     password?: string;
     /** TLS mode selected for the server connection. */
@@ -100,11 +105,43 @@ export interface ConnectionParams {
     startup_script?: string;
     /** Connection pooler mode for PgBouncer / transaction-mode poolers. */
     pooler_mode?: string;
+    /** Seconds to wait for a new connection; unset keeps the driver default. */
+    connect_timeout_secs?: number;
+    /** Seconds a statement may run before it is cancelled on the server; unset or 0 means no limit. */
+    query_timeout_secs?: number;
     /** Opaque plugin-specific connection fields (e.g. `region` for a DynamoDB
      * plugin). Persisted as-is and forwarded verbatim to the driver/plugin. */
     extra?: Record<string, string>;
     /** Optional proxy override for this connection. */
     proxy?: ProxyOverride;
+}
+
+/** Upper bound for `connect_timeout_secs`; the backend reads it as a u32. */
+export const MAX_CONNECT_TIMEOUT_SECS = 3600;
+
+/** Upper bound for `query_timeout_secs`: one day. */
+export const MAX_QUERY_TIMEOUT_SECS = 86400;
+
+/**
+ * Parse a seconds field into whole seconds in [0, max]. Empty or non-numeric
+ * input (including overflow such as `1e999`) returns undefined, which leaves
+ * the setting unset.
+ */
+function parseWholeSecs(raw: string, max: number): number | undefined {
+    if (raw.trim() === '') return undefined;
+    const secs = Number(raw);
+    if (!Number.isFinite(secs)) return undefined;
+    return Math.min(max, Math.max(0, Math.floor(secs)));
+}
+
+/** Parse the connect timeout field. Unset keeps the driver default. */
+export function parseConnectTimeoutSecs(raw: string): number | undefined {
+    return parseWholeSecs(raw, MAX_CONNECT_TIMEOUT_SECS);
+}
+
+/** Parse the query timeout field. Unset or 0 means no limit. */
+export function parseQueryTimeoutSecs(raw: string): number | undefined {
+    return parseWholeSecs(raw, MAX_QUERY_TIMEOUT_SECS);
 }
 
 /**
@@ -151,6 +188,98 @@ export function updateExtraField(
     return Object.keys(next).length > 0 ? next : undefined;
 }
 
+export type UnixSocketPathIssue = 'notAbsolute' | 'looksLikeDirectory';
+
+/**
+ * Advisory check for a Unix socket path (local or SSH forward destination).
+ * Both consumers need the socket file itself, as an absolute path on the
+ * machine that dials it (this one, or the SSH server).
+ * @param rawPath - The socket path as typed by the user
+ * @returns The detected issue, or null when the path looks plausible or is empty
+ */
+export function unixSocketPathIssue(rawPath: string): UnixSocketPathIssue | null {
+    const path = rawPath.trim();
+    if (!path) {
+        return null;
+    }
+    if (!path.startsWith('/')) {
+        return 'notAbsolute';
+    }
+    if (path.endsWith('/')) {
+        return 'looksLikeDirectory';
+    }
+    return null;
+}
+
+/**
+ * Whether this platform has Unix domain sockets. Windows has none, so a local
+ * socket is not offered there (a socket reached through the SSH tunnel still
+ * is: the SSH server dials it).
+ */
+export function hasUnixSockets(
+    platform: string = typeof navigator !== 'undefined' ? navigator.platform : '',
+): boolean {
+    return !/^win/i.test(platform);
+}
+
+/**
+ * Flags indicating tunnel state for socket eligibility checks.
+ */
+export interface SocketEligibilityFlags {
+    ssh_enabled?: boolean;
+    k8s_enabled?: boolean;
+    ssm_enabled?: boolean;
+}
+
+/**
+ * Determine whether a connection can use a Unix domain socket endpoint (local or SSH forward).
+ *
+ * A Unix socket is eligible if:
+ * 1. URI passthrough is not active (the driver consumes raw connection URI verbatim);
+ * 2. No TCP-only tunnels (Kubernetes or AWS SSM) are enabled;
+ * 3. Either:
+ *    - The SSH tunnel is enabled (the SSH server dials the socket at the destination), OR
+ *    - The driver declares the `unix_socket` capability AND the local platform supports Unix sockets.
+ *
+ * @param capabilities - Driver capabilities from its manifest, if available
+ * @param flags - Tunnel state flags (ssh_enabled, k8s_enabled, ssm_enabled)
+ * @param platform - Target platform string for Unix socket support check (defaults to navigator.platform)
+ */
+export function isSocketEligible(
+    capabilities?: DriverCapabilities | null,
+    flags?: SocketEligibilityFlags | null,
+    platform?: string,
+): boolean {
+    if (capabilities?.connection_uri === true || capabilities?.connectionUri === true) {
+        return false;
+    }
+    if (flags?.k8s_enabled || flags?.ssm_enabled) {
+        return false;
+    }
+    const supportsUnixSocket = capabilities?.unix_socket === true && hasUnixSockets(platform);
+    return supportsUnixSocket || !!flags?.ssh_enabled;
+}
+
+/**
+ * The local Unix socket path in effect for a connection: set and non-empty,
+ * with no SSH, Kubernetes or AWS SSM tunnel overriding it (the tunnel owns the
+ * route to the database, so the socket is ignored while one is enabled).
+ * @param params - Connection parameters (any object carrying the tunnel/socket fields)
+ * @returns The trimmed socket path, or null when none applies
+ */
+export function effectiveLocalSocketPath(params: {
+    unix_socket_path?: string;
+    ssh_enabled?: boolean;
+    k8s_enabled?: boolean;
+    ssm_enabled?: boolean;
+}): string | null {
+    if (params.ssh_enabled || params.k8s_enabled || params.ssm_enabled) {
+        return null;
+    }
+    const path = params.unix_socket_path?.trim();
+    return path ? path : null;
+}
+
 /**
  * Format a connection string for display.
  * When capabilities are provided, uses file_based/folder_based to determine local vs remote.
@@ -167,6 +296,12 @@ export function formatConnectionString(
 
     if (local) {
         return params.database;
+    }
+
+    const socketPath = effectiveLocalSocketPath(params);
+    if (socketPath) {
+        // `/path/to.sock/db` would read like a path inside the socket file.
+        return params.database ? `${socketPath} (${params.database})` : socketPath;
     }
 
     const host = params.host || 'localhost';
@@ -190,10 +325,11 @@ export function getDefaultPort(driver: DatabaseDriver | PluginManifest): number 
         return driver.default_port ?? 0;
     }
     switch (driver) {
-        case 'postgres':
-            return 5432;
         case 'mysql':
             return 3306;
+        case 'postgres':
+        case 'postgresql':
+            return 5432;
         case 'sqlite':
             return 0; // SQLite doesn't use ports
         default:
@@ -226,7 +362,15 @@ export function validateConnectionParams(
 
     // For remote drivers, host is required
     const local = capabilities != null ? isLocalDriver(capabilities) : params.driver === 'sqlite';
-    if (!local && !params.host) {
+    const isBuiltInSocketDriver = params.driver === 'mysql';
+    const socketDestination =
+        !params.k8s_enabled &&
+        !params.ssm_enabled &&
+        !!params.unix_socket_path?.trim() &&
+        (params.ssh_enabled ||
+            capabilities?.unix_socket === true ||
+            (capabilities == null && isBuiltInSocketDriver));
+    if (!local && !params.host && !socketDestination) {
         return {isValid: false, error: 'Host is required for remote databases'};
     }
 
@@ -294,10 +438,11 @@ export function getDriverLabel(driver: DatabaseDriver | PluginManifest): string 
         return driver.name;
     }
     switch (driver) {
-        case 'postgres':
-            return 'PostgreSQL';
         case 'mysql':
             return 'MySQL';
+        case 'postgres':
+        case 'postgresql':
+            return 'PostgreSQL';
         case 'sqlite':
             return 'SQLite';
         default:
@@ -305,13 +450,39 @@ export function getDriverLabel(driver: DatabaseDriver | PluginManifest): string 
     }
 }
 
+const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
+// `name:port` or `[ipv6]:port`
+const HOST_WITH_PORT_RE = /^(?:\[[^\]]*\]|[^:[\]]+):\d+$/;
+
+/**
+ * Format a host and port for display as `host:port`.
+ * A host that is a URL (`ws://127.0.0.1:8010`) or already names a port
+ * (`db:5433`, `[::1]:5433`) is shown as typed, and a bare IPv6 address is
+ * bracketed so its colons stay apart from the port.
+ * @param host - Host as entered in the connection form
+ * @param port - Port, or nothing to show the host alone
+ * @returns Display string
+ */
+export function formatHostPort(host: string, port: number | null | undefined): string {
+    if (port == null || URL_SCHEME_RE.test(host) || HOST_WITH_PORT_RE.test(host)) {
+        return host;
+    }
+    const isBareIpv6 = !host.startsWith('[') && host.split(':').length > 2;
+    return `${isBareIpv6 ? `[${host}]` : host}:${port}`;
+}
+
 /**
  * Build the subtitle shown below a connection name (host:port · db or file path).
  *
  * `labels` carries the translated strings the subtitle may need: the
  * "all databases" label (multi-db connection with no explicit selection)
- * and the "{{n}} databases" counter. Untranslated fallbacks apply when
+ * and the "{{n}} databases" counter for two or more selected databases (a
+ * single selected one is shown by name). Untranslated fallbacks apply when
  * omitted.
+ *
+ * "All databases" is detected with `hasOptedIntoDatabaseSelection`, the same
+ * gate the connect flow uses, so it covers flat multi-db drivers (MySQL) and
+ * schema-based ones (PostgreSQL) alike.
  */
 export function connectionSubtitle(
     conn: SavedConnection,
@@ -323,15 +494,20 @@ export function connectionSubtitle(
         return Array.isArray(db) ? (db[0] ?? '') : (db ?? '');
     }
     const db = conn.params.database;
+    const selection = Array.isArray(db) ? db : typeof db === 'string' ? db.trim() : '';
     const isAllDatabases =
-        isMultiDatabaseCapable(capabilities) &&
-        (Array.isArray(db) ? db.length === 0 : typeof db !== 'string' || db.trim() === '');
-    const dbStr = isAllDatabases
-        ? (labels?.allDatabases ?? 'All databases')
-        : Array.isArray(db)
-          ? (labels?.databaseCount?.(db.length) ?? `${db.length} databases`)
-          : db;
-    return `${conn.params.host ?? 'localhost'}:${conn.params.port ?? ''}  ·  ${dbStr}`;
+        selection.length === 0 && hasOptedIntoDatabaseSelection(capabilities, selection);
+    let dbStr: string;
+    if (isAllDatabases) dbStr = labels?.allDatabases ?? 'All databases';
+    else if (!Array.isArray(db)) dbStr = db;
+    // A single selected database is named, as when it is stored as a string.
+    else if (db.length === 1) dbStr = db[0];
+    else dbStr = labels?.databaseCount?.(db.length) ?? `${db.length} databases`;
+    const socketPath = effectiveLocalSocketPath(conn.params);
+    if (socketPath) {
+        return `${socketPath}  ·  ${dbStr}`;
+    }
+    return `${formatHostPort(conn.params.host ?? 'localhost', conn.params.port)}  ·  ${dbStr}`;
 }
 
 /**

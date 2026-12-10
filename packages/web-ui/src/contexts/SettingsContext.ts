@@ -2,20 +2,27 @@ import {createContext} from 'react';
 import type {AppLanguage} from '@/i18n/config';
 import {DEFAULT_MASKING_PATTERNS} from '@/utils/columnMasking';
 import type {AutocompleteKeywordCase} from '@/utils/autocomplete';
+import type {NullDisplay} from '@/utils/nullDisplay';
 import type {GlobalProxySettings, ProxyOverride} from '@/types/proxy';
+import type {CopyFormat} from '@/utils/clipboard';
 
-export type {AppLanguage};
-export type CopyFormat = 'csv' | 'json' | 'sql-insert' | 'markdown';
+export type {AppLanguage, CopyFormat};
+/** How NULL is written when rows are copied as CSV or Markdown ("" writes an empty field). */
+export type CopyNullLabel = 'null' | 'NULL' | '';
 export type DefaultSortDirection = 'asc' | 'desc';
+/** Row density of the result grid: today's rows, or shorter rows with less padding. */
+export type ResultGridDensity = 'comfortable' | 'compact';
 export type AiProvider =
     | 'chatgpt'
     | 'openai'
     | 'anthropic'
     | 'openrouter'
     | 'requesty'
+    | 'api-route'
     | 'ollama'
     | 'custom-openai'
-    | 'minimax';
+    | 'minimax'
+    | (string & {});
 export type ERDiagramLayout = 'LR' | 'TB';
 export type WindowDecorationsMode = 'automatic' | 'alwaysShow' | 'alwaysHide';
 
@@ -54,6 +61,8 @@ export interface Settings {
     displayTimezone?: string;
     fontFamily: string;
     fontSize: number;
+    /** Whole desktop interface scale in percent; separate from font preferences. */
+    interfaceScale?: number;
     /** Colorize query result cell values by their data type. Default: false. */
     resultColorByType?: boolean;
     /** Per-type hex color overrides for result cell values (keys: number, string, date, boolean). */
@@ -62,11 +71,19 @@ export interface Settings {
     stickyColumnHeaders?: boolean;
     /** Shade every other result grid row for easier scanning. Default: false. */
     resultZebraStripes?: boolean;
+    /** Result grid row density: "comfortable" (default, 35 px rows) or "compact" (shorter rows that follow the font size). */
+    resultGridDensity?: ResultGridDensity;
+    /** Where the editor's open tabs sit: along the top ("horizontal") or down the left ("vertical"). Default: "horizontal". */
+    tabLayout?: 'horizontal' | 'vertical';
+    /** Show a thick bar in the active connection's color along the bottom of the window. Default: false. */
+    connectionColorBar?: boolean;
     /** Default sort direction on the first column header click in the data grid: "asc" (default) or "desc". */
     defaultSortDirection?: DefaultSortDirection;
+    rememberTableLayout?: boolean;
     /** Font used for query result cells. A font name from AVAILABLE_FONTS, a custom family, or RESULT_FONT_INHERIT to follow the interface font. Default: "JetBrains Mono". */
     resultFontFamily?: string;
     aiEnabled: boolean;
+    aiInlineCompletionEnabled?: boolean;
     aiProvider: AiProvider | null;
     aiModel: string | null;
     aiCustomModels?: Record<string, string[]>;
@@ -81,9 +98,13 @@ export interface Settings {
     maxLogEntries?: number;
     erDiagramDefaultLayout?: ERDiagramLayout;
     copyFormat?: CopyFormat;
+    /** How NULL values are shown in the data grid. Display only: copy and export are unchanged. Default: "default". */
+    nullDisplay?: NullDisplay;
     csvDelimiter?: string;
     /** Whether copied CSV output includes a header row. Default: true. */
     csvIncludeHeaders?: boolean;
+    /** How NULL is written when rows are copied as CSV or Markdown. Default: "null". */
+    copyNullLabel?: CopyNullLabel;
     /** Whether the row editor sidebar follows row selection. Default: true. */
     rowEditorFollowSelection?: boolean;
     groupSidebarConnectionsByFolder?: boolean;
@@ -103,13 +124,22 @@ export interface Settings {
     editorLineHeight?: number;
     editorTabSize?: number;
     editorWordWrap?: boolean;
+    editorMinimap?: boolean;
+    /** Render ordinary spaces and tabs. Default: selection. */
+    editorRenderWhitespace?: 'none' | 'selection' | 'all';
     /** Highlight invisible Unicode and look-alike characters in SQL. Default: true. */
     editorHighlightInvisibleCharacters?: boolean;
     editorShowLineNumbers?: boolean;
     editorAcceptSuggestionOnEnter?: boolean;
+    /** Enable Vim keybindings in SQL editors. Default: false. */
+    editorVimMode?: boolean;
     runStatementUnderCursor?: boolean;
+    /** Show a run button in the SQL editor's gutter beside each statement. Default: true. */
+    editorStatementRunButtons?: boolean;
     /** Case of SQL keywords inserted by autocomplete. Default: "match". */
     autocompleteKeywordCase?: AutocompleteKeywordCase;
+    /** Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false. */
+    sqlDiagnosticsEnabled?: boolean;
     /** Delay destructive-query and production-write confirmations for five seconds. Default: false. */
     safetyConfirmationDelayEnabled?: boolean;
     /** Send a desktop notification when a long-running query finishes while the window is unfocused. Default: true. */
@@ -125,6 +155,7 @@ export interface Settings {
     formatterLinesBetweenQueries?: number;
     formatterDenseOperators?: boolean;
     pingInterval?: number;
+    autoReconnect?: boolean;
     queryHistoryMaxEntries?: number;
     showWelcome?: boolean;
     /** Reconnect to the last active connection on startup. Default: true. */
@@ -170,18 +201,6 @@ export interface Settings {
     columnMaskingPatterns?: string[];
     /** Per-connection `table.column` include/exclude overrides, keyed by connection id. */
     columnMaskingOverrides?: Record<string, {include?: string[]; exclude?: string[]}>;
-    // Built-in driver migration
-    /** Whether the user has dismissed the PostgreSQL-plugin migration banner.
-     * Absent/undefined → banner is eligible to show. Resurfaces automatically
-     * if a builtin-postgres connection appears that wasn't in
-     * `postgresPluginMigrationBannerDismissedFor` at dismissal time — the same
-     * "did-the-condition-change" gating `WhatsNewModal` uses for its own
-     * version comparison. */
-    postgresPluginMigrationBannerDismissed?: boolean;
-    /** Connection ids that existed (on the builtin driver) at the moment the
-     * banner was dismissed. A builtin connection id not in this list means the
-     * trigger condition changed since the dismissal, so the banner shows again. */
-    postgresPluginMigrationBannerDismissedFor?: string[];
     /** Append-only record of every connection migrated between built-in and
      * plugin drivers. Kept even after an undo. */
     driverMigrationHistory?: DriverMigrationRecord[];
@@ -230,13 +249,19 @@ export const DEFAULT_SETTINGS: Settings = {
     displayTimezone: 'auto',
     fontFamily: 'System',
     fontSize: 14,
+    interfaceScale: 100,
     resultColorByType: false,
     resultTypeColors: {},
     stickyColumnHeaders: true,
     resultZebraStripes: false,
+    resultGridDensity: 'comfortable',
+    tabLayout: 'horizontal',
+    connectionColorBar: false,
     defaultSortDirection: 'asc',
+    rememberTableLayout: true,
     resultFontFamily: 'JetBrains Mono',
     aiEnabled: false,
+    aiInlineCompletionEnabled: false,
     aiProvider: null,
     aiModel: null,
     aiCustomModels: undefined,
@@ -246,19 +271,26 @@ export const DEFAULT_SETTINGS: Settings = {
     loggingEnabled: true,
     maxLogEntries: 1000,
     copyFormat: 'csv',
+    nullDisplay: 'default',
     csvDelimiter: ',',
     csvIncludeHeaders: true,
+    copyNullLabel: 'null',
     erDiagramDefaultLayout: 'LR',
     editorFontFamily: 'JetBrains Mono',
     editorFontSize: 14,
     editorLineHeight: 1.5,
     editorTabSize: 2,
     editorWordWrap: true,
+    editorMinimap: false,
     editorHighlightInvisibleCharacters: true,
+    editorRenderWhitespace: 'selection',
     editorShowLineNumbers: true,
     editorAcceptSuggestionOnEnter: true,
+    editorVimMode: false,
     runStatementUnderCursor: true,
+    editorStatementRunButtons: true,
     autocompleteKeywordCase: 'match',
+    sqlDiagnosticsEnabled: false,
     safetyConfirmationDelayEnabled: false,
     notifyLongQueries: true,
     notifyLongQueriesThresholdSec: 20,
@@ -270,6 +302,7 @@ export const DEFAULT_SETTINGS: Settings = {
     formatterLinesBetweenQueries: 1,
     formatterDenseOperators: false,
     pingInterval: 30,
+    autoReconnect: false,
     queryHistoryMaxEntries: 500,
     autoConnectLastConnection: true,
     startMaximized: false,

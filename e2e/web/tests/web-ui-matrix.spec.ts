@@ -62,7 +62,7 @@ const databaseFixtures: DatabaseFixture[] = [
     {
         name: 'postgres',
         params: {
-            driver: 'postgres',
+            driver: 'postgresql',
             host: process.env.TABULARIS_E2E_POSTGRES_HOST ?? '127.0.0.1',
             port: Number.parseInt(process.env.TABULARIS_E2E_POSTGRES_PORT ?? '45432', 10),
             username: process.env.TABULARIS_E2E_POSTGRES_USER ?? 'postgres',
@@ -123,9 +123,19 @@ test.beforeEach(async ({page}) => {
 });
 
 test('serves the shared UI and loads an authenticated UI extension', async ({page}) => {
-    await expect(page.locator('[data-testid="e2e-ui-extension"]')).toHaveText(
+    // The extension renders inside a sandboxed plugin iframe, not in the parent page.
+    const frame = page.frameLocator('iframe[title="Plugin e2e-ui-extension"]');
+    await expect(frame.locator('[data-testid="e2e-ui-extension"]')).toHaveText(
         'E2E UI extension loaded',
         {timeout: 15_000},
+    );
+    await expect(frame.locator('[data-testid="e2e-ui-extension"]')).toHaveAttribute(
+        'data-api-version',
+        '0.1.1',
+    );
+    await expect(frame.locator('[data-testid="e2e-ui-extension"]')).toHaveAttribute(
+        'data-connection-id',
+        '',
     );
 
     const drivers = await rpc<DriverManifest[]>(page, 'get_registered_drivers');
@@ -196,7 +206,10 @@ for (const fixture of databaseFixtures) {
     });
 }
 
-test('executes a query through an external JSON-RPC driver plugin', async ({page, browserName}) => {
+test('executes SQL through a legacy driver without optional initialization or provider APIs', async ({
+    page,
+    browserName,
+}) => {
     const params: ConnectionParameters = {
         driver: 'e2e-driver',
         database: 'fixture',

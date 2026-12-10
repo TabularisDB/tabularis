@@ -5,6 +5,10 @@ use std::sync::RwLock;
 
 use std::collections::HashMap;
 
+#[cfg(test)]
+#[path = "config/whitespace_tests.rs"]
+mod whitespace_tests;
+
 fn default_true() -> bool {
     true
 }
@@ -96,6 +100,8 @@ pub struct AppConfig {
     pub result_page_size: Option<u32>,
     pub font_family: Option<String>,
     pub font_size: Option<u32>,
+    /// Native desktop interface zoom percentage. Missing values retain 100%.
+    pub interface_scale: Option<u32>,
     /// Colorize query result cell values by their data type (number, string,
     /// date, boolean). Default: false — values render in the primary text color.
     pub result_color_by_type: Option<bool>,
@@ -107,8 +113,18 @@ pub struct AppConfig {
     pub sticky_column_headers: Option<bool>,
     /// Alternate the background of data grid rows. Default: false.
     pub result_zebra_stripes: Option<bool>,
+    /// Data grid row density: `"comfortable"` (35 px rows) or `"compact"`
+    /// (shorter rows that follow the font size). Default: `"comfortable"`.
+    pub result_grid_density: Option<String>,
+    /// Where the editor's open tabs sit: `"horizontal"` (along the top) or
+    /// `"vertical"` (down the left). Default: `"horizontal"`.
+    pub tab_layout: Option<String>,
+    /// Show a thick bar in the active connection's color along the bottom of the
+    /// window, to tell connections apart at a glance. Default: false.
+    pub connection_color_bar: Option<bool>,
     /// Default sort direction on data grid header click: `"asc"` or `"desc"`.
     pub default_sort_direction: Option<String>,
+    pub remember_table_layout: Option<bool>,
     /// Keep the row editor sidebar in sync with the selected grid row. Default: true.
     pub row_editor_follow_selection: Option<bool>,
     pub group_sidebar_connections_by_folder: Option<bool>,
@@ -116,6 +132,8 @@ pub struct AppConfig {
     /// or `"both"`.
     pub cell_double_click_action: Option<String>,
     pub ai_enabled: Option<bool>,
+    /// Opt-in SQL ghost text. Missing values remain disabled.
+    pub ai_inline_completion_enabled: Option<bool>,
     pub ai_provider: Option<String>,
     pub ai_model: Option<String>,
     pub ai_custom_models: Option<HashMap<String, Vec<String>>>,
@@ -132,9 +150,14 @@ pub struct AppConfig {
     pub selected_schemas: Option<HashMap<String, Vec<String>>>,
     pub max_blob_size: Option<u64>,
     pub copy_format: Option<String>,
+    /// How NULL values are shown in the data grid: `"default"`, `"parenthesized"`,
+    /// `"emptySet"` or `"empty"`. Display only; copy and export are unchanged.
+    pub null_display: Option<String>,
     pub csv_delimiter: Option<String>,
     /// Whether copied CSV output includes a header row. Default: true.
     pub csv_include_headers: Option<bool>,
+    /// How NULL is written when rows are copied as CSV or Markdown. Default: "null".
+    pub copy_null_label: Option<String>,
     pub active_external_drivers: Option<Vec<String>>,
     /// COMPAT(registry-ga): legacy config key from before the Tabularium API
     /// cutover. Read once by `compat::migrate_legacy_config`, then cleared.
@@ -165,6 +188,9 @@ pub struct AppConfig {
     pub editor_line_height: Option<f32>,
     pub editor_tab_size: Option<u32>,
     pub editor_word_wrap: Option<bool>,
+    pub editor_minimap: Option<bool>,
+    /// Ordinary space/tab markers: "none", "selection" (default), or "all".
+    pub editor_render_whitespace: Option<String>,
     /// Highlight hidden Unicode and look-alike characters in the SQL editor.
     pub editor_highlight_invisible_characters: Option<bool>,
     pub editor_show_line_numbers: Option<bool>,
@@ -173,7 +199,11 @@ pub struct AppConfig {
     /// becomes `"smart"` (the safer variant), `false` becomes `"off"`.
     /// Default: `true` — matches the behaviour users expect from most editors.
     pub editor_accept_suggestion_on_enter: Option<bool>,
+    /// Enable Vim keybindings (normal/visual/insert modes) in SQL editors. Default: false.
+    pub editor_vim_mode: Option<bool>,
     pub run_statement_under_cursor: Option<bool>,
+    /// Show a run button in the SQL editor's gutter beside each statement. Default: true.
+    pub editor_statement_run_buttons: Option<bool>,
     /// Delay destructive-query and production-write confirmations for five seconds. Default: false.
     pub safety_confirmation_delay_enabled: Option<bool>,
     /// Send a desktop notification when a long-running query finishes while the window is unfocused. Default: true.
@@ -190,8 +220,13 @@ pub struct AppConfig {
     pub formatter_dense_operators: Option<bool>,
     /// Case of SQL keywords inserted by autocomplete: "match" | "upper" | "lower"
     pub autocomplete_keyword_case: Option<String>,
+    /// Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false.
+    pub sql_diagnostics_enabled: Option<bool>,
     /// Connection health check interval in seconds. 0 = disabled. Default: 30.
     pub ping_interval: Option<u32>,
+    /// Try one reconnect before dropping a connection that failed its health
+    /// check. Default: false.
+    pub auto_reconnect: Option<bool>,
     /// Maximum number of query history entries per connection. Default: 500.
     pub query_history_max_entries: Option<u32>,
     /// Whether to show the welcome screen on startup. Default: true (first launch).
@@ -641,6 +676,7 @@ mod tests {
         assert!(config.safety_confirmation_delay_enabled.is_none());
         assert!(config.notify_long_queries.is_none());
         assert!(config.notify_long_queries_threshold_sec.is_none());
+        assert!(config.sql_diagnostics_enabled.is_none());
         assert!(config.editor_theme.is_none());
         assert!(config.result_font_family.is_none());
         assert!(config.editor_font_family.is_none());
@@ -651,6 +687,7 @@ mod tests {
         assert!(config.editor_highlight_invisible_characters.is_none());
         assert!(config.editor_show_line_numbers.is_none());
         assert!(config.editor_accept_suggestion_on_enter.is_none());
+        assert!(config.editor_vim_mode.is_none());
     }
 
     #[test]
@@ -666,9 +703,11 @@ mod tests {
         config.editor_show_line_numbers = Some(true);
         config.editor_theme = Some("tabularis-light".to_string());
         config.editor_accept_suggestion_on_enter = Some(true);
+        config.editor_vim_mode = Some(true);
         config.safety_confirmation_delay_enabled = Some(true);
         config.notify_long_queries = Some(true);
         config.notify_long_queries_threshold_sec = Some(20);
+        config.sql_diagnostics_enabled = Some(true);
 
         let json = serde_json::to_string(&config).unwrap();
         assert!(json.contains("editorFontFamily"));
@@ -681,16 +720,20 @@ mod tests {
         assert!(json.contains("editorShowLineNumbers"));
         assert!(json.contains("editorTheme"));
         assert!(json.contains("editorAcceptSuggestionOnEnter"));
+        assert!(json.contains("editorVimMode"));
         assert!(json.contains("safetyConfirmationDelayEnabled"));
         assert!(json.contains("notifyLongQueries"));
         assert!(json.contains("notifyLongQueriesThresholdSec"));
+        assert!(json.contains("sqlDiagnosticsEnabled"));
         // snake_case must not appear
         assert!(!json.contains("editor_font_family"));
         assert!(!json.contains("result_font_family"));
         assert!(!json.contains("editor_accept_suggestion_on_enter"));
+        assert!(!json.contains("editor_vim_mode"));
         assert!(!json.contains("safety_confirmation_delay_enabled"));
         assert!(!json.contains("notify_long_queries"));
         assert!(!json.contains("notify_long_queries_threshold_sec"));
+        assert!(!json.contains("sql_diagnostics_enabled"));
     }
 
     #[test]
@@ -706,9 +749,11 @@ mod tests {
             "editorShowLineNumbers": true,
             "editorTheme": "tabularis-dark",
             "editorAcceptSuggestionOnEnter": true,
+            "editorVimMode": true,
             "safetyConfirmationDelayEnabled": true,
             "notifyLongQueries": true,
-            "notifyLongQueriesThresholdSec": 30
+            "notifyLongQueriesThresholdSec": 30,
+            "sqlDiagnosticsEnabled": true
         }"#;
 
         let config: AppConfig = serde_json::from_str(json).unwrap();
@@ -721,9 +766,11 @@ mod tests {
         assert_eq!(config.editor_show_line_numbers, Some(true));
         assert_eq!(config.editor_theme.as_deref(), Some("tabularis-dark"));
         assert_eq!(config.editor_accept_suggestion_on_enter, Some(true));
+        assert_eq!(config.editor_vim_mode, Some(true));
         assert_eq!(config.safety_confirmation_delay_enabled, Some(true));
         assert_eq!(config.notify_long_queries, Some(true));
         assert_eq!(config.notify_long_queries_threshold_sec, Some(30));
+        assert_eq!(config.sql_diagnostics_enabled, Some(true));
     }
 
     #[test]
@@ -831,6 +878,39 @@ mod tests {
         assert!(json.contains("defaultSortDirection"));
         let parsed: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.default_sort_direction.as_deref(), Some("desc"));
+    }
+
+    #[test]
+    fn remember_table_layout_serializes_with_camel_case_and_round_trips() {
+        let mut config = AppConfig::default();
+        assert!(config.remember_table_layout.is_none());
+        config.remember_table_layout = Some(false);
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains("rememberTableLayout"));
+        let parsed: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.remember_table_layout, Some(false));
+    }
+
+    #[test]
+    fn result_grid_density_serializes_with_camel_case_and_round_trips() {
+        let mut config = AppConfig::default();
+        assert!(config.result_grid_density.is_none());
+        config.result_grid_density = Some("compact".into());
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains("resultGridDensity"));
+        let parsed: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.result_grid_density.as_deref(), Some("compact"));
+    }
+
+    #[test]
+    fn copy_null_label_serializes_with_camel_case_and_keeps_empty_value() {
+        let mut config = AppConfig::default();
+        assert!(config.copy_null_label.is_none());
+        config.copy_null_label = Some(String::new());
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains("\"copyNullLabel\":\"\""));
+        let parsed: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.copy_null_label.as_deref(), Some(""));
     }
 
     #[test]
@@ -966,3 +1046,7 @@ mod tests {
         assert!(config.column_masking_overrides.is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "config/interface_scale_tests.rs"]
+mod interface_scale_tests;

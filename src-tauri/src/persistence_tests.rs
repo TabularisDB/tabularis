@@ -1,8 +1,10 @@
 #[cfg(test)]
 mod tests {
     use crate::models::{ConnectionParams, ConnectionsFile, SavedConnection};
+    #[cfg(unix)]
+    use crate::persistence::write_private_file;
     use crate::persistence::{
-        apply_secret_persistence, load_connections_file, save_connections_file, write_private_file,
+        apply_secret_persistence, load_connections_file, save_connections_file,
     };
 
     #[test]
@@ -53,7 +55,27 @@ mod tests {
             appearance: None,
             tag_ids: None,
             environment: None,
+            managed: false,
         }
+    }
+
+    #[test]
+    fn rewriting_an_old_snapshot_drops_explicit_null_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let old = serde_json::json!({"connections":[{
+            "id":"saved", "name":"DB", "params":{
+                "driver":"sqlite", "database":"scratch.db", "mcp_approval_mode":null
+            }
+        }]});
+        std::fs::write(&path, old.to_string()).unwrap();
+        let file = load_connections_file(&path).unwrap();
+        save_connections_file(&path, &file).unwrap();
+
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let params = raw["connections"][0]["params"].as_object().unwrap();
+        assert!(!params.contains_key("mcp_approval_mode"));
     }
 
     #[test]
@@ -110,6 +132,50 @@ mod tests {
     }
 
     #[test]
+    fn save_clears_credential_profile_id_from_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let mut file = ConnectionsFile {
+            connections: vec![SavedConnection {
+                id: "conn-1".to_string(),
+                name: "linked".to_string(),
+                params: ConnectionParams {
+                    driver: "mysql".to_string(),
+                    database: crate::models::DatabaseSelection::Single("app".to_string()),
+                    credential_profile_id: Some("profile-1".to_string()),
+                    save_in_keychain: Some(true),
+                    ..ConnectionParams::default()
+                },
+                plugin_secret_keys: Vec::new(),
+                group_id: None,
+                sort_order: None,
+                detect_json_in_text_columns: None,
+                appearance: None,
+                tag_ids: None,
+                environment: None,
+                managed: false,
+            }],
+            ..ConnectionsFile::default()
+        };
+        save_connections_file(&path, &file).unwrap();
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("credential_profile_id"));
+
+        file.connections[0].params.credential_profile_id = None;
+        save_connections_file(&path, &file).unwrap();
+
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(saved["connections"][0]["params"]
+            .get("credential_profile_id")
+            .is_none());
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("credential_profile_id"));
+    }
+
+    #[test]
     fn pooler_mode_round_trips_and_stays_absent_when_none() {
         // "transaction" serializes and deserializes back.
         let with_mode = ConnectionParams {
@@ -138,6 +204,46 @@ mod tests {
         let legacy = serde_json::json!({"driver": "postgresql", "database": "appdb"});
         let parsed: ConnectionParams = serde_json::from_value(legacy).unwrap();
         assert!(parsed.pooler_mode.is_none());
+    }
+
+    #[test]
+    fn connect_timeout_round_trips_and_stays_absent_when_none() {
+        let with_timeout = ConnectionParams {
+            driver: "mysql".to_string(),
+            connect_timeout_secs: Some(15),
+            ..ConnectionParams::default()
+        };
+        let json = serde_json::to_value(&with_timeout).unwrap();
+        assert_eq!(json["connect_timeout_secs"], 15);
+        let back: ConnectionParams = serde_json::from_value(json).unwrap();
+        assert_eq!(back.connect_timeout_secs, Some(15));
+
+        let json = serde_json::to_value(ConnectionParams::default()).unwrap();
+        assert!(json.get("connect_timeout_secs").is_none());
+
+        let legacy = serde_json::json!({"driver": "mysql", "database": "appdb"});
+        let parsed: ConnectionParams = serde_json::from_value(legacy).unwrap();
+        assert_eq!(parsed.connect_timeout_secs, None);
+    }
+
+    #[test]
+    fn query_timeout_round_trips_and_stays_absent_when_none() {
+        let with_timeout = ConnectionParams {
+            driver: "postgres".to_string(),
+            query_timeout_secs: Some(120),
+            ..ConnectionParams::default()
+        };
+        let json = serde_json::to_value(&with_timeout).unwrap();
+        assert_eq!(json["query_timeout_secs"], 120);
+        let back: ConnectionParams = serde_json::from_value(json).unwrap();
+        assert_eq!(back.query_timeout_secs, Some(120));
+
+        let json = serde_json::to_value(ConnectionParams::default()).unwrap();
+        assert!(json.get("query_timeout_secs").is_none());
+
+        let legacy = serde_json::json!({"driver": "postgres", "database": "appdb"});
+        let parsed: ConnectionParams = serde_json::from_value(legacy).unwrap();
+        assert_eq!(parsed.query_timeout_secs, None);
     }
 
     #[cfg(unix)]
@@ -205,6 +311,7 @@ mod tests {
             appearance: None,
             tag_ids: None,
             environment: None,
+            managed: false,
         };
         let file = ConnectionsFile {
             connections: vec![connection],

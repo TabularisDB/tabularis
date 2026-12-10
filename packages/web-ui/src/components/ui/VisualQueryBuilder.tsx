@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useState} from 'react';
+import {Select} from './Select';
 import {
     ReactFlow,
     Background,
@@ -24,6 +25,10 @@ import {withThemeAlpha} from '@/utils/themeColor';
 import {Filter, SortAsc, Group, Hash, X, Plus} from 'lucide-react';
 import {generateVisualQuerySQL, type WhereCondition, type OrderByClause} from '@/utils/visualQuery';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+
+const OPERATORS = ['=', '!=', '>', '<', '>=', '<=', 'LIKE', 'IN'];
+const OPERATOR_LABELS: Record<string, string> = {'>=': '\u2265', '<=': '\u2264'};
+const DIRECTION_LABELS: Record<string, string> = {ASC: 'ASC ↑', DESC: 'DESC ↓'};
 
 const nodeTypes = {
     table: TableNodeComponent,
@@ -426,34 +431,20 @@ const VisualQueryBuilderContent = () => {
                                     )}
 
                                     {/* Column Selection */}
-                                    <select
+                                    <Select
+                                        variant="surface"
+                                        ariaLabel="Condition column"
+                                        placeholder="Select column"
                                         value={condition.column}
-                                        onChange={(e) =>
+                                        options={getAllColumns()}
+                                        onChange={(column) =>
                                             setWhereConditions(
                                                 whereConditions.map((c) =>
-                                                    c.id === condition.id
-                                                        ? {...c, column: e.target.value}
-                                                        : c,
+                                                    c.id === condition.id ? {...c, column} : c,
                                                 ),
                                             )
                                         }
-                                        className="w-full bg-surface-secondary border border-strong rounded-md px-3 py-2.5 text-sm text-primary focus:border-focus focus:ring-1 focus:ring-focus transition-colors appearance-none cursor-pointer"
-                                        style={{
-                                            backgroundImage:
-                                                "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
-                                            backgroundPosition: 'right 0.5rem center',
-                                            backgroundRepeat: 'no-repeat',
-                                            backgroundSize: '1.5em 1.5em',
-                                            paddingRight: '2.5rem',
-                                        }}
-                                    >
-                                        <option value="">Select column</option>
-                                        {getAllColumns().map((col) => (
-                                            <option key={col} value={col}>
-                                                {col}
-                                            </option>
-                                        ))}
-                                    </select>
+                                    />
 
                                     {/* Aggregate Toggle */}
                                     <div className="flex items-center gap-2">
@@ -482,36 +473,24 @@ const VisualQueryBuilderContent = () => {
 
                                     {/* Operator and Value */}
                                     <div className="flex gap-2 items-center">
-                                        <select
+                                        <Select
+                                            variant="surface"
+                                            ariaLabel="Operator"
+                                            className="w-24 shrink-0"
                                             value={condition.operator}
-                                            onChange={(e) =>
+                                            searchable={false}
+                                            options={OPERATORS}
+                                            labels={OPERATOR_LABELS}
+                                            onChange={(operator) =>
                                                 setWhereConditions(
                                                     whereConditions.map((c) =>
                                                         c.id === condition.id
-                                                            ? {...c, operator: e.target.value}
+                                                            ? {...c, operator}
                                                             : c,
                                                     ),
                                                 )
                                             }
-                                            className="bg-surface-secondary border border-strong rounded-md px-3 py-2.5 text-sm text-primary focus:border-focus focus:ring-1 focus:ring-focus transition-colors w-24 appearance-none cursor-pointer"
-                                            style={{
-                                                backgroundImage:
-                                                    "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
-                                                backgroundPosition: 'right 0.35rem center',
-                                                backgroundRepeat: 'no-repeat',
-                                                backgroundSize: '1.25em 1.25em',
-                                                paddingRight: '2rem',
-                                            }}
-                                        >
-                                            <option value="=">=</option>
-                                            <option value="!=">!=</option>
-                                            <option value=">">{'>'}</option>
-                                            <option value="<">{'<'}</option>
-                                            <option value=">=">{'\u2265'}</option>
-                                            <option value="<=">{'\u2264'}</option>
-                                            <option value="LIKE">LIKE</option>
-                                            <option value="IN">IN</option>
-                                        </select>
+                                        />
                                         <div className="flex-1 relative">
                                             <input
                                                 autoCorrect="off"
@@ -573,32 +552,19 @@ const VisualQueryBuilderContent = () => {
                             )}
                             {groupBy.map((col, idx) => (
                                 <div key={idx} className="flex gap-2 mb-3 items-center">
-                                    <select
+                                    <Select
+                                        variant="surface"
+                                        ariaLabel="Group by column"
+                                        placeholder="Select column"
+                                        className="flex-1 min-w-0"
                                         value={col}
-                                        onChange={(e) =>
+                                        options={getAllColumns()}
+                                        onChange={(next) =>
                                             setGroupBy(
-                                                groupBy.map((c, i) =>
-                                                    i === idx ? e.target.value : c,
-                                                ),
+                                                groupBy.map((c, i) => (i === idx ? next : c)),
                                             )
                                         }
-                                        className="flex-1 bg-surface-secondary border border-strong rounded-md px-3 py-2.5 text-sm text-primary focus:border-focus focus:ring-1 focus:ring-focus transition-colors appearance-none cursor-pointer"
-                                        style={{
-                                            backgroundImage:
-                                                "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
-                                            backgroundPosition: 'right 0.5rem center',
-                                            backgroundRepeat: 'no-repeat',
-                                            backgroundSize: '1.5em 1.5em',
-                                            paddingRight: '2.5rem',
-                                        }}
-                                    >
-                                        <option value="">Select column</option>
-                                        {getAllColumns().map((c) => (
-                                            <option key={c} value={c}>
-                                                {c}
-                                            </option>
-                                        ))}
-                                    </select>
+                                    />
                                     <button
                                         onClick={() =>
                                             setGroupBy(groupBy.filter((_, i) => i !== idx))
@@ -643,62 +609,43 @@ const VisualQueryBuilderContent = () => {
                             )}
                             {orderBy.map((order) => (
                                 <div key={order.id} className="flex gap-2 mb-3 items-center">
-                                    <select
+                                    <Select
+                                        variant="surface"
+                                        ariaLabel="Order by column"
+                                        placeholder="Select column"
+                                        className="flex-1 min-w-0"
                                         value={order.column}
-                                        onChange={(e) =>
+                                        options={getAllColumns()}
+                                        onChange={(column) =>
                                             setOrderBy(
                                                 orderBy.map((o) =>
-                                                    o.id === order.id
-                                                        ? {...o, column: e.target.value}
-                                                        : o,
+                                                    o.id === order.id ? {...o, column} : o,
                                                 ),
                                             )
                                         }
-                                        className="flex-1 bg-surface-secondary border border-strong rounded-md px-3 py-2.5 text-sm text-primary focus:border-focus focus:ring-1 focus:ring-focus transition-colors appearance-none cursor-pointer"
-                                        style={{
-                                            backgroundImage:
-                                                "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
-                                            backgroundPosition: 'right 0.5rem center',
-                                            backgroundRepeat: 'no-repeat',
-                                            backgroundSize: '1.5em 1.5em',
-                                            paddingRight: '2.5rem',
-                                        }}
-                                    >
-                                        <option value="">Select column</option>
-                                        {getAllColumns().map((col) => (
-                                            <option key={col} value={col}>
-                                                {col}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <select
+                                    />
+                                    <Select
+                                        variant="surface"
+                                        ariaLabel="Sort direction"
+                                        className="w-28 shrink-0"
                                         value={order.direction}
-                                        onChange={(e) =>
+                                        searchable={false}
+                                        options={['ASC', 'DESC']}
+                                        labels={DIRECTION_LABELS}
+                                        onChange={(direction) =>
                                             setOrderBy(
                                                 orderBy.map((o) =>
                                                     o.id === order.id
                                                         ? {
                                                               ...o,
-                                                              direction: e.target.value as
+                                                              direction: direction as
                                                                   'ASC' | 'DESC',
                                                           }
                                                         : o,
                                                 ),
                                             )
                                         }
-                                        className="bg-surface-secondary border border-strong rounded-md px-3 py-2.5 text-sm text-primary focus:border-focus focus:ring-1 focus:ring-focus transition-colors w-28 appearance-none cursor-pointer"
-                                        style={{
-                                            backgroundImage:
-                                                "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
-                                            backgroundPosition: 'right 0.35rem center',
-                                            backgroundRepeat: 'no-repeat',
-                                            backgroundSize: '1.25em 1.25em',
-                                            paddingRight: '2rem',
-                                        }}
-                                    >
-                                        <option value="ASC">ASC ↑</option>
-                                        <option value="DESC">DESC ↓</option>
-                                    </select>
+                                    />
                                     <button
                                         onClick={() =>
                                             setOrderBy(orderBy.filter((o) => o.id !== order.id))

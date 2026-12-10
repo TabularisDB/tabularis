@@ -199,6 +199,8 @@ describe('CommandPaletteProvider', () => {
             'table.count-rows',
             'app.open-settings',
             'app.open-connections',
+            'app.open-data-file',
+            'app.show-shortcuts',
             'connection.new-console',
             'editor.toggle-word-wrap',
         ]);

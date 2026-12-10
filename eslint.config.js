@@ -21,7 +21,7 @@ const tauriImportExceptions = [
 export default defineConfig([
     globalIgnores([
         'dist',
-        'packages/create-plugin/dist',
+        'packages/*/dist',
         'packages/web-ui/tests',
         'tests',
         // The native macOS suite under e2e/ has its own toolchain; the browser
@@ -79,6 +79,26 @@ export default defineConfig([
                         },
                         {group: ['../*'], message: "Import through '@/' instead of '../'."},
                     ],
+                },
+            ],
+        },
+    },
+    {
+        // Native selects open the OS popup, which ignores the theme. Use the
+        // shared themed dropdown (see .rules/design.md).
+        files: ['packages/web-ui/src/**/*.tsx'],
+        rules: {
+            'no-restricted-syntax': [
+                'error',
+                {
+                    selector: "JSXOpeningElement[name.name='select']",
+                    message:
+                        "Use the themed Select from '@/components/ui/Select' instead of a native <select> (design rule 9 in .rules/design.md).",
+                },
+                {
+                    selector: "JSXOpeningElement[name.name='option']",
+                    message:
+                        "Pass options to the themed Select ('@/components/ui/Select') instead of rendering <option> (design rule 9 in .rules/design.md).",
                 },
             ],
         },

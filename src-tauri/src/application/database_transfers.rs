@@ -1,12 +1,15 @@
 use super::connection_files::GeneratedFile;
 use super::file_transfers::{ClaimedUpload, FileTransferStore};
+use super::table_row_transfers;
 use crate::commands::{register_abort_handle, unregister_abort_handle, AbortHandleMap};
-use crate::drivers::driver_trait::DatabaseDriver;
-use crate::drivers::{mysql, postgres, sqlite};
+use crate::drivers::driver_trait::{DatabaseDriver, DatabaseSqlCapabilities};
+use crate::drivers::{mysql, sqlite};
 use crate::dump_utils::DumpDialect;
 use crate::models::{ConnectionParams, Pagination, TableColumn};
-use crate::pool_manager::{get_mysql_pool, get_postgres_pool, get_sqlite_pool};
+use crate::pool_manager::{get_mysql_pool, get_sqlite_pool};
 use crate::runtime::RuntimeContext;
+use crate::table_transfer::TableTransferRequest;
+use flate2::read::MultiGzDecoder;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -14,8 +17,8 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -26,6 +29,9 @@ const SQL_MIME_TYPE: &str = "application/sql";
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DatabaseTransferCommand {
+    Capabilities {
+        connection_id: String,
+    },
     Dump {
         connection_id: String,
         options: DumpOptions,
@@ -40,22 +46,98 @@ pub enum DatabaseTransferCommand {
         upload_token: String,
         schema: Option<String>,
         database: Option<String>,
+        #[serde(default)]
+        create_database: bool,
     },
     CancelImport {
         connection_id: String,
     },
+    GetTableTransferCapabilities,
+    PlanTableTransfer {
+        request: TableTransferRequest,
+    },
+    RunTableTransfer {
+        request: TableTransferRequest,
+    },
+    CancelTableTransfer {
+        transfer_id: String,
+    },
+    PreviewTableImport {
+        connection_id: String,
+        upload_token: String,
+    },
+    ImportTable {
+        connection_id: String,
+        upload_token: String,
+        options: super::table_transfers::TableImportOptions,
+    },
+    CancelTableImport {
+        connection_id: String,
+    },
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct DumpOptions {
-    pub structure: bool,
-    pub data: bool,
-    pub tables: Option<Vec<String>>,
+pub use crate::drivers::driver_trait::DatabaseSqlExportOptions as DumpOptions;
+
+#[derive(Debug)]
+struct ResolvedDumpFormat {
+    native: bool,
+    extension: String,
+}
+
+const MAX_NATIVE_BACKUP_EXTENSION_LEN: usize = 16;
+
+fn is_sql_dump_request(options: &DumpOptions) -> bool {
+    matches!(
+        options.format.as_deref().map(str::trim),
+        None | Some("") | Some("sql")
+    )
+}
+
+fn file_extension(value: &str) -> Result<String, String> {
+    let extension = value.trim().trim_start_matches('.');
+    if extension.is_empty()
+        || extension.len() > MAX_NATIVE_BACKUP_EXTENSION_LEN
+        || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
+        return Err("Plugin native backup extension is invalid".into());
+    }
+    Ok(extension.to_string())
+}
+
+fn resolve_dump_format(
+    options: &DumpOptions,
+    capabilities: Option<&DatabaseSqlCapabilities>,
+) -> Result<ResolvedDumpFormat, String> {
+    match options
+        .format
+        .as_deref()
+        .map(str::trim)
+        .filter(|format| !format.is_empty())
+    {
+        None | Some("sql") => Ok(ResolvedDumpFormat {
+            native: false,
+            extension: "sql".into(),
+        }),
+        Some(requested) => match capabilities.and_then(|capabilities| {
+            capabilities
+                .native_backup
+                .as_ref()
+                .filter(|native| native.format == requested)
+        }) {
+            Some(native) => Ok(ResolvedDumpFormat {
+                native: true,
+                extension: file_extension(&native.extension)?,
+            }),
+            None => Err("This driver does not support the requested native backup format".into()),
+        },
+    }
 }
 
 #[derive(Default)]
 pub struct DumpCancellationState {
     pub handles: Arc<Mutex<AbortHandleMap>>,
+    /// Cooperative cancel flags of running table transfers, by job key.
+    pub table_transfers: Arc<Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -93,6 +175,9 @@ pub async fn execute(
     command: DatabaseTransferCommand,
 ) -> Result<serde_json::Value, String> {
     match command {
+        DatabaseTransferCommand::Capabilities { connection_id } => {
+            json(database_sql_capabilities(runtime, session_id, &connection_id).await?)
+        }
         DatabaseTransferCommand::Dump {
             connection_id,
             options,
@@ -124,6 +209,7 @@ pub async fn execute(
             upload_token,
             schema,
             database,
+            create_database,
         } => {
             let owner = session_id.ok_or_else(|| "A browser session is required".to_string())?;
             import_database(
@@ -137,12 +223,69 @@ pub async fn execute(
                 },
                 schema,
                 database,
+                create_database,
             )
             .await?;
             Ok(serde_json::Value::Null)
         }
         DatabaseTransferCommand::CancelImport { connection_id } => {
             cancel_job(state, session_id, JobKind::Import, &connection_id)?;
+            Ok(serde_json::Value::Null)
+        }
+        DatabaseTransferCommand::GetTableTransferCapabilities => {
+            json(table_row_transfers::get_capabilities().await)
+        }
+        DatabaseTransferCommand::PlanTableTransfer { request } => {
+            json(table_row_transfers::plan(runtime, session_id, request).await?)
+        }
+        DatabaseTransferCommand::RunTableTransfer { request } => {
+            json(table_row_transfers::run(runtime, state, session_id, request).await?)
+        }
+        DatabaseTransferCommand::CancelTableTransfer { transfer_id } => {
+            table_row_transfers::cancel(state, session_id, &transfer_id)?;
+            Ok(serde_json::Value::Null)
+        }
+        DatabaseTransferCommand::PreviewTableImport {
+            connection_id,
+            upload_token,
+        } => {
+            let owner = session_id.ok_or_else(|| "A browser session is required".to_string())?;
+            json(
+                super::table_transfers::preview_table_import(
+                    runtime,
+                    session_id,
+                    connection_id,
+                    super::table_transfers::TableImportSource::SessionUpload {
+                        owner,
+                        token: upload_token,
+                    },
+                )
+                .await?,
+            )
+        }
+        DatabaseTransferCommand::ImportTable {
+            connection_id,
+            upload_token,
+            options,
+        } => {
+            let owner = session_id.ok_or_else(|| "A browser session is required".to_string())?;
+            json(
+                super::table_transfers::import_table(
+                    runtime,
+                    state,
+                    session_id,
+                    connection_id,
+                    super::table_transfers::TableImportSource::SessionUpload {
+                        owner,
+                        token: upload_token,
+                    },
+                    options,
+                )
+                .await?,
+            )
+        }
+        DatabaseTransferCommand::CancelTableImport { connection_id } => {
+            super::table_transfers::cancel_table_import(state, session_id, &connection_id)?;
             Ok(serde_json::Value::Null)
         }
     }
@@ -158,7 +301,19 @@ pub async fn dump_database(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Option<GeneratedFile>, String> {
-    dump_database_job(runtime, state, session_id, connection_id, destination, options, schema, database, None, None).await
+    dump_database_job(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        destination,
+        options,
+        schema,
+        database,
+        None,
+        None,
+    )
+    .await
 }
 
 pub struct DumpRequest {
@@ -178,7 +333,9 @@ pub fn db_backup_slot_key(connection_id: &str) -> String {
 
 pub(crate) fn abort_slot(handles: &Mutex<AbortHandleMap>, slot_key: &str) -> bool {
     let entries = handles.lock().unwrap().remove(slot_key).unwrap_or_default();
-    for handle in &entries { handle.abort(); }
+    for handle in &entries {
+        handle.abort();
+    }
     !entries.is_empty()
 }
 
@@ -188,8 +345,11 @@ pub(crate) async fn await_cancellable_dump<T>(
     task: tokio::task::JoinHandle<Result<T, String>>,
     cancel_requested: Option<&AtomicBool>,
 ) -> Result<T, String> {
-    let mut registration = JobRegistration::new(handles.clone(), slot_key, Arc::new(task.abort_handle()));
-    if cancel_requested.is_some_and(|flag| flag.load(Ordering::SeqCst)) { task.abort(); }
+    let mut registration =
+        JobRegistration::new(handles.clone(), slot_key, Arc::new(task.abort_handle()));
+    if cancel_requested.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        task.abort();
+    }
     let result = task.await;
     registration.complete();
     join_job(result, "Dump")
@@ -201,10 +361,24 @@ pub async fn dump_database_with_handles(
     request: DumpRequest,
     cancel_requested: Option<&AtomicBool>,
 ) -> Result<(), String> {
-    let state = DumpCancellationState { handles: handles.clone() };
-    dump_database_job(runtime, &state, None, request.connection_id,
-        DumpDestination::ServerPath(PathBuf::from(request.file_path)), request.options,
-        request.schema, request.database, Some(request.slot_key), cancel_requested).await.map(|_| ())
+    let state = DumpCancellationState {
+        handles: handles.clone(),
+        ..Default::default()
+    };
+    dump_database_job(
+        runtime,
+        &state,
+        None,
+        request.connection_id,
+        DumpDestination::ServerPath(PathBuf::from(request.file_path)),
+        request.options,
+        request.schema,
+        request.database,
+        Some(request.slot_key),
+        cancel_requested,
+    )
+    .await
+    .map(|_| ())
 }
 
 async fn dump_database_job(
@@ -219,7 +393,9 @@ async fn dump_database_job(
     slot_key: Option<String>,
     cancel_requested: Option<&AtomicBool>,
 ) -> Result<Option<GeneratedFile>, String> {
-    if cancel_requested.is_some_and(|flag| flag.load(Ordering::SeqCst)) { return Err(DUMP_CANCELLED.to_string()); }
+    if cancel_requested.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err(DUMP_CANCELLED.to_string());
+    }
     if !options.structure && !options.data {
         return Err("Select structure, data, or both for the dump".to_string());
     }
@@ -228,8 +404,23 @@ async fn dump_database_job(
     if let Some(database) = database.as_ref().filter(|database| !database.is_empty()) {
         params.database = crate::models::DatabaseSelection::Single(database.clone());
     }
+    let resolved = if is_sql_dump_request(&options) {
+        ResolvedDumpFormat {
+            native: false,
+            extension: "sql".into(),
+        }
+    } else {
+        let capabilities = database_sql_capabilities(runtime, session_id, &connection_id).await?;
+        resolve_dump_format(&options, capabilities.as_ref())?
+    };
+    let extension = resolved.extension.as_str();
+    let mime_type = if resolved.native {
+        "application/octet-stream"
+    } else {
+        SQL_MIME_TYPE
+    };
     let download_file_name = format!(
-        "{}_dump.sql",
+        "{}_dump.{extension}",
         safe_name(database_name(&params, &connection_id)),
     );
     let (file_path, download_owner, temporary) = match destination {
@@ -237,7 +428,7 @@ async fn dump_database_job(
         DumpDestination::SessionDownload(owner) => {
             let directory = runtime.paths.data_dir().join("database-dump-jobs");
             create_private_directory(&directory)?;
-            let path = directory.join(format!(".pending-{}.sql", Uuid::new_v4()));
+            let path = directory.join(format!(".pending-{}.{extension}", Uuid::new_v4()));
             let guard = TemporaryFile::new(path.clone());
             (path, Some(owner), Some(guard))
         }
@@ -267,7 +458,8 @@ async fn dump_database_job(
         slot_key.unwrap_or_else(|| job_key(session_id, JobKind::Dump, &connection_id)),
         task,
         cancel_requested,
-    ).await?;
+    )
+    .await?;
 
     let Some(owner) = download_owner else {
         return Ok(None);
@@ -280,7 +472,7 @@ async fn dump_database_job(
             owner,
             "database-dump",
             &download_file_name,
-            Some(SQL_MIME_TYPE),
+            Some(mime_type),
             ReaderStream::new(file),
         )
         .await?;
@@ -293,6 +485,19 @@ async fn dump_database_job(
     }))
 }
 
+pub async fn database_sql_capabilities(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<Option<crate::drivers::driver_trait::DatabaseSqlCapabilities>, String> {
+    let (driver, params) =
+        super::connections::resolve_saved_connection_params(runtime, session_id, connection_id)?;
+    let drv = crate::drivers::registry::get_driver(&driver)
+        .await
+        .ok_or_else(|| format!("Driver {driver} unavailable"))?;
+    drv.get_database_sql_capabilities(&params).await
+}
+
 pub async fn import_database(
     runtime: &RuntimeContext,
     state: &DumpCancellationState,
@@ -301,13 +506,15 @@ pub async fn import_database(
     source: ImportSource,
     schema: Option<String>,
     database: Option<String>,
+    create_database: bool,
 ) -> Result<(), String> {
+    crate::application::read_only::ensure_writable(runtime, &connection_id)?;
     let (driver, mut params) =
         super::connections::resolve_saved_connection_params(runtime, session_id, &connection_id)?;
     if let Some(database) = database.filter(|database| !database.is_empty()) {
         params.database = crate::models::DatabaseSelection::Single(database);
     }
-    let (file_path, is_zip, claimed_upload) = resolve_import_source(runtime, source)?;
+    let (file_path, file_name, claimed_upload) = resolve_import_source(runtime, source)?;
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
     let task = tokio::spawn(async move {
@@ -316,11 +523,12 @@ pub async fn import_database(
             &runtime_for_task,
             session_id,
             &file_path,
-            is_zip,
+            &file_name,
             &connection_for_task,
             &params,
             &driver,
             schema.as_deref(),
+            create_database,
         )
         .await
     });
@@ -375,12 +583,16 @@ pub fn cancel_session_jobs(state: &DumpCancellationState, session_id: Uuid) {
     for handle in pending {
         handle.abort();
     }
+    super::table_row_transfers::cancel_session_transfers(state, session_id);
 }
 
 #[derive(Clone, Copy)]
 pub enum JobKind {
     Dump,
     Import,
+    /// "Import table from SQL", kept apart from database imports so the two
+    /// never cancel each other on the same connection.
+    TableImport,
 }
 
 impl JobKind {
@@ -388,6 +600,7 @@ impl JobKind {
         match self {
             Self::Dump => "dump",
             Self::Import => "import",
+            Self::TableImport => "table import",
         }
     }
 }
@@ -402,7 +615,73 @@ async fn write_dump(
     schema: Option<&str>,
     options: &DumpOptions,
 ) -> Result<(), String> {
-    let file = File::create(file_path).map_err(|error| error.to_string())?;
+    let pending = file_path.with_file_name(format!(".tabularis-dump-{}.tmp", Uuid::new_v4()));
+    let mut open = fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let file = open.open(&pending).map_err(|error| error.to_string())?;
+    let _cleanup = TemporaryFile::new(pending.clone());
+    // Probe before connection specialization, which may execute database triggers.
+    drop(file);
+    let drv = crate::drivers::registry::get_driver(driver)
+        .await
+        .ok_or_else(|| format!("Driver {driver} unavailable"))?;
+    let resolved = if is_sql_dump_request(options) {
+        ResolvedDumpFormat {
+            native: false,
+            extension: "sql".into(),
+        }
+    } else {
+        let capabilities = drv.get_database_sql_capabilities(params).await?;
+        resolve_dump_format(options, capabilities.as_ref())?
+    };
+    let native_backup = resolved.native;
+    if let Some(result) = drv
+        .export_database_sql(
+            params,
+            pending.to_str().ok_or("Invalid dump path")?,
+            options,
+        )
+        .await?
+    {
+        if fs::metadata(&pending)
+            .map_err(|error| error.to_string())?
+            .len()
+            == 0
+        {
+            return Err("Plugin returned an empty database dump".into());
+        }
+        fs::rename(&pending, file_path).map_err(|error| error.to_string())?;
+        emit_progress(
+            runtime,
+            session_id,
+            "dump_progress",
+            &DumpProgress {
+                connection_id: connection_id.into(),
+                tables_processed: result.tables,
+                total_tables: result.tables,
+                percentage: 100.0,
+                current_operation: if native_backup {
+                    "Native backup complete".into()
+                } else {
+                    format!("Exported {} rows", result.rows)
+                },
+            },
+        );
+        return Ok(());
+    }
+    if native_backup {
+        return Err("The driver did not produce the requested native backup".into());
+    }
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&pending)
+        .map_err(|error| error.to_string())?;
     let mut writer = BufWriter::new(file);
     writeln!(writer, "-- Tabularis Dump").map_err(|error| error.to_string())?;
     let database_label = if session_id.is_some() {
@@ -490,6 +769,8 @@ async fn write_dump(
         );
     }
     writer.flush().map_err(|error| error.to_string())?;
+    drop(writer);
+    fs::rename(&pending, file_path).map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -503,100 +784,204 @@ async fn export_table_data(
     schema: Option<&str>,
 ) -> Result<(), String> {
     let query = format!("SELECT * FROM {}", dialect.table_ref(schema, table));
+    if !drv.manifest().is_builtin {
+        return export_plugin_table_data(writer, drv, params, dialect, table, schema, &query).await;
+    }
+    let mut batch = Vec::new();
+    stream_sql_rows(drv, params, driver, &query, table, schema, |_, cells| {
+        let values = cells
+            .into_iter()
+            .map(|cell| cell.render(dialect))
+            .collect::<Vec<_>>();
+        write_insert_batch(writer, dialect, schema, table, &mut batch, values)
+    })
+    .await?;
+    flush_insert_batch(writer, dialect, schema, table, &mut batch)
+}
+
+async fn export_plugin_table_data(
+    writer: &mut BufWriter<File>,
+    drv: &Arc<dyn DatabaseDriver>,
+    params: &ConnectionParams,
+    dialect: &DumpDialect,
+    table: &str,
+    schema: Option<&str>,
+    query: &str,
+) -> Result<(), String> {
+    let mut page = 1;
+    let mut plugin_renderer = true;
+    let mut json_columns = None;
+    let mut batch = Vec::new();
+    loop {
+        let result = if params.read_only {
+            super::read_only::execute_query(drv.as_ref(), params, query, Some(1000), page, schema)
+                .await?
+        } else {
+            drv.execute_query(params, query, Some(1000), page, schema)
+                .await?
+        };
+        let fetched = result.rows.len() as u32;
+        for rows in result.rows.chunks(100) {
+            if plugin_renderer {
+                match drv
+                    .render_insert_statements(table, schema, &result.columns, rows)
+                    .await?
+                {
+                    Some(statements) => {
+                        for statement in statements {
+                            writeln!(
+                                writer,
+                                "{}",
+                                crate::table_sql::terminate_statements(&statement)
+                            )
+                            .map_err(|error| error.to_string())?;
+                        }
+                        continue;
+                    }
+                    None => plugin_renderer = false,
+                }
+            }
+            let names = match &json_columns {
+                Some(names) => names,
+                None => json_columns.insert(json_column_names(
+                    &drv.get_columns(params, table, schema).await?,
+                )),
+            };
+            for row in rows {
+                let values = plugin_row_cells(row.clone(), &result.columns, names)
+                    .into_iter()
+                    .map(|cell| cell.render(dialect))
+                    .collect();
+                write_insert_batch(writer, dialect, schema, table, &mut batch, values)?;
+            }
+        }
+        if fetched == 0 || !plugin_dump_has_more(result.pagination, fetched, 1000) {
+            break;
+        }
+        page += 1;
+    }
+    flush_insert_batch(writer, dialect, schema, table, &mut batch)
+}
+
+/// One value read for a SQL export, with whether its column holds JSON:
+/// such values are parsed by the extractors and must be written back as
+/// JSON literals rather than as their string content.
+pub(crate) struct SqlCell {
+    pub value: serde_json::Value,
+    pub is_json: bool,
+}
+
+impl SqlCell {
+    pub(crate) fn render(self, dialect: &DumpDialect) -> String {
+        if self.is_json {
+            dialect.escape_json_value(self.value)
+        } else {
+            dialect.escape_value(self.value)
+        }
+    }
+}
+
+/// Rows between two forced yields. A driver stream with rows already
+/// buffered never waits, so without a yield the task would never reach a
+/// point where an abort (an export's cancel) can take effect.
+const ROWS_PER_YIELD: u64 = 256;
+
+async fn yield_every_rows(streamed: &mut u64) {
+    *streamed += 1;
+    if *streamed % ROWS_PER_YIELD == 0 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Streams the rows of `query` (a `SELECT` over `table`) one at a time, so
+/// memory stays flat whatever the table size. Built-in drivers stream
+/// natively; plugin drivers are paged through `execute_query`. `on_row`
+/// gets the result's column names and the row's cells.
+pub(crate) async fn stream_sql_rows<F>(
+    drv: &Arc<dyn DatabaseDriver>,
+    params: &ConnectionParams,
+    driver: &str,
+    query: &str,
+    table: &str,
+    schema: Option<&str>,
+    mut on_row: F,
+) -> Result<(), String>
+where
+    F: FnMut(&[String], Vec<SqlCell>) -> Result<(), String>,
+{
+    // Built-in pools enforce the saved read-only policy at connection setup,
+    // so both modes retain native streaming and type-aware cell extraction.
     match driver {
         "mysql" => {
+            use sqlx::{Column, TypeInfo};
             let pool = get_mysql_pool(params).await?;
-            let mut rows = sqlx::query(&query).fetch(&pool);
-            let mut batch = Vec::new();
+            let mut rows = sqlx::query(query).fetch(&pool);
+            let mut streamed = 0u64;
+            let mut columns: Option<Vec<String>> = None;
             while let Some(row) = rows.try_next().await.map_err(|error| error.to_string())? {
-                let values = (0..row.columns().len())
-                    .map(|index| {
-                        use sqlx::{Column, TypeInfo};
-                        let value = mysql::extract::extract_value(&row, index, None);
-                        // JSON columns are extracted as parsed values and must be
-                        // written back as JSON literals, not as their string content.
-                        if row.column(index).type_info().name() == "JSON" {
-                            dialect.escape_json_value(value)
-                        } else {
-                            dialect.escape_value(value)
-                        }
+                let names = columns.get_or_insert_with(|| {
+                    row.columns().iter().map(|c| c.name().to_string()).collect()
+                });
+                let cells = (0..row.columns().len())
+                    .map(|index| SqlCell {
+                        value: mysql::extract::extract_value(&row, index, None),
+                        is_json: row.column(index).type_info().name() == "JSON",
                     })
                     .collect::<Vec<_>>();
-                write_insert_batch(writer, dialect, schema, table, &mut batch, values)?;
+                on_row(names, cells)?;
+                yield_every_rows(&mut streamed).await;
             }
-            flush_insert_batch(writer, dialect, schema, table, &mut batch)?;
-        }
-        "postgres" => {
-            let pool = get_postgres_pool(params).await?;
-            let client = pool.get().await.map_err(|error| error.to_string())?;
-            let query_params: Vec<i32> = Vec::new();
-            let mut rows = std::pin::pin!(client
-                .query_raw(&query, &query_params)
-                .await
-                .map_err(|error| error.to_string())?);
-            let mut batch = Vec::new();
-            while let Some(row) = rows.try_next().await.map_err(|error| error.to_string())? {
-                let values = (0..row.columns().len())
-                    .map(|index| {
-                        let value = postgres::extract::extract_value(&row, index, None);
-                        let column_type = row.columns()[index].type_();
-                        if *column_type == tokio_postgres::types::Type::JSON
-                            || *column_type == tokio_postgres::types::Type::JSONB
-                        {
-                            dialect.escape_json_value(value)
-                        } else {
-                            dialect.escape_value(value)
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                write_insert_batch(writer, dialect, schema, table, &mut batch, values)?;
-            }
-            flush_insert_batch(writer, dialect, schema, table, &mut batch)?;
         }
         "sqlite" => {
+            use sqlx::Column;
             let pool = get_sqlite_pool(params).await?;
-            let mut rows = sqlx::query(&query).fetch(&pool);
-            let mut batch = Vec::new();
+            let mut rows = sqlx::query(query).fetch(&pool);
+            let mut streamed = 0u64;
+            let mut columns: Option<Vec<String>> = None;
             while let Some(row) = rows.try_next().await.map_err(|error| error.to_string())? {
-                let values = (0..row.columns().len())
-                    .map(|index| {
-                        dialect.escape_value(sqlite::extract::extract_value(&row, index, None))
+                let names = columns.get_or_insert_with(|| {
+                    row.columns().iter().map(|c| c.name().to_string()).collect()
+                });
+                let cells = (0..row.columns().len())
+                    .map(|index| SqlCell {
+                        value: sqlite::extract::extract_value(&row, index, None),
+                        is_json: false,
                     })
                     .collect::<Vec<_>>();
-                write_insert_batch(writer, dialect, schema, table, &mut batch, values)?;
+                on_row(names, cells)?;
+                yield_every_rows(&mut streamed).await;
             }
-            flush_insert_batch(writer, dialect, schema, table, &mut batch)?;
         }
         _ => {
             // Already scoped: `None` for a plugin without schemas, whose
             // "schema" RPC parameter may mean something else entirely.
-            let fallback_schema = schema;
-            let json_columns =
-                json_column_names(&drv.get_columns(params, table, fallback_schema).await?);
-            let mut batch = Vec::new();
+            let json_columns = json_column_names(&drv.get_columns(params, table, schema).await?);
             let mut page = 1u32;
             loop {
-                let result = drv
-                    .execute_query(params, &query, Some(1000), page, fallback_schema)
-                    .await?;
+                let result = if params.read_only {
+                    super::read_only::execute_query(
+                        drv.as_ref(),
+                        params,
+                        query,
+                        Some(1000),
+                        page,
+                        schema,
+                    )
+                    .await?
+                } else {
+                    drv.execute_query(params, query, Some(1000), page, schema)
+                        .await?
+                };
                 let fetched = result.rows.len() as u32;
                 for row in result.rows {
-                    batch.push(format_row_values(
-                        row,
-                        &result.columns,
-                        &json_columns,
-                        dialect,
-                    ));
-                    if batch.len() >= 100 {
-                        flush_insert_batch(writer, dialect, schema, table, &mut batch)?;
-                    }
+                    let cells = plugin_row_cells(row, &result.columns, &json_columns);
+                    on_row(&result.columns, cells)?;
                 }
                 if fetched == 0 || !plugin_dump_has_more(result.pagination, fetched, 1000) {
                     break;
                 }
                 page += 1;
             }
-            flush_insert_batch(writer, dialect, schema, table, &mut batch)?;
         }
     }
     Ok(())
@@ -648,7 +1033,11 @@ fn flush_insert_batch(
 /// pattern for the same "driver doesn't report pagination" gap: it may
 /// cost one extra empty-page fetch when a table's row count is an exact
 /// multiple of the page size, but it never drops rows.
-fn plugin_dump_has_more(pagination: Option<Pagination>, fetched: u32, page_size: u32) -> bool {
+pub(crate) fn plugin_dump_has_more(
+    pagination: Option<Pagination>,
+    fetched: u32,
+    page_size: u32,
+) -> bool {
     pagination
         .map(|p| p.has_more)
         .unwrap_or(fetched >= page_size)
@@ -662,7 +1051,7 @@ fn plugin_dump_has_more(pagination: Option<Pagination>, fetched: u32, page_size:
 /// directly), `QueryResult` only carries column *names*, so a JSON column
 /// can't be told apart from a plain text column by inspecting a cell's
 /// value alone — both arrive as a `serde_json::Value::String`.
-fn json_column_names(columns: &[TableColumn]) -> HashSet<String> {
+pub(crate) fn json_column_names(columns: &[TableColumn]) -> HashSet<String> {
     columns
         .iter()
         .filter(|c| {
@@ -673,25 +1062,35 @@ fn json_column_names(columns: &[TableColumn]) -> HashSet<String> {
         .collect()
 }
 
+/// The cells of one row from the generic `execute_query` RPC. `columns`
+/// must be the same `QueryResult.columns` the row's values came from, in the
+/// same order.
+pub(crate) fn plugin_row_cells(
+    row: Vec<serde_json::Value>,
+    columns: &[String],
+    json_columns: &HashSet<String>,
+) -> Vec<SqlCell> {
+    row.into_iter()
+        .zip(columns.iter())
+        .map(|(value, name)| SqlCell {
+            value,
+            is_json: json_columns.contains(name),
+        })
+        .collect()
+}
+
 /// Formats one row from the generic `execute_query` RPC into a parenthesized
-/// SQL value list, e.g. `(1, 'Alice', NULL)`. `columns` must be the same
-/// `QueryResult.columns` the row's values came from, in the same order.
+/// SQL value list, e.g. `(1, 'Alice', NULL)`.
+#[cfg(test)]
 fn format_row_values(
     row: Vec<serde_json::Value>,
     columns: &[String],
     json_columns: &HashSet<String>,
     dialect: &DumpDialect,
 ) -> String {
-    let values: Vec<String> = row
+    let values: Vec<String> = plugin_row_cells(row, columns, json_columns)
         .into_iter()
-        .zip(columns.iter())
-        .map(|(val, col_name)| {
-            if json_columns.contains(col_name) {
-                dialect.escape_json_value(val)
-            } else {
-                dialect.escape_value(val)
-            }
-        })
+        .map(|cell| cell.render(dialect))
         .collect();
     format!("({})", values.join(", "))
 }
@@ -700,15 +1099,61 @@ async fn execute_import(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
     file_path: &Path,
-    is_zip: bool,
+    file_name: &str,
     connection_id: &str,
     params: &ConnectionParams,
     driver: &str,
     schema: Option<&str>,
+    create_database: bool,
 ) -> Result<(), String> {
+    let drv = crate::drivers::registry::get_driver(driver)
+        .await
+        .ok_or_else(|| format!("Driver {driver} unavailable"))?;
+    let mut archive = detect_import_archive(file_path, file_name)?;
+    // Only a plugin that offers whole-file transfers can take a gzip source
+    // as a file; everything else decompresses it while the statements run.
+    let capabilities = if archive == ImportArchive::Gzip && !drv.manifest().is_builtin {
+        drv.get_database_sql_capabilities(params).await?
+    } else {
+        None
+    };
+    // A plugin may declare a gzip-based native backup format: its own files
+    // reach it untouched, as every other native backup does.
+    if archive == ImportArchive::Gzip && is_native_backup_name(file_name, capabilities.as_ref()) {
+        archive = ImportArchive::None;
+    }
+    // Whole-file import reads a plain SQL path, so a gzip source is extracted
+    // for such a plugin like a zip.
+    let extract_gzip = capabilities.is_some();
     let file = File::open(file_path).map_err(|error| error.to_string())?;
-    let (reader, extracted_sql) = create_sql_reader(file, is_zip, runtime.paths.data_dir())?;
+    let (reader, extracted_sql) =
+        create_sql_reader(file, archive, extract_gzip, runtime.paths.data_dir())?;
     let _extracted_sql = extracted_sql;
+    let sql_path = _extracted_sql
+        .as_ref()
+        .map(|file| file.path.as_path())
+        .unwrap_or(file_path);
+    // A gzip source that is streamed has no plain SQL file to hand over.
+    let streamed_gzip = archive == ImportArchive::Gzip && _extracted_sql.is_none();
+    let whole_file = if streamed_gzip {
+        None
+    } else {
+        drv.import_database_sql(
+            params,
+            sql_path.to_str().ok_or("Invalid import path")?,
+            create_database,
+        )
+        .await?
+    };
+    if let Some(result) = whole_file {
+        emit_import_complete(runtime, session_id, connection_id, result.statements);
+        return Ok(());
+    }
+    if create_database {
+        return Err(
+            "This file or driver does not support creating a database during import".into(),
+        );
+    }
     let mut stream = SqlStatementStream::new(reader);
     emit_progress(
         runtime,
@@ -755,39 +1200,6 @@ async fn execute_import(
                     .execute(&mut *tx)
                     .await
                     .map_err(|error| error.to_string())?;
-            }
-            tx.commit().await.map_err(|error| error.to_string())?;
-            emit_import_complete(runtime, session_id, connection_id, executed);
-        }
-        "postgres" => {
-            let pool = get_postgres_pool(params).await?;
-            let mut client = pool.get().await.map_err(|error| error.to_string())?;
-            let tx = client
-                .transaction()
-                .await
-                .map_err(|error| error.to_string())?;
-            tx.execute(
-                &format!(
-                    "SET search_path TO \"{}\"",
-                    schema.unwrap_or("public").replace('"', "\"\"")
-                ),
-                &[],
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-            tx.execute("SET CONSTRAINTS ALL DEFERRED", &[])
-                .await
-                .map_err(|error| error.to_string())?;
-            tx.execute("SET LOCAL synchronous_commit=OFF", &[])
-                .await
-                .map_err(|error| error.to_string())?;
-            let mut executed = 0;
-            while let Some(statement) = stream.next_statement()? {
-                tx.execute(&statement, &[])
-                    .await
-                    .map_err(|error| statement_error(executed, error, &statement))?;
-                executed += 1;
-                emit_import_interval(runtime, session_id, connection_id, executed);
             }
             tx.commit().await.map_err(|error| error.to_string())?;
             emit_import_complete(runtime, session_id, connection_id, executed);
@@ -883,25 +1295,43 @@ fn statement_error(executed: usize, error: impl std::fmt::Display, statement: &s
 struct SqlStatementStream<R: BufRead> {
     reader: R,
     current_statement: String,
-    line_buffer: String,
+    line_buffer: Vec<u8>,
+    /// Bound on one statement, its lines and the comment lines between
+    /// statements: a small compressed upload can decode to a single line of
+    /// any length, which would otherwise be buffered whole.
+    max_statement_bytes: u64,
 }
 
 impl<R: BufRead> SqlStatementStream<R> {
     fn new(reader: R) -> Self {
+        Self::with_limit(reader, super::file_transfers::MAX_FILE_TRANSFER_BYTES)
+    }
+
+    fn with_limit(reader: R, max_statement_bytes: u64) -> Self {
         Self {
             reader,
             current_statement: String::new(),
-            line_buffer: String::new(),
+            line_buffer: Vec::new(),
+            max_statement_bytes,
         }
     }
 
     fn next_statement(&mut self) -> Result<Option<String>, String> {
         loop {
             self.line_buffer.clear();
-            let read = self
-                .reader
-                .read_line(&mut self.line_buffer)
+            let remaining = self
+                .max_statement_bytes
+                .saturating_sub(self.current_statement.len() as u64);
+            let read = (&mut self.reader)
+                .take(remaining.saturating_add(1))
+                .read_until(b'\n', &mut self.line_buffer)
                 .map_err(|error| error.to_string())?;
+            if read as u64 > remaining {
+                return Err(format!(
+                    "A statement or line in the SQL file exceeds the {} byte import limit",
+                    self.max_statement_bytes
+                ));
+            }
             if read == 0 {
                 if self.current_statement.trim().is_empty() {
                     return Ok(None);
@@ -912,11 +1342,13 @@ impl<R: BufRead> SqlStatementStream<R> {
                         .to_string(),
                 ));
             }
-            let trimmed = self.line_buffer.trim();
+            let line = std::str::from_utf8(&self.line_buffer)
+                .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
+            let trimmed = line.trim();
             if trimmed.starts_with("--") || trimmed.is_empty() {
                 continue;
             }
-            self.current_statement.push_str(&self.line_buffer);
+            self.current_statement.push_str(line);
             if trimmed.ends_with(';') {
                 return Ok(Some(
                     std::mem::take(&mut self.current_statement)
@@ -928,52 +1360,143 @@ impl<R: BufRead> SqlStatementStream<R> {
     }
 }
 
-fn create_sql_reader(
-    file: File,
-    is_zip: bool,
-    data_dir: &Path,
-) -> Result<(Box<dyn BufRead + Send>, Option<TemporaryFile>), String> {
-    if !is_zip {
-        return Ok((Box::new(BufReader::with_capacity(128 * 1024, file)), None));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImportArchive {
+    None,
+    Zip,
+    Gzip,
+}
+
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// A `.zip` name means a zip archive; a `.gz` name or the gzip magic bytes
+/// mean a gzip-compressed script, whatever the file is called.
+fn detect_import_archive(path: &Path, file_name: &str) -> Result<ImportArchive, String> {
+    let name = file_name.to_ascii_lowercase();
+    if name.ends_with(".zip") {
+        return Ok(ImportArchive::Zip);
     }
-    let mut archive =
-        ZipArchive::new(file).map_err(|error| format!("Failed to open zip: {error}"))?;
-    for index in 0..archive.len() {
-        let zipped = archive.by_index(index).map_err(|error| error.to_string())?;
-        if zipped.name().to_ascii_lowercase().ends_with(".sql") {
-            let directory = data_dir.join("database-import-jobs");
-            create_private_directory(&directory)?;
-            let path = directory.join(format!(".extracted-{}.sql", Uuid::new_v4()));
-            let guard = TemporaryFile::new(path.clone());
-            let mut extracted = File::create(&path).map_err(|error| error.to_string())?;
-            let max_bytes = super::file_transfers::MAX_FILE_TRANSFER_BYTES;
-            let copied = std::io::copy(&mut zipped.take(max_bytes + 1), &mut extracted)
-                .map_err(|error| error.to_string())?;
-            extracted.flush().map_err(|error| error.to_string())?;
-            if copied > max_bytes {
-                return Err(format!(
-                    "Extracted SQL exceeds the {max_bytes} byte import limit"
-                ));
-            }
-            drop(extracted);
-            let reader = File::open(&path).map_err(|error| error.to_string())?;
-            return Ok((
-                Box::new(BufReader::with_capacity(128 * 1024, reader)),
-                Some(guard),
-            ));
+    if name.ends_with(".gz") {
+        return Ok(ImportArchive::Gzip);
+    }
+    let mut magic = [0u8; 2];
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let mut read = 0;
+    while read < magic.len() {
+        match file.read(&mut magic[read..]) {
+            Ok(0) => break,
+            Ok(count) => read += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.to_string()),
         }
     }
-    Err("No .sql file found in zip archive".to_string())
+    Ok(if read == magic.len() && magic == GZIP_MAGIC {
+        ImportArchive::Gzip
+    } else {
+        ImportArchive::None
+    })
+}
+
+fn is_native_backup_name(file_name: &str, capabilities: Option<&DatabaseSqlCapabilities>) -> bool {
+    capabilities
+        .and_then(|capabilities| capabilities.native_backup.as_ref())
+        .and_then(|native| file_extension(&native.extension).ok())
+        .is_some_and(|extension| {
+            file_name
+                .to_ascii_lowercase()
+                .ends_with(&format!(".{}", extension.to_ascii_lowercase()))
+        })
+}
+
+/// Decompresses a gzip stream and names a corrupt or truncated archive as
+/// such, instead of surfacing the decoder's bare I/O error.
+struct GzipSqlReader<R: BufRead> {
+    decoder: MultiGzDecoder<R>,
+}
+
+impl<R: BufRead> Read for GzipSqlReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.decoder.read(buffer).map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("The gzip archive is corrupt or truncated: {error}"),
+            )
+        })
+    }
+}
+
+fn gzip_reader<R: Read>(reader: R) -> GzipSqlReader<BufReader<R>> {
+    GzipSqlReader {
+        decoder: MultiGzDecoder::new(BufReader::with_capacity(128 * 1024, reader)),
+    }
+}
+
+fn create_sql_reader(
+    file: File,
+    archive: ImportArchive,
+    extract_gzip: bool,
+    data_dir: &Path,
+) -> Result<(Box<dyn BufRead + Send>, Option<TemporaryFile>), String> {
+    match archive {
+        ImportArchive::None => Ok((Box::new(BufReader::with_capacity(128 * 1024, file)), None)),
+        ImportArchive::Gzip if !extract_gzip => Ok((
+            Box::new(BufReader::with_capacity(128 * 1024, gzip_reader(file))),
+            None,
+        )),
+        ImportArchive::Gzip => extract_sql(gzip_reader(file), data_dir),
+        ImportArchive::Zip => {
+            let mut archive =
+                ZipArchive::new(file).map_err(|error| format!("Failed to open zip: {error}"))?;
+            for index in 0..archive.len() {
+                let zipped = archive.by_index(index).map_err(|error| error.to_string())?;
+                if zipped.name().to_ascii_lowercase().ends_with(".sql") {
+                    return extract_sql(zipped, data_dir);
+                }
+            }
+            Err("No .sql file found in zip archive".to_string())
+        }
+    }
+}
+
+/// Writes a decompressed script to a private file the guard removes, also
+/// when the archive turns out corrupt halfway through.
+fn extract_sql<R: Read>(
+    source: R,
+    data_dir: &Path,
+) -> Result<(Box<dyn BufRead + Send>, Option<TemporaryFile>), String> {
+    let directory = data_dir.join("database-import-jobs");
+    create_private_directory(&directory)?;
+    let path = directory.join(format!(".extracted-{}.sql", Uuid::new_v4()));
+    let guard = TemporaryFile::new(path.clone());
+    let mut extracted = File::create(&path).map_err(|error| error.to_string())?;
+    let max_bytes = super::file_transfers::MAX_FILE_TRANSFER_BYTES;
+    let copied = std::io::copy(&mut source.take(max_bytes + 1), &mut extracted)
+        .map_err(|error| error.to_string())?;
+    extracted.flush().map_err(|error| error.to_string())?;
+    if copied > max_bytes {
+        return Err(format!(
+            "Extracted SQL exceeds the {max_bytes} byte import limit"
+        ));
+    }
+    drop(extracted);
+    let reader = File::open(&path).map_err(|error| error.to_string())?;
+    Ok((
+        Box::new(BufReader::with_capacity(128 * 1024, reader)),
+        Some(guard),
+    ))
 }
 
 fn resolve_import_source(
     runtime: &RuntimeContext,
     source: ImportSource,
-) -> Result<(PathBuf, bool, Option<ClaimedUpload>), String> {
+) -> Result<(PathBuf, String, Option<ClaimedUpload>), String> {
     match source {
         ImportSource::ServerPath(path) => {
-            let is_zip = has_zip_extension(&path);
-            Ok((path, is_zip, None))
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Ok((path, file_name, None))
         }
         ImportSource::SessionUpload { owner, token } => {
             let claimed = FileTransferStore::new(runtime.paths.data_dir()).claim_upload(
@@ -981,23 +1504,13 @@ fn resolve_import_source(
                 &token,
                 DATABASE_IMPORT_PURPOSE,
             )?;
-            let is_zip = claimed
-                .metadata()
-                .file_name
-                .to_ascii_lowercase()
-                .ends_with(".zip");
-            Ok((claimed.path().to_path_buf(), is_zip, Some(claimed)))
+            let file_name = claimed.metadata().file_name.clone();
+            Ok((claimed.path().to_path_buf(), file_name, Some(claimed)))
         }
     }
 }
 
-fn has_zip_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
-}
-
-fn emit_progress<T: Serialize>(
+pub(crate) fn emit_progress<T: Serialize>(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
     event: &str,
@@ -1021,14 +1534,14 @@ fn percentage(processed: usize, total: usize) -> f32 {
     }
 }
 
-fn job_key(session_id: Option<Uuid>, kind: JobKind, connection_id: &str) -> String {
+pub(crate) fn job_key(session_id: Option<Uuid>, kind: JobKind, connection_id: &str) -> String {
     match session_id {
         Some(session_id) => format!("web:{session_id}:{}:{connection_id}", kind.label()),
         None => format!("desktop:{}:{connection_id}", kind.label()),
     }
 }
 
-fn join_job<T>(
+pub(crate) fn join_job<T>(
     result: Result<Result<T, String>, tokio::task::JoinError>,
     label: &str,
 ) -> Result<T, String> {
@@ -1083,7 +1596,7 @@ impl Drop for TemporaryFile {
     }
 }
 
-struct JobRegistration {
+pub(crate) struct JobRegistration {
     handles: Arc<Mutex<AbortHandleMap>>,
     key: String,
     handle: Arc<tokio::task::AbortHandle>,
@@ -1091,7 +1604,7 @@ struct JobRegistration {
 }
 
 impl JobRegistration {
-    fn new(
+    pub(crate) fn new(
         handles: Arc<Mutex<AbortHandleMap>>,
         key: String,
         handle: Arc<tokio::task::AbortHandle>,
@@ -1105,7 +1618,7 @@ impl JobRegistration {
         }
     }
 
-    fn complete(&mut self) {
+    pub(crate) fn complete(&mut self) {
         unregister_abort_handle(&self.handles, &self.key, &self.handle);
         self.completed = true;
     }

@@ -14,19 +14,22 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import {ResultEntryContent} from './ResultEntryContent';
+import {HiddenColumnsIndicator} from './HiddenColumnsIndicator';
 import type {DataGridCommandTarget} from './DataGrid';
 import {PaginationControls} from './PaginationControls';
 import {ResizeHandle} from '@/components/notebook/ResizeHandle';
 import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
+import {useHiddenColumns} from '@/hooks/useHiddenColumns';
 import {onActivationKey} from '@/utils/keyboardEvents';
 import {getEntryDisplayLabel, getStackedGridHeight} from '@/utils/multiResult';
 import type {QueryResultEntry} from '@/types/editor';
+import type {CopyFormat} from '@/utils/clipboard';
 
 interface StackedResultItemProps {
     entry: QueryResultEntry;
     connectionId: string | null;
-    copyFormat: 'csv' | 'json' | 'sql-insert' | 'markdown';
+    copyFormat: CopyFormat;
     csvDelimiter: string;
     csvIncludeHeaders: boolean;
     collapsed: boolean;
@@ -42,6 +45,8 @@ interface StackedResultItemProps {
     commandTargetRef?: Ref<DataGridCommandTarget>;
     initialScrollTop?: number;
     onScrollTopChange?: (scrollTop: number) => void;
+    /** Height of a grid row for the row density setting; sizes the stacked grid. */
+    rowHeight?: number;
 }
 
 export function StackedResultItem({
@@ -63,6 +68,7 @@ export function StackedResultItem({
     commandTargetRef,
     initialScrollTop,
     onScrollTopChange,
+    rowHeight,
 }: StackedResultItemProps) {
     const {t} = useTranslation();
     const [queryExpanded, setQueryExpanded] = useState(false);
@@ -72,7 +78,9 @@ export function StackedResultItem({
     const inputRef = useRef<HTMLInputElement>(null);
 
     const rowCount = entry.result?.rows.length ?? 0;
-    const autoHeight = entry.result ? getStackedGridHeight(rowCount) : 120;
+    // The grid below hides them; the header shows how many (#1299).
+    const hiddenColumns = useHiddenColumns(entry.id, entry.result?.columns ?? []);
+    const autoHeight = entry.result ? getStackedGridHeight(rowCount, undefined, rowHeight) : 120;
     const [userHeight, setUserHeight] = useState<number | null>(null);
     const gridHeight = userHeight ?? autoHeight;
 
@@ -256,6 +264,13 @@ export function StackedResultItem({
                 {/* Inline summary when collapsed or always */}
                 {hasResult && (
                     <div className="flex items-center gap-2 min-w-0">
+                        {!collapsed && (
+                            <HiddenColumnsIndicator
+                                columns={entry.result!.columns}
+                                hidden={hiddenColumns.hidden}
+                                onChange={hiddenColumns.setHidden}
+                            />
+                        )}
                         {entry.result!.pagination?.has_more && (
                             <span className="px-1.5 py-0.5 bg-accent-warning/15 text-accent-warning rounded text-[10px] font-semibold uppercase tracking-wide border border-accent-warning/50 whitespace-nowrap shrink-0">
                                 {t('editor.autoPaginated')}
@@ -368,6 +383,7 @@ export function StackedResultItem({
                                     initialScrollTop={initialScrollTop}
                                     onScrollTopChange={onScrollTopChange}
                                     onCopyAllRows={onCopyAllRows}
+                                    rowHeight={rowHeight}
                                     compact
                                 />
                             </div>

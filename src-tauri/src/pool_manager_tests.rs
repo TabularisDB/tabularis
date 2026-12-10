@@ -2,12 +2,14 @@
 mod tests {
     use crate::models::{ConnectionParams, DatabaseSelection};
     use crate::pool_manager::{
-        build_connection_key, build_mysql_options, connection_pool_prefix, format_error_chain,
-        is_pipes_as_concat_unsupported, postgres_pool_max_size_from_value,
-        remove_pools_with_prefix, DEFAULT_POSTGRES_POOL_MAX_SIZE,
+        build_connection_key, build_mysql_options, connect_timeout, connection_pool_prefix,
+        format_error_chain, is_pipes_as_concat_unsupported, mysql_connect_timeout,
+        mysql_idle_needs_ping, query_timeout, remove_pools_with_prefix, with_connect_timeout,
+        MYSQL_PING_AFTER_IDLE,
     };
     use sqlx::mysql::MySqlSslMode;
     use std::collections::HashMap;
+    use std::time::Duration;
 
     fn connection_params(driver: &str, ssl_mode: Option<&str>) -> ConnectionParams {
         ConnectionParams {
@@ -41,6 +43,20 @@ mod tests {
 
     fn mysql_params(ssl_mode: &str) -> ConnectionParams {
         connection_params("mysql", Some(ssl_mode))
+    }
+
+    #[test]
+    fn mysql_connection_used_a_moment_ago_goes_out_without_a_ping() {
+        assert!(!mysql_idle_needs_ping(Duration::ZERO));
+        assert!(!mysql_idle_needs_ping(
+            MYSQL_PING_AFTER_IDLE - Duration::from_millis(1)
+        ));
+    }
+
+    #[test]
+    fn mysql_connection_left_idle_is_pinged_before_use() {
+        assert!(mysql_idle_needs_ping(MYSQL_PING_AFTER_IDLE));
+        assert!(mysql_idle_needs_ping(Duration::from_secs(3600)));
     }
 
     #[test]
@@ -88,17 +104,6 @@ mod tests {
     }
 
     #[test]
-    fn postgres_pool_key_changes_when_ssl_mode_changes() {
-        let required = connection_params("postgres", Some("require"));
-        let disabled = connection_params("postgres", Some("disable"));
-
-        assert_ne!(
-            build_connection_key(&required, Some("conn-1")),
-            build_connection_key(&disabled, Some("conn-1"))
-        );
-    }
-
-    #[test]
     fn connection_pool_prefix_matches_every_database_for_a_connection() {
         // The prefix matches both the primary pool key and per-database override
         // keys, which embed a different database after the connection id.
@@ -135,54 +140,6 @@ mod tests {
     }
 
     #[test]
-    fn postgres_pool_key_with_tls_suffix_starts_with_connection_prefix() {
-        // A Postgres key appends a `:ssl:...` TLS suffix after the database.
-        // The connection prefix (which ends at the connection id) must still
-        // match it, so `close_pools_for_connection_id` closes TLS-keyed pools.
-        let params = connection_params("postgres", Some("require"));
-        let prefix = connection_pool_prefix("postgres", "conn-1");
-        let primary_key = build_connection_key(&params, Some("conn-1"));
-
-        let mut overridden = params.clone();
-        overridden.database = DatabaseSelection::Single("other_db".to_string());
-        let override_key = build_connection_key(&overridden, Some("conn-1"));
-
-        assert!(
-            primary_key.starts_with(&prefix),
-            "primary key {primary_key} should start with prefix {prefix}"
-        );
-        assert!(
-            override_key.starts_with(&prefix),
-            "override key {override_key} should start with prefix {prefix}"
-        );
-    }
-
-    #[test]
-    fn postgres_pool_key_with_startup_script_starts_with_connection_prefix() {
-        // A startup script appends a `:startup:<hash>` suffix after the TLS
-        // suffix. The connection prefix must still match it, so
-        // `close_pools_for_connection_id` closes pools whose keys carry a
-        // startup-script digest.
-        let mut params = connection_params("postgres", Some("require"));
-        params.startup_script = Some("SET app.bypass_rls = 'on';".to_string());
-        let prefix = connection_pool_prefix("postgres", "conn-1");
-        let primary_key = build_connection_key(&params, Some("conn-1"));
-
-        let mut overridden = params.clone();
-        overridden.database = DatabaseSelection::Single("other_db".to_string());
-        let override_key = build_connection_key(&overridden, Some("conn-1"));
-
-        assert!(
-            primary_key.starts_with(&prefix),
-            "primary key {primary_key} should start with prefix {prefix}"
-        );
-        assert!(
-            override_key.starts_with(&prefix),
-            "override key {override_key} should start with prefix {prefix}"
-        );
-    }
-
-    #[test]
     fn remove_pools_with_prefix_collects_only_matching_keys() {
         let mut pools: HashMap<String, i32> = HashMap::new();
         pools.insert("mysql:conn:1:db_a".to_string(), 1);
@@ -205,98 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn postgres_pool_key_changes_when_ssl_ca_changes() {
-        let without_ca = connection_params("postgres", Some("verify-ca"));
-        let mut with_ca = connection_params("postgres", Some("verify-ca"));
-        with_ca.ssl_ca = Some("/tmp/postgres-ca.pem".to_string());
-
-        assert_ne!(
-            build_connection_key(&without_ca, Some("conn-1")),
-            build_connection_key(&with_ca, Some("conn-1"))
-        );
-    }
-
-    #[test]
-    fn postgres_pool_key_changes_when_ssl_cert_or_key_changes() {
-        let base = connection_params("postgres", Some("require"));
-        let mut with_cert = connection_params("postgres", Some("require"));
-        with_cert.ssl_cert = Some("/tmp/client-cert.pem".to_string());
-        let mut with_key = connection_params("postgres", Some("require"));
-        with_key.ssl_key = Some("/tmp/client-key.pem".to_string());
-
-        assert_ne!(
-            build_connection_key(&base, Some("conn-1")),
-            build_connection_key(&with_cert, Some("conn-1"))
-        );
-        assert_ne!(
-            build_connection_key(&base, Some("conn-1")),
-            build_connection_key(&with_key, Some("conn-1"))
-        );
-        assert_ne!(
-            build_connection_key(&with_cert, Some("conn-1")),
-            build_connection_key(&with_key, Some("conn-1"))
-        );
-    }
-
-    #[test]
-    fn postgres_pool_max_size_defaults_without_setting() {
-        assert_eq!(
-            postgres_pool_max_size_from_value(None),
-            DEFAULT_POSTGRES_POOL_MAX_SIZE
-        );
-    }
-
-    #[test]
-    fn postgres_pool_max_size_accepts_numeric_and_string_settings() {
-        assert_eq!(
-            postgres_pool_max_size_from_value(Some(&serde_json::json!(1))),
-            1
-        );
-        assert_eq!(
-            postgres_pool_max_size_from_value(Some(&serde_json::json!("3"))),
-            3
-        );
-    }
-
-    #[test]
-    fn postgres_pool_max_size_ignores_invalid_or_zero_settings() {
-        assert_eq!(
-            postgres_pool_max_size_from_value(Some(&serde_json::json!(0))),
-            DEFAULT_POSTGRES_POOL_MAX_SIZE
-        );
-        assert_eq!(
-            postgres_pool_max_size_from_value(Some(&serde_json::json!("not-a-number"))),
-            DEFAULT_POSTGRES_POOL_MAX_SIZE
-        );
-    }
-
-    #[test]
-    fn postgres_pool_max_size_caps_oversized_settings() {
-        assert_eq!(
-            postgres_pool_max_size_from_value(Some(&serde_json::json!(10_000))),
-            64
-        );
-    }
-
-    #[test]
-    fn postgres_pool_key_ignores_ssl_cert_and_key_when_ssl_disabled() {
-        let base = connection_params("postgres", Some("disable"));
-        let mut with_cert = connection_params("postgres", Some("disable"));
-        with_cert.ssl_cert = Some("/tmp/client-cert.pem".to_string());
-        let mut with_key = connection_params("postgres", Some("disable"));
-        with_key.ssl_key = Some("/tmp/client-key.pem".to_string());
-
-        assert_eq!(
-            build_connection_key(&base, Some("conn-1")),
-            build_connection_key(&with_cert, Some("conn-1"))
-        );
-        assert_eq!(
-            build_connection_key(&base, Some("conn-1")),
-            build_connection_key(&with_key, Some("conn-1"))
-        );
-    }
-
-    #[test]
     fn sqlite_pool_key_ignores_tls_key_fields() {
         let required = connection_params("sqlite", Some("required"));
         let mut disabled = connection_params("sqlite", Some("disabled"));
@@ -309,34 +174,98 @@ mod tests {
     }
 
     #[test]
-    fn pool_key_changes_when_startup_script_changes() {
-        let none = connection_params("postgres", Some("require"));
-        let mut script_a = none.clone();
-        script_a.startup_script = Some("SET app.bypass_rls = 'on';".to_string());
-        let mut script_b = none.clone();
-        script_b.startup_script = Some("SET app.bypass_rls = 'off';".to_string());
+    fn connect_timeout_is_unset_for_none_and_zero() {
+        let mut params = connection_params("postgres", None);
+        assert_eq!(connect_timeout(&params), None);
 
-        let key_none = build_connection_key(&none, Some("conn-1"));
-        let key_a = build_connection_key(&script_a, Some("conn-1"));
-        let key_b = build_connection_key(&script_b, Some("conn-1"));
+        params.connect_timeout_secs = Some(0);
+        assert_eq!(connect_timeout(&params), None);
 
-        // A script changes the key, and different scripts differ — otherwise an
-        // edited startup script would silently reuse the old cached pool.
-        assert_ne!(key_none, key_a);
-        assert_ne!(key_a, key_b);
+        params.connect_timeout_secs = Some(7);
+        assert_eq!(connect_timeout(&params), Some(Duration::from_secs(7)));
     }
 
     #[test]
-    fn pool_key_ignores_blank_startup_script() {
-        let none = connection_params("postgres", Some("require"));
-        let mut blank = none.clone();
-        blank.startup_script = Some("   \n\t".to_string());
+    fn query_timeout_is_unset_for_none_and_zero() {
+        let mut params = connection_params("postgres", None);
+        assert_eq!(query_timeout(&params), None);
 
-        // Whitespace-only scripts are treated as absent (no hook runs), so they
-        // must not fragment the pool away from the no-script connection.
+        params.query_timeout_secs = Some(0);
+        assert_eq!(query_timeout(&params), None);
+
+        params.query_timeout_secs = Some(30);
+        assert_eq!(query_timeout(&params), Some(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn query_timeout_does_not_split_the_pool() {
+        let unset = connection_params("postgres", None);
+        let mut limited = unset.clone();
+        limited.query_timeout_secs = Some(30);
+
+        // Enforced per statement on the client, so both share one pool.
         assert_eq!(
-            build_connection_key(&none, Some("conn-1")),
-            build_connection_key(&blank, Some("conn-1"))
+            build_connection_key(&unset, Some("conn-1")),
+            build_connection_key(&limited, Some("conn-1"))
+        );
+    }
+
+    #[test]
+    fn mysql_connect_timeout_prefers_the_connection_value() {
+        let mut params = mysql_params("disabled");
+        let global = mysql_connect_timeout(&params);
+        assert!(global > Duration::ZERO);
+
+        params.connect_timeout_secs = Some(3);
+        assert_eq!(mysql_connect_timeout(&params), Duration::from_secs(3));
+
+        params.connect_timeout_secs = Some(0);
+        assert_eq!(mysql_connect_timeout(&params), global);
+    }
+
+    #[test]
+    fn pool_key_changes_only_when_connect_timeout_is_set() {
+        let none = connection_params("postgres", Some("require"));
+        let mut zero = none.clone();
+        zero.connect_timeout_secs = Some(0);
+        let mut five = none.clone();
+        five.connect_timeout_secs = Some(5);
+        let mut ten = none.clone();
+        ten.connect_timeout_secs = Some(10);
+
+        let key_none = build_connection_key(&none, Some("conn-1"));
+        assert_eq!(key_none, build_connection_key(&zero, Some("conn-1")));
+        assert_ne!(key_none, build_connection_key(&five, Some("conn-1")));
+        assert_ne!(
+            build_connection_key(&five, Some("conn-1")),
+            build_connection_key(&ten, Some("conn-1"))
+        );
+        assert!(build_connection_key(&five, Some("conn-1"))
+            .starts_with(&connection_pool_prefix("postgres", "conn-1")));
+    }
+
+    #[tokio::test]
+    async fn with_connect_timeout_fails_a_stalled_attempt() {
+        let mut params = connection_params("postgres", None);
+        params.connect_timeout_secs = Some(1);
+        let started = std::time::Instant::now();
+
+        let result =
+            with_connect_timeout(&params, std::future::pending::<Result<(), String>>()).await;
+
+        assert_eq!(result, Err("Connection timed out after 1 s".to_string()));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn with_connect_timeout_passes_results_through() {
+        let mut params = connection_params("postgres", None);
+        assert_eq!(with_connect_timeout(&params, async { Ok(1) }).await, Ok(1));
+
+        params.connect_timeout_secs = Some(5);
+        assert_eq!(
+            with_connect_timeout(&params, async { Err::<(), _>("refused".to_string()) }).await,
+            Err("refused".to_string())
         );
     }
 
@@ -479,8 +408,7 @@ mod tests {
         let options = build_mysql_options(&params, None).unwrap();
         let dbg = format!("{options:?}");
         assert!(
-            dbg.contains("pipes_as_concat: true")
-                && dbg.contains("no_engine_substitution: true"),
+            dbg.contains("pipes_as_concat: true") && dbg.contains("no_engine_substitution: true"),
             "expected forced sql_mode by default, got: {dbg}"
         );
     }
@@ -532,8 +460,7 @@ mod tests {
         let options = build_mysql_options(&params, None).unwrap();
         let dbg = format!("{options:?}");
         assert!(
-            dbg.contains("pipes_as_concat: false")
-                && dbg.contains("no_engine_substitution: false"),
+            dbg.contains("pipes_as_concat: false") && dbg.contains("no_engine_substitution: false"),
             "expected sql_mode forcing disabled, got: {dbg}"
         );
     }
@@ -621,8 +548,7 @@ mod tests {
 
         let err = build_mysql_options(&params, None).unwrap_err();
         assert!(
-            err.contains("IAM")
-                && (err.contains("TLS") || err.contains("SSL")),
+            err.contains("IAM") && (err.contains("TLS") || err.contains("SSL")),
             "expected IAM/SSL error, got: {}",
             err
         );
@@ -831,10 +757,8 @@ mod tests {
         // IAM auth + ssl_ca + required must: (a) escalate to VerifyCa, and
         // (b) still opt in to the cleartext plugin. Regression test for the
         // exact user scenario reported on 2026-06-23.
-        let mut params = mysql_params_with_ca(
-            "required",
-            "/Users/dperez/.ssh/rds-combined-ca-bundle.pem",
-        );
+        let mut params =
+            mysql_params_with_ca("required", "/Users/dperez/.ssh/rds-combined-ca-bundle.pem");
         params.use_iam_auth = Some(true);
         params.password = Some("fake-rds-auth-token".to_string());
         let opts = build_mysql_options(&params, None).expect("must build");
@@ -870,11 +794,6 @@ mod tests {
     //      the active `sqlx` feature is `tls-rustls-ring-native-roots`
     //      and not `tls-native-tls`, native-tls is unreachable from
     //      the build, so the bug cannot return.
-    //   3. The Postgres path keeps using `rustls-platform-verifier`
-    //      for `verify-full` so non-IAM users who rely on the OS
-    //      trust store (e.g. an internal CA pushed through MDM) keep
-    //      working — the switch for MySQL must not ripple into
-    //      Postgres.
     // -------------------------------------------------------------------
 
     /// Compile-time check that the MySQL TLS backend is rustls, not
@@ -958,6 +877,21 @@ mod tests {
         );
     }
 
+    /// With no Timezone setting, the options must not set `time_zone` at all,
+    /// so the server keeps its own default. Forcing `SYSTEM` made servers that
+    /// reject it (Apache Doris) refuse every connection (#1640). sqlx has no
+    /// getter for the option, so read it from the options' `Debug` output.
+    #[test]
+    fn mysql_options_leave_time_zone_to_the_server_by_default() {
+        let params = mysql_params("required");
+        let opts = build_mysql_options(&params, None).expect("must build");
+        let debug = format!("{opts:?}");
+        assert!(
+            debug.contains("timezone: None"),
+            "no time_zone may be sent without a Timezone setting; got: {debug}"
+        );
+    }
+
     /// Verify the `verify_identity` mode is preserved end-to-end. The
     /// reviewer explicitly asked for "explicit non-RDS regression
     /// testing (VerifyIdentity against an OS-trusted-CA server)".
@@ -985,10 +919,8 @@ mod tests {
     /// pre-signed RDS auth token.
     #[test]
     fn mysql_options_iam_escalation_preserved_under_rustls() {
-        let mut params = mysql_params_with_ca(
-            "required",
-            "/Users/dperez/.ssh/rds-combined-ca-bundle.pem",
-        );
+        let mut params =
+            mysql_params_with_ca("required", "/Users/dperez/.ssh/rds-combined-ca-bundle.pem");
         params.use_iam_auth = Some(true);
         params.password = Some("fake-rds-auth-token".to_string());
         let opts = build_mysql_options(&params, None).expect("must build");
@@ -1022,446 +954,6 @@ mod tests {
             "rustls ring provider has no cipher suites; the `ring` feature \
              is likely no longer enabled"
         );
-    }
-}
-
-#[cfg(test)]
-mod postgres_ssl_config_tests {
-    use crate::models::{ConnectionParams, DatabaseSelection};
-    use crate::pool_manager::build_postgres_configurations;
-    use tokio_postgres::config::SslMode as PgSslMode;
-
-    fn params_with_ssl(mode: &str) -> ConnectionParams {
-        ConnectionParams {
-            driver: "postgres".to_string(),
-            host: Some("localhost".to_string()),
-            port: Some(5432),
-            username: Some("test".to_string()),
-            password: Some("test".to_string()),
-            database: DatabaseSelection::Single("testdb".to_string()),
-            ssl_mode: Some(mode.to_string()),
-            ..Default::default()
-        }
-    }
-
-    fn params_no_ssl() -> ConnectionParams {
-        ConnectionParams {
-            driver: "postgres".to_string(),
-            host: Some("localhost".to_string()),
-            port: Some(5432),
-            username: Some("test".to_string()),
-            password: Some("test".to_string()),
-            database: DatabaseSelection::Single("testdb".to_string()),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn test_ssl_mode_disable() {
-        let params = params_with_ssl("disable");
-        let cfg = build_postgres_configurations(&params).expect("accepted ssl mode");
-        assert_eq!(cfg.get_ssl_mode(), PgSslMode::Disable);
-    }
-
-    #[test]
-    fn test_ssl_mode_allow() {
-        let params = params_with_ssl("allow");
-        let cfg = build_postgres_configurations(&params).expect("accepted ssl mode");
-        // tokio_postgres does not have SslMode::Allow.
-        // "allow" is mapped to Prefer since the client library doesn't support
-        // "try non-SSL first, fallback to SSL" natively.
-        assert_eq!(cfg.get_ssl_mode(), PgSslMode::Prefer);
-    }
-
-    #[test]
-    fn test_ssl_mode_prefer() {
-        let params = params_with_ssl("prefer");
-        let cfg = build_postgres_configurations(&params).expect("accepted ssl mode");
-        assert_eq!(cfg.get_ssl_mode(), PgSslMode::Prefer);
-    }
-
-    #[test]
-    fn test_ssl_mode_require() {
-        let params = params_with_ssl("require");
-        let cfg = build_postgres_configurations(&params).expect("accepted ssl mode");
-        assert_eq!(cfg.get_ssl_mode(), PgSslMode::Require);
-    }
-
-    #[test]
-    fn test_ssl_mode_verify_ca() {
-        let params = params_with_ssl("verify-ca");
-        let cfg = build_postgres_configurations(&params).expect("accepted ssl mode");
-        // verify-ca maps to Require at the protocol level (cert validation is in TLS connector)
-        assert_eq!(cfg.get_ssl_mode(), PgSslMode::Require);
-    }
-
-    #[test]
-    fn test_ssl_mode_verify_full() {
-        let params = params_with_ssl("verify-full");
-        let cfg = build_postgres_configurations(&params).expect("accepted ssl mode");
-        // verify-full maps to Require at the protocol level
-        assert_eq!(cfg.get_ssl_mode(), PgSslMode::Require);
-    }
-
-    #[test]
-    fn test_ssl_mode_default_is_prefer() {
-        // No ssl_mode set -> tokio_postgres defaults to Prefer
-        let params = params_no_ssl();
-        let cfg = build_postgres_configurations(&params).expect("accepted ssl mode");
-        assert_eq!(cfg.get_ssl_mode(), PgSslMode::Prefer);
-    }
-
-    #[test]
-    fn test_ssl_mode_allow_vs_prefer() {
-        // Note: tokio_postgres does not have SslMode::Allow.
-        // Both "allow" and "prefer" map to PgSslMode::Prefer in the client library.
-        // The true libpq distinction (allow=non-SSL first, prefer=SSL first) cannot
-        // be implemented at the tokio_postgres level without application-level connection logic.
-        let allow_params = params_with_ssl("allow");
-        let prefer_params = params_with_ssl("prefer");
-
-        let allow_cfg = build_postgres_configurations(&allow_params).expect("accepted ssl mode");
-        let prefer_cfg = build_postgres_configurations(&prefer_params).expect("accepted ssl mode");
-
-        // Both map to Prefer in tokio_postgres
-        assert_eq!(allow_cfg.get_ssl_mode(), PgSslMode::Prefer);
-        assert_eq!(prefer_cfg.get_ssl_mode(), PgSslMode::Prefer);
-    }
-
-    #[test]
-    fn test_ssl_mode_unknown_is_rejected() {
-        let err = match build_postgres_configurations(&params_with_ssl("verfy-full")) {
-            Err(err) => err,
-            Ok(_) => panic!("unknown ssl mode should fail"),
-        };
-        assert!(err.contains("verfy-full"), "{err}");
-        for accepted in [
-            "disable",
-            "allow",
-            "prefer",
-            "require",
-            "verify-ca",
-            "verify-full",
-        ] {
-            assert!(err.contains(accepted), "{err} missing {accepted}");
-        }
-    }
-
-    #[test]
-    fn test_ssl_mode_blank_equals_default() {
-        let blank_cfg =
-            build_postgres_configurations(&params_with_ssl("   ")).expect("blank ssl_mode");
-        let unset_params = ConnectionParams {
-            driver: "postgres".to_string(),
-            host: Some("localhost".to_string()),
-            port: Some(5432),
-            username: Some("test".to_string()),
-            password: Some("test".to_string()),
-            database: DatabaseSelection::Single("testdb".to_string()),
-            ssl_mode: None,
-            ..Default::default()
-        };
-        let unset_cfg =
-            build_postgres_configurations(&unset_params).expect("unset ssl_mode");
-        assert_eq!(blank_cfg.get_ssl_mode(), PgSslMode::Prefer);
-        assert_eq!(unset_cfg.get_ssl_mode(), PgSslMode::Prefer);
-        assert_eq!(blank_cfg.get_ssl_mode(), unset_cfg.get_ssl_mode());
-    }
-}
-
-#[cfg(test)]
-mod postgres_tls_connector_tests {
-    use crate::models::{ConnectionParams, DatabaseSelection};
-    use crate::pool_manager::build_postgres_tls_connector;
-
-    fn params_with_ssl(mode: &str) -> ConnectionParams {
-        ConnectionParams {
-            driver: "postgres".to_string(),
-            host: Some("localhost".to_string()),
-            port: Some(5432),
-            username: Some("test".to_string()),
-            password: Some("test".to_string()),
-            database: DatabaseSelection::Single("testdb".to_string()),
-            ssl_mode: Some(mode.to_string()),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn test_tls_connector_disable() {
-        let params = params_with_ssl("disable");
-        let result = build_postgres_tls_connector(&params);
-        // Should succeed - connector is created even for disable mode
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_tls_connector_allow() {
-        let params = params_with_ssl("allow");
-        let result = build_postgres_tls_connector(&params);
-        // Should succeed with NoCertVerifier
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_tls_connector_prefer() {
-        let params = params_with_ssl("prefer");
-        let result = build_postgres_tls_connector(&params);
-        // Should succeed with NoCertVerifier
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_tls_connector_require() {
-        let params = params_with_ssl("require");
-        let result = build_postgres_tls_connector(&params);
-        // Should succeed with NoCertVerifier
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_tls_connector_verify_ca_requires_ca_file() {
-        let params = params_with_ssl("verify-ca");
-        let result = build_postgres_tls_connector(&params);
-        // verify-ca requires an explicit CA file — no platform roots fallback
-        match result {
-            Err(e) => assert!(e.contains("verify-ca mode requires an explicit CA file")),
-            Ok(_) => panic!("Expected error for verify-ca without CA file"),
-        }
-    }
-
-    #[test]
-    fn test_tls_connector_verify_ca_with_ca_file() {
-        use std::io::Write;
-
-        // Create a minimal test CA certificate
-        let temp_dir = std::env::temp_dir();
-        let file_path = temp_dir.join("test_verify_ca_ca.pem");
-        {
-            // Write a minimal valid PEM certificate block for testing
-            let cert_pem = include_bytes!("../tests/test_ca.pem");
-            let mut file = std::fs::File::create(&file_path).unwrap();
-            file.write_all(cert_pem).unwrap();
-        }
-
-        let params = ConnectionParams {
-            driver: "postgres".to_string(),
-            host: Some("localhost".to_string()),
-            port: Some(5432),
-            username: Some("test".to_string()),
-            password: Some("test".to_string()),
-            database: DatabaseSelection::Single("testdb".to_string()),
-            ssl_mode: Some("verify-ca".to_string()),
-            ssl_ca: Some(file_path.to_str().unwrap().to_string()),
-            ..Default::default()
-        };
-        let result = build_postgres_tls_connector(&params);
-        assert!(result.is_ok());
-
-        let _ = std::fs::remove_file(&file_path);
-    }
-
-    #[test]
-    fn test_tls_connector_verify_full() {
-        let params = params_with_ssl("verify-full");
-        let result = build_postgres_tls_connector(&params);
-        // Should succeed with platform verifier
-        assert!(result.is_ok());
-    }
-
-    fn tls_connector_error(mode: &str) -> String {
-        match build_postgres_tls_connector(&params_with_ssl(mode)) {
-            Err(err) => err,
-            Ok(_) => panic!("{mode} should have failed"),
-        }
-    }
-
-    #[test]
-    fn test_tls_connector_accepts_every_produced_ssl_mode() {
-        for mode in ["disable", "allow", "prefer", "require", "verify-full"] {
-            if let Err(err) = build_postgres_tls_connector(&params_with_ssl(mode)) {
-                panic!("{mode} should be accepted, got: {err}");
-            }
-        }
-        // verify-ca is accepted, but still requires a CA file.
-        let err = tls_connector_error("verify-ca");
-        assert!(err.contains("verify-ca mode requires"), "{err}");
-        assert!(!err.contains("Unknown SSL mode"), "{err}");
-    }
-
-    #[test]
-    fn test_tls_connector_verify_ca_is_case_insensitive() {
-        let err = tls_connector_error("VERIFY-CA");
-        assert!(err.contains("verify-ca mode requires"), "{err}");
-    }
-
-    #[test]
-    fn test_tls_connector_rejects_unknown_ssl_mode() {
-        let err = tls_connector_error("verfy-full");
-        assert!(err.contains("verfy-full"), "{err}");
-        for accepted in [
-            "disable",
-            "allow",
-            "prefer",
-            "require",
-            "verify-ca",
-            "verify-full",
-        ] {
-            assert!(err.contains(accepted), "{err} missing {accepted}");
-        }
-    }
-
-    #[test]
-    fn test_tls_connector_default_ssl_mode_is_prefer() {
-        let mut params = params_with_ssl("prefer");
-        params.ssl_mode = None;
-        assert!(build_postgres_tls_connector(&params).is_ok());
-    }
-
-    #[test]
-    fn test_tls_connector_blank_ssl_mode_equals_default() {
-        let blank = params_with_ssl("  ");
-        let mut unset = params_with_ssl("prefer");
-        unset.ssl_mode = None;
-        assert!(build_postgres_tls_connector(&blank).is_ok());
-        assert!(build_postgres_tls_connector(&unset).is_ok());
-    }
-
-    #[test]
-    fn test_load_roots_from_pem_missing_file() {
-        use crate::pool_manager::load_roots_from_pem;
-        let result = load_roots_from_pem("/nonexistent/path/to/ca.pem");
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(err.contains("Failed to read ssl_ca file"));
-    }
-
-    #[test]
-    fn test_load_roots_from_pem_invalid_content() {
-        use crate::pool_manager::load_roots_from_pem;
-        use std::io::Write;
-
-        let temp_dir = std::env::temp_dir();
-        let file_path = temp_dir.join("test_invalid_ca.pem");
-        {
-            let mut file = std::fs::File::create(&file_path).unwrap();
-            writeln!(file, "this is not a valid PEM file").unwrap();
-            writeln!(file, "no certificates here").unwrap();
-        }
-
-        let result = load_roots_from_pem(file_path.to_str().unwrap());
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(err.contains("contained no PEM CERTIFICATE blocks"));
-
-        // Cleanup
-        let _ = std::fs::remove_file(&file_path);
-    }
-
-    #[test]
-    fn test_load_client_auth_from_pem_valid() {
-        use crate::pool_manager::load_client_auth_from_pem;
-        use openssl::asn1::Asn1Time;
-        use openssl::bn::BigNum;
-        use openssl::ec::{EcGroup, EcKey};
-        use openssl::hash::MessageDigest;
-        use openssl::nid::Nid;
-        use openssl::pkey::PKey;
-        use openssl::x509::{X509NameBuilder, X509};
-        use std::io::Write;
-
-        let temp_dir = tempfile::tempdir().unwrap();
-        let cert_path = temp_dir.path().join("test_client_cert.pem");
-        let key_path = temp_dir.path().join("test_client_key.pem");
-
-        let curve = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
-        let private_key = PKey::from_ec_key(EcKey::generate(&curve).unwrap()).unwrap();
-        let mut subject = X509NameBuilder::new().unwrap();
-        subject.append_entry_by_text("CN", "test-client").unwrap();
-        let subject = subject.build();
-
-        let mut certificate = X509::builder().unwrap();
-        certificate.set_version(2).unwrap();
-        let serial_number = BigNum::from_u32(1).unwrap().to_asn1_integer().unwrap();
-        certificate.set_serial_number(&serial_number).unwrap();
-        certificate.set_subject_name(&subject).unwrap();
-        certificate.set_issuer_name(&subject).unwrap();
-        certificate.set_pubkey(&private_key).unwrap();
-        certificate
-            .set_not_before(&Asn1Time::days_from_now(0).unwrap())
-            .unwrap();
-        certificate
-            .set_not_after(&Asn1Time::days_from_now(1).unwrap())
-            .unwrap();
-        certificate
-            .sign(&private_key, MessageDigest::sha256())
-            .unwrap();
-
-        let cert_pem = certificate.build().to_pem().unwrap();
-        let key_pem = private_key.private_key_to_pem_pkcs8().unwrap();
-
-        std::fs::File::create(&cert_path)
-            .unwrap()
-            .write_all(&cert_pem)
-            .unwrap();
-        std::fs::File::create(&key_path)
-            .unwrap()
-            .write_all(&key_pem)
-            .unwrap();
-
-        let result =
-            load_client_auth_from_pem(cert_path.to_str().unwrap(), key_path.to_str().unwrap());
-        assert!(result.is_ok());
-        let (certs, _key) = result.unwrap();
-        assert_eq!(certs.len(), 1);
-
-        // Test connector builder with client auth
-        let mut params = params_with_ssl("require");
-        params.ssl_cert = Some(cert_path.to_str().unwrap().to_string());
-        params.ssl_key = Some(key_path.to_str().unwrap().to_string());
-        let conn_res = build_postgres_tls_connector(&params);
-        assert!(conn_res.is_ok());
-    }
-
-    #[test]
-    fn test_tls_connector_disabled_ssl_ignores_client_cert_and_key() {
-        let mut params = params_with_ssl("disable");
-        // Mismatched or non-existent client cert/key paths should be ignored when SSL is disabled.
-        params.ssl_cert = Some("/path/to/nonexistent_cert.pem".to_string());
-        params.ssl_key = None;
-
-        let result = build_postgres_tls_connector(&params);
-        assert!(result.is_ok());
-
-        params.ssl_key = Some("/path/to/nonexistent_key.pem".to_string());
-        let result = build_postgres_tls_connector(&params);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_tls_connector_client_cert_without_key_fails() {
-        let mut params = params_with_ssl("require");
-        params.ssl_cert = Some("/path/to/cert.pem".to_string());
-        params.ssl_key = None;
-
-        let result = build_postgres_tls_connector(&params);
-        match result {
-            Err(e) => assert!(e.contains("ssl_cert")),
-            Ok(_) => panic!("Expected error when ssl_cert is provided without ssl_key"),
-        }
-    }
-
-    #[test]
-    fn test_tls_connector_client_key_without_cert_fails() {
-        let mut params = params_with_ssl("require");
-        params.ssl_cert = None;
-        params.ssl_key = Some("/path/to/key.pem".to_string());
-
-        let result = build_postgres_tls_connector(&params);
-        match result {
-            Err(e) => assert!(e.contains("ssl_key")),
-            Ok(_) => panic!("Expected error when ssl_key is provided without ssl_cert"),
-        }
     }
 }
 
@@ -1502,92 +994,50 @@ mod sqlite_path_tests {
 }
 
 #[cfg(test)]
-mod startup_script_tests {
+mod bounded_close_tests {
     use crate::models::{ConnectionParams, DatabaseSelection};
-    use crate::pool_manager::{close_pool_with_id, get_sqlite_pool_with_id};
+    use crate::pool_manager::{
+        close_pools_for_connection_id_within, get_sqlite_pool_with_id, has_pool,
+    };
+    use std::time::Duration;
     use tempfile::NamedTempFile;
 
-    fn sqlite_params(path: &str, startup_script: Option<&str>) -> ConnectionParams {
-        ConnectionParams {
+    #[tokio::test]
+    async fn a_checked_out_connection_does_not_hold_up_teardown() {
+        let file = NamedTempFile::new().expect("temp file");
+        let conn_id = format!("bounded-close-{}", ulid::Ulid::new());
+        let params = ConnectionParams {
             driver: "sqlite".to_string(),
-            database: DatabaseSelection::Single(path.to_string()),
-            startup_script: startup_script.map(ToOwned::to_owned),
+            database: DatabaseSelection::Single(file.path().to_str().unwrap().to_string()),
             ..Default::default()
-        }
-    }
-
-    #[tokio::test]
-    async fn startup_script_runs_on_each_new_connection() {
-        let file = NamedTempFile::new().expect("temp file");
-        let path = file.path().to_str().expect("utf8 path").to_string();
-        // Unique connection id keeps this pool out of other tests' cached pools.
-        let conn_id = format!("startup-runs-{}", ulid::Ulid::new());
-
-        let params = sqlite_params(
-            &path,
-            Some(
-                "CREATE TABLE IF NOT EXISTS startup_marker (id INTEGER); \
-                 INSERT INTO startup_marker (id) VALUES (1);",
-            ),
-        );
-
-        let pool = get_sqlite_pool_with_id(&params, Some(&conn_id))
+        };
+        let old_pool = get_sqlite_pool_with_id(&params, Some(&conn_id))
             .await
-            .expect("pool should be created");
+            .unwrap();
+        let checked_out = old_pool.acquire().await.unwrap();
 
-        // The marker table only exists if the startup script ran on the
-        // physical connection the pool just handed out.
-        let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM startup_marker")
-            .fetch_one(&pool)
+        let closed = tokio::time::timeout(
+            Duration::from_secs(5),
+            close_pools_for_connection_id_within("sqlite", &conn_id, Duration::from_millis(200)),
+        )
+        .await
+        .expect("teardown must return within its bound");
+        assert!(!closed);
+        assert!(old_pool.is_closed());
+        assert!(!has_pool(&params, Some(&conn_id)).await);
+
+        let fresh_pool = get_sqlite_pool_with_id(&params, Some(&conn_id))
             .await
-            .expect("startup_marker table should exist");
-        assert!(count >= 1, "expected at least one startup INSERT, got {count}");
-
-        close_pool_with_id(&params, Some(&conn_id)).await;
-    }
-
-    #[tokio::test]
-    async fn blank_startup_script_is_skipped() {
-        let file = NamedTempFile::new().expect("temp file");
-        let path = file.path().to_str().expect("utf8 path").to_string();
-        let conn_id = format!("startup-blank-{}", ulid::Ulid::new());
-
-        // A whitespace-only script must be treated as absent: if it were run
-        // as SQL the connection would fail and `SELECT 1` below would error.
-        let params = sqlite_params(&path, Some("   \n  "));
-
-        let pool = get_sqlite_pool_with_id(&params, Some(&conn_id))
-            .await
-            .expect("pool should be created");
-
+            .unwrap();
         let (one,): (i64,) = sqlx::query_as("SELECT 1")
-            .fetch_one(&pool)
+            .fetch_one(&fresh_pool)
             .await
-            .expect("query on pool with blank startup script should work");
+            .unwrap();
         assert_eq!(one, 1);
 
-        close_pool_with_id(&params, Some(&conn_id)).await;
-    }
-
-    #[tokio::test]
-    async fn invalid_startup_script_surfaces_attributed_error() {
-        let file = NamedTempFile::new().expect("temp file");
-        let path = file.path().to_str().expect("utf8 path").to_string();
-        let conn_id = format!("startup-invalid-{}", ulid::Ulid::new());
-
-        let params = sqlite_params(&path, Some("THIS IS NOT VALID SQL;"));
-
-        // A broken startup script must fail the connection with an error that
-        // clearly names the startup script as the cause, rather than sqlx's
-        // misleading "pool timed out" or a generic connection error.
-        let err = get_sqlite_pool_with_id(&params, Some(&conn_id))
-            .await
-            .expect_err("invalid startup script should fail the connection");
+        drop(checked_out);
         assert!(
-            err.contains("Startup script failed"),
-            "error should be attributed to the startup script, got: {err}"
+            close_pools_for_connection_id_within("sqlite", &conn_id, Duration::from_secs(5)).await
         );
-
-        close_pool_with_id(&params, Some(&conn_id)).await;
     }
 }

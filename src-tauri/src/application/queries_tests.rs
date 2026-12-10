@@ -2,6 +2,37 @@ use super::*;
 use crate::commands::{register_abort_handle, QueryCancellationState};
 use std::time::Duration;
 
+#[tokio::test]
+async fn sandbox_query_rejects_incomplete_results() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let params = crate::models::ConnectionParams {
+        driver: "sqlite".into(),
+        database: crate::models::DatabaseSelection::Single(file.path().to_string_lossy().into()),
+        ..Default::default()
+    };
+    let driver = crate::drivers::sqlite::SqliteDriver::new();
+    let result = execute_bounded_plugin_query(&driver, &params, "SELECT 42", None)
+        .await
+        .unwrap();
+    assert_eq!(result.rows.len(), 1);
+    let boundary = format!(
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < {}) SELECT x FROM n",
+        WEB_MAX_ROWS_PER_PAGE
+    );
+    let result = execute_bounded_plugin_query(&driver, &params, &boundary, None)
+        .await
+        .unwrap();
+    assert_eq!(result.rows.len(), WEB_MAX_ROWS_PER_PAGE as usize);
+    let query = format!(
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x <= {}) SELECT x FROM n",
+        WEB_MAX_ROWS_PER_PAGE
+    );
+    let error = execute_bounded_plugin_query(&driver, &params, &query, None)
+        .await
+        .unwrap_err();
+    assert!(error.contains("narrow the query or add a LIMIT"));
+}
+
 async fn sleeper() -> tokio::task::JoinHandle<()> {
     tokio::spawn(async { tokio::time::sleep(Duration::from_secs(10)).await })
 }
@@ -132,4 +163,959 @@ async fn cancellation_slots_are_isolated_by_session_and_request() {
     assert!(state.handles.lock().unwrap().contains_key(&slot_b));
     task_b.abort();
     let _ = task_b.await;
+}
+
+/// Records every event the host raises, scoped or broadcast.
+#[derive(Default)]
+struct Recorded(std::sync::Mutex<Vec<(String, serde_json::Value)>>);
+
+impl crate::runtime::events::RuntimeEvents for Recorded {
+    fn emit(&self, event: &str, payload: serde_json::Value) -> Result<(), String> {
+        self.0.lock().unwrap().push((event.to_string(), payload));
+        Ok(())
+    }
+
+    fn emit_to(&self, _: Uuid, event: &str, payload: serde_json::Value) -> Result<(), String> {
+        self.emit(event, payload)
+    }
+}
+
+impl Recorded {
+    fn schema_changes(&self) -> Vec<serde_json::Value> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(event, _)| event == "schema-changed")
+            .map(|(_, payload)| payload.clone())
+            .collect()
+    }
+}
+
+/// A runtime with one saved SQLite connection named `conn-1` over a scratch file.
+async fn sqlite_runtime(dir: &std::path::Path) -> (RuntimeContext, Arc<Recorded>) {
+    crate::drivers::registry::register_driver(crate::drivers::sqlite::SqliteDriver::new()).await;
+    let database = dir.join("scratch.db");
+    std::fs::File::create(&database).unwrap();
+    let saved = serde_json::json!({
+        "groups": [],
+        "connections": [{
+            "id": "conn-1",
+            "name": "scratch",
+            "params": {"driver": "sqlite", "database": database.to_string_lossy()}
+        }]
+    });
+    let paths = crate::runtime::paths::FixedRuntimePaths::new(dir.to_path_buf(), dir.to_path_buf());
+    std::fs::write(
+        crate::runtime::paths::RuntimePaths::connections_file(&paths),
+        saved.to_string(),
+    )
+    .unwrap();
+    let events = Arc::new(Recorded::default());
+    let runtime = RuntimeContext::new(
+        Arc::new(paths),
+        events.clone(),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    (runtime, events)
+}
+
+async fn run(runtime: &RuntimeContext, sql: &str) -> Result<QueryResult, String> {
+    execute_query(
+        runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_console_ddl_statement_raises_schema_changed_for_its_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+
+    run(&runtime, "CREATE TABLE made_in_console (id INTEGER)")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        events.schema_changes(),
+        vec![serde_json::json!({"connectionId": "conn-1"})]
+    );
+}
+
+#[tokio::test]
+async fn reads_and_writes_do_not_raise_schema_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE t (id INTEGER)").await.unwrap();
+    let after_create = events.schema_changes().len();
+
+    run(&runtime, "INSERT INTO t VALUES (1)").await.unwrap();
+    run(&runtime, "SELECT * FROM t").await.unwrap();
+
+    assert_eq!(events.schema_changes().len(), after_create);
+}
+
+#[tokio::test]
+async fn a_failed_ddl_statement_raises_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE t (id INTEGER)").await.unwrap();
+    let after_create = events.schema_changes().len();
+
+    // The table already exists, so this fails and changes nothing.
+    assert!(run(&runtime, "CREATE TABLE t (id INTEGER)").await.is_err());
+
+    assert_eq!(events.schema_changes().len(), after_create);
+}
+
+#[tokio::test]
+async fn a_script_with_ddl_raises_one_event_for_the_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+
+    let results = execute_query_batch(
+        &runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        vec![
+            "CREATE TABLE a (id INTEGER)".to_string(),
+            "CREATE TABLE b (id INTEGER)".to_string(),
+            "INSERT INTO a VALUES (1)".to_string(),
+        ],
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(results.iter().all(|statement| statement.result.is_some()));
+    assert_eq!(events.schema_changes().len(), 1);
+}
+
+#[tokio::test]
+async fn a_script_whose_ddl_failed_raises_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    run(&runtime, "CREATE TABLE a (id INTEGER)").await.unwrap();
+    let after_create = events.schema_changes().len();
+
+    let results = execute_query_batch(
+        &runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        vec![
+            "CREATE TABLE a (id INTEGER)".to_string(),
+            "SELECT * FROM a".to_string(),
+        ],
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert!(results[0].error.is_some(), "the duplicate CREATE fails");
+    assert_eq!(events.schema_changes().len(), after_create);
+}
+
+/// Runs `sql` for tab `tab` and returns once the pool has taken its connection
+/// back.
+///
+/// SQLite pins nothing to a tab: a `BEGIN` or `SAVEPOINT` lives on whichever
+/// pooled connection ran it, and the next statement only lands on the same one
+/// if that connection is idle again. sqlx hands a dropped connection back from
+/// a spawned task, so a statement that follows at once can find the pool empty
+/// and open a second connection that knows nothing of the transaction. That
+/// failed these tests ("no such savepoint") whenever the machine was busy. The
+/// short sleep lets the runtime run that task first.
+async fn run_in_tab(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResult, String> {
+    let result = run_in_tab_unsettled(runtime, tab, sql).await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    result
+}
+
+async fn run_in_tab_unsettled(
+    runtime: &RuntimeContext,
+    tab: &str,
+    sql: &str,
+) -> Result<QueryResult, String> {
+    execute_query(
+        runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        Some(tab.to_string()),
+        None,
+    )
+    .await
+}
+
+/// SQLite reports no transaction state, so its DDL is announced as it runs. A
+/// rollback then has to be announced too, or the Explorer keeps the table.
+#[tokio::test]
+async fn ending_a_transaction_on_a_driver_without_transaction_state_raises_schema_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    let tab = "ghost-tab";
+
+    run_in_tab(&runtime, tab, "BEGIN").await.unwrap();
+    run_in_tab(&runtime, tab, "CREATE TABLE ghost (id INTEGER)")
+        .await
+        .unwrap();
+    let after_create = events.schema_changes().len();
+    assert_eq!(after_create, 1, "the DDL itself is announced at once");
+
+    run_in_tab(&runtime, tab, "ROLLBACK").await.unwrap();
+    assert_eq!(
+        events.schema_changes().len(),
+        after_create + 1,
+        "the rollback removed the table, so the Explorer must read the catalogue again"
+    );
+
+    run_in_tab(&runtime, tab, "BEGIN").await.unwrap();
+    run_in_tab(&runtime, tab, "COMMIT").await.unwrap();
+    assert_eq!(events.schema_changes().len(), after_create + 2);
+}
+
+#[tokio::test]
+async fn a_script_that_rolls_back_its_ddl_raises_schema_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+
+    execute_query_batch(
+        &runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        vec![
+            "BEGIN".to_string(),
+            "CREATE TABLE ghost (id INTEGER)".to_string(),
+            "ROLLBACK".to_string(),
+        ],
+        None,
+        None,
+        None,
+        Some("script-tab".to_string()),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(events.schema_changes().len(), 1, "one event for the batch");
+}
+
+#[tokio::test]
+async fn rolling_back_to_a_savepoint_undoes_ddl_and_raises_schema_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    let tab = "savepoint-tab";
+    run_in_tab(&runtime, tab, "BEGIN").await.unwrap();
+    run_in_tab(&runtime, tab, "SAVEPOINT sp").await.unwrap();
+    run_in_tab(&runtime, tab, "CREATE TABLE ghost (id INTEGER)")
+        .await
+        .unwrap();
+    let after_create = events.schema_changes().len();
+    assert_eq!(after_create, 1, "the DDL itself is announced at once");
+
+    run_in_tab(&runtime, tab, "ROLLBACK TO sp").await.unwrap();
+
+    let remaining = run_in_tab(
+        &runtime,
+        tab,
+        "SELECT name FROM sqlite_master WHERE name = 'ghost'",
+    )
+    .await
+    .unwrap();
+    assert!(
+        remaining.rows.is_empty(),
+        "the savepoint rollback dropped the table"
+    );
+    assert_eq!(
+        events.schema_changes().len(),
+        after_create + 1,
+        "so the Explorer must read the catalogue again"
+    );
+    run_in_tab(&runtime, tab, "ROLLBACK").await.unwrap();
+}
+
+/// Starts a slow `CREATE TABLE … AS`, cancels it while it runs, and returns
+/// how many `schema-changed` events the host raised.
+async fn schema_changes_after_cancelling_ddl(tab: Option<&str>) -> usize {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events) = sqlite_runtime(dir.path()).await;
+    let cancellation = QueryCancellationState::default();
+    let slow = "CREATE TABLE big AS WITH RECURSIVE n(x) AS \
+                (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 30000000) SELECT x FROM n";
+
+    let run = execute_query(
+        &runtime,
+        &cancellation,
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "conn-1".to_string(),
+        slow.to_string(),
+        None,
+        None,
+        None,
+        tab.map(str::to_string),
+        None,
+    );
+    let cancel = async {
+        // The run resolves its connection before it registers, which takes
+        // longer than any fixed delay when the machine is busy. Keep trying
+        // until the run is there to be cancelled.
+        for _ in 0..200 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if cancel_registered_queries(&cancellation, None, "conn-1", None).is_ok() {
+                return;
+            }
+        }
+        panic!("the query never registered, so there was nothing to cancel");
+    };
+    let (result, ()) = tokio::join!(run, cancel);
+
+    assert_eq!(result.unwrap_err(), "Query cancelled");
+    events.schema_changes().len()
+}
+
+/// The statement may have reached the database before the task was dropped, so
+/// the Explorer reads the catalogue again either way.
+#[tokio::test]
+async fn a_cancelled_ddl_statement_raises_schema_changed() {
+    assert_eq!(schema_changes_after_cancelling_ddl(None).await, 1);
+}
+
+#[tokio::test]
+async fn a_cancelled_ddl_statement_in_a_tab_raises_schema_changed() {
+    assert_eq!(
+        schema_changes_after_cancelling_ddl(Some("cancel-tab")).await,
+        1
+    );
+}
+
+/// A PostgreSQL stand-in that reaches the host the way the real driver does,
+/// as a plugin that reports the transaction state of the tab's session.
+///
+/// It follows `BEGIN`, `COMMIT`, `ROLLBACK` and their `AND CHAIN` forms the way
+/// PostgreSQL does, so the host is tested against a session that stays inside
+/// a transaction after `COMMIT AND CHAIN`. PostgreSQL itself lives in a plugin
+/// repository now, so these tests need no server.
+mod fake_postgres {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex as StdMutex;
+
+    /// The state a session is left in by `sql`, given the one it was in.
+    pub fn after(sql: &str, in_transaction: bool) -> bool {
+        let words: Vec<String> = sql
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .filter(|word| !word.is_empty())
+            .map(str::to_ascii_uppercase)
+            .collect();
+        let has = |word: &str| words.iter().any(|w| w == word);
+        match words.first().map(String::as_str) {
+            Some("BEGIN" | "START") => true,
+            Some("COMMIT" | "END" | "ABORT") => has("CHAIN") && !has("NO"),
+            Some("ROLLBACK") if has("TO") => in_transaction,
+            Some("ROLLBACK") => has("CHAIN") && !has("NO"),
+            _ => in_transaction,
+        }
+    }
+
+    fn empty_result() -> serde_json::Value {
+        serde_json::json!({
+            "columns": [],
+            "rows": [],
+            "affected_rows": 0,
+            "truncated": false,
+            "pagination": null
+        })
+    }
+
+    /// Registers the stand-in under `driver_id` and returns a runtime whose
+    /// only saved connection, `pg-fake`, uses it.
+    /// Holds the registry lock for as long as the stand-in is registered: the
+    /// registry is process-wide, and other tests reconcile it against a list.
+    pub struct Registered {
+        id: String,
+        _lock: tokio::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Registered {
+        pub async fn release(self) {
+            crate::drivers::registry::unregister_driver(&self.id).await;
+        }
+    }
+
+    pub async fn runtime(
+        dir: &std::path::Path,
+        driver_id: &str,
+    ) -> (RuntimeContext, Arc<Recorded>, Registered) {
+        let lock = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+        let sessions: Arc<StdMutex<HashMap<String, bool>>> = Arc::default();
+        let mut manifest = crate::plugins::driver::test_manifest();
+        manifest.id = driver_id.to_string();
+        crate::drivers::registry::register_driver(
+            crate::plugins::driver::test_driver_with_manifest(manifest, move |request| {
+                let session = request.params["session_id"].as_str().map(str::to_string);
+                let mut sessions = sessions.lock().unwrap();
+                let mut state_of = |sql: &str| -> bool {
+                    let Some(id) = session.as_deref() else {
+                        return false;
+                    };
+                    let entry = sessions.entry(id.to_string()).or_insert(false);
+                    *entry = after(sql, *entry);
+                    *entry
+                };
+                match request.method.as_str() {
+                    "execute_query" => {
+                        let sql = request.params["query"].as_str().unwrap_or_default();
+                        if sql.contains("no_such_table") {
+                            let still_in = session
+                                .as_deref()
+                                .and_then(|id| sessions.get(id).copied())
+                                .unwrap_or(false);
+                            return Ok(
+                                serde_json::json!({"error": "no such table", "in_transaction": still_in}),
+                            );
+                        }
+                        let in_transaction = state_of(sql);
+                        Ok(serde_json::json!({
+                            "result": empty_result(),
+                            "in_transaction": in_transaction
+                        }))
+                    }
+                    "execute_query_batch" => {
+                        let mut in_transaction = false;
+                        let mut results = Vec::new();
+                        for sql in request.params["queries"].as_array().into_iter().flatten() {
+                            in_transaction = state_of(sql.as_str().unwrap_or_default());
+                            results.push(serde_json::json!({
+                                "result": empty_result(),
+                                "error": null,
+                                "execution_time_ms": 0.0
+                            }));
+                        }
+                        Ok(serde_json::json!({
+                            "results": results,
+                            "in_transaction": in_transaction
+                        }))
+                    }
+                    "get_session_state" => {
+                        let in_transaction = session
+                            .as_deref()
+                            .and_then(|id| sessions.get(id).copied())
+                            .unwrap_or(false);
+                        Ok(serde_json::json!({"in_transaction": in_transaction}))
+                    }
+                    _ => Ok(serde_json::Value::Null),
+                }
+            }),
+        )
+        .await;
+        let saved = serde_json::json!({
+            "groups": [],
+            "connections": [{
+                "id": "pg-fake",
+                "name": "scratch",
+                "params": {"driver": driver_id, "database": "scratch"}
+            }]
+        });
+        let paths =
+            crate::runtime::paths::FixedRuntimePaths::new(dir.to_path_buf(), dir.to_path_buf());
+        std::fs::write(
+            crate::runtime::paths::RuntimePaths::connections_file(&paths),
+            saved.to_string(),
+        )
+        .unwrap();
+        let events = Arc::new(Recorded::default());
+        let runtime = RuntimeContext::new(
+            Arc::new(paths),
+            events.clone(),
+            Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+        );
+        (
+            runtime,
+            events,
+            Registered {
+                id: driver_id.to_string(),
+                _lock: lock,
+            },
+        )
+    }
+
+    pub async fn run(
+        runtime: &RuntimeContext,
+        tab: &str,
+        sql: &str,
+    ) -> Result<QueryResult, String> {
+        execute_query(
+            runtime,
+            &QueryCancellationState::default(),
+            QueryRequestScope {
+                session_id: None,
+                request_id: None,
+            },
+            QueryResponsePolicy::Unbounded,
+            "pg-fake".to_string(),
+            sql.to_string(),
+            None,
+            None,
+            None,
+            Some(tab.to_string()),
+            None,
+        )
+        .await
+    }
+
+    pub async fn script(
+        runtime: &RuntimeContext,
+        tab: &str,
+        statements: &[&str],
+    ) -> Vec<crate::models::BatchStatementResult> {
+        execute_query_batch(
+            runtime,
+            &QueryCancellationState::default(),
+            QueryRequestScope {
+                session_id: None,
+                request_id: None,
+            },
+            QueryResponsePolicy::Unbounded,
+            "pg-fake".to_string(),
+            statements.iter().map(|sql| sql.to_string()).collect(),
+            None,
+            None,
+            None,
+            Some(tab.to_string()),
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+    }
+}
+
+#[test]
+fn the_postgres_stand_in_follows_chained_transactions() {
+    use fake_postgres::after;
+    assert!(after("BEGIN", false));
+    assert!(!after("COMMIT", true));
+    assert!(after("COMMIT AND CHAIN", true));
+    assert!(!after("COMMIT AND NO CHAIN", true));
+    assert!(after("ROLLBACK AND CHAIN", true));
+    assert!(!after("ROLLBACK", true));
+    assert!(after("ROLLBACK TO sp", true));
+    assert!(after("CREATE TABLE t (id int)", true));
+    assert!(!after("CREATE TABLE t (id int)", false));
+}
+
+#[tokio::test]
+async fn postgres_ddl_in_a_transaction_waits_for_commit_or_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events, registered) =
+        fake_postgres::runtime(dir.path(), "fake-pg-boundary").await;
+    let run = |tab: &'static str, sql: &'static str| fake_postgres::run(&runtime, tab, sql);
+    let count = || events.schema_changes().len();
+    let tab = "boundary-tab";
+
+    run(tab, "CREATE TABLE auto (id int)").await.unwrap();
+    assert_eq!(count(), 1, "DDL outside a transaction is announced at once");
+
+    run(tab, "BEGIN").await.unwrap();
+    run(tab, "CREATE TABLE committed (id int)").await.unwrap();
+    assert_eq!(count(), 1, "held while the transaction is open");
+    run(tab, "COMMIT").await.unwrap();
+    assert_eq!(count(), 2, "announced once the transaction commits");
+
+    run(tab, "BEGIN").await.unwrap();
+    run(tab, "CREATE TABLE undone (id int)").await.unwrap();
+    assert_eq!(count(), 2, "held again");
+    run(tab, "ROLLBACK").await.unwrap();
+    assert_eq!(count(), 3, "announced after the rollback too");
+
+    run(tab, "BEGIN").await.unwrap();
+    run(tab, "SELECT 1").await.unwrap();
+    run(tab, "COMMIT").await.unwrap();
+    assert_eq!(
+        count(),
+        3,
+        "a transaction that changed nothing says nothing"
+    );
+
+    run(tab, "BEGIN").await.unwrap();
+    run(tab, "CREATE TABLE half (id int)").await.unwrap();
+    assert!(run(tab, "SELECT * FROM no_such_table").await.is_err());
+    assert_eq!(count(), 3, "a failed statement leaves the change held");
+    run(tab, "ROLLBACK").await.unwrap();
+    assert_eq!(count(), 4);
+    registered.release().await;
+}
+
+#[tokio::test]
+async fn postgres_tabs_hold_their_own_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events, registered) = fake_postgres::runtime(dir.path(), "fake-pg-tabs").await;
+    let count = || events.schema_changes().len();
+
+    fake_postgres::run(&runtime, "tab-a", "BEGIN")
+        .await
+        .unwrap();
+    fake_postgres::run(&runtime, "tab-a", "CREATE TABLE a (id int)")
+        .await
+        .unwrap();
+    fake_postgres::run(&runtime, "tab-b", "BEGIN")
+        .await
+        .unwrap();
+    fake_postgres::run(&runtime, "tab-b", "SELECT 1")
+        .await
+        .unwrap();
+    fake_postgres::run(&runtime, "tab-b", "COMMIT")
+        .await
+        .unwrap();
+    assert_eq!(count(), 0, "tab b says nothing about tab a");
+    fake_postgres::run(&runtime, "tab-a", "COMMIT")
+        .await
+        .unwrap();
+    assert_eq!(count(), 1);
+    registered.release().await;
+}
+
+/// `COMMIT AND CHAIN` commits and opens the next transaction in one statement.
+/// The session is inside a transaction afterwards, yet the table it committed
+/// is already visible to other connections, so the Explorer must be told then
+/// and not when the chained transaction finally ends.
+#[tokio::test]
+async fn postgres_commit_and_chain_announces_before_the_next_transaction_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events, registered) = fake_postgres::runtime(dir.path(), "fake-pg-chain").await;
+    let run = |sql: &'static str| fake_postgres::run(&runtime, "chain-tab", sql);
+    let count = || events.schema_changes().len();
+
+    run("BEGIN").await.unwrap();
+    run("CREATE TABLE first (id int)").await.unwrap();
+    assert_eq!(count(), 0, "held while the transaction is open");
+
+    run("COMMIT AND CHAIN").await.unwrap();
+    assert_eq!(
+        count(),
+        1,
+        "announced at the commit, although a new transaction is already open"
+    );
+
+    // The chained transaction is a transaction like any other: a change made in
+    // it is held until it ends.
+    run("CREATE TABLE second (id int)").await.unwrap();
+    assert_eq!(count(), 1, "held in the chained transaction");
+    run("COMMIT").await.unwrap();
+    assert_eq!(count(), 2, "announced when the chain ends");
+    registered.release().await;
+}
+
+#[tokio::test]
+async fn postgres_chained_rollback_and_commit_without_chain_announce_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events, registered) =
+        fake_postgres::runtime(dir.path(), "fake-pg-chain-forms").await;
+    let run = |sql: &'static str| fake_postgres::run(&runtime, "forms-tab", sql);
+    let count = || events.schema_changes().len();
+
+    run("BEGIN").await.unwrap();
+    run("CREATE TABLE undone (id int)").await.unwrap();
+    run("ROLLBACK AND CHAIN").await.unwrap();
+    assert_eq!(
+        count(),
+        1,
+        "the refresh reads a catalogue without the table"
+    );
+    run("COMMIT").await.unwrap();
+    assert_eq!(count(), 1, "nothing was held in the chained transaction");
+
+    run("BEGIN").await.unwrap();
+    run("CREATE TABLE kept (id int)").await.unwrap();
+    run("COMMIT AND NO CHAIN").await.unwrap();
+    assert_eq!(count(), 2);
+    registered.release().await;
+}
+
+#[tokio::test]
+async fn postgres_savepoint_rollback_does_not_release_the_held_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events, registered) =
+        fake_postgres::runtime(dir.path(), "fake-pg-savepoint").await;
+    let run = |sql: &'static str| fake_postgres::run(&runtime, "savepoint-tab", sql);
+    let count = || events.schema_changes().len();
+
+    run("BEGIN").await.unwrap();
+    run("SAVEPOINT sp").await.unwrap();
+    run("CREATE TABLE inner_table (id int)").await.unwrap();
+    run("ROLLBACK TO sp").await.unwrap();
+    assert_eq!(
+        count(),
+        0,
+        "the transaction is still open, nothing is visible"
+    );
+    run("COMMIT").await.unwrap();
+    assert_eq!(count(), 1);
+    registered.release().await;
+}
+
+/// A script can cross the boundary itself: `COMMIT AND CHAIN` splits it into
+/// the part that is already visible and the part still held by the chained
+/// transaction.
+#[tokio::test]
+async fn a_postgres_script_with_commit_and_chain_releases_only_what_it_committed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events, registered) = fake_postgres::runtime(dir.path(), "fake-pg-script").await;
+    let count = || events.schema_changes().len();
+    let tab = "script-tab";
+
+    fake_postgres::run(&runtime, tab, "BEGIN").await.unwrap();
+    let results = fake_postgres::script(
+        &runtime,
+        tab,
+        &[
+            "CREATE TABLE script_a (id int)",
+            "COMMIT AND CHAIN",
+            "CREATE TABLE script_b (id int)",
+        ],
+    )
+    .await;
+    assert!(results.iter().all(|statement| statement.error.is_none()));
+    assert_eq!(count(), 1, "the committed table is announced");
+
+    fake_postgres::run(&runtime, tab, "COMMIT").await.unwrap();
+    assert_eq!(
+        count(),
+        2,
+        "the table made after the boundary follows at its end"
+    );
+    registered.release().await;
+}
+
+#[tokio::test]
+async fn a_postgres_script_that_commits_and_begins_again_announces_what_it_committed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, events, registered) =
+        fake_postgres::runtime(dir.path(), "fake-pg-script-begin").await;
+    let count = || events.schema_changes().len();
+    let tab = "script-begin-tab";
+
+    fake_postgres::run(&runtime, tab, "BEGIN").await.unwrap();
+    fake_postgres::script(
+        &runtime,
+        tab,
+        &["CREATE TABLE made (id int)", "COMMIT", "BEGIN"],
+    )
+    .await;
+    assert_eq!(
+        count(),
+        1,
+        "the session is in a transaction again, the table is not held"
+    );
+
+    fake_postgres::script(&runtime, tab, &["SELECT 1", "COMMIT"]).await;
+    assert_eq!(count(), 1, "nothing else was waiting");
+    registered.release().await;
+}
+
+/// Live MySQL, set up like the driver's own integration tests:
+///
+///   docker run -d -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATABASE=testdb -p 33060:3306 mysql:8.4
+///   TABULARIS_TEST_MYSQL=1 cargo test --lib -- --ignored live_mysql_
+///
+/// `TABULARIS_TEST_MYSQL_{HOST,PORT,USER,PASSWORD,DB}` override the defaults.
+async fn live_mysql_runtime(dir: &std::path::Path) -> Option<(RuntimeContext, Arc<Recorded>)> {
+    if std::env::var("TABULARIS_TEST_MYSQL").is_err() {
+        eprintln!("skipping: set TABULARIS_TEST_MYSQL=1 to run this test");
+        return None;
+    }
+    let var = |name: &str, default: &str| {
+        std::env::var(format!("TABULARIS_TEST_MYSQL_{name}"))
+            .unwrap_or_else(|_| default.to_string())
+    };
+    crate::drivers::registry::register_driver(crate::drivers::mysql::MysqlDriver::new()).await;
+    let saved = serde_json::json!({
+        "groups": [],
+        "connections": [{
+            "id": "my-1",
+            "name": "scratch",
+            "params": {
+                "driver": "mysql",
+                "host": var("HOST", "127.0.0.1"),
+                "port": var("PORT", "33060").parse::<u16>().unwrap(),
+                "username": var("USER", "root"),
+                "password": var("PASSWORD", "password"),
+                "database": var("DB", "testdb")
+            }
+        }]
+    });
+    let paths = crate::runtime::paths::FixedRuntimePaths::new(dir.to_path_buf(), dir.to_path_buf());
+    std::fs::write(
+        crate::runtime::paths::RuntimePaths::connections_file(&paths),
+        saved.to_string(),
+    )
+    .unwrap();
+    let events = Arc::new(Recorded::default());
+    let runtime = RuntimeContext::new(
+        Arc::new(paths),
+        events.clone(),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    Some((runtime, events))
+}
+
+async fn my_run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResult, String> {
+    execute_query(
+        runtime,
+        &QueryCancellationState::default(),
+        QueryRequestScope {
+            session_id: None,
+            request_id: None,
+        },
+        QueryResponsePolicy::Unbounded,
+        "my-1".to_string(),
+        sql.to_string(),
+        None,
+        None,
+        None,
+        Some(tab.to_string()),
+        None,
+    )
+    .await
+}
+
+async fn my_visible(runtime: &RuntimeContext, table: &str) -> bool {
+    let result = my_run(
+        runtime,
+        "observer",
+        &format!(
+            "SELECT COUNT(*) FROM information_schema.tables \
+             WHERE table_schema = DATABASE() AND table_name = '{table}'"
+        ),
+    )
+    .await
+    .unwrap();
+    result.rows[0][0] != serde_json::json!(0) && result.rows[0][0] != serde_json::json!("0")
+}
+
+/// MySQL does not report transaction state, so DDL is announced at once (it
+/// commits implicitly there anyway) and a transaction end announces again.
+#[tokio::test]
+#[ignore]
+async fn live_mysql_schema_changed_follows_ddl_and_transaction_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((runtime, events)) = live_mysql_runtime(dir.path()).await else {
+        return;
+    };
+    let tab = "tab-mysql";
+    let count = || events.schema_changes().len();
+    for table in [
+        "tabularis_1787_a",
+        "tabularis_1787_b",
+        "tabularis_1787_rows",
+    ] {
+        my_run(
+            &runtime,
+            "cleanup",
+            &format!("DROP TABLE IF EXISTS {table}"),
+        )
+        .await
+        .unwrap();
+    }
+    let baseline = count();
+
+    my_run(&runtime, tab, "CREATE TABLE tabularis_1787_a (id INT)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 1, "DDL announces at once");
+    assert!(my_visible(&runtime, "tabularis_1787_a").await);
+
+    my_run(&runtime, tab, "SELECT 1").await.unwrap();
+    assert_eq!(count(), baseline + 1, "a read announces nothing");
+
+    my_run(&runtime, tab, "CREATE TABLE tabularis_1787_rows (id INT)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 2);
+    my_run(&runtime, tab, "INSERT INTO tabularis_1787_rows VALUES (1)")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 2, "a plain write announces nothing");
+
+    // A transaction end announces, because the driver cannot say whether DDL ran in it.
+    my_run(&runtime, tab, "COMMIT").await.unwrap();
+    assert_eq!(count(), baseline + 3, "COMMIT announces");
+    my_run(&runtime, tab, "ROLLBACK").await.unwrap();
+    assert_eq!(count(), baseline + 4, "ROLLBACK announces");
+
+    // A failed statement announces nothing.
+    let failed = my_run(&runtime, tab, "CREATE TABLE tabularis_1787_a (id INT)").await;
+    assert!(failed.is_err(), "the table already exists");
+    assert_eq!(count(), baseline + 4, "failed DDL announces nothing");
+
+    my_run(&runtime, tab, "DROP TABLE tabularis_1787_a")
+        .await
+        .unwrap();
+    assert_eq!(count(), baseline + 5, "DROP announces");
+    assert!(!my_visible(&runtime, "tabularis_1787_a").await);
+
+    for table in [
+        "tabularis_1787_a",
+        "tabularis_1787_b",
+        "tabularis_1787_rows",
+    ] {
+        my_run(
+            &runtime,
+            "cleanup",
+            &format!("DROP TABLE IF EXISTS {table}"),
+        )
+        .await
+        .unwrap();
+    }
 }

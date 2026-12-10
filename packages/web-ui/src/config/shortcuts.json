@@ -40,6 +40,16 @@
     "overridable": false
   },
   {
+    "id": "run_statement_and_advance",
+    "category": "editor",
+    "defaultMac": "⇧+⌥+Enter",
+    "defaultWin": "Shift+Alt+Enter",
+    "macMatch": {"shiftKey": true, "altKey": true, "key": "Enter"},
+    "winMatch": {"shiftKey": true, "altKey": true, "key": "Enter"},
+    "i18nKey": "settings.shortcuts.runStatementAndAdvance",
+    "overridable": true
+  },
+  {
     "id": "new_tab",
     "category": "editor",
     "defaultMac": "⌘+T",
@@ -137,6 +147,16 @@
     "macMatch": {"metaKey": true, "shiftKey": true, "key": "j", "code": "KeyJ"},
     "winMatch": {"ctrlKey": true, "shiftKey": true, "key": "j", "code": "KeyJ"},
     "i18nKey": "settings.shortcuts.jumpToColumn",
+    "overridable": true
+  },
+  {
+    "id": "find_in_grid",
+    "category": "data_grid",
+    "defaultMac": "⌘+F",
+    "defaultWin": "Ctrl+F",
+    "macMatch": {"metaKey": true, "key": "f", "code": "KeyF"},
+    "winMatch": {"ctrlKey": true, "key": "f", "code": "KeyF"},
+    "i18nKey": "settings.shortcuts.findInGrid",
     "overridable": true
   },
   {
@@ -308,6 +328,16 @@
     "winMatch": {"ctrlKey": true, "shiftKey": true, "key": "a"},
     "i18nKey": "settings.shortcuts.commandPaletteActions",
     "overridable": true
+  },
+  {
+    "id": "show_shortcuts",
+    "category": "navigation",
+    "defaultMac": "?",
+    "defaultWin": "?",
+    "macMatch": {"shiftKey": true, "key": "?"},
+    "winMatch": {"shiftKey": true, "key": "?"},
+    "i18nKey": "settings.shortcuts.showShortcuts",
+    "overridable": false
   },
   {
     "id": "trigger_suggestions",

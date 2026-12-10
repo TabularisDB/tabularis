@@ -1,6 +1,7 @@
 use crate::application::AuthorizationLevel;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -354,18 +355,26 @@ impl LocalSessionSecurity {
         candidate: &str,
         user: &str,
     ) -> Result<IssuedSession, AuthenticationError> {
-        let Authentication::Proxy(expected) = self.inner.authentication else {
+        if !self.proxy_authentication() {
             return Err(AuthenticationError::UnsupportedMode);
-        };
-        let valid_user =
-            !user.is_empty() && user.len() <= 256 && !user.chars().any(char::is_control);
+        }
         // No lockout: the 32+ character secret cannot be brute-forced, and a shared
         // lockout would let anyone reaching the port deny every proxied user.
-        if hash_token(candidate) != expected || !valid_user {
+        if !self.verify_proxy_request(candidate, user) {
             return Err(AuthenticationError::InvalidCredentials);
         }
         let mut state = self.lock_state();
         self.issue_session(&mut state, Instant::now())
+    }
+
+    /// Authenticate the gateway on every request without issuing or extending a session.
+    pub(crate) fn verify_proxy_request(&self, candidate: &str, user: &str) -> bool {
+        let Authentication::Proxy(expected) = self.inner.authentication else {
+            return false;
+        };
+        let valid_user =
+            !user.is_empty() && user.len() <= 256 && !user.chars().any(char::is_control);
+        valid_user && hash_token(candidate) == expected
     }
 
     pub fn authenticate(&self, cookie_value: &str) -> Option<AuthenticatedSession> {
@@ -401,6 +410,30 @@ impl LocalSessionSecurity {
 
     pub fn logout(&self, session: &AuthenticatedSession) {
         self.lock_state().sessions.remove(&session.token_hash);
+    }
+
+    /// Verify a read-only asset capability against an active session and plugin.
+    pub(crate) fn verify_sandbox_ticket(
+        &self,
+        session_id_value: Uuid,
+        plugin_id: &str,
+        ticket: &str,
+    ) -> bool {
+        let Ok(signature) = URL_SAFE_NO_PAD.decode(ticket) else {
+            return false;
+        };
+        let now = Instant::now();
+        let state = self.lock_state();
+        let Some(session) = state.sessions.iter().find_map(|(hash, session)| {
+            (session_id(*hash) == session_id_value && session.expires_at > now).then_some(session)
+        }) else {
+            return false;
+        };
+        let mut mac = Hmac::<Sha256>::new_from_slice(session.csrf_token.as_bytes())
+            .expect("HMAC accepts any key size");
+        mac.update(b"tabularis-sandbox-assets-v1\0");
+        mac.update(plugin_id.as_bytes());
+        mac.verify_slice(&signature).is_ok()
     }
 
     fn authenticate_remote(
@@ -493,13 +526,20 @@ impl LocalSessionSecurity {
 }
 
 /// Only explicitly configured proxies may supply the client address.
-pub(crate) fn login_client(peer: Option<IpAddr>, forwarded_for: Option<&str>, trusted_proxies: &[ipnet::IpNet]) -> IpAddr {
+pub(crate) fn login_client(
+    peer: Option<IpAddr>,
+    forwarded_for: Option<&str>,
+    trusted_proxies: &[ipnet::IpNet],
+) -> IpAddr {
     let peer = peer.unwrap_or(IpAddr::from([0, 0, 0, 0]));
     let address = match peer {
         IpAddr::V6(address) => address.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(peer),
         _ => peer,
     };
-    if !trusted_proxies.iter().any(|network| network.contains(&address)) {
+    if !trusted_proxies
+        .iter()
+        .any(|network| network.contains(&address))
+    {
         return peer;
     }
     forwarded_for
@@ -509,6 +549,13 @@ pub(crate) fn login_client(peer: Option<IpAddr>, forwarded_for: Option<&str>, tr
 }
 
 impl AuthenticatedSession {
+    pub(crate) fn sandbox_ticket(&self, plugin_id: &str) -> String {
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.csrf_token.as_bytes())
+            .expect("HMAC accepts any key size");
+        mac.update(b"tabularis-sandbox-assets-v1\0");
+        mac.update(plugin_id.as_bytes());
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    }
     pub(crate) fn event_scope(&self) -> Uuid {
         session_id(self.token_hash)
     }

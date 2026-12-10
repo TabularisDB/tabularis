@@ -4,7 +4,7 @@ import {lazy, Suspense} from 'react';
 import type {ReactNode} from 'react';
 import type {PluginManifest} from '@/types/plugins';
 import type {SavedConnection} from '@/contexts/DatabaseContext';
-import {PostgreSQLIcon, MySQLIcon, SQLiteIcon} from './driverIcons';
+import {MySQLIcon, SQLiteIcon} from './driverIcons';
 import {RegistryDriverIcon} from '@/components/RegistryDriverIcon';
 
 const FALLBACK_COLOR = '#64748b'; // slate-500
@@ -14,6 +14,19 @@ const FALLBACK_COLOR = '#64748b'; // slate-500
  */
 export function getDriverColor(manifest: PluginManifest | undefined | null): string {
     return manifest?.color || FALLBACK_COLOR;
+}
+
+/**
+ * The display name a plugin driver declares in its manifest, or null for a
+ * built-in driver, a missing manifest, or a legacy manifest whose `name` is
+ * just its id; callers then show the driver id.
+ */
+export function getPluginDriverDisplayName(
+    manifest: PluginManifest | undefined | null,
+): string | null {
+    if (!manifest || manifest.is_builtin) return null;
+    const name = manifest.name.trim();
+    return name && name !== manifest.id ? name : null;
 }
 
 /**
@@ -39,8 +52,6 @@ export function getDriverIcon(manifest: PluginManifest | undefined | null, size 
 
     // Brand icons for built-in drivers
     switch (iconName) {
-        case 'postgres':
-            return <PostgreSQLIcon size={size} />;
         case 'mysql':
             return <MySQLIcon size={size} />;
         case 'sqlite':

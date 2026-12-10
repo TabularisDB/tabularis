@@ -12,13 +12,14 @@ import {
     buildTriggerSql as buildTriggerSqlUtil,
     triggerFunctionName,
     extractFunctionBody,
-    parseTriggerFunctionName,
+    parseTriggerFunctionRef,
     TRIGGER_CAPS,
     buildCreateTriggerStatements,
     defaultTriggerBody,
     normalizeSelection,
     parseTriggerDefinition,
     resolveTriggerDialect,
+    usesCompleteTriggerSqlEditor,
     splitSqlStatements,
     type TriggerDialect,
     type TriggerEvent,
@@ -28,8 +29,9 @@ import {
 import {quoteIdentifier} from '@/utils/identifiers';
 import type {DriverCapabilities} from '@/types/plugins';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {PluginTriggerSqlEditor} from './PluginTriggerSqlEditor';
 
-interface TriggerEditorModalProps {
+export interface TriggerEditorModalProps {
     isOpen: boolean;
     onClose: () => void;
     connectionId: string;
@@ -51,6 +53,7 @@ interface TriggerEditorModalProps {
 interface ParsedTrigger {
     timing: TriggerTiming | null;
     events: TriggerEvent[];
+    updateOf?: string;
     /** mysql/sqlite: text after FOR EACH ROW */
     body: string | null;
     /** postgres: text after FOR EACH ROW|STATEMENT (WHEN ... EXECUTE FUNCTION fn()) */
@@ -64,15 +67,15 @@ function parseTriggerSql(sql: string, dialect: TriggerDialect): ParsedTrigger {
     const hasSplit = m?.index !== undefined;
     const header = hasSplit ? sql.slice(0, m!.index) : sql;
     const rest = hasSplit ? sql.slice(m!.index! + m![0].length).trim() : null;
-    const {timing, events} = parseTriggerDefinition(header);
+    const {timing, events, updateOf} = parseTriggerDefinition(header);
     const forEach = m && m[1].toUpperCase() === 'STATEMENT' ? 'STATEMENT' : 'ROW';
 
     return dialect === 'postgres'
-        ? {timing, events, body: null, tail: rest, forEach}
-        : {timing, events, body: rest, tail: null, forEach};
+        ? {timing, events, updateOf, body: null, tail: rest, forEach}
+        : {timing, events, updateOf, body: rest, tail: null, forEach};
 }
 
-export const TriggerEditorModal = ({
+const DialectTriggerEditor = ({
     isOpen,
     onClose,
     connectionId,
@@ -102,6 +105,8 @@ export const TriggerEditorModal = ({
     const [tableName, setTableName] = useState(initialTableName ?? '');
     const [timing, setTiming] = useState<TriggerTiming>('BEFORE');
     const [events, setEvents] = useState<TriggerEvent[]>(['INSERT']);
+    // `UPDATE OF a, b` of the trigger being edited, kept as written on save.
+    const [updateOf, setUpdateOf] = useState<string | undefined>(undefined);
     // The real function an EXISTING trigger's EXECUTE FUNCTION|PROCEDURE clause
     // references, as parsed on load — distinct from the generated
     // <table>_<name>_fn convention. When set, save updates THIS function
@@ -152,6 +157,7 @@ export const TriggerEditorModal = ({
                 );
                 setTiming(norm.timing);
                 setEvents(norm.events);
+                setUpdateOf(parsed.updateOf);
                 setPgExisting(parsed.tail ? {tail: parsed.tail, forEach: parsed.forEach} : null);
                 if (parsed.body) setBody(parsed.body);
                 // PostgreSQL: the trigger definition's body is `EXECUTE FUNCTION fn()`
@@ -171,20 +177,11 @@ export const TriggerEditorModal = ({
                     /\bEXECUTE\s+(?:FUNCTION|PROCEDURE)\b/i.test(parsed.tail)
                 ) {
                     try {
-                        const parsedFnName = parseTriggerFunctionName(def);
-                        // A schema-qualified name ("schema.fn") must be split for the RPC,
-                        // which takes routineName + schema separately; fall back to the
+                        const parsedFnName = parseTriggerFunctionRef(def);
+                        // The RPC takes routineName + schema separately; fall back to the
                         // trigger's own schema for an unqualified function name.
-                        let fnName: string;
-                        let fnSchema: string | undefined;
-                        if (parsedFnName && parsedFnName.includes('.')) {
-                            const [s, ...rest] = parsedFnName.split('.');
-                            fnSchema = s;
-                            fnName = rest.join('.');
-                        } else {
-                            fnName = parsedFnName ?? triggerFunctionName(tName, tTable);
-                            fnSchema = resolvedSchema;
-                        }
+                        const fnName = parsedFnName?.name ?? triggerFunctionName(tName, tTable);
+                        const fnSchema = parsedFnName?.schema ?? resolvedSchema;
                         const fnDef = await client.call('get_routine_definition', {
                             connectionId,
                             routineName: fnName,
@@ -227,6 +224,7 @@ export const TriggerEditorModal = ({
             setTableName(initialTableName ?? '');
             setTiming('BEFORE');
             setEvents(['INSERT']);
+            setUpdateOf(undefined);
             setBody(defaultTriggerBody(dialect));
             setRawSql('');
             setOriginalSql('');
@@ -258,10 +256,13 @@ export const TriggerEditorModal = ({
         schema: resolvedSchema,
         timing,
         events,
+        updateOf,
         body,
         driver,
         capabilities,
         ...(existingFunctionName ? {existingFunctionName} : {}),
+        // Editing keeps the trigger's FOR EACH level and WHEN condition as loaded.
+        ...(!isNewTrigger && existingFunctionName && pgExisting ? {existingTail: pgExisting} : {}),
     };
     const buildTriggerFunctionSql = () => buildTriggerFunctionSqlUtil(sqlInput);
     const buildTriggerSqlUtilFn = (): string => buildTriggerSqlUtil(sqlInput);
@@ -278,6 +279,7 @@ export const TriggerEditorModal = ({
             table: tableName,
             timing,
             events,
+            updateOf,
             forEach: pgExisting?.forEach ?? 'ROW',
             body,
             quote: q,
@@ -492,10 +494,14 @@ export const TriggerEditorModal = ({
             schema: resolvedSchema,
             timing,
             events,
+            updateOf,
             body,
             driver,
             capabilities,
             ...(existingFunctionName ? {existingFunctionName} : {}),
+            ...(!isNewTrigger && existingFunctionName && pgExisting
+                ? {existingTail: pgExisting}
+                : {}),
         };
         // Mirror handleSave's edit-path flow: create/replace function → drop_trigger
         // → create_trigger. The function is created BEFORE the drop so a failure in
@@ -772,3 +778,13 @@ export const TriggerEditorModal = ({
         </Modal>
     );
 };
+
+export const TriggerEditorModal = (props: TriggerEditorModalProps) =>
+    usesCompleteTriggerSqlEditor({driver: props.driver, capabilities: props.capabilities}) ? (
+        <PluginTriggerSqlEditor
+            key={`${props.connectionId}:${props.database ?? ''}:${props.tableName ?? ''}:${props.triggerName ?? ''}:${props.isNewTrigger}`}
+            {...props}
+        />
+    ) : (
+        <DialectTriggerEditor {...props} />
+    );

@@ -10,19 +10,21 @@ import {
     type SaveDialogOptions,
 } from '@tauri-apps/plugin-dialog';
 import {readFile, writeFile} from '@tauri-apps/plugin-fs';
-import {openUrl} from '@tauri-apps/plugin-opener';
 import {readText, writeHtml, writeText} from '@tauri-apps/plugin-clipboard-manager';
 import {
     isPermissionGranted,
     requestPermission,
     sendNotification,
 } from '@tauri-apps/plugin-notification';
+import {Menu, MenuItem, PredefinedMenuItem, Submenu} from '@tauri-apps/api/menu';
 import {UserAttentionType, getCurrentWindow} from '@tauri-apps/api/window';
+import {getCurrentWebview} from '@tauri-apps/api/webview';
 import {WebviewWindow} from '@tauri-apps/api/webviewWindow';
 import {
     PLATFORM_CAPABILITY_NAMES,
     createPlatformCapabilityNegotiation,
     requirePlatformCapability,
+    type AppMenuSectionSpec,
     type AttentionLevel,
     type BlobRecordRequest,
     type ChooseInputFileOptions,
@@ -81,6 +83,9 @@ export interface TauriPlatformOperations {
     restartApplication(): Promise<void>;
     openStorageLocation(): Promise<void>;
     setNativeWindowTheme(theme: NativeWindowTheme | null): Promise<void>;
+    setInterfaceScale(factor: number): Promise<void>;
+    setAppMenu(sections: readonly AppMenuSectionSpec[]): Promise<void>;
+    focusCurrentWindow(): Promise<void>;
     getSystemIsDark(): Promise<boolean>;
     listenForSystemThemeChanges(onChange: SystemThemeListener): Promise<() => void>;
     currentWindowLabel(): string;
@@ -88,6 +93,71 @@ export interface TauriPlatformOperations {
 }
 
 let appDataDirPromise: Promise<string> | null = null;
+
+interface ClosableMenuHandle {
+    close(): Promise<void>;
+}
+
+let latestAppMenuInstall = 0;
+
+async function findAppMenuSubmenu(
+    topLevel: readonly unknown[],
+    section: AppMenuSectionSpec,
+): Promise<Submenu | null> {
+    if (section.submenu === null) {
+        const first = topLevel[0];
+        return first instanceof Submenu ? first : null;
+    }
+    for (const item of topLevel) {
+        if (item instanceof Submenu && (await item.text()) === section.submenu) return item;
+    }
+    return null;
+}
+
+/**
+ * Starts from Tauri's default menu so the standard Edit, Window and app items
+ * keep working, then adds the given entries. A section whose submenu is
+ * missing is skipped.
+ *
+ * A later call supersedes one still in progress, so the installed menu always
+ * comes from the latest sections. Every handle created here is closed at the
+ * end: closing a handle only releases this webview's reference, and the
+ * installed menu stays alive because the app holds it.
+ */
+export async function installTauriAppMenu(sections: readonly AppMenuSectionSpec[]): Promise<void> {
+    const install = ++latestAppMenuInstall;
+    const isSuperseded = () => install !== latestAppMenuInstall;
+    const handles: ClosableMenuHandle[] = [];
+    try {
+        const menu = await Menu.default();
+        handles.push(menu);
+        const topLevel = await menu.items();
+        handles.push(...topLevel);
+        for (const section of sections) {
+            if (isSuperseded()) return;
+            const submenu = await findAppMenuSubmenu(topLevel, section);
+            if (!submenu) continue;
+            const items = await Promise.all(
+                section.entries.map((entry) =>
+                    entry === 'separator'
+                        ? PredefinedMenuItem.new({item: 'Separator'})
+                        : MenuItem.new({id: entry.id, text: entry.label, action: entry.run}),
+                ),
+            );
+            handles.push(...items);
+            if (section.position === null) {
+                await submenu.append(items);
+            } else {
+                await submenu.insert(items, section.position);
+            }
+        }
+        if (isSuperseded()) return;
+        const previous = await menu.setAsAppMenu();
+        if (previous) handles.push(previous);
+    } finally {
+        await Promise.allSettled(handles.map((handle) => handle.close()));
+    }
+}
 
 /**
  * Absolute data directory as resolved by the backend, honouring a custom
@@ -190,6 +260,18 @@ const toDialogFilters = (filters: ChooseInputFileOptions['filters']) =>
         extensions: [...extensions],
     }));
 
+interface FocusableWindow {
+    show(): Promise<void>;
+    unminimize(): Promise<void>;
+    setFocus(): Promise<void>;
+}
+
+const bringWindowToFront = async (appWindow: FocusableWindow): Promise<void> => {
+    await appWindow.show();
+    await appWindow.unminimize();
+    await appWindow.setFocus();
+};
+
 const openTauriRoute = async (request: OpenRouteRequest): Promise<void> => {
     if (request.target === 'current') {
         globalThis.location.assign(request.route);
@@ -198,9 +280,7 @@ const openTauriRoute = async (request: OpenRouteRequest): Promise<void> => {
 
     const existingWindow = await WebviewWindow.getByLabel(request.label);
     if (existingWindow) {
-        await existingWindow.show();
-        await existingWindow.unminimize();
-        await existingWindow.setFocus();
+        await bringWindowToFront(existingWindow);
         return;
     }
 
@@ -268,7 +348,7 @@ const defaultTauriOperations: TauriPlatformOperations = {
     writeClipboardHtml: writeHtml,
     writeFileContents: writeFile,
     readFileContents: readFile,
-    openUrl,
+    openUrl: (url) => invoke<void>('open_external_url', {url}),
     isNotificationPermissionGranted: isPermissionGranted,
     requestNotificationPermission: requestPermission,
     sendNotification,
@@ -289,6 +369,10 @@ const defaultTauriOperations: TauriPlatformOperations = {
     restartApplication: () => invoke<void>('relaunch_app'),
     openStorageLocation: () => invoke<void>('open_storage_location'),
     setNativeWindowTheme: (theme) => getCurrentWindow().setTheme(theme),
+    setInterfaceScale: (factor) => getCurrentWebview().setZoom(factor),
+    setAppMenu: installTauriAppMenu,
+    // Stays async so a failing getCurrentWindow() rejects instead of throwing to the caller.
+    focusCurrentWindow: async () => bringWindowToFront(getCurrentWindow()),
     getSystemIsDark: getTauriSystemIsDark,
     listenForSystemThemeChanges: listenForTauriSystemThemeChanges,
     currentWindowLabel: () => getCurrentWindow().label,
@@ -436,6 +520,10 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
         return convertFileSrc(await join(await this.operations.getAppDataDir(), relativePath));
     }
 
+    pluginFrameBaseUrl(): string {
+        return convertFileSrc('x', 'tabularis-plugin').slice(0, -1);
+    }
+
     async readClipboard(): Promise<string> {
         this.require('readClipboard');
         return this.operations.readClipboardText();
@@ -527,6 +615,18 @@ export class TauriPlatformCapabilities implements PlatformCapabilities {
 
     setNativeWindowTheme(theme: NativeWindowTheme | null): Promise<void> {
         return this.operations.setNativeWindowTheme(theme);
+    }
+
+    setInterfaceScale(factor: number): Promise<void> {
+        return this.operations.setInterfaceScale(factor);
+    }
+
+    setAppMenu(sections: readonly AppMenuSectionSpec[]): Promise<void> {
+        return this.operations.setAppMenu(sections);
+    }
+
+    focusCurrentWindow(): Promise<void> {
+        return this.operations.focusCurrentWindow();
     }
 
     getSystemIsDark(): Promise<boolean> {

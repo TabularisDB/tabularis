@@ -29,6 +29,14 @@ vi.mock('@/components/layout/ProductionBanner', () => ({
     ProductionBanner: () => <div data-testid="production-banner" />,
 }));
 
+vi.mock('@/components/layout/ConnectionColorBar', () => ({
+    ConnectionColorBar: () => <div data-testid="connection-color-bar" />,
+}));
+
+vi.mock('@/components/layout/ReadOnlyBanner', () => ({
+    ReadOnlyBanner: () => <div data-testid="read-only-banner" />,
+}));
+
 vi.mock('@/components/layout/CommandPaletteScopeBridge', () => ({
     CommandPaletteScopeBridge: ({scopeId}: {scopeId: string}) => (
         <div data-testid={`command-scope-${scopeId}`} />
@@ -43,6 +51,10 @@ vi.mock('@/components/modals/CommandPaletteModal', () => ({
     CommandPaletteModal: () => <div data-testid="palette-host" />,
 }));
 
+vi.mock('@/components/modals/DataFileGate', () => ({
+    DataFileGate: () => <div data-testid="data-file-gate" />,
+}));
+
 vi.mock('@/hooks/useConnectionLayoutContext', () => ({
     useConnectionLayoutContext: () => ({
         splitView: null,
@@ -52,6 +64,10 @@ vi.mock('@/hooks/useConnectionLayoutContext', () => ({
 
 vi.mock('@/hooks/useGlobalShortcuts', () => ({
     useGlobalShortcuts: vi.fn(),
+}));
+
+vi.mock('@/hooks/useAppMenu', () => ({
+    useAppMenu: vi.fn(),
 }));
 
 vi.mock('@/hooks/useAutoConnectFromUrl', () => ({
@@ -75,6 +91,38 @@ describe('MainLayout', () => {
         );
 
         expect(screen.getByTestId('palette-host')).toBeInTheDocument();
+    });
+
+    it('should mount the data file gate once, over every page', () => {
+        render(
+            <MemoryRouter initialEntries={['/settings']}>
+                <Routes>
+                    <Route element={<MainLayout />}>
+                        <Route path="settings" element={<div>Settings</div>} />
+                    </Route>
+                </Routes>
+            </MemoryRouter>,
+        );
+
+        expect(screen.getAllByTestId('data-file-gate')).toHaveLength(1);
+    });
+
+    it('should size the shell to the visible viewport and pad it for safe areas', () => {
+        render(
+            <MemoryRouter>
+                <Routes>
+                    <Route element={<MainLayout />}>
+                        <Route index element={<div>Content</div>} />
+                    </Route>
+                </Routes>
+            </MemoryRouter>,
+        );
+
+        // The shell wraps the main row and ConnectionColorBar, so <main>'s
+        // parent is the inner row, not the shell.
+        const shell = screen.getByRole('main').closest('.h-dvh');
+        expect(shell).toHaveClass('h-dvh', 'safe-area-padding', 'flex-col');
+        expect(shell).not.toHaveClass('h-screen');
     });
 
     it('should show the production banner only on the connection editor route', () => {

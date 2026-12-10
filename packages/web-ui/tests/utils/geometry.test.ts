@@ -48,6 +48,10 @@ describe('geometry utils', () => {
             expect(isGeometricType('MULTILINESTRING')).toBe(true);
             expect(isGeometricType('MULTIPOLYGON')).toBe(true);
             expect(isGeometricType('GEOMETRYCOLLECTION')).toBe(true);
+            // MySQL 8 reports a geometry collection column as `geomcollection`
+            // (WL#2388).
+            expect(isGeometricType('GEOMCOLLECTION')).toBe(true);
+            expect(isGeometricType('geomcollection')).toBe(true);
             expect(isGeometricType('GEOGRAPHY')).toBe(true);
         });
 

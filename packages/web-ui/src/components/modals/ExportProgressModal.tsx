@@ -11,7 +11,10 @@ interface ExportProgressModalProps {
     fileName: string;
     errorMessage?: string;
     warningMessage?: string;
-    onCancel: () => void;
+    /** Extra line under the row count, e.g. the written file's size. */
+    detailMessage?: string;
+    /** Left out when the export cannot be cancelled: no Cancel button then. */
+    onCancel?: () => void;
     onClose: () => void;
 }
 
@@ -24,6 +27,7 @@ export const ExportProgressModal = ({
     fileName,
     errorMessage,
     warningMessage,
+    detailMessage,
 }: ExportProgressModalProps) => {
     const {t} = useTranslation();
 
@@ -81,6 +85,9 @@ export const ExportProgressModal = ({
                                         {rowsProcessed.toLocaleString()}
                                     </span>
                                 </p>
+                                {detailMessage && (
+                                    <p className="text-muted text-xs">{detailMessage}</p>
+                                )}
                                 {warningMessage && (
                                     <div className="mt-3 flex items-start gap-2 rounded border border-accent-warning/30 bg-accent-warning/10 px-3 py-2 text-left text-xs text-accent-warning">
                                         <AlertTriangle size={14} className="mt-0.5 shrink-0" />
@@ -94,13 +101,15 @@ export const ExportProgressModal = ({
 
                 <div className="mt-6 flex justify-end">
                     {status === 'exporting' ? (
-                        <button
-                            onClick={onCancel}
-                            className="px-4 py-2 bg-accent-error/15 hover:bg-accent-error/25 text-accent-error border border-accent-error/25 rounded flex items-center gap-2 transition-colors text-sm font-medium"
-                        >
-                            <X size={16} />
-                            {t('common.cancel')}
-                        </button>
+                        onCancel && (
+                            <button
+                                onClick={onCancel}
+                                className="px-4 py-2 bg-accent-error/15 hover:bg-accent-error/25 text-accent-error border border-accent-error/25 rounded flex items-center gap-2 transition-colors text-sm font-medium"
+                            >
+                                <X size={16} />
+                                {t('common.cancel')}
+                            </button>
+                        )
                     ) : (
                         <button
                             onClick={onClose}

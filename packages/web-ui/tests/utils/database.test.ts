@@ -4,6 +4,7 @@ import {
     isSchemaBasedMultiDbCapable,
     isSchemaBasedMultiDb,
     hasOptedIntoDatabaseSelection,
+    hasDefaultDatabaseInput,
     usesMultiDatabaseLayout,
     isMultiDatabaseSelection,
     getTableDataChangeScope,
@@ -12,6 +13,7 @@ import {
     reconcileDatabaseSelection,
     resolveHistoryDatabase,
     resolveFlatMultiDbTabDatabase,
+    resolveTabQuerySchema,
     selectFlatMultiDbTabDatabase,
     toFlatMultiDbTabTarget,
 } from '@/utils/database';
@@ -351,6 +353,63 @@ describe('hasOptedIntoDatabaseSelection', () => {
     });
 });
 
+describe('hasDefaultDatabaseInput', () => {
+    const databaseField = {label: 'Namespace/Database', placeholder: 'namespace/database'};
+
+    it('is true for a flat multi-db plugin that declares the database field', () => {
+        expect(
+            hasDefaultDatabaseInput({
+                capabilities: baseCapabilities,
+                connection_fields: {database: databaseField},
+            }),
+        ).toBe(true);
+        // An empty declaration opts in too, with the host's label.
+        expect(
+            hasDefaultDatabaseInput({
+                capabilities: baseCapabilities,
+                connection_fields: {database: {}},
+            }),
+        ).toBe(true);
+    });
+
+    it('is false when the driver declares no database field (built-in drivers never do)', () => {
+        expect(hasDefaultDatabaseInput({capabilities: baseCapabilities})).toBe(false);
+        expect(
+            hasDefaultDatabaseInput({
+                capabilities: baseCapabilities,
+                connection_fields: {host: {label: 'Endpoint'}},
+            }),
+        ).toBe(false);
+    });
+
+    it('is false when the plugin hides the database field', () => {
+        expect(
+            hasDefaultDatabaseInput({
+                capabilities: baseCapabilities,
+                connection_fields: {database: {hidden: true}},
+            }),
+        ).toBe(false);
+    });
+
+    it('is false for drivers that keep the Database input on the General tab or have none', () => {
+        const connection_fields = {database: databaseField};
+        for (const capabilities of [
+            postgresCapabilities,
+            {...baseCapabilities, file_based: true},
+            {...baseCapabilities, single_database: true},
+            {...baseCapabilities, no_connection_required: true},
+            {...baseCapabilities, connection_uri: true},
+        ]) {
+            expect(hasDefaultDatabaseInput({capabilities, connection_fields})).toBe(false);
+        }
+    });
+
+    it('is false without a driver', () => {
+        expect(hasDefaultDatabaseInput(null)).toBe(false);
+        expect(hasDefaultDatabaseInput(undefined)).toBe(false);
+    });
+});
+
 describe('resolveHistoryDatabase', () => {
     // resolveHistoryDatabase decides what value (if any) is stored as the
     // `database` field of a query-history entry. The schema must NEVER leak into
@@ -384,6 +443,22 @@ describe('resolveHistoryDatabase', () => {
         expect(
             resolveHistoryDatabase({database: undefined, schema: undefined}, true, 'primary'),
         ).toBe('primary');
+    });
+
+    it('records the database a flat multi-db tab with neither field ran on (#1674)', () => {
+        // After the database list is refreshed the selector (and the run) can use
+        // a database other than the connection's active one.
+        expect(
+            resolveHistoryDatabase({database: undefined, schema: undefined}, true, 'alpha', 'aaa'),
+        ).toBe('aaa');
+        expect(resolveHistoryDatabase({schema: ''}, true, 'alpha', 'aaa')).toBe('aaa');
+        expect(resolveHistoryDatabase({schema: 'beta'}, true, 'alpha', 'aaa')).toBe('beta');
+        expect(resolveHistoryDatabase({database: 'explicit'}, true, 'alpha', 'aaa')).toBe(
+            'explicit',
+        );
+        expect(resolveHistoryDatabase({}, true, 'alpha', null)).toBe('alpha');
+        // Outside the flat layout the query schema never leaks in.
+        expect(resolveHistoryDatabase({schema: 'public'}, false, null, 'public')).toBeUndefined();
     });
 
     it('returns undefined for a flat multi-db tab with neither schema nor active database', () => {
@@ -432,6 +507,47 @@ describe('resolveFlatMultiDbTabDatabase', () => {
     it('handles a missing tab and an empty selection', () => {
         expect(resolveFlatMultiDbTabDatabase(undefined, selected)).toBe('main_db');
         expect(resolveFlatMultiDbTabDatabase(null, [])).toBeUndefined();
+    });
+});
+
+describe('resolveTabQuerySchema', () => {
+    const selected = ['main_db', 'analytics_db'];
+
+    it('runs a flat multi-db tab with no database on the one the selector shows (#1674)', () => {
+        // A console opened before any database was picked carries neither field;
+        // the selector shows "main_db", so the query must run there, not on none.
+        expect(resolveTabQuerySchema({}, true, selected, null)).toBe('main_db');
+        expect(resolveTabQuerySchema({schema: '', database: null}, true, selected, null)).toBe(
+            'main_db',
+        );
+        expect(resolveTabQuerySchema({}, true, selected, null)).toBe(
+            resolveFlatMultiDbTabDatabase({}, selected),
+        );
+    });
+
+    it('follows the selector rather than the connection-level active schema', () => {
+        expect(resolveTabQuerySchema({}, true, selected, 'analytics_db')).toBe('main_db');
+        expect(resolveTabQuerySchema({schema: 'analytics_db'}, true, selected, 'main_db')).toBe(
+            'analytics_db',
+        );
+    });
+
+    it('uses the tab database when it only has `database` (saved query, restored tab)', () => {
+        expect(resolveTabQuerySchema({database: 'analytics_db'}, true, selected, 'main_db')).toBe(
+            'analytics_db',
+        );
+    });
+
+    it('falls back to the active schema when nothing is selected', () => {
+        expect(resolveTabQuerySchema(undefined, true, [], 'main_db')).toBe('main_db');
+        expect(resolveTabQuerySchema(null, true, [], null)).toBeNull();
+    });
+
+    it('keeps the tab schema, then the active schema, outside the flat multi-db layout', () => {
+        expect(resolveTabQuerySchema({schema: 'sales'}, false, [], 'public')).toBe('sales');
+        expect(resolveTabQuerySchema({database: 'other_db'}, false, [], 'public')).toBe('public');
+        expect(resolveTabQuerySchema({}, false, selected, null)).toBeNull();
+        expect(resolveTabQuerySchema(undefined, false, [], undefined)).toBeUndefined();
     });
 });
 

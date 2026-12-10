@@ -41,6 +41,8 @@ pub enum ConnectionFilesCommand {
     },
     ApplyPreparedTabularisImport {
         resolutions: Vec<convert::ImportResolution>,
+        #[serde(skip)]
+        allow_approval_overrides: bool,
     },
     GetBackupStatus,
     GetDatabaseBackupStatus,
@@ -105,6 +107,8 @@ pub struct ImportSourceInfo {
     pub reads_passwords_from_keychain: bool,
     pub needs_file: bool,
     pub manual_path_supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -187,7 +191,10 @@ pub async fn execute(
             )
             .await?,
         ),
-        ConnectionFilesCommand::ApplyPreparedTabularisImport { resolutions } => {
+        ConnectionFilesCommand::ApplyPreparedTabularisImport {
+            resolutions,
+            allow_approval_overrides,
+        } => {
             apply_prepared_tabularis_import(
                 runtime,
                 &state.connection_cache,
@@ -195,12 +202,18 @@ pub async fn execute(
                 &state.import_envelope_cache,
                 session_id,
                 resolutions,
+                allow_approval_overrides,
             )
             .await?;
             Ok(Value::Null)
         }
-        ConnectionFilesCommand::GetDatabaseBackupStatus => json(crate::database_backup::get_database_backup_status(runtime).await?),
-        ConnectionFilesCommand::RunDatabaseBackup => json(crate::database_backup::run_database_backup_now(runtime, &state.dump_cancellation).await?),
+        ConnectionFilesCommand::GetDatabaseBackupStatus => {
+            json(crate::database_backup::get_database_backup_status(runtime).await?)
+        }
+        ConnectionFilesCommand::RunDatabaseBackup => json(
+            crate::database_backup::run_database_backup_now(runtime, &state.dump_cancellation)
+                .await?,
+        ),
         ConnectionFilesCommand::CancelDatabaseBackup => {
             crate::database_backup::cancel_database_backup(&state.dump_cancellation).await?;
             Ok(Value::Null)
@@ -303,15 +316,23 @@ pub async fn export_payload(
             .cloned()
             .collect();
         file.tags.retain(|tag| kept_tags.contains(&tag.id));
+        let kept_profiles: HashSet<String> = file
+            .connections
+            .iter()
+            .filter_map(|connection| connection.params.credential_profile_id.clone())
+            .collect();
+        file.credential_profiles
+            .retain(|profile| kept_profiles.contains(&profile.id));
     }
 
     let mut plugin_secrets = HashMap::new();
+    let mut credential_profile_secrets = HashMap::new();
     for connection in &mut file.connections {
+        connection.params.normalize_saved_approval();
         if include_secrets {
             // A missing keychain entry must not abort the whole export (or a
             // scheduled backup): the connection is exported without that value.
-            let values =
-                crate::application::connections::load_plugin_secrets(runtime, connection);
+            let values = crate::application::connections::load_plugin_secrets(runtime, connection);
             if !values.is_empty() {
                 plugin_secrets.insert(connection.id.clone(), values);
             }
@@ -320,6 +341,20 @@ pub async fn export_payload(
                 &connection.id,
                 &mut connection.params,
             )?;
+            if let Some(profile_id) = connection.params.credential_profile_id.clone() {
+                connection.params.password = None;
+                if let std::collections::hash_map::Entry::Vacant(entry) =
+                    credential_profile_secrets.entry(profile_id)
+                {
+                    if let Ok(Some(password)) = runtime.secrets.get(
+                        &crate::application::connections::profile_db_secret_account(entry.key()),
+                    ) {
+                        if !password.is_empty() {
+                            entry.insert(password);
+                        }
+                    }
+                }
+            }
         } else {
             connection.params.password = None;
             connection.params.connection_uri = None;
@@ -336,6 +371,8 @@ pub async fn export_payload(
         ssh_connections,
         k8s_connections,
         tags: file.tags,
+        credential_profiles: file.credential_profiles,
+        credential_profile_secrets,
         plugin_secrets,
     })
 }
@@ -357,6 +394,7 @@ pub async fn list_import_sources() -> Result<Vec<ImportSourceInfo>, String> {
             reads_passwords_from_keychain: importer.reads_passwords_from_keychain(),
             needs_file: importer.import_file_types().is_some(),
             manual_path_supported: importer.supports_manual_path(),
+            group: importer.group().map(str::to_string),
         });
     }
     Ok(sources)
@@ -406,7 +444,8 @@ pub async fn apply_foreign_import(
     let existing_groups = load_file(runtime)?.groups;
     let payload =
         convert::build_payload(&envelope, &resolutions, &registered_ids, &existing_groups);
-    apply_export_payload(runtime, connection_cache, credential_cache, payload).await
+    // Foreign formats carry no local approval policy to restore.
+    apply_export_payload(runtime, connection_cache, credential_cache, payload, false).await
 }
 
 pub async fn preview_tabularis_import_file(
@@ -455,6 +494,7 @@ pub async fn apply_prepared_tabularis_import(
     cache: &ImportEnvelopeCache,
     session_id: Option<Uuid>,
     resolutions: Vec<convert::ImportResolution>,
+    allow_approval_overrides: bool,
 ) -> Result<(), String> {
     let payload = cache
         .tabularis
@@ -464,7 +504,14 @@ pub async fn apply_prepared_tabularis_import(
         .ok_or_else(|| "No Tabularis import preview found; run preview first".to_string())?;
     let existing_groups = load_file(runtime)?.groups;
     let payload = tabularis::apply(&payload, &resolutions, &existing_groups);
-    apply_export_payload(runtime, connection_cache, credential_cache, payload).await
+    apply_export_payload(
+        runtime,
+        connection_cache,
+        credential_cache,
+        payload,
+        allow_approval_overrides,
+    )
+    .await
 }
 
 pub async fn preview_tabularis_payload(
@@ -480,18 +527,92 @@ pub async fn apply_export_payload(
     runtime: &RuntimeContext,
     connection_cache: &crate::connection_cache::ConnectionCache,
     credential_cache: &crate::credential_cache::CredentialCache,
-    mut payload: ExportPayload,
+    payload: ExportPayload,
+    allow_approval_overrides: bool,
 ) -> Result<(), String> {
-    let mut current = load_file(runtime).unwrap_or_default();
+    crate::persistence::with_connections_file_exclusive(|| {
+        apply_export_payload_locked(
+            runtime,
+            connection_cache,
+            credential_cache,
+            payload,
+            allow_approval_overrides,
+        )
+    })
+}
+
+fn apply_export_payload_locked(
+    runtime: &RuntimeContext,
+    connection_cache: &crate::connection_cache::ConnectionCache,
+    credential_cache: &crate::credential_cache::CredentialCache,
+    mut payload: ExportPayload,
+    allow_approval_overrides: bool,
+) -> Result<(), String> {
+    let connections_path = runtime.paths.connections_file();
+    let mut current =
+        crate::persistence::read_connections_file(&connections_path).unwrap_or_default();
+    let connections_snapshot = current.clone();
     let mut imported_plugin_secrets = std::mem::take(&mut payload.plugin_secrets);
+    let imported_profile_secrets = std::mem::take(&mut payload.credential_profile_secrets);
     let mut plugin_secret_writes = Vec::new();
     let mut current_ssh: Vec<SshConnection> = load_json(&ssh_path(runtime))?;
     crate::commands::merge_groups(&mut current.groups, payload.groups);
     let tag_remap = crate::connection_tags::merge_imported_tags(&mut current.tags, payload.tags);
+    for mut profile in payload.credential_profiles {
+        crate::credential_profiles::validate_profile_keychain_namespace(&current, &profile.id)?;
+        // Imported names must stay unique against the local store so rotation
+        // and the duplicate-name lookup stay unambiguous; a colliding import
+        // gets a "(Copy)" suffix until unique (precedent: `duplicate_connection`).
+        let mut name = profile.name.clone();
+        while current
+            .credential_profiles
+            .iter()
+            .any(|existing| existing.id != profile.id && existing.name.eq_ignore_ascii_case(&name))
+        {
+            name = format!("{name} (Copy)");
+        }
+        profile.name = name;
+        if let Some(existing) = current
+            .credential_profiles
+            .iter_mut()
+            .find(|existing| existing.id == profile.id)
+        {
+            *existing = profile;
+        } else {
+            current.credential_profiles.push(profile);
+        }
+    }
+
+    let mut stale_connection_db_deletes = Vec::new();
     let mut incoming = payload.connections;
     remap_tags(&mut current.connections, &mut incoming, &tag_remap);
 
+    // Profiles are merged above, still only in memory. Reject a dangling link
+    // before any keychain or connections-file write.
+    for connection in &incoming {
+        if let Some(profile_id) = connection.params.credential_profile_id.as_deref() {
+            let known = current
+                .credential_profiles
+                .iter()
+                .any(|profile| profile.id == profile_id);
+            if !known {
+                return Err(format!(
+                    "Connection '{}' references credential profile '{}', which exists in neither the import nor the local store",
+                    connection.name, profile_id
+                ));
+            }
+        }
+    }
+
     for mut connection in incoming {
+        connection.params.normalize_saved_approval();
+        if let Some(profile_id) = connection.params.credential_profile_id.as_deref() {
+            crate::credential_profiles::validate_connection_profile_link(
+                &connection.id,
+                profile_id,
+            )?;
+            connection.params.password = None;
+        }
         connection.environment = normalize_environment(connection.environment.take());
         let declared_plugin_secret_keys = std::mem::take(&mut connection.plugin_secret_keys);
         let imported_values = imported_plugin_secrets
@@ -517,14 +638,28 @@ pub async fn apply_export_payload(
                 .as_ref()
                 .map(|(driver, keys)| (driver.as_str(), keys.as_slice())),
         ));
-        persist_imported_connection_secrets(runtime, credential_cache, &mut connection)?;
+        persist_imported_connection_secrets(
+            runtime,
+            credential_cache,
+            &mut connection,
+            &mut stale_connection_db_deletes,
+        )?;
         if let Some(existing) = current
             .connections
             .iter_mut()
             .find(|existing| existing.id == connection.id)
         {
+            // An import never confers or removes the managed marker.
+            connection.managed = existing.managed;
+            if !allow_approval_overrides {
+                connection.params.mcp_approval_mode = existing.params.mcp_approval_mode;
+            }
             *existing = connection;
         } else {
+            connection.managed = false;
+            if !allow_approval_overrides {
+                connection.params.mcp_approval_mode = None;
+            }
             current.connections.push(connection);
         }
     }
@@ -545,8 +680,26 @@ pub async fn apply_export_payload(
         &RuntimeSecretStore(runtime),
         credential_cache,
         plugin_secret_writes,
-        || crate::persistence::save_connections_file(&runtime.paths.connections_file(), &current),
+        || crate::persistence::write_connections_file(&connections_path, &current),
     )?;
+    if let Err(error) = apply_imported_credential_profile_secrets(
+        runtime,
+        credential_cache,
+        imported_profile_secrets,
+        stale_connection_db_deletes,
+    ) {
+        // `with_connections_file_exclusive` keeps other writers out until restore
+        // finishes, so this snapshot cannot overwrite a concurrent edit.
+        if let Err(restore_error) =
+            crate::persistence::write_connections_file(&connections_path, &connections_snapshot)
+        {
+            return Err(format!(
+                "{error}. Failed to restore connections after credential profile import: {restore_error}"
+            ));
+        }
+        connection_cache.invalidate();
+        return Err(error);
+    }
     save_json(&ssh_path(runtime), &current_ssh)?;
     let mut current_k8s: Vec<K8sConnection> = load_json(&k8s_path(runtime))?;
     for connection in payload.k8s_connections {
@@ -702,10 +855,60 @@ impl crate::plugin_secrets::SecretStore for RuntimeSecretStore<'_> {
     }
 }
 
+/// Applies imported credential-profile passwords after `connections.json` is saved.
+///
+/// Keychain updates are not transactional with the filesystem: on failure, prior
+/// writes in this batch are rolled back via [`SecretWrites`] (best-effort; a
+/// failed rollback is logged). The caller restores the pre-import
+/// `connections.json` while [`with_connections_file_exclusive`] is held. A
+/// failed restore is reported in the returned error. Manual edits or a broken
+/// keychain rollback can still leave metadata and secrets misaligned.
+fn apply_imported_credential_profile_secrets(
+    runtime: &RuntimeContext,
+    credential_cache: &crate::credential_cache::CredentialCache,
+    profile_secrets: HashMap<String, String>,
+    stale_connection_db_deletes: Vec<String>,
+) -> Result<(), String> {
+    use super::connections::{profile_db_secret_account, SecretWrites};
+
+    let mut profile_ids: Vec<String> = profile_secrets.keys().cloned().collect();
+    profile_ids.sort();
+    let mut writes = SecretWrites::default();
+    let result = (|| {
+        for profile_id in profile_ids {
+            let password = profile_secrets
+                .get(&profile_id)
+                .expect("profile id was collected from the same map");
+            writes.set(runtime, profile_db_secret_account(&profile_id), password)?;
+        }
+        for connection_id in &stale_connection_db_deletes {
+            if profile_secrets.keys().any(|profile_id| {
+                crate::credential_profiles::connection_db_collides_with_profile_db(
+                    connection_id,
+                    profile_id,
+                )
+            }) {
+                continue;
+            }
+            writes.delete(runtime, format!("{connection_id}:db"))?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        writes.rollback(runtime);
+        return Err(error);
+    }
+    for connection_id in stale_connection_db_deletes {
+        crate::credential_cache::invalidate_db_password(credential_cache, &connection_id);
+    }
+    Ok(())
+}
+
 fn persist_imported_connection_secrets(
     runtime: &RuntimeContext,
     credential_cache: &crate::credential_cache::CredentialCache,
     connection: &mut SavedConnection,
+    stale_connection_db_deletes: &mut Vec<String>,
 ) -> Result<(), String> {
     crate::credential_cache::invalidate_all_for_connection(credential_cache, &connection.id);
     let keychain = connection.params.save_in_keychain.unwrap_or(false);
@@ -727,13 +930,22 @@ fn persist_imported_connection_secrets(
         connection.params.connection_uri_in_keychain = None;
     }
     if keychain {
-        set_imported_secret(
-            runtime,
-            credential_cache,
-            &connection.id,
-            "db",
-            connection.params.password.as_deref(),
-        )?;
+        if let Some(profile_id) = connection.params.credential_profile_id.as_deref() {
+            if !crate::credential_profiles::connection_db_collides_with_profile_db(
+                &connection.id,
+                profile_id,
+            ) {
+                stale_connection_db_deletes.push(connection.id.clone());
+            }
+        } else {
+            set_imported_secret(
+                runtime,
+                credential_cache,
+                &connection.id,
+                "db",
+                connection.params.password.as_deref(),
+            )?;
+        }
         set_imported_secret(
             runtime,
             credential_cache,

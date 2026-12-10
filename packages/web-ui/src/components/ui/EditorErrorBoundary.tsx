@@ -1,18 +1,75 @@
-import {Component} from 'react';
+import {Component, useState} from 'react';
 import type {ErrorInfo, ReactNode} from 'react';
 import {useTranslation} from 'react-i18next';
 import {useNavigate} from 'react-router-dom';
-import {AlertTriangle, Home, RotateCcw, XCircle} from 'lucide-react';
+import {AlertTriangle, Bug, Check, Copy, Home, RotateCcw, XCircle} from 'lucide-react';
 import type {TFunction} from 'i18next';
 import {useEditor} from '@/hooks/useEditor';
+import {useCopyFeedback} from '@/hooks/useCopyFeedback';
+import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
+import {
+    buildEditorCrashIssueUrl,
+    formatEditorCrashReport,
+    type CrashReportMode,
+    type EditorCrashReport,
+} from '@/utils/editorCrashReport';
+import {APP_VERSION} from '@/version';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {CommandPaletteScopeBridge} from '@/components/layout/CommandPaletteScopeBridge';
+import {CrashAiAnalysis} from '@/components/ui/CrashAiAnalysis';
+import {isModuleLoadError} from '@/utils/errors';
 
 interface InnerProps {
     t: TFunction;
     onBackToConnections: () => void;
     onCloseActiveTab: (() => void) | null;
+    mode: CrashReportMode;
+    openExternalUrl: (url: string) => Promise<void>;
+    onReload: () => void;
     children: ReactNode;
+}
+
+const secondaryButtonClass =
+    'inline-flex items-center gap-1.5 px-3 py-1.5 bg-base hover:bg-elevated border border-default text-primary rounded-md text-sm font-medium transition-colors';
+
+interface CrashReportActionsProps {
+    t: TFunction;
+    report: EditorCrashReport;
+    openExternalUrl: (url: string) => Promise<void>;
+}
+
+function CrashReportActions({t, report, openExternalUrl}: CrashReportActionsProps) {
+    const {copied, copy} = useCopyFeedback();
+    const [copyFailed, setCopyFailed] = useState(false);
+
+    const copyReport = async () => {
+        setCopyFailed(!(await copy(formatEditorCrashReport(report))));
+    };
+
+    return (
+        <>
+            <button type="button" onClick={copyReport} className={secondaryButtonClass}>
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                {copied
+                    ? t('editor.errorBoundary.reportCopied')
+                    : t('editor.errorBoundary.copyReport')}
+            </button>
+            <button
+                type="button"
+                onClick={() => void openExternalUrl(buildEditorCrashIssueUrl(report))}
+                className={secondaryButtonClass}
+            >
+                <Bug size={14} />
+                {t('editor.errorBoundary.createIssue')}
+            </button>
+            <CrashAiAnalysis t={t} report={report} buttonClassName={secondaryButtonClass} />
+            {copyFailed && (
+                <p role="status" className="basis-full text-xs text-accent-error">
+                    {t('editor.errorBoundary.copyFailed')}
+                </p>
+            )}
+        </>
+    );
 }
 
 interface InnerState {
@@ -39,6 +96,10 @@ class EditorErrorBoundaryInner extends Component<InnerProps, InnerState> {
     }
 
     reset = () => {
+        if (this.state.error && isModuleLoadError(this.state.error)) {
+            this.props.onReload();
+            return;
+        }
         this.setState({error: null, componentStack: null});
     };
 
@@ -53,8 +114,17 @@ class EditorErrorBoundaryInner extends Component<InnerProps, InnerState> {
             return this.props.children;
         }
 
-        const {t, onBackToConnections, onCloseActiveTab} = this.props;
+        const {t, onBackToConnections, onCloseActiveTab, mode, openExternalUrl} = this.props;
+        const moduleLoadFailed = isModuleLoadError(error);
         const details = [error.stack, componentStack].filter(Boolean).join('\n\n');
+        const report: EditorCrashReport = {
+            message: error.message || error.name,
+            stack: error.stack ?? null,
+            componentStack,
+            appVersion: APP_VERSION,
+            platform: navigator.platform,
+            mode,
+        };
 
         return (
             <>
@@ -70,10 +140,18 @@ class EditorErrorBoundaryInner extends Component<InnerProps, InnerState> {
                             </div>
                             <div className="flex-1 min-w-0">
                                 <h2 className="text-lg font-semibold text-primary">
-                                    {t('editor.errorBoundary.title')}
+                                    {t(
+                                        moduleLoadFailed
+                                            ? 'editor.errorBoundary.loadTitle'
+                                            : 'editor.errorBoundary.title',
+                                    )}
                                 </h2>
                                 <p className="mt-1 text-sm text-secondary">
-                                    {t('editor.errorBoundary.description')}
+                                    {t(
+                                        moduleLoadFailed
+                                            ? 'editor.errorBoundary.loadDescription'
+                                            : 'editor.errorBoundary.description',
+                                    )}
                                 </p>
 
                                 <div className="mt-3 rounded-md border border-accent-error/20 bg-accent-error/5 px-3 py-2">
@@ -100,13 +178,17 @@ class EditorErrorBoundaryInner extends Component<InnerProps, InnerState> {
                                         className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-md text-sm font-medium transition-colors"
                                     >
                                         <RotateCcw size={14} />
-                                        {t('editor.errorBoundary.retry')}
+                                        {t(
+                                            moduleLoadFailed
+                                                ? 'editor.errorBoundary.reloadApp'
+                                                : 'editor.errorBoundary.retry',
+                                        )}
                                     </button>
-                                    {onCloseActiveTab && (
+                                    {onCloseActiveTab && !moduleLoadFailed && (
                                         <button
                                             type="button"
                                             onClick={this.closeActiveTabAndReset}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-base hover:bg-elevated border border-default text-primary rounded-md text-sm font-medium transition-colors"
+                                            className={secondaryButtonClass}
                                         >
                                             <XCircle size={14} />
                                             {t('editor.errorBoundary.closeCurrentTab')}
@@ -115,11 +197,16 @@ class EditorErrorBoundaryInner extends Component<InnerProps, InnerState> {
                                     <button
                                         type="button"
                                         onClick={onBackToConnections}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-base hover:bg-elevated border border-default text-primary rounded-md text-sm font-medium transition-colors"
+                                        className={secondaryButtonClass}
                                     >
                                         <Home size={14} />
                                         {t('editor.errorBoundary.backToConnections')}
                                     </button>
+                                    <CrashReportActions
+                                        t={t}
+                                        report={report}
+                                        openExternalUrl={openExternalUrl}
+                                    />
                                 </div>
                             </div>
                         </div>
@@ -132,12 +219,17 @@ class EditorErrorBoundaryInner extends Component<InnerProps, InnerState> {
 
 interface EditorErrorBoundaryProps {
     children: ReactNode;
+    onReload?: () => void;
 }
 
-export function EditorErrorBoundary({children}: EditorErrorBoundaryProps) {
+export function EditorErrorBoundary({
+    children,
+    onReload = () => window.location.reload(),
+}: EditorErrorBoundaryProps) {
     const {t} = useTranslation();
     const navigate = useNavigate();
     const {activeTabId, closeTab} = useEditor();
+    const platform = usePlatformCapabilities();
 
     const onCloseActiveTab = activeTabId ? () => closeTab(activeTabId) : null;
 
@@ -146,6 +238,9 @@ export function EditorErrorBoundary({children}: EditorErrorBoundaryProps) {
             t={t}
             onBackToConnections={() => navigate('/connections')}
             onCloseActiveTab={onCloseActiveTab}
+            mode={platform.negotiation.environment === 'tauri' ? 'desktop' : 'web'}
+            openExternalUrl={(url) => platform.openExternalUrl(url)}
+            onReload={onReload}
         >
             {children}
         </EditorErrorBoundaryInner>

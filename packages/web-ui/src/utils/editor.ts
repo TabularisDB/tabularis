@@ -1,9 +1,12 @@
 import type {Tab, SchemaCache, TableSchema} from '@/types/editor';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {quoteTableRef} from './identifiers';
+import {scanNonCodeSpans, type DialectInput} from './sqlSplitter';
+import {resolveSqlSyntax} from './sqlSyntax';
 import type {TypedCommandCaller} from '@/api/contract';
 import {cleanTabForStorage, restoreTabFromStorage} from './tabCleaner';
 import {filterTabsByConnection, getActiveTabForConnection} from './tabFilters';
+import {getBulkClosedTabIds} from './tabPins';
 
 export interface TabsStorage {
     tabs: Tab[];
@@ -194,7 +197,7 @@ export function canRenameTab(
 /**
  * Fields copied into a new tab: SQL, parameters, table, schema/database,
  * and editability flags (`readOnly`, `materialized`).
- * Results, the source `.sql` path, and notebook ids are left behind.
+ * Results, the source `.sql` path, notebook ids and the pinned state are left behind.
  */
 export function buildDuplicatedTab(source: Tab): Partial<Tab> | null {
     if (!canDuplicateTab(source.type)) return null;
@@ -280,23 +283,43 @@ export function closeTabWithState(
     };
 }
 
+/**
+ * Closes every unpinned tab of a connection. Pinned tabs stay open: the active tab
+ * stays active when it is one of them, otherwise the last pinned tab becomes active.
+ */
 export function closeAllTabsForConnection(
     tabs: Tab[],
     connectionId: string,
+    activeTabId: string | null = null,
 ): {newTabs: Tab[]; newActiveTabId: string | null} {
-    const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
+    const closedIds = getBulkClosedTabIds(
+        tabs.filter((t) => t.connectionId === connectionId),
+        'all',
+    );
+    const newTabs = tabs.filter(
+        (t) => t.connectionId !== connectionId || !closedIds.includes(t.id),
+    );
+    const keptTabs = newTabs.filter((t) => t.connectionId === connectionId);
     return {
-        newTabs: otherConnTabs,
-        newActiveTabId: null,
+        newTabs,
+        newActiveTabId: keptTabs.some((t) => t.id === activeTabId)
+            ? activeTabId
+            : (keptTabs.at(-1)?.id ?? null),
     };
 }
 
+/** Closes every other unpinned tab of a connection, keeping `keepTabId` and pinned tabs. */
 export function closeOtherTabsForConnection(
     tabs: Tab[],
     connectionId: string,
     keepTabId: string,
 ): Tab[] {
-    return tabs.filter((t) => t.connectionId !== connectionId || t.id === keepTabId);
+    const closedIds = getBulkClosedTabIds(
+        tabs.filter((t) => t.connectionId === connectionId),
+        'others',
+        keepTabId,
+    );
+    return tabs.filter((t) => t.connectionId !== connectionId || !closedIds.includes(t.id));
 }
 
 export function closeTabsToLeft(
@@ -312,9 +335,10 @@ export function closeTabsToLeft(
         return {newTabs: tabs, newActiveTabId: activeTabId};
     }
 
-    const tabsToClose = connTabs.slice(0, targetIndex).map((t) => t.id);
+    // Pinned tabs to the left stay open.
+    const tabsToClose = getBulkClosedTabIds(connTabs, 'left', targetTabId);
     const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
-    const remainingConnTabs = connTabs.slice(targetIndex);
+    const remainingConnTabs = connTabs.filter((t) => !tabsToClose.includes(t.id));
 
     const activeTabWasClosed = activeTabId ? tabsToClose.includes(activeTabId) : false;
     const newActiveTabId = activeTabWasClosed ? targetTabId : activeTabId;
@@ -338,9 +362,10 @@ export function closeTabsToRight(
         return {newTabs: tabs, newActiveTabId: activeTabId};
     }
 
-    const tabsToClose = connTabs.slice(targetIndex + 1).map((t) => t.id);
+    // Pinned tabs to the right stay open.
+    const tabsToClose = getBulkClosedTabIds(connTabs, 'right', targetTabId);
     const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
-    const remainingConnTabs = connTabs.slice(0, targetIndex + 1);
+    const remainingConnTabs = connTabs.filter((t) => !tabsToClose.includes(t.id));
 
     const activeTabWasClosed = activeTabId ? tabsToClose.includes(activeTabId) : false;
     const newActiveTabId = activeTabWasClosed ? targetTabId : activeTabId;
@@ -376,6 +401,21 @@ export function shouldUseCachedSchema(
     // Check if cache is less than 5 minutes old (300000 ms)
     const isFresh = Date.now() - cached.timestamp < 300000;
     return isFresh;
+}
+
+/**
+ * Drops every cached snapshot of one connection. Keys are the connection id,
+ * then the database and schema when there are any, joined with `:`.
+ */
+export function dropSchemaCacheForConnection(
+    cache: Record<string, SchemaCache>,
+    connectionId: string,
+): Record<string, SchemaCache> {
+    return Object.fromEntries(
+        Object.entries(cache).filter(
+            ([key]) => key !== connectionId && !key.startsWith(`${connectionId}:`),
+        ),
+    );
 }
 
 export function createSchemaCacheEntry(data: TableSchema[], version: number): SchemaCache {
@@ -438,7 +478,24 @@ export function reconstructTableQuery(
         }
     }
 
-    return baseQuery.replace(/\s+/g, ' ').trim();
+    const dialect = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);
+    return collapseWhitespaceOutsideLiterals(baseQuery, dialect);
+}
+
+/**
+ * Collapses runs of whitespace to one space, except inside string literals and
+ * comments, so a filter on `'John  Smith'` still matches that value. Without a
+ * known dialect there are no literal spans to keep (see `scanNonCodeSpans`) and
+ * every run is collapsed.
+ */
+function collapseWhitespaceOutsideLiterals(sql: string, dialect: DialectInput): string {
+    let out = '';
+    let cursor = 0;
+    for (const {start, end} of scanNonCodeSpans(sql, dialect)) {
+        out += sql.slice(cursor, start).replace(/\s+/g, ' ') + sql.slice(start, end);
+        cursor = end;
+    }
+    return (out + sql.slice(cursor).replace(/\s+/g, ' ')).trim();
 }
 
 /**

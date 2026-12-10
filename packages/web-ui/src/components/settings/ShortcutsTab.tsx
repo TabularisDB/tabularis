@@ -1,12 +1,13 @@
 import {useState, useCallback} from 'react';
 import {useTranslation} from 'react-i18next';
-import {Keyboard, Lock, RotateCcw} from 'lucide-react';
+import {Keyboard, RotateCcw} from 'lucide-react';
 import {useKeybindings} from '@/hooks/useKeybindings';
 import {useAlert} from '@/hooks/useAlert';
 import {formatShortcut, keyMatchesOverlap, matchesReservedShortcut} from '@/utils/keybindings';
 import type {KeyMatch} from '@/utils/keybindings';
 import {ShortcutsEditModal} from '@/components/modals/ShortcutsEditModal';
 import {SettingSection} from './SettingControls';
+import {ShortcutList, ShortcutSearchField} from './ShortcutList';
 
 interface EditingShortcut {
     id: string;
@@ -21,7 +22,7 @@ export function ShortcutsTab() {
     const {showAlert} = useAlert();
     const {shortcuts, saveOverride, resetOverride, overrides, isMac} = useKeybindings();
     const [editingShortcut, setEditingShortcut] = useState<EditingShortcut | null>(null);
-    const categories = ['editor', 'navigation', 'data_grid', 'notebook'] as const;
+    const [searchQuery, setSearchQuery] = useState('');
 
     const openEdit = useCallback(
         (s: (typeof shortcuts)[number]) => {
@@ -127,99 +128,34 @@ export function ShortcutsTab() {
                 }
             >
                 <div className="space-y-4 pt-3">
-                    {categories.map((cat) => {
-                        const items = shortcuts.filter((s) => s.category === cat);
-                        if (!items.length) return null;
-                        return (
-                            <div
-                                key={cat}
-                                className="bg-elevated border border-default rounded-xl overflow-hidden"
-                            >
-                                <div className="px-5 py-3 border-b border-default bg-surface-secondary/20">
-                                    <h3 className="text-xs font-semibold text-muted uppercase tracking-widest">
-                                        {t(
-                                            `settings.shortcuts.categories.${cat}` as Parameters<
-                                                typeof t
-                                            >[0],
-                                        )}
-                                    </h3>
-                                </div>
-                                <div className="divide-y divide-default">
-                                    {items.map((s) => {
-                                        const hasOverride = !!overrides[s.id];
-                                        const label = formatShortcut(s, overrides, isMac);
-                                        return (
-                                            <div
-                                                key={s.id}
-                                                className="flex items-center px-5 py-3.5 gap-4 hover:bg-surface-secondary/20 transition-colors"
-                                            >
-                                                <div className="shrink-0">
-                                                    {s.overridable ? (
-                                                        <Keyboard
-                                                            size={14}
-                                                            className="text-accent"
-                                                        />
-                                                    ) : (
-                                                        <span
-                                                            title={t(
-                                                                'settings.shortcuts.notOverridable',
-                                                            )}
-                                                        >
-                                                            <Lock
-                                                                size={14}
-                                                                className="text-muted/50"
-                                                            />
-                                                        </span>
-                                                    )}
-                                                </div>
-
-                                                <div className="flex-1 min-w-0">
-                                                    <span className="text-sm text-primary">
-                                                        {t(s.i18nKey as Parameters<typeof t>[0])}
-                                                    </span>
-                                                    {hasOverride && (
-                                                        <span className="ml-2 text-xs text-accent font-medium">
-                                                            customized
-                                                        </span>
-                                                    )}
-                                                </div>
-
-                                                <div className="flex items-center gap-2 shrink-0">
-                                                    {s.overridable ? (
-                                                        <>
-                                                            <button
-                                                                onClick={() => openEdit(s)}
-                                                                className="px-2.5 py-1 text-xs rounded-lg border border-default text-muted hover:text-primary hover:border-accent-primary/60 hover:bg-accent-primary/5 transition-colors"
-                                                            >
-                                                                {t('common.edit')}
-                                                            </button>
-                                                            {hasOverride && (
-                                                                <button
-                                                                    onClick={() =>
-                                                                        void handleReset(s.id)
-                                                                    }
-                                                                    title={t(
-                                                                        'settings.shortcuts.resetToDefault',
-                                                                    )}
-                                                                    className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-surface-secondary transition-colors"
-                                                                >
-                                                                    <RotateCcw size={13} />
-                                                                </button>
-                                                            )}
-                                                        </>
-                                                    ) : null}
-
-                                                    <kbd className="px-2.5 py-1 text-xs font-mono bg-surface-secondary border border-default rounded-lg text-secondary min-w-[100px] text-center">
-                                                        {label}
-                                                    </kbd>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        );
-                    })}
+                    <ShortcutSearchField value={searchQuery} onChange={setSearchQuery} />
+                    <ShortcutList
+                        shortcuts={shortcuts}
+                        overrides={overrides}
+                        isMac={isMac}
+                        query={searchQuery}
+                        renderActions={(s, hasOverride) =>
+                            s.overridable ? (
+                                <>
+                                    <button
+                                        onClick={() => openEdit(s)}
+                                        className="px-2.5 py-1 text-xs rounded-lg border border-default text-muted hover:text-primary hover:border-accent-primary/60 hover:bg-accent-primary/5 transition-colors"
+                                    >
+                                        {t('common.edit')}
+                                    </button>
+                                    {hasOverride && (
+                                        <button
+                                            onClick={() => void handleReset(s.id)}
+                                            title={t('settings.shortcuts.resetToDefault')}
+                                            className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-surface-secondary transition-colors"
+                                        >
+                                            <RotateCcw size={13} />
+                                        </button>
+                                    )}
+                                </>
+                            ) : null
+                        }
+                    />
                 </div>
             </SettingSection>
         </>

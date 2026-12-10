@@ -5,11 +5,14 @@ use super::auth::{
 };
 use super::contract::SessionNegotiation;
 use super::events::{ClientEventMessage, EventConnection, ServerEventMessage, WebEventBus};
-use super::rpc::{RequestId, RpcAccessPolicy, RpcDispatcher};
+use super::login_page::{login_page_csp, render_login_page};
+use super::login_target::{login_return_target, LOGIN_TARGET_PARAM};
+use super::rpc::{managed_denial, RequestId, RpcAccessPolicy, RpcDispatcher};
 use crate::application::file_transfers::{
     FileTransferStore, TransferReader, UploadError, MAX_FILE_TRANSFER_BYTES,
 };
 use crate::application::{ApplicationApi, AuthorizationLevel};
+use crate::application::{ConnectionAction, ManagedConnectionPolicy};
 use crate::cli::WebAuthMode;
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -46,11 +49,18 @@ const MAX_EVENT_CONTROL_BYTES: usize = 16 * 1024;
 const FILE_NAME_HEADER_NAME: &str = "x-tabularis-file-name";
 const FILE_PURPOSE_HEADER_NAME: &str = "x-tabularis-purpose";
 const BLOB_TRANSFER_PURPOSE: &str = "blob";
+const SANDBOX_GUEST_CSP: &str = "sandbox allow-scripts; default-src 'none'; script-src 'self'; \
+  style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; \
+  connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+static SANDBOX_GUEST_HTML: &[u8] = include_bytes!("../../../resources/guest/__guest__.html");
+static SANDBOX_GUEST_RUNTIME_JS: &[u8] = include_bytes!("../../../resources/guest/runtime.js");
+static SANDBOX_HOST_CSS: &[u8] = include_bytes!("../../../resources/guest/host.css");
 const PLUGIN_ASSET_CSP: &str = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; sandbox";
 const CROSS_ORIGIN_RESOURCE_POLICY: HeaderName =
     HeaderName::from_static("cross-origin-resource-policy");
 
 pub struct WebServerOptions {
+    pub base_path: Option<String>,
     pub trusted_proxies: Vec<ipnet::IpNet>,
     pub host: String,
     pub port: u16,
@@ -62,6 +72,7 @@ pub struct WebServerOptions {
     pub public_url: Option<String>,
     pub allowed_origins: Vec<String>,
     pub allow_high_risk: bool,
+    pub connection_policy: ManagedConnectionPolicy,
     pub server_file_browser_roots: Vec<PathBuf>,
     pub application: Arc<dyn ApplicationApi>,
     pub events: WebEventBus,
@@ -77,11 +88,17 @@ struct WebServerState {
     plugins_dir: PathBuf,
     mcp_host_configuration: bool,
     server_file_browser: bool,
+    connection_policy: ManagedConnectionPolicy,
 }
 
 #[derive(Deserialize)]
 struct BootstrapQuery {
     token: String,
+}
+
+#[derive(Deserialize)]
+struct LoginPageQuery {
+    next: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -95,6 +112,26 @@ struct BlobUploadResponse {
 }
 
 pub async fn run(options: WebServerOptions) -> Result<(), String> {
+    validate_connection_policy(&options)?;
+    let provisioning_token = super::provisioning::ProvisioningToken::from_env()?;
+    if provisioning_token.is_some()
+        && (!options.connection_policy.is_managed_only()
+            || options.connection_policy.capabilities().can_edit_branding
+            || options
+                .connection_policy
+                .capabilities()
+                .can_edit_organization)
+    {
+        return Err(
+            "Provisioning requires managed-only mode without branding or organization overrides"
+                .into(),
+        );
+    }
+    reject_short_credentials(&options).await?;
+    let public_base = super::base_path::PublicBasePath::for_build(
+        &options.web_root,
+        options.base_path.as_deref(),
+    )?;
     let server_file_browser_roots =
         super::server_files::canonicalize_roots(&options.server_file_browser_roots)?;
     let listener = TcpListener::bind((options.host.as_str(), options.port))
@@ -133,9 +170,13 @@ pub async fn run(options: WebServerOptions) -> Result<(), String> {
                 authentication,
             )?;
             let launch_url = if auth_mode == WebAuthMode::Password {
-                format!("{}{LOGIN_PAGE_PATH}", security.expected_origin())
+                format!(
+                    "{}{}",
+                    security.expected_origin(),
+                    public_base.public_path(LOGIN_PAGE_PATH)
+                )
             } else {
-                format!("{}/", security.expected_origin())
+                format!("{}{}", security.expected_origin(), public_base.as_str())
             };
             (security, launch_url, public_url)
         }
@@ -152,7 +193,8 @@ pub async fn run(options: WebServerOptions) -> Result<(), String> {
                 LocalSessionSecurityConfig::default(),
             )?;
             let launch_url = format!(
-                "{public_url}{BOOTSTRAP_PATH}?token={}",
+                "{public_url}{}?token={}",
+                public_base.public_path(BOOTSTRAP_PATH),
                 bootstrap_token.expose()
             );
             drop(bootstrap_token);
@@ -171,7 +213,13 @@ pub async fn run(options: WebServerOptions) -> Result<(), String> {
     }
     drop(launch_url);
 
-    serve_with_events(
+    let secret_refresh = options.connection_policy.is_managed_only().then(|| {
+        spawn_secret_refresh(
+            options.application.clone(),
+            options.events.redactor().clone(),
+        )
+    });
+    let result = serve_with_configuration(
         listener,
         options.web_root,
         options.data_dir,
@@ -180,10 +228,111 @@ pub async fn run(options: WebServerOptions) -> Result<(), String> {
         options.application,
         options.events,
         server_file_browser_roots,
+        options.connection_policy,
+        provisioning_token,
+        public_base,
         shutdown_signal(),
     )
     .await
-    .map_err(|error| format!("Web UI server failed: {error}"))
+    .map_err(|error| format!("Web UI server failed: {error}"));
+    if let Some(task) = secret_refresh {
+        task.abort();
+    }
+    result
+}
+
+/// Managed mode is only meaningful where the browser user is not the machine
+/// owner: local-administrator authority would let a session read files, run
+/// host commands and edit settings, which defeats an administrator-supplied
+/// connection set.
+fn validate_connection_policy(options: &WebServerOptions) -> Result<(), String> {
+    if !options.connection_policy.is_managed_only() {
+        return Ok(());
+    }
+    if options.auth.is_none() {
+        return Err(
+            "--connection-mode managed-only requires remote authentication (--auth)".to_string(),
+        );
+    }
+    if options.allow_high_risk {
+        return Err(
+            "--connection-mode managed-only cannot be combined with --allow-high-risk".to_string(),
+        );
+    }
+    Ok(())
+}
+
+const SECRET_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn internal_context() -> crate::application::ApplicationRequestContext {
+    crate::application::ApplicationRequestContext {
+        request_id: "secret-refresh".to_string(),
+        deadline: std::time::Instant::now() + SECRET_REFRESH_INTERVAL,
+        cancellation_id: None,
+        authorization: AuthorizationLevel::Session,
+        session_id: None,
+        lease: Default::default(),
+    }
+}
+
+/// A credential too short to be removed from text in place would force the
+/// redactor to blank every string that happens to contain it. Refuse to start
+/// instead, so the operator fixes the credential rather than finding the gap
+/// in an error message.
+async fn reject_short_credentials(options: &WebServerOptions) -> Result<(), String> {
+    if !options.connection_policy.is_managed_only() {
+        return Ok(());
+    }
+    let values = options
+        .application
+        .connection_secret_values(internal_context())
+        .await
+        .map_err(|error| format!("Failed to check the stored credentials: {}", error.message))?;
+    let short = values
+        .iter()
+        .filter(|value| {
+            !value.is_empty() && crate::application::secret_redaction::is_short_secret(value)
+        })
+        .count();
+    if short == 0 {
+        return Ok(());
+    }
+    Err(format!(
+        "--connection-mode managed-only found {short} stored credential(s) shorter than {} \
+         characters. Credentials that short cannot be kept out of error text, so use longer ones",
+        crate::application::secret_redaction::MIN_SUBSTRING_SECRET_LENGTH
+    ))
+}
+
+/// Reloads the instance's credentials into the redactor.
+pub(crate) async fn refresh_secrets(
+    application: &dyn ApplicationApi,
+    redactor: &crate::application::secret_redaction::SecretRedactor,
+) {
+    match application
+        .connection_secret_values(internal_context())
+        .await
+    {
+        Ok(values) => redactor.extend(values),
+        Err(error) => log::warn!("Failed to refresh managed credentials: {}", error.message),
+    }
+}
+
+/// Keeps the event redactor aware of the instance's current credentials,
+/// including ones an administrator rotates while the server runs. The first
+/// tick fires at once, so the redactor is filled before the first request.
+fn spawn_secret_refresh(
+    application: Arc<dyn ApplicationApi>,
+    redactor: crate::application::secret_redaction::SecretRedactor,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(SECRET_REFRESH_INTERVAL);
+        interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            refresh_secrets(application.as_ref(), &redactor).await;
+        }
+    })
 }
 
 fn remote_authentication(auth_mode: WebAuthMode) -> Result<RemoteAuthentication, String> {
@@ -223,6 +372,7 @@ where
     .await
 }
 
+#[cfg(test)]
 pub(crate) async fn serve_with_events<F>(
     listener: TcpListener,
     web_root: PathBuf,
@@ -237,6 +387,70 @@ pub(crate) async fn serve_with_events<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    serve_with_policy(
+        listener,
+        web_root,
+        data_dir,
+        plugins_dir,
+        security,
+        application,
+        events,
+        server_file_browser_roots,
+        ManagedConnectionPolicy::standalone(),
+        shutdown,
+    )
+    .await
+}
+
+pub(crate) async fn serve_with_policy<F>(
+    listener: TcpListener,
+    web_root: PathBuf,
+    data_dir: PathBuf,
+    plugins_dir: PathBuf,
+    security: LocalSessionSecurity,
+    application: Arc<dyn ApplicationApi>,
+    events: WebEventBus,
+    server_file_browser_roots: Arc<[PathBuf]>,
+    connection_policy: ManagedConnectionPolicy,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    serve_with_configuration(
+        listener,
+        web_root,
+        data_dir,
+        plugins_dir,
+        security,
+        application,
+        events,
+        server_file_browser_roots,
+        connection_policy,
+        None,
+        super::base_path::PublicBasePath::default(),
+        shutdown,
+    )
+    .await
+}
+
+pub(crate) async fn serve_with_configuration<F>(
+    listener: TcpListener,
+    web_root: PathBuf,
+    data_dir: PathBuf,
+    plugins_dir: PathBuf,
+    security: LocalSessionSecurity,
+    application: Arc<dyn ApplicationApi>,
+    events: WebEventBus,
+    server_file_browser_roots: Arc<[PathBuf]>,
+    connection_policy: ManagedConnectionPolicy,
+    provisioning_token: Option<super::provisioning::ProvisioningToken>,
+    public_base: super::base_path::PublicBasePath,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     let (router, state) = router(
         web_root,
         data_dir,
@@ -245,7 +459,13 @@ where
         application,
         events,
         server_file_browser_roots,
+        connection_policy,
+        provisioning_token,
     );
+    let router = router.layer(middleware::from_fn_with_state(
+        public_base,
+        super::base_path::adapt_response,
+    ));
     // Keep reclamation owned by the server future, including cancellation and shutdown.
     tokio::select! {
         result = async {
@@ -278,6 +498,8 @@ fn router(
     application: Arc<dyn ApplicationApi>,
     events: WebEventBus,
     server_file_browser_roots: Arc<[PathBuf]>,
+    connection_policy: ManagedConnectionPolicy,
+    provisioning_token: Option<super::provisioning::ProvisioningToken>,
 ) -> (Router, WebServerState) {
     let index = web_root.join("index.html");
     let static_files = ServeDir::new(web_root).fallback(ServeFile::new(index));
@@ -285,6 +507,14 @@ fn router(
     let mcp_host_configuration =
         !security.is_remote() && mcp_host_configuration_enabled(security.expected_origin());
     let server_file_browser = !server_file_browser_roots.is_empty();
+    let provisioning_routes = provisioning_token.map(|token| {
+        super::provisioning::routes(
+            token,
+            security.clone(),
+            application.clone(),
+            events.redactor().clone(),
+        )
+    });
     let state = WebServerState {
         security,
         rpc: RpcDispatcher::with_access_policy(
@@ -292,6 +522,8 @@ fn router(
             RpcAccessPolicy {
                 mcp_host_configuration,
                 server_file_browser_roots,
+                connection_policy,
+                secret_redactor: events.redactor().clone(),
             },
         ),
         events,
@@ -300,6 +532,7 @@ fn router(
         plugins_dir,
         mcp_host_configuration,
         server_file_browser,
+        connection_policy,
     };
 
     let standard_routes = Router::new()
@@ -320,6 +553,11 @@ fn router(
         .route(
             "/api/v1/assets/plugins/:plugin_id/*asset_path",
             get(plugin_asset),
+        )
+        .route("/api/v1/sandbox-ticket/:plugin_id", get(sandbox_ticket))
+        .route(
+            "/api/v1/sandbox/plugins/:session_id/:ticket/:plugin_id/*asset_path",
+            get(sandbox_plugin_asset),
         )
         .route("/api/*path", any(StatusCode::NOT_FOUND))
         .layer(RequestBodyLimitLayer::new(max_body_bytes));
@@ -343,6 +581,7 @@ fn router(
         .fallback_service(static_files)
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state.clone(), security_gate))
+        .merge(provisioning_routes.unwrap_or_default())
         .layer(middleware::from_fn(add_request_id))
         .layer(middleware::map_response(baseline_security_headers));
     (router, state)
@@ -411,11 +650,15 @@ async fn bootstrap(
     response
 }
 
-async fn login_page(State(state): State<WebServerState>) -> Response {
+async fn login_page(
+    State(state): State<WebServerState>,
+    Query(query): Query<LoginPageQuery>,
+) -> Response {
     if !state.security.password_authentication() {
         return status_response(StatusCode::NOT_FOUND);
     }
-    login_page_response(StatusCode::OK, None)
+    let target = query.next.as_deref().and_then(login_return_target);
+    login_page_response(StatusCode::OK, None, target)
 }
 
 async fn login(
@@ -428,14 +671,20 @@ async fn login(
     if !state.security.password_authentication() {
         return status_response(StatusCode::NOT_FOUND);
     }
-    let Some(password) = form_password(&body) else {
+    let requested_target = form_field(&body, LOGIN_TARGET_PARAM);
+    let target = requested_target.as_deref().and_then(login_return_target);
+    let Some(password) = form_field(&body, "password") else {
         audit_event(
             "authentication",
             &request_id.0,
             None,
             "method=password outcome=denied",
         );
-        return login_page_response(StatusCode::UNAUTHORIZED, Some("Invalid credentials"));
+        return login_page_response(
+            StatusCode::UNAUTHORIZED,
+            Some("Invalid credentials"),
+            target,
+        );
     };
     let client = state.security.login_client(
         peer.map(|ConnectInfo(address)| address.ip()),
@@ -452,9 +701,9 @@ async fn login(
                 "method=password outcome=success",
             );
             let mut response = StatusCode::SEE_OTHER.into_response();
-            response
-                .headers_mut()
-                .insert(LOCATION, HeaderValue::from_static("/"));
+            let location = HeaderValue::from_str(target.unwrap_or("/"))
+                .expect("login return targets contain only valid header characters");
+            response.headers_mut().insert(LOCATION, location);
             response
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -466,7 +715,7 @@ async fn login(
         }
         Err(error) => {
             audit_authentication_error(&request_id.0, "password", error);
-            authentication_error_response(error, true)
+            authentication_error_response(error, true, target)
         }
     }
 }
@@ -487,7 +736,8 @@ async fn session(
             .with_server_file_browser(
                 state.server_file_browser
                     && session.authorization() == AuthorizationLevel::LocalAdmin,
-            ),
+            )
+            .with_connection_policy(&state.connection_policy),
         ),
     )
 }
@@ -546,8 +796,15 @@ async fn rpc(
 async fn upload_connection_icon(
     State(state): State<WebServerState>,
     Extension(session): Extension<AuthenticatedSession>,
+    Extension(request_id): Extension<RequestId>,
     body: Bytes,
 ) -> Response {
+    if let Err(denial) = state
+        .connection_policy
+        .authorize(ConnectionAction::EditBranding, false)
+    {
+        return managed_denial(denial, request_id.0);
+    }
     match crate::application::connections::store_icon_upload(
         &state.data_dir,
         session.event_scope(),
@@ -571,6 +828,7 @@ async fn upload_connection_icon(
 async fn upload_file(
     State(state): State<WebServerState>,
     Extension(session): Extension<AuthenticatedSession>,
+    Extension(request_id): Extension<RequestId>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
@@ -579,6 +837,14 @@ async fn upload_file(
             "A file transfer purpose is required".to_string(),
         ));
     };
+    if purpose == crate::application::connection_files::CONNECTION_IMPORT_PURPOSE {
+        if let Err(denial) = state
+            .connection_policy
+            .authorize(ConnectionAction::Import, false)
+        {
+            return managed_denial(denial, request_id.0);
+        }
+    }
     let Some(encoded_name) = header_text(&headers, FILE_NAME_HEADER_NAME) else {
         return upload_error_response(UploadError::Failed("A file name is required".to_string()));
     };
@@ -762,6 +1028,71 @@ async fn plugin_asset(
     headers.insert(
         CROSS_ORIGIN_RESOURCE_POLICY,
         HeaderValue::from_static("same-origin"),
+    );
+    response
+}
+
+/// Serves the sandboxed plugin guest page, its runtime and the plugin's declared UI modules.
+///
+/// Opaque sandbox frames cannot send the session cookie on sub-resource requests.
+/// Their URLs therefore carry a session-bound, plugin-scoped read-only capability.
+async fn sandbox_ticket(
+    Extension(session): Extension<AuthenticatedSession>,
+    Path(plugin_id): Path<String>,
+) -> Response {
+    if crate::application::plugins::validate_plugin_id(&plugin_id).is_err() {
+        return status_response(StatusCode::NOT_FOUND);
+    }
+    let base_url = format!(
+        "/api/v1/sandbox/plugins/{}/{}/{plugin_id}/",
+        session.event_scope(),
+        session.sandbox_ticket(&plugin_id)
+    );
+    let mut response = Json(serde_json::json!({"baseUrl": base_url})).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn sandbox_plugin_asset(
+    State(state): State<WebServerState>,
+    Path((session_id, ticket, plugin_id, asset_path)): Path<(Uuid, String, String, String)>,
+) -> Response {
+    if crate::application::plugins::validate_plugin_id(&plugin_id).is_err() {
+        return status_response(StatusCode::NOT_FOUND);
+    }
+    if !state
+        .security
+        .verify_sandbox_ticket(session_id, &plugin_id, &ticket)
+    {
+        return status_response(StatusCode::UNAUTHORIZED);
+    }
+    let (bytes, content_type) = match asset_path.as_str() {
+        "__guest__.html" => (SANDBOX_GUEST_HTML.to_vec(), "text/html; charset=utf-8"),
+        "__runtime__.js" => (
+            SANDBOX_GUEST_RUNTIME_JS.to_vec(),
+            "application/javascript; charset=utf-8",
+        ),
+        "__host.css__" => (SANDBOX_HOST_CSS.to_vec(), "text/css; charset=utf-8"),
+        other => match crate::application::plugin_assets::read_plugin_asset(
+            &state.plugins_dir,
+            &plugin_id,
+            other,
+        ) {
+            Ok(asset) => (asset.bytes, asset.content_type),
+            Err(_) => return status_response(StatusCode::NOT_FOUND),
+        },
+    };
+    let mut response = Response::new(Body::from(bytes));
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(SANDBOX_GUEST_CSP),
     );
     response
 }
@@ -1045,22 +1376,27 @@ async fn security_gate(
         return status_response(StatusCode::FORBIDDEN);
     }
 
+    let path = request.uri().path();
+    // Opaque frames may send Origin: null and cannot use the session cookie.
+    // The asset handler verifies a session-bound capability before serving bytes.
+    let sandbox_asset = path.starts_with("/api/v1/sandbox/plugins/")
+        && matches!(*request.method(), Method::GET | Method::HEAD);
+
     let origin = request
         .headers()
         .get(ORIGIN)
         .and_then(|value| value.to_str().ok());
-    if origin.is_some_and(|value| !state.security.origin_allowed(value)) {
+    if !sandbox_asset && origin.is_some_and(|value| !state.security.origin_allowed(value)) {
         audit_event("request", request_id, None, "outcome=denied reason=origin");
         return status_response(StatusCode::FORBIDDEN);
     }
 
-    let path = request.uri().path();
     let local_bootstrap =
         !state.security.is_remote() && path == BOOTSTRAP_PATH && request.method() == Method::GET;
     let password_login = state.security.password_authentication()
         && ((path == LOGIN_PAGE_PATH && request.method() == Method::GET)
             || (path == LOGIN_PATH && request.method() == Method::POST));
-    if path == "/healthz" || local_bootstrap || password_login {
+    if path == "/healthz" || local_bootstrap || password_login || sandbox_asset {
         if path == LOGIN_PATH && !origin.is_some_and(|origin| state.security.origin_allowed(origin))
         {
             audit_event(
@@ -1072,6 +1408,30 @@ async fn security_gate(
             return status_response(StatusCode::FORBIDDEN);
         }
         return next.run(request).await;
+    }
+
+    // A session cookie identifies the browser but never proves that this
+    // request passed through the trusted gateway. Apply this before cookie
+    // authentication, including the WebSocket upgrade path.
+    if state.security.proxy_authentication() {
+        let secret = request
+            .headers()
+            .get(PROXY_SECRET_HEADER_NAME)
+            .and_then(|v| v.to_str().ok());
+        let user = request
+            .headers()
+            .get(PROXY_USER_HEADER_NAME)
+            .and_then(|v| v.to_str().ok());
+        if !matches!((secret, user), (Some(secret), Some(user)) if state.security.verify_proxy_request(secret, user))
+        {
+            audit_event(
+                "authentication",
+                request_id,
+                None,
+                "method=proxy outcome=denied reason=gateway",
+            );
+            return status_response(StatusCode::UNAUTHORIZED);
+        }
     }
 
     let mut issued_session = None;
@@ -1114,16 +1474,15 @@ async fn security_gate(
                 }
                 Err(error) => {
                     audit_authentication_error(request_id, "proxy", error);
-                    return authentication_error_response(error, false);
+                    return authentication_error_response(error, false, None);
                 }
             }
         }
+        None if path.starts_with("/api/v1/sandbox-ticket/") => {
+            return status_response(StatusCode::UNAUTHORIZED);
+        }
         None if state.security.password_authentication() && request.method() == Method::GET => {
-            let mut response = StatusCode::SEE_OTHER.into_response();
-            response
-                .headers_mut()
-                .insert(LOCATION, HeaderValue::from_static(LOGIN_PAGE_PATH));
-            return response;
+            return login_redirect_response(login_return_target(path));
         }
         None => return status_response(StatusCode::UNAUTHORIZED),
     };
@@ -1213,18 +1572,34 @@ fn session_cookie(session: &IssuedSession, secure: bool) -> HeaderValue {
     .expect("generated session cookies contain only valid header characters")
 }
 
-fn form_password(body: &[u8]) -> Option<String> {
+fn form_field(body: &[u8], field: &str) -> Option<String> {
     url::form_urlencoded::parse(body)
-        .find_map(|(name, value)| (name == "password").then(|| value.into_owned()))
+        .find_map(|(name, value)| (name == field).then(|| value.into_owned()))
 }
 
-fn login_page_response(status: StatusCode, error: Option<&str>) -> Response {
-    let error = error
-        .map(|message| format!("<p role=\"alert\">{message}</p>"))
-        .unwrap_or_default();
-    let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Tabularis Web sign in</title></head><body><main><h1>Sign in to Tabularis Web</h1>{error}<form method=\"post\" action=\"{LOGIN_PATH}\"><label>Password <input type=\"password\" name=\"password\" required autofocus autocomplete=\"current-password\"></label><button type=\"submit\">Sign in</button></form></main></body></html>"
+/// Sends an unauthenticated browser to `/login`, carrying the page it asked
+/// for when that page is a supported return target.
+fn login_redirect_response(target: Option<&str>) -> Response {
+    let location = match target {
+        Some(target) => format!(
+            "{LOGIN_PAGE_PATH}?{}",
+            url::form_urlencoded::Serializer::new(String::new())
+                .append_pair(LOGIN_TARGET_PARAM, target)
+                .finish()
+        ),
+        None => LOGIN_PAGE_PATH.to_string(),
+    };
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    response.headers_mut().insert(
+        LOCATION,
+        HeaderValue::from_str(&location).expect("an encoded login URL is a valid header value"),
     );
+    response
+}
+
+/// `target` must come from `login_return_target`.
+fn login_page_response(status: StatusCode, error: Option<&str>, target: Option<&str>) -> Response {
+    let body = render_login_page(LOGIN_PATH, error, target);
     let mut response = (status, body).into_response();
     let headers = response.headers_mut();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -1232,23 +1607,28 @@ fn login_page_response(status: StatusCode, error: Option<&str>) -> Response {
         CONTENT_TYPE,
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
-    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // Not `no-referrer`: with it, browsers send `Origin: null` on the form
+    // POST and the login origin check rejects every sign-in.
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     headers.insert(
         CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-        ),
+        HeaderValue::from_static(login_page_csp()),
     );
     response
 }
 
-fn authentication_error_response(error: AuthenticationError, html: bool) -> Response {
+pub(super) fn authentication_error_response(
+    error: AuthenticationError,
+    html: bool,
+    target: Option<&str>,
+) -> Response {
     match error {
         AuthenticationError::SessionLimitReached => {
             if html {
                 login_page_response(
                     StatusCode::SERVICE_UNAVAILABLE,
                     Some("The server has reached its session limit. Try again later."),
+                    target,
                 )
             } else {
                 status_response(StatusCode::SERVICE_UNAVAILABLE)
@@ -1256,7 +1636,11 @@ fn authentication_error_response(error: AuthenticationError, html: bool) -> Resp
         }
         AuthenticationError::RateLimited => {
             let mut response = if html {
-                login_page_response(StatusCode::TOO_MANY_REQUESTS, Some("Too many attempts"))
+                login_page_response(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Some("Too many attempts"),
+                    target,
+                )
             } else {
                 status_response(StatusCode::TOO_MANY_REQUESTS)
             };
@@ -1267,7 +1651,11 @@ fn authentication_error_response(error: AuthenticationError, html: bool) -> Resp
         }
         AuthenticationError::InvalidCredentials | AuthenticationError::UnsupportedMode => {
             if html {
-                login_page_response(StatusCode::UNAUTHORIZED, Some("Invalid credentials"))
+                login_page_response(
+                    StatusCode::UNAUTHORIZED,
+                    Some("Invalid credentials"),
+                    target,
+                )
             } else {
                 status_response(StatusCode::UNAUTHORIZED)
             }

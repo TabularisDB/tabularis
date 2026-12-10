@@ -2,6 +2,7 @@
 // (current delimiter + lineLeading flag) that the splitter owns and mutates.
 
 import type {DialectOptions, QuoteRule, Token} from './index';
+import {readPsqlTerminator} from './psqlBlocks';
 
 export interface TokenizerState {
     delimiter: string;
@@ -63,6 +64,10 @@ export function scanToken(
     }
 
     if (state.lineLeading) {
+        if (options.psqlBlocks && matchesKeyword(source, position, 'SET')) {
+            const token = readPsqlTerminator(source, position, state.delimiter);
+            if (token) return token;
+        }
         if (options.customDelimiter && matchesKeyword(source, position, 'DELIMITER')) {
             const token = readCustomDelimiter(source, position);
             if (token) return token;
@@ -199,7 +204,10 @@ function scanEString(source: string, position: number): Token {
     return {kind: 'string', length: source.length - position};
 }
 
-const DOLLAR_TAG_RE = /\$([A-Za-z0-9_]*)\$/y;
+// A tag follows PostgreSQL's identifier rules (the same pattern as
+// `sqlDiagnostics`): any letter or `_`, then letters, digits or `_`, so
+// `$función$` is a tag too.
+const DOLLAR_TAG_RE = /\$((?:[\p{L}_][\p{L}\p{N}_]*)?)\$/uy;
 
 function scanDollarQuoted(source: string, position: number): Token | null {
     // PostgreSQL requires a dollar quote that follows an identifier or

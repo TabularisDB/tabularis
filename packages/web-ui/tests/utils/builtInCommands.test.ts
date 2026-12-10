@@ -1,6 +1,8 @@
 import {describe, expect, it, vi} from 'vitest';
 
 import {createBuiltInCommandItems} from '@/utils/builtInCommands';
+import {OPEN_DATA_FILE_EVENT} from '@/utils/dataFiles';
+import {SHORTCUTS_OVERLAY_EVENT} from '@/utils/shortcutsOverlay';
 import shortcutDefs from '@/config/shortcuts.json';
 import {formatShortcut, type ShortcutDef} from '@/utils/keybindings';
 import type {CommandScope} from '@/types/commands';
@@ -8,11 +10,15 @@ import type {CommandScope} from '@/types/commands';
 const labels = {
     openSettings: 'Open settings',
     openConnections: 'Open connection manager',
+    openDataFile: 'Open data file…',
+    showShortcuts: 'Show keyboard shortcuts',
     newConsole: 'New console',
     openTableInConsole: 'Open table in console',
     inspectTable: 'Inspect structure',
     generateSql: 'Generate SQL templates',
     countRows: 'Count rows',
+    exportTableToSql: 'Export table to SQL...',
+    importTableFromSql: 'Import table from SQL...',
     navigationCategory: 'Navigation',
     connectionCategory: 'Connection',
     editorCategory: 'Editor',
@@ -128,6 +134,54 @@ describe('createBuiltInCommandItems', () => {
         expect(paletteModals.generateSql).toHaveBeenCalledWith(scope.table);
     });
 
+    it('should offer the sidebar table transfer commands and run them', async () => {
+        const exportTable = vi.fn();
+        const importTable = vi.fn();
+        const items = createBuiltInCommandItems(
+            createScope(),
+            labels,
+            modals(),
+            getShortcut,
+            undefined,
+            {
+                exportTable: {description: 'shop.public.orders', run: exportTable},
+                importTable: {description: 'shop.public', run: importTable},
+            },
+        );
+
+        const exportCommand = findItem(items, 'table.export-to-sql');
+        const importCommand = findItem(items, 'table.import-from-sql');
+        expect(exportCommand.title).toBe('Export table to SQL...');
+        expect(exportCommand.description).toBe('shop.public.orders');
+        expect(exportCommand.group).toBe('Table');
+        expect(exportCommand.shortcut).toBeUndefined();
+        expect(importCommand.title).toBe('Import table from SQL...');
+        expect(importCommand.description).toBe('shop.public');
+        await exportCommand.primaryAction.execute();
+        await importCommand.primaryAction.execute();
+        expect(exportTable).toHaveBeenCalledTimes(1);
+        expect(importTable).toHaveBeenCalledTimes(1);
+    });
+
+    it('should omit table transfer commands the sidebar does not offer', () => {
+        const ids = (tableTransfer?: Parameters<typeof createBuiltInCommandItems>[5]) =>
+            createBuiltInCommandItems(
+                createScope(),
+                labels,
+                modals(),
+                getShortcut,
+                undefined,
+                tableTransfer,
+            ).map((item) => item.id);
+
+        expect(ids()).not.toContain('table.export-to-sql');
+        expect(ids()).not.toContain('table.import-from-sql');
+        expect(ids({importTable: {run: vi.fn()}})).toEqual(
+            expect.arrayContaining(['table.import-from-sql']),
+        );
+        expect(ids({importTable: {run: vi.fn()}})).not.toContain('table.export-to-sql');
+    });
+
     it('should omit contextual commands outside their context', () => {
         const items = createBuiltInCommandItems(
             createScope({connectionId: null, driver: null, table: null}),
@@ -136,7 +190,51 @@ describe('createBuiltInCommandItems', () => {
             getShortcut,
         );
 
-        expect(items.map((item) => item.id)).toEqual(['app.open-settings', 'app.open-connections']);
+        expect(items.map((item) => item.id)).toEqual([
+            'app.open-settings',
+            'app.open-connections',
+            'app.open-data-file',
+            'app.show-shortcuts',
+        ]);
+    });
+
+    it('should ask the app to open a data file from any scope', async () => {
+        const requested = vi.fn();
+        window.addEventListener(OPEN_DATA_FILE_EVENT, requested);
+        const items = createBuiltInCommandItems(
+            createScope({connectionId: null, driver: null, table: null}),
+            labels,
+            modals(),
+            getShortcut,
+        );
+
+        const command = findItem(items, 'app.open-data-file');
+        await command.primaryAction.execute();
+        window.removeEventListener(OPEN_DATA_FILE_EVENT, requested);
+
+        expect(command.title).toBe('Open data file…');
+        expect(command.keywords).toEqual(expect.arrayContaining(['csv', 'parquet']));
+        expect(requested).toHaveBeenCalledTimes(1);
+    });
+
+    it('should open the keyboard shortcut overlay from any scope', async () => {
+        const requested = vi.fn();
+        window.addEventListener(SHORTCUTS_OVERLAY_EVENT, requested);
+        const items = createBuiltInCommandItems(
+            createScope({connectionId: null, driver: null, table: null}),
+            labels,
+            modals(),
+            getShortcut,
+        );
+
+        const command = findItem(items, 'app.show-shortcuts');
+        await command.primaryAction.execute();
+        window.removeEventListener(SHORTCUTS_OVERLAY_EVENT, requested);
+
+        expect(command.title).toBe('Show keyboard shortcuts');
+        expect(command.shortcut).toBe('Shortcut for show_shortcuts');
+        expect(command.keywords).toEqual(expect.arrayContaining(['keyboard', 'shortcuts']));
+        expect(requested).toHaveBeenCalledTimes(1);
     });
 
     it('should offer connection commands without a table in scope', () => {
@@ -150,6 +248,8 @@ describe('createBuiltInCommandItems', () => {
         expect(items.map((item) => item.id)).toEqual([
             'app.open-settings',
             'app.open-connections',
+            'app.open-data-file',
+            'app.show-shortcuts',
             'connection.new-console',
         ]);
     });
@@ -212,12 +312,17 @@ describe('createBuiltInCommandItems', () => {
 
     it('should group available editor actions with new console', async () => {
         const run = vi.fn();
+        const runStatementAndAdvance = vi.fn();
         const runAll = vi.fn();
         const saveSqlFile = vi.fn();
         const closeTab = vi.fn();
         const scope = createScope({
             getEditorCommands: () => ({
                 run: {label: 'Run statement', execute: run},
+                runStatementAndAdvance: {
+                    label: 'Run statement and move to next',
+                    execute: runStatementAndAdvance,
+                },
                 runAll: {label: 'Run all', execute: runAll},
                 saveSqlFile: {label: 'Save SQL file', execute: saveSqlFile},
                 closeTab: {label: 'Close tab', execute: closeTab},
@@ -227,6 +332,9 @@ describe('createBuiltInCommandItems', () => {
         const items = createBuiltInCommandItems(scope, labels, modals(), getShortcut);
         expect(findItem(items, 'connection.new-console').shortcut).toBe('Shortcut for new_tab');
         expect(findItem(items, 'editor.run').shortcut).toBe('Shortcut for run_query_editor');
+        expect(findItem(items, 'editor.run-statement-and-advance').shortcut).toBe(
+            'Shortcut for run_statement_and_advance',
+        );
         expect(findItem(items, 'editor.run-all').shortcut).toBe('Shortcut for run_all_editor');
         expect(findItem(items, 'tab.close-active').shortcut).toBe('Shortcut for close_tab');
         expect(findItem(items, 'editor.save-sql-file').shortcut).toBeUndefined();
@@ -235,6 +343,7 @@ describe('createBuiltInCommandItems', () => {
         expect(editorItems.map((item) => [item.id, item.title])).toEqual([
             ['connection.new-console', 'New console'],
             ['editor.run', 'Run statement'],
+            ['editor.run-statement-and-advance', 'Run statement and move to next'],
             ['editor.run-all', 'Run all'],
             ['editor.save-sql-file', 'Save SQL file'],
             ['tab.close-active', 'Close tab'],
@@ -244,6 +353,7 @@ describe('createBuiltInCommandItems', () => {
             await item.primaryAction.execute();
         }
         expect(run).toHaveBeenCalledOnce();
+        expect(runStatementAndAdvance).toHaveBeenCalledOnce();
         expect(runAll).toHaveBeenCalledOnce();
         expect(saveSqlFile).toHaveBeenCalledOnce();
         expect(closeTab).toHaveBeenCalledOnce();

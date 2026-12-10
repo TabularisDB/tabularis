@@ -62,13 +62,7 @@ pub fn analyze(
 ) -> ImportPreview {
     let existing_keys: Vec<(DupKey, String, String)> = existing
         .iter()
-        .map(|c| {
-            (
-                dup_key_existing(c),
-                c.id.clone(),
-                c.name.clone(),
-            )
-        })
+        .map(|c| (dup_key_existing(c), c.id.clone(), c.name.clone()))
         .collect();
 
     let items = envelope
@@ -131,7 +125,7 @@ fn collect_warnings(
     driver_id: &str,
     file_exists: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
-    let mut warnings = Vec::new();
+    let mut warnings = conn.warnings.clone();
 
     if let Some(ssh) = &conn.ssh {
         if let Some(key) = ssh.private_key_path.as_deref().filter(|s| !s.is_empty()) {
@@ -154,7 +148,10 @@ fn collect_warnings(
         }
     }
     if !driver_installed {
-        warnings.push(format!("Database driver \"{}\" is not installed", driver_id));
+        warnings.push(format!(
+            "Database driver \"{}\" is not installed",
+            driver_id
+        ));
     }
     warnings
 }
@@ -190,7 +187,14 @@ mod tests {
     use crate::connection_import::types::ImportedConnection;
     use crate::models::{ConnectionParams, DatabaseSelection};
 
-    fn conn(name: &str, host: &str, port: u16, db: &str, user: &str, driver: &str) -> ImportedConnection {
+    fn conn(
+        name: &str,
+        host: &str,
+        port: u16,
+        db: &str,
+        user: &str,
+        driver: &str,
+    ) -> ImportedConnection {
         ImportedConnection {
             name: name.to_string(),
             host: host.to_string(),
@@ -201,6 +205,7 @@ mod tests {
             ssh: None,
             ssl: None,
             group_name: None,
+            warnings: Vec::new(),
         }
     }
 
@@ -223,6 +228,7 @@ mod tests {
             appearance: None,
             tag_ids: None,
             environment: None,
+            managed: false,
         }
     }
 
@@ -238,7 +244,7 @@ mod tests {
     fn marks_duplicates() {
         let env = envelope(vec![conn("A", "Host", 5432, "DB", "User", "PostgreSQL")]);
         let existing = vec![saved("x", "Existing", "host", 5432, "db", "user")];
-        let preview = analyze(&env, &existing, &["postgres".into()], &|_| true);
+        let preview = analyze(&env, &existing, &["postgresql".into()], &|_| true);
         assert!(matches!(
             preview.items[0].status,
             ImportItemStatus::Duplicate { .. }
@@ -248,7 +254,7 @@ mod tests {
     #[test]
     fn warns_on_uninstalled_driver() {
         let env = envelope(vec![conn("A", "h", 27017, "db", "u", "MongoDB")]);
-        let preview = analyze(&env, &[], &["postgres".into()], &|_| true);
+        let preview = analyze(&env, &[], &["postgresql".into()], &|_| true);
         match &preview.items[0].status {
             ImportItemStatus::Warnings { warnings } => {
                 assert!(warnings.iter().any(|w| w.contains("not installed")));
@@ -262,7 +268,7 @@ mod tests {
     #[test]
     fn ready_when_known_and_unique() {
         let env = envelope(vec![conn("A", "h", 5432, "db", "u", "PostgreSQL")]);
-        let preview = analyze(&env, &[], &["postgres".into()], &|_| true);
+        let preview = analyze(&env, &[], &["postgresql".into()], &|_| true);
         assert!(matches!(preview.items[0].status, ImportItemStatus::Ready));
     }
 
@@ -272,7 +278,7 @@ mod tests {
         // here surfaces as `Duplicate of ""` in the UI (see analyzer note).
         let env = envelope(vec![conn("A", "Host", 5432, "DB", "User", "PostgreSQL")]);
         let existing = vec![saved("x", "Existing Name", "host", 5432, "db", "user")];
-        let preview = analyze(&env, &existing, &["postgres".into()], &|_| true);
+        let preview = analyze(&env, &existing, &["postgresql".into()], &|_| true);
         let json = serde_json::to_value(&preview.items[0].status).unwrap();
         assert_eq!(json["kind"], "duplicate");
         assert_eq!(json["existingId"], "x");

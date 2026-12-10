@@ -1,22 +1,89 @@
 import type {QueryResult} from '@/types/editor';
-import {csvField, rowsToHtmlTable, rowsToMarkdown} from './clipboard';
+import {
+    csvField,
+    rowsToHtmlTable,
+    rowsToMarkdown,
+    rowsToSqlInsert,
+    type CopyDriver,
+} from './clipboard';
 
-export type ResultExportFormat = 'csv' | 'json' | 'ndjson' | 'markdown' | 'html';
+export type ResultExportFormat = 'csv' | 'json' | 'ndjson' | 'markdown' | 'sql-insert' | 'html';
+
+/**
+ * Every format the result export menu offers. Excel is binary, so it is not
+ * a `ResultExportFormat` serialised here: the backend writes it for both
+ * scopes (`export_query_to_file` streams the query, `export_rows_to_xlsx`
+ * takes the loaded rows) with the same cell rules.
+ */
+export type EditorExportFormat = ResultExportFormat | 'xlsx';
+
+/** File extension and save-dialog filter for an export format. */
+export function getExportFileType(format: EditorExportFormat): {
+    extension: string;
+    filterName: string;
+} {
+    if (format === 'markdown') return {extension: 'md', filterName: 'Markdown'};
+    if (format === 'xlsx') return {extension: 'xlsx', filterName: 'Excel'};
+    return {extension: format, filterName: format.toUpperCase()};
+}
+
+/**
+ * Which rows an export writes: every row of the query, streamed by the
+ * backend (`export_query_to_file`), or only the rows loaded in the grid.
+ */
+export type ExportScope = 'all' | 'loaded';
+
+/**
+ * Whether the grid holds fewer rows than the query returns (see
+ * `getLoadedRowsExportLimit`). Only then do the two export scopes differ,
+ * so the scope selector is shown.
+ */
+export function hasUnloadedRows(result: QueryResult): boolean {
+    return getLoadedRowsExportLimit(result) !== null;
+}
+
+/**
+ * Picks the scope an export actually runs with. The requested scope only
+ * applies when the grid is missing rows. When the grid already holds every
+ * row, the export writes what is on screen: re-running the query would gain
+ * nothing and is not harmless (an `INSERT ... RETURNING` would execute again,
+ * and `now()` or `random()` would stop matching what the user sees). The
+ * backend streams only when rows are actually missing and the user asked for
+ * all of them. `canStream` is false for result sets that cannot be re-run on
+ * their own (e.g. the extra sets of a MySQL `CALL`), which always use the grid.
+ */
+export function resolveExportScope(
+    result: QueryResult,
+    requested: ExportScope,
+    canStream: boolean,
+): ExportScope {
+    if (!canStream) return 'loaded';
+    return hasUnloadedRows(result) ? requested : 'loaded';
+}
 
 /**
  * Describes a loaded-rows export that may not contain the whole query result.
  * `totalRows` is null when the backend did not report a count, in which case
  * the result is treated as partial if more pages exist or the loaded page is
  * not the first one.
+ *
+ * When drivers execute queries that are not standard SELECTs (e.g. `WITH ... SELECT`,
+ * `VALUES`, `SHOW`, `PRAGMA`), they do not populate `pagination`, but cap the
+ * row set with `truncated: true`. A truncated result is also partial.
  */
 export function getLoadedRowsExportLimit(result: QueryResult): {
     loadedRows: number;
     totalRows: number | null;
 } | null {
+    const loadedRows = result.rows.length;
     const pagination = result.pagination;
+
+    if (result.truncated) {
+        return {loadedRows, totalRows: null};
+    }
+
     if (!pagination) return null;
 
-    const loadedRows = result.rows.length;
     const totalRows = pagination.total_rows;
 
     if (typeof totalRows === 'number' && Number.isFinite(totalRows)) {
@@ -111,6 +178,8 @@ export function formatRowsForExport(
     columns: string[],
     format: ResultExportFormat,
     csvDelimiter = ',',
+    tableName?: string | null,
+    driver?: CopyDriver,
 ): string {
     if (format === 'json') {
         const objects = rows.map((row) => rowToResultObject(columns, row));
@@ -123,6 +192,10 @@ export function formatRowsForExport(
 
     if (format === 'markdown') {
         return rowsToMarkdown(rows, columns);
+    }
+
+    if (format === 'sql-insert') {
+        return rowsToSqlInsert(rows, columns, tableName ?? 'table', driver);
     }
 
     if (format === 'html') {

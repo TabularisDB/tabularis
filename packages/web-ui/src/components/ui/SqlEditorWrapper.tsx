@@ -1,13 +1,18 @@
-import React, {useRef, useCallback, useContext, useEffect} from 'react';
+import {useMonacoVimMode} from '@/hooks/useMonacoVimMode';
+import {VIM_STATUS_LINE_HEIGHT} from '@/utils/editorLayout';
+import React, {useRef, useCallback, useContext, useEffect, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import type {OnMount, BeforeMount} from '@monaco-editor/react';
 import {MonacoEditor} from './LazyMonaco';
+import {SqlEditorCursorStatus} from './SqlEditorCursorStatus';
 import type * as Monaco from 'monaco-editor';
 import {useEditorTheme} from '@/hooks/useEditorTheme';
 import {loadMonacoTheme} from '@/themes/themeUtils';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {getMonacoThemeId} from '@/themes/themeRuntime';
 import {useSettings} from '@/hooks/useSettings';
+import {useAiInlineCompletion} from '@/hooks/useAiInlineCompletion';
+import type {AiInlineContext} from '@/utils/aiInlineCompletion';
 import {useKeybindings} from '@/hooks/useKeybindings';
 import {CommandPaletteDispatchContext} from '@/contexts/CommandPaletteContext';
 import {getFontCSS} from '@/utils/settings';
@@ -22,9 +27,21 @@ import {formatSql} from '@/utils/sqlFormat';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
+import {registerPendingEditorFlush} from '@/utils/pendingEditorChanges';
 import type {RunContext} from '@/utils/runTarget';
 import {registerSqlFoldingProvider, setSqlFoldingDialect} from '@/utils/sqlFolding';
 import {installSqlFoldPreview} from '@/utils/sqlFoldPreview';
+import {installStatementRunButtons} from '@/utils/sqlStatementRunButtons';
+import {
+    useSqlDiagnostics,
+    type SqlDiagnosticsOptions,
+    type SqlDiagnosticsTarget,
+} from '@/hooks/useSqlDiagnostics';
+import {
+    getEditorCursorStatus,
+    isSameEditorCursorStatus,
+    type EditorCursorStatus,
+} from '@/utils/editorCursorStatus';
 
 interface SqlEditorWrapperProps {
     initialValue: string;
@@ -42,6 +59,18 @@ interface SqlEditorWrapperProps {
     /** Run the whole editor content (Mod+Shift+Enter). */
     onRunAll?: () => void;
     /**
+     * Run the statement under the cursor, then move the cursor to the next
+     * statement (remappable `run_statement_and_advance` shortcut). Editors
+     * that don't pass it leave the key combination to Monaco.
+     */
+    onRunStatementAndAdvance?: () => void;
+    /**
+     * Shows a run button in the gutter beside each statement and calls this
+     * with the statement's SQL when one is clicked. Requires `dialect`; omit
+     * to keep the gutter empty.
+     */
+    onRunStatement?: (sql: string) => void;
+    /**
      * Notified whenever what Run would execute changes: whether a selection is
      * active and how many statements the buffer holds. Lets the toolbar label
      * the button with its actual target. Requires `dialect`.
@@ -49,6 +78,19 @@ interface SqlEditorWrapperProps {
     onRunContextChange?: (context: RunContext) => void;
     /** Shows the complete query when hovering a collapsed fold. */
     foldPreview?: boolean;
+    /**
+     * Shows the primary cursor's line and column, and the selection size, in
+     * the editor's bottom-left corner. Off by default so embedded editors
+     * (notebook cells, modals) keep their layout.
+     */
+    cursorStatus?: boolean;
+    /**
+     * Publishes metadata-aware diagnostics (unresolved tables, columns and
+     * aliases) as editor markers. Omit to leave the editor without them.
+     */
+    diagnostics?: SqlDiagnosticsOptions;
+    /** Present only for the active SQL editor; absence cancels inline requests. */
+    inlineCompletion?: AiInlineContext;
 }
 
 function isLinux(): boolean {
@@ -103,19 +145,39 @@ const SqlEditorInternal = ({
     options,
     dialect,
     onRunAll,
+    onRunStatementAndAdvance,
+    onRunStatement,
     onRunContextChange,
     foldPreview = false,
+    cursorStatus = false,
+    diagnostics,
+    inlineCompletion,
 }: SqlEditorWrapperProps & {editorKey: string}) => {
     const platform = usePlatformCapabilities();
     const updateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // Emits the change the debounce is holding back, if any.
+    const pendingChangeRef = useRef<(() => void) | null>(null);
     const {t} = useTranslation();
     const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
     const monacoRef = useRef<typeof Monaco | null>(null);
+    const [mountedEditor, setMountedEditor] = useState<Parameters<OnMount>[0] | null>(null);
+    const [vimStatusNode, setVimStatusNode] = useState<HTMLDivElement | null>(null);
     const foldPreviewRef = useRef<Monaco.IDisposable | null>(null);
+    // The status is per editor instance: two mounted editors never share it.
+    const [editorCursorStatus, setEditorCursorStatus] = useState<EditorCursorStatus | null>(null);
+    const [diagnosticsTarget, setDiagnosticsTarget] = useState<SqlDiagnosticsTarget | null>(null);
+    useSqlDiagnostics(diagnosticsTarget, diagnostics);
+    useAiInlineCompletion(diagnosticsTarget, inlineCompletion);
+    const cursorStatusListenersRef = useRef<Monaco.IDisposable[]>([]);
     const onRunRef = useRef(onRun);
     onRunRef.current = onRun;
     const onRunAllRef = useRef(onRunAll);
     onRunAllRef.current = onRunAll;
+    const onRunStatementAndAdvanceRef = useRef(onRunStatementAndAdvance);
+    onRunStatementAndAdvanceRef.current = onRunStatementAndAdvance;
+    const onRunStatementRef = useRef(onRunStatement);
+    onRunStatementRef.current = onRunStatement;
+    const statementRunButtons = onRunStatement !== undefined && dialect !== undefined;
     const onRunContextChangeRef = useRef(onRunContextChange);
     onRunContextChangeRef.current = onRunContextChange;
     const lastRunContextRef = useRef<RunContext | null>(null);
@@ -131,6 +193,23 @@ const SqlEditorInternal = ({
         dialect: DialectInput;
         statements: Statement[];
     }>({model: null, versionId: -1, dialect: undefined, statements: []});
+    const getStatements = useCallback((model: Monaco.editor.ITextModel): Statement[] => {
+        const versionId = model.getVersionId();
+        const currentDialect = dialectRef.current;
+        if (
+            lastSplitRef.current.model !== model ||
+            lastSplitRef.current.versionId !== versionId ||
+            lastSplitRef.current.dialect !== currentDialect
+        ) {
+            lastSplitRef.current = {
+                model,
+                versionId,
+                dialect: currentDialect,
+                statements: splitBatches(model.getValue(), currentDialect),
+            };
+        }
+        return lastSplitRef.current.statements;
+    }, []);
     const editorTheme = useEditorTheme();
     const {settings, updateSetting} = useSettings();
     const {matchesShortcut} = useKeybindings();
@@ -139,6 +218,16 @@ const SqlEditorInternal = ({
     matchesShortcutRef.current = matchesShortcut;
     const togglePaletteRef = useRef(commandPaletteDispatch?.togglePalette);
     togglePaletteRef.current = commandPaletteDispatch?.togglePalette;
+    const vimEnabled = settings.editorVimMode ?? false;
+    const isRunShortcut = useCallback(
+        (event: KeyboardEvent) =>
+            ['run_query', 'run_query_editor', 'run_all', 'run_all_editor'].some((id) =>
+                matchesShortcutRef.current(event, id),
+            ),
+        [],
+    );
+    useMonacoVimMode(mountedEditor, vimStatusNode, vimEnabled, isRunShortcut);
+
     // Read from the zoom shortcuts, so they always step from the saved size.
     const editorFontSizeRef = useRef(settings.editorFontSize);
     editorFontSizeRef.current = settings.editorFontSize;
@@ -152,8 +241,11 @@ const SqlEditorInternal = ({
             if (updateTimeoutRef.current) {
                 clearTimeout(updateTimeoutRef.current);
             }
+            pendingChangeRef.current = null;
             foldPreviewRef.current?.dispose();
             foldPreviewRef.current = null;
+            for (const listener of cursorStatusListenersRef.current) listener.dispose();
+            cursorStatusListenersRef.current = [];
             editorRef.current?.dispose();
             editorRef.current = null;
             monacoRef.current = null;
@@ -187,6 +279,7 @@ const SqlEditorInternal = ({
                 clearTimeout(updateTimeoutRef.current);
                 updateTimeoutRef.current = null;
             }
+            pendingChangeRef.current = null;
             pendingEchoes.length = 0;
             const position = editor.getPosition();
             const selections = editor.getSelections();
@@ -199,6 +292,21 @@ const SqlEditorInternal = ({
     useEffect(() => {
         setSqlFoldingDialect(editorRef.current?.getModel() ?? null, dialect);
     }, [dialect]);
+
+    // Run buttons beside each statement. Reinstalled when the consumer turns
+    // them on or off, or the language changes their labels.
+    useEffect(() => {
+        const monaco = monacoRef.current;
+        if (!mountedEditor || !monaco || !statementRunButtons) return;
+        const installation = installStatementRunButtons(mountedEditor, monaco, {
+            getStatements,
+            getDialect: () => dialectRef.current,
+            onRun: (sql) => onRunStatementRef.current?.(sql),
+            getLabel: (line) => t('editor.runStatementOnLine', {line}),
+            getTooltip: () => t('editor.runStatementGutterTooltip'),
+        });
+        return () => installation.dispose();
+    }, [mountedEditor, statementRunButtons, getStatements, t]);
 
     // Update Monaco theme when theme changes
     useEffect(() => {
@@ -246,15 +354,32 @@ const SqlEditorInternal = ({
                 clearTimeout(updateTimeoutRef.current);
             }
 
-            updateTimeoutRef.current = setTimeout(() => {
+            const emit = () => {
                 updateTimeoutRef.current = null;
+                pendingChangeRef.current = null;
                 const pendingEchoes = pendingEchoesRef.current;
                 pendingEchoes.push(newValue);
                 if (pendingEchoes.length > MAX_PENDING_ECHOES) pendingEchoes.shift();
                 onChange(newValue);
-            }, 300);
+            };
+            pendingChangeRef.current = emit;
+            updateTimeoutRef.current = setTimeout(emit, 300);
         },
         [onChange],
+    );
+
+    // Lets exports read the text on screen instead of waiting for the debounce.
+    useEffect(
+        () =>
+            registerPendingEditorFlush(() => {
+                const emit = pendingChangeRef.current;
+                if (!emit) return;
+                if (updateTimeoutRef.current) {
+                    clearTimeout(updateTimeoutRef.current);
+                }
+                emit();
+            }),
+        [],
     );
 
     const handleBeforeMount: BeforeMount = (monaco) => {
@@ -333,7 +458,9 @@ const SqlEditorInternal = ({
 
     const handleEditorMount: OnMount = (editor, monaco) => {
         editorRef.current = editor;
+        setMountedEditor(editor);
         monacoRef.current = monaco;
+        setDiagnosticsTarget({editor, monaco});
         setSqlFoldingDialect(editor.getModel(), dialectRef.current);
         if (foldPreview) {
             foldPreviewRef.current = installSqlFoldPreview(
@@ -346,24 +473,6 @@ const SqlEditorInternal = ({
         if (typeof document !== 'undefined' && document.fonts) {
             document.fonts.ready.then(() => monaco.editor.remeasureFonts());
         }
-
-        const getStatements = (model: Monaco.editor.ITextModel): Statement[] => {
-            const versionId = model.getVersionId();
-            const currentDialect = dialectRef.current;
-            if (
-                lastSplitRef.current.model !== model ||
-                lastSplitRef.current.versionId !== versionId ||
-                lastSplitRef.current.dialect !== currentDialect
-            ) {
-                lastSplitRef.current = {
-                    model,
-                    versionId,
-                    dialect: currentDialect,
-                    statements: splitBatches(model.getValue(), currentDialect),
-                };
-            }
-            return lastSplitRef.current.statements;
-        };
 
         editor.addAction({
             id: 'tabularis.selectCurrentStatement',
@@ -649,6 +758,17 @@ const SqlEditorInternal = ({
                 return;
             }
 
+            const runStatementAndAdvance = onRunStatementAndAdvanceRef.current;
+            if (
+                runStatementAndAdvance &&
+                matchesShortcutRef.current(e.browserEvent, 'run_statement_and_advance')
+            ) {
+                e.preventDefault();
+                e.stopPropagation();
+                runStatementAndAdvance();
+                return;
+            }
+
             const zoom = getEditorZoomAction(e.browserEvent, matchesShortcutRef.current);
             if (zoom) {
                 e.preventDefault();
@@ -735,6 +855,30 @@ const SqlEditorInternal = ({
             updateCursorStatementHighlight();
         }
 
+        // Cursor position and selection size for the status indicator. The
+        // listeners belong to the editor, not to a model, so they survive a
+        // model replacement (`onDidChangeModel` recomputes against the new one)
+        // and are disposed together on unmount. Every event fires the update,
+        // but the state only changes when the indicator would read differently.
+        if (cursorStatus) {
+            const updateCursorStatus = () => {
+                const next = getEditorCursorStatus(
+                    editor.getModel(),
+                    editor.getSelections(),
+                    editor.getPosition(),
+                );
+                setEditorCursorStatus((previous) =>
+                    isSameEditorCursorStatus(previous, next) ? previous : next,
+                );
+            };
+            cursorStatusListenersRef.current = [
+                editor.onDidChangeCursorSelection(updateCursorStatus),
+                editor.onDidChangeModelContent(updateCursorStatus),
+                editor.onDidChangeModel(updateCursorStatus),
+            ];
+            updateCursorStatus();
+        }
+
         // E2E: expose the Monaco editor instance for tauri-wd tests (setValue,
         // getValue). Harmless in production — sets a global nobody reads.
         const w = window as unknown as Record<string, unknown>;
@@ -744,9 +888,10 @@ const SqlEditorInternal = ({
         if (onMount) onMount(editor, monaco);
     };
 
-    return (
+    const monacoElement = (
         <MonacoEditor
-            height={height}
+            // With the indicator, the wrapper below takes the height instead.
+            height={cursorStatus || vimEnabled ? '100%' : height}
             defaultLanguage="sql"
             theme={getMonacoThemeId(editorTheme.id)}
             defaultValue={initialValue}
@@ -755,7 +900,7 @@ const SqlEditorInternal = ({
             onMount={handleEditorMount}
             options={{
                 accessibilitySupport: 'auto',
-                minimap: {enabled: false},
+                minimap: {enabled: settings.editorMinimap ?? false},
                 fontSize: settings.editorFontSize ?? EDITOR_FONT_SIZE_DEFAULT,
                 fontFamily: getFontCSS(settings.editorFontFamily ?? 'JetBrains Mono'),
                 lineHeight: settings.editorLineHeight ?? 1.5,
@@ -767,7 +912,9 @@ const SqlEditorInternal = ({
                     nonBasicASCII: false,
                 },
                 renderControlCharacters: settings.editorHighlightInvisibleCharacters ?? true,
+                renderWhitespace: settings.editorRenderWhitespace ?? 'selection',
                 lineNumbers: (settings.editorShowLineNumbers ?? true) ? 'on' : 'off',
+                glyphMargin: statementRunButtons,
                 folding: true,
                 showFoldingControls: 'always',
                 padding: {top: 16, bottom: 32},
@@ -783,11 +930,41 @@ const SqlEditorInternal = ({
                 },
                 acceptSuggestionOnEnter:
                     (settings.editorAcceptSuggestionOnEnter ?? true) ? 'smart' : 'off',
+                inlineSuggest: {
+                    enabled: Boolean(
+                        inlineCompletion &&
+                        settings.aiEnabled &&
+                        settings.aiInlineCompletionEnabled,
+                    ),
+                    suppressSuggestions: false,
+                },
                 multiCursorModifier: 'ctrlCmd',
                 automaticLayout: true,
                 ...options,
             }}
         />
+    );
+
+    if (!cursorStatus && !vimEnabled) return monacoElement;
+
+    return (
+        <div className="flex min-h-0 w-full flex-col" style={{height}}>
+            <div className="relative min-h-0 w-full flex-1">
+                {monacoElement}
+                {cursorStatus && editorCursorStatus && (
+                    <SqlEditorCursorStatus status={editorCursorStatus} />
+                )}
+            </div>
+            {vimEnabled && (
+                <div
+                    ref={setVimStatusNode}
+                    role="status"
+                    data-testid="vim-status-line"
+                    style={{height: VIM_STATUS_LINE_HEIGHT}}
+                    className="shrink-0 select-none overflow-hidden border-t border-default px-2 py-0.5 font-mono text-xs whitespace-nowrap text-muted [&_input]:bg-transparent [&_input]:text-primary [&_input]:font-mono [&_input]:text-xs [&_input]:border-0 [&_input]:outline-none"
+                />
+            )}
+        </div>
     );
 };
 

@@ -2,6 +2,8 @@ import type {QueryResult} from './editor';
 
 export type NotebookCellType = 'sql' | 'markdown';
 
+export type NotebookViewMode = 'edit' | 'report';
+
 export type ChartType = 'bar' | 'line' | 'pie';
 
 export interface CellChartConfig {
@@ -10,18 +12,66 @@ export interface CellChartConfig {
     valueColumns: string[];
 }
 
+/** Presentation of one value of a single-row result as a large KPI number. */
+export interface CellKpiConfig {
+    column: string;
+    label?: string;
+    decimals?: number | null; // null/undefined: keep the value's own fraction digits
+    prefix?: string;
+    suffix?: string;
+}
+
+export type NotebookRunMode = 'all' | 'cell' | 'affected';
+
+export interface NotebookCellLocation {
+    cellId: string;
+    cellIndex: number;
+}
+
 export interface RunAllResult {
+    mode: NotebookRunMode;
     total: number;
+    /** Number of queries actually sent, including database errors. */
     executed: number;
     succeeded: number;
     failed: number;
     skipped: number;
-    errors: Array<{cellId: string; cellIndex: number; error: string}>;
+    blocked: number;
+    preflightErrors: string[];
+    errors: Array<NotebookCellLocation & {error: string}>;
+    blockedCells: Array<NotebookCellLocation & {prerequisite: NotebookCellLocation}>;
+    changedCells: NotebookCellLocation[];
 }
+
+/** How a typed parameter's value is validated and written into SQL. */
+export type NotebookParamType = 'text' | 'number' | 'boolean' | 'date' | 'select';
+
+/**
+ * A type name this build does not know, as the notebook file holds it: a later
+ * build may have written it. Only the file loader produces one.
+ */
+export type UnknownParamType = string & {readonly __unknownParamType: true};
 
 export interface NotebookParam {
     name: string;
+    /**
+     * Raw parameter: the text pasted into the SQL as typed. Typed parameter:
+     * the value as canonical text (`true` / `false`, `YYYY-MM-DD`, a number as
+     * its digits), never a JavaScript number.
+     */
     value: string;
+    /**
+     * Absent: raw mode, as every parameter was before types existed. A type
+     * this build does not know is kept, so the file does not lose it, but
+     * such a parameter cannot be sent.
+     */
+    type?: NotebookParamType | UnknownParamType;
+    /** Typed only: send NULL instead of the value. */
+    isNull?: boolean;
+    /** Typed only: NULL and an empty text are rejected. */
+    required?: boolean;
+    /** `select` only: the values the parameter can take. */
+    options?: string[];
 }
 
 export interface CellExecutionEntry {
@@ -45,12 +95,16 @@ export interface NotebookCell {
     isPreview?: boolean; // Markdown only: true = rendered, false = editing
     chartConfig?: CellChartConfig | null; // SQL only: inline chart configuration
     resultHeight?: number; // SQL only: custom result panel height in pixels
-    isParallel?: boolean; // SQL only: can run in parallel during Run All
+    isParallel?: boolean; // SQL only: permits parallel reads on independent database lanes
+    isDisabled?: boolean; // SQL only: excluded from every execution path until re-enabled (absent = enabled)
     isCollapsed?: boolean; // Whole cell body hidden when collapsed
     isQueryCollapsed?: boolean; // SQL only: query editor section hidden when collapsed
     isResultCollapsed?: boolean; // SQL only: result grid section hidden when collapsed
     isChartVisible?: boolean; // SQL only: chart section visible (defaults to whether chartConfig is set)
+    kpiConfig?: CellKpiConfig | null; // SQL only: KPI card configuration
+    isKpiVisible?: boolean; // SQL only: KPI section visible (defaults to whether kpiConfig is set)
     isQueryPlanVisible?: boolean; // SQL only: query plan (EXPLAIN) section visible, off by default
+    includeInReport?: boolean; // Whether cell participates in Report view (defaults to true)
     history?: CellExecutionEntry[]; // Last N executions
 }
 
@@ -67,17 +121,23 @@ export interface NotebookFile {
     createdAt: string;
     connectionId?: string;
     cells: Array<{
+        /** Stored for saved notebooks; portable exports omit it. */
+        id?: string;
         type: NotebookCellType;
         content: string;
         name?: string;
         schema?: string;
         chartConfig?: CellChartConfig | null;
         isParallel?: boolean;
+        isDisabled?: boolean;
         isCollapsed?: boolean;
         isQueryCollapsed?: boolean;
         isResultCollapsed?: boolean;
         isChartVisible?: boolean;
+        kpiConfig?: CellKpiConfig | null;
+        isKpiVisible?: boolean;
         isQueryPlanVisible?: boolean;
+        includeInReport?: boolean;
     }>;
     params?: NotebookParam[];
     stopOnError?: boolean;

@@ -9,9 +9,10 @@ import { TabularisClient } from '@/api/client';
 import { TauriTransport } from '@/api/transports/tauriTransport';
 import { TabularisClientProvider } from '@/contexts/TabularisClientProvider';
 import { API_VERSION } from '@/pluginApiVersion';
+import {MemoryRouter} from 'react-router-dom';
 import type { SlotName } from '@/types/pluginSlots';
 
-/** Load probe bundles through the real manifest loader and driver filter. */
+/** Load plugin manifests and render their sandboxed iframe slots. */
 export async function renderWithSlotProbe(children: ReactNode, slots: SlotName[]) {
   if (!i18n.isInitialized) {
     await i18n.init({ lng: 'en', resources: { en: { translation: {} } } });
@@ -29,13 +30,8 @@ export async function renderWithSlotProbe(children: ReactNode, slots: SlotName[]
     }
     if (command === 'read_plugin_file' && args && 'filePath' in args) {
       const filePath = String(args.filePath);
-      if (filePath.endsWith('.js')) {
-        const driver = filePath.slice(0, -3);
-        return `var __tabularis_plugin__ = function(props) {
-          return React.createElement('output', {'data-testid': '${driver}-slot'}, JSON.stringify(props.context));
-        };`;
-      }
-      return '{}';
+      if (filePath.startsWith('locales/')) return '{}';
+      throw new Error(`Unexpected plugin file read: ${filePath}`);
     }
     throw new Error(`Unexpected probe command: ${command}`);
   });
@@ -46,7 +42,7 @@ export async function renderWithSlotProbe(children: ReactNode, slots: SlotName[]
       updateSetting: vi.fn(), isLoading: false,
     }}>
       <TabularisClientProvider client={client}>
-        <PluginSlotProvider>{children}</PluginSlotProvider>
+        <MemoryRouter><PluginSlotProvider>{children}</PluginSlotProvider></MemoryRouter>
       </TabularisClientProvider>
     </SettingsContext.Provider>,
   );

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::any::AnyConnectOptions;
 use sqlx::{AnyConnection, Connection};
 use std::str::FromStr;
@@ -9,8 +9,105 @@ use std::str::FromStr;
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
-    RoutineParameter, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    RoutineParameter, ServerSession, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
+
+/// One column of a [`CopyRows`] page: its name and the driver's own type name
+/// (`int8`, `timestamptz`), which the host maps to a conversion.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CopyColumn {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_name: String,
+}
+
+/// A page of a lossless `read_rows` response.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CopyRows {
+    #[serde(default)]
+    pub columns: Vec<CopyColumn>,
+    #[serde(default)]
+    pub rows: Vec<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub has_more: bool,
+}
+
+/// Result of one `insert_records` batch.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct CopyInsertOutcome {
+    #[serde(default)]
+    pub affected_rows: u64,
+    #[serde(default)]
+    pub skipped: u64,
+}
+
+/// Plugin-declared native whole-file backup. The host echoes `format` and
+/// takes the file extension and UI labels from the plugin.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct NativeBackupCapability {
+    pub format: String,
+    pub extension: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Published plugins used `native_backup: true`. Treat that as omitted rather
+/// than failing the whole capabilities call; native dump needs the object.
+fn deserialize_native_backup<'de, D>(
+    deserializer: D,
+) -> Result<Option<NativeBackupCapability>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NativeBackupField {
+        Flag(bool),
+        Spec(NativeBackupCapability),
+    }
+    Ok(
+        match Option::<NativeBackupField>::deserialize(deserializer)? {
+            None | Some(NativeBackupField::Flag(_)) => None,
+            Some(NativeBackupField::Spec(spec)) => Some(spec),
+        },
+    )
+}
+
+/// Optional whole-database SQL protocol. Other drivers keep the host transfer path.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DatabaseSqlCapabilities {
+    pub format: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_native_backup",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub native_backup: Option<NativeBackupCapability>,
+    pub create_database: bool,
+    pub requires_empty_target: bool,
+    pub target_label: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DatabaseSqlExportOptions {
+    #[serde(default)]
+    pub format: Option<String>,
+    pub structure: bool,
+    pub data: bool,
+    pub tables: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DatabaseSqlExportResult {
+    pub rows: u64,
+    pub tables: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DatabaseSqlImportResult {
+    pub statements: usize,
+}
 
 /// Callback invoked the moment each statement in a batch finishes, with the
 /// statement's zero-based index and its outcome. Drivers call this — when one
@@ -74,6 +171,12 @@ pub struct DriverCapabilities {
     /// path. Defaults to `false`.
     #[serde(default, alias = "inMemory")]
     pub in_memory: bool,
+    /// Data file formats (`csv`, `tsv`, `json`, `ndjson`, `parquet`, ...) the
+    /// driver can expose as a queryable relation through the optional
+    /// `open_data_file` RPC. Requires `file_based`. Empty means the driver
+    /// does not open data files.
+    #[serde(default, alias = "dataFiles", skip_serializing_if = "Vec::is_empty")]
+    pub data_files: Vec<String>,
     /// The driver exposes a single implicit database, so there is nothing to
     /// select or name (e.g. a flat search/document store like Meilisearch).
     /// Skips the database tab and the database-name field in the connection
@@ -100,6 +203,19 @@ pub struct DriverCapabilities {
     /// the scheme of `connection_string_example` (e.g. `["mongodb+srv"]`).
     #[serde(default, alias = "connectionUriSchemes")]
     pub connection_uri_schemes: Vec<String>,
+    /// The driver reads `ConnectionParams::socks5_proxy_*` and sends every
+    /// database connection through that SOCKS5 proxy. With SSH enabled, the
+    /// host then opens a dynamic forward (`ssh -D`) instead of a fixed one
+    /// and leaves `host`/`port`/`connection_uri` as the user entered them, so
+    /// a connection that names several endpoints (e.g. `mongodb+srv://`)
+    /// reaches all of them. Defaults to `false`: the host keeps rewriting
+    /// `host`/`port` to a fixed forward.
+    #[serde(
+        default,
+        alias = "socks5Proxy",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub socks5_proxy: bool,
     /// Character used to quote identifiers (e.g. `"` for PostgreSQL, `` ` `` for MySQL).
     #[serde(default = "default_double_quote")]
     pub identifier_quote: String,
@@ -136,6 +252,20 @@ pub struct DriverCapabilities {
     /// SQL-compatible drivers and hides the entry for the others.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub column_stats: bool,
+    /// The driver classifies queries in its own query language through the
+    /// optional `classify_query` RPC, so the read-only policies (MCP read-only
+    /// mode, the approval gate and saved read-only connections) stop reading
+    /// them as SQL. Omitted/false keeps the host's SQL classification. A
+    /// `select` verdict only counts when the driver also has an execution
+    /// guarantee: `read_only_queries`, or `readonly`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub query_classification: bool,
+    /// Honours `ConnectionParams::query_timeout_secs`: the driver stops a
+    /// statement on the server once the limit passes. Omitted/false hides the
+    /// query-timeout field in the connection modal. Built-in PostgreSQL sets
+    /// this; plugins opt in via their manifest. Defaults to `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub query_timeout: bool,
     // DDL capabilities
     /// Supports ALTER TABLE MODIFY/ALTER COLUMN on existing tables.
     #[serde(default)]
@@ -160,16 +290,27 @@ pub struct DriverCapabilities {
     /// Plugins opt in via their manifest. Defaults to `false`.
     #[serde(default, alias = "userManagement")]
     pub user_management: bool,
+    #[serde(default, alias = "serverSessions")]
+    pub server_sessions: bool,
     /// Supports managing stored routines (run with parameters, create from
     /// template, edit definition, drop). Requires `routines` to be useful;
     /// plugins opt in via their manifest. Defaults to `false`.
     #[serde(default, alias = "routineManagement")]
     pub routine_management: bool,
+    /// Optional routine debugger protocol. Only version 1 is currently supported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine_debug: Option<u32>,
     /// Supports the SSL/TLS configuration tab (mode + CA/client cert/key) in the
     /// connection modal. Built-in network drivers set this; plugins opt in via
     /// their manifest. Defaults to `false`.
     #[serde(default, alias = "supportsSsl")]
     pub supports_ssl: bool,
+    /// Supports connecting through a Unix socket on this machine instead of
+    /// host:port (the connection modal shows the local Socket Path field).
+    /// Built-in network drivers (mysql, postgres) set this; plugins opt in
+    /// via their manifest. Defaults to `false`.
+    #[serde(default, alias = "unixSocket")]
+    pub unix_socket: bool,
     /// Supports EXPLAIN / query plan visualization (`explain_query`).
     /// When `false`, the Visual Explain UI is hidden for connections using
     /// this driver. Built-in drivers set this; plugins opt in via their
@@ -182,6 +323,24 @@ pub struct DriverCapabilities {
     /// Defaults to `false`.
     #[serde(default)]
     pub readonly: bool,
+    /// Implements database-enforced `execute_read_only_query`. Unlike `readonly`,
+    /// this allows users to switch a writable connection into read-only mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only_queries: bool,
+    /// Implements the lossless `read_rows`, `insert_records` and
+    /// `release_session` RPCs, so the host can copy a table row by row to or
+    /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table_copy: bool,
+    /// Offers "Export table to SQL" on table nodes (#709). `None` (the
+    /// manifest omits it) means enabled; non-SQL plugins set `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_export: Option<bool>,
+    /// Offers "Import table from SQL" on database and schema nodes (#709).
+    /// `None` means enabled; a `readonly` driver never imports, whatever
+    /// this says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_import: Option<bool>,
     /// SQL dialect for the statement splitter / classifier, and for any
     /// other check that needs to distinguish "postgres-compatible" from
     /// "not." `None` when the manifest omits the field — deliberately NOT
@@ -305,13 +464,8 @@ pub struct DeprecationInfo {
 /// (see the design doc's "Measuring adoption" section).
 pub fn deprecation_for_builtin(builtin_id: &str) -> Option<DeprecationInfo> {
     match builtin_id {
-        "postgres" => Some(DeprecationInfo {
-            replacement_id: Some("postgresql".to_string()),
-            removal_date: Some("2026-10-05".to_string()),
-            removal_version: None,
-        }),
-        // mysql and sqlite are expected to follow the same path later; not
-        // deprecated yet, so they return `None` and get no badge.
+        // mysql and sqlite are expected to follow the same deprecation path
+        // later; not deprecated yet, so they return `None` and get no badge.
         _ => None,
     }
 }
@@ -416,9 +570,27 @@ pub struct PluginManifest {
 /// fall back to `"public"` when it is `None`.
 #[async_trait]
 pub trait DatabaseDriver: Send + Sync {
+    /// No SQL fallback: debugging requires a native, isolated driver session.
+    async fn routine_debug(
+        &self,
+        _params: &ConnectionParams,
+        _version: u32,
+        _command: &crate::routine_debug::DebugCommand,
+    ) -> Result<crate::routine_debug::DebugResponse, String> {
+        Err("Routine debugging is not supported by this driver".into())
+    }
+
     // --- Metadata -----------------------------------------------------------
 
     fn manifest(&self) -> &PluginManifest;
+
+    /// Optional connection-scoped extension envelope for external plugins.
+    async fn call_extension(
+        &self,
+        _request: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Err("This driver does not support plugin extensions".into())
+    }
 
     fn has_connection_metadata(&self) -> bool {
         false
@@ -468,6 +640,14 @@ pub trait DatabaseDriver: Send + Sync {
     /// Shuts down any background resources held by this driver (e.g. a plugin subprocess).
     /// Built-in sqlx-based drivers hold no background process; the default is a no-op.
     async fn shutdown(&self) {}
+
+    /// Refresh a running plugin's settings without stopping its process.
+    async fn sync_plugin_settings(
+        &self,
+        _settings: HashMap<String, serde_json::Value>,
+    ) -> Result<(), String> {
+        Err("This driver does not support plugin settings synchronization".into())
+    }
 
     /// Like [`shutdown`](Self::shutdown), but stops the background process at
     /// once instead of letting in-flight calls finish. For a host that is
@@ -736,7 +916,7 @@ pub trait DatabaseDriver: Send + Sync {
         routine_type: &str,
         schema: Option<&str>,
         /* Unused by the generic statement: a dialect that needs a signature to
-           name one routine overrides this, as the PostgreSQL driver does */
+        name one routine overrides this, as the PostgreSQL driver does */
         _identity_args: Option<&str>,
     ) -> Result<(), String> {
         let sql = crate::drivers::common::generic_drop_routine_sql(
@@ -830,9 +1010,11 @@ pub trait DatabaseDriver: Send + Sync {
     /// read-only transaction that is always rolled back, and the database
     /// rejects any write the classifier missed.
     ///
-    /// The default implementation delegates to [`Self::execute_query`]:
-    /// plugin drivers have no read-only mode, so for them classification is
-    /// the only safeguard.
+    /// The default implementation delegates to [`Self::execute_query`], so a
+    /// driver that keeps it has classification as its only safeguard. A
+    /// plugin driver closes that gap by declaring
+    /// `capabilities.read_only_queries` and implementing the
+    /// `execute_read_only_query` RPC, which `RpcDriver` then calls instead.
     async fn execute_read_only_query(
         &self,
         params: &ConnectionParams,
@@ -842,6 +1024,24 @@ pub trait DatabaseDriver: Send + Sync {
         schema: Option<&str>,
     ) -> Result<QueryResult, String> {
         self.execute_query(params, query, limit, page, schema).await
+    }
+
+    /// Optional: classify `query` in the driver's own query language, for the
+    /// read-only policies: the MCP read-only mode, the MCP approval gate and
+    /// saved read-only connections.
+    ///
+    /// `Ok(None)` means the driver does not classify, and the host reads the
+    /// query as SQL. `Ok(Some(kind))` is one of `"select"`, `"write"`,
+    /// `"ddl"` or `"unknown"`, and has to come from the parser that executes
+    /// the query. An `Err` is a failed classification: callers treat it as
+    /// `"unknown"`, never as a reason to read the query as SQL, because the
+    /// host's SQL classifier knows nothing about this driver's language.
+    async fn classify_query(
+        &self,
+        _params: &ConnectionParams,
+        _query: &str,
+    ) -> Result<Option<&'static str>, String> {
+        Ok(None)
     }
 
     /// `execute_batch` with the caller's connection carried across calls.
@@ -881,6 +1081,35 @@ pub trait DatabaseDriver: Send + Sync {
     /// Called when the owning tab closes. Drivers that do not pin
     /// connections have nothing to do.
     async fn release_session(&self, _session_id: &str) {}
+
+    /// Lossless page of a `SELECT`, for table-to-table copy. Only called when
+    /// `capabilities.table_copy` is set. `session_id` pins one snapshot (and
+    /// one cursor) across pages; the caller releases it with
+    /// [`Self::release_session`] on every exit path.
+    async fn read_rows(
+        &self,
+        _params: &ConnectionParams,
+        _query: &str,
+        _limit: u32,
+        _page: u32,
+        _schema: Option<&str>,
+        _session_id: &str,
+    ) -> Result<CopyRows, String> {
+        Err("This driver does not support table copy".to_string())
+    }
+
+    /// Writes one batch of typed rows into `table` in a single transaction.
+    /// Only called when `capabilities.table_copy` is set.
+    async fn insert_records(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _schema: Option<&str>,
+        _rows: Vec<serde_json::Map<String, serde_json::Value>>,
+        _skip_conflicts: bool,
+    ) -> Result<CopyInsertOutcome, String> {
+        Err("This driver does not support table copy".to_string())
+    }
 
     /// Whether `session_id` is still inside a transaction, asked after a
     /// failed or cancelled run, which returns no flag. A driver that pins only
@@ -959,6 +1188,21 @@ pub trait DatabaseDriver: Send + Sync {
         Err("BLOB preview not supported by this driver".into())
     }
 
+    /// Optional: expose the data file at `path` as a read-only relation named
+    /// `table` in the database selected by `params`, replacing a relation of
+    /// the same name. `format` is one of the driver's
+    /// `capabilities.data_files`. Drivers without that capability keep this
+    /// default.
+    async fn open_data_file(
+        &self,
+        _params: &ConnectionParams,
+        _path: &str,
+        _format: &str,
+        _table: &str,
+    ) -> Result<(), String> {
+        Err("Data files are not supported by this driver".into())
+    }
+
     /// Optional SQL preview generation. None asks the host to use its legacy
     /// templates. Built-in and older drivers need no implementation changes.
     async fn get_table_query_template(
@@ -1007,6 +1251,30 @@ pub trait DatabaseDriver: Send + Sync {
         _schema: Option<&str>,
     ) -> Result<Vec<String>, String> {
         Err("DDL generation not supported".into())
+    }
+
+    /// Connection-aware DDL defaults to the existing builder for drivers that
+    /// do not need server settings to render literals.
+    async fn get_add_column_sql_for_connection(
+        &self,
+        _params: &ConnectionParams,
+        table: &str,
+        column: ColumnDefinition,
+        schema: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        self.get_add_column_sql(table, column, schema).await
+    }
+
+    async fn get_alter_column_sql_for_connection(
+        &self,
+        _params: &ConnectionParams,
+        table: &str,
+        old_column: ColumnDefinition,
+        new_column: ColumnDefinition,
+        schema: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        self.get_alter_column_sql(table, old_column, new_column, schema)
+            .await
     }
 
     async fn get_create_index_sql(
@@ -1060,6 +1328,60 @@ pub trait DatabaseDriver: Send + Sync {
         _schema: Option<&str>,
     ) -> Result<String, String> {
         Err("Fetching existing table DDL is not supported by this driver".into())
+    }
+
+    /// The table's approximate row count from the engine's own statistics,
+    /// shown when exporting a table (#709). Cheap: no table scan. `Ok(None)`
+    /// when the driver has no such estimate.
+    async fn get_approximate_row_count(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _schema: Option<&str>,
+    ) -> Result<Option<u64>, String> {
+        Ok(None)
+    }
+
+    /// Optional whole-file transfers; missing methods retain the host implementation.
+    async fn get_database_sql_capabilities(
+        &self,
+        _params: &ConnectionParams,
+    ) -> Result<Option<DatabaseSqlCapabilities>, String> {
+        Ok(None)
+    }
+
+    async fn export_database_sql(
+        &self,
+        _params: &ConnectionParams,
+        _file_path: &str,
+        _options: &DatabaseSqlExportOptions,
+    ) -> Result<Option<DatabaseSqlExportResult>, String> {
+        Ok(None)
+    }
+
+    async fn import_database_sql(
+        &self,
+        _params: &ConnectionParams,
+        _file_path: &str,
+        _create_database: bool,
+    ) -> Result<Option<DatabaseSqlImportResult>, String> {
+        Ok(None)
+    }
+
+    /// Renders complete `INSERT` statements for one batch of rows in the
+    /// driver's own dialect, for "Export table to SQL" (#709). `rows` are
+    /// positional and match `columns`, with values as the driver's own
+    /// `execute_query` returns them. `Ok(None)` asks the host to render the
+    /// batch itself from the driver's capabilities, which is what built-in
+    /// drivers and plugins without the RPC method get.
+    async fn render_insert_statements(
+        &self,
+        _table: &str,
+        _schema: Option<&str>,
+        _columns: &[String],
+        _rows: &[Vec<serde_json::Value>],
+    ) -> Result<Option<Vec<String>>, String> {
+        Ok(None)
     }
 
     async fn drop_index(
@@ -1137,6 +1459,29 @@ pub trait DatabaseDriver: Send + Sync {
         Err("User management is not supported by this driver".into())
     }
 
+    async fn list_server_sessions(
+        &self,
+        _params: &ConnectionParams,
+    ) -> Result<Vec<ServerSession>, String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn cancel_server_session(
+        &self,
+        _params: &ConnectionParams,
+        _session_id: &str,
+    ) -> Result<(), String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn terminate_server_session(
+        &self,
+        _params: &ConnectionParams,
+        _session_id: &str,
+    ) -> Result<(), String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
     /// Returns the grants of one account as raw SQL statements
     /// (e.g. the output of MySQL's `SHOW GRANTS FOR`).
     async fn get_db_user_grants(
@@ -1161,13 +1506,14 @@ pub trait DatabaseDriver: Send + Sync {
         Err("User management is not supported by this driver".into())
     }
 
-    /// Creates an account with the given password.
+    /// Creates an account with the given password and optional login capability.
     async fn create_db_user(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _password: &str,
+        _login: Option<bool>,
     ) -> Result<(), String> {
         Err("User management is not supported by this driver".into())
     }
@@ -1194,15 +1540,18 @@ pub trait DatabaseDriver: Send + Sync {
     }
 
     /// Grants (`grant == true`) or revokes a set of privileges for an
-    /// account. Scope: global (`database == None`), one database
-    /// (`db.*`), or one table (`db.table` when `table` is `Some`).
+    /// account. Scope: global (`database == None && schema == None`), one
+    /// database (`db.*`), one schema (`SCHEMA "s"`), or one table
+    /// (`db.table` / `schema.table` when `table` is `Some`).
     /// Drivers must validate `privileges` against their own allowlist.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_db_user_privileges(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _database: Option<&str>,
+        _schema: Option<&str>,
         _table: Option<&str>,
         _privileges: &[String],
         _grant: bool,

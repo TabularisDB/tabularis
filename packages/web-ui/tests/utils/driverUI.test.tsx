@@ -1,6 +1,12 @@
 import {describe, it, expect, vi} from 'vitest';
 import {render, screen, waitFor} from '@testing-library/react';
-import {getConnectionAccent, getConnectionIcon, getDriverIcon, isUrlIcon} from '@/utils/driverUI';
+import {
+    getConnectionAccent,
+    getConnectionIcon,
+    getDriverIcon,
+    getPluginDriverDisplayName,
+    isUrlIcon,
+} from '@/utils/driverUI';
 import type {PluginManifest} from '@/types/plugins';
 import type {SavedConnection} from '@/contexts/DatabaseContext';
 
@@ -63,9 +69,9 @@ describe('getDriverIcon', () => {
         expect(img?.getAttribute('src')).toBe(dataUri);
     });
 
-    it("still renders the built-in Postgres brand icon for the literal string 'postgres'", () => {
+    it("returns no built-in icon for the literal string 'postgres' (built-in driver removed)", () => {
         const {getByTestId} = renderIcon('postgres');
-        expect(getByTestId('wrap').querySelector('svg')).not.toBeNull();
+        expect(getByTestId('wrap').querySelector('svg')).toBeNull();
         expect(getByTestId('wrap').querySelector('img')).toBeNull();
     });
 
@@ -138,9 +144,9 @@ describe('getConnectionIcon', () => {
         expect(img?.getAttribute('src')).toBe('https://example.com/icon.svg');
     });
 
-    it('falls back to the Plugin Icon (built-in brand icon) when there is neither a connection override nor a manifest icon URL', () => {
+    it('returns no built-in icon for the removed postgres driver id when there is neither a connection override nor a manifest icon URL', () => {
         const {getByTestId} = renderConnectionIcon(connection(undefined), 'postgres');
-        expect(getByTestId('wrap').querySelector('svg')).not.toBeNull();
+        expect(getByTestId('wrap').querySelector('svg')).toBeNull();
         expect(getByTestId('wrap').querySelector('img')).toBeNull();
     });
 
@@ -175,5 +181,32 @@ describe('getConnectionIcon', () => {
         } as SavedConnection;
         // Smoke test: should not throw; icons are mocked to null in test env
         expect(() => render(<>{getConnectionIcon(c, manifest('database'), 16)}</>)).not.toThrow();
+    });
+});
+
+describe('getPluginDriverDisplayName', () => {
+    const driver = (fields: Partial<PluginManifest>) =>
+        ({id: 'surrealdb', name: 'SurrealDB', ...fields}) as PluginManifest;
+
+    it("returns a plugin's declared display name", () => {
+        expect(getPluginDriverDisplayName(driver({}))).toBe('SurrealDB');
+        expect(getPluginDriverDisplayName(driver({is_builtin: false, name: ' SQLite JDBC '}))).toBe(
+            'SQLite JDBC',
+        );
+    });
+
+    it('returns null for a legacy manifest whose name is its id', () => {
+        expect(getPluginDriverDisplayName(driver({id: 'duckdb', name: 'duckdb'}))).toBeNull();
+    });
+
+    it('returns null for a blank name, a built-in driver or no manifest', () => {
+        expect(getPluginDriverDisplayName(driver({name: '  '}))).toBeNull();
+        expect(
+            getPluginDriverDisplayName(
+                driver({id: 'postgres', name: 'PostgreSQL', is_builtin: true}),
+            ),
+        ).toBeNull();
+        expect(getPluginDriverDisplayName(undefined)).toBeNull();
+        expect(getPluginDriverDisplayName(null)).toBeNull();
     });
 });

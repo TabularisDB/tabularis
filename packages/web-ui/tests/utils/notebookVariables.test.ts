@@ -28,7 +28,26 @@ describe('notebookVariables', () => {
         it('should extract single cell reference', () => {
             const refs = extractCellReferences('SELECT * FROM {{cell_1}}');
             expect(refs).toHaveLength(1);
-            expect(refs[0]).toEqual({match: '{{cell_1}}', cellIndex: 0});
+            expect(refs[0]).toEqual({match: '{{cell_1}}', cellIndex: 0, start: 14, end: 24});
+        });
+
+        it.each([
+            [
+                'postgres',
+                String.raw`SELECT E'a\'{{cell_8}}', '{{cell_7}}''s', "{{cell_6}}", $$ {{cell_5}} $$, $tag$
+{{cell_4}}$tag$ /* outer /* inner */ {{cell_9}} */ FROM {{cell_2}}`,
+            ],
+            ['mysql', "SELECT '\\'{{cell_8}}', `{{cell_9}}` # {{cell_6}}\n FROM {{cell_2}}"],
+            ['sqlite', 'SELECT [{{cell_8}}], `{{cell_9}}`, "{{cell_7}}" FROM {{cell_2}}'],
+        ])('extracts only executable references at exact offsets for %s', (dialect, sql) => {
+            const start = sql.indexOf('{{cell_2}}');
+            expect(extractCellReferences(sql, dialect)).toEqual([
+                {match: '{{cell_2}}', cellIndex: 1, start, end: start + 10},
+            ]);
+            const target = makeCell({result: {columns: ['id'], rows: [[42]], affected_rows: 0}});
+            expect(resolveQueryVariables(sql, [makeCell(), target], {dialect}).sql).toBe(
+                `WITH cell_2 AS (\n  SELECT 42 AS "id"\n)\n${sql.replace('{{cell_2}}', 'cell_2')}`,
+            );
         });
 
         it('should extract multiple cell references', () => {
@@ -138,6 +157,26 @@ describe('notebookVariables', () => {
             expect(result.sql).toContain('cell_1 AS');
             expect(result.sql).toContain('cell_2 AS');
             expect(result.unresolvedRefs).toEqual([]);
+        });
+
+        it.each([
+            ['WITH x AS (SELECT * FROM {{cell_1}}) SELECT * FROM x', 'WITH '],
+            [
+                '-- totals\nwith recursive x AS (SELECT * FROM {{cell_1}}) SELECT * FROM x',
+                '-- totals\nwith recursive ',
+            ],
+        ])('should add the cell CTE to a query that has its own WITH: %j', (sql, head) => {
+            const cells = [
+                makeCell({
+                    result: {columns: ['id'], rows: [[1]], affected_rows: 0},
+                }),
+            ];
+            const result = resolveQueryVariables(sql, cells);
+
+            expect(result.sql).toBe(
+                `${head}cell_1 AS (\n  SELECT 1 AS "id"\n),\n` +
+                    'x AS (SELECT * FROM cell_1) SELECT * FROM x',
+            );
         });
 
         it('should replace every identical reference with a single CTE', () => {
@@ -701,5 +740,24 @@ describe('notebookVariables', () => {
             );
             expect(result).toEqual([0]);
         });
+    });
+});
+
+describe('notebookVariables with disabled cells', () => {
+    const cached = {columns: ['id'], rows: [[1]], affected_rows: 0};
+
+    it('never substitutes the cached output of a disabled cell', () => {
+        const cells = [makeCell({id: 'a', content: 'SELECT 1', result: cached, isDisabled: true})];
+        const resolved = resolveQueryVariables('SELECT * FROM {{cell_1}}', cells);
+        expect(resolved.sql).toBe('SELECT * FROM {{cell_1}}');
+        expect(resolved.unresolvedRefs).toEqual([{match: '{{cell_1}}', cellIndex: 0}]);
+    });
+
+    it('does not schedule a disabled cell as a dependency to run', () => {
+        const cells = [
+            makeCell({id: 'a', content: 'SELECT 1', isDisabled: true}),
+            makeCell({id: 'b', content: 'SELECT 2'}),
+        ];
+        expect(findUnresolvedDependencies('SELECT {{cell_1}}, {{cell_2}}', cells)).toEqual([1]);
     });
 });

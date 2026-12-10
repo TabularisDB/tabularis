@@ -55,6 +55,8 @@ pub fn build_payload(
         ssh_connections: Vec::new(),
         k8s_connections: Vec::new(),
         tags: Vec::new(),
+        credential_profiles: Vec::new(),
+        credential_profile_secrets: HashMap::new(),
         plugin_secrets: HashMap::new(),
     };
 
@@ -111,10 +113,7 @@ pub fn build_payload(
         };
 
         let conn_id = match res.action.as_str() {
-            "replace" => res
-                .replace_existing_id
-                .clone()
-                .unwrap_or_else(new_id),
+            "replace" => res.replace_existing_id.clone().unwrap_or_else(new_id),
             _ => new_id(),
         };
 
@@ -229,6 +228,7 @@ fn build_connection(
         appearance: None,
         tag_ids: None,
         environment: None,
+        managed: false,
     };
     (saved, ssh_record)
 }
@@ -253,6 +253,7 @@ mod tests {
             ssh: None,
             ssl: None,
             group_name: Some("Work".to_string()),
+            warnings: Vec::new(),
         }
     }
 
@@ -295,7 +296,7 @@ mod tests {
         assert_eq!(payload.connections.len(), 1);
         assert_eq!(payload.groups.len(), 1);
         let c = &payload.connections[0];
-        assert_eq!(c.params.driver, "postgres");
+        assert_eq!(c.params.driver, "postgresql");
         assert_eq!(c.group_id.as_deref(), Some(payload.groups[0].id.as_str()));
         assert_eq!(c.params.save_in_keychain, Some(false));
     }
@@ -337,7 +338,10 @@ mod tests {
         assert_eq!(payload.ssh_connections.len(), 1);
         let ssh = &payload.ssh_connections[0];
         let conn = &payload.connections[0];
-        assert_eq!(conn.params.ssh_connection_id.as_deref(), Some(ssh.id.as_str()));
+        assert_eq!(
+            conn.params.ssh_connection_id.as_deref(),
+            Some(ssh.id.as_str())
+        );
         assert_eq!(conn.params.ssh_enabled, Some(true));
         assert_eq!(ssh.port, 2222);
         assert_eq!(ssh.save_in_keychain, Some(true));

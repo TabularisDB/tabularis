@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
+import ar from '@/i18n/locales/ar.json';
 import de from '@/i18n/locales/de.json';
 import en from '@/i18n/locales/en.json';
 import es from '@/i18n/locales/es.json';
@@ -10,9 +11,12 @@ import ko from '@/i18n/locales/ko.json';
 import ptBR from '@/i18n/locales/pt-BR.json';
 import ru from '@/i18n/locales/ru.json';
 import tl from '@/i18n/locales/tl.json';
+import vi from '@/i18n/locales/vi.json';
 import zh from '@/i18n/locales/zh.json';
+import zhTW from '@/i18n/locales/zh-TW.json';
 
 const locales = {
+    ar,
     de,
     en,
     es,
@@ -23,7 +27,9 @@ const locales = {
     'pt-BR': ptBR,
     ru,
     tl,
+    vi,
     zh,
+    'zh-TW': zhTW,
 };
 
 const assertTranslation = (locale: string, key: string, value: unknown, englishValue: string) => {
