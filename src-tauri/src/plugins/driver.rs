@@ -1511,6 +1511,52 @@ impl DatabaseDriver for RpcDriver {
         }
     }
 
+    async fn execute_transactional_batch(
+        &self,
+        params: &ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+        on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+    ) -> Result<crate::models::TransactionalBatchResult, String> {
+        if !self.manifest.capabilities.transactional_batch {
+            return Err(format!(
+                "Driver '{}' does not guarantee single-connection transactional batch execution",
+                self.manifest.id
+            ));
+        }
+        if cancel.is_cancelled() {
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches: queries.len(),
+                cancelled: true,
+                rollback_error: None,
+            });
+        }
+        let call_fut = self.process.call(
+            "execute_transactional_batch",
+            json!({
+                "params": self.with_primary_database(params),
+                "queries": queries,
+                "schema": schema,
+            }),
+        );
+        let value = tokio::select! {
+            res = call_fut => res?,
+            _ = cancel.notified() => {
+                return Err("Transactional batch execution cancelled before plugin RPC completed".to_string());
+            }
+        };
+        let parsed: crate::models::TransactionalBatchResult =
+            serde_json::from_value(value).map_err(|e| e.to_string())?;
+        if let Some(cb) = on_progress {
+            if parsed.completed_batches > 0 {
+                cb(parsed.completed_batches, parsed.total_batches);
+            }
+        }
+        Ok(parsed)
+    }
+
     async fn session_in_transaction(&self, session_id: &str) -> Option<bool> {
         // A cancelled caller can miss the response that carries the new state.
         // Older plugins retain the cached-state fallback through -32601.

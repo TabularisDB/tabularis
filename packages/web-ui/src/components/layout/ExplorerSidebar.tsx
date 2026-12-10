@@ -55,6 +55,7 @@ import {
     History,
     FileDown,
     FileUp,
+    Sparkles,
 } from 'lucide-react';
 import {bindPlatformConfirm} from '@/platform/dialogs';
 import {saveSqlFile} from '@/utils/sqlFileTransfer';
@@ -93,6 +94,7 @@ import type {SchemaObjectDetails} from '@/types/schemaObjectDetails';
 import {CreateIndexModal} from '@/components/modals/CreateIndexModal';
 import {CreateForeignKeyModal} from '@/components/modals/CreateForeignKeyModal';
 import {GenerateSQLModal} from '@/components/modals/GenerateSQLModal';
+import {GenerateTestRowsModal} from '@/components/modals/GenerateTestRowsModal';
 import {DumpDatabaseModal} from '@/components/modals/DumpDatabaseModal';
 import {ImportDatabaseModal} from '@/components/modals/ImportDatabaseModal';
 import {TableTransferModal} from '@/components/modals/TableTransferModal';
@@ -167,6 +169,7 @@ import {
     supportsManageTables,
     supportsTableExport,
     supportsTableImport,
+    supportsTransactionalBatch,
 } from '@/utils/driverCapabilities';
 import {
     appendCreatedName,
@@ -464,6 +467,17 @@ export const ExplorerSidebar = ({
         schema?: string;
         database?: string;
     } | null>(null);
+    const [generateTestRowsModal, setGenerateTestRowsModal] = useState<{
+        connectionId: string;
+        table: string;
+        schema?: string;
+        database?: string;
+    } | null>(null);
+    useEffect(() => {
+        setGenerateTestRowsModal((prev) =>
+            prev && prev.connectionId !== activeConnectionId ? null : prev,
+        );
+    }, [activeConnectionId]);
     const [importTableModal, setImportTableModal] = useState<{
         inputFile: ChosenInputFile;
         database?: string;
@@ -3947,6 +3961,24 @@ export const ExplorerSidebar = ({
                                                 },
                                             }
                                           : null,
+                                      supportsManageTables(activeCapabilities) &&
+                                      supportsTransactionalBatch(activeCapabilities)
+                                          ? {
+                                                label: t('testRows.contextMenuLabel'),
+                                                icon: Sparkles,
+                                                disabled: !activeConnectionId,
+                                                action: () => {
+                                                    if (!activeConnectionId) return;
+                                                    setGenerateTestRowsModal({
+                                                        connectionId: activeConnectionId,
+                                                        table: contextMenu.id,
+                                                        schema:
+                                                            ctxSchema ?? activeSchema ?? undefined,
+                                                        database: ctxDatabase,
+                                                    });
+                                                },
+                                            }
+                                          : null,
                                       tableTransferCapabilities &&
                                       canTransferFrom(
                                           tableTransferCapabilities.pairs,
@@ -5487,6 +5519,17 @@ export const ExplorerSidebar = ({
                     table={exportTableModal.table}
                     schema={exportTableModal.schema}
                     database={exportTableModal.database}
+                />
+            )}
+
+            {generateTestRowsModal && generateTestRowsModal.connectionId === activeConnectionId && (
+                <GenerateTestRowsModal
+                    isOpen={true}
+                    onClose={() => setGenerateTestRowsModal(null)}
+                    connectionId={generateTestRowsModal.connectionId}
+                    tableName={generateTestRowsModal.table}
+                    schema={generateTestRowsModal.schema}
+                    database={generateTestRowsModal.database}
                 />
             )}
 

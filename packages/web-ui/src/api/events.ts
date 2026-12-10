@@ -29,6 +29,10 @@ export interface EventMap {
         {batch_id: string; index: number; statement: BatchStatementResult},
         'database'
     >;
+    'transactional-batch-progress': EventDefinition<
+        {batchId: string; completedBatches: number; totalBatches: number},
+        'database'
+    >;
     'query-status': EventDefinition<
         {
             requestId: RequestId;
@@ -122,6 +126,7 @@ export const EVENT_AUTHORIZATION = {
     'connections:active-changed': 'database',
     'database-dropped': 'database',
     'batch-statement-complete': 'database',
+    'transactional-batch-progress': 'database',
     'query-status': 'database',
     'query-cancelled': 'database',
     dump_progress: 'database',

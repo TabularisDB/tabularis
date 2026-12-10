@@ -735,6 +735,16 @@ impl BatchStatementResult {
     }
 }
 
+/// Outcome of an atomic single-connection transactional batch execution.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionalBatchResult {
+    pub completed_batches: usize,
+    pub total_batches: usize,
+    pub cancelled: bool,
+    pub rollback_error: Option<String>,
+}
+
 /// Raw EXPLAIN output produced by a built-in driver.
 ///
 /// Parsing lives in the `@tabularis/explain` TypeScript package

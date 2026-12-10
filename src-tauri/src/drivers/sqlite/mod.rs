@@ -923,6 +923,181 @@ pub async fn execute_batch(
     Ok(results)
 }
 
+/// Runs `queries` sequentially inside a single SQLite transaction on one
+/// pooled connection, with cooperative cancellation and explicit rollback error
+/// reporting (never returning a dirty connection to the pool on rollback error).
+pub async fn execute_transactional_batch(
+    params: &ConnectionParams,
+    queries: &[String],
+    cancel: &crate::commands::TransactionalCancelSignal,
+    on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+) -> Result<crate::models::TransactionalBatchResult, String> {
+    let total_batches = queries.len();
+    if total_batches == 0 {
+        return Ok(crate::models::TransactionalBatchResult {
+            completed_batches: 0,
+            total_batches: 0,
+            cancelled: false,
+            rollback_error: None,
+        });
+    }
+    if cancel.is_cancelled() {
+        return Ok(crate::models::TransactionalBatchResult {
+            completed_batches: 0,
+            total_batches,
+            cancelled: true,
+            rollback_error: None,
+        });
+    }
+
+    let mut run = acquire_sqlite_run(params).await?;
+    if let Err(err) = exec_on_sqlite_conn(run.conn(), "BEGIN", None, 1).await {
+        run.release().await;
+        return Err(format!("Failed to start transaction: {err}"));
+    }
+
+    enum StepOutcome {
+        Ok,
+        SqlErr(String),
+        Cancelled,
+        FatalDetach { cancelled: bool, err: String },
+    }
+
+    let mut completed_batches = 0usize;
+    let mut was_cancelled = false;
+    let mut stmt_error: Option<String> = None;
+
+    for (idx, q) in queries.iter().enumerate() {
+        if cancel.is_cancelled() {
+            was_cancelled = true;
+            break;
+        }
+        let step = {
+            let stop_flag = run.stop_flag();
+            let stmt = run.exec_within_query_timeout(params, q, None, 1);
+            tokio::pin!(stmt);
+            tokio::select! {
+                res = &mut stmt => match res {
+                    Ok(Ok(_)) => StepOutcome::Ok,
+                    Ok(Err(err)) => StepOutcome::SqlErr(err),
+                    Err(outer_err) => StepOutcome::FatalDetach { cancelled: false, err: outer_err },
+                },
+                _ = cancel.notified() => {
+                    stop_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    match tokio::time::timeout(cancel::CANCEL_GRACE, &mut stmt).await {
+                        Ok(Ok(_)) => {
+                            stop_flag.store(false, std::sync::atomic::Ordering::Relaxed);
+                            StepOutcome::Cancelled
+                        }
+                        Ok(Err(outer_err)) => StepOutcome::FatalDetach { cancelled: true, err: outer_err },
+                        Err(_) => StepOutcome::FatalDetach {
+                            cancelled: true,
+                            err: "SQLite did not stop the active statement after cancel; the connection was closed and transaction state may be incomplete.".to_string(),
+                        },
+                    }
+                }
+            }
+        };
+
+        match step {
+            StepOutcome::Ok => {
+                completed_batches = idx + 1;
+                if let Some(cb) = on_progress {
+                    cb(completed_batches, total_batches);
+                }
+            }
+            StepOutcome::SqlErr(err) => {
+                stmt_error = Some(err);
+                break;
+            }
+            StepOutcome::Cancelled => {
+                was_cancelled = true;
+                break;
+            }
+            StepOutcome::FatalDetach { cancelled, err } => {
+                run.detach();
+                if cancelled {
+                    return Ok(crate::models::TransactionalBatchResult {
+                        completed_batches,
+                        total_batches,
+                        cancelled: true,
+                        rollback_error: Some(err),
+                    });
+                }
+                return Err(err);
+            }
+        }
+    }
+
+    async fn rollback_sqlite_conn(conn: &mut sqlx::SqliteConnection) -> Result<(), String> {
+        match exec_on_sqlite_conn(conn, "ROLLBACK", None, 1).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.contains("no transaction is active") => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    if was_cancelled || cancel.is_cancelled() {
+        return match rollback_sqlite_conn(run.conn()).await {
+            Ok(()) => {
+                run.release().await;
+                Ok(crate::models::TransactionalBatchResult {
+                    completed_batches,
+                    total_batches,
+                    cancelled: true,
+                    rollback_error: None,
+                })
+            }
+            Err(rb_err) => {
+                run.detach();
+                Ok(crate::models::TransactionalBatchResult {
+                    completed_batches,
+                    total_batches,
+                    cancelled: true,
+                    rollback_error: Some(rb_err),
+                })
+            }
+        };
+    }
+
+    if let Some(err) = stmt_error {
+        return match rollback_sqlite_conn(run.conn()).await {
+            Ok(()) => {
+                run.release().await;
+                Err(err)
+            }
+            Err(rb_err) => {
+                run.detach();
+                Err(format!("{err} (Rollback also failed: {rb_err})"))
+            }
+        };
+    }
+
+    match exec_on_sqlite_conn(run.conn(), "COMMIT", None, 1).await {
+        Ok(_) => {
+            run.release().await;
+            Ok(crate::models::TransactionalBatchResult {
+                completed_batches,
+                total_batches,
+                cancelled: false,
+                rollback_error: None,
+            })
+        }
+        Err(commit_err) => match rollback_sqlite_conn(run.conn()).await {
+            Ok(()) => {
+                run.release().await;
+                Err(format!("Failed to commit transaction: {commit_err}"))
+            }
+            Err(rb_err) => {
+                run.detach();
+                Err(format!(
+                    "Failed to commit transaction: {commit_err} (Rollback also failed: {rb_err})"
+                ))
+            }
+        },
+    }
+}
+
 pub async fn get_views(params: &ConnectionParams) -> Result<Vec<ViewInfo>, String> {
     log::debug!("SQLite: Fetching views for database: {}", params.database);
     let pool = get_sqlite_pool(params).await?;
@@ -1175,6 +1350,7 @@ impl SqliteDriver {
                     readonly: false,
                     read_only_queries: true,
                     table_copy: false,
+                    transactional_batch: true,
                     table_export: None,
                     table_import: None,
                     triggers: true,
@@ -1458,6 +1634,17 @@ impl DatabaseDriver for SqliteDriver {
         on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
     ) -> Result<Vec<crate::models::BatchStatementResult>, String> {
         execute_batch(params, queries, limit, page, on_progress).await
+    }
+
+    async fn execute_transactional_batch(
+        &self,
+        params: &crate::models::ConnectionParams,
+        queries: &[String],
+        _schema: Option<&str>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+        on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+    ) -> Result<crate::models::TransactionalBatchResult, String> {
+        execute_transactional_batch(params, queries, cancel, on_progress).await
     }
 
     async fn explain_query(
