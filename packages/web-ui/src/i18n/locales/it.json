@@ -3548,7 +3548,20 @@
     "addScope": "Aggiungi database / tabella",
     "databasePlaceholder": "database",
     "tablePlaceholder": "tabella (opzionale)",
-    "initialPrivilegesHint": "Opzionale: privilegi iniziali concessi subito dopo la creazione. Scegli un database, o lascia vuoto per concederli globalmente."
+    "initialPrivilegesHint": "Opzionale: privilegi iniziali concessi subito dopo la creazione. Scegli un database, o lascia vuoto per concederli globalmente.",
+    "roleAttributesScope": "Attributi ruolo (Globale)",
+    "roleAttributesLabel": "attributi ruolo",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Può accedere (LOGIN)",
+    "scopePlaceholderRole": "Vuoto = attributi ruolo",
+    "initialPrivilegesHintRole": "Opzionale: privilegi iniziali concessi subito dopo la creazione. Scegli un database o lascia vuoto per gli attributi ruolo.",
+    "scopeType": "Tipo di ambito",
+    "scopeDatabaseOption": "Database",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "schema"
   },
   "deepLink": {
     "installTitle": "Installa plugin dal registro",
