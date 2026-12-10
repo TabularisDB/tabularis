@@ -75,6 +75,15 @@ const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) =>
     const [busy, setBusy] = useState(false);
     const dialogRef = useRef<HTMLDivElement>(null);
     useDialogFocus(dialogRef);
+    // A save still running when this form was dismissed must not act on whatever
+    // dialog is open by the time it finishes: onClose would close that one.
+    const mounted = useRef(true);
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
 
     const nameError = validateFilterPresetName(presets, name, preset?.id);
     const visibleError =
@@ -87,15 +96,17 @@ const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) =>
         setBusy(true);
         try {
             const error = await onSubmit(name.trim());
+            if (!mounted.current) return;
             if (error) {
                 setSubmitError(getFilterPresetErrorMessage(error, t));
                 return;
             }
             onClose();
         } catch (err) {
+            if (!mounted.current) return;
             setSubmitError(t('toolbar.filterPresets.errorSave', {error: toErrorMessage(err)}));
         } finally {
-            setBusy(false);
+            if (mounted.current) setBusy(false);
         }
     };
 

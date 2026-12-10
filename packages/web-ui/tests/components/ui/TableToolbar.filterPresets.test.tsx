@@ -339,6 +339,46 @@ describe('TableToolbar filter presets', () => {
         commit.mockRestore();
     });
 
+    it('does not let a dismissed save close the dialog opened after it', async () => {
+        const clause = buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS);
+        let finish!: () => void;
+        const commit = vi
+            .spyOn(uiStateStore, 'commit')
+            .mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+        render(
+            <TableToolbar
+                {...baseProps}
+                initialFilter={clause}
+                initialStructuredFilters={[pending]}
+                onUpdate={vi.fn()}
+            />,
+        );
+        const openSaveDialog = () => {
+            fireEvent.click(
+                within(openMenu()).getByRole('menuitem', {name: 'toolbar.filterPresets.save'}),
+            );
+            return screen.getByRole('dialog', {name: 'toolbar.filterPresets.saveTitle'});
+        };
+
+        const first = openSaveDialog();
+        fireEvent.change(within(first).getByLabelText('toolbar.filterPresets.nameLabel'), {
+            target: {value: 'Pending'},
+        });
+        const submit = within(first).getByRole('button', {name: 'common.save'});
+        fireEvent.click(submit);
+        await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'));
+        // Dismissed while its save is still running, then a new dialog opens.
+        fireEvent.keyDown(document, {key: 'Escape'});
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        const second = openSaveDialog();
+
+        await act(async () => finish());
+
+        expect(second).toBeInTheDocument();
+        expect(screen.getByRole('dialog', {name: 'toolbar.filterPresets.saveTitle'})).toBe(second);
+        commit.mockRestore();
+    });
+
     it('focuses Cancel in the delete confirmation and restores focus after', async () => {
         seed([preset({})]);
         render(<TableToolbar {...baseProps} onUpdate={vi.fn()} />);
