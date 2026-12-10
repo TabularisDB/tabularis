@@ -6026,11 +6026,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         if (!query || !query.trim()) return;
 
+        const fileName = buildExportFileName({
+            tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
+            extension,
+        });
+        let modalOpened = false;
         try {
-            const fileName = buildExportFileName({
-                tableName: activeTab.type === 'table' ? activeTab.activeTable : null,
-                extension,
-            });
             const filter = {
                 name: filterName,
                 extensions: [extension],
@@ -6056,6 +6057,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 cancellable: true,
             });
             setExportMenuOpen(false);
+            modalOpened = true;
 
             // On multi-database connections (e.g. MySQL) scope the export to the
             // selected database so the query runs against the database the user is
@@ -6096,12 +6098,26 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 status: 'completed',
             }));
         } catch (e) {
-            // Error: update modal state
-            setExportState((prev) => ({
-                ...prev,
-                status: 'error',
-                errorMessage: String(e),
-            }));
+            if (modalOpened) {
+                // Keep isOpen as is: cancelling closes the modal, then the call fails.
+                setExportState((prev) => ({
+                    ...prev,
+                    status: 'error',
+                    errorMessage: String(e),
+                }));
+            } else {
+                // The save dialog can fail before the modal opens, so set the whole state.
+                setExportMenuOpen(false);
+                setExportState({
+                    isOpen: true,
+                    status: 'error',
+                    rowsProcessed: 0,
+                    fileName,
+                    errorMessage: String(e),
+                    warningMessage: undefined,
+                    cancellable: false,
+                });
+            }
         }
     };
 
