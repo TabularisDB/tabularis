@@ -133,6 +133,7 @@ pub mod team_share;
 pub mod theme_models;
 pub mod theme_packages;
 pub mod transport;
+pub mod tunnel_processes;
 pub mod ui_state;
 
 #[cfg(test)]
