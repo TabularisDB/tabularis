@@ -1970,6 +1970,14 @@
     "editSelectionNoKey": "لا يوجد مفتاح أساسي",
     "editSelectionNoChange": "لا يوجد ما يُغيَّر في التحديد",
     "editedCells": "تم تعديل الخلايا: {{count}}",
+    "typedEditTypeMismatch": "القيمة \"{{value}}\" لا تناسب نوع العمود (الأعمدة) {{columns}}",
+    "typeEditValue": "قيمة العمود {{column}}",
+    "typeEditValueSelected": "قيمة {{count}} خلية محددة في العمود (الأعمدة) {{columns}}",
+    "typedEditNotEditable": "لا يمكن تعديل هذه النتيجة ({{reason}})",
+    "typedEditPrimaryKey": "لا يمكن تعديل عمود (أعمدة) المفتاح الأساسي {{columns}} بالكتابة",
+    "typedEditMaskedColumn": "لا يمكن تعديل العمود (الأعمدة) المخفي {{columns}} بالكتابة — أظهره أولًا",
+    "typedEditUnsupportedColumn": "العمود (الأعمدة) {{columns}} يأخذ قيمة خاصة به ولا يمكن تعديله بالكتابة",
+    "typedEditSridColumn": "العمود (الأعمدة) {{columns}} يستخدم نظامًا مرجعيًا (SRID) ولا يمكن تعديله بالكتابة",
     "fillDown": "تعبئة لأسفل",
     "setToValue": "تعيين إلى قيمة…",
     "setToValueTitle": "تعيين الخلايا المحددة إلى قيمة",
@@ -2902,7 +2910,8 @@
     "noChanges": "لم تُكتشف أي تغييرات",
     "unsupported": "برنامج تشغيل غير مدعوم",
     "pkNotSupported": "لا يدعم برنامج التشغيل هذا المفاتيح الأساسية إلا عند إنشاء الجدول",
-    "requiresExtension": "يتطلب الامتداد: {{ext}}"
+    "requiresExtension": "يتطلب الامتداد: {{ext}}",
+    "unknownSrid": "لم تتم قراءة النظام المرجعي (SRID) لهذا العمود، لذا لا يمكن تغيير نوعه."
   },
   "createIndex": {
     "title": "إنشاء فهرس",

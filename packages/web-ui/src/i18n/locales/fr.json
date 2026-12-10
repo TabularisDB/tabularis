@@ -1887,6 +1887,14 @@
     "editSelectionNoKey": "aucune clé primaire",
     "editSelectionNoChange": "Rien à modifier dans la sélection",
     "editedCells": "{{count}} cellule(s) modifiée(s)",
+    "typedEditTypeMismatch": "La valeur « {{value}} » ne correspond pas au type de la ou des colonnes {{columns}}",
+    "typeEditValue": "Valeur de la colonne {{column}}",
+    "typeEditValueSelected": "Valeur pour {{count}} cellules sélectionnées dans la ou les colonnes {{columns}}",
+    "typedEditNotEditable": "Ce résultat ne peut pas être modifié ({{reason}})",
+    "typedEditPrimaryKey": "La ou les colonnes de clé primaire {{columns}} ne peuvent pas être modifiées par saisie",
+    "typedEditMaskedColumn": "La ou les colonnes masquées {{columns}} ne peuvent pas être modifiées par saisie — affichez-les d'abord",
+    "typedEditUnsupportedColumn": "La ou les colonnes {{columns}} acceptent une valeur propre et ne peuvent pas être modifiées par saisie",
+    "typedEditSridColumn": "La ou les colonnes {{columns}} utilisent un système de coordonnées (SRID) et ne peuvent pas être modifiées par saisie",
     "fillDown": "Recopier vers le bas",
     "setToValue": "Définir une valeur…",
     "setToValueTitle": "Définir une valeur pour les cellules sélectionnées",
@@ -2792,7 +2800,8 @@
     "noChanges": "Aucun changement détecté",
     "unsupported": "Pilote non pris en charge",
     "pkNotSupported": "Ce pilote ne prend en charge les clés primaires qu’à la création de la table",
-    "requiresExtension": "Extension requise : {{ext}}"
+    "requiresExtension": "Extension requise : {{ext}}",
+    "unknownSrid": "Le système de référence (SRID) de cette colonne n'a pas pu être lu, son type ne peut donc pas être modifié."
   },
   "createIndex": {
     "title": "Créer un index",

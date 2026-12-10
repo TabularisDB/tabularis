@@ -1851,6 +1851,14 @@
     "editSelectionNoKey": "kein Primärschlüssel",
     "editSelectionNoChange": "In der Auswahl gibt es nichts zu ändern",
     "editedCells": "{{count}} Zelle(n) bearbeitet",
+    "typedEditTypeMismatch": "Der Wert \"{{value}}\" passt nicht zum Typ der Spalte(n) {{columns}}",
+    "typeEditValue": "Wert für die Spalte {{column}}",
+    "typeEditValueSelected": "Wert für {{count}} ausgewählte Zellen in Spalte(n) {{columns}}",
+    "typedEditNotEditable": "Dieses Ergebnis kann nicht bearbeitet werden ({{reason}})",
+    "typedEditPrimaryKey": "Primärschlüssel-Spalte(n) {{columns}} kann nicht durch Tippen bearbeitet werden",
+    "typedEditMaskedColumn": "Maskierte Spalte(n) {{columns}} kann nicht durch Tippen bearbeitet werden — zuerst sichtbar machen",
+    "typedEditUnsupportedColumn": "Spalte(n) {{columns}} nimmt einen eigenen Wert an und kann nicht durch Tippen bearbeitet werden",
+    "typedEditSridColumn": "Spalte(n) {{columns}} verwendet ein Koordinatensystem (SRID) und kann nicht durch Tippen bearbeitet werden",
     "fillDown": "Nach unten ausfüllen",
     "setToValue": "Auf Wert setzen…",
     "setToValueTitle": "Ausgewählte Zellen auf einen Wert setzen",
@@ -2757,7 +2765,8 @@
     "noChanges": "Keine Änderungen erkannt",
     "unsupported": "Nicht unterstützter Treiber",
     "pkNotSupported": "Dieser Treiber unterstützt Primärschlüssel nur beim Erstellen einer Tabelle",
-    "requiresExtension": "Erfordert Erweiterung: {{ext}}"
+    "requiresExtension": "Erfordert Erweiterung: {{ext}}",
+    "unknownSrid": "Das Referenzsystem (SRID) dieser Spalte konnte nicht gelesen werden, daher kann ihr Typ nicht geändert werden."
   },
   "createIndex": {
     "title": "Index erstellen",

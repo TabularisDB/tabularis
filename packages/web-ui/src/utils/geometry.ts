@@ -37,6 +37,9 @@ export function isGeometricType(dataType: string): boolean {
         'MULTILINESTRING',
         'MULTIPOLYGON',
         'GEOMETRYCOLLECTION',
+        // MySQL 8 reports a geometry collection column as `geomcollection`
+        // (WL#2388).
+        'GEOMCOLLECTION',
         'GEOGRAPHY', // PostgreSQL PostGIS
     ];
 

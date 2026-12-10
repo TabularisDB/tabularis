@@ -1900,6 +1900,14 @@
     "editSelectionNoKey": "không có khóa chính",
     "editSelectionNoChange": "Không có gì để thay đổi trong vùng chọn",
     "editedCells": "Đã sửa {{count}} ô",
+    "typedEditTypeMismatch": "Giá trị \"{{value}}\" không khớp với kiểu của cột {{columns}}",
+    "typeEditValue": "Giá trị cho cột {{column}}",
+    "typeEditValueSelected": "Giá trị cho {{count}} ô đã chọn trong cột {{columns}}",
+    "typedEditNotEditable": "Kết quả này không thể chỉnh sửa ({{reason}})",
+    "typedEditPrimaryKey": "Không thể chỉnh sửa cột khóa chính {{columns}} bằng cách gõ",
+    "typedEditMaskedColumn": "Không thể chỉnh sửa cột được che {{columns}} bằng cách gõ — hãy hiển thị trước",
+    "typedEditUnsupportedColumn": "Cột {{columns}} có giá trị riêng nên không thể chỉnh sửa bằng cách gõ",
+    "typedEditSridColumn": "Các cột {{columns}} dùng hệ tọa độ (SRID) và không thể chỉnh sửa bằng cách nhập",
     "fillDown": "Điền xuống",
     "setToValue": "Đặt thành giá trị…",
     "setToValueTitle": "Đặt các ô đã chọn thành một giá trị",
@@ -2787,7 +2795,8 @@
     "noChanges": "Không có thay đổi nào",
     "unsupported": "Driver không được hỗ trợ",
     "pkNotSupported": "Driver này chỉ hỗ trợ khóa chính khi tạo bảng",
-    "requiresExtension": "Cần extension: {{ext}}"
+    "requiresExtension": "Cần extension: {{ext}}",
+    "unknownSrid": "Không thể đọc hệ thống tham chiếu (SRID) của cột này, nên không thể thay đổi kiểu của nó."
   },
   "createIndex": {
     "title": "Tạo chỉ mục",
