@@ -2227,6 +2227,49 @@ pub async fn get_db_users<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn list_server_sessions<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+) -> Result<Vec<crate::models::ServerSession>, String> {
+    crate::application::database_objects::list_server_sessions(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_server_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::database_objects::cancel_server_session(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        session_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn terminate_server_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::database_objects::terminate_server_session(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        session_id,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_db_user_grants<R: Runtime>(
     app: AppHandle<R>,
     connection_id: String,
@@ -2250,6 +2293,7 @@ pub async fn create_db_user<R: Runtime>(
     user: String,
     host: String,
     password: String,
+    login: Option<bool>,
 ) -> Result<(), String> {
     crate::application::database_objects::create_db_user(
         &app.state::<crate::runtime::RuntimeContext>(),
@@ -2258,6 +2302,7 @@ pub async fn create_db_user<R: Runtime>(
         user,
         host,
         password,
+        login,
     )
     .await
 }
@@ -2316,12 +2361,14 @@ pub async fn get_db_user_privileges<R: Runtime>(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_db_user_privileges<R: Runtime>(
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
     database: Option<String>,
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -2333,6 +2380,7 @@ pub async fn apply_db_user_privileges<R: Runtime>(
         user,
         host,
         database,
+        schema,
         table,
         privileges,
         grant,

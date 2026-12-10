@@ -154,6 +154,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `materialized_views` | bool | `true` if the database supports materialized views. Enables the materialized views section in the explorer (see [Materialized Views](#materialized-views)). Defaults to `false`. |
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
+| `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
 | `folder_based` | bool | `true` for plugins that connect to a directory rather than a single file (e.g. CSV plugin). Replaces host/port with a folder picker. |
@@ -1446,6 +1447,57 @@ Get the SQL body of a stored routine.
 
 ---
 
+### Server Sessions
+
+Set `capabilities.server_sessions` to `true` when your driver implements the server session RPCs. Tabularis uses this flag to show the per-connection **Sessions** view. Cancel and terminate requests are blocked by the host on read-only connections.
+
+#### `list_server_sessions`
+
+List active sessions and running queries visible to the connected account.
+
+**Params:** `{ "params": ConnectionParams }`
+
+**Result:**
+```json
+[
+  {
+    "id": "42",
+    "user": "app",
+    "host": "127.0.0.1:54321",
+    "database": "production",
+    "command": "Query",
+    "state": "executing",
+    "duration_ms": 12500,
+    "query": "SELECT * FROM orders WHERE status = 'open'",
+    "is_current": false
+  }
+]
+```
+
+Set `is_current` to `true` for the session executing the request (or the driver's own connection). `host`, `database`, `command`, `state`, `duration_ms`, and `query` are nullable.
+
+---
+
+#### `cancel_server_session`
+
+Cancel the currently running query on a session without closing the session (e.g. `KILL QUERY <id>` in MySQL, `pg_cancel_backend(<pid>)` in PostgreSQL). Return database permission errors as-is.
+
+**Params:** `{ "params": ConnectionParams, "session_id": string }`
+
+**Result:** `null`
+
+---
+
+#### `terminate_server_session`
+
+Terminate a server session (e.g. `KILL CONNECTION <id>` in MySQL, `pg_terminate_backend(<pid>)` in PostgreSQL). Return database permission errors as-is.
+
+**Params:** `{ "params": ConnectionParams, "session_id": string }`
+
+**Result:** `null`
+
+---
+
 ### Triggers
 
 Set `capabilities.triggers` to `true` when your driver implements the trigger RPCs. Tabularis uses this flag to show trigger-related UI.
@@ -1521,7 +1573,7 @@ Execute a SQL query and return results.
 ```json
 {
   "params": ConnectionParams,
-  "query": "SELECT * FROM users",
+  "query": "SELECT * FROM users u",
   "limit": 100,
   "page": 1,
   "schema": null
@@ -1540,12 +1592,26 @@ Execute a SQL query and return results.
   "affected_rows": 0,
   "truncated": false,
   "pagination": { "page": 1, "page_size": 100, "total_rows": 1, "has_more": false },
+  "column_sources": [
+    { "schema": "public", "table": "users", "column": "id", "table_alias": "u" },
+    { "schema": "public", "table": "users", "column": "name", "table_alias": "u" },
+    null
+  ],
   "server_time_ms": 10.5,
   "fetch_time_ms": 1.2
 }
 ```
 
-`columns`, `rows` and `affected_rows` are required. `truncated` defaults to `false`, and `pagination` and the timing fields are optional. Report `truncated: true` when the query produced more rows than you returned, so the caller sees the cut-off instead of a complete-looking result.
+`columns`, `rows` and `affected_rows` are required. `truncated` defaults to `false`, and `pagination`, `column_sources` and the timing fields are optional. Report `truncated: true` when the query produced more rows than you returned, so the caller sees the cut-off instead of a complete-looking result.
+
+**`column_sources` (optional)** tells the host where each result column comes from, so it can make columns of a join editable per table. It is an array aligned with `columns` (same length, same order):
+
+| Entry | Meaning |
+|-------|---------|
+| `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
+| `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
+
+If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 
@@ -2366,8 +2432,15 @@ all other errors stop the operation. Built-in drivers default to that path.
 Connection parameters are supplied directly before metadata specialization, so
 new database creation does not first require a successful attachment to that target.
 Desktop file paths come from the native chooser; browser requests still use opaque
-session-owned upload/download tokens. ZIP imports pass the extracted SQL file
-while retaining its cleanup guard. No browser client supplies a server file path.
+session-owned upload/download tokens. ZIP imports pass the extracted SQL file while
+retaining its cleanup guard. A gzip (`.sql.gz`) import is extracted the same way only for
+a plugin that returns `get_database_sql_capabilities`; a gzip-compressed file matching
+its `native_backup.extension` is passed as-is. The `.zip` check comes first, before
+capabilities are consulted: a file named `.zip` is always extracted, so a plugin that
+declares `zip` as its `native_backup.extension` still receives the extracted SQL file.
+For a plugin without those capabilities, `import_database_sql` is not called for gzip
+input: the host decompresses it while running the statements one by one through
+`execute_query`. No browser client supplies a server file path.
 
 Whole-file import/export RPCs do not inherit the ordinary 120-second plugin
 timeout. Explicit global or per-plugin call timeouts still apply, including

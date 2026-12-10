@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{
     sqlite::SqliteConnectOptions, ConnectOptions, Connection, Executor, MySql, Pool, Sqlite,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
@@ -26,6 +26,8 @@ pub(crate) fn format_error_chain<E: std::error::Error + ?Sized>(err: &E) -> Stri
 type PoolMap<T> = Arc<RwLock<HashMap<String, Pool<T>>>>;
 
 static MYSQL_POOLS: Lazy<PoolMap<MySql>> = Lazy::new(|| Arc::new(RwLock::new(HashMap::new())));
+static MYSQL_POOL_SESSION_IDS: Lazy<Arc<RwLock<HashMap<String, HashSet<u64>>>>> =
+    Lazy::new(|| Arc::new(RwLock::new(HashMap::new())));
 static SQLITE_POOLS: Lazy<PoolMap<Sqlite>> = Lazy::new(|| Arc::new(RwLock::new(HashMap::new())));
 
 const DEFAULT_MYSQL_CONNECT_TIMEOUT_MS: u64 = 60_000;
@@ -433,12 +435,66 @@ pub(crate) fn build_mysql_options(
     Ok(options)
 }
 
+pub(crate) async fn mysql_pool_session_ids(params: &ConnectionParams) -> HashSet<u64> {
+    let sessions = MYSQL_POOL_SESSION_IDS.read().await;
+    if let Some(conn_id) = params.connection_id.as_deref() {
+        let prefix = connection_pool_prefix("mysql", conn_id);
+        sessions
+            .iter()
+            .filter(|(k, _)| {
+                k.strip_prefix("read_only:")
+                    .unwrap_or(k)
+                    .starts_with(&prefix)
+            })
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .collect()
+    } else {
+        let base_key = build_connection_key(params, None);
+        let override_prefix = format!("{base_key}:");
+        sessions
+            .iter()
+            .filter(|(k, _)| *k == &base_key || k.starts_with(&override_prefix))
+            .flat_map(|(_, ids)| ids.iter().copied())
+            .collect()
+    }
+}
+
+pub(crate) async fn remove_mysql_pool_session_ids(
+    params: &ConnectionParams,
+    stale_ids: &HashSet<u64>,
+) {
+    if stale_ids.is_empty() {
+        return;
+    }
+    let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
+    if let Some(conn_id) = params.connection_id.as_deref() {
+        let prefix = connection_pool_prefix("mysql", conn_id);
+        for (k, ids) in sessions.iter_mut() {
+            if k.strip_prefix("read_only:")
+                .unwrap_or(k)
+                .starts_with(&prefix)
+            {
+                ids.retain(|id| !stale_ids.contains(id));
+            }
+        }
+    } else {
+        let base_key = build_connection_key(params, None);
+        let override_prefix = format!("{base_key}:");
+        for (k, ids) in sessions.iter_mut() {
+            if *k == base_key || k.starts_with(&override_prefix) {
+                ids.retain(|id| !stale_ids.contains(id));
+            }
+        }
+    }
+}
+
 /// Build MySQL options, run the optional startup-script preflight, and open the
 /// pool with the connect timeout applied. Factored out so the auto-fallback path
 /// can retry with a different sql_mode by simply calling it again with adjusted
 /// params. Returns the error message on failure so callers can inspect it for an
 /// auto-fallback retry.
 async fn build_and_connect_mysql_pool(
+    pool_key: &str,
     params: &ConnectionParams,
     override_db: Option<&str>,
     connect_timeout: Duration,
@@ -462,18 +518,33 @@ async fn build_and_connect_mysql_pool(
             })??;
     }
 
-    let mut pool_options = sqlx::mysql::MySqlPoolOptions::new()
+    let read_only = params.read_only;
+    let script = script.map(str::to_owned);
+    let acquire_session_key = pool_key.to_owned();
+    let connect_session_key = pool_key.to_owned();
+    let pool_options = sqlx::mysql::MySqlPoolOptions::new()
         .max_connections(10)
         // The pool's own test pings every connection it hands out: a round
         // trip in front of every statement. `mysql_connection_usable` asks
         // the socket instead, and pings only a connection that sat idle.
         .test_before_acquire(false)
-        .before_acquire(|conn, meta| Box::pin(mysql_connection_usable(conn, meta.idle_for)));
-    if params.read_only || script.is_some() {
-        let read_only = params.read_only;
-        let script = script.map(str::to_owned);
-        pool_options = pool_options.after_connect(move |conn, _meta| {
+        .before_acquire(move |conn, meta| {
+            let session_key = acquire_session_key.clone();
+            Box::pin(async move {
+                let conn_id = u64::from(conn.handshake_connection_id());
+                let res = mysql_connection_usable(conn, meta.idle_for).await;
+                if !matches!(res, Ok(true)) {
+                    let mut map = MYSQL_POOL_SESSION_IDS.write().await;
+                    if let Some(ids) = map.get_mut(&session_key) {
+                        ids.remove(&conn_id);
+                    }
+                }
+                res
+            })
+        })
+        .after_connect(move |conn, _meta| {
             let script = script.clone();
+            let session_key = connect_session_key.clone();
             Box::pin(async move {
                 if read_only {
                     conn.execute("SET SESSION TRANSACTION READ ONLY").await?;
@@ -481,10 +552,12 @@ async fn build_and_connect_mysql_pool(
                 if let Some(script) = script {
                     conn.execute(script.as_str()).await?;
                 }
+                let conn_id = u64::from(conn.handshake_connection_id());
+                let mut map = MYSQL_POOL_SESSION_IDS.write().await;
+                map.entry(session_key).or_default().insert(conn_id);
                 Ok(())
             })
         });
-    }
 
     tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
         .await
@@ -679,6 +752,7 @@ async fn get_mysql_pool_for_database_with_id(
     let script = startup_script(params);
 
     let pool = match build_and_connect_mysql_pool(
+        &key,
         params,
         override_db,
         connect_timeout,
@@ -697,12 +771,18 @@ async fn get_mysql_pool_for_database_with_id(
             );
             let mut fallback = params.clone();
             fallback.pipes_as_concat = Some(false);
-            build_and_connect_mysql_pool(&fallback, override_db, connect_timeout, script.as_deref())
-                .await
-                .map_err(|e| {
-                    log::error!("Failed to create MySQL connection pool: {}", e);
-                    e
-                })?
+            build_and_connect_mysql_pool(
+                &key,
+                &fallback,
+                override_db,
+                connect_timeout,
+                script.as_deref(),
+            )
+            .await
+            .map_err(|e| {
+                log::error!("Failed to create MySQL connection pool: {}", e);
+                e
+            })?
         }
         Err(e) => {
             log::error!("Failed to create MySQL connection pool: {}", e);
@@ -830,6 +910,7 @@ pub async fn close_pool_with_id(params: &ConnectionParams, connection_id: Option
 
     match params.driver.as_str() {
         "mysql" => {
+            MYSQL_POOL_SESSION_IDS.write().await.remove(&key);
             let mut pools = MYSQL_POOLS.write().await;
             if let Some(pool) = pools.remove(&key) {
                 log::info!(
@@ -948,7 +1029,13 @@ pub async fn close_pools_for_connection_id(driver: &str, connection_id: &str) {
     let prefix = connection_pool_prefix(driver, connection_id);
 
     match driver {
-        "mysql" => close_pools_with_prefix(&MYSQL_POOLS, &prefix, "MySQL").await,
+        "mysql" => {
+            {
+                let mut sessions = MYSQL_POOL_SESSION_IDS.write().await;
+                remove_pools_with_prefix(&mut sessions, &prefix);
+            }
+            close_pools_with_prefix(&MYSQL_POOLS, &prefix, "MySQL").await;
+        }
         "sqlite" => close_pools_with_prefix(&SQLITE_POOLS, &prefix, "SQLite").await,
         _ => {}
     }
@@ -974,6 +1061,7 @@ pub async fn close_pools_for_connection_id_within(
 /// Close all connection pools (useful on app shutdown)
 pub async fn close_all_pools() {
     {
+        MYSQL_POOL_SESSION_IDS.write().await.clear();
         let mut pools = MYSQL_POOLS.write().await;
         for (_, pool) in pools.drain() {
             pool.close().await;

@@ -89,9 +89,13 @@ const SidebarTableItemImpl = ({
     const [foreignKeys, setForeignKeys] = useState<ForeignKey[]>([]);
     const [indexes, setIndexes] = useState<Index[]>([]);
     const [isLoading, setIsLoading] = useState(false);
+    // Console DDL can start a second read while the first is still running. Only
+    // the newest read may store its result, or an older answer would overwrite it.
+    const latestRead = React.useRef(0);
 
     const refreshMetadata = React.useCallback(async () => {
         if (!connectionId) return;
+        const read = ++latestRead.current;
         setIsLoading(true);
         try {
             // Parallel fetch for speed
@@ -116,13 +120,14 @@ const SidebarTableItemImpl = ({
                 }),
             ]);
 
+            if (read !== latestRead.current) return;
             setColumns(cols);
             setForeignKeys(fks);
             setIndexes(idxs);
         } catch (err) {
             console.error(err);
         } finally {
-            setIsLoading(false);
+            if (read === latestRead.current) setIsLoading(false);
         }
     }, [client, connectionId, table.name, schema, database]);
 

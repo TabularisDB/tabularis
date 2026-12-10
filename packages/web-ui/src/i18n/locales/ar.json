@@ -557,6 +557,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "نسخ كعنوان URL للاتصال",
+    "connectionUrlCopied": "تم نسخ عنوان URL للاتصال (بدون كلمة المرور)",
+    "connectionUrlCopiedTunnel": "تم نسخ عنوان URL للاتصال (بدون كلمة المرور). نفق {{tunnel}} ليس جزءًا من العنوان: فهو يشير إلى قاعدة البيانات كما يصل إليها النفق.",
+    "connectionUrlCopyFailed": "تعذّر نسخ عنوان URL للاتصال",
     "title": "الاتصالات",
     "addConnection": "إضافة اتصال",
     "deprecated": "مُهمَل",
@@ -1974,6 +1978,14 @@
     "editSelectionNoKey": "لا يوجد مفتاح أساسي",
     "editSelectionNoChange": "لا يوجد ما يُغيَّر في التحديد",
     "editedCells": "تم تعديل الخلايا: {{count}}",
+    "typedEditTypeMismatch": "القيمة \"{{value}}\" لا تناسب نوع العمود (الأعمدة) {{columns}}",
+    "typeEditValue": "قيمة العمود {{column}}",
+    "typeEditValueSelected": "قيمة {{count}} خلية محددة في العمود (الأعمدة) {{columns}}",
+    "typedEditNotEditable": "لا يمكن تعديل هذه النتيجة ({{reason}})",
+    "typedEditPrimaryKey": "لا يمكن تعديل عمود (أعمدة) المفتاح الأساسي {{columns}} بالكتابة",
+    "typedEditMaskedColumn": "لا يمكن تعديل العمود (الأعمدة) المخفي {{columns}} بالكتابة — أظهره أولًا",
+    "typedEditUnsupportedColumn": "العمود (الأعمدة) {{columns}} يأخذ قيمة خاصة به ولا يمكن تعديله بالكتابة",
+    "typedEditSridColumn": "العمود (الأعمدة) {{columns}} يستخدم نظامًا مرجعيًا (SRID) ولا يمكن تعديله بالكتابة",
     "fillDown": "تعبئة لأسفل",
     "setToValue": "تعيين إلى قيمة…",
     "setToValueTitle": "تعيين الخلايا المحددة إلى قيمة",
@@ -2323,6 +2335,9 @@
     "unsavedSqlFileTitle": "هل تريد تجاهل تغييرات الملف غير المحفوظة؟",
     "unsavedSqlFileMessage": "يحتوي ملف SQL واحد أو أكثر على تغييرات غير محفوظة. سيؤدي إغلاق علامات التبويب هذه إلى تجاهل تلك التغييرات.",
     "discardSqlFileChanges": "تجاهل التغييرات",
+    "discardTableEditsTitle": "هل تريد تجاهل التعديلات غير المحفوظة؟",
+    "discardTableEditsMessage": "يحتوي هذا الجدول على تعديلات غير محفوظة. سيؤدي تحميل صفوف جديدة إلى تجاهلها.",
+    "discardTableEdits": "تجاهل التعديلات",
     "saveFile": "حفظ",
     "saveFileAs": "حفظ باسم…",
     "saveOptions": "خيارات الحفظ",
@@ -2903,7 +2918,8 @@
     "noChanges": "لم تُكتشف أي تغييرات",
     "unsupported": "برنامج تشغيل غير مدعوم",
     "pkNotSupported": "لا يدعم برنامج التشغيل هذا المفاتيح الأساسية إلا عند إنشاء الجدول",
-    "requiresExtension": "يتطلب الامتداد: {{ext}}"
+    "requiresExtension": "يتطلب الامتداد: {{ext}}",
+    "unknownSrid": "لم تتم قراءة النظام المرجعي (SRID) لهذا العمود، لذا لا يمكن تغيير نوعه."
   },
   "createIndex": {
     "title": "إنشاء فهرس",
@@ -3719,7 +3735,20 @@
     "addScope": "إضافة قاعدة بيانات / جدول",
     "databasePlaceholder": "قاعدة البيانات",
     "tablePlaceholder": "الجدول (اختياري)",
-    "initialPrivilegesHint": "اختياري: صلاحيات أولية تُمنح فور الإنشاء. اختر قاعدة بيانات، أو اتركها فارغة للمنح على المستوى العام."
+    "initialPrivilegesHint": "اختياري: صلاحيات أولية تُمنح فور الإنشاء. اختر قاعدة بيانات، أو اتركها فارغة للمنح على المستوى العام.",
+    "roleAttributesScope": "سمات الدور (عام)",
+    "roleAttributesLabel": "سمات الدور",
+    "databaseScope": "قاعدة البيانات {{database}}",
+    "schemaScope": "المخطط {{schema}}",
+    "noLogin": "بدون تسجيل دخول",
+    "superuser": "مستخدم خارق",
+    "canLogin": "يمكنه تسجيل الدخول (LOGIN)",
+    "scopePlaceholderRole": "فارغ = سمات الدور",
+    "initialPrivilegesHintRole": "اختياري: صلاحيات أولية تُمنح فور الإنشاء. اختر قاعدة بيانات، أو اتركها فارغة لسمات الدور.",
+    "scopeType": "نوع النطاق",
+    "scopeDatabaseOption": "قاعدة بيانات",
+    "scopeSchemaOption": "مخطط",
+    "schemaPlaceholder": "المخطط"
   },
   "deepLink": {
     "installTitle": "تثبيت إضافة من المستودع",
@@ -4218,5 +4247,42 @@
     "searchActions": "البحث في الإجراءات",
     "toggleSidebar": "إظهار/إخفاء الشريط الجانبي",
     "toggleRightSidebar": "إظهار/إخفاء الشريط الجانبي الأيمن"
+  },
+  "serverSessions": {
+    "tabTitle": "الجلسات",
+    "title": "جلسات الخادم",
+    "searchPlaceholder": "تصفية حسب المستخدم أو المضيف أو قاعدة البيانات أو الاستعلام…",
+    "activeOnly": "النشطة فقط",
+    "refresh": "تحديث",
+    "loading": "جارٍ تحميل جلسات الخادم…",
+    "empty": "لم يتم العثور على جلسات نشطة.",
+    "currentBadge": "الحالية",
+    "viewFullQuery": "SQL الكامل",
+    "cancelQuery": "إلغاء الاستعلام",
+    "terminateSession": "إنهاء الجلسة",
+    "readOnlyNotice": "اتصال للقراءة فقط",
+    "readOnlyBlocked": "محظور على اتصالات القراءة فقط",
+    "currentSessionWarning": "هذه هي جلسة Tabularis الخاصة. قد يؤدي إيقافها إلى قطع الاتصال الحالي.",
+    "columns": {
+      "id": "المعرّف",
+      "user": "المستخدم",
+      "host": "مضيف العميل",
+      "database": "قاعدة البيانات",
+      "state": "الحالة",
+      "duration": "المدة",
+      "statement": "الاستعلام الحالي",
+      "actions": "الإجراءات"
+    },
+    "queryModal": {
+      "title": "الجلسة #{{id}} — الاستعلام الحالي"
+    },
+    "confirmCancel": {
+      "title": "إلغاء الاستعلام قيد التشغيل؟",
+      "message": "إلغاء الاستعلام النشط في الجلسة #{{id}} (المستخدم: {{user}})؟ ستبقى الجلسة نفسها مفتوحة."
+    },
+    "confirmTerminate": {
+      "title": "إنهاء جلسة الخادم؟",
+      "message": "إنهاء الجلسة #{{id}} (المستخدم: {{user}})؟ سيتم إغلاق الاستعلام الحالي والاتصال بالقوة."
+    }
   }
 }

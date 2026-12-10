@@ -8,7 +8,7 @@ const {database, call} = vi.hoisted(() => ({
 }));
 vi.mock('@/hooks/useDatabase', () => ({useDatabase: () => database}));
 vi.mock('@/hooks/useTabularisClient', () => {
-    const client = {call};
+    const client = {call, subscribe: () => Promise.resolve(() => undefined)};
     return {useTabularisClient: () => client};
 });
 beforeEach(() => {

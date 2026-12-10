@@ -686,6 +686,7 @@ async fn exec_on_sqlite_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -803,6 +804,7 @@ async fn exec_on_sqlite_conn(
         truncated,
         pagination,
         additional_results: None,
+        column_sources: None,
         server_time_ms: server_time,
         fetch_time_ms: fetch_time,
     })
@@ -1180,6 +1182,7 @@ impl SqliteDriver {
                     triggers: true,
                     supports_ssl: false,
                     user_management: false,
+                    server_sessions: false,
                     unix_socket: false,
                     sql_dialect: Some(SqlDialect::Sqlite),
                     sql_syntax: None,

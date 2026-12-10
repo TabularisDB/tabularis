@@ -555,6 +555,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Sao chép dưới dạng URL kết nối",
+    "connectionUrlCopied": "Đã sao chép URL kết nối (không có mật khẩu)",
+    "connectionUrlCopiedTunnel": "Đã sao chép URL kết nối (không có mật khẩu). Đường hầm {{tunnel}} không nằm trong URL: URL trỏ tới cơ sở dữ liệu như đường hầm truy cập.",
+    "connectionUrlCopyFailed": "Không thể sao chép URL kết nối",
     "title": "Kết nối",
     "addConnection": "Thêm kết nối",
     "deprecated": "Ngừng hỗ trợ",
@@ -1904,6 +1908,14 @@
     "editSelectionNoKey": "không có khóa chính",
     "editSelectionNoChange": "Không có gì để thay đổi trong vùng chọn",
     "editedCells": "Đã sửa {{count}} ô",
+    "typedEditTypeMismatch": "Giá trị \"{{value}}\" không khớp với kiểu của cột {{columns}}",
+    "typeEditValue": "Giá trị cho cột {{column}}",
+    "typeEditValueSelected": "Giá trị cho {{count}} ô đã chọn trong cột {{columns}}",
+    "typedEditNotEditable": "Kết quả này không thể chỉnh sửa ({{reason}})",
+    "typedEditPrimaryKey": "Không thể chỉnh sửa cột khóa chính {{columns}} bằng cách gõ",
+    "typedEditMaskedColumn": "Không thể chỉnh sửa cột được che {{columns}} bằng cách gõ — hãy hiển thị trước",
+    "typedEditUnsupportedColumn": "Cột {{columns}} có giá trị riêng nên không thể chỉnh sửa bằng cách gõ",
+    "typedEditSridColumn": "Các cột {{columns}} dùng hệ tọa độ (SRID) và không thể chỉnh sửa bằng cách nhập",
     "fillDown": "Điền xuống",
     "setToValue": "Đặt thành giá trị…",
     "setToValueTitle": "Đặt các ô đã chọn thành một giá trị",
@@ -2218,6 +2230,9 @@
     "unsavedSqlFileTitle": "Bỏ các thay đổi chưa lưu?",
     "unsavedSqlFileMessage": "Một hoặc nhiều tệp SQL có thay đổi chưa lưu. Đóng các tab này sẽ bỏ những thay đổi đó.",
     "discardSqlFileChanges": "Bỏ thay đổi",
+    "discardTableEditsTitle": "Bỏ các thay đổi chưa lưu?",
+    "discardTableEditsMessage": "Bảng này có thay đổi chưa lưu. Chúng sẽ bị mất khi tải các hàng mới.",
+    "discardTableEdits": "Bỏ thay đổi",
     "saveFile": "Lưu",
     "saveFileAs": "Lưu thành…",
     "saveOptions": "Tùy chọn lưu",
@@ -2788,7 +2803,8 @@
     "noChanges": "Không có thay đổi nào",
     "unsupported": "Driver không được hỗ trợ",
     "pkNotSupported": "Driver này chỉ hỗ trợ khóa chính khi tạo bảng",
-    "requiresExtension": "Cần extension: {{ext}}"
+    "requiresExtension": "Cần extension: {{ext}}",
+    "unknownSrid": "Không thể đọc hệ thống tham chiếu (SRID) của cột này, nên không thể thay đổi kiểu của nó."
   },
   "createIndex": {
     "title": "Tạo chỉ mục",
@@ -3575,7 +3591,20 @@
     "addScope": "Thêm cơ sở dữ liệu / bảng",
     "databasePlaceholder": "cơ sở dữ liệu",
     "tablePlaceholder": "bảng (không bắt buộc)",
-    "initialPrivilegesHint": "Không bắt buộc: các quyền được cấp ngay sau khi tạo. Chọn một cơ sở dữ liệu, hoặc để trống để cấp quyền toàn cục."
+    "initialPrivilegesHint": "Không bắt buộc: các quyền được cấp ngay sau khi tạo. Chọn một cơ sở dữ liệu, hoặc để trống để cấp quyền toàn cục.",
+    "roleAttributesScope": "Thuộc tính vai trò (Toàn cục)",
+    "roleAttributesLabel": "thuộc tính vai trò",
+    "databaseScope": "CƠ SỞ DỮ LIỆU {{database}}",
+    "schemaScope": "LƯỢC ĐỒ {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Cho phép đăng nhập (LOGIN)",
+    "scopePlaceholderRole": "Trống = thuộc tính vai trò",
+    "initialPrivilegesHintRole": "Tùy chọn: quyền ban đầu được cấp ngay sau khi tạo. Chọn cơ sở dữ liệu hoặc để trống cho thuộc tính vai trò.",
+    "scopeType": "Loại phạm vi",
+    "scopeDatabaseOption": "Cơ sở dữ liệu",
+    "scopeSchemaOption": "Lược đồ",
+    "schemaPlaceholder": "lược đồ"
   },
   "deepLink": {
     "installTitle": "Cài plugin từ registry",
@@ -3981,5 +4010,42 @@
     "searchActions": "Tìm thao tác",
     "toggleSidebar": "Bật/tắt thanh bên",
     "toggleRightSidebar": "Bật/tắt thanh bên phải"
+  },
+  "serverSessions": {
+    "tabTitle": "Phiên làm việc",
+    "title": "Phiên máy chủ",
+    "searchPlaceholder": "Lọc theo người dùng, máy chủ, cơ sở dữ liệu hoặc truy vấn…",
+    "activeOnly": "Chỉ đang hoạt động",
+    "refresh": "Làm mới",
+    "loading": "Đang tải các phiên máy chủ…",
+    "empty": "Không tìm thấy phiên nào đang hoạt động.",
+    "currentBadge": "Hiện tại",
+    "viewFullQuery": "SQL đầy đủ",
+    "cancelQuery": "Hủy truy vấn",
+    "terminateSession": "Ngắt phiên",
+    "readOnlyNotice": "Kết nối chỉ đọc",
+    "readOnlyBlocked": "Bị chặn trên kết nối chỉ đọc",
+    "currentSessionWarning": "Đây là phiên của chính Tabularis. Việc ngắt phiên này có thể ảnh hưởng đến kết nối hiện tại.",
+    "columns": {
+      "id": "ID",
+      "user": "Người dùng",
+      "host": "Máy khách",
+      "database": "Cơ sở dữ liệu",
+      "state": "Trạng thái",
+      "duration": "Thời lượng",
+      "statement": "Câu lệnh hiện tại",
+      "actions": "Thao tác"
+    },
+    "queryModal": {
+      "title": "Phiên #{{id}} — Câu lệnh hiện tại"
+    },
+    "confirmCancel": {
+      "title": "Hủy truy vấn đang chạy?",
+      "message": "Hủy truy vấn đang hoạt động trên phiên #{{id}} (người dùng: {{user}})? Bản thân phiên vẫn được giữ mở."
+    },
+    "confirmTerminate": {
+      "title": "Ngắt phiên máy chủ?",
+      "message": "Ngắt phiên #{{id}} (người dùng: {{user}})? Truy vấn hiện tại và kết nối của nó sẽ bị đóng cưỡng bức."
+    }
   }
 }

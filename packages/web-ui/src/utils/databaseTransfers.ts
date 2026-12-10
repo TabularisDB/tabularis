@@ -44,12 +44,12 @@ export function databaseImportFilters(
     const native = declaredNativeBackup(capabilities);
     const extension = native ? nativeBackupExtension(native) : null;
     if (!native || !extension) {
-        return [{name: 'SQL / Zip File', extensions: ['sql', 'zip']}];
+        return [{name: 'SQL / Zip / Gzip File', extensions: ['sql', 'zip', 'gz']}];
     }
     return [
         {
-            name: `SQL / Zip / ${native.label}`,
-            extensions: ['sql', 'zip', extension],
+            name: `SQL / Zip / Gzip / ${native.label}`,
+            extensions: ['sql', 'zip', 'gz', extension],
         },
     ];
 }
