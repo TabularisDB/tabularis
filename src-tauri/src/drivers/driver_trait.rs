@@ -1506,13 +1506,14 @@ pub trait DatabaseDriver: Send + Sync {
         Err("User management is not supported by this driver".into())
     }
 
-    /// Creates an account with the given password.
+    /// Creates an account with the given password and optional login capability.
     async fn create_db_user(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _password: &str,
+        _login: Option<bool>,
     ) -> Result<(), String> {
         Err("User management is not supported by this driver".into())
     }
@@ -1539,15 +1540,18 @@ pub trait DatabaseDriver: Send + Sync {
     }
 
     /// Grants (`grant == true`) or revokes a set of privileges for an
-    /// account. Scope: global (`database == None`), one database
-    /// (`db.*`), or one table (`db.table` when `table` is `Some`).
+    /// account. Scope: global (`database == None && schema == None`), one
+    /// database (`db.*`), one schema (`SCHEMA "s"`), or one table
+    /// (`db.table` / `schema.table` when `table` is `Some`).
     /// Drivers must validate `privileges` against their own allowlist.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_db_user_privileges(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _database: Option<&str>,
+        _schema: Option<&str>,
         _table: Option<&str>,
         _privileges: &[String],
         _grant: bool,

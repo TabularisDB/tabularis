@@ -2293,6 +2293,7 @@ pub async fn create_db_user<R: Runtime>(
     user: String,
     host: String,
     password: String,
+    login: Option<bool>,
 ) -> Result<(), String> {
     crate::application::database_objects::create_db_user(
         &app.state::<crate::runtime::RuntimeContext>(),
@@ -2301,6 +2302,7 @@ pub async fn create_db_user<R: Runtime>(
         user,
         host,
         password,
+        login,
     )
     .await
 }
@@ -2359,12 +2361,14 @@ pub async fn get_db_user_privileges<R: Runtime>(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_db_user_privileges<R: Runtime>(
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
     database: Option<String>,
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -2376,6 +2380,7 @@ pub async fn apply_db_user_privileges<R: Runtime>(
         user,
         host,
         database,
+        schema,
         table,
         privileges,
         grant,

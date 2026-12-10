@@ -1591,6 +1591,7 @@ async fn exec_on_mysql_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -1620,6 +1621,7 @@ async fn exec_on_mysql_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -1689,6 +1691,12 @@ async fn exec_on_mysql_conn(
                         collector.set_columns(
                             row.columns().iter().map(|c| c.name().to_string()).collect(),
                         );
+                        collector.set_column_sources(
+                            row.columns()
+                                .iter()
+                                .map(|c| c.source().map(multi_result::column_source_from_mysql))
+                                .collect(),
+                        );
                     }
 
                     // Past the row cap the row is still consumed (the stream
@@ -1721,6 +1729,7 @@ async fn exec_on_mysql_conn(
         result_sets.remove(0)
     };
     let columns = primary.columns;
+    let column_sources = Some(primary.column_sources).filter(|s| !s.is_empty());
     let mut json_rows = primary.rows;
     if primary.truncated {
         truncated = true;
@@ -1738,6 +1747,7 @@ async fn exec_on_mysql_conn(
                     truncated: set.truncated,
                     pagination: None,
                     additional_results: None,
+                    column_sources: Some(set.column_sources).filter(|s| !s.is_empty()),
                     server_time_ms: None,
                     fetch_time_ms: None,
                 })
@@ -1762,6 +1772,7 @@ async fn exec_on_mysql_conn(
         truncated,
         pagination,
         additional_results,
+        column_sources,
         server_time_ms: server_time,
         fetch_time_ms: fetch_time,
     })
@@ -1920,6 +1931,8 @@ pub async fn get_db_users(
                         user: user.to_string(),
                         host: host.to_string(),
                         locked: false,
+                        can_login: None,
+                        is_superuser: None,
                     }]);
                 }
             }
@@ -1931,6 +1944,8 @@ pub async fn get_db_users(
             user: mysql_row_str(r, 0),
             host: mysql_row_str(r, 1),
             locked: has_lock && mysql_row_str(r, 2).eq_ignore_ascii_case("Y"),
+            can_login: None,
+            is_superuser: None,
         })
         .collect())
 }
@@ -2539,6 +2554,7 @@ impl DatabaseDriver for MysqlDriver {
         user: &str,
         host: &str,
         password: &str,
+        _login: Option<bool>,
     ) -> Result<(), String> {
         create_db_user(params, user, host, password).await
     }
@@ -2577,10 +2593,14 @@ impl DatabaseDriver for MysqlDriver {
         user: &str,
         host: &str,
         database: Option<&str>,
+        schema: Option<&str>,
         table: Option<&str>,
         privileges: &[String],
         grant: bool,
     ) -> Result<(), String> {
+        if schema.is_some_and(|s| !s.trim().is_empty()) {
+            return Err("Schema-scoped privileges are not supported by MySQL".to_string());
+        }
         apply_db_user_privileges(params, user, host, database, table, privileges, grant).await
     }
 
