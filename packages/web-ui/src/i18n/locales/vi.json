@@ -3978,5 +3978,42 @@
     "searchActions": "Tìm thao tác",
     "toggleSidebar": "Bật/tắt thanh bên",
     "toggleRightSidebar": "Bật/tắt thanh bên phải"
+  },
+  "serverSessions": {
+    "tabTitle": "Phiên làm việc",
+    "title": "Phiên máy chủ",
+    "searchPlaceholder": "Lọc theo người dùng, máy chủ, cơ sở dữ liệu hoặc truy vấn…",
+    "activeOnly": "Chỉ đang hoạt động",
+    "refresh": "Làm mới",
+    "loading": "Đang tải các phiên máy chủ…",
+    "empty": "Không tìm thấy phiên nào đang hoạt động.",
+    "currentBadge": "Hiện tại",
+    "viewFullQuery": "SQL đầy đủ",
+    "cancelQuery": "Hủy truy vấn",
+    "terminateSession": "Ngắt phiên",
+    "readOnlyNotice": "Kết nối chỉ đọc",
+    "readOnlyBlocked": "Bị chặn trên kết nối chỉ đọc",
+    "currentSessionWarning": "Đây là phiên của chính Tabularis. Việc ngắt phiên này có thể ảnh hưởng đến kết nối hiện tại.",
+    "columns": {
+      "id": "ID",
+      "user": "Người dùng",
+      "host": "Máy khách",
+      "database": "Cơ sở dữ liệu",
+      "state": "Trạng thái",
+      "duration": "Thời lượng",
+      "statement": "Câu lệnh hiện tại",
+      "actions": "Thao tác"
+    },
+    "queryModal": {
+      "title": "Phiên #{{id}} — Câu lệnh hiện tại"
+    },
+    "confirmCancel": {
+      "title": "Hủy truy vấn đang chạy?",
+      "message": "Hủy truy vấn đang hoạt động trên phiên #{{id}} (người dùng: {{user}})? Bản thân phiên vẫn được giữ mở."
+    },
+    "confirmTerminate": {
+      "title": "Ngắt phiên máy chủ?",
+      "message": "Ngắt phiên #{{id}} (người dùng: {{user}})? Truy vấn hiện tại và kết nối của nó sẽ bị đóng cưỡng bức."
+    }
   }
 }

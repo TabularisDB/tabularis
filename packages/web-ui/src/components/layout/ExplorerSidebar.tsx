@@ -44,6 +44,7 @@ import {
     BookOpen,
     FolderTree,
     UsersRound,
+    Activity,
     Folder,
     FolderOpen,
     FolderPlus,
@@ -270,6 +271,22 @@ export const ExplorerSidebar = ({
             addTab({
                 type: 'users',
                 title: t('userManagement.tabTitle'),
+                connectionId: activeConnectionId!,
+            });
+        }
+    };
+
+    const openServerSessions = () => {
+        if (!activeConnectionId) return;
+        const existing = tabs.find(
+            (tab) => tab.type === 'sessions' && tab.connectionId === activeConnectionId,
+        );
+        if (existing) {
+            setActiveTabId(existing.id);
+        } else {
+            addTab({
+                type: 'sessions',
+                title: t('serverSessions.tabTitle'),
                 connectionId: activeConnectionId!,
             });
         }
@@ -1461,6 +1478,22 @@ export const ExplorerSidebar = ({
                                                         <span>{t('userManagement.tabTitle')}</span>
                                                     </button>
                                                 )}
+                                                {activeCapabilities?.server_sessions === true && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            openServerSessions();
+                                                            setIsActionsDropdownOpen(false);
+                                                        }}
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                    >
+                                                        <Activity
+                                                            size={16}
+                                                            className="text-accent shrink-0"
+                                                        />
+                                                        <span>{t('serverSessions.tabTitle')}</span>
+                                                    </button>
+                                                )}
                                             </div>
                                         </>
                                     )}
@@ -1529,6 +1562,17 @@ export const ExplorerSidebar = ({
                                             <UsersRound size={16} />
                                         </button>
                                     )}
+                                    {activeCapabilities?.server_sessions === true && (
+                                        <button
+                                            type="button"
+                                            onClick={openServerSessions}
+                                            className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                            title={t('serverSessions.tabTitle')}
+                                            aria-label={t('serverSessions.tabTitle')}
+                                        >
+                                            <Activity size={16} />
+                                        </button>
+                                    )}
                                 </>
                             ))}
                         {/* User management is server-level, so unlike the per-database
@@ -1542,6 +1586,18 @@ export const ExplorerSidebar = ({
                                 <UsersRound size={16} />
                             </button>
                         )}
+                        {(isMultiDb || isNestedMultiDb) &&
+                            activeCapabilities?.server_sessions === true && (
+                                <button
+                                    type="button"
+                                    onClick={openServerSessions}
+                                    className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                    title={t('serverSessions.tabTitle')}
+                                    aria-label={t('serverSessions.tabTitle')}
+                                >
+                                    <Activity size={16} />
+                                </button>
+                            )}
                         <button
                             onClick={onCollapse}
                             className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded"
