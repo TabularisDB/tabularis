@@ -1891,6 +1891,14 @@
     "editSelectionNoKey": "aucune clé primaire",
     "editSelectionNoChange": "Rien à modifier dans la sélection",
     "editedCells": "{{count}} cellule(s) modifiée(s)",
+    "typedEditTypeMismatch": "La valeur « {{value}} » ne correspond pas au type de la ou des colonnes {{columns}}",
+    "typeEditValue": "Valeur de la colonne {{column}}",
+    "typeEditValueSelected": "Valeur pour {{count}} cellules sélectionnées dans la ou les colonnes {{columns}}",
+    "typedEditNotEditable": "Ce résultat ne peut pas être modifié ({{reason}})",
+    "typedEditPrimaryKey": "La ou les colonnes de clé primaire {{columns}} ne peuvent pas être modifiées par saisie",
+    "typedEditMaskedColumn": "La ou les colonnes masquées {{columns}} ne peuvent pas être modifiées par saisie — affichez-les d'abord",
+    "typedEditUnsupportedColumn": "La ou les colonnes {{columns}} acceptent une valeur propre et ne peuvent pas être modifiées par saisie",
+    "typedEditSridColumn": "La ou les colonnes {{columns}} utilisent un système de coordonnées (SRID) et ne peuvent pas être modifiées par saisie",
     "fillDown": "Recopier vers le bas",
     "setToValue": "Définir une valeur…",
     "setToValueTitle": "Définir une valeur pour les cellules sélectionnées",
@@ -2216,6 +2224,9 @@
     "unsavedSqlFileTitle": "Ignorer les modifications non enregistrées ?",
     "unsavedSqlFileMessage": "Un ou plusieurs fichiers SQL ont des modifications non enregistrées. La fermeture de ces onglets les supprimera.",
     "discardSqlFileChanges": "Ignorer les modifications",
+    "discardTableEditsTitle": "Ignorer les modifications non enregistrées ?",
+    "discardTableEditsMessage": "Cette table contient des modifications non enregistrées. Elles seront perdues au chargement de nouvelles lignes.",
+    "discardTableEdits": "Ignorer les modifications",
     "saveFile": "Enregistrer",
     "saveFileAs": "Enregistrer sous…",
     "saveOptions": "Options d'enregistrement",
@@ -2793,7 +2804,8 @@
     "noChanges": "Aucun changement détecté",
     "unsupported": "Pilote non pris en charge",
     "pkNotSupported": "Ce pilote ne prend en charge les clés primaires qu’à la création de la table",
-    "requiresExtension": "Extension requise : {{ext}}"
+    "requiresExtension": "Extension requise : {{ext}}",
+    "unknownSrid": "Le système de référence (SRID) de cette colonne n'a pas pu être lu, son type ne peut donc pas être modifié."
   },
   "createIndex": {
     "title": "Créer un index",
@@ -3985,5 +3997,42 @@
     "searchActions": "Rechercher des actions",
     "toggleSidebar": "Afficher/masquer la barre latérale",
     "toggleRightSidebar": "Basculer la barre latérale droite"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessions",
+    "title": "Sessions serveur",
+    "searchPlaceholder": "Filtrer par utilisateur, hôte, base ou requête…",
+    "activeOnly": "Actives uniquement",
+    "refresh": "Actualiser",
+    "loading": "Chargement des sessions serveur…",
+    "empty": "Aucune session active trouvée.",
+    "currentBadge": "Actuelle",
+    "viewFullQuery": "SQL complet",
+    "cancelQuery": "Annuler la requête",
+    "terminateSession": "Terminer",
+    "readOnlyNotice": "Connexion en lecture seule",
+    "readOnlyBlocked": "Bloqué sur les connexions en lecture seule",
+    "currentSessionWarning": "Il s'agit de la session de Tabularis. L'interrompre peut perturber la connexion actuelle.",
+    "columns": {
+      "id": "ID",
+      "user": "Utilisateur",
+      "host": "Hôte client",
+      "database": "Base de données",
+      "state": "État",
+      "duration": "Durée",
+      "statement": "Instruction actuelle",
+      "actions": "Actions"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Instruction actuelle"
+    },
+    "confirmCancel": {
+      "title": "Annuler la requête en cours ?",
+      "message": "Annuler la requête active sur la session #{{id}} (utilisateur : {{user}}) ? La session restera ouverte."
+    },
+    "confirmTerminate": {
+      "title": "Terminer la session serveur ?",
+      "message": "Terminer la session #{{id}} (utilisateur : {{user}}) ? Sa requête en cours et sa connexion seront fermées de force."
+    }
   }
 }

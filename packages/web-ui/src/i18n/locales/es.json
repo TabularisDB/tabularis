@@ -1886,6 +1886,14 @@
     "editSelectionNoKey": "sin clave primaria",
     "editSelectionNoChange": "No hay nada que cambiar en la selección",
     "editedCells": "{{count}} celda(s) editada(s)",
+    "typedEditTypeMismatch": "El valor \"{{value}}\" no coincide con el tipo de la(s) columna(s) {{columns}}",
+    "typeEditValue": "Valor de la columna {{column}}",
+    "typeEditValueSelected": "Valor para {{count}} celdas seleccionadas en la(s) columna(s) {{columns}}",
+    "typedEditNotEditable": "Este resultado no se puede editar ({{reason}})",
+    "typedEditPrimaryKey": "La(s) columna(s) de clave primaria {{columns}} no se pueden editar escribiendo",
+    "typedEditMaskedColumn": "La(s) columna(s) enmascarada(s) {{columns}} no se pueden editar escribiendo — muéstralas primero",
+    "typedEditUnsupportedColumn": "La(s) columna(s) {{columns}} aceptan un valor propio y no se pueden editar escribiendo",
+    "typedEditSridColumn": "Las columnas {{columns}} usan un sistema de coordenadas (SRID) y no se pueden editar escribiendo",
     "fillDown": "Rellenar hacia abajo",
     "setToValue": "Establecer valor…",
     "setToValueTitle": "Establecer un valor en las celdas seleccionadas",
@@ -2208,6 +2216,9 @@
     "unsavedSqlFileTitle": "¿Descartar los cambios sin guardar?",
     "unsavedSqlFileMessage": "Uno o más archivos SQL tienen cambios sin guardar. Al cerrar estas pestañas se descartarán.",
     "discardSqlFileChanges": "Descartar cambios",
+    "discardTableEditsTitle": "¿Descartar los cambios sin guardar?",
+    "discardTableEditsMessage": "Esta tabla tiene cambios sin guardar. Se descartarán al cargar nuevas filas.",
+    "discardTableEdits": "Descartar cambios",
     "saveFile": "Guardar",
     "saveFileAs": "Guardar como…",
     "saveOptions": "Opciones de guardado",
@@ -2733,7 +2744,8 @@
     "noChanges": "No se detectaron cambios",
     "unsupported": "Driver no soportado",
     "pkNotSupported": "Este driver solo soporta claves primarias en la creación de la tabla",
-    "requiresExtension": "Requiere extensión: {{ext}}"
+    "requiresExtension": "Requiere extensión: {{ext}}",
+    "unknownSrid": "No se pudo leer el sistema de referencia (SRID) de esta columna, por lo que su tipo no se puede cambiar."
   },
   "createIndex": {
     "title": "Crear Índice",
@@ -3843,5 +3855,42 @@
     "searchActions": "Buscar acciones",
     "toggleSidebar": "Mostrar/ocultar barra lateral",
     "toggleRightSidebar": "Alternar barra lateral derecha"
+  },
+  "serverSessions": {
+    "tabTitle": "Sesiones",
+    "title": "Sesiones del servidor",
+    "searchPlaceholder": "Filtrar por usuario, host, base de datos o consulta…",
+    "activeOnly": "Solo activas",
+    "refresh": "Actualizar",
+    "loading": "Cargando sesiones del servidor…",
+    "empty": "No se encontraron sesiones activas.",
+    "currentBadge": "Actual",
+    "viewFullQuery": "SQL completo",
+    "cancelQuery": "Cancelar consulta",
+    "terminateSession": "Finalizar",
+    "readOnlyNotice": "Conexión de solo lectura",
+    "readOnlyBlocked": "Bloqueado en conexiones de solo lectura",
+    "currentSessionWarning": "Esta es la propia sesión de Tabularis. Interrumpirla puede afectar a la conexión actual.",
+    "columns": {
+      "id": "ID",
+      "user": "Usuario",
+      "host": "Host cliente",
+      "database": "Base de datos",
+      "state": "Estado",
+      "duration": "Duración",
+      "statement": "Sentencia actual",
+      "actions": "Acciones"
+    },
+    "queryModal": {
+      "title": "Sesión #{{id}} — Sentencia actual"
+    },
+    "confirmCancel": {
+      "title": "¿Cancelar consulta en ejecución?",
+      "message": "¿Cancelar la consulta activa de la sesión #{{id}} (usuario: {{user}})? La sesión permanecerá abierta."
+    },
+    "confirmTerminate": {
+      "title": "¿Finalizar sesión del servidor?",
+      "message": "¿Finalizar la sesión #{{id}} (usuario: {{user}})? Su consulta actual y conexión se cerrarán a la fuerza."
+    }
   }
 }

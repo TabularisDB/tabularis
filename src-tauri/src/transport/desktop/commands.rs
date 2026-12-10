@@ -2227,6 +2227,49 @@ pub async fn get_db_users<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn list_server_sessions<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+) -> Result<Vec<crate::models::ServerSession>, String> {
+    crate::application::database_objects::list_server_sessions(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_server_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::database_objects::cancel_server_session(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        session_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn terminate_server_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::database_objects::terminate_server_session(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        session_id,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_db_user_grants<R: Runtime>(
     app: AppHandle<R>,
     connection_id: String,

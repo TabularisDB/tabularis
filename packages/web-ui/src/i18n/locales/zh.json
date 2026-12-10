@@ -1827,6 +1827,14 @@
     "editSelectionNoKey": "无主键",
     "editSelectionNoChange": "所选内容无需更改",
     "editedCells": "已编辑 {{count}} 个单元格",
+    "typedEditTypeMismatch": "值“{{value}}”与列 {{columns}} 的类型不匹配",
+    "typeEditValue": "列 {{column}} 的值",
+    "typeEditValueSelected": "所选 {{count}} 个单元格的值（列：{{columns}}）",
+    "typedEditNotEditable": "此结果无法编辑（{{reason}}）",
+    "typedEditPrimaryKey": "主键列 {{columns}} 不能通过输入编辑",
+    "typedEditMaskedColumn": "已遮蔽的列 {{columns}} 不能通过输入编辑 — 请先显示",
+    "typedEditUnsupportedColumn": "列 {{columns}} 接受自己的值，不能通过输入编辑",
+    "typedEditSridColumn": "列 {{columns}} 使用坐标系 (SRID)，不能通过输入编辑",
     "fillDown": "向下填充",
     "setToValue": "设为值…",
     "setToValueTitle": "为所选单元格设置值",
@@ -2150,6 +2158,9 @@
     "unsavedSqlFileTitle": "放弃未保存的更改？",
     "unsavedSqlFileMessage": "一个或多个 SQL 文件包含未保存的更改。关闭这些标签页将放弃更改。",
     "discardSqlFileChanges": "放弃更改",
+    "discardTableEditsTitle": "要放弃未保存的更改吗？",
+    "discardTableEditsMessage": "此表有未保存的更改。加载新行会将其放弃。",
+    "discardTableEdits": "放弃更改",
     "saveFile": "保存",
     "saveFileAs": "另存为…",
     "saveOptions": "保存选项",
@@ -2709,7 +2720,8 @@
     "fail": "失败：",
     "noChanges": "未检测到更改",
     "unsupported": "不支持的驱动程序",
-    "pkNotSupported": "此驱动程序仅在表创建时支持主键"
+    "pkNotSupported": "此驱动程序仅在表创建时支持主键",
+    "unknownSrid": "无法读取此列的参考系 (SRID)，因此无法更改其类型。"
   },
   "createIndex": {
     "title": "创建索引",
@@ -3846,5 +3858,42 @@
     "searchActions": "搜索操作",
     "toggleSidebar": "切换侧边栏",
     "toggleRightSidebar": "切换右侧边栏"
+  },
+  "serverSessions": {
+    "tabTitle": "会话",
+    "title": "服务器会话",
+    "searchPlaceholder": "按用户、主机、数据库或查询筛选…",
+    "activeOnly": "仅活动会话",
+    "refresh": "刷新",
+    "loading": "正在加载服务器会话…",
+    "empty": "未找到活动会话。",
+    "currentBadge": "当前",
+    "viewFullQuery": "完整 SQL",
+    "cancelQuery": "取消查询",
+    "terminateSession": "终止",
+    "readOnlyNotice": "只读连接",
+    "readOnlyBlocked": "只读连接上已禁用",
+    "currentSessionWarning": "这是 Tabularis 自身的会话。中断它可能会影响当前连接。",
+    "columns": {
+      "id": "ID",
+      "user": "用户",
+      "host": "客户端主机",
+      "database": "数据库",
+      "state": "状态",
+      "duration": "持续时间",
+      "statement": "当前语句",
+      "actions": "操作"
+    },
+    "queryModal": {
+      "title": "会话 #{{id}} — 当前语句"
+    },
+    "confirmCancel": {
+      "title": "取消正在运行的查询？",
+      "message": "取消会话 #{{id}}（用户：{{user}}）上的活动查询？会话本身将保持打开。"
+    },
+    "confirmTerminate": {
+      "title": "终止服务器会话？",
+      "message": "终止会话 #{{id}}（用户：{{user}}）？其当前查询和连接将被强制关闭。"
+    }
   }
 }
