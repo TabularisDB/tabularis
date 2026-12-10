@@ -1139,6 +1139,106 @@ export function isOriginalCellValue(value: unknown, original: unknown): boolean 
     return String(value) === String(original);
 }
 
+/** The input types whose text can be selected. */
+const TEXT_SELECTABLE_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'password']);
+
+/**
+ * Whether an editor element can take a text selection. Number and date inputs
+ * refuse `select()`, and a checkbox has no text to select, so the editor only
+ * selects its value when the element supports it.
+ */
+export function canSelectEditorText(element: Element | null | undefined): boolean {
+    if (!element) return false;
+    if (element instanceof HTMLTextAreaElement) return true;
+    if (element instanceof HTMLInputElement) {
+        return TEXT_SELECTABLE_INPUT_TYPES.has(element.type.toLowerCase());
+    }
+    return false;
+}
+
+export interface EditorFocusOptions {
+    /**
+     * What happens to the input's text once it has the focus: `all` selects
+     * the whole value, `end` puts the caret behind it, `none` leaves it.
+     */
+    selection?: 'all' | 'end' | 'none';
+    /** Whether the focus may scroll the cell into view. */
+    preventScroll?: boolean;
+    /** How many frames to wait for a virtualized input to mount. */
+    maxFrames?: number;
+    /**
+     * How long to wait for the input, in milliseconds. The bound keeps a
+     * backgrounded tab, where the frames are throttled, from leaving the
+     * editor open without a focused input.
+     */
+    maxWaitMs?: number;
+    /**
+     * Called when the input never mounts. The editor is then closed, so it
+     * doesn't stay open without a focused input.
+     */
+    onGiveUp?: () => void;
+}
+
+/**
+ * Focuses the editor input as soon as it is mounted, and places the caret as
+ * the editor asks for.
+ *
+ * A virtualized cell is only rendered once the grid has scrolled to it, so
+ * the editor can open before its input exists. The focus follows the input
+ * over the next frames instead of being lost, which would leave the editor
+ * open without a focused input. The wait is bounded by the frames and by the
+ * wall clock, so a throttled background tab cannot wait forever.
+ *
+ * Returns a function that stops waiting for the input.
+ */
+export function focusEditorInput(
+    getInput: () => HTMLInputElement | HTMLTextAreaElement | null,
+    options: EditorFocusOptions = {},
+): () => void {
+    const {
+        selection = 'none',
+        preventScroll = false,
+        maxFrames = 30,
+        maxWaitMs = 1000,
+        onGiveUp,
+    } = options;
+    let frame: number | null = null;
+    let attempts = 0;
+    const startedAt = Date.now();
+    const focus = () => {
+        const input = getInput();
+        if (!input) {
+            const waited = Date.now() - startedAt;
+            if (attempts < maxFrames && waited < maxWaitMs) {
+                attempts += 1;
+                frame = requestAnimationFrame(focus);
+            } else {
+                // The input never mounted: the editor is closed, so it doesn't
+                // stay open without a focused input.
+                onGiveUp?.();
+            }
+            return;
+        }
+        frame = null;
+        input.focus({preventScroll});
+        if (selection !== 'none' && canSelectEditorText(input)) {
+            if (selection === 'all') {
+                input.select();
+            } else {
+                const end = input.value.length;
+                input.setSelectionRange(end, end);
+            }
+        }
+    };
+    focus();
+    return () => {
+        if (frame !== null) {
+            cancelAnimationFrame(frame);
+            frame = null;
+        }
+    };
+}
+
 /** One cell write produced by a paste operation */
 export interface PasteTarget {
     rowIndex: number;

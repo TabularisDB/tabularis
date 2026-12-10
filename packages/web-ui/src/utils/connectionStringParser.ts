@@ -68,6 +68,23 @@ function decodeUriPart(value: string): string {
 }
 
 /**
+ * The path of a connection string as written, without its leading `/` and
+ * still percent-encoded. `URL.pathname` resolves `.` and `..` segments
+ * (`sqlite:///../app.db` becomes `/app.db`, `postgres://h/..` becomes `/`),
+ * which would name a different file or database.
+ */
+function getRawUrlPath(value: string): string {
+    let rest = value.slice(value.indexOf(':') + 1);
+    const end = rest.search(/[?#]/);
+    if (end !== -1) rest = rest.slice(0, end);
+    if (rest.startsWith('//')) {
+        const slash = rest.indexOf('/', 2);
+        rest = slash === -1 ? '' : rest.slice(slash);
+    }
+    return rest.startsWith('/') ? rest.slice(1) : rest;
+}
+
+/**
  * The host of a parsed URL as the connection form and the drivers expect it.
  * WHATWG `URL.hostname` keeps the brackets around an IPv6 literal
  * (`[::1]`), but the host field holds a bare address and the drivers resolve
@@ -230,30 +247,36 @@ function resolveDrivers(
     return BUILTIN_DRIVER_IDS.map((id) => ({id, capabilities: null}));
 }
 
+/** How the importer treats a driver, or null when it takes no connection strings. */
+function resolveDriver(driver: ConnectionStringDriver): ResolvedDriver | null {
+    const local = isLocalDriver(driver.capabilities);
+    const canImport = local || connectionStringImportEnabled(driver.capabilities);
+
+    if (!canImport) return null;
+
+    return {
+        id: driver.id,
+        local,
+        passthrough: uriPassthroughEnabled(driver.capabilities),
+        unixSocket: driver.capabilities?.unix_socket === true,
+        opaque: /^[a-z][a-z\d+.-]*:(?!\/\/)/i.test(
+            (
+                driver.capabilities?.connection_string_example ??
+                driver.capabilities?.connectionStringExample ??
+                ''
+            ).trim(),
+        ),
+    };
+}
+
 function buildProtocolRegistry(
     drivers?: ReadonlyArray<ConnectionStringDriver>,
 ): Map<string, ResolvedDriver> {
     const registry = new Map<string, ResolvedDriver>();
 
     for (const driver of resolveDrivers(drivers)) {
-        const local = isLocalDriver(driver.capabilities);
-        const canImport = local || connectionStringImportEnabled(driver.capabilities);
-
-        if (!canImport) continue;
-
-        const resolved: ResolvedDriver = {
-            id: driver.id,
-            local,
-            passthrough: uriPassthroughEnabled(driver.capabilities),
-            unixSocket: driver.capabilities?.unix_socket === true,
-            opaque: /^[a-z][a-z\d+.-]*:(?!\/\/)/i.test(
-                (
-                    driver.capabilities?.connection_string_example ??
-                    driver.capabilities?.connectionStringExample ??
-                    ''
-                ).trim(),
-            ),
-        };
+        const resolved = resolveDriver(driver);
+        if (!resolved) continue;
 
         const idProtocol = normalizeProtocol(driver.id);
         if (idProtocol) {
@@ -297,6 +320,58 @@ export function getSupportedConnectionStringProtocols(
     drivers?: ReadonlyArray<ConnectionStringDriver>,
 ): string[] {
     return Array.from(buildProtocolRegistry(drivers).keys()).sort();
+}
+
+export interface ConnectionStringProtocol {
+    /** The URI scheme to write for the driver (e.g. `postgres`). */
+    protocol: string;
+    /** File-based driver: the URI carries a path, not host and port. */
+    local: boolean;
+    /** The driver takes a raw URI verbatim. */
+    passthrough: boolean;
+    /** The driver reads a `?socket=` query parameter. */
+    unixSocket: boolean;
+}
+
+/**
+ * The URI scheme a connection string for `driverId` should use. Among the
+ * protocols the importer maps back to that driver it takes the scheme of the
+ * declared example first, then the driver id, then any other declared scheme or
+ * alias. A driver whose schemes another driver claims on import (a deprecated
+ * built-in next to the plugin replacing it) keeps the scheme of its own example.
+ * @returns null when the driver takes no connection strings or declares no scheme.
+ */
+export function getConnectionStringProtocol(
+    driverId: DatabaseDriver,
+    drivers?: ReadonlyArray<ConnectionStringDriver>,
+): ConnectionStringProtocol | null {
+    const driver = resolveDrivers(drivers).find((item) => item.id === driverId);
+    const resolved = driver ? resolveDriver(driver) : null;
+    if (!driver || !resolved) return null;
+
+    const owned = Array.from(buildProtocolRegistry(drivers).entries())
+        .filter(([, entry]) => entry.id === driverId)
+        .map(([protocol]) => protocol)
+        .sort();
+    const exampleProtocol = getProtocolFromExample(
+        driver.capabilities?.connection_string_example ??
+            driver.capabilities?.connectionStringExample,
+    );
+    const idProtocol = normalizeProtocol(driverId);
+    const protocol =
+        [exampleProtocol, idProtocol].find(
+            (candidate): candidate is string => !!candidate && owned.includes(candidate),
+        ) ??
+        owned[0] ??
+        exampleProtocol;
+    if (!protocol) return null;
+
+    return {
+        protocol,
+        local: resolved.local,
+        passthrough: resolved.passthrough,
+        unixSocket: resolved.unixSocket,
+    };
 }
 
 /**
@@ -361,7 +436,7 @@ export function parseConnectionString(
     }
 
     if (resolved.local) {
-        const rawPath = url.pathname;
+        const rawPath = getRawUrlPath(trimmed);
         if (!rawPath) {
             return {
                 success: false,
@@ -369,7 +444,7 @@ export function parseConnectionString(
             };
         }
 
-        const database = sanitizeLocalFilePath(decodeUriPart(rawPath.replace(/^\//, '')));
+        const database = sanitizeLocalFilePath(decodeUriPart(rawPath));
         if (!database) {
             return {
                 success: false,
@@ -408,11 +483,7 @@ export function parseConnectionString(
         ? url.searchParams.get('socket')?.trim() || undefined
         : undefined;
 
-    let database = url.pathname;
-    if (database.startsWith('/')) {
-        database = database.slice(1);
-    }
-    database = decodeUriPart(database);
+    const database = decodeUriPart(getRawUrlPath(trimmed));
 
     if (!database) {
         return {
