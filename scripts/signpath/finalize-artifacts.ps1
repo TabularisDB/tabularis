@@ -53,13 +53,13 @@ foreach ($installer in $installers) {
 
 $portableDirectory = Join-Path $env:RUNNER_TEMP 'signpath-portable'
 New-Item -ItemType Directory -Path $portableDirectory | Out-Null
-Copy-Item src-tauri/target/release/tabularis.exe $portableDirectory
+Copy-Item "$env:RUNNER_TEMP/signpath-portable.exe" "$portableDirectory/tabularis.exe"
 Copy-Item packages/web-ui/dist (Join-Path $portableDirectory 'web-ui') -Recurse
 $portable = "signpath-results/tabularis_${version}_x64-portable.zip"
 Compress-Archive -Path "$portableDirectory/*" -DestinationPath $portable
 $expanded = Join-Path $env:RUNNER_TEMP 'signpath-portable-verified'
 Expand-Archive $portable -DestinationPath $expanded
-if ((Get-FileHash "$expanded/tabularis.exe").Hash -ne $SignedAppSha256 -or
+if ((Get-FileHash "$expanded/tabularis.exe").Hash -ne (Get-FileHash "$env:RUNNER_TEMP/signpath-portable.exe").Hash -or
     (Get-FileHash "$expanded/web-ui/index.html").Hash -ne (Get-FileHash packages/web-ui/dist/index.html).Hash) {
     throw 'Portable archive contents do not match the signed build'
 }
@@ -67,14 +67,14 @@ if ((Get-FileHash "$expanded/tabularis.exe").Hash -ne $SignedAppSha256 -or
     ConvertTo-Json -Depth 5 | Set-Content signpath-results/portable-authenticode.json
 
 @"
-TEST CERTIFICATE ONLY - NOT FOR REDISTRIBUTION
-Commit: $env:GITHUB_SHA
+Release: $env:RELEASE_TAG
+Source commit: $env:RELEASE_SHA
+Workflow commit: $env:GITHUB_SHA
 Run: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID
 Signer SHA-256: $ExpectedSignerSha256
 Application request: $env:APP_SIGNING_REQUEST
 Installer request: $env:INSTALLER_SIGNING_REQUEST
-No GitHub Release or latest.json was created or changed.
-"@ | Set-Content signpath-results/TEST-ONLY.txt
+"@ | Set-Content signpath-results/signing.txt
 Get-ChildItem signpath-results -File | Get-FileHash -Algorithm SHA256 |
     ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_.Path))" } |
     Set-Content signpath-results/SHA256SUMS

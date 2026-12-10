@@ -32,6 +32,14 @@ foreach ($kind in @('msi', 'nsis')) {
     if ($apps.Count -ne 1) { throw "Expected exactly one tabularis.exe in $kind payload" }
     & "$PSScriptRoot/verify-authenticode.ps1" -Paths $apps[0].FullName -ExpectedSignerSha256 $ExpectedSignerSha256 |
         ConvertTo-Json -Depth 5 | Set-Content "signpath-results/$kind-payload-authenticode.json"
+    node "$PSScriptRoot/bundle-type.mjs" $kind $apps[0].FullName
+    if ($LASTEXITCODE -ne 0) { throw "Invalid updater marker in $kind payload" }
+    if ($kind -eq 'nsis' -and (Get-FileHash $apps[0].FullName).Hash -ne (Get-FileHash src-tauri/target/release/tabularis.exe).Hash) {
+        throw 'Installed NSIS payload differs from the verified signed executable'
+    }
+    if ($kind -eq 'msi') {
+        Copy-Item $apps[0].FullName "$env:RUNNER_TEMP/signpath-portable.exe"
+    }
     $index = Join-Path $apps[0].DirectoryName 'web-ui/index.html'
     if (-not (Test-Path $index) -or
         (Get-FileHash $index).Hash -ne (Get-FileHash packages/web-ui/dist/index.html).Hash) {
