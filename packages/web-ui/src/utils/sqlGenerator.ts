@@ -453,14 +453,15 @@ export function generateCreateTableSQL(
 }
 
 /**
- * Generates the built-in SELECT / UPDATE / DELETE templates shown in the
- * Generated SQL view (issue #1131). The table reference (schema-qualified when
- * a schema is given) and every column name are quoted with the driver's
+ * Generates the built-in SELECT / INSERT / UPDATE / DELETE templates shown in
+ * the Generated SQL view (issue #1131). The table reference (schema-qualified
+ * when a schema is given) and every column name are quoted with the driver's
  * identifier quote, like the CREATE TABLE output, so names containing `-`,
- * spaces or reserved words produce valid SQL.
+ * spaces or reserved words produce valid SQL. INSERT is host-only: plugin
+ * template RPCs never receive it.
  */
 export function generateTableQuerySQL(
-    kind: TableQueryTab,
+    kind: TableQueryTab | 'insert',
     tableName: string,
     columnNames: string[],
     driver: DriverCapabilities | DatabaseDriver,
@@ -476,6 +477,14 @@ export function generateTableQuerySQL(
                 .map((name) => `  ${quoteIdentifier(name, driver)}`)
                 .join(',\n');
             return `SELECT\n${fields}\nFROM ${table}\nLIMIT 100;`;
+        }
+        case 'insert': {
+            if (columnNames.length === 0) {
+                return `INSERT INTO ${table} (column)\nVALUES (:column);`;
+            }
+            const fields = columnNames.map((name) => quoteIdentifier(name, driver)).join(', ');
+            const values = columnNames.map((name) => `:${toBindParamName(name)}`).join(', ');
+            return `INSERT INTO ${table} (${fields})\nVALUES (${values});`;
         }
         case 'update': {
             if (columnNames.length === 0) {

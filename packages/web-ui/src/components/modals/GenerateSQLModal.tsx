@@ -1,7 +1,19 @@
 import {useState, useEffect} from 'react';
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
-import {X, Loader2, Copy, Check, FileCode, List, Table2, PenLine, Trash2, Play} from 'lucide-react';
+import {
+    X,
+    Loader2,
+    Copy,
+    Check,
+    FileCode,
+    List,
+    Table2,
+    Plus,
+    PenLine,
+    Trash2,
+    Play,
+} from 'lucide-react';
 import {useNavigate} from 'react-router-dom';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useCopyFeedback} from '@/hooks/useCopyFeedback';
@@ -41,7 +53,7 @@ export const GenerateSQLModal = ({isOpen, onClose, target, openEditor}: Generate
     const dialect = connectionData?.capabilities ?? connectionData?.driver;
     const dialectError =
         isOpen && connectionId && tableName && !dialect ? t('generateSQL.unknownDialect') : null;
-    type SqlTab = 'create' | 'select-all' | 'select-fields' | 'update' | 'delete';
+    type SqlTab = 'create' | 'select-all' | 'select-fields' | 'insert' | 'update' | 'delete';
     const [tab, setTab] = useState<SqlTab>('create');
     const [sql, setSql] = useState<string>('');
     const [columns, setColumns] = useState<TableColumn[]>([]);
@@ -153,14 +165,19 @@ export const GenerateSQLModal = ({isOpen, onClose, target, openEditor}: Generate
     ]);
 
     const getTabSql = (currentTab: SqlTab): string => {
-        if (currentTab !== 'create' && templates[currentTab] != null) {
+        if (currentTab !== 'create' && currentTab !== 'insert' && templates[currentTab] != null) {
             return templates[currentTab];
         }
         if (currentTab === 'create' || !dialect) return sql;
+        // The database supplies auto-increment and generated values.
+        const templateColumns =
+            currentTab === 'insert'
+                ? columns.filter((c) => !c.is_auto_increment && !c.is_generated)
+                : columns;
         return generateTableQuerySQL(
             currentTab,
             tableName,
-            columns.map((c) => c.name),
+            templateColumns.map((c) => c.name),
             dialect,
             schema,
         );
@@ -230,6 +247,11 @@ export const GenerateSQLModal = ({isOpen, onClose, target, openEditor}: Generate
                                 id: 'select-fields' as SqlTab,
                                 icon: Table2,
                                 labelKey: 'generateSQL.tabSelectFields',
+                            },
+                            {
+                                id: 'insert' as SqlTab,
+                                icon: Plus,
+                                labelKey: 'generateSQL.tabInsert',
                             },
                             {
                                 id: 'update' as SqlTab,

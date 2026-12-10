@@ -1341,9 +1341,52 @@ describe('sqlGenerator utils', () => {
             }
         });
 
+        describe('INSERT', () => {
+            it.each([
+                ['mysql', undefined, 'INSERT INTO `my-table` (`id`, `user-name`, `order`)'],
+                [
+                    'postgres',
+                    'public',
+                    'INSERT INTO "public"."my-table" ("id", "user-name", "order")',
+                ],
+                ['sqlite', undefined, 'INSERT INTO "my-table" ("id", "user-name", "order")'],
+            ] as [DatabaseDriver, string | undefined, string][])(
+                'should quote the table and columns for %s',
+                (driver, schema, header) => {
+                    expect(
+                        generateTableQuerySQL('insert', 'my-table', columns, driver, schema),
+                    ).toBe(`${header}\nVALUES (:id, :user_name, :order);`);
+                },
+            );
+
+            it('should match the PostgreSQL example from the issue', () => {
+                expect(
+                    generateTableQuerySQL(
+                        'insert',
+                        'customers',
+                        ['name', 'email'],
+                        'postgres',
+                        'public',
+                    ),
+                ).toBe(
+                    'INSERT INTO "public"."customers" ("name", "email")\nVALUES (:name, :email);',
+                );
+            });
+
+            it('should use the quote from driver capabilities', () => {
+                const caps = makeCaps({identifier_quote: '`', sql_dialect: 'mysql'});
+                expect(generateTableQuerySQL('insert', 'a`b', ['c`d'], caps)).toBe(
+                    'INSERT INTO `a``b` (`c``d`)\nVALUES (:c_d);',
+                );
+            });
+        });
+
         it('should keep the placeholder templates when no columns are known', () => {
             expect(generateTableQuerySQL('select-fields', 'my-table', [], 'postgres')).toBe(
                 'SELECT *\nFROM "my-table"\nLIMIT 100;',
+            );
+            expect(generateTableQuerySQL('insert', 'my-table', [], 'postgres')).toBe(
+                'INSERT INTO "my-table" (column)\nVALUES (:column);',
             );
             expect(generateTableQuerySQL('update', 'my-table', [], 'postgres')).toBe(
                 'UPDATE "my-table"\nSET column = :column\nWHERE 1 = 0;',

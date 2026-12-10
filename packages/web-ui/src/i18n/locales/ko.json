@@ -2685,6 +2685,7 @@
     "tabCreateTable": "테이블 생성",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [필드]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "SQL을 생성할 수 없습니다: 이 연결의 데이터베이스 방언을 알 수 없습니다."

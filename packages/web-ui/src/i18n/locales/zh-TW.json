@@ -2771,6 +2771,7 @@
         "tabCreateTable": "建立資料表",
         "tabSelectAll": "SELECT *",
         "tabSelectFields": "SELECT [欄位]",
+        "tabInsert": "INSERT",
         "tabUpdate": "UPDATE",
         "tabDelete": "DELETE",
         "unknownDialect": "無法產生 SQL：此連線的資料庫方言未知。"

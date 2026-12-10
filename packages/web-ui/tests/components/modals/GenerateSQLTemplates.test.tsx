@@ -37,6 +37,7 @@ vi.mock('lucide-react', () => {
         FileCode: Icon,
         List: Icon,
         Table2: Icon,
+        Plus: Icon,
         PenLine: Icon,
         Trash2: Icon,
         Play: Icon,
@@ -139,6 +140,43 @@ describe('optional driver-owned SQL templates', () => {
                 targetConnectionId: 'opted',
                 preventAutoRun: true,
             }),
+        );
+        expect(invokeMock.mock.calls.some(([command]) => command === 'execute_query')).toBe(false);
+    });
+
+    it('builds INSERT on the host without database-supplied columns or a plugin request', async () => {
+        const openEditor = vi.fn();
+        invokeMock.mockImplementation(async (command) => {
+            if (command === 'get_columns') {
+                const base = {
+                    data_type: 'INT',
+                    is_pk: false,
+                    is_nullable: true,
+                    default_value: null,
+                };
+                return [
+                    {...base, name: 'id', is_pk: true, is_auto_increment: true},
+                    {...base, name: 'total', is_auto_increment: false, is_generated: true},
+                    {...base, name: 'order id', is_auto_increment: false},
+                    {...base, name: 'note', is_auto_increment: false},
+                ];
+            }
+            if (command === 'get_table_query_template') return 'driver template';
+            return [];
+        });
+        render(modal('opted', openEditor));
+        await screen.findByTestId('preview');
+        fireEvent.click(screen.getByRole('button', {name: 'generateSQL.tabInsert'}));
+        const insertSql =
+            'INSERT INTO "sales"."orders" ("order id", "note")\nVALUES (:order_id, :note);';
+        expect(screen.getByTestId('preview').textContent).toBe(insertSql);
+        const templateKinds = invokeMock.mock.calls
+            .filter(([command]) => command === 'get_table_query_template')
+            .map(([, args]) => (args as {request: TableQueryTemplateRequest}).request.kind);
+        expect(templateKinds.sort()).toEqual(['delete', 'select', 'select', 'update']);
+        fireEvent.click(screen.getByRole('button', {name: 'generateSQL.runInConsole'}));
+        expect(openEditor).toHaveBeenCalledWith(
+            expect.objectContaining({initialQuery: insertSql, preventAutoRun: true}),
         );
         expect(invokeMock.mock.calls.some(([command]) => command === 'execute_query')).toBe(false);
     });

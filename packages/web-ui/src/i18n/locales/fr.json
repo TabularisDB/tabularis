@@ -2763,6 +2763,7 @@
     "tabCreateTable": "Créer une table",
     "tabSelectAll": "SELECT *",
     "tabSelectFields": "SELECT [champs]",
+    "tabInsert": "INSERT",
     "tabUpdate": "UPDATE",
     "tabDelete": "DELETE",
     "unknownDialect": "Impossible de générer le SQL : le dialecte de base de données de cette connexion est inconnu."

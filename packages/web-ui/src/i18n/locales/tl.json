@@ -2752,6 +2752,7 @@
     "tabCreateTable": "Create Table",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [fields]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "Hindi makabuo ng SQL: hindi alam ang dialect ng database para sa koneksyong ito."
