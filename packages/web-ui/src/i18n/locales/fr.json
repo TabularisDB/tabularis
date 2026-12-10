@@ -2220,6 +2220,9 @@
     "unsavedSqlFileTitle": "Ignorer les modifications non enregistrées ?",
     "unsavedSqlFileMessage": "Un ou plusieurs fichiers SQL ont des modifications non enregistrées. La fermeture de ces onglets les supprimera.",
     "discardSqlFileChanges": "Ignorer les modifications",
+    "discardTableEditsTitle": "Ignorer les modifications non enregistrées ?",
+    "discardTableEditsMessage": "Cette table contient des modifications non enregistrées. Elles seront perdues au chargement de nouvelles lignes.",
+    "discardTableEdits": "Ignorer les modifications",
     "saveFile": "Enregistrer",
     "saveFileAs": "Enregistrer sous…",
     "saveOptions": "Options d'enregistrement",
@@ -3990,5 +3993,42 @@
     "searchActions": "Rechercher des actions",
     "toggleSidebar": "Afficher/masquer la barre latérale",
     "toggleRightSidebar": "Basculer la barre latérale droite"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessions",
+    "title": "Sessions serveur",
+    "searchPlaceholder": "Filtrer par utilisateur, hôte, base ou requête…",
+    "activeOnly": "Actives uniquement",
+    "refresh": "Actualiser",
+    "loading": "Chargement des sessions serveur…",
+    "empty": "Aucune session active trouvée.",
+    "currentBadge": "Actuelle",
+    "viewFullQuery": "SQL complet",
+    "cancelQuery": "Annuler la requête",
+    "terminateSession": "Terminer",
+    "readOnlyNotice": "Connexion en lecture seule",
+    "readOnlyBlocked": "Bloqué sur les connexions en lecture seule",
+    "currentSessionWarning": "Il s'agit de la session de Tabularis. L'interrompre peut perturber la connexion actuelle.",
+    "columns": {
+      "id": "ID",
+      "user": "Utilisateur",
+      "host": "Hôte client",
+      "database": "Base de données",
+      "state": "État",
+      "duration": "Durée",
+      "statement": "Instruction actuelle",
+      "actions": "Actions"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Instruction actuelle"
+    },
+    "confirmCancel": {
+      "title": "Annuler la requête en cours ?",
+      "message": "Annuler la requête active sur la session #{{id}} (utilisateur : {{user}}) ? La session restera ouverte."
+    },
+    "confirmTerminate": {
+      "title": "Terminer la session serveur ?",
+      "message": "Terminer la session #{{id}} (utilisateur : {{user}}) ? Sa requête en cours et sa connexion seront fermées de force."
+    }
   }
 }

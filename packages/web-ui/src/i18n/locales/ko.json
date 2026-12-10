@@ -2144,6 +2144,9 @@
     "unsavedSqlFileTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
     "unsavedSqlFileMessage": "하나 이상의 SQL 파일에 저장하지 않은 변경 사항이 있습니다. 탭을 닫으면 변경 사항이 삭제됩니다.",
     "discardSqlFileChanges": "변경 사항 버리기",
+    "discardTableEditsTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
+    "discardTableEditsMessage": "이 테이블에 저장하지 않은 변경 사항이 있습니다. 새 행을 불러오면 변경 사항이 사라집니다.",
+    "discardTableEdits": "변경 사항 버리기",
     "saveFile": "저장",
     "saveFileAs": "다른 이름으로 저장…",
     "saveOptions": "저장 옵션",
@@ -3862,5 +3865,42 @@
     "searchActions": "작업 검색",
     "toggleSidebar": "사이드바 토글",
     "toggleRightSidebar": "오른쪽 사이드바 전환"
+  },
+  "serverSessions": {
+    "tabTitle": "세션",
+    "title": "서버 세션",
+    "searchPlaceholder": "사용자, 호스트, 데이터베이스 또는 쿼리로 필터…",
+    "activeOnly": "활성만",
+    "refresh": "새로 고침",
+    "loading": "서버 세션을 불러오는 중…",
+    "empty": "활성 세션이 없습니다.",
+    "currentBadge": "현재",
+    "viewFullQuery": "전체 SQL",
+    "cancelQuery": "쿼리 취소",
+    "terminateSession": "종료",
+    "readOnlyNotice": "읽기 전용 연결",
+    "readOnlyBlocked": "읽기 전용 연결에서는 차단됩니다",
+    "currentSessionWarning": "Tabularis 자체 세션입니다. 중단하면 현재 연결에 영향을 줄 수 있습니다.",
+    "columns": {
+      "id": "ID",
+      "user": "사용자",
+      "host": "클라이언트 호스트",
+      "database": "데이터베이스",
+      "state": "상태",
+      "duration": "지속 시간",
+      "statement": "현재 구문",
+      "actions": "작업"
+    },
+    "queryModal": {
+      "title": "세션 #{{id}} — 현재 구문"
+    },
+    "confirmCancel": {
+      "title": "실행 중인 쿼리를 취소할까요?",
+      "message": "세션 #{{id}}(사용자: {{user}})의 활성 쿼리를 취소할까요? 세션 자체는 열린 상태로 유지됩니다."
+    },
+    "confirmTerminate": {
+      "title": "서버 세션을 종료할까요?",
+      "message": "세션 #{{id}}(사용자: {{user}})을 종료할까요? 현재 쿼리와 연결이 강제로 닫힙니다."
+    }
   }
 }

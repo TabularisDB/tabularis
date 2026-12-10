@@ -2247,6 +2247,9 @@
     "unsavedSqlFileTitle": "Scartare le modifiche non salvate?",
     "unsavedSqlFileMessage": "Uno o più file SQL contengono modifiche non salvate. Chiudendo queste schede, le modifiche verranno perse.",
     "discardSqlFileChanges": "Scarta modifiche",
+    "discardTableEditsTitle": "Scartare le modifiche non salvate?",
+    "discardTableEditsMessage": "Questa tabella ha modifiche non salvate. Andranno perse caricando nuove righe.",
+    "discardTableEdits": "Scarta modifiche",
     "saveFile": "Salva",
     "saveFileAs": "Salva con nome…",
     "saveOptions": "Opzioni di salvataggio",
@@ -3947,5 +3950,42 @@
     "searchActions": "Cerca azioni",
     "toggleSidebar": "Mostra/nascondi sidebar",
     "toggleRightSidebar": "Attiva/disattiva barra laterale destra"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessioni",
+    "title": "Sessioni del server",
+    "searchPlaceholder": "Filtra per utente, host, database o query…",
+    "activeOnly": "Solo attive",
+    "refresh": "Aggiorna",
+    "loading": "Caricamento delle sessioni del server…",
+    "empty": "Nessuna sessione attiva trovata.",
+    "currentBadge": "Corrente",
+    "viewFullQuery": "SQL completo",
+    "cancelQuery": "Annulla query",
+    "terminateSession": "Termina",
+    "readOnlyNotice": "Connessione di sola lettura",
+    "readOnlyBlocked": "Bloccato sulle connessioni di sola lettura",
+    "currentSessionWarning": "Questa è la sessione di Tabularis. Interromperla potrebbe disturbare la connessione corrente.",
+    "columns": {
+      "id": "ID",
+      "user": "Utente",
+      "host": "Host client",
+      "database": "Database",
+      "state": "Stato",
+      "duration": "Durata",
+      "statement": "Istruzione corrente",
+      "actions": "Azioni"
+    },
+    "queryModal": {
+      "title": "Sessione #{{id}} — Istruzione corrente"
+    },
+    "confirmCancel": {
+      "title": "Annullare la query in esecuzione?",
+      "message": "Annullare la query attiva nella sessione #{{id}} (utente: {{user}})? La sessione rimarrà aperta."
+    },
+    "confirmTerminate": {
+      "title": "Terminare la sessione del server?",
+      "message": "Terminare la sessione #{{id}} (utente: {{user}})? La query corrente e la connessione verranno chiuse forzatamente."
+    }
   }
 }

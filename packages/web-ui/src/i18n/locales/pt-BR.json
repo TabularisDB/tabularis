@@ -2253,6 +2253,9 @@
     "unsavedSqlFileTitle": "Descartar alterações não salvas?",
     "unsavedSqlFileMessage": "Um ou mais arquivos SQL têm alterações não salvas. Fechar essas abas descartará as alterações.",
     "discardSqlFileChanges": "Descartar alterações",
+    "discardTableEditsTitle": "Descartar as alterações não salvas?",
+    "discardTableEditsMessage": "Esta tabela tem alterações não salvas. Elas serão descartadas ao carregar novas linhas.",
+    "discardTableEdits": "Descartar alterações",
     "saveFile": "Salvar",
     "saveFileAs": "Salvar como…",
     "saveOptions": "Opções de salvamento",
@@ -4055,5 +4058,42 @@
     "searchActions": "Buscar ações",
     "toggleSidebar": "Alternar barra lateral",
     "toggleRightSidebar": "Alternar barra lateral direita"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessões",
+    "title": "Sessões do servidor",
+    "searchPlaceholder": "Filtrar por usuário, host, banco ou consulta…",
+    "activeOnly": "Somente ativas",
+    "refresh": "Atualizar",
+    "loading": "Carregando sessões do servidor…",
+    "empty": "Nenhuma sessão ativa encontrada.",
+    "currentBadge": "Atual",
+    "viewFullQuery": "SQL completo",
+    "cancelQuery": "Cancelar consulta",
+    "terminateSession": "Encerrar",
+    "readOnlyNotice": "Conexão somente leitura",
+    "readOnlyBlocked": "Bloqueado em conexões somente leitura",
+    "currentSessionWarning": "Esta é a própria sessão do Tabularis. Interrompê-la pode afetar a conexão atual.",
+    "columns": {
+      "id": "ID",
+      "user": "Usuário",
+      "host": "Host cliente",
+      "database": "Banco de dados",
+      "state": "Estado",
+      "duration": "Duração",
+      "statement": "Instrução atual",
+      "actions": "Ações"
+    },
+    "queryModal": {
+      "title": "Sessão #{{id}} — Instrução atual"
+    },
+    "confirmCancel": {
+      "title": "Cancelar consulta em execução?",
+      "message": "Cancelar a consulta ativa na sessão #{{id}} (usuário: {{user}})? A sessão permanecerá aberta."
+    },
+    "confirmTerminate": {
+      "title": "Encerrar sessão do servidor?",
+      "message": "Encerrar a sessão #{{id}} (usuário: {{user}})? A consulta atual e a conexão serão fechadas à força."
+    }
   }
 }
