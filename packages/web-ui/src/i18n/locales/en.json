@@ -3627,7 +3627,20 @@
     "addScope": "Add database / table",
     "databasePlaceholder": "database",
     "tablePlaceholder": "table (optional)",
-    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
+    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally.",
+    "roleAttributesScope": "Role attributes (Global)",
+    "roleAttributesLabel": "role attributes",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Can log in (LOGIN)",
+    "scopePlaceholderRole": "Empty = role attributes",
+    "initialPrivilegesHintRole": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes.",
+    "scopeType": "Scope type",
+    "scopeDatabaseOption": "Database",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "schema"
   },
   "deepLink": {
     "installTitle": "Install plugin from registry",

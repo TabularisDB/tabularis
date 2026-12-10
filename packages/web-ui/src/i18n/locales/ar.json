@@ -3729,7 +3729,20 @@
     "addScope": "إضافة قاعدة بيانات / جدول",
     "databasePlaceholder": "قاعدة البيانات",
     "tablePlaceholder": "الجدول (اختياري)",
-    "initialPrivilegesHint": "اختياري: صلاحيات أولية تُمنح فور الإنشاء. اختر قاعدة بيانات، أو اتركها فارغة للمنح على المستوى العام."
+    "initialPrivilegesHint": "اختياري: صلاحيات أولية تُمنح فور الإنشاء. اختر قاعدة بيانات، أو اتركها فارغة للمنح على المستوى العام.",
+    "roleAttributesScope": "سمات الدور (عام)",
+    "roleAttributesLabel": "سمات الدور",
+    "databaseScope": "قاعدة البيانات {{database}}",
+    "schemaScope": "المخطط {{schema}}",
+    "noLogin": "بدون تسجيل دخول",
+    "superuser": "مستخدم خارق",
+    "canLogin": "يمكنه تسجيل الدخول (LOGIN)",
+    "scopePlaceholderRole": "فارغ = سمات الدور",
+    "initialPrivilegesHintRole": "اختياري: صلاحيات أولية تُمنح فور الإنشاء. اختر قاعدة بيانات، أو اتركها فارغة لسمات الدور.",
+    "scopeType": "نوع النطاق",
+    "scopeDatabaseOption": "قاعدة بيانات",
+    "scopeSchemaOption": "مخطط",
+    "schemaPlaceholder": "المخطط"
   },
   "deepLink": {
     "installTitle": "تثبيت إضافة من المستودع",
