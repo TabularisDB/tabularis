@@ -1,5 +1,6 @@
 import {act, renderHook} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
+import type {TabularisClient} from '@/api/client';
 import {useFilterPresets} from '@/hooks/useFilterPresets';
 import {UI_STATE_KEYS, UiStateStore} from '@/utils/uiStateStore';
 import {
@@ -20,6 +21,38 @@ const newStore = () => new UiStateStore([UI_STATE_KEYS.filterPresets]);
 
 const renderPresets = (store: UiStateStore, table: string | null = 'orders', conn = 'conn-1') =>
     renderHook(() => useFilterPresets(conn, 'shop', 'public', table, {store}));
+
+/**
+ * A backend that keeps one value per key and holds every write until `release`,
+ * so a test decides when each write lands.
+ */
+function heldBackend(initial: Record<string, unknown> = {}) {
+    const data: Record<string, unknown> = {...initial};
+    const held: (() => void)[] = [];
+    const call = vi.fn(async (command: string, args: {key?: string; value?: unknown}) => {
+        if (command === 'get_ui_state') return {...data};
+        if (command === 'set_ui_state') {
+            await new Promise<void>((resolve) => held.push(resolve));
+            data[args.key as string] = args.value;
+        }
+        return undefined;
+    });
+    const client = {
+        call,
+        subscribe: vi.fn(async () => () => {}),
+    } as unknown as TabularisClient;
+    return {
+        data,
+        client,
+        held,
+        /** Lets the oldest held write land. */
+        release: () => held.shift()?.(),
+    };
+}
+
+async function settle() {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+}
 
 async function run(action: () => Promise<FilterPresetError | null>) {
     let result: FilterPresetError | null = null;
@@ -163,6 +196,64 @@ describe('useFilterPresets', () => {
         await run(() => result.current.savePreset('Local', [pending], 'AND'));
 
         expect(result.current.presets.map((p) => p.name)).toEqual(['Remote', 'Local']);
+    });
+
+    it('keeps both of two saves in flight at the same time', async () => {
+        const backend = heldBackend();
+        const store = newStore();
+        store.attach(backend.client);
+        await act(settle);
+        const orders = renderPresets(store, 'orders');
+        const customers = renderPresets(store, 'customers');
+
+        let ordersSave!: Promise<FilterPresetError | null>;
+        let customersSave!: Promise<FilterPresetError | null>;
+        await act(async () => {
+            ordersSave = orders.result.current.savePreset('Pending', [pending], 'AND');
+            customersSave = customers.result.current.savePreset('Big', [big], 'AND');
+            await settle();
+        });
+
+        // Both saves started and neither has finished: the first write is held.
+        expect(backend.held).toHaveLength(1);
+        await act(async () => {
+            backend.release();
+            await settle();
+        });
+        // The second write is sent only once the first landed, built on top of it.
+        expect(backend.held).toHaveLength(1);
+        await act(async () => {
+            backend.release();
+            await settle();
+        });
+
+        expect(await ordersSave).toBeNull();
+        expect(await customersSave).toBeNull();
+        expect(orders.result.current.presets.map((p) => p.name)).toEqual(['Pending']);
+        expect(customers.result.current.presets.map((p) => p.name)).toEqual(['Big']);
+        const stored = backend.data[KEY] as Record<string, Record<string, FilterPreset[]>>;
+        expect(Object.keys(stored['conn-1']).sort()).toEqual(
+            [filterPresetsScope('shop', 'public', 'customers'), ORDERS].sort(),
+        );
+    });
+
+    it('runs the next change after one that failed', async () => {
+        const store = newStore();
+        const {result} = renderPresets(store);
+        const commit = vi.spyOn(store, 'commit').mockRejectedValueOnce(new Error('disk full'));
+
+        let failed!: Promise<FilterPresetError | null>;
+        let next!: Promise<FilterPresetError | null>;
+        await act(async () => {
+            failed = result.current.savePreset('Pending', [pending], 'AND');
+            next = result.current.savePreset('Big', [big], 'AND');
+            await settle();
+        });
+
+        await expect(failed).rejects.toThrow('disk full');
+        expect(await next).toBeNull();
+        expect(commit).toHaveBeenCalledTimes(2);
+        expect(result.current.presets.map((p) => p.name)).toEqual(['Big']);
     });
 
     it('ignores malformed stored values', () => {

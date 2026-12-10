@@ -21,6 +21,22 @@ import {
 const NO_PRESETS: unknown = {};
 const EMPTY: FilterPreset[] = [];
 
+// Every table's presets share one stored value, and each change writes all of it.
+// Changes made through one store therefore run one at a time, and each reads the
+// stored value only once the change before it was written, so none of them
+// replaces another's result. Shared by every hook using the store, whatever the table.
+const changeQueues = new WeakMap<UiStateStore, Promise<unknown>>();
+
+function enqueueChange<T>(store: UiStateStore, step: () => Promise<T>): Promise<T> {
+    const result = (changeQueues.get(store) ?? Promise.resolve()).then(step);
+    // A failed change is reported to its caller; the next one still runs.
+    changeQueues.set(
+        store,
+        result.catch(() => undefined),
+    );
+    return result;
+}
+
 /**
  * Saved filter presets of one table (#1708). Kept in the shared UI state, so they
  * survive restarts and apply in every window and browser session. Without a
@@ -42,21 +58,24 @@ export function useFilterPresets(
     /**
      * Applies `change` to this table's presets as currently stored (other windows'
      * edits included) and writes the result to the backend first, so a failed save
-     * can be reported. Returns why nothing was written, or null once saved.
+     * can be reported. Queued behind the store's earlier changes (see
+     * `enqueueChange`). Returns why nothing was written, or null once saved.
      */
     const update = useCallback(
-        async (
+        (
             change: (current: FilterPreset[]) => FilterPreset[] | FilterPresetError,
         ): Promise<FilterPresetError | null> => {
-            if (!connectionId || !scope) return 'notFound';
-            const {key} = UI_STATE_KEYS.filterPresets;
-            const current = sanitizeFilterPresets(store.get<unknown>(key, NO_PRESETS));
-            const next = change(getTableFilterPresets(current, connectionId, scope));
-            if (typeof next === 'string') return next;
-            const updated = setTableFilterPresets(current, connectionId, scope, next);
-            if (!fitsFilterPresetStorage(updated)) return 'tooLarge';
-            await store.commit(key, updated);
-            return null;
+            if (!connectionId || !scope) return Promise.resolve('notFound');
+            return enqueueChange(store, async () => {
+                const {key} = UI_STATE_KEYS.filterPresets;
+                const current = sanitizeFilterPresets(store.get<unknown>(key, NO_PRESETS));
+                const next = change(getTableFilterPresets(current, connectionId, scope));
+                if (typeof next === 'string') return next;
+                const updated = setTableFilterPresets(current, connectionId, scope, next);
+                if (!fitsFilterPresetStorage(updated)) return 'tooLarge';
+                await store.commit(key, updated);
+                return null;
+            });
         },
         [connectionId, scope, store],
     );
