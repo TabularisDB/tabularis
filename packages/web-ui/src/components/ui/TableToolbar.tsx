@@ -32,6 +32,20 @@ import {FilterRow} from './FilterRow';
 import {StyledSelect} from './StyledSelect';
 import {SlotAnchor} from './SlotAnchor';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useFilterPresets} from '@/hooks/useFilterPresets';
+import {useToast} from '@/hooks/useToast';
+import {
+    canSaveFilterPreset,
+    filtersFromPreset,
+    getFilterPresetErrorMessage,
+    isFilterPresetLimitReached,
+    type FilterPreset,
+} from '@/utils/filterPresets';
+import {reconcileStructuredFilters} from '@/utils/tableLayout';
+import {toErrorMessage} from '@/utils/errors';
+import {FilterPresetsMenu} from './FilterPresetsMenu';
+import {FilterPresetNameModal} from '@/components/modals/FilterPresetNameModal';
+import {ConfirmModal} from '@/components/modals/ConfirmModal';
 
 interface TableToolbarProps {
     initialFilter?: string;
@@ -67,6 +81,9 @@ interface TableToolbarProps {
     onDraftEdit?: () => void;
     onResetLayout?: () => void;
     hasCustomLayout?: boolean;
+    /** Database and schema the table's filter presets are saved under (#1708). */
+    presetDatabase?: string | null;
+    presetSchema?: string | null;
 }
 
 interface TableToolbarInternalProps extends TableToolbarProps {
@@ -80,6 +97,10 @@ interface TableToolbarInternalProps extends TableToolbarProps {
     onTriggerApplied: (filterId: string) => void;
     onResetApplied: (filterId: string) => void;
     onResetAllApplied: () => void;
+    /** Asks the presets button to take focus once the toolbar has remounted. */
+    requestPresetsFocus: () => void;
+    /** Returns whether focus was requested, and clears the request. */
+    consumePresetsFocus: () => boolean;
 }
 
 // ─── Internal toolbar ─────────────────────────────────────────────────────────
@@ -103,6 +124,8 @@ const TableToolbarInternal = ({
     onTriggerApplied,
     onResetApplied,
     onResetAllApplied,
+    requestPresetsFocus,
+    consumePresetsFocus,
     onUpdate,
     onRefresh,
     refreshDisabled,
@@ -116,8 +139,11 @@ const TableToolbarInternal = ({
     onDraftEdit,
     onResetLayout,
     hasCustomLayout = false,
+    presetDatabase = null,
+    presetSchema = null,
 }: TableToolbarInternalProps) => {
     const {t} = useTranslation();
+    const {showToast} = useToast();
     const {activeDriver, activeCapabilities, activeConnectionId, activeSchema} = useDatabase();
     const autoRefreshActive = autoRefreshIntervalMs > 0;
     // Capability-driven when available (issue #614): a postgres-compatible
@@ -265,6 +291,82 @@ const TableToolbarInternal = ({
         quotingDriver,
         columnMetadata,
     ]);
+
+    // ── filter presets (#1708) ────────────────────────────────────────────────────
+
+    const filterPresets = useFilterPresets(
+        activeConnectionId,
+        presetDatabase,
+        presetSchema,
+        tableName,
+    );
+    const [presetToRename, setPresetToRename] = useState<FilterPreset | null>(null);
+    const [presetToDelete, setPresetToDelete] = useState<FilterPreset | null>(null);
+    const [savingPreset, setSavingPreset] = useState(false);
+    const [deletingPreset, setDeletingPreset] = useState(false);
+
+    // With the panel closed, a typed WHERE clause that differs from the structured
+    // filters is what runs, so those filters are not "current" and cannot be saved.
+    const structuredFiltersInUse =
+        panelOpen ||
+        filterInput ===
+            buildStructuredFilterClause(
+                structuredFilters,
+                quotingDriver,
+                combinator,
+                'auto',
+                columnMetadata,
+            );
+    const presetSourceFilters = structuredFiltersInUse ? structuredFilters : [];
+
+    // Replaces the filters with the preset's and reruns the query. Conditions on
+    // columns the table no longer has are disabled (only once columns are known).
+    const handleApplyPreset = (preset: FilterPreset) => {
+        onDraftEdit?.();
+        // onUpdate below usually remounts this toolbar (see the wrapper's key), which
+        // drops the focus the menu just returned to its button.
+        requestPresetsFocus();
+        const fromPreset = filtersFromPreset(preset);
+        const {filters, changed} = hasColumns
+            ? reconcileStructuredFilters(
+                  fromPreset,
+                  columns.map((column) => column.name),
+              )
+            : {filters: fromPreset, changed: false};
+        const clause = buildStructuredFilterClause(
+            filters,
+            quotingDriver,
+            preset.combinator,
+            'auto',
+            columnMetadata,
+        );
+        onStructuredFiltersChange(filters);
+        onCombinatorChange(preset.combinator);
+        onResetAllApplied();
+        filters.forEach((filter) => {
+            if (filter.enabled !== false && isFilterComplete(filter)) onTriggerApplied(filter.id);
+        });
+        setFilterInput(clause);
+        onStructuredFiltersPersist?.(filters, preset.combinator);
+        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        if (changed) showToast(t('toolbar.filterPresets.columnsDisabled'), {kind: 'warning'});
+    };
+
+    const handleConfirmDeletePreset = async () => {
+        if (!presetToDelete) return;
+        setDeletingPreset(true);
+        try {
+            const error = await filterPresets.deletePreset(presetToDelete.id);
+            if (error) showToast(getFilterPresetErrorMessage(error, t), {kind: 'error'});
+            setPresetToDelete(null);
+        } catch (err) {
+            showToast(t('toolbar.filterPresets.errorSave', {error: toErrorMessage(err)}), {
+                kind: 'error',
+            });
+        } finally {
+            setDeletingPreset(false);
+        }
+    };
 
     const queryForValues = useCallback(
         (filter: StructuredFilter) =>
@@ -615,6 +717,20 @@ const TableToolbarInternal = ({
                             </span>
                         )}
                     </button>
+                )}
+
+                {/* Saved filter presets */}
+                {hasColumns && filterPresets.available && (
+                    <FilterPresetsMenu
+                        presets={filterPresets.presets}
+                        canSave={canSaveFilterPreset(presetSourceFilters)}
+                        limitReached={isFilterPresetLimitReached(filterPresets.presets)}
+                        onApply={handleApplyPreset}
+                        onSave={() => setSavingPreset(true)}
+                        onRename={setPresetToRename}
+                        onDelete={setPresetToDelete}
+                        consumeFocusRequest={consumePresetsFocus}
+                    />
                 )}
 
                 {/* WHERE input — hidden while panel is open */}
@@ -1019,6 +1135,33 @@ const TableToolbarInternal = ({
                     </div>
                 </div>
             )}
+
+            <FilterPresetNameModal
+                isOpen={savingPreset || presetToRename !== null}
+                onClose={() => {
+                    setSavingPreset(false);
+                    setPresetToRename(null);
+                }}
+                presets={filterPresets.presets}
+                preset={presetToRename}
+                onSubmit={(name) =>
+                    presetToRename
+                        ? filterPresets.renamePreset(presetToRename.id, name)
+                        : filterPresets.savePreset(name, presetSourceFilters, combinator)
+                }
+            />
+            <ConfirmModal
+                isOpen={presetToDelete !== null}
+                onClose={() => setPresetToDelete(null)}
+                title={t('toolbar.filterPresets.deleteTitle')}
+                message={t('toolbar.filterPresets.deleteMessage', {
+                    name: presetToDelete?.name ?? '',
+                })}
+                confirmLabel={t('toolbar.filterPresets.delete')}
+                variant="danger"
+                busy={deletingPreset}
+                onConfirm={() => void handleConfirmDeletePreset()}
+            />
         </div>
     );
 };
@@ -1051,6 +1194,22 @@ export const TableToolbar = (props: TableToolbarProps) => {
         setAppliedFilters({});
     }, []);
 
+    // Applying a preset remounts the internal toolbar; this ref outlives it, so the
+    // new presets button can take the keyboard focus back. A request no remount
+    // consumed (the query did not change) expires instead of stealing focus later.
+    const presetsFocusRequested = useRef(false);
+    const requestPresetsFocus = useCallback(() => {
+        presetsFocusRequested.current = true;
+        setTimeout(() => {
+            presetsFocusRequested.current = false;
+        }, 500);
+    }, []);
+    const consumePresetsFocus = useCallback(() => {
+        const requested = presetsFocusRequested.current;
+        presetsFocusRequested.current = false;
+        return requested;
+    }, []);
+
     const stateKey = `${props.initialFilter}-${props.initialSort}-${props.initialLimit}`;
     return (
         <TableToolbarInternal
@@ -1066,6 +1225,8 @@ export const TableToolbar = (props: TableToolbarProps) => {
             onTriggerApplied={handleTriggerApplied}
             onResetApplied={handleResetApplied}
             onResetAllApplied={handleResetAllApplied}
+            requestPresetsFocus={requestPresetsFocus}
+            consumePresetsFocus={consumePresetsFocus}
         />
     );
 };

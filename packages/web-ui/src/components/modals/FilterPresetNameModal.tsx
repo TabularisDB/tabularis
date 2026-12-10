@@ -1,0 +1,148 @@
+import {useId, useState} from 'react';
+import {useTranslation} from 'react-i18next';
+import {Bookmark, X} from 'lucide-react';
+import {Modal} from '@/components/ui/Modal';
+import {
+    getFilterPresetErrorMessage,
+    validateFilterPresetName,
+    type FilterPreset,
+    type FilterPresetError,
+} from '@/utils/filterPresets';
+import {toErrorMessage} from '@/utils/errors';
+
+interface FilterPresetNameModalProps {
+    isOpen: boolean;
+    onClose: () => void;
+    /** The table's presets, to reject duplicate names. */
+    presets: readonly FilterPreset[];
+    /** The preset being renamed; omit to save a new one. */
+    preset?: FilterPreset | null;
+    /** Resolves with why nothing was saved, or null once saved. */
+    onSubmit: (name: string) => Promise<FilterPresetError | null>;
+}
+
+type NameFormProps = Omit<FilterPresetNameModalProps, 'isOpen'>;
+
+// The form only exists while the modal is open, so its state starts fresh on
+// every open and needs no reset effect.
+const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) => {
+    const {t} = useTranslation();
+    const titleId = useId();
+    const nameId = useId();
+    const errorId = useId();
+    const [name, setName] = useState(preset?.name ?? '');
+    const [touched, setTouched] = useState(false);
+    const [submitError, setSubmitError] = useState('');
+    const [busy, setBusy] = useState(false);
+
+    const nameError = validateFilterPresetName(presets, name, preset?.id);
+    const visibleError =
+        submitError || (touched && nameError ? getFilterPresetErrorMessage(nameError, t) : '');
+
+    const handleSubmit = async (event: React.FormEvent) => {
+        event.preventDefault();
+        setTouched(true);
+        if (nameError || busy) return;
+        setBusy(true);
+        try {
+            const error = await onSubmit(name.trim());
+            if (error) {
+                setSubmitError(getFilterPresetErrorMessage(error, t));
+                return;
+            }
+            onClose();
+        } catch (err) {
+            setSubmitError(t('toolbar.filterPresets.errorSave', {error: toErrorMessage(err)}));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            className="bg-elevated border border-strong rounded-xl shadow-2xl w-[480px] max-w-[90vw] max-h-[90vh] overflow-hidden flex flex-col"
+        >
+            <div className="flex items-center justify-between p-4 border-b border-default bg-base">
+                <div className="flex items-center gap-3">
+                    <div className="p-2 bg-accent-primary/15 rounded-lg">
+                        <Bookmark size={20} className="text-accent" />
+                    </div>
+                    <h2 id={titleId} className="text-lg font-semibold text-primary">
+                        {preset
+                            ? t('toolbar.filterPresets.renameTitle')
+                            : t('toolbar.filterPresets.saveTitle')}
+                    </h2>
+                </div>
+                <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label={t('common.cancel')}
+                    className="text-secondary hover:text-primary transition-colors rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                >
+                    <X size={20} />
+                </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="flex flex-col overflow-hidden">
+                <div className="p-6 overflow-y-auto">
+                    <label
+                        htmlFor={nameId}
+                        className="block text-xs uppercase font-bold text-muted mb-2"
+                    >
+                        {t('toolbar.filterPresets.nameLabel')}
+                    </label>
+                    <input
+                        id={nameId}
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        autoComplete="off"
+                        spellCheck={false}
+                        type="text"
+                        autoFocus
+                        value={name}
+                        onChange={(event) => {
+                            setName(event.target.value);
+                            setSubmitError('');
+                        }}
+                        onBlur={() => setTouched(true)}
+                        placeholder={t('toolbar.filterPresets.namePlaceholder')}
+                        aria-invalid={visibleError ? true : undefined}
+                        aria-describedby={visibleError ? errorId : undefined}
+                        className="w-full px-3 py-2 bg-base border border-strong rounded-lg text-primary placeholder:text-muted focus:border-focus focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                    />
+                    {visibleError && (
+                        <div id={errorId} role="alert" className="text-accent-error text-xs mt-2">
+                            {visibleError}
+                        </div>
+                    )}
+                </div>
+
+                <div className="p-4 border-t border-default bg-base/50 flex justify-end gap-3">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-4 py-2 text-secondary hover:text-primary transition-colors text-sm rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                    >
+                        {t('common.cancel')}
+                    </button>
+                    <button
+                        type="submit"
+                        disabled={busy}
+                        className="px-4 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg text-sm font-medium disabled:opacity-50 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                    >
+                        {preset ? t('toolbar.filterPresets.rename') : t('common.save')}
+                    </button>
+                </div>
+            </form>
+        </div>
+    );
+};
+
+export const FilterPresetNameModal = ({isOpen, ...props}: FilterPresetNameModalProps) => (
+    <Modal isOpen={isOpen} onClose={props.onClose}>
+        <NameForm key={props.preset?.id ?? 'new'} {...props} />
+    </Modal>
+);

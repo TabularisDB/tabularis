@@ -7015,6 +7015,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             onStructuredFiltersPersist={handleStructuredFiltersPersist}
                             onDraftEdit={handleToolbarDraftEdit}
                             onResetLayout={handleResetTableLayout}
+                            presetDatabase={activeTableLayoutDatabase}
+                            presetSchema={activeTabQuerySchema ?? null}
                             hasCustomLayout={
                                 activeTableLayout.hasLayout ||
                                 activeHiddenColumns.size > 0 ||

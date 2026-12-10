@@ -15,11 +15,8 @@ import {
     setTableFilterPresets,
     validateFilterPresetName,
     type FilterPreset,
-    type PresetNameError,
+    type FilterPresetError,
 } from '@/utils/filterPresets';
-
-/** Why a preset was not saved; a failed backend write rejects instead. */
-export type FilterPresetError = PresetNameError | 'noFilters' | 'limit' | 'tooLarge' | 'notFound';
 
 const NO_PRESETS: unknown = {};
 const EMPTY: FilterPreset[] = [];

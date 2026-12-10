@@ -26,6 +26,19 @@ export type StoredFilterPresets = Record<string, Record<string, FilterPreset[]>>
 
 export type PresetNameError = 'empty' | 'tooLong' | 'duplicate';
 
+/** Why a preset change was not saved; a failed backend write rejects instead. */
+export type FilterPresetError = PresetNameError | 'noFilters' | 'limit' | 'tooLarge' | 'notFound';
+
+const ERROR_KEYS: Record<FilterPresetError, string> = {
+    empty: 'toolbar.filterPresets.errorEmpty',
+    tooLong: 'toolbar.filterPresets.errorTooLong',
+    duplicate: 'toolbar.filterPresets.errorDuplicate',
+    noFilters: 'toolbar.filterPresets.errorNoFilters',
+    limit: 'toolbar.filterPresets.errorLimit',
+    tooLarge: 'toolbar.filterPresets.errorTooLarge',
+    notFound: 'toolbar.filterPresets.errorNotFound',
+};
+
 /** Where a table's presets live: its database, schema and name. */
 export const filterPresetsScope = tableLayoutScope;
 
@@ -179,4 +192,18 @@ export function fitsFilterPresetStorage(
     maxBytes = MAX_FILTER_PRESETS_BYTES,
 ): boolean {
     return new TextEncoder().encode(JSON.stringify(stored)).length <= maxBytes;
+}
+
+/** The translated message of a preset error. */
+export function getFilterPresetErrorMessage(
+    error: FilterPresetError,
+    t: (key: string, options?: Record<string, unknown>) => string,
+): string {
+    const max =
+        error === 'tooLong'
+            ? MAX_FILTER_PRESET_NAME_LENGTH
+            : error === 'limit'
+              ? MAX_FILTER_PRESETS_PER_TABLE
+              : undefined;
+    return t(ERROR_KEYS[error], max === undefined ? undefined : {max});
 }
