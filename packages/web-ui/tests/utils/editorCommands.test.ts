@@ -66,7 +66,12 @@ describe('createActiveEditorCommands', () => {
             actions: commandActions,
         });
 
-        expect(Object.keys(commands)).toEqual(['closeTab', 'run', 'runStatementAndAdvance']);
+        expect(Object.keys(commands)).toEqual([
+            'closeTab',
+            'compactSql',
+            'run',
+            'runStatementAndAdvance',
+        ]);
         commands.runStatementAndAdvance?.execute();
         expect(commandActions.runStatementAndAdvance).toHaveBeenCalledOnce();
     });
