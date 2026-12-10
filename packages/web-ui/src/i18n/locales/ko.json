@@ -108,6 +108,7 @@
     "charactersHint": "유니코드 코드 포인트 기준이며 자소 클러스터가 아닙니다"
   },
   "common": {
+    "clear": "지우기",
     "save": "저장",
     "close": "닫기",
     "resizeColumn": "열 크기 조정",
@@ -573,7 +574,15 @@
       "title": "앱에서 가져오기",
       "subtitle": "설치된 다른 SQL 클라이언트에서 연결을 가져옵니다",
       "previewSubtitle": "{{source}}의 연결 검토",
-      "notInstalled": "설치되지 않음",
+      "searchLabel": "가져오기 소스 검색",
+      "searchPlaceholder": "앱 검색…",
+      "noSourcesMatch": "검색과 일치하는 소스가 없습니다.",
+      "viewAllSources": "지원되는 모든 가져오기 소스 보기",
+      "groupSourceCount_one": "앱 {{count}}개",
+      "groupSourceCount_other": "앱 {{count}}개",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "가져올 내보내기 파일 선택",
       "chooseConfigPath": "가져올 앱 설정 폴더 선택",
       "connectionsFound_one": "연결 1개 발견",
@@ -811,8 +820,14 @@
     "dataGrid": {
       "zebraStripes": "줄무늬 행 배경",
       "zebraStripesDesc": "넓은 테이블에서 행을 더 쉽게 추적할 수 있도록 한 행 건너 음영을 적용합니다.",
+      "rowDensity": "행 밀도",
+      "rowDensityDesc": "컴팩트는 여백을 줄인 낮은 행을 사용해 화면에 더 많은 행을 표시합니다.",
+      "rowDensityComfortable": "기본",
+      "rowDensityCompact": "컴팩트",
       "defaultSortDirection": "기본 정렬 방향",
       "defaultSortDirectionDesc": "열 머리글을 처음 클릭했을 때의 초기 정렬 순서입니다.",
+      "rememberTableLayout": "테이블 레이아웃 기억",
+      "rememberTableLayoutDesc": "테이블을 다시 열 때 숨겨진 열, 열 너비, 정렬 순서 및 구조화된 필터를 복원합니다.",
       "sortAscending": "오름차순",
       "sortDescending": "내림차순"
     },
@@ -845,6 +860,8 @@
     "queryExecution": "쿼리 실행",
     "runStatementUnderCursor": "커서 위치의 구문 실행",
     "runStatementUnderCursorDesc": "스크립트에 여러 구문이 있을 때 쿼리 선택 창을 표시하지 않고 커서 위치의 구문을 실행합니다. 특정 범위를 실행하려면 텍스트를 선택하세요.",
+    "editorStatementRunButtons": "구문 옆 실행 버튼",
+    "editorStatementRunButtonsDesc": "SQL 편집기 여백의 각 구문 첫 줄에 실행 버튼을 표시합니다. 클릭하면 해당 구문을 실행합니다.",
     "safetyConfirmationDelay": "안전 확인 지연",
     "safetyConfirmationDelayDesc": "파괴적인 쿼리와 프로덕션 쓰기의 확인 버튼을 5초 동안 비활성화합니다.",
     "notifyLongQueries": "긴 쿼리 완료 시 알림",
@@ -1106,6 +1123,9 @@
       "openFolder": "플러그인 폴더 열기",
       "legacyGoogleSheetsOAuthHint": "이 Tabularis 버전에서 Google 로그인을 복원하려면 Google Sheets 플러그인을 업데이트하세요.",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "플러그인에서 파일 저장",
+      "saveFileMessage": "“{{plugin}}”에서 “{{fileName}}”({{size}}) 파일을 다운로드하려고 합니다.",
+      "saveFileConfirm": "다운로드",
       "installError": {
         "title": "설치 실패",
         "subtitle": "플러그인을 설치하는 중 오류가 발생했습니다. 아래 세부 정보를 확인하세요.",
@@ -1166,12 +1186,6 @@
               "label": "시간대",
               "description": "연결 후 MySQL로 전송되는 세션 시간대입니다."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "풀 최대 크기",
-              "description": "풀에 유지할 PostgreSQL 연결의 최대 개수입니다."
-            }
           }
         }
       },
@@ -1182,6 +1196,7 @@
       "title": "키보드 단축키",
       "searchPlaceholder": "작업 또는 단축키 검색",
       "noMatches": "검색과 일치하는 단축키가 없습니다.",
+      "customized": "사용자 지정됨",
       "categories": {
         "editor": "에디터",
         "navigation": "탐색",
@@ -1192,6 +1207,7 @@
       "runQueryEditor": "쿼리 실행 (에디터에서)",
       "runAll": "모든 문 실행",
       "runAllEditor": "모든 문 실행 (에디터에서)",
+      "runStatementAndAdvance": "문 실행 후 다음 문으로 이동 (에디터에서)",
       "tabSwitcher": "탭 전환",
       "copySelection": "선택 영역 복사",
       "toggleSidebar": "사이드바 토글",
@@ -1224,6 +1240,9 @@
       "extendCellRangeToEdge": "셀 범위를 가장자리까지 확장",
       "selectRow": "행 선택",
       "selectColumn": "열 선택",
+      "showShortcuts": "키보드 단축키 표시",
+      "overlaySubtitle": "텍스트 입력란 밖에서 ?를 누르면 이 목록이 열립니다",
+      "editInSettings": "설정에서 편집",
       "commandPalette": "명령 팔레트",
       "commandPaletteActions": "작업 검색",
       "editorZoomIn": "편집기: 글꼴 크기 늘리기",
@@ -1419,6 +1438,9 @@
     "configError": "설정에서 AI 제공자를 구성하고 프롬프트를 입력하세요."
   },
   "newConnection": {
+    "mcpApprovalMode": "MCP 쿼리 승인",
+    "mcpApprovalInherit": "전역 설정 상속 ({{mode}})",
+    "mcpApprovalReadOnly": "이 읽기 전용 연결에서는 승인 모드와 관계없이 쓰기 작업이 차단됩니다.",
     "ssmForwardHint": "{{document}}(으)로 확인됩니다. 관리형 노드를 통해 {{host}}:{{port}}(으)로 전달합니다. 대상 주소는 일반 탭에서 변경하세요. 루프백 호스트는 노드 자체를 의미합니다.",
     "ssmIamHint": "대상과 확인된 문서에 대한 ssm:StartSession 권한이 필요합니다.",
     "ssmNotAvailable": "이 드라이버에서는 AWS SSM을 사용할 수 없습니다.",
@@ -1663,7 +1685,9 @@
     "waiting": "보안 키를 기다리는 중 — 터치하여 확인하세요."
   },
   "dateInput": {
-    "useShownValue": "이 값 사용"
+    "useShownValue": "이 값 사용",
+    "day": "일",
+    "month": "월"
   },
   "dataGrid": {
     "jumpToColumn": "열로 이동",
@@ -1680,7 +1704,19 @@
       "noResults": "결과 없음",
       "loadedRowsOnly": "불러온 행만 ({{loaded}})",
       "loadedRowsOfTotal": "불러온 행만 ({{total}}개 중 {{loaded}}개)",
-      "loadedRowsHint": "그리드에 이미 불러온 행만 검색합니다. 모든 행을 검색하려면 테이블을 필터링하거나 쿼리를 조정하세요."
+      "loadedRowsHint": "그리드에 이미 불러온 행만 검색합니다. 모든 행을 검색하려면 테이블을 필터링하거나 쿼리를 조정하세요.",
+      "wholeCell": "셀 전체 일치",
+      "regex": "정규식 사용",
+      "invalidRegex": "잘못된 정규식",
+      "scope": "검색 범위",
+      "allColumns": "모든 열",
+      "selectedColumns": "선택한 열",
+      "replaceOptions": "바꾸기…",
+      "replacement": "바꿀 내용",
+      "replaceCurrent": "바꾸기",
+      "replaceAll": "모두 바꾸기",
+      "replaceSummary": "바꾼 셀: {{replaced}}개 · 건너뛴 셀: {{skipped}}개",
+      "replaceLoadedRowsHint": "불러온 행에서만 바꿀 수 있습니다. 변경 사항은 저장할 때 적용됩니다."
     },
     "noRowIdentity": "행을 편집할 수 없습니다: \"{{table}}\"에 기본 키가 없으므로 편집하려면 결과에 테이블의 모든 열이 포함되어야 합니다. 모든 열을 선택하거나(예: SELECT *) 기본 키를 추가하세요.",
     "resizeRelatedPanel": "드래그하여 패널 크기 조정",
@@ -1688,6 +1724,13 @@
     "keylessDeleteNotFound": "삭제 중 원래 값과 일치하는 행이 없습니다. 테이블에 기본 키가 없고 데이터가 변경되었을 수 있습니다. 새로 고친 후 다시 시도하세요.",
     "newRow": "신규",
     "noData": "표시할 데이터가 없습니다",
+    "selectionSummary": "선택 요약",
+    "selectionCount": "개수",
+    "selectionSum": "합계",
+    "selectionAverage": "평균",
+    "selectionMinimum": "최소",
+    "selectionMaximum": "최대",
+    "selectionCopy": "{{label}} 복사: {{value}}",
     "editRow": "행 편집",
     "deleteRow": "행 삭제",
     "deleteRows": "{{count}}개 행 삭제",
@@ -1722,8 +1765,17 @@
     "exportedRows": "{{count}}개 행을 내보냈습니다",
     "selectColumn": "열 선택",
     "deselectColumn": "열 선택 해제",
-    "freezeFirstColumn": "첫 번째 열 고정",
-    "unfreezeFirstColumn": "첫 번째 열 고정 해제",
+    "freezeThroughColumn": "이 열까지 고정",
+    "unfreezeColumns": "열 고정 해제",
+    "freezeThroughRow": "이 행까지 고정",
+    "unfreezeRows": "행 고정 해제",
+    "columnOrder": {
+      "moveLeft": "컬럼을 왼쪽으로 이동",
+      "moveRight": "컬럼을 오른쪽으로 이동",
+      "moveUp": "필드를 위로 이동",
+      "moveDown": "필드를 아래로 이동",
+      "reset": "컬럼 순서 초기화"
+    },
     "columnVisibility": {
       "hideColumn": "컬럼 숨기기",
       "hideColumns_one": "컬럼 {{count}}개 숨기기",
@@ -1740,9 +1792,8 @@
       "hiddenLabel_one": "숨긴 컬럼 {{count}}개",
       "hiddenLabel_other": "숨긴 컬럼 {{count}}개"
     },
-    "freezeFirstRow": "첫 번째 행 고정",
-    "unfreezeFirstRow": "첫 번째 행 고정 해제",
     "resetColumnWidths": "열 너비 초기화",
+    "resetLayout": "레이아웃 초기화",
     "copySelectedColumns": "선택한 열 복사 ({{count}})",
     "copyRangeN": "범위 복사 ({{rows}}×{{cols}})",
     "copyAllRows": "모두 복사 ({{count}})",
@@ -1761,6 +1812,14 @@
     "editSelectionNoKey": "기본 키 없음",
     "editSelectionNoChange": "선택 영역에서 변경할 내용이 없습니다",
     "editedCells": "셀 {{count}}개를 편집했습니다",
+    "typedEditTypeMismatch": "\"{{value}}\" 값은 {{columns}} 열의 형식과 일치하지 않습니다",
+    "typeEditValue": "{{column}} 열의 값",
+    "typeEditValueSelected": "선택한 {{count}}개 셀의 값(열: {{columns}})",
+    "typedEditNotEditable": "이 결과는 편집할 수 없습니다 ({{reason}})",
+    "typedEditPrimaryKey": "기본 키 열 {{columns}}은(는) 입력으로 편집할 수 없습니다",
+    "typedEditMaskedColumn": "마스킹된 컬럼 {{columns}}은(는) 입력으로 편집할 수 없습니다 — 먼저 표시하세요",
+    "typedEditUnsupportedColumn": "컬럼 {{columns}}은(는) 자체 값을 가지므로 입력으로 편집할 수 없습니다",
+    "typedEditSridColumn": "열 {{columns}}은(는) 좌표계(SRID)를 사용하므로 입력으로 편집할 수 없습니다",
     "fillDown": "아래로 채우기",
     "setToValue": "값 설정…",
     "setToValueTitle": "선택한 셀에 값 설정",
@@ -1930,6 +1989,7 @@
     "copyWithoutComments": "주석 없이 SQL 복사",
     "runStatement": "문 실행",
     "runAll": "모두 실행",
+    "runStatementAndAdvance": "문 실행 후 다음으로 이동",
     "export": "내보내기",
     "connected": "연결됨",
     "disconnected": "연결 해제됨",
@@ -2056,6 +2116,8 @@
     "queryParameters": "쿼리 매개변수",
     "formatSql": "SQL 포맷",
     "selectCurrentStatement": "현재 문 선택",
+    "runStatementOnLine": "{{line}}번째 줄의 구문 실행",
+    "runStatementGutterTooltip": "이 구문 실행",
     "convertSelectionToSqlList": "선택 영역을 SQL 목록으로 변환",
     "transformToUppercase": "대문자로 변환",
     "transformToLowercase": "소문자로 변환",
@@ -2082,6 +2144,9 @@
     "unsavedSqlFileTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
     "unsavedSqlFileMessage": "하나 이상의 SQL 파일에 저장하지 않은 변경 사항이 있습니다. 탭을 닫으면 변경 사항이 삭제됩니다.",
     "discardSqlFileChanges": "변경 사항 버리기",
+    "discardTableEditsTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
+    "discardTableEditsMessage": "이 테이블에 저장하지 않은 변경 사항이 있습니다. 새 행을 불러오면 변경 사항이 사라집니다.",
+    "discardTableEdits": "변경 사항 버리기",
     "saveFile": "저장",
     "saveFileAs": "다른 이름으로 저장…",
     "saveOptions": "저장 옵션",
@@ -2271,8 +2336,23 @@
       "addCell": "추가",
       "resizeResult": "결과 크기 조정",
       "runAll": "모두 실행",
-      "runAllTooltip": "모든 SQL 셀을 위에서 아래로 실행",
+      "runAllTooltip": "활성화된 모든 SQL 셀을 의존성 순서대로 실행",
       "runCell": "셀 실행",
+      "execution": {
+        "runAffected": "영향받는 셀 실행",
+        "busy": "노트북이 이미 실행 중입니다.",
+        "complete": "노트북 실행 완료",
+        "preflightFailed": "SQL을 실행하기 전에 노트북 실행이 중단되었습니다",
+        "cell": "셀 #{{number}}",
+        "self": "{{cell}}이(가) 자기 자신을 참조합니다.",
+        "cycle": "순환 의존성: {{path}}.",
+        "missing": "{{cell}}의 참조 {{reference}}은(는) 비어 있지 않은 SQL 셀을 가리켜야 합니다.",
+        "disabled": "{{cell}}에 필요한 {{reference}}이(가) 비활성화되어 있습니다. 활성화한 후 다시 시도하세요.",
+        "guardDenied": "쿼리가 승인되지 않았습니다.",
+        "unconfirmedWrite": "쓰기 결과를 확인할 수 없습니다. 이 셀을 다시 실행하기 전에 데이터베이스를 확인하세요.",
+        "blockedBy": "을(를) 차단한 선행 셀:",
+        "changed": "이(가) 수정되거나 비활성화 또는 삭제되어 건너뛰었습니다."
+      },
       "deleteCell": "셀 삭제",
       "copySource": "소스 복사",
       "copiedSource": "소스를 클립보드에 복사했습니다",
@@ -2295,7 +2375,7 @@
       "runningAll": "모든 셀을 실행하는 중...",
       "cellResult": "{{count}}행 · {{time}}ms",
       "stopOnError": "오류 시 중지",
-      "stopOnErrorTooltip": "셀 실행이 실패하면 중지합니다",
+      "stopOnErrorTooltip": "실패 시 해당 데이터베이스의 나머지 셀 건너뛰기",
       "runAllComplete": "모두 실행 완료",
       "succeeded": "성공",
       "failed": "실패",
@@ -2344,7 +2424,6 @@
           "noOptions": "옵션을 하나 이상 추가하세요",
           "required": "값이 필요합니다",
           "emptyNeedsNull": "값을 입력하거나 NULL을 선택하세요",
-          "cellReference": "타입이 지정된 값에는 셀 참조를 포함할 수 없습니다",
           "unknownType": "이 버전의 Tabularis에서 인식할 수 없는 타입입니다"
         },
         "errors": {
@@ -2353,7 +2432,7 @@
           "unsupported": "매개변수 @{{name}}에는 타입이 있지만 이 연결에서는 타입이 지정된 매개변수를 사용할 수 없습니다. 여기에서 사용하려면 원본으로 되돌리세요."
         }
       },
-      "parallelExecution": "병렬 실행 (모두 실행)",
+      "parallelExecution": "서로 다른 데이터베이스에서 병렬 읽기 허용",
       "disableCell": "셀 비활성화",
       "enableCell": "셀 활성화",
       "cellDisabled": "비활성화됨",
@@ -2451,7 +2530,29 @@
       "excludedFromReport": "보고서에서 제외됨",
       "reportOutdated": "만료됨",
       "reportNoOutput": "아직 출력이 없습니다. 노트북을 실행하여 결과를 불러오세요.",
-      "reportEmpty": "이 보고서에 포함된 셀이 없습니다."
+      "reportEmpty": "이 보고서에 포함된 셀이 없습니다.",
+      "scalarRef": {
+          "syntaxHint": "{{ 를 입력해 SQL 스칼라 값을 삽입하세요: {{value:cell_1.column}} 또는 {{value:alias.column}}",
+          "helpLabel": "도움말",
+          "helpToggle": "스칼라 참조 구문 도움말 토글",
+          "helpDescription": "Markdown에서 단일 행 SQL 셀 값을 참조합니다. cell_N.column 또는 고유한 셀 별칭을 사용하세요.",
+          "helpExample": "예: {{value:cell_1.total}} 또는 {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "스칼라 참조 추천",
+          "outdatedShort": "오래됨",
+          "outdatedTooltip": "참조된 SQL 셀 쿼리가 마지막 실행 이후 변경되었습니다",
+          "notRun": "[{{target}}: 실행 안 됨]",
+          "loading": "[{{target}}: 실행 중…]",
+          "error": "[{{target}}: 오류]",
+          "noRows": "[{{target}}: 행 없음]",
+          "multipleRows": "[{{target}}: {{count}}개 행 (1개 필요)]",
+          "missingColumn": "[{{target}}: \"{{column}}\" 열 없음]",
+          "ambiguousColumn": "[{{target}}: 모호한 열 \"{{column}}\"]",
+          "missingCell": "[{{target}}: 찾을 수 없음]",
+          "ambiguousCell": "[{{target}}: 모호한 셀 이름]",
+          "notSqlCell": "[{{target}}: SQL 셀이 아님]",
+          "invalid": "[잘못된 참조: {{raw}}]",
+          "cellLabel": "셀 {{number}}"
+      }
     },
     "querySelection": {
       "title": "실행할 쿼리 선택",
@@ -2479,6 +2580,9 @@
       "chartType": "차트 유형",
       "typeBar": "막대",
       "typeLine": "선",
+      "typeArea": "영역",
+      "typeScatter": "분산형",
+      "typePie": "원형",
       "xAxis": "X축",
       "yAxis": "Y축",
       "rowNumber": "행 번호",
@@ -2491,6 +2595,16 @@
       "emptyNoNumericHint": "차트에는 숫자 열이 하나 이상 필요합니다. 그리드에서는 모든 값을 볼 수 있습니다.",
       "emptySingleValueTitle": "표시할 값이 하나뿐입니다",
       "emptySingleValueHint": "X축에 사용할 두 번째 열을 추가하거나, 더 많은 행을 반환하면 순서대로 표시할 수 있습니다. 그리드에서 값을 볼 수 있습니다.",
+      "emptyScatterNoNumericXTitle": "분산형 차트에는 숫자 X축이 필요합니다",
+      "emptyScatterNoNumericXHint": "X축에 숫자 열을 선택하세요. 분산형 차트는 두 숫자 열을 비교하므로 결과에 숫자 열이 두 개 이상 필요합니다.",
+      "emptyScatterNoPairsTitle": "두 축에 모두 값이 있는 행이 없습니다",
+      "emptyScatterNoPairsHint": "모든 행의 X축 또는 Y축 값이 NULL입니다. 다른 열을 선택하거나 NULL을 걸러 내세요.",
+      "emptyPieSeveralValuesTitle": "원형 차트는 값 열 하나만 표시합니다",
+      "emptyPieSeveralValuesHint": "Y축에서 열을 하나만 선택하세요.",
+      "emptyPieNotPositiveTitle": "원형 차트에는 양수 값이 필요합니다",
+      "emptyPieNotPositiveHint": "각 조각은 합계에서 차지하는 비율이므로 값은 음수일 수 없고, 하나 이상은 0보다 커야 합니다. 막대 차트로는 이 값을 표시할 수 있습니다.",
+      "emptyPieTooManySlicesTitle": "원형 차트에 표시하기에는 조각이 너무 많습니다",
+      "emptyPieTooManySlicesHint": "원형 차트는 최대 {{max}}개의 조각을 표시합니다. 행을 필터링하거나 그룹화하거나 막대 차트를 사용하세요.",
       "showGrid": "그리드 보기",
       "loadFailed": "차트를 불러오지 못했습니다",
       "retry": "다시 시도",
@@ -2608,7 +2722,8 @@
     "noChanges": "변경 사항이 없습니다",
     "unsupported": "지원하지 않는 드라이버입니다",
     "pkNotSupported": "이 드라이버는 테이블 생성 시점에만 기본 키를 지원합니다",
-    "requiresExtension": "필요한 확장 기능: {{ext}}"
+    "requiresExtension": "필요한 확장 기능: {{ext}}",
+    "unknownSrid": "이 열의 참조 시스템(SRID)을 읽을 수 없어 유형을 변경할 수 없습니다."
   },
   "createIndex": {
     "title": "인덱스 생성",
@@ -2663,6 +2778,8 @@
     "exportSuccess": "다이어그램 내보내기 완료",
     "exportDbml": "DBML로 내보내기",
     "exportMarkdown": "Markdown으로 내보내기",
+    "exportDot": "Graphviz (DOT)로 내보내기",
+    "exportHtml": "HTML로 내보내기",
     "export": "내보내기",
     "legend": "범례",
     "primaryKey": "기본 키",
@@ -3460,55 +3577,6 @@
     "title": "연결 테스트 로그",
     "showLog": "로그 보기"
   },
-  "migration": {
-    "banner": {
-      "nudge": "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다. 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다.",
-      "nudgeWithDate": "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다({{date}} 잠정). 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다.",
-      "offline": "PostgreSQL 플러그인을 다운로드할 수 없습니다 —다음 실행 시 다시 시도합니다. 계속되면 연결이나 네트워크를 확인하세요.",
-      "reviewConnections": "연결 검토"
-    },
-    "switchToPlugin": "플러그인으로 전환",
-    "switchToBuiltin": "내장 드라이버로 되돌리기",
-    "confirm": {
-      "title": "플러그인으로 전환하시겠습니까?",
-      "message": "{{name}}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 현재 연결되어 있다면 연결이 끊기고 플러그인으로 다시 열립니다.",
-      "uriMessage": "{{name}}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 키체인에 저장된 연결 문자열은 유지되지 않습니다 —다시 연결하려면 재입력해야 합니다.",
-      "confirmLabel": "전환",
-      "confirmLabelUri": "전환 후 나중에 재입력",
-      "undoTitle": "내장 드라이버로 되돌리시겠습니까?",
-      "undoMessage": "{{name}}을(를) 내장 PostgreSQL 드라이버로 되돌리시겠습니까? 현재 연결되어 있다면 연결이 끊기고 내장 드라이버로 다시 열립니다.",
-      "undoConfirmLabel": "되돌리기"
-    },
-    "toast": {
-      "success": "{{name}}을(를) PostgreSQL 플러그인으로 전환했습니다.",
-      "connectionFailure": "플러그인을 사용하여 {{name}}에 연결할 수 없습니다: {{error}}",
-      "connectionFailurePreexisting": "{{name}}은(는) 두 드라이버 모두로 연결할 수 없습니다: {{error}}. 플러그인 문제가 아닙니다 — 플러그인으로의 전환은 유지됩니다.",
-      "processFailureWithError": "PostgreSQL 플러그인이 시작되지 않았습니다: {{error}}. {{name}}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다.",
-      "processFailure": "PostgreSQL 플러그인이 시작되지 않았습니다. {{name}}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다.",
-      "failed": "{{name}}을(를) 플러그인으로 전환할 수 없습니다: {{error}}",
-      "undo": "실행 취소",
-      "undoFailed": "{{name}}을(를) 내장 드라이버로 다시 전환할 수 없습니다: {{error}}",
-      "reportIssue": "문제 신고"
-    },
-    "checklist": {
-      "title": "연결 검토",
-      "subtitle_one": "{{count}}개 연결이 아직 내장 드라이버를 사용 중",
-      "subtitle_other": "{{count}}개 연결이 아직 내장 드라이버를 사용 중",
-      "migrateSelected_one": "선택한 {{count}}개 마이그레이션",
-      "migrateSelected_other": "선택한 {{count}}개 마이그레이션",
-      "reportThisGap": "이 문제 신고",
-      "alreadyReported": "신고됨",
-      "testing": "연결 테스트 중…",
-      "uriWarning": "키체인에 저장된 연결 문자열은 유지되지 않습니다 —마이그레이션 후 다시 입력해야 합니다.",
-      "noGaps": "검토할 연결이 없습니다.",
-      "close": "닫기",
-      "migratingNotice": "이 창을 닫아도 마이그레이션은 계속 진행됩니다.",
-      "gap": {
-        "ssl": "SSL/TLS를 사용하며, 플러그인에서 아직 지원되지 않음",
-        "connection_uri": "연결 문자열을 사용하며, 플러그인에서 아직 지원되지 않음"
-      }
-    }
-  },
   "themePackages": {
     "import": "테마 가져오기",
     "registryMismatch": "이 패키지는 다른 레지스트리에 속합니다. 업데이트하기 전에 설정된 레지스트리를 명시적으로 변경하세요.",
@@ -3629,6 +3697,28 @@
     "diff": "검토한 파일의 차이점",
     "choose": "스크립트를 선택하고 포함하기 전에 차이점을 검토하세요.",
     "message": "커밋 메시지"
+  },
+  "linkedFolderSearch": {
+    "title": "{{name}}에서 검색",
+    "buttonLabel": "폴더 검색",
+    "inputPlaceholder": "SQL 파일 검색…",
+    "clearInput": "검색 지우기",
+    "matchCase": "대소문자 구분",
+    "matchesSummary": "{{files}}에서 {{matches}}",
+    "matchesCount_one": "{{count}}개 일치",
+    "matchesCount_other": "{{count}}개 일치",
+    "filesCount_one": "{{count}}개 파일",
+    "filesCount_other": "{{count}}개 파일",
+    "skippedFiles": "{{count}}개 건너뜀",
+    "truncatedWarning": "결과가 잘렸습니다(제한 도달)",
+    "typeToSearch": "이 폴더의 SQL 파일에서 검색할 단어를 입력하세요",
+    "noMatchesTitle": "일치하는 항목 없음",
+    "noMatchesMessage": "이 폴더에서 \"{{query}}\"을(를) 찾을 수 없습니다.",
+    "resultsListLabel": "검색 결과",
+    "openInEditor": "편집기에서 열기",
+    "selectToPreview": "미리 보려면 목록에서 항목을 선택하세요",
+
+    "linesOmitted": "... {{count}}줄 생략됨 ..."
   },
   "aiInline": {
     "title": "AI 인라인 완성",
@@ -3761,5 +3851,56 @@
     "saveBeforeExport": "내보내기 전에 변경 사항을 저장하세요.",
     "discardTitle": "저장하지 않은 메모를 버릴까요?",
     "discardMessage": "메모 변경 사항이 저장되지 않았습니다. 지금 닫으면 변경 사항이 사라집니다."
+  },
+  "appMenu": {
+    "checkForUpdates": "업데이트 확인…",
+    "settings": "설정…",
+    "website": "Tabularis 웹사이트",
+    "reportIssue": "문제 신고…",
+    "discord": "Discord 커뮤니티",
+    "newConnection": "새 연결…",
+    "openConnections": "연결 열기",
+    "commandPalette": "명령 팔레트",
+    "quickNavigator": "빠른 탐색기",
+    "searchActions": "작업 검색",
+    "toggleSidebar": "사이드바 토글",
+    "toggleRightSidebar": "오른쪽 사이드바 전환"
+  },
+  "serverSessions": {
+    "tabTitle": "세션",
+    "title": "서버 세션",
+    "searchPlaceholder": "사용자, 호스트, 데이터베이스 또는 쿼리로 필터…",
+    "activeOnly": "활성만",
+    "refresh": "새로 고침",
+    "loading": "서버 세션을 불러오는 중…",
+    "empty": "활성 세션이 없습니다.",
+    "currentBadge": "현재",
+    "viewFullQuery": "전체 SQL",
+    "cancelQuery": "쿼리 취소",
+    "terminateSession": "종료",
+    "readOnlyNotice": "읽기 전용 연결",
+    "readOnlyBlocked": "읽기 전용 연결에서는 차단됩니다",
+    "currentSessionWarning": "Tabularis 자체 세션입니다. 중단하면 현재 연결에 영향을 줄 수 있습니다.",
+    "columns": {
+      "id": "ID",
+      "user": "사용자",
+      "host": "클라이언트 호스트",
+      "database": "데이터베이스",
+      "state": "상태",
+      "duration": "지속 시간",
+      "statement": "현재 구문",
+      "actions": "작업"
+    },
+    "queryModal": {
+      "title": "세션 #{{id}} — 현재 구문"
+    },
+    "confirmCancel": {
+      "title": "실행 중인 쿼리를 취소할까요?",
+      "message": "세션 #{{id}}(사용자: {{user}})의 활성 쿼리를 취소할까요? 세션 자체는 열린 상태로 유지됩니다."
+    },
+    "confirmTerminate": {
+      "title": "서버 세션을 종료할까요?",
+      "message": "세션 #{{id}}(사용자: {{user}})을 종료할까요? 현재 쿼리와 연결이 강제로 닫힙니다."
+    }
   }
 }

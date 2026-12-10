@@ -154,6 +154,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `materialized_views` | bool | `true` if the database supports materialized views. Enables the materialized views section in the explorer (see [Materialized Views](#materialized-views)). Defaults to `false`. |
 | `routines` | bool | `true` if the database supports stored procedures/functions. |
 | `triggers` | bool | `true` if the database supports triggers. Enables trigger-related UI for drivers that implement the trigger RPCs. |
+| `server_sessions` | bool | `true` if the driver supports listing active server sessions and cancelling or terminating them (`list_server_sessions`, `cancel_server_session`, `terminate_server_session`). Also accepted as camelCase `serverSessions`. Defaults to `false`. See [Server Sessions](#server-sessions). |
 | `file_based` | bool | `true` for local file databases (e.g., SQLite, DuckDB). Replaces host/port with a file path input in the connection form. |
 | `in_memory` | bool | Requires `file_based`. `true` if the driver also opens the path `:memory:` as a temporary database (e.g. DuckDB). Adds an in-memory shortcut next to the file path input and skips the file existence check for that path. The database lives in the plugin process: connections that use `:memory:` share it until the plugin process stops. Also accepted as camelCase `inMemory`. Defaults to `false`. |
 | `folder_based` | bool | `true` for plugins that connect to a directory rather than a single file (e.g. CSV plugin). Replaces host/port with a folder picker. |
@@ -175,6 +176,7 @@ Upgrade the registry before publishing the new format. Add `id` equal to the **e
 | `manage_tables` | bool | `true` to enable table and column management UI (Create Table, Add/Modify/Drop Column, Drop Table). Does not control index or FK operations. Defaults to `true`. |
 | `readonly` | bool | When `true`, the driver is read-only: all data modification operations (INSERT, UPDATE, DELETE) are disabled in the UI. The add/delete row buttons, inline cell editing, and context menu edit actions are hidden. Table and column management is also hidden regardless of `manage_tables`. Defaults to `false`. |
 | `read_only_queries` | bool | Implements the optional database-enforced `execute_read_only_query` RPC, allowing users to enable read-only mode per connection. Defaults to `false`. See [Optional protected read-only queries](#optional-protected-read-only-queries). |
+| `table_copy` | bool | Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so the host can copy a table row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to `false`. See [Table copy](#table-copy-optional). |
 | `table_export` | bool | Offers **Export table to SQL...** on table nodes. Defaults to `true`; set `false` for non-SQL plugins. See [Table Export and Import](#table-export-and-import). |
 | `table_import` | bool | Offers **Import table from SQL...** on database and schema nodes. Defaults to `true`; set `false` for non-SQL plugins. Always off when `readonly` is `true`. |
 | `explain` | bool | `true` if the driver implements the `explain_query` method (EXPLAIN / query plan support). Enables the Visual EXPLAIN button in the SQL editor and notebook cells; when `false` or omitted, the Visual EXPLAIN UI is hidden for connections using this driver. Defaults to `false`. |
@@ -653,6 +655,7 @@ Add an optional `ui_extensions` array to your manifest:
 | `sidebar.footer.actions` | Narrow navigation icon rail footer (icon-sized controls) | `connectionId`, `driver` | Status indicators, quick actions |
 | `settings.plugin.actions` | Per-plugin actions in Settings modal | `targetPluginId` | Diagnostics, re-auth buttons |
 | `settings.plugin.before_settings` | Content above plugin settings form | `targetPluginId` | OAuth panels, status banners |
+| `connection-modal.actions` | General tab when creating a connection | `driver`, `connectionName`, `onConnectionCreated` | Optional setup action owned by the selected driver. After successfully creating a connection, await the callback to refresh the list and close the wizard. Cancelling a plugin dialog returns to the standard form. |
 | `connection-modal.setup` | Add Connection after choosing the driver; General when editing | `driver`, `connectionId`, `isEditing`, `onConnectionCreated`, `onClose` | Provider-owned login and connection import; only the selected driver plugin renders. Requires runtime API `0.4.1` |
 | `connection-modal.connection_content` | Inside the connection form | `driver`, `database`, `connectionName`, `onDatabaseChange` | Custom connection fields; the callback is bridged over host RPC |
 | `connection-modal.extra_fields` | Below host/port in the connection form | `driver`, `extra`, `setExtraField`, `credentialFieldsHidden`, `setCredentialFieldsHidden`, `secretFields`, `setSecretField` | Plugin-specific connection fields (e.g. AWS region), including values stored per connection in the OS keychain. `setCredentialFieldsHidden(true)` hides and clears the host username/password inputs for drivers that authenticate without a login; while hidden the host also ignores the login of an imported connection string and drops the stored password on save. These callbacks are host RPC methods; callback functions are not cloned into the guest context. |
@@ -1441,6 +1444,57 @@ Get the SQL body of a stored routine.
 **Params:** `{ "params": ConnectionParams, "schema": string | null, "routine": string, "identity_args": string | null }`
 
 **Result:** `"BEGIN ... END"`
+
+---
+
+### Server Sessions
+
+Set `capabilities.server_sessions` to `true` when your driver implements the server session RPCs. Tabularis uses this flag to show the per-connection **Sessions** view. Cancel and terminate requests are blocked by the host on read-only connections.
+
+#### `list_server_sessions`
+
+List active sessions and running queries visible to the connected account.
+
+**Params:** `{ "params": ConnectionParams }`
+
+**Result:**
+```json
+[
+  {
+    "id": "42",
+    "user": "app",
+    "host": "127.0.0.1:54321",
+    "database": "production",
+    "command": "Query",
+    "state": "executing",
+    "duration_ms": 12500,
+    "query": "SELECT * FROM orders WHERE status = 'open'",
+    "is_current": false
+  }
+]
+```
+
+Set `is_current` to `true` for the session executing the request (or the driver's own connection). `host`, `database`, `command`, `state`, `duration_ms`, and `query` are nullable.
+
+---
+
+#### `cancel_server_session`
+
+Cancel the currently running query on a session without closing the session (e.g. `KILL QUERY <id>` in MySQL, `pg_cancel_backend(<pid>)` in PostgreSQL). Return database permission errors as-is.
+
+**Params:** `{ "params": ConnectionParams, "session_id": string }`
+
+**Result:** `null`
+
+---
+
+#### `terminate_server_session`
+
+Terminate a server session (e.g. `KILL CONNECTION <id>` in MySQL, `pg_terminate_backend(<pid>)` in PostgreSQL). Return database permission errors as-is.
+
+**Params:** `{ "params": ConnectionParams, "session_id": string }`
+
+**Result:** `null`
 
 ---
 
@@ -2570,6 +2624,29 @@ method allowlist, bound any child processes or polling, start login only after
 a user action, and return metadata rather than credentials or raw process output.
 `account_import` cannot be called through preparation. `copyText(text)` provides
 host-native clipboard access for commands and diagnostic text.
+
+`saveFile({data, suggestedName, mimeType?})` (API `0.4.2`) lets the user save
+data the plugin holds, such as a BLOB it displays, as a file. `data` is a `Blob`,
+`ArrayBuffer` or typed array of at most 64 MiB. The desktop app opens its save
+dialog; the browser host first asks the user to confirm the file name and size
+in its own dialog, then starts a download. The plugin frame keeps its
+`allow-scripts`-only sandbox: the host writes the file. Call it from a click
+handler, because the host refuses a save without a recent user interaction in
+the plugin frame, and only one save per frame can be open at a time. The host
+keeps only the base name of `suggestedName`, without folders or control
+characters, shortened to 255 UTF-8 bytes. The promise resolves
+to `true` when the desktop save dialog saved the file or the browser started the
+download, and `false` when the user cancelled the host's confirmation or the
+desktop save dialog. The browser host can't tell whether the browser kept the
+download.
+
+```tsx
+import { saveFile } from "@tabularis/plugin-api";
+
+<button onClick={() => saveFile({ data: bytes, suggestedName: "photo.jpg", mimeType: "image/jpeg" })}>
+  Save image
+</button>
+```
 
 Use `usePluginWorkspace(pluginId).openWorkspace({id, title, connectionId?})` from an
 `explorer.services` contribution to open a provider service as a main

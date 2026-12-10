@@ -33,8 +33,10 @@ import {
 } from '@/types/proxy';
 import {TagSelector} from './NewConnectionModal/TagSelector';
 import {EnvironmentSelect} from './NewConnectionModal/EnvironmentSelect';
+import {McpApprovalSelect} from './NewConnectionModal/McpApprovalSelect';
+import type {McpApprovalMode} from '@/types/ai';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
-import {useCanManageCredentialProfiles} from '@/hooks/useCanManageCredentialProfiles';
+import {useLocalAdminAccess} from '@/hooks/useLocalAdminAccess';
 import {choosePlatformSavePath, choosePlatformServerPath} from '@/platform/dialogs';
 import clsx from 'clsx';
 import {SshConnectionsModal} from './SshConnectionsModal';
@@ -151,6 +153,7 @@ const paradigmAccent = (p: string): string => PARADIGM_ACCENT[p] ?? '#64748b';
 interface ConnectionParams {
     driver: string;
     read_only?: boolean;
+    mcp_approval_mode?: McpApprovalMode | null;
     host?: string;
     port?: number;
     username?: string;
@@ -333,7 +336,7 @@ export const NewConnectionModal = ({
 }: NewConnectionModalProps) => {
     const client = useTabularisClient();
     const platform = usePlatformCapabilities();
-    const canManageCredentialProfiles = useCanManageCredentialProfiles();
+    const localAdmin = useLocalAdminAccess();
     const open = (options: Parameters<typeof choosePlatformServerPath>[1]) =>
         choosePlatformServerPath(platform, options);
     const save = (options: Parameters<typeof choosePlatformSavePath>[1]) =>
@@ -1178,9 +1181,20 @@ export const NewConnectionModal = ({
     }, [cancelInlineK8sWork, onClose, resetK8sPathOverrides]);
 
     const onPluginConnectionCreated = useCallback(async () => {
-        wasSavedRef.current = true;
+        // Plugin imports do not persist the host form’s appearance. Closing discards its draft icons.
         await onSave?.();
     }, [onSave]);
+    const creationActionContext = useMemo(
+        () => ({
+            driver,
+            connectionName: name,
+            onConnectionCreated: async () => {
+                await onPluginConnectionCreated();
+                handleClose();
+            },
+        }),
+        [driver, name, onPluginConnectionCreated, handleClose],
+    );
     const setupSlotContext = useMemo(
         () => ({
             driver,
@@ -2161,7 +2175,7 @@ export const NewConnectionModal = ({
             if (!isCurrentInit()) return;
             setSshConnections(nextSshConnections);
 
-            if (canManageCredentialProfiles) {
+            if (localAdmin) {
                 const nextCredentialProfiles = await loadCredentialProfiles(client);
                 if (!isCurrentInit()) return;
                 setCredentialProfiles(nextCredentialProfiles);
@@ -2175,7 +2189,7 @@ export const NewConnectionModal = ({
         };
         void init();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, initialConnection, canManageCredentialProfiles, client]);
+    }, [isOpen, initialConnection, localAdmin, client]);
 
     const handleDriverChange = (newDriver: string) => {
         const newDriverManifest = drivers.find((d) => d.id === newDriver);
@@ -2557,6 +2571,7 @@ export const NewConnectionModal = ({
                       // credentials from the hidden standard connection form.
                       ...initialConnection?.params,
                       driver,
+                      mcp_approval_mode: formData.mcp_approval_mode,
                       // Initialization projects multi-database selections into UI state;
                       // provider metadata edits must keep the original binding intact.
                       database: initialConnection?.params.database ?? formData.database,
@@ -2606,6 +2621,8 @@ export const NewConnectionModal = ({
                     ? paramsBase
                     : withoutBlankSslMode(withInlineK8sPaths(paramsBase, inlinePaths.options))
             ) as ConnectionParams;
+
+            if (!localAdmin) delete params.mcp_approval_mode;
 
             const saveAsRollbackState: SaveAsCredentialProfileRollbackState = {
                 createdProfileId: undefined,
@@ -3316,7 +3333,7 @@ export const NewConnectionModal = ({
                                 });
                             }}
                             onManageProfiles={() => setIsCredentialProfilesModalOpen(true)}
-                            canManageProfiles={canManageCredentialProfiles}
+                            canManageProfiles={localAdmin}
                             pendingSaveAsProfileName={pendingSaveAsProfileName}
                             onPendingSaveAsProfileNameChange={setPendingSaveAsProfileName}
                         />
@@ -3529,6 +3546,14 @@ export const NewConnectionModal = ({
                 </>
             )}
 
+            {!isEditing && (
+                <SlotAnchor
+                    name="connection-modal.actions"
+                    context={creationActionContext}
+                    pluginId={driver}
+                />
+            )}
+
             {/* Detect JSON in text columns (per-connection opt-in) */}
             <label className="grid grid-cols-[auto_1fr] items-start gap-x-2 cursor-pointer select-none w-fit">
                 <input
@@ -3580,6 +3605,15 @@ export const NewConnectionModal = ({
         </div>
     ) : null;
 
+    const mcpApprovalField = localAdmin && (
+        <McpApprovalSelect
+            value={formData.mcp_approval_mode}
+            globalMode={settings.mcpApprovalMode}
+            readOnly={formData.read_only === true || activeDriver?.capabilities.readonly === true}
+            onChange={(mode) => updateField('mcp_approval_mode', mode)}
+        />
+    );
+
     // ── rendered Advanced tab content (driver-specific options + startup SQL) ──
     const advancedTabContent = (
         <div className="space-y-4">
@@ -3609,6 +3643,7 @@ export const NewConnectionModal = ({
                     )}
                 </p>
             </div>
+            {mcpApprovalField}
             {/* MySQL: PIPES_AS_CONCAT compatibility (Vitess/PlanetScale) */}
             {driver === 'mysql' && (
                 <div className="flex flex-col gap-1">
@@ -5295,7 +5330,8 @@ export const NewConnectionModal = ({
                                                 !hasPluginSetup ||
                                                 ['general', 'appearance', 'privacy'].includes(
                                                     tab.id,
-                                                ),
+                                                ) ||
+                                                (tab.id === 'advanced' && localAdmin),
                                         )
                                         .map((tab) => (
                                             <button
@@ -5381,7 +5417,11 @@ export const NewConnectionModal = ({
                             ) : activeTab === 'ssh' ? (
                                 sshTabContent
                             ) : activeTab === 'advanced' ? (
-                                advancedTabContent
+                                hasPluginSetup ? (
+                                    mcpApprovalField
+                                ) : (
+                                    advancedTabContent
+                                )
                             ) : activeTab === 'privacy' ? (
                                 privacyTabContent
                             ) : (
@@ -5518,7 +5558,7 @@ export const NewConnectionModal = ({
                     await loadSshConnectionsList();
                 }}
             />
-            {canManageCredentialProfiles && (
+            {localAdmin && (
                 <CredentialProfilesModal
                     isOpen={isCredentialProfilesModalOpen}
                     onClose={async () => {

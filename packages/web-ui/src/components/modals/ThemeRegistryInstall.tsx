@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
@@ -272,26 +273,31 @@ export function ThemeRegistryInstall({
                 >
                     {t('themePackages.version')}
                 </label>
-                <select
+                <Select
                     id="theme-package-version"
+                    ariaLabel={t('themePackages.version')}
+                    variant="form"
                     value={version}
                     disabled={busy || committed || !detail}
-                    onChange={(event) => setVersion(event.target.value)}
-                    className="w-full px-3 py-2 bg-base border border-strong rounded-lg text-sm text-primary focus:border-focus focus:outline-none disabled:opacity-60"
-                >
-                    <option value="">
-                        {t('themePackages.latest')}
-                        {detail ? ` (v${detail.latest_version})` : ''}
-                    </option>
-                    {detail?.releases.map((candidate) => (
-                        <option key={candidate.version} value={candidate.version}>
-                            v{candidate.version}
-                            {candidate.version === installedVersion
-                                ? ` · ${t('settings.plugins.installed')}`
-                                : ''}
-                        </option>
-                    ))}
-                </select>
+                    onChange={setVersion}
+                    options={[
+                        '',
+                        ...(detail?.releases.map((candidate) => candidate.version) ?? []),
+                    ]}
+                    labels={{
+                        '': `${t('themePackages.latest')}${detail ? ` (v${detail.latest_version})` : ''}`,
+                        ...Object.fromEntries(
+                            (detail?.releases ?? []).map((candidate) => [
+                                candidate.version,
+                                `v${candidate.version}${
+                                    candidate.version === installedVersion
+                                        ? ` · ${t('settings.plugins.installed')}`
+                                        : ''
+                                }`,
+                            ]),
+                        ),
+                    }}
+                />
                 <p className="mt-1.5 text-[11px] text-muted leading-relaxed">
                     {t('themePackages.installHint')}
                 </p>

@@ -14,6 +14,20 @@ export function hasPendingTableEdits(
     );
 }
 
+/**
+ * Whether running a query now would throw away the tab's unsaved grid edits
+ * (#1793). A run that sets the edits aside for the next result, a background
+ * refresh (which already waits for the edits) and a run the user has already
+ * confirmed never do.
+ */
+export function reloadDiscardsEdits(
+    tab: Pick<Tab, 'pendingChanges' | 'pendingInsertions' | 'pendingDeletions'> | undefined,
+    options: {background?: boolean; preserving?: boolean; confirmed?: boolean},
+): boolean {
+    if (!tab || options.background || options.preserving || options.confirmed) return false;
+    return hasPendingTableEdits(tab);
+}
+
 export function tableRefreshIdentity(tab: Tab): string {
     return JSON.stringify([
         tab.connectionId,

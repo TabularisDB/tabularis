@@ -1,12 +1,13 @@
 import React from 'react';
 import {
-    DATA_GRID_ROW_HEIGHT,
+    FROZEN_FIELD_BOUNDARY_CLASS,
     TRANSPOSED_FIELD_LABEL_CLASS,
     TRANSPOSED_FROZEN_FIELD_LABEL_CLASS,
     TRANSPOSED_FIELD_LABEL_WIDTH,
     TRANSPOSED_RECORD_WIDTH,
 } from '@/utils/dataGrid';
 import {getFindMatchState} from '@/utils/gridFind';
+import type {EditSelection} from '@/utils/bulkCellEdit';
 import {DataGridCell} from './DataGridCell';
 import type {RowCtx} from './DataGridRow';
 import {getFormatRowClass, getFormatTextClass, type RowFormat} from '@/utils/conditionalFormatting';
@@ -42,17 +43,24 @@ export interface MemoTransposedRowProps {
     label: React.ReactNode;
     isFieldSelected: boolean;
     onLabelContextMenu: (e: React.MouseEvent, colIndex: number) => void;
+    /** Drag and drop of the field label to reorder fields (#1709); stable. */
+    labelDrag?: TransposedLabelDrag;
+    /** Highlight while this label is dragged or dragged over. */
+    labelDragClass?: string;
     records: TransposedRecord[];
     paddingLeft: number;
     paddingRight: number;
     /** Row index of the editing/focused/expanded cell when it is in this field. */
     editingRowIndex: number | null;
     editingValue: unknown;
+    /** The cells the editor applies its value to, when it edits a selection (#1692). */
+    bulkSelection?: EditSelection;
     focusedRowIndex: number | null;
     expandedRowIndex: number | null;
     expandedKind: 'json' | 'text' | null;
     /** Sticky `top` offset while this field row is frozen, otherwise null. */
     frozenTop: number | null;
+    isFrozenBoundary: boolean;
     /** Whether this field row gets the zebra-stripe background. */
     isZebra: boolean;
     /** Find in results (#1298): matched column indices by row index. */
@@ -65,35 +73,57 @@ export interface MemoTransposedRowProps {
  * One field of the result rendered as a visual row (#561): a sticky field
  * label followed by that field's value in each visible record.
  */
+export interface TransposedLabelDrag {
+    onMouseDown: (e: React.MouseEvent, colIndex: number) => void;
+    onDragStart: (e: React.DragEvent, colIndex: number) => void;
+    onDragOver: (e: React.DragEvent, colIndex: number) => void;
+    onDrop: (e: React.DragEvent, colIndex: number) => void;
+    onDragEnd: () => void;
+}
+
 export const MemoTransposedRow = React.memo(function MemoTransposedRow({
     ctx,
     colIndex,
     label,
     isFieldSelected,
     onLabelContextMenu,
+    labelDrag,
+    labelDragClass,
     records,
     paddingLeft,
     paddingRight,
     editingRowIndex,
     editingValue,
+    bulkSelection,
     focusedRowIndex,
     expandedRowIndex,
     expandedKind,
     frozenTop,
+    isFrozenBoundary,
     isZebra,
     findMatchesByRow,
     currentFindRowIndex,
 }: MemoTransposedRowProps) {
+    const paddingClass =
+        frozenTop !== null
+            ? `sticky z-[5] bg-elevated ${isFrozenBoundary ? `after:absolute after:inset-0 after:pointer-events-none ${FROZEN_FIELD_BOUNDARY_CLASS}` : ''}`
+            : undefined;
     return (
         <tr
             data-field-index={colIndex}
-            style={{height: DATA_GRID_ROW_HEIGHT}}
+            style={{height: ctx.rowHeight}}
             className={isZebra ? 'bg-surface-secondary/40' : undefined}
         >
             <th
                 scope="row"
                 data-col-index={colIndex}
                 onContextMenu={(e) => onLabelContextMenu(e, colIndex)}
+                draggable={labelDrag ? true : undefined}
+                onMouseDown={labelDrag && ((e) => labelDrag.onMouseDown(e, colIndex))}
+                onDragStart={labelDrag && ((e) => labelDrag.onDragStart(e, colIndex))}
+                onDragOver={labelDrag && ((e) => labelDrag.onDragOver(e, colIndex))}
+                onDrop={labelDrag && ((e) => labelDrag.onDrop(e, colIndex))}
+                onDragEnd={labelDrag?.onDragEnd}
                 style={{
                     width: TRANSPOSED_FIELD_LABEL_WIDTH,
                     top: frozenTop ?? undefined,
@@ -102,7 +132,7 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     frozenTop !== null
                         ? TRANSPOSED_FROZEN_FIELD_LABEL_CLASS
                         : TRANSPOSED_FIELD_LABEL_CLASS
-                } px-4 py-1.5 text-xs font-semibold tracking-wider border-b border-r border-default whitespace-nowrap truncate ${
+                } ${isFrozenBoundary ? FROZEN_FIELD_BOUNDARY_CLASS : ''} px-4 ${ctx.cellDensityClass} text-xs font-semibold tracking-wider border-b border-r border-default whitespace-nowrap truncate ${labelDragClass ?? ''} ${
                     isFieldSelected
                         ? 'text-primary bg-accent-primary/20'
                         : isZebra
@@ -112,7 +142,16 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
             >
                 {label}
             </th>
-            <td aria-hidden style={{width: paddingLeft, padding: 0, border: 'none'}} />
+            <td
+                aria-hidden
+                className={paddingClass}
+                style={{
+                    width: paddingLeft,
+                    padding: 0,
+                    border: 'none',
+                    top: frozenTop ?? undefined,
+                }}
+            />
             {records.map((record) => (
                 <DataGridCell
                     key={record.rowIndex}
@@ -126,10 +165,12 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     pkVal={record.pkVal}
                     isEditing={editingRowIndex === record.rowIndex}
                     editingValue={editingValue}
+                    bulkSelection={bulkSelection}
                     isFocused={focusedRowIndex === record.rowIndex}
                     expandedKind={expandedRowIndex === record.rowIndex ? expandedKind : null}
                     frozenLeft={null}
                     frozenTop={frozenTop}
+                    isFrozenBoundary={isFrozenBoundary}
                     findMatch={getFindMatchState(
                         colIndex,
                         findMatchesByRow.get(record.rowIndex) ?? null,
@@ -142,7 +183,16 @@ export const MemoTransposedRow = React.memo(function MemoTransposedRow({
                     style={{width: TRANSPOSED_RECORD_WIDTH, maxWidth: TRANSPOSED_RECORD_WIDTH}}
                 />
             ))}
-            <td aria-hidden style={{width: paddingRight, padding: 0, border: 'none'}} />
+            <td
+                aria-hidden
+                className={paddingClass}
+                style={{
+                    width: paddingRight,
+                    padding: 0,
+                    border: 'none',
+                    top: frozenTop ?? undefined,
+                }}
+            />
         </tr>
     );
 });

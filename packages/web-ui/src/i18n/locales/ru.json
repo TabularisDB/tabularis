@@ -142,6 +142,7 @@
     "charactersHint": "Кодовые точки Unicode, а не кластеры графем"
   },
   "common": {
+    "clear": "Очистить",
     "save": "Сохранить",
     "close": "Закрыть",
     "resizeColumn": "Изменить ширину столбца",
@@ -639,7 +640,17 @@
       "title": "Import from App",
       "subtitle": "Import connections from another installed SQL client",
       "previewSubtitle": "Review connections from {{source}}",
-      "notInstalled": "Not installed",
+      "searchLabel": "Поиск источников импорта",
+      "searchPlaceholder": "Поиск приложений…",
+      "noSourcesMatch": "Нет источников, соответствующих поиску.",
+      "viewAllSources": "Показать все поддерживаемые источники импорта",
+      "groupSourceCount_one": "{{count}} приложение",
+      "groupSourceCount_few": "{{count}} приложения",
+      "groupSourceCount_many": "{{count}} приложений",
+      "groupSourceCount_other": "{{count}} приложений",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -842,8 +853,14 @@
     "dataGrid": {
       "zebraStripes": "Чередующийся фон строк",
       "zebraStripesDesc": "Затеняет каждую вторую строку, чтобы строку было легче проследить в широких таблицах.",
+      "rowDensity": "Плотность строк",
+      "rowDensityDesc": "Компактная плотность уменьшает высоту строк и отступы, чтобы на экране помещалось больше строк.",
+      "rowDensityComfortable": "Обычная",
+      "rowDensityCompact": "Компактная",
       "defaultSortDirection": "Направление сортировки по умолчанию",
       "defaultSortDirectionDesc": "Начальный порядок сортировки при первом клике на заголовок колонки.",
+      "rememberTableLayout": "Запоминать макет таблицы",
+      "rememberTableLayoutDesc": "Восстанавливать скрытые колонки, ширину колонок, сортировку и структурированные фильтры при повторном открытии таблицы.",
       "sortAscending": "По возрастанию",
       "sortDescending": "По убыванию"
     },
@@ -876,6 +893,8 @@
     "queryExecution": "Выполнение запросов",
     "runStatementUnderCursor": "Выполнять запрос под курсором",
     "runStatementUnderCursorDesc": "Если скрипт содержит несколько запросов, выполняется тот, что под курсором, вместо показа списка запросов. Выделите текст, чтобы выполнить определённый фрагмент.",
+    "editorStatementRunButtons": "Кнопки запуска рядом с запросами",
+    "editorStatementRunButtonsDesc": "Показывать кнопку запуска на полях SQL-редактора в первой строке каждого запроса. Нажатие выполняет этот запрос.",
     "safetyConfirmationDelay": "Задержка подтверждений безопасности",
     "safetyConfirmationDelayDesc": "Отключает кнопки подтверждения на пять секунд для разрушительных запросов и записи в production.",
     "notifyLongQueries": "Уведомлять о завершении долгих запросов",
@@ -1134,6 +1153,9 @@
       "openFolder": "Открыть папку плагинов",
       "legacyGoogleSheetsOAuthHint": "Обновите плагин Google Sheets, чтобы восстановить вход через Google в этой версии Tabularis.",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "Сохранить файл из плагина",
+      "saveFileMessage": "«{{plugin}}» хочет скачать «{{fileName}}» ({{size}}).",
+      "saveFileConfirm": "Скачать",
       "installError": {
         "title": "Ошибка установки",
         "subtitle": "Ошибка при установке плагина. Подробности ниже.",
@@ -1194,12 +1216,6 @@
               "label": "Часовой пояс",
               "description": "Часовой пояс сессии, отправляемый в MySQL после подключения."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Максимальный размер пула",
-              "description": "Максимальное количество подключений PostgreSQL, сохраняемых в пуле."
-            }
           }
         }
       },
@@ -1210,6 +1226,7 @@
       "title": "Горячие клавиши",
       "searchPlaceholder": "Поиск действий или сочетаний клавиш",
       "noMatches": "Нет сочетаний клавиш, соответствующих запросу.",
+      "customized": "изменено",
       "categories": {
         "editor": "Редактор",
         "navigation": "Навигация",
@@ -1220,6 +1237,7 @@
       "runQueryEditor": "Выполнить запрос (в редакторе)",
       "runAll": "Выполнить все инструкции",
       "runAllEditor": "Выполнить все инструкции (в редакторе)",
+      "runStatementAndAdvance": "Выполнить инструкцию и перейти к следующей (в редакторе)",
       "tabSwitcher": "Переключить вкладку",
       "copySelection": "Копировать выделение",
       "toggleSidebar": "Показать/скрыть боковую панель",
@@ -1257,7 +1275,10 @@
       "findInGrid": "Найти в результатах",
       "extendCellRangeToEdge": "Расширить диапазон до края",
       "selectRow": "Выделить строку",
-      "selectColumn": "Выделить столбец"
+      "selectColumn": "Выделить столбец",
+      "showShortcuts": "Показать горячие клавиши",
+      "overlaySubtitle": "Нажмите ? вне текстового поля, чтобы открыть этот список",
+      "editInSettings": "Изменить в настройках"
     },
     "aiActivity": "Активность AI",
     "storage": {
@@ -1454,6 +1475,9 @@
     "configError": "Настройте AI-провайдера в разделе «Настройки» и введите запрос."
   },
   "newConnection": {
+    "mcpApprovalMode": "Подтверждение запросов MCP",
+    "mcpApprovalInherit": "Использовать общую настройку ({{mode}})",
+    "mcpApprovalReadOnly": "Это подключение доступно только для чтения: запись блокируется во всех режимах подтверждения.",
     "ssmForwardHint": "Разрешается в {{document}} - пробрасывает на {{host}}:{{port}} через управляемый узел. Адрес назначения меняется на вкладке «Общие»; локальный хост означает сам узел.",
     "ssmIamHint": "Требуется ssm:StartSession для цели и для выбранного документа.",
     "ssmNotAvailable": "AWS SSM недоступен для этого драйвера.",
@@ -1698,7 +1722,9 @@
     "waiting": "Ожидание ключа безопасности — коснитесь его для подтверждения."
   },
   "dateInput": {
-    "useShownValue": "Использовать это значение"
+    "useShownValue": "Использовать это значение",
+    "day": "День",
+    "month": "Месяц"
   },
   "dataGrid": {
     "jumpToColumn": "Перейти к столбцу",
@@ -1715,7 +1741,19 @@
       "noResults": "Нет совпадений",
       "loadedRowsOnly": "Только загруженные строки ({{loaded}})",
       "loadedRowsOfTotal": "Только загруженные строки ({{loaded}} из {{total}})",
-      "loadedRowsHint": "Поиск идёт только по строкам, уже загруженным в таблицу результатов. Чтобы искать по всем строкам, отфильтруйте таблицу или уточните запрос."
+      "loadedRowsHint": "Поиск идёт только по строкам, уже загруженным в таблицу результатов. Чтобы искать по всем строкам, отфильтруйте таблицу или уточните запрос.",
+      "wholeCell": "Совпадение всей ячейки",
+      "regex": "Использовать регулярное выражение",
+      "invalidRegex": "Недопустимое регулярное выражение",
+      "scope": "Искать в",
+      "allColumns": "Все столбцы",
+      "selectedColumns": "Выбранные столбцы",
+      "replaceOptions": "Замена…",
+      "replacement": "Заменить на",
+      "replaceCurrent": "Заменить",
+      "replaceAll": "Заменить всё",
+      "replaceSummary": "Ячеек изменено: {{replaced}} · Пропущено: {{skipped}}",
+      "replaceLoadedRowsHint": "Замена выполняется только в загруженных строках. Изменения вступят в силу после сохранения."
     },
     "noRowIdentity": "Строки нельзя редактировать: у \"{{table}}\" нет первичного ключа, поэтому результат должен включать все столбцы таблицы. Выберите все столбцы (например, SELECT *) или добавьте первичный ключ.",
     "resizeRelatedPanel": "Перетащите, чтобы изменить размер панели",
@@ -1723,6 +1761,13 @@
     "keylessDeleteNotFound": "При удалении ни одна строка не совпала с исходными значениями. У таблицы нет первичного ключа, данные могли измениться — обновите и повторите попытку.",
     "newRow": "НОВАЯ",
     "noData": "Нет данных для отображения",
+    "selectionSummary": "Итоги выделения",
+    "selectionCount": "Количество",
+    "selectionSum": "Сумма",
+    "selectionAverage": "Среднее",
+    "selectionMinimum": "Минимум",
+    "selectionMaximum": "Максимум",
+    "selectionCopy": "Копировать {{label}}: {{value}}",
     "editRow": "Изменить строку",
     "deleteRow": "Удалить строку",
     "deleteRows_one": "Удалить {{count}} строку",
@@ -1759,8 +1804,17 @@
     "exportedRows": "Экспортировано строк: {{count}}",
     "selectColumn": "Выбрать столбец",
     "deselectColumn": "Снять выбор столбца",
-    "freezeFirstColumn": "Закрепить первый столбец",
-    "unfreezeFirstColumn": "Открепить первый столбец",
+    "freezeThroughColumn": "Закрепить до этого столбца включительно",
+    "unfreezeColumns": "Открепить столбцы",
+    "freezeThroughRow": "Закрепить до этой строки включительно",
+    "unfreezeRows": "Открепить строки",
+    "columnOrder": {
+      "moveLeft": "Переместить столбец влево",
+      "moveRight": "Переместить столбец вправо",
+      "moveUp": "Переместить поле вверх",
+      "moveDown": "Переместить поле вниз",
+      "reset": "Сбросить порядок столбцов"
+    },
     "columnVisibility": {
       "hideColumn": "Скрыть столбец",
       "hideColumns_one": "Скрыть {{count}} столбец",
@@ -1783,9 +1837,8 @@
       "hiddenLabel_many": "Скрыто столбцов: {{count}}",
       "hiddenLabel_other": "Скрыто столбцов: {{count}}"
     },
-    "freezeFirstRow": "Закрепить первую строку",
-    "unfreezeFirstRow": "Открепить первую строку",
     "resetColumnWidths": "Сбросить ширину столбцов",
+    "resetLayout": "Сбросить макет",
     "copySelectedColumns": "Копировать выбранные столбцы ({{count}})",
     "copyRangeN": "Копировать диапазон ({{rows}}×{{cols}})",
     "copyAllRows": "Скопировать все ({{count}})",
@@ -1804,6 +1857,14 @@
     "editSelectionNoKey": "нет первичного ключа",
     "editSelectionNoChange": "В выделении нечего менять",
     "editedCells": "Изменено ячеек: {{count}}",
+    "typedEditTypeMismatch": "Значение \"{{value}}\" не соответствует типу столбца (столбцов) {{columns}}",
+    "typeEditValue": "Значение для столбца {{column}}",
+    "typeEditValueSelected": "Значение для {{count}} выбранных ячеек в столбце (столбцах) {{columns}}",
+    "typedEditNotEditable": "Этот результат нельзя изменить ({{reason}})",
+    "typedEditPrimaryKey": "Столбец (столбцы) первичного ключа {{columns}} нельзя изменить вводом",
+    "typedEditMaskedColumn": "Замаскированный столбец (столбцы) {{columns}} нельзя изменить вводом — сначала покажите его",
+    "typedEditUnsupportedColumn": "Столбец (столбцы) {{columns}} принимает собственное значение, его нельзя изменить вводом",
+    "typedEditSridColumn": "Столбцы {{columns}} используют систему координат (SRID) и не могут быть изменены вводом",
     "fillDown": "Заполнить вниз",
     "setToValue": "Задать значение…",
     "setToValueTitle": "Задать значение выбранным ячейкам",
@@ -1994,6 +2055,7 @@
     "copyWithoutComments": "Копировать SQL без комментариев",
     "runStatement": "Выполнить инструкцию",
     "runAll": "Выполнить все",
+    "runStatementAndAdvance": "Выполнить инструкцию и перейти к следующей",
     "export": "Экспортировать",
     "connected": "Подключено",
     "disconnected": "Отключено",
@@ -2106,6 +2168,8 @@
     "queryParameters": "Параметры запроса",
     "formatSql": "Форматировать SQL",
     "selectCurrentStatement": "Выбрать текущий оператор",
+    "runStatementOnLine": "Выполнить запрос в строке {{line}}",
+    "runStatementGutterTooltip": "Выполнить этот запрос",
     "convertSelectionToSqlList": "Преобразовать выделение в список SQL",
     "transformToUppercase": "Преобразовать в верхний регистр",
     "transformToLowercase": "Преобразовать в нижний регистр",
@@ -2132,6 +2196,9 @@
     "unsavedSqlFileTitle": "Отменить несохранённые изменения?",
     "unsavedSqlFileMessage": "В одном или нескольких SQL-файлах есть несохранённые изменения. При закрытии вкладок они будут потеряны.",
     "discardSqlFileChanges": "Отменить изменения",
+    "discardTableEditsTitle": "Отменить несохранённые изменения?",
+    "discardTableEditsMessage": "В этой таблице есть несохранённые изменения. Они будут потеряны при загрузке новых строк.",
+    "discardTableEdits": "Отменить изменения",
     "saveFile": "Сохранить",
     "saveFileAs": "Сохранить как…",
     "saveOptions": "Параметры сохранения",
@@ -2321,8 +2388,23 @@
       "addCell": "Добавить",
       "resizeResult": "Изменить размер результата",
       "runAll": "Запустить все",
-      "runAllTooltip": "Выполнить все SQL-ячейки сверху вниз",
+      "runAllTooltip": "Выполнить все включённые SQL-ячейки в порядке зависимостей",
       "runCell": "Запустить ячейку",
+      "execution": {
+        "runAffected": "Запустить затронутые ячейки",
+        "busy": "Выполнение блокнота уже идёт.",
+        "complete": "Выполнение блокнота завершено",
+        "preflightFailed": "Выполнение блокнота остановлено до запуска SQL",
+        "cell": "Ячейка № {{number}}",
+        "self": "{{cell}} ссылается на себя.",
+        "cycle": "Циклическая зависимость: {{path}}.",
+        "missing": "{{cell}} использует ссылку {{reference}}, которая должна указывать на непустую SQL-ячейку.",
+        "disabled": "{{cell}} зависит от отключённой ячейки {{reference}}. Включите её и повторите попытку.",
+        "guardDenied": "Выполнение запроса не было разрешено.",
+        "unconfirmedWrite": "Не удалось подтвердить результат записи. Проверьте базу данных, прежде чем снова запускать эту ячейку.",
+        "blockedBy": "заблокирована из-за ячейки",
+        "changed": "пропущена: её изменили, отключили или удалили."
+      },
       "deleteCell": "Удалить ячейку",
       "copySource": "Копировать исходный код",
       "copiedSource": "Исходный код скопирован в буфер обмена",
@@ -2348,7 +2430,7 @@
       "cellResult_many": "{{count}} строк · {{time}}мс",
       "cellResult_other": "{{count}} строки · {{time}}мс",
       "stopOnError": "Остановить при ошибке",
-      "stopOnErrorTooltip": "Прекратить выполнение при ошибке в ячейке",
+      "stopOnErrorTooltip": "При ошибке пропустить оставшиеся ячейки этой базы данных",
       "runAllComplete": "Выполнение завершено",
       "succeeded": "успешно",
       "failed": "с ошибкой",
@@ -2397,7 +2479,6 @@
           "noOptions": "Добавьте хотя бы один вариант",
           "required": "Требуется значение",
           "emptyNeedsNull": "Введите значение или отметьте NULL",
-          "cellReference": "Типизированное значение не может содержать ссылку на ячейку",
           "unknownType": "Эта версия Tabularis не знает этот тип"
         },
         "errors": {
@@ -2406,7 +2487,7 @@
           "unsupported": "У параметра @{{name}} есть тип, а типизированные параметры недоступны для этого подключения. Верните ему режим «Сырой», чтобы использовать его здесь."
         }
       },
-      "parallelExecution": "Параллельное выполнение (Запустить все)",
+      "parallelExecution": "Разрешить параллельное чтение в разных базах данных",
       "disableCell": "Отключить ячейку",
       "enableCell": "Включить ячейку",
       "cellDisabled": "Отключена",
@@ -2506,7 +2587,29 @@
       "excludedFromReport": "Исключено из отчёта",
       "reportOutdated": "Устарело",
       "reportNoOutput": "Пока нет результатов. Запустите блокнот для загрузки данных.",
-      "reportEmpty": "В этот отчёт не включено ни одной ячейки."
+      "reportEmpty": "В этот отчёт не включено ни одной ячейки.",
+      "scalarRef": {
+          "syntaxHint": "Введите {{ для вставки скалярного значения SQL: {{value:cell_1.column}} или {{value:alias.column}}",
+          "helpLabel": "Справка",
+          "helpToggle": "Показать или скрыть справку по синтаксису скалярных ссылок",
+          "helpDescription": "Ссылайтесь на однострочное значение SQL-ячейки в Markdown. Используйте cell_N.колонка или уникальный псевдоним.",
+          "helpExample": "Пример: {{value:cell_1.total}} или {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Подсказки скалярных ссылок",
+          "outdatedShort": "устарело",
+          "outdatedTooltip": "Запрос SQL-ячейки изменился после последнего запуска",
+          "notRun": "[{{target}}: не выполнялась]",
+          "loading": "[{{target}}: выполняется…]",
+          "error": "[{{target}}: ошибка]",
+          "noRows": "[{{target}}: нет строк]",
+          "multipleRows": "[{{target}}: {{count}} строк (ожидалась 1)]",
+          "missingColumn": "[{{target}}: столбец \"{{column}}\" не найден]",
+          "ambiguousColumn": "[{{target}}: неоднозначный столбец \"{{column}}\"]",
+          "missingCell": "[{{target}}: не найдена]",
+          "ambiguousCell": "[{{target}}: неоднозначное имя ячейки]",
+          "notSqlCell": "[{{target}}: не SQL-ячейка]",
+          "invalid": "[некорректная ссылка: {{raw}}]",
+          "cellLabel": "Ячейка {{number}}"
+      }
     },
     "querySelection": {
       "title": "Выбрать запрос для выполнения",
@@ -2540,6 +2643,9 @@
       "chartType": "Тип графика",
       "typeBar": "Столбцы",
       "typeLine": "Линии",
+      "typeArea": "Области",
+      "typeScatter": "Точки",
+      "typePie": "Секторы",
       "xAxis": "Ось X",
       "yAxis": "Ось Y",
       "rowNumber": "Номер строки",
@@ -2552,6 +2658,16 @@
       "emptyNoNumericHint": "Для графика нужен хотя бы один числовой столбец. В таблице по-прежнему видны все значения.",
       "emptySingleValueTitle": "Для графика есть только одно значение",
       "emptySingleValueHint": "Добавьте второй столбец для оси X или верните больше строк, чтобы построить их по порядку. Значение видно в таблице.",
+      "emptyScatterNoNumericXTitle": "Для точечной диаграммы нужна числовая ось X",
+      "emptyScatterNoNumericXHint": "Выберите числовой столбец для оси X. Точечная диаграмма сравнивает два числовых столбца, поэтому в результате их должно быть не меньше двух.",
+      "emptyScatterNoPairsTitle": "Ни в одной строке нет значений на обеих осях",
+      "emptyScatterNoPairsHint": "В каждой строке NULL на оси X или на оси Y. Выберите другие столбцы или отфильтруйте NULL.",
+      "emptyPieSeveralValuesTitle": "Круговая диаграмма показывает один столбец значений",
+      "emptyPieSeveralValuesHint": "Выберите один столбец на оси Y.",
+      "emptyPieNotPositiveTitle": "Для круговой диаграммы нужны положительные значения",
+      "emptyPieNotPositiveHint": "Каждый сектор — это доля от общей суммы, поэтому значения не могут быть отрицательными и хотя бы одно должно быть больше нуля. Эти значения можно показать на столбчатой диаграмме.",
+      "emptyPieTooManySlicesTitle": "Слишком много секторов для круговой диаграммы",
+      "emptyPieTooManySlicesHint": "Круговая диаграмма показывает не больше {{max}} секторов. Отфильтруйте или сгруппируйте строки либо используйте столбчатую диаграмму.",
       "showGrid": "Показать таблицу",
       "loadFailed": "Не удалось загрузить диаграмму",
       "retry": "Повторить",
@@ -2670,7 +2786,8 @@
     "noChanges": "Изменений не обнаружено",
     "unsupported": "Драйвер не поддерживается",
     "pkNotSupported": "Этот драйвер поддерживает первичные ключи только при создании таблицы",
-    "requiresExtension": "Требуется расширение: {{ext}}"
+    "requiresExtension": "Требуется расширение: {{ext}}",
+    "unknownSrid": "Система отсчёта (SRID) этого столбца не была прочитана, поэтому его тип нельзя изменить."
   },
   "createIndex": {
     "title": "Создать индекс",
@@ -2725,6 +2842,8 @@
     "exportSuccess": "Диаграмма экспортирована",
     "exportDbml": "Экспортировать как DBML",
     "exportMarkdown": "Экспортировать как Markdown",
+    "exportDot": "Экспортировать как Graphviz (DOT)",
+    "exportHtml": "Экспортировать как HTML",
     "export": "Экспорт",
     "legend": "Легенда",
     "primaryKey": "Первичный ключ",
@@ -3558,55 +3677,6 @@
     "title": "Журнал теста подключения",
     "showLog": "Показать журнал"
   },
-  "migration": {
-    "banner": {
-      "nudge": "Попробуйте новый плагин PostgreSQL — встроенный драйвер PostgreSQL выводится из эксплуатации. Плагин имеет те же функции и обновляется быстрее.",
-      "nudgeWithDate": "Попробуйте новый плагин PostgreSQL — встроенный драйвер PostgreSQL выводится из эксплуатации (предварительно {{date}}). Плагин имеет те же функции и обновляется быстрее.",
-      "offline": "Не удалось загрузить плагин PostgreSQL — повторим при следующем запуске. Проверьте подключение или сеть, если это повторяется.",
-      "reviewConnections": "Просмотреть подключения"
-    },
-    "switchToPlugin": "Перейти на плагин",
-    "switchToBuiltin": "Вернуться к встроенному",
-    "confirm": {
-      "title": "Переключиться на плагин?",
-      "message": "Переключить {{name}} на плагин PostgreSQL? Если подключение активно, оно будет закрыто и переоткрыто через плагин.",
-      "uriMessage": "Переключить {{name}} на плагин PostgreSQL? Строка подключения, сохранённая в keychain, не будет перенесена — потребуется ввести её заново для повторного подключения.",
-      "confirmLabel": "Переключить",
-      "confirmLabelUri": "Переключить и ввести позже",
-      "undoTitle": "Вернуться к встроенному драйверу?",
-      "undoMessage": "Вернуть {{name}} к встроенному драйверу PostgreSQL? Если подключение активно, оно будет закрыто и переоткрыто через встроенный драйвер.",
-      "undoConfirmLabel": "Вернуть"
-    },
-    "toast": {
-      "success": "{{name}} переключено на плагин PostgreSQL.",
-      "connectionFailure": "Не удалось подключиться к {{name}} через плагин: {{error}}",
-      "connectionFailurePreexisting": "Не удалось подключиться к {{name}} ни через один из драйверов: {{error}}. Проблема не в плагине — переключение на плагин сохранено.",
-      "processFailureWithError": "Плагин PostgreSQL не запустился: {{error}}. Это не связано конкретно с {{name}} — подключение не выполнялось.",
-      "processFailure": "Плагин PostgreSQL не запустился. Это не связано конкретно с {{name}} — подключение не выполнялось.",
-      "failed": "Не удалось переключить {{name}} на плагин: {{error}}",
-      "undo": "Отменить",
-      "undoFailed": "Не удалось переключить {{name}} обратно на встроенный драйвер: {{error}}",
-      "reportIssue": "Сообщить о проблеме"
-    },
-    "checklist": {
-      "title": "Просмотреть подключения",
-      "subtitle_one": "{{count}} подключение всё ещё на встроенном драйвере",
-      "subtitle_other": "{{count}} подключений всё ещё на встроенном драйвере",
-      "migrateSelected_one": "Перенести {{count}} выбранное",
-      "migrateSelected_other": "Перенести {{count}} выбранных",
-      "reportThisGap": "Сообщить об этой проблеме",
-      "alreadyReported": "Сообщено",
-      "testing": "Проверка подключения…",
-      "uriWarning": "Строка подключения, сохранённая в keychain, не будет перенесена — потребуется ввести её заново после переноса.",
-      "noGaps": "Нет подключений для просмотра.",
-      "close": "Закрыть",
-      "migratingNotice": "Миграция продолжается, даже если вы закроете это окно.",
-      "gap": {
-        "ssl": "Использует SSL/TLS, пока не поддерживается плагином",
-        "connection_uri": "Использует строку подключения, пока не поддерживается плагином"
-      }
-    }
-  },
   "themePackages": {
     "import": "Импортировать тему",
     "registryMismatch": "Этот пакет относится к другому реестру. Перед обновлением явно измените настроенный реестр.",
@@ -3727,6 +3797,32 @@
     "diff": "Различия проверенного файла",
     "choose": "Выберите скрипт и проверьте различия перед включением в коммит.",
     "message": "Сообщение коммита"
+  },
+  "linkedFolderSearch": {
+    "title": "Поиск в {{name}}",
+    "buttonLabel": "Поиск по папке",
+    "inputPlaceholder": "Поиск по SQL-файлам…",
+    "clearInput": "Очистить поиск",
+    "matchCase": "Учитывать регистр",
+    "matchesSummary": "{{matches}} в {{files}}",
+    "matchesCount_one": "{{count}} совпадение",
+    "matchesCount_few": "{{count}} совпадения",
+    "matchesCount_many": "{{count}} совпадений",
+    "matchesCount_other": "{{count}} совпадений",
+    "filesCount_one": "{{count}} файле",
+    "filesCount_few": "{{count}} файлах",
+    "filesCount_many": "{{count}} файлах",
+    "filesCount_other": "{{count}} файлах",
+    "skippedFiles": "Пропущено: {{count}}",
+    "truncatedWarning": "Результаты обрезаны (достигнут лимит)",
+    "typeToSearch": "Введите запрос для поиска по SQL-файлам этой папки",
+    "noMatchesTitle": "Совпадений не найдено",
+    "noMatchesMessage": "По запросу «{{query}}» ничего не найдено в этой папке.",
+    "resultsListLabel": "Результаты поиска",
+    "openInEditor": "Открыть в редакторе",
+    "selectToPreview": "Выберите совпадение из списка для предпросмотра",
+
+    "linesOmitted": "... {{count}} строк пропущено ..."
   },
   "aiInline": {
     "title": "Встроенное ИИ-дополнение",
@@ -3852,5 +3948,56 @@
     "saveBeforeExport": "Сохраните изменения перед экспортом.",
     "discardTitle": "Отменить несохранённые заметки?",
     "discardMessage": "Изменения в заметках не сохранены. Если закрыть сейчас, они будут потеряны."
+  },
+  "appMenu": {
+    "checkForUpdates": "Проверить обновления…",
+    "settings": "Настройки…",
+    "website": "Сайт Tabularis",
+    "reportIssue": "Сообщить о проблеме…",
+    "discord": "Сообщество в Discord",
+    "newConnection": "Новое подключение…",
+    "openConnections": "Открыть подключения",
+    "commandPalette": "Панель команд",
+    "quickNavigator": "Быстрый навигатор",
+    "searchActions": "Поиск действий",
+    "toggleSidebar": "Показать/скрыть боковую панель",
+    "toggleRightSidebar": "Переключить правую боковую панель"
+  },
+  "serverSessions": {
+    "tabTitle": "Сессии",
+    "title": "Сессии сервера",
+    "searchPlaceholder": "Фильтр по пользователю, хосту, БД или запросу…",
+    "activeOnly": "Только активные",
+    "refresh": "Обновить",
+    "loading": "Загрузка сессий сервера…",
+    "empty": "Активные сессии не найдены.",
+    "currentBadge": "Текущая",
+    "viewFullQuery": "Полный SQL",
+    "cancelQuery": "Отменить запрос",
+    "terminateSession": "Завершить",
+    "readOnlyNotice": "Подключение только для чтения",
+    "readOnlyBlocked": "Заблокировано для подключений только для чтения",
+    "currentSessionWarning": "Это собственная сессия Tabularis. Её прерывание может нарушить текущее подключение.",
+    "columns": {
+      "id": "ID",
+      "user": "Пользователь",
+      "host": "Хост клиента",
+      "database": "База данных",
+      "state": "Состояние",
+      "duration": "Длительность",
+      "statement": "Текущий запрос",
+      "actions": "Действия"
+    },
+    "queryModal": {
+      "title": "Сессия #{{id}} — Текущий запрос"
+    },
+    "confirmCancel": {
+      "title": "Отменить выполняющийся запрос?",
+      "message": "Отменить активный запрос в сессии #{{id}} (пользователь: {{user}})? Сама сессия останется открытой."
+    },
+    "confirmTerminate": {
+      "title": "Завершить сессию сервера?",
+      "message": "Завершить сессию #{{id}} (пользователь: {{user}})? Текущий запрос и соединение будут принудительно закрыты."
+    }
   }
 }

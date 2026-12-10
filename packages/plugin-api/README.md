@@ -81,6 +81,8 @@ when the UI cannot load. It receives `{driver, connectionId, isEditing,
 onConnectionCreated, onClose}`; refresh after import with `onConnectionCreated`,
 then close with `onClose`. Editing keeps host metadata controls and Save.
 
+`connection-modal.actions` adds an optional action to the selected driver’s standard creation form. It receives the driver ID, the current connection name, and an `onConnectionCreated()` callback that refreshes the list and closes the wizard after a successful import.
+
 `connections.actions` mounts provider-owned actions beside Add Connection and supplies
 `onConnectionCreated()`. Use `usePluginAccount(pluginId)` there to store account
 credentials in the host secret store, list safe account metadata, and import a
@@ -103,6 +105,29 @@ and forwards an empty secret object with `context.scope: "account-setup"` to the
 enabled owning plugin. Plugins must allowlist setup methods and return only safe
 metadata; the secret-bearing `account_import` method stays reserved for the host.
 `copyText(text)` uses the host clipboard for installation commands or diagnostics.
+
+`saveFile({data, suggestedName, mimeType?})` (API `0.4.2`) lets the user save
+data the plugin holds, such as a BLOB it displays, as a file. `data` is a `Blob`,
+`ArrayBuffer` or typed array of at most 64 MiB. The desktop app opens its save
+dialog; the browser host first asks the user to confirm the file name and size
+in its own dialog, then starts a download. The plugin frame keeps its
+`allow-scripts`-only sandbox: the host writes the file. Call it from a click
+handler, because the host refuses a save without a recent user interaction in
+the plugin frame, and only one save per frame can be open at a time. The host
+keeps only the base name of `suggestedName`, without folders or control
+characters, shortened to 255 UTF-8 bytes. The promise resolves
+to `true` when the desktop save dialog saved the file or the browser started the
+download, and `false` when the user cancelled the host's confirmation or the
+desktop save dialog. The browser host can't tell whether the browser kept the
+download.
+
+```tsx
+import { saveFile } from "@tabularis/plugin-api";
+
+<button onClick={() => saveFile({ data: bytes, suggestedName: "photo.jpg", mimeType: "image/jpeg" })}>
+  Save image
+</button>
+```
 
 ## Connection-scoped plugin services
 
@@ -137,6 +162,7 @@ assertHostCompat(); // throws if the running Tabularis is older than MIN_HOST_VE
 | `0.3.0`         | `0.3.0` | Sandboxed UI API and callback RPC |
 | `0.4.0`         | `0.4.0` | Secret-field slot callback and fixed Google OAuth exchange |
 | `0.4.1`         | `0.4.1` | Scoped provider accounts, service RPCs, workspaces and native component bridge |
+| `0.4.2`         | `0.4.2` | `saveFile` through the host save dialog or download |
 
 ## Slot reference
 

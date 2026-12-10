@@ -23,6 +23,7 @@ export const SUPPORTED_LANGUAGES = [
     {id: 'tl', label: 'Tagalog'},
     {id: 'pt-BR', label: 'Português (Brasil)'},
     {id: 'vi', label: 'Tiếng Việt'},
+    {id: 'ar', label: 'العربية'},
 ] as const;
 
 export type AppLanguage = 'auto' | (typeof SUPPORTED_LANGUAGES)[number]['id'];

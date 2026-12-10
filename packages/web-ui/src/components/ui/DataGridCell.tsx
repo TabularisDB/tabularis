@@ -13,6 +13,8 @@ import {
     serializePkKey,
     isZebraStripedRow,
     getFrozenCellBackdropClass,
+    FROZEN_COLUMN_BOUNDARY_CLASS,
+    FROZEN_FIELD_BOUNDARY_CLASS,
     type ColumnDisplayInfo,
 } from '@/utils/dataGrid';
 import {isGeometricType} from '@/utils/geometry';
@@ -30,6 +32,7 @@ import type {FormatTone} from '@/utils/conditionalFormatting';
 import {renderDefaultCellContent} from '@/utils/dataGridCell';
 import {FIND_MATCH_CELL_CLASS, type FindMatchState} from '@/utils/gridFind';
 import {resolveResultFontFamily} from '@/utils/settings';
+import type {EditSelection} from '@/utils/bulkCellEdit';
 import {GeometryInput} from './GeometryInput';
 import {DateInput} from './DateInput';
 import {JsonCell} from './JsonCell';
@@ -51,6 +54,11 @@ export interface DataGridCellProps {
     pkVal: string | null;
     isEditing: boolean;
     editingValue: unknown;
+    /**
+     * The editor edits a whole selection instead of this cell alone (#1692):
+     * a plain text input that applies its value to every selected cell.
+     */
+    bulkSelection?: EditSelection;
     isFocused: boolean;
     expandedKind: 'json' | 'text' | null;
     /** Sticky `left` offset while this cell is frozen (#1152), otherwise null. */
@@ -59,6 +67,7 @@ export interface DataGridCellProps {
     findMatch?: FindMatchState;
     /** Sticky `top` offset while this cell's row is frozen (transposed layout, #561). */
     frozenTop?: number | null;
+    isFrozenBoundary: boolean;
     /** Zebra backdrop for a frozen cell; defaults to the row's zebra stripe. */
     isZebra?: boolean;
     /** Width constraint applied to the cell when it isn't being edited. */
@@ -88,11 +97,13 @@ export function DataGridCell({
     pkVal,
     isEditing,
     editingValue,
+    bulkSelection,
     isFocused,
     expandedKind,
     frozenLeft,
     findMatch,
     frozenTop = null,
+    isFrozenBoundary,
     isZebra,
     widthClassName = 'max-w-[300px]',
     className = '',
@@ -117,6 +128,7 @@ export function DataGridCell({
         readonly: readonlyProp,
         nullLabel,
         zebraStripes,
+        cellDensityClass,
         maskedColIndices,
         revealedColIndices,
         revealedCells,
@@ -221,13 +233,12 @@ export function DataGridCell({
             `rcell-${getResultValueType(rawCellValue, colTypeForCell)}`;
     }
 
-    // Frozen first column (#1152), or first row when transposed: sticky, on
-    // an opaque backdrop. Sticky already anchors the inline editor, so the
+    // Frozen fields sit on an opaque backdrop and already anchor the inline editor, so the
     // cell must not switch to `relative` while editing, and its focus mark is
     // an outline because an inset ring would sit under the backdrop.
     const isFrozen = frozenLeft !== null || frozenTop !== null;
     const frozenClass = isFrozen
-        ? `sticky z-[5] ${getFrozenCellBackdropClass({
+        ? `sticky ${isEditing ? 'z-[7]' : 'z-[5]'} ${getFrozenCellBackdropClass({
               isSelected,
               isInsertion,
               isPendingDelete,
@@ -235,6 +246,12 @@ export function DataGridCell({
               formatTone: formatRowTone,
           })}`
         : '';
+    const boundaryClass = isFrozenBoundary
+        ? frozenLeft !== null
+            ? FROZEN_COLUMN_BOUNDARY_CLASS
+            : FROZEN_FIELD_BOUNDARY_CLASS
+        : '';
+    const editingPositionClass = ctx.frozenOffsets.size > 0 ? 'relative z-[4]' : 'relative';
     const focusClass = !isFocused
         ? ''
         : isFrozen
@@ -309,7 +326,7 @@ export function DataGridCell({
                     ? {...style, left: frozenLeft ?? undefined, top: frozenTop ?? undefined}
                     : style
             }
-            className={`px-4 py-1.5 text-sm border-b border-r border-default last:border-r-0 font-result ${isEditing ? (isFrozen ? '' : 'relative') : `whitespace-nowrap truncate ${widthClassName}`} ${frozenClass} ${fkForPreview ? 'cursor-pointer' : 'cursor-text'} ${formatClass ? '' : stateClass} ${selectedColIndices.has(colIndex) || isInRange ? 'bg-accent-primary/15' : ''} ${focusClass} ${FIND_MATCH_CELL_CLASS} ${formatClass} ${className}`}
+            className={`px-4 ${cellDensityClass} text-sm border-b border-r border-default last:border-r-0 font-result ${isEditing ? (isFrozen ? '' : editingPositionClass) : `whitespace-nowrap truncate ${widthClassName}`} ${frozenClass} ${boundaryClass} ${fkForPreview ? 'cursor-pointer' : 'cursor-text'} ${formatClass ? '' : stateClass} ${selectedColIndices.has(colIndex) || isInRange ? 'bg-accent-primary/15' : ''} ${focusClass} ${FIND_MATCH_CELL_CLASS} ${formatClass} ${className}`}
             title={
                 // The hover tooltip would leak the real value of a masked cell.
                 !isEditing && !isMasked ? truncateCellPreview(formattedDisplay).text : ''
@@ -332,6 +349,52 @@ export function DataGridCell({
                 </span>
             ) : isEditing ? (
                 (() => {
+                    if (bulkSelection) {
+                        // The value typed into the grid applies to a whole
+                        // selection (#1692), so the editor is a plain text
+                        // input: the typed text is written as it is.
+                        const selectedCells = bulkSelection.rows.length * bulkSelection.cols.length;
+                        const scopeColumns = bulkSelection.cols
+                            .map((col) => columns[col])
+                            .filter((name): name is string => !!name);
+                        const isSingleCell = selectedCells === 1 && scopeColumns.length === 1;
+                        const editorLabel = isSingleCell
+                            ? t('dataGrid.typeEditValue', {column: scopeColumns[0]})
+                            : t('dataGrid.typeEditValueSelected', {
+                                  count: selectedCells,
+                                  columns: scopeColumns.join(', '),
+                              });
+                        return (
+                            <>
+                                {/* Invisible placeholder to preserve td width */}
+                                <span className="invisible whitespace-nowrap">
+                                    {String(displayValue)}
+                                </span>
+                                <input
+                                    autoCorrect="off"
+                                    autoCapitalize="off"
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                    data-bulk-edit
+                                    aria-label={editorLabel}
+                                    ref={(el) => {
+                                        (
+                                            editInputRef as React.MutableRefObject<HTMLInputElement | null>
+                                        ).current = el;
+                                    }}
+                                    value={String(editingValue ?? '')}
+                                    onChange={(e) =>
+                                        setEditingCell((prev) =>
+                                            prev ? {...prev, value: e.target.value} : null,
+                                        )
+                                    }
+                                    onBlur={handleEditCommit}
+                                    onKeyDown={handleKeyDown}
+                                    className="absolute left-0 top-0 w-full min-w-[80px] max-w-[300px] bg-base text-primary border border-accent-primary rounded shadow-lg px-2 py-1 font-result text-sm z-50 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                />
+                            </>
+                        );
+                    }
                     if (booleanValue !== undefined) {
                         const editingBoolean = parseBooleanValue(editingValue);
                         if (editingBoolean !== undefined) {
@@ -342,7 +405,6 @@ export function DataGridCell({
                                     nullLabel={nullLabel}
                                     nullable={nullableColumns?.includes(colName)}
                                     disabled={booleanDisabled}
-                                    autoFocus
                                     onBlur={handleEditCommit}
                                     onKeyDown={handleKeyDown}
                                     onChange={(next) =>
