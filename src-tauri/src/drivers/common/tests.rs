@@ -224,6 +224,14 @@ fn test_returns_result_set_for_dml_with_returning() {
 }
 
 #[test]
+fn test_returns_result_set_for_sqlite_brackets_and_positional_parameters() {
+    assert!(!returns_result_set("UPDATE t SET [before RETURNING after] = 1"));
+    assert!(!returns_result_set("UPDATE t SET x = ([before ) RETURNING after])"));
+    assert!(returns_result_set("UPDATE t SET x=?RETURNING x"));
+    assert!(returns_result_set("UPDATE t SET x=?1RETURNING x"));
+}
+
+#[test]
 fn test_strip_leading_sql_comments_unterminated() {
     assert_eq!(strip_leading_sql_comments("-- only comment"), "");
     assert_eq!(strip_leading_sql_comments("/* never closed"), "");

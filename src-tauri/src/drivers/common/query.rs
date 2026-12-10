@@ -52,7 +52,7 @@ pub fn strip_leading_sql_comments_for(query: &str, hash_comments: bool) -> &str 
     s
 }
 
-/// Returns true if a statement's leading keyword produces a row stream.
+/// Returns true if a SQLite statement produces a row stream.
 /// Used by drivers to pick between the fetch-rows path and the
 /// execute-and-collect-affected-rows path so INSERT/UPDATE/DELETE no
 /// longer hardcode `affected_rows: 0`.
@@ -71,12 +71,16 @@ pub fn strip_leading_sql_comments_for(query: &str, hash_comments: bool) -> &str 
 /// path: the fetch path stops reading at the editor's row limit, after the
 /// cursor has already moved past every fetched row.
 pub fn returns_result_set(query: &str) -> bool {
-    returns_result_set_for(query, false)
+    classify_result_set(query, false, true)
 }
 
 /// [`returns_result_set`] for a driver whose resolved syntax has `#` line
 /// comments (`hash_comments`), so `# note\nSELECT 1` still fetches rows.
 pub fn returns_result_set_for(query: &str, hash_comments: bool) -> bool {
+    classify_result_set(query, hash_comments, false)
+}
+
+fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) -> bool {
     let body = strip_leading_sql_comments_for(query, hash_comments);
     let head = body
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
@@ -100,7 +104,9 @@ pub fn returns_result_set_for(query: &str, hash_comments: bool) -> bool {
                     hash_comments,
                     line_comment_requires_space: hash_comments,
                     backslash_escapes: hash_comments,
+                    negative_limit_unbounded: false,
                 },
+                sqlite_syntax,
             )
         }
         _ => false,
@@ -111,8 +117,8 @@ pub fn returns_result_set_for(query: &str, hash_comments: bool) -> bool {
 /// token, not one inside a comment, a string, a quoted name or a
 /// parenthesized subquery. The keyword may touch punctuation
 /// (`RETURNING*`), so only the leading word of a token is compared.
-fn has_returning_clause(statement: &str, rules: ScanRules) -> bool {
-    tokenize_sql_with_pos(statement, rules)
+fn has_returning_clause(statement: &str, rules: ScanRules, sqlite_syntax: bool) -> bool {
+    tokenize_sql_with_syntax(statement, rules, sqlite_syntax)
         .iter()
         .any(|(token, _)| {
             let word_end = token
@@ -313,6 +319,21 @@ fn comment_end(chars: &[(usize, char)], i: usize, rules: ScanRules) -> Option<us
 /// its starting byte offset so callers can slice the original input
 /// instead of rebuilding it from tokens.
 fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
+    tokenize_sql_with_syntax(sql, rules, false)
+}
+
+fn sqlite_bracket_end(chars: &[(usize, char)], start: usize) -> usize {
+    chars[start + 1..]
+        .iter()
+        .position(|&(_, ch)| ch == ']')
+        .map_or(chars.len(), |offset| start + offset + 2)
+}
+
+fn tokenize_sql_with_syntax(
+    sql: &str,
+    rules: ScanRules,
+    sqlite_syntax: bool,
+) -> Vec<(String, usize)> {
     let mut tokens: Vec<(String, usize)> = Vec::new();
     let chars: Vec<(usize, char)> = sql.char_indices().collect();
     let len = chars.len();
@@ -329,6 +350,25 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
 
         // A quote or parenthesis inside a comment must not open a token.
         if let Some(end) = comment_end(&chars, i, rules) {
+            i = end;
+            continue;
+        }
+
+        if sqlite_syntax && matches!(c, '[' | '?') {
+            let end = if c == '[' {
+                sqlite_bracket_end(&chars, i)
+            } else {
+                // SQLite's positional parameters are `?` and `?NNN`.
+                i + 1
+                    + chars[i + 1..]
+                        .iter()
+                        .take_while(|(_, ch)| ch.is_ascii_digit())
+                        .count()
+            };
+            tokens.push((
+                chars[i..end].iter().map(|&(_, ch)| ch).collect(),
+                start_byte,
+            ));
             i = end;
             continue;
         }
@@ -351,6 +391,12 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                     continue;
                 }
                 let ch = chars[i].1;
+                if sqlite_syntax && ch == '[' {
+                    let end = sqlite_bracket_end(&chars, i);
+                    token.extend(chars[i..end].iter().map(|&(_, ch)| ch));
+                    i = end;
+                    continue;
+                }
                 token.push(ch);
                 if ch == '(' {
                     depth += 1;
@@ -390,6 +436,7 @@ fn tokenize_sql_with_pos(sql: &str, rules: ScanRules) -> Vec<(String, usize)> {
                 || ch == '\''
                 || ch == '"'
                 || ch == '`'
+                || (sqlite_syntax && matches!(ch, '[' | '?'))
                 || comment_end(&chars, i, rules).is_some()
             {
                 break;
