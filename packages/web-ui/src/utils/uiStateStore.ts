@@ -81,6 +81,11 @@ export const UI_STATE_KEYS = {
         key: 'tabularis:table-layouts',
         parseLegacy: (): undefined => undefined,
     },
+    // Saved structured filter presets of every table (see utils/filterPresets).
+    filterPresets: {
+        key: 'tabularis:filter-presets',
+        parseLegacy: (): undefined => undefined,
+    },
 } satisfies Record<string, UiStateKeyDefinition<unknown>>;
 
 const DEFINITIONS: UiStateKeyDefinition<unknown>[] = Object.values(UI_STATE_KEYS);
