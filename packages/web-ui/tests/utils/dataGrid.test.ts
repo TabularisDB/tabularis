@@ -46,7 +46,6 @@ import {
     MAX_SELECTION_SUMMARY_VALUE_LENGTH,
     MAX_SELECTION_SUMMARY_PARSE_CHARACTERS,
 } from '@/utils/dataGrid';
-import type {DriverCapabilities} from '@/types/plugins';
 import {rowsToCSV, rowsToCSVWithHeaders} from '@/utils/clipboard';
 
 describe('createDataGridResultCommands', () => {

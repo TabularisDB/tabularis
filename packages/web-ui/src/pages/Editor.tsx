@@ -4226,8 +4226,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 activeCapabilities ?? activeDriver,
                 activeTab.result?.columns ?? [],
             );
+            if (newSort === currentSort) return;
 
-            if (additive && keyboardColumnIndex !== undefined && newSort !== currentSort) {
+            if (additive && keyboardColumnIndex !== undefined) {
                 pendingSortFocusRef.current = {
                     tabId: activeTab.id,
                     sortClause: newSort,

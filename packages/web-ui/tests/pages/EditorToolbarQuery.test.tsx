@@ -19,6 +19,7 @@ import type {ComponentProps} from 'react';
 import {SettingsContext, DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {PluginSlotContext} from '@/contexts/PluginSlotContext';
 import type {SlotComponentProps} from '@/types/pluginSlots';
+import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
 
 // Captures the `onRunQuery` prop the Editor passes to TableToolbar so the test
 // can drive it directly, exercising the real `runToolbarQuery` callback
@@ -177,6 +178,9 @@ vi.mock('@/components/ui/DataGrid', () => ({
         onLoadColumnStats,
         onFilterByValue,
         onSort,
+        onPendingChange,
+        pendingChanges,
+        sortClause,
         columns,
     }: {
         ref: Ref<DataGridCommandTarget>;
@@ -185,6 +189,9 @@ vi.mock('@/components/ui/DataGrid', () => ({
         onLoadColumnStats?: LoadColumnStats;
         onFilterByValue?: FilterByValue;
         onSort?: SortColumn;
+        onPendingChange?: ComponentProps<typeof DataGridType>['onPendingChange'];
+        pendingChanges?: Tab['pendingChanges'];
+        sortClause?: Tab['sortClause'];
         columns: string[];
     }) {
         const [editing, setEditing] = useState(false);
@@ -217,6 +224,11 @@ vi.mock('@/components/ui/DataGrid', () => ({
         return (
             <div ref={gridRef} tabIndex={-1} data-testid="grid" style={{overflow: 'auto'}}>
                 <span>{JSON.stringify(data)}</span>
+                <span data-testid="grid-sort-clause">{sortClause}</span>
+                <span data-testid="grid-pending-changes">{JSON.stringify(pendingChanges)}</span>
+                <button onClick={() => onPendingChange?.({id: 1}, 'name', 'Edited Alice')}>
+                    Stage name edit
+                </button>
                 {onSort &&
                     columns.map((column, index) => (
                         <button
@@ -617,6 +629,57 @@ describe('focus after additive keyboard sorting', () => {
             finish({...result, rows: [[1, 'Alice']]});
         });
     };
+
+    it('preserves a staged edit when a header sort declines to change the clause', async () => {
+        const {capabilities, driver} = mocks;
+        const saveState = vi.spyOn(uiStateStore, 'set');
+        const layoutWrites = () =>
+            saveState.mock.calls.filter(([key]) => key === UI_STATE_KEYS.tableLayouts.key);
+        const sortClause = 'name ASC, /*!80000 id DESC */';
+        const stagedEdit = {
+            '{"id":1}': {pkOriginalValue: {id: 1}, changes: {name: 'Edited Alice'}},
+        };
+
+        try {
+            mocks.capabilities = {schemas: false, sql_dialect: 'mysql', identifier_quote: '`'};
+            mocks.driver = 'mysql';
+            render(<Harness initialTabs={[{...tab(), sortClause}]} />);
+            fireEvent.click(screen.getByRole('button', {name: 'Stage name edit'}));
+            expect(screen.getByTestId('grid-pending-changes').textContent).toBe(
+                JSON.stringify(stagedEdit),
+            );
+
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', {name: 'Sort id'}), {shiftKey: true});
+            });
+
+            expect(executeQueryCalls()).toHaveLength(0);
+            expect(layoutWrites()).toHaveLength(0);
+            expect(screen.getByTestId('grid-pending-changes').textContent).toBe(
+                JSON.stringify(stagedEdit),
+            );
+            expect(screen.getByTestId('grid-sort-clause').textContent).toBe(sortClause);
+
+            // The executable term names id, so the visible name key can still change direction.
+            const changedSort = 'name DESC, /*!80000 id DESC */';
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', {name: 'Sort name'}), {shiftKey: true});
+            });
+
+            const calls = executeQueryCalls();
+            expect(calls).toHaveLength(1);
+            expect(calls[0][1]).toMatchObject({
+                page: 1,
+                query: expect.stringContaining(`ORDER BY ${changedSort}`),
+            });
+            expect(layoutWrites()).toHaveLength(1);
+            await completeSort();
+            expect(screen.getByTestId('grid-sort-clause').textContent).toBe(changedSort);
+        } finally {
+            saveState.mockRestore();
+            Object.assign(mocks, {capabilities, driver});
+        }
+    });
 
     it('restores the same button through add, direction change and removal', async () => {
         render(<Harness initialTabs={[tab()]} />);
