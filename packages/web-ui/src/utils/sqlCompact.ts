@@ -161,7 +161,14 @@ export function compactSql(sql: string, dialect?: DialectInput, range?: CompactS
                 case 'lineComment': {
                     const block = lineCommentAsBlock(text);
                     owe(' ');
-                    if (block !== '') {
+                    if (block === '') break;
+                    if (state.delimiter.length > 0 && block.startsWith(state.delimiter)) {
+                        // The delimiter is read before comments, so a `/`
+                        // delimiter would split the statement at `/*`: keep
+                        // the comment as written, with its line break.
+                        emit(text.trimEnd());
+                        owe('\n');
+                    } else {
                         emit(block);
                         owe(' ');
                     }

@@ -205,6 +205,15 @@ describe('sqlCompact', () => {
                     'DELIMITER $$\nCREATE PROCEDURE p() BEGIN SELECT 1; END$$\nDELIMITER ;',
                 );
             });
+
+            it('should keep a line comment as written when its block form would start with the delimiter', () => {
+                expect(compactSql('DELIMITER /\nSELECT 1 -- note\n, 2/', 'mysql')).toBe(
+                    'DELIMITER /\nSELECT 1 -- note\n, 2/',
+                );
+                expect(compactSql('DELIMITER $$\nSELECT 1 -- note\n, 2$$', 'mysql')).toBe(
+                    'DELIMITER $$\nSELECT 1 /* note */ , 2$$',
+                );
+            });
         });
 
         describe('string concatenation', () => {

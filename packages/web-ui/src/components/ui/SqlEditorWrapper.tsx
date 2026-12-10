@@ -24,7 +24,7 @@ import {
     type Statement,
 } from '@/utils/sqlSplitter';
 import {formatSql} from '@/utils/sqlFormat';
-import {COMPACT_SQL_ACTION_ID, compactSql} from '@/utils/sqlCompact';
+import {COMPACT_SQL_ACTION_ID, compactSql, type CompactSqlRange} from '@/utils/sqlCompact';
 import {toSqlList} from '@/utils/editor';
 import {getSqlInvisibleCharacterEdits} from '@/utils/sqlInvisibleCharacters';
 import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
@@ -664,10 +664,11 @@ const SqlEditorInternal = ({
                 }
                 // Each range is read in the whole document, so a selection
                 // inside a string or next to unselected code keeps its meaning.
+                // Selections that touch are compacted as one range: on their
+                // own, both would drop the whitespace at the shared edge.
                 const sql = model.getValue();
-                const edits = ranges.flatMap((range) => {
-                    const original = model.getValueInRange(range);
-                    const text = compactSql(sql, dialectRef.current, {
+                const spans = ranges
+                    .map((range) => ({
                         start: model.getOffsetAt({
                             lineNumber: range.startLineNumber,
                             column: range.startColumn,
@@ -676,8 +677,26 @@ const SqlEditorInternal = ({
                             lineNumber: range.endLineNumber,
                             column: range.endColumn,
                         }),
-                    });
-                    return text === original ? [] : [{range, text, forceMoveMarkers: true}];
+                    }))
+                    .sort((a, b) => a.start - b.start)
+                    .reduce<CompactSqlRange[]>((merged, span) => {
+                        const last = merged[merged.length - 1];
+                        if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+                        else merged.push(span);
+                        return merged;
+                    }, []);
+                const edits = spans.flatMap((span) => {
+                    const text = compactSql(sql, dialectRef.current, span);
+                    if (text === sql.slice(span.start, span.end)) return [];
+                    const start = model.getPositionAt(span.start);
+                    const end = model.getPositionAt(span.end);
+                    const range = {
+                        startLineNumber: start.lineNumber,
+                        startColumn: start.column,
+                        endLineNumber: end.lineNumber,
+                        endColumn: end.column,
+                    };
+                    return [{range, text, forceMoveMarkers: true}];
                 });
                 if (edits.length === 0) return;
                 ed.pushUndoStop();

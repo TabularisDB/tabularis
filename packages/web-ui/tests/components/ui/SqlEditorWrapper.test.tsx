@@ -862,6 +862,19 @@ describe('SqlEditorWrapper', () => {
             expect(replaced()).toEqual([['SELECT\n  ', 'SELECT ']]);
         });
 
+        it('compacts touching selections as one range so their tokens stay apart', () => {
+            const action = registerCompactAction('postgres');
+            const sql = 'SELECT \n  id FROM t;';
+            const {ed, replaced} = compactEditor(sql, 0, [
+                {startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 8},
+                {startLineNumber: 1, startColumn: 8, endLineNumber: 2, endColumn: 3},
+            ]);
+
+            action.run(ed);
+
+            expect(replaced()).toEqual([['SELECT \n  ', 'SELECT ']]);
+        });
+
         it('leaves already compact SQL untouched', () => {
             const action = registerCompactAction('postgres');
             const {ed} = compactEditor('SELECT 1 FROM t;', 3);
