@@ -94,8 +94,10 @@ pub enum MissingDatabaseAction {
     TearDownSession,
 }
 
-/// `missing` is compared to the saved selection, not to a live server list.
+/// `missing` is compared to the session selection, not to a live server list.
 /// An incomplete privilege-limited catalog must not be what decides this.
+/// The session selection is the reduced one kept after a failed persist, when
+/// that exists, and the saved record otherwise.
 pub fn missing_database_action(
     selection: &DatabaseSelection,
     missing: &str,
@@ -219,7 +221,9 @@ pub async fn note_missing_database(
             return;
         }
     };
-    let action = missing_database_action(&saved.params.database, database);
+    let mut selection = saved.params.database.clone();
+    apply_live_selection(runtime, connection_id, &mut selection);
+    let action = missing_database_action(&selection, database);
     // Tests park here so two prunes can both snapshot the selection before
     // either one writes it.
     #[cfg(test)]
