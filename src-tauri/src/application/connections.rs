@@ -2516,9 +2516,12 @@ const SELECTION_UNCHANGED: &str = "selected database was not changed";
 ///
 /// The name is taken off the list read under that lock, not off a list
 /// computed earlier. Two concurrent drops therefore cannot write back a
-/// snapshot that still contains the other dropped database. The reduced
-/// selection is remembered for the live session before the write, so a failed
-/// write still leaves recovery and health checks on the databases that remain.
+/// snapshot that still contains the other dropped database. When a previous
+/// prune failed to persist, that list is the reduced selection kept for the
+/// live session; the file still contains the database that was already
+/// dropped, and starting from the file would put it back. The reduced
+/// selection is remembered before the write, so a failed write still leaves
+/// recovery and health checks on the databases that remain.
 pub(crate) async fn remove_selected_database(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
@@ -2537,13 +2540,15 @@ pub(crate) async fn remove_selected_database(
             .iter_mut()
             .find(|connection| connection.id == connection_id)
             .ok_or_else(|| "Connection not found".to_string())?;
-        let current = connection.params.database.as_vec();
-        if !current.iter().any(|name| name == &missing) {
+        let mut current = connection.params.database.clone();
+        super::missing_database::apply_live_selection(runtime, connection_id, &mut current);
+        let selected = current.as_vec();
+        if !selected.iter().any(|name| name == &missing) {
             outcome = Some(RemovedDatabase::AlreadyAbsent);
             return Err(SELECTION_UNCHANGED.to_string());
         }
-        let removed_was_primary = connection.params.database.primary() == missing;
-        let remaining: Vec<String> = current
+        let removed_was_primary = current.primary() == missing;
+        let remaining: Vec<String> = selected
             .into_iter()
             .filter(|name| name != &missing)
             .collect();

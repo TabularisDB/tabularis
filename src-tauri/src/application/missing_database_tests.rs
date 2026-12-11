@@ -270,6 +270,36 @@ async fn a_failed_prune_keeps_the_reduced_selection_for_the_live_session() {
 }
 
 #[tokio::test]
+async fn a_later_drop_does_not_restore_a_database_whose_prune_failed_to_persist() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    save(&runtime, selection_of(&["app", "analytics", "orders"]));
+    let state = Arc::new(ApplicationState::default());
+    crate::application::connections::connections_file_read_hooks::fail_next_write(
+        &runtime.paths.connections_file(),
+    );
+
+    note_missing_database(&runtime, &state, None, "conn", "app").await;
+
+    assert_eq!(
+        stored_database(&runtime),
+        selection_of(&["app", "analytics", "orders"])
+    );
+    assert_eq!(
+        session_database(&runtime, "conn"),
+        selection_of(&["analytics", "orders"])
+    );
+
+    note_missing_database(&runtime, &state, None, "conn", "analytics").await;
+
+    assert_eq!(
+        session_database(&runtime, "conn"),
+        selection_of(&["orders"])
+    );
+    assert_eq!(stored_database(&runtime), selection_of(&["orders"]));
+}
+
+#[tokio::test]
 async fn disconnect_drops_the_live_selection_and_uses_the_saved_connection() {
     let temp = tempfile::tempdir().unwrap();
     let runtime = runtime_in(temp.path());
