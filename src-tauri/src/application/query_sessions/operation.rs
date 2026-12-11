@@ -212,7 +212,7 @@ pub(super) fn finish(
         return outcome.schema.changed || outcome.schema.changed_before_boundary;
     };
     end(session, &operation);
-    let announce = settle_schema(session, &outcome);
+    let announce = settle_schema(session, &operation, &outcome);
     if session.release_when_idle {
         // The tab is gone and was told so: the session only waits to go.
         release_if_idle(&mut sessions, &operation.key);
@@ -234,8 +234,20 @@ pub(super) fn finish(
 
 /// Fold the operation's schema change into what the session holds back,
 /// reading an unknown transaction state as [`record_latest`] does.
-fn settle_schema(session: &mut Session, outcome: &Outcome) -> bool {
-    let in_transaction = outcome.in_transaction.unwrap_or(session.manual_commit);
+///
+/// A late report settles against the state recorded since: when the
+/// transaction it ran in has ended, its change is visible and goes out at
+/// once, without touching what a newer transaction holds.
+fn settle_schema(session: &mut Session, operation: &SessionOperation, outcome: &Outcome) -> bool {
+    let late = operation.ticket <= session.applied;
+    if late && operation.generation != session.generation {
+        return outcome.schema.changed || outcome.schema.changed_before_boundary;
+    }
+    let in_transaction = if late {
+        session.in_transaction
+    } else {
+        outcome.in_transaction.unwrap_or(session.manual_commit)
+    };
     let settled = super::super::schema_changes::settle_run(
         session.pending_schema_change,
         outcome.schema,

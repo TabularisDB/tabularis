@@ -1627,11 +1627,14 @@ async fn a_commit_is_recorded_when_its_caller_stops_waiting() {
     })
     .await;
     assert!(recorded.is_ok(), "the commit's outcome is recorded");
-    assert_eq!(
-        Arc::strong_count(&admission),
-        1,
-        "and gives its admission back"
-    );
+    // The task drops its lease just after it publishes the state.
+    let released = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while Arc::strong_count(&admission) > 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(released.is_ok(), "and gives its admission back");
     assert!(
         register(owner, "commit-db", "tab", held.driver.clone(), true).is_ok(),
         "the tab takes new runs once the commit ended"
@@ -1824,6 +1827,60 @@ fn an_unknown_state_keeps_the_change_of_a_manual_commit_transaction_held() {
         |_| {}
     ));
     forget(owner);
+}
+
+#[test]
+fn a_late_report_from_an_ended_transaction_is_announced_at_once() {
+    let (owner, tab, _held) = tab_session("late-db");
+    assert!(!settle_schema_change(
+        owner,
+        "late-db",
+        &tab,
+        false,
+        Some(true)
+    ));
+    // CREATE TABLE and COMMIT overlap; the COMMIT reports first.
+    let ddl = run(owner, "late-db", &tab, sqlite(), false);
+    let commit = overlapping(&ddl, false);
+    assert!(!operation::finish(
+        commit,
+        finished(Some(false), false),
+        |_| {}
+    ));
+    assert!(
+        operation::finish(ddl, finished(Some(true), true), |_| {}),
+        "the transaction it ran in has ended, so the table is visible"
+    );
+    assert!(
+        !settle_schema_change(owner, "late-db", &tab, false, Some(false)),
+        "nothing stays held for a transaction that ended"
+    );
+    take_matching(owner, Some("late-db"), None);
+}
+
+#[test]
+fn a_late_report_in_the_open_transaction_stays_held() {
+    let (owner, tab, _held) = tab_session("late-open-db");
+    assert!(!settle_schema_change(
+        owner,
+        "late-open-db",
+        &tab,
+        false,
+        Some(true)
+    ));
+    let ddl = run(owner, "late-open-db", &tab, sqlite(), false);
+    let select = overlapping(&ddl, false);
+    assert!(!operation::finish(
+        select,
+        finished(Some(true), false),
+        |_| {}
+    ));
+    assert!(!operation::finish(ddl, finished(Some(true), true), |_| {}));
+    assert!(
+        settle_schema_change(owner, "late-open-db", &tab, false, Some(false)),
+        "the commit releases the late change"
+    );
+    take_matching(owner, Some("late-open-db"), None);
 }
 
 /// Start a Commit or a Rollback on the tab session.
