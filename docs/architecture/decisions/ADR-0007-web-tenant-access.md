@@ -58,9 +58,15 @@ Revoking a grant (`DELETE /api/v1/provisioning/grants`) or **narrowing** an exis
 
 When a `PUT` narrows a grant (for example, from `["app_prod", "reporting"]` to `["app_prod"]`), connection-scoped teardown resets in-flight tasks and pinned tab/transaction sessions on that connection (so no session can retain state or `USE` context on the dropped database), while keeping the user's `tabularis_session` cookie valid, leaving other granted connections untouched, and keeping the retained database (`app_prod`) immediately usable for new RPCs and fresh tab sessions once the WebSocket reconnects.
 
-To close both the authorization-to-registration race and the recheck-to-dispatch window without holding locks across async I/O, every connection-scoped task registers its abort handle and shared `AtomicBool` cancellation flag **before** checking the grant under the `AccessGrantStore` read lock, and checks that cancellation flag immediately before initiating the driver call. Because revocation commits the grant update and marks registered handles cancelled inside the `AccessGrantStore` write lock before returning, no task can pass the final check and start driver work after revocation commits; if revoked or cancelled in the gap, the task deregisters its handle and fails with `403 tenant_access_denied` without starting database work.
+**Admission point.** A connection-scoped request counts as *admitted* at exactly one point: its final authorization check, made while holding the `AccessGrantStore` read lock. Under that read lock the task confirms that its grant still covers the connection ID and effective database, confirms that its cancellation flag is unset, and records the current grant epoch on its registered handle. The task registers its abort handle and shared `AtomicBool` cancellation flag **before** this check, so the revocation sweep sees every task that can still be admitted. Revocation commits under the write lock, so each request is either admitted before the commit or sees the revoked grant (or its set flag), deregisters its handle, and fails with `403 tenant_access_denied` without starting database work.
 
-Every subsequent RPC for a revoked connection or dropped database fails immediately with `403 tenant_access_denied`. Only operations already dispatched to the database server before revocation are outside this guarantee and may continue running server-side; urgent revocation still requires revoking the database account.
+Nothing holds a lock between admission and the driver call, because that would hold a lock across async I/O. An admitted task can therefore pause and initiate its driver call after revocation commits. The task checks its cancellation flag again just before the driver call, which narrows that window but is not part of the guarantee. Work admitted before the commit is covered by teardown instead: its task is aborted at its next await point, its pinned sessions are released, and its RPC returns `403 tenant_access_denied`.
+
+The operator-facing guarantee follows from the admission point:
+
+- A request that is not admitted by the time a revocation or narrowing commits never reaches the driver. Every subsequent RPC for a revoked connection or dropped database fails with `403 tenant_access_denied`.
+- A request admitted before the commit may still start its driver call after the commit. Teardown aborts it and awaits the release of its pinned sessions, but a statement the driver has already sent can keep running on the database server until it finishes or the server stops it.
+- Urgent revocation still requires revoking or rotating the database account.
 
 ### 6. Event and audit boundaries
 
@@ -74,7 +80,7 @@ Database read/write enforcement remains the responsibility of restricted databas
 - Adding any new RPC command requires an explicit tenant-scope classification at compile time.
 - Milestone 1 delivers end-to-end sign-in, assigned connection access, database-target scoping, and live revocation while failing closed on shared workspace features (saved queries, history, notebooks, UI state) until Milestone 2 adds per-tenant storage.
 - Connection pools remain keyed by connection ID; sharing one provisioned connection across multiple tenants with different database credentials is discouraged, so operators should provision separate connections per tenant.
-- Adversarial cross-tenant integration tests (two tenants, direct RPC bypass, database-override and schema-routing escape, two-endpoint table transfer escape, cookie identity switch, live revocation via `DELETE`, and live grant narrowing via `PUT`) are required before the feature ships.
+- Adversarial cross-tenant integration tests (two tenants, direct RPC bypass, database-override and schema-routing escape, two-endpoint table transfer escape, cookie identity switch, live revocation via `DELETE`, live grant narrowing via `PUT`, and revocation that commits between a request's admission and its driver call) are required before the feature ships.
 
 ## Rejected alternatives
 
