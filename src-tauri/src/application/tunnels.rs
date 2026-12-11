@@ -916,7 +916,9 @@ pub(crate) fn resolve_ssm_params(params: &ConnectionParams) -> Result<Connection
                 "Discarding dead SSM tunnel on port {}; the session ended",
                 tunnel.local_port
             );
-            tunnels.remove(&map_key);
+            if let Some(dead) = tunnels.remove(&map_key) {
+                dead.forget_if_ended();
+            }
         }
     }
 
@@ -937,10 +939,13 @@ pub(crate) fn resolve_ssm_params(params: &ConnectionParams) -> Result<Connection
     let local_port = tunnel.local_port;
     log::info!("SSM tunnel created successfully on port {}", local_port);
 
-    crate::ssm_tunnel::get_tunnels()
+    let displaced = crate::ssm_tunnel::get_tunnels()
         .lock()
         .unwrap()
         .insert(map_key, tunnel);
+    if let Some(displaced) = displaced {
+        displaced.forget_if_ended();
+    }
 
     let mut new_params = params.clone();
     new_params.ssm_enabled = Some(false);

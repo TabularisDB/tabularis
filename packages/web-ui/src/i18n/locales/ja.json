@@ -133,7 +133,22 @@
     "description": "この接続への書き込みをブロックします。有効な間は起動スクリプトを実行しません。",
     "unsupported": "このドライバーは保護された読み取り専用クエリに対応していません。",
     "writeBlocked": "この接続は読み取り専用です。書き込みを許可するには接続設定でこのモードを無効にしてください。",
-    "banner": "{{name}} — 読み取り専用"
+    "banner": "{{name}} — 読み取り専用",
+    "allowWrites": "書き込みを許可",
+    "durationLabel": "時間",
+    "duration1": "1分",
+    "duration5": "5分",
+    "duration15": "15分",
+    "confirmTitle": "一時的に書き込みを許可",
+    "confirmBody": "書き込みはこのウィンドウだけです。保存された接続は読み取り専用のままです。時間が終わると追加のセッションは閉じますが、クエリまたはトランザクションが開いている間は閉じません。",
+    "confirmProduction": "これは本番の接続です。書き込みの確認は引き続き表示されます。",
+    "confirmAction": "書き込みを許可",
+    "lockNow": "今すぐロック",
+    "unlockedBanner": "{{name}} — 書き込み可 ({{time}})",
+    "heldBanner": "{{name}} — 実行中のクエリまたは未完了のトランザクションのためロック待ち",
+    "rollbackAndLock": "ロールバックしてロック",
+    "heldHint": "実行中のクエリまたは開いているトランザクションが書き込みを維持しています。ロックするにはクエリを停止するか、トランザクションをロールバックしてください。",
+    "closeDialog": "閉じる"
   },
   "textStats": {
     "characters": "文字数: {{count}}",
@@ -557,6 +572,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "接続 URL としてコピー",
+    "connectionUrlCopied": "接続 URL をコピーしました（パスワードは含まれません）",
+    "connectionUrlCopiedTunnel": "接続 URL をコピーしました（パスワードは含まれません）。{{tunnel}} トンネルは URL に含まれません。URL はトンネルから到達するデータベースを指します。",
+    "connectionUrlCopyFailed": "接続 URL をコピーできませんでした",
     "title": "接続",
     "addConnection": "接続を追加",
     "deprecated": "非推奨",
@@ -873,6 +892,8 @@
       "rowDensityCompact": "コンパクト",
       "defaultSortDirection": "デフォルトの並び替え方向",
       "defaultSortDirectionDesc": "列ヘッダーを初めてクリックしたときの初期並び替え順序。",
+      "rememberTableLayout": "テーブルレイアウトを記憶",
+      "rememberTableLayoutDesc": "テーブルを再度開いたときに、非表示の列、列幅、並び替え、構造化フィルターを復元します。",
       "sortAscending": "昇順",
       "sortDescending": "降順"
     },
@@ -1231,12 +1252,6 @@
               "label": "タイムゾーン",
               "description": "接続後に MySQL に送信するセッションタイムゾーンです。"
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "プール最大サイズ",
-              "description": "プールに保持する PostgreSQL 接続の最大数です。"
-            }
           }
         }
       },
@@ -1260,6 +1275,7 @@
       "runQueryEditor": "クエリを実行 (エディタ内)",
       "runAll": "すべてのステートメントを実行",
       "runAllEditor": "すべてのステートメントを実行 (エディタ内)",
+      "runStatementAndAdvance": "ステートメントを実行して次へ移動 (エディタ内)",
       "tabSwitcher": "タブを切り替え",
       "copySelection": "選択範囲をコピー",
       "toggleSidebar": "サイドバーを切り替え",
@@ -1736,7 +1752,9 @@
     "waiting": "セキュリティキーを待っています — タッチして確認してください。"
   },
   "dateInput": {
-    "useShownValue": "この値を使用"
+    "useShownValue": "この値を使用",
+    "day": "日",
+    "month": "月"
   },
   "dataGrid": {
     "jumpToColumn": "列に移動",
@@ -1812,8 +1830,17 @@
     "exportedRows": "{{count}} 行をエクスポートしました",
     "selectColumn": "列を選択",
     "deselectColumn": "列の選択を解除",
-    "freezeFirstColumn": "最初の列を固定",
-    "unfreezeFirstColumn": "最初の列の固定を解除",
+    "freezeThroughColumn": "この列まで固定",
+    "unfreezeColumns": "列の固定を解除",
+    "freezeThroughRow": "この行まで固定",
+    "unfreezeRows": "行の固定を解除",
+    "columnOrder": {
+      "moveLeft": "カラムを左へ移動",
+      "moveRight": "カラムを右へ移動",
+      "moveUp": "フィールドを上へ移動",
+      "moveDown": "フィールドを下へ移動",
+      "reset": "カラムの順序をリセット"
+    },
     "columnVisibility": {
       "hideColumn": "カラムを非表示",
       "hideColumns_one": "{{count}} 個のカラムを非表示",
@@ -1830,9 +1857,8 @@
       "hiddenLabel_one": "{{count}} 個の非表示カラム",
       "hiddenLabel_other": "{{count}} 個の非表示カラム"
     },
-    "freezeFirstRow": "最初の行を固定",
-    "unfreezeFirstRow": "最初の行の固定を解除",
     "resetColumnWidths": "列幅をリセット",
+    "resetLayout": "レイアウトをリセット",
     "copySelectedColumns": "選択した列をコピー（{{count}}）",
     "copyRangeN": "範囲をコピー（{{rows}}×{{cols}}）",
     "copyAllRows": "すべてコピー（{{count}}）",
@@ -1851,6 +1877,14 @@
     "editSelectionNoKey": "主キーなし",
     "editSelectionNoChange": "選択範囲に変更する内容はありません",
     "editedCells": "{{count}} 個のセルを編集しました",
+    "typedEditTypeMismatch": "値「{{value}}」は列 {{columns}} の型に一致しません",
+    "typeEditValue": "列 {{column}} の値",
+    "typeEditValueSelected": "選択された {{count}} 個のセルの値（列: {{columns}}）",
+    "typedEditNotEditable": "この結果は編集できません（{{reason}}）",
+    "typedEditPrimaryKey": "主キー列 {{columns}} は入力では編集できません",
+    "typedEditMaskedColumn": "マスクされた列 {{columns}} は入力では編集できません — 先に表示してください",
+    "typedEditUnsupportedColumn": "列 {{columns}} は自分固有の値を持つため、入力では編集できません",
+    "typedEditSridColumn": "列 {{columns}} は座標系 (SRID) を使用するため、入力では編集できません",
     "fillDown": "下方向にコピー",
     "setToValue": "値を設定…",
     "setToValueTitle": "選択したセルに値を設定",
@@ -2038,6 +2072,7 @@
     "copyWithoutComments": "コメントなしで SQL をコピー",
     "runStatement": "この文を実行",
     "runAll": "すべて実行",
+    "runStatementAndAdvance": "この文を実行して次へ移動",
     "export": "エクスポート",
     "connected": "接続済み",
     "disconnected": "切断済み",
@@ -2173,6 +2208,9 @@
     "unsavedSqlFileTitle": "未保存の変更を破棄しますか？",
     "unsavedSqlFileMessage": "1つ以上のSQLファイルに未保存の変更があります。タブを閉じると変更は失われます。",
     "discardSqlFileChanges": "変更を破棄",
+    "discardTableEditsTitle": "未保存の変更を破棄しますか？",
+    "discardTableEditsMessage": "このテーブルには未保存の変更があります。新しい行を読み込むと破棄されます。",
+    "discardTableEdits": "変更を破棄",
     "saveFile": "保存",
     "saveFileAs": "名前を付けて保存…",
     "saveOptions": "保存オプション",
@@ -2749,7 +2787,8 @@
     "noChanges": "変更は検出されませんでした",
     "unsupported": "サポートされていないドライバ",
     "pkNotSupported": "このドライバはテーブル作成時のみ主キーをサポートします",
-    "requiresExtension": "拡張機能が必要: {{ext}}"
+    "requiresExtension": "拡張機能が必要: {{ext}}",
+    "unknownSrid": "この列の参照系 (SRID) を読み取れなかったため、型を変更できません。"
   },
   "createIndex": {
     "title": "インデックスを作成",
@@ -3512,7 +3551,20 @@
     "addScope": "データベース / テーブルを追加",
     "databasePlaceholder": "データベース",
     "tablePlaceholder": "テーブル（任意）",
-    "initialPrivilegesHint": "任意: 作成直後に付与する初期権限です。データベースを選択するか、空のままにするとグローバルに付与されます。"
+    "initialPrivilegesHint": "任意: 作成直後に付与する初期権限です。データベースを選択するか、空のままにするとグローバルに付与されます。",
+    "roleAttributesScope": "ロール属性 (グローバル)",
+    "roleAttributesLabel": "ロール属性",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "ログイン可能 (LOGIN)",
+    "scopePlaceholderRole": "空欄 = ロール属性",
+    "initialPrivilegesHintRole": "任意: 作成直後に付与する初期権限です。データベースを選択するか、空欄のままロール属性を設定してください。",
+    "scopeType": "スコープ種別",
+    "scopeDatabaseOption": "データベース",
+    "scopeSchemaOption": "スキーマ",
+    "schemaPlaceholder": "スキーマ"
   },
   "deepLink": {
     "installTitle": "レジストリからプラグインをインストール",
@@ -3529,55 +3581,6 @@
     "mismatchBody": "設定済みのレジストリは {{configured}} です。リンクは別の場所を指しています — 続行前にご確認ください。",
     "updateConfirm": "v{{version}} に更新",
     "alreadyInstalled": "バージョン {{version}} は既にインストールされています。"
-  },
-  "migration": {
-    "banner": {
-      "nudge": "新しい PostgreSQL プラグインをお試しください —組み込みの PostgreSQL ドライバーは廃止予定です。プラグインは同じ機能を持ち、より早く更新されます。",
-      "nudgeWithDate": "新しい PostgreSQL プラグインをお試しください —組み込みの PostgreSQL ドライバーは廃止予定です（{{date}}を予定）。プラグインは同じ機能を持ち、より早く更新されます。",
-      "offline": "PostgreSQL プラグインをダウンロードできませんでした —次回起動時に再試行します。続く場合は接続やネットワークを確認してください。",
-      "reviewConnections": "接続を確認"
-    },
-    "switchToPlugin": "プラグインに切り替え",
-    "switchToBuiltin": "組み込みドライバーに戻す",
-    "confirm": {
-      "title": "プラグインに切り替えますか？",
-      "message": "{{name}} を PostgreSQL プラグインに切り替えますか？現在接続中の場合は切断され、プラグインで再接続されます。",
-      "uriMessage": "{{name}} を PostgreSQL プラグインに切り替えますか？キーチェーンに保存されている接続文字列は引き継がれません —再接続するには再入力が必要です。",
-      "confirmLabel": "切り替え",
-      "confirmLabelUri": "切り替えて後で再入力",
-      "undoTitle": "組み込みドライバーに戻しますか？",
-      "undoMessage": "{{name}} を組み込みの PostgreSQL ドライバーに戻しますか？現在接続中の場合は切断され、組み込みドライバーで再接続されます。",
-      "undoConfirmLabel": "戻す"
-    },
-    "toast": {
-      "success": "{{name}} を PostgreSQL プラグインに切り替えました。",
-      "connectionFailure": "プラグインを使用して {{name}} に接続できませんでした: {{error}}",
-      "connectionFailurePreexisting": "{{name}} はどちらのドライバでも接続できませんでした: {{error}}。プラグインの問題ではありません — プラグインへの切り替えはそのまま維持されます。",
-      "processFailureWithError": "PostgreSQL プラグインが起動しませんでした: {{error}}。これは {{name}} 固有の問題ではありません —接続は試行されませんでした。",
-      "processFailure": "PostgreSQL プラグインが起動しませんでした。これは {{name}} 固有の問題ではありません —接続は試行されませんでした。",
-      "failed": "{{name}} をプラグインに切り替えられませんでした: {{error}}",
-      "undo": "元に戻す",
-      "undoFailed": "{{name}} を組み込みドライバーに戻せませんでした: {{error}}",
-      "reportIssue": "問題を報告"
-    },
-    "checklist": {
-      "title": "接続を確認",
-      "subtitle_one": "{{count}} 件の接続がまだ組み込みドライバーを使用しています",
-      "subtitle_other": "{{count}} 件の接続がまだ組み込みドライバーを使用しています",
-      "migrateSelected_one": "選択した {{count}} 件を移行",
-      "migrateSelected_other": "選択した {{count}} 件を移行",
-      "reportThisGap": "この問題を報告",
-      "alreadyReported": "報告済み",
-      "testing": "接続をテスト中…",
-      "uriWarning": "キーチェーンに保存されている接続文字列は引き継がれません —移行後に再入力が必要です。",
-      "noGaps": "確認する接続はありません。",
-      "close": "閉じる",
-      "migratingNotice": "このウィンドウを閉じても、移行はバックグラウンドで続行されます。",
-      "gap": {
-        "ssl": "SSL/TLS を使用しています。プラグインはまだ未対応です",
-        "connection_uri": "接続文字列を使用しています。プラグインはまだ未対応です"
-      }
-    }
   },
   "connectionCatalogue": {
     "searchPlaceholder": "データベースを検索…",
@@ -3967,5 +3970,42 @@
     "searchActions": "アクションを検索",
     "toggleSidebar": "サイドバーを切り替え",
     "toggleRightSidebar": "右サイドバーの切り替え"
+  },
+  "serverSessions": {
+    "tabTitle": "セッション",
+    "title": "サーバーセッション",
+    "searchPlaceholder": "ユーザー、ホスト、データベース、クエリで絞り込み…",
+    "activeOnly": "アクティブのみ",
+    "refresh": "更新",
+    "loading": "サーバーセッションを読み込み中…",
+    "empty": "アクティブなセッションが見つかりません。",
+    "currentBadge": "現在",
+    "viewFullQuery": "全文 SQL",
+    "cancelQuery": "クエリをキャンセル",
+    "terminateSession": "終了",
+    "readOnlyNotice": "読み取り専用接続",
+    "readOnlyBlocked": "読み取り専用接続では実行できません",
+    "currentSessionWarning": "これは Tabularis 自身のセッションです。中断すると現在の接続に影響する可能性があります。",
+    "columns": {
+      "id": "ID",
+      "user": "ユーザー",
+      "host": "クライアントホスト",
+      "database": "データベース",
+      "state": "状態",
+      "duration": "経過時間",
+      "statement": "現在のステートメント",
+      "actions": "操作"
+    },
+    "queryModal": {
+      "title": "セッション #{{id}} — 現在のステートメント"
+    },
+    "confirmCancel": {
+      "title": "実行中のクエリをキャンセルしますか？",
+      "message": "セッション #{{id}}（ユーザー: {{user}}）の実行中のクエリをキャンセルしますか？セッション自体は開いたままになります。"
+    },
+    "confirmTerminate": {
+      "title": "サーバーセッションを終了しますか？",
+      "message": "セッション #{{id}}（ユーザー: {{user}}）を終了しますか？現在のクエリと接続は強制的に閉じられます。"
+    }
   }
 }

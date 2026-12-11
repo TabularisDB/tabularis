@@ -13,7 +13,8 @@ interface ExportProgressModalProps {
     warningMessage?: string;
     /** Extra line under the row count, e.g. the written file's size. */
     detailMessage?: string;
-    onCancel: () => void;
+    /** Left out when the export cannot be cancelled: no Cancel button then. */
+    onCancel?: () => void;
     onClose: () => void;
 }
 
@@ -100,13 +101,15 @@ export const ExportProgressModal = ({
 
                 <div className="mt-6 flex justify-end">
                     {status === 'exporting' ? (
-                        <button
-                            onClick={onCancel}
-                            className="px-4 py-2 bg-accent-error/15 hover:bg-accent-error/25 text-accent-error border border-accent-error/25 rounded flex items-center gap-2 transition-colors text-sm font-medium"
-                        >
-                            <X size={16} />
-                            {t('common.cancel')}
-                        </button>
+                        onCancel && (
+                            <button
+                                onClick={onCancel}
+                                className="px-4 py-2 bg-accent-error/15 hover:bg-accent-error/25 text-accent-error border border-accent-error/25 rounded flex items-center gap-2 transition-colors text-sm font-medium"
+                            >
+                                <X size={16} />
+                                {t('common.cancel')}
+                            </button>
+                        )
                     ) : (
                         <button
                             onClick={onClose}
