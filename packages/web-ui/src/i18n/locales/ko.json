@@ -46,6 +46,36 @@
     "select": "선택"
   },
   "toolbar": {
+    "filterPresets": {
+      "menu": "필터 프리셋",
+      "empty": "저장된 프리셋이 없습니다",
+      "save": "현재 필터 저장…",
+      "saveDisabled": "프리셋을 저장하려면 완전한 필터를 추가하세요",
+      "limitReached": "이 테이블의 프리셋이 최대 {{max}}개에 도달했습니다",
+      "apply": "프리셋 {{name}} 적용",
+      "rename": "이름 바꾸기",
+      "renameLabel": "프리셋 {{name}} 이름 바꾸기",
+      "delete": "삭제",
+      "deleteLabel": "프리셋 {{name}} 삭제",
+      "saveTitle": "필터 프리셋 저장",
+      "renameTitle": "필터 프리셋 이름 바꾸기",
+      "nameLabel": "프리셋 이름",
+      "namePlaceholder": "예: 활성 고객",
+      "deleteTitle": "필터 프리셋 삭제",
+      "deleteMessage": "프리셋 \"{{name}}\"을(를) 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
+      "columnsDisabled": "열이 더 이상 존재하지 않아 일부 조건이 비활성화되었습니다.",
+      "errorEmpty": "이름을 입력하세요",
+      "errorTooLong": "최대 {{max}}자까지 사용할 수 있습니다",
+      "errorDuplicate": "같은 이름의 프리셋이 이미 있습니다",
+      "errorNoFilters": "먼저 완전한 필터를 추가하세요",
+      "errorLimit": "이 테이블에는 이미 {{max}}개의 프리셋이 있습니다",
+      "errorTooLarge": "프리셋을 더 저장할 공간이 없습니다. 먼저 일부를 삭제하세요.",
+      "errorNotFound": "이 프리셋은 더 이상 존재하지 않습니다",
+      "errorLoading": "저장된 프리셋을 아직 불러오는 중입니다. 잠시 후 다시 시도하세요.",
+      "errorLoadFailed": "저장된 프리셋을 불러오지 못해 변경할 수 없습니다. Tabularis를 다시 시작한 후 다시 시도하세요.",
+      "errorConflict": "다른 창에서 변경되어 프리셋을 저장하지 못했습니다. 다시 시도하세요.",
+      "errorSave": "프리셋을 저장하지 못했습니다: {{error}}"
+    },
     "valuePicker": {
       "open": "값에서 선택",
       "title": "값 선택",
@@ -523,6 +553,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "연결 URL로 복사",
+    "connectionUrlCopied": "연결 URL을 복사했습니다(비밀번호 제외)",
+    "connectionUrlCopiedTunnel": "연결 URL을 복사했습니다(비밀번호 제외). {{tunnel}} 터널은 URL에 포함되지 않으며, URL은 터널이 도달하는 데이터베이스를 가리킵니다.",
+    "connectionUrlCopyFailed": "연결 URL을 복사할 수 없습니다",
     "title": "연결",
     "addConnection": "연결 추가",
     "deprecated": "사용 중단",
@@ -826,6 +860,8 @@
       "rowDensityCompact": "컴팩트",
       "defaultSortDirection": "기본 정렬 방향",
       "defaultSortDirectionDesc": "열 머리글을 처음 클릭했을 때의 초기 정렬 순서입니다.",
+      "rememberTableLayout": "테이블 레이아웃 기억",
+      "rememberTableLayoutDesc": "테이블을 다시 열 때 숨겨진 열, 열 너비, 정렬 순서 및 구조화된 필터를 복원합니다.",
       "sortAscending": "오름차순",
       "sortDescending": "내림차순"
     },
@@ -1184,12 +1220,6 @@
               "label": "시간대",
               "description": "연결 후 MySQL로 전송되는 세션 시간대입니다."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "풀 최대 크기",
-              "description": "풀에 유지할 PostgreSQL 연결의 최대 개수입니다."
-            }
           }
         }
       },
@@ -1211,6 +1241,7 @@
       "runQueryEditor": "쿼리 실행 (에디터에서)",
       "runAll": "모든 문 실행",
       "runAllEditor": "모든 문 실행 (에디터에서)",
+      "runStatementAndAdvance": "문 실행 후 다음 문으로 이동 (에디터에서)",
       "tabSwitcher": "탭 전환",
       "copySelection": "선택 영역 복사",
       "toggleSidebar": "사이드바 토글",
@@ -1688,7 +1719,9 @@
     "waiting": "보안 키를 기다리는 중 — 터치하여 확인하세요."
   },
   "dateInput": {
-    "useShownValue": "이 값 사용"
+    "useShownValue": "이 값 사용",
+    "day": "일",
+    "month": "월"
   },
   "dataGrid": {
     "jumpToColumn": "열로 이동",
@@ -1770,6 +1803,13 @@
     "unfreezeColumns": "열 고정 해제",
     "freezeThroughRow": "이 행까지 고정",
     "unfreezeRows": "행 고정 해제",
+    "columnOrder": {
+      "moveLeft": "컬럼을 왼쪽으로 이동",
+      "moveRight": "컬럼을 오른쪽으로 이동",
+      "moveUp": "필드를 위로 이동",
+      "moveDown": "필드를 아래로 이동",
+      "reset": "컬럼 순서 초기화"
+    },
     "columnVisibility": {
       "hideColumn": "컬럼 숨기기",
       "hideColumns_one": "컬럼 {{count}}개 숨기기",
@@ -1787,6 +1827,7 @@
       "hiddenLabel_other": "숨긴 컬럼 {{count}}개"
     },
     "resetColumnWidths": "열 너비 초기화",
+    "resetLayout": "레이아웃 초기화",
     "copySelectedColumns": "선택한 열 복사 ({{count}})",
     "copyRangeN": "범위 복사 ({{rows}}×{{cols}})",
     "copyAllRows": "모두 복사 ({{count}})",
@@ -1805,6 +1846,14 @@
     "editSelectionNoKey": "기본 키 없음",
     "editSelectionNoChange": "선택 영역에서 변경할 내용이 없습니다",
     "editedCells": "셀 {{count}}개를 편집했습니다",
+    "typedEditTypeMismatch": "\"{{value}}\" 값은 {{columns}} 열의 형식과 일치하지 않습니다",
+    "typeEditValue": "{{column}} 열의 값",
+    "typeEditValueSelected": "선택한 {{count}}개 셀의 값(열: {{columns}})",
+    "typedEditNotEditable": "이 결과는 편집할 수 없습니다 ({{reason}})",
+    "typedEditPrimaryKey": "기본 키 열 {{columns}}은(는) 입력으로 편집할 수 없습니다",
+    "typedEditMaskedColumn": "마스킹된 컬럼 {{columns}}은(는) 입력으로 편집할 수 없습니다 — 먼저 표시하세요",
+    "typedEditUnsupportedColumn": "컬럼 {{columns}}은(는) 자체 값을 가지므로 입력으로 편집할 수 없습니다",
+    "typedEditSridColumn": "열 {{columns}}은(는) 좌표계(SRID)를 사용하므로 입력으로 편집할 수 없습니다",
     "fillDown": "아래로 채우기",
     "setToValue": "값 설정…",
     "setToValueTitle": "선택한 셀에 값 설정",
@@ -1974,6 +2023,7 @@
     "copyWithoutComments": "주석 없이 SQL 복사",
     "runStatement": "문 실행",
     "runAll": "모두 실행",
+    "runStatementAndAdvance": "문 실행 후 다음으로 이동",
     "export": "내보내기",
     "connected": "연결됨",
     "disconnected": "연결 해제됨",
@@ -2128,6 +2178,9 @@
     "unsavedSqlFileTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
     "unsavedSqlFileMessage": "하나 이상의 SQL 파일에 저장하지 않은 변경 사항이 있습니다. 탭을 닫으면 변경 사항이 삭제됩니다.",
     "discardSqlFileChanges": "변경 사항 버리기",
+    "discardTableEditsTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
+    "discardTableEditsMessage": "이 테이블에 저장하지 않은 변경 사항이 있습니다. 새 행을 불러오면 변경 사항이 사라집니다.",
+    "discardTableEdits": "변경 사항 버리기",
     "saveFile": "저장",
     "saveFileAs": "다른 이름으로 저장…",
     "saveOptions": "저장 옵션",
@@ -2470,6 +2523,25 @@
       "filterOutline": "개요 필터링...",
       "clearOutlineFilter": "필터 지우기",
       "noOutlineMatches": "일치하는 개요 항목이 없습니다",
+      "dependencies": {
+        "title": "종속성",
+        "selectCell": "검사할 셀",
+        "unnamedCell": "SQL #{{position}}",
+        "namedCell": "#{{position}} {{name}}",
+        "uses": "사용",
+        "params": "매개변수",
+        "usedBy": "사용하는 셀",
+        "noUses": "다른 셀을 참조하지 않습니다",
+        "noParams": "매개변수를 참조하지 않습니다",
+        "noUsedBy": "이 결과를 사용하는 셀이 없습니다",
+        "empty": "이 셀은 셀이나 매개변수를 참조하지 않으며, 결과를 사용하는 셀도 없습니다.",
+        "missingTarget": "셀 {{position}}이(가) 존재하지 않습니다",
+        "markdownTarget": "Markdown 셀이라 결과가 없습니다",
+        "selfReference": "자기 자신을 참조합니다",
+        "undefinedParam": "이 노트북에 정의되지 않았습니다",
+        "cycle": "순환 참조로 확인할 수 없습니다: {{path}}",
+        "occurrences": "{{count}}×"
+      },
       "aiGenerate": "AI로 SQL 생성",
       "aiExplain": "AI로 이 쿼리 설명",
       "cellNamePlaceholder": "제목 없음",
@@ -2703,7 +2775,8 @@
     "noChanges": "변경 사항이 없습니다",
     "unsupported": "지원하지 않는 드라이버입니다",
     "pkNotSupported": "이 드라이버는 테이블 생성 시점에만 기본 키를 지원합니다",
-    "requiresExtension": "필요한 확장 기능: {{ext}}"
+    "requiresExtension": "필요한 확장 기능: {{ext}}",
+    "unknownSrid": "이 열의 참조 시스템(SRID)을 읽을 수 없어 유형을 변경할 수 없습니다."
   },
   "createIndex": {
     "title": "인덱스 생성",
@@ -3480,7 +3553,20 @@
     "addScope": "데이터베이스 / 테이블 추가",
     "databasePlaceholder": "데이터베이스",
     "tablePlaceholder": "테이블 (선택 사항)",
-    "initialPrivilegesHint": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나, 비워두면 전역으로 부여됩니다."
+    "initialPrivilegesHint": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나, 비워두면 전역으로 부여됩니다.",
+    "roleAttributesScope": "역할 속성 (전역)",
+    "roleAttributesLabel": "역할 속성",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "로그인 허용 (LOGIN)",
+    "scopePlaceholderRole": "비워 두면 역할 속성",
+    "initialPrivilegesHintRole": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나 비워 두어 역할 속성을 설정하세요.",
+    "scopeType": "범위 유형",
+    "scopeDatabaseOption": "데이터베이스",
+    "scopeSchemaOption": "스키마",
+    "schemaPlaceholder": "스키마"
   },
   "connectionCatalogue": {
     "deprecated": "사용 중단",
@@ -3557,55 +3643,6 @@
     },
     "title": "연결 테스트 로그",
     "showLog": "로그 보기"
-  },
-  "migration": {
-    "banner": {
-      "nudge": "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다. 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다.",
-      "nudgeWithDate": "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다({{date}} 잠정). 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다.",
-      "offline": "PostgreSQL 플러그인을 다운로드할 수 없습니다 —다음 실행 시 다시 시도합니다. 계속되면 연결이나 네트워크를 확인하세요.",
-      "reviewConnections": "연결 검토"
-    },
-    "switchToPlugin": "플러그인으로 전환",
-    "switchToBuiltin": "내장 드라이버로 되돌리기",
-    "confirm": {
-      "title": "플러그인으로 전환하시겠습니까?",
-      "message": "{{name}}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 현재 연결되어 있다면 연결이 끊기고 플러그인으로 다시 열립니다.",
-      "uriMessage": "{{name}}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 키체인에 저장된 연결 문자열은 유지되지 않습니다 —다시 연결하려면 재입력해야 합니다.",
-      "confirmLabel": "전환",
-      "confirmLabelUri": "전환 후 나중에 재입력",
-      "undoTitle": "내장 드라이버로 되돌리시겠습니까?",
-      "undoMessage": "{{name}}을(를) 내장 PostgreSQL 드라이버로 되돌리시겠습니까? 현재 연결되어 있다면 연결이 끊기고 내장 드라이버로 다시 열립니다.",
-      "undoConfirmLabel": "되돌리기"
-    },
-    "toast": {
-      "success": "{{name}}을(를) PostgreSQL 플러그인으로 전환했습니다.",
-      "connectionFailure": "플러그인을 사용하여 {{name}}에 연결할 수 없습니다: {{error}}",
-      "connectionFailurePreexisting": "{{name}}은(는) 두 드라이버 모두로 연결할 수 없습니다: {{error}}. 플러그인 문제가 아닙니다 — 플러그인으로의 전환은 유지됩니다.",
-      "processFailureWithError": "PostgreSQL 플러그인이 시작되지 않았습니다: {{error}}. {{name}}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다.",
-      "processFailure": "PostgreSQL 플러그인이 시작되지 않았습니다. {{name}}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다.",
-      "failed": "{{name}}을(를) 플러그인으로 전환할 수 없습니다: {{error}}",
-      "undo": "실행 취소",
-      "undoFailed": "{{name}}을(를) 내장 드라이버로 다시 전환할 수 없습니다: {{error}}",
-      "reportIssue": "문제 신고"
-    },
-    "checklist": {
-      "title": "연결 검토",
-      "subtitle_one": "{{count}}개 연결이 아직 내장 드라이버를 사용 중",
-      "subtitle_other": "{{count}}개 연결이 아직 내장 드라이버를 사용 중",
-      "migrateSelected_one": "선택한 {{count}}개 마이그레이션",
-      "migrateSelected_other": "선택한 {{count}}개 마이그레이션",
-      "reportThisGap": "이 문제 신고",
-      "alreadyReported": "신고됨",
-      "testing": "연결 테스트 중…",
-      "uriWarning": "키체인에 저장된 연결 문자열은 유지되지 않습니다 —마이그레이션 후 다시 입력해야 합니다.",
-      "noGaps": "검토할 연결이 없습니다.",
-      "close": "닫기",
-      "migratingNotice": "이 창을 닫아도 마이그레이션은 계속 진행됩니다.",
-      "gap": {
-        "ssl": "SSL/TLS를 사용하며, 플러그인에서 아직 지원되지 않음",
-        "connection_uri": "연결 문자열을 사용하며, 플러그인에서 아직 지원되지 않음"
-      }
-    }
   },
   "themePackages": {
     "import": "테마 가져오기",
@@ -3778,7 +3815,22 @@
     "description": "이 연결의 쓰기를 차단합니다. 활성화된 동안 시작 스크립트를 실행하지 않습니다.",
     "unsupported": "이 드라이버는 보호된 읽기 전용 쿼리를 지원하지 않습니다.",
     "writeBlocked": "이 연결은 읽기 전용입니다. 쓰기를 허용하려면 연결 설정에서 이 모드를 해제하세요.",
-    "banner": "{{name}} — 읽기 전용"
+    "banner": "{{name}} — 읽기 전용",
+    "allowWrites": "쓰기 허용",
+    "durationLabel": "시간",
+    "duration1": "1분",
+    "duration5": "5분",
+    "duration15": "15분",
+    "confirmTitle": "일시적으로 쓰기 허용",
+    "confirmBody": "쓰기는 이 창에서만 허용됩니다. 저장된 연결은 읽기 전용으로 남습니다. 시간이 끝나면 추가 세션이 닫히지만, 쿼리나 트랜잭션이 열려 있으면 닫히지 않습니다.",
+    "confirmProduction": "프로덕션 연결입니다. 쓰기는 계속 확인을 요청합니다.",
+    "confirmAction": "쓰기 허용",
+    "lockNow": "지금 잠그기",
+    "unlockedBanner": "{{name}} — 쓰기 허용 ({{time}})",
+    "heldBanner": "{{name}} — 실행 중인 쿼리 또는 열린 트랜잭션, 잠금 대기",
+    "rollbackAndLock": "롤백 후 잠그기",
+    "heldHint": "실행 중인 쿼리 또는 열린 트랜잭션이 쓰기를 유지합니다. 잠그려면 쿼리를 중지하거나 트랜잭션을 롤백하세요.",
+    "closeDialog": "닫기"
   },
   "columnUsage": {
     "title": "열 사용처",
@@ -3895,5 +3947,42 @@
     "searchActions": "작업 검색",
     "toggleSidebar": "사이드바 토글",
     "toggleRightSidebar": "오른쪽 사이드바 전환"
+  },
+  "serverSessions": {
+    "tabTitle": "세션",
+    "title": "서버 세션",
+    "searchPlaceholder": "사용자, 호스트, 데이터베이스 또는 쿼리로 필터…",
+    "activeOnly": "활성만",
+    "refresh": "새로 고침",
+    "loading": "서버 세션을 불러오는 중…",
+    "empty": "활성 세션이 없습니다.",
+    "currentBadge": "현재",
+    "viewFullQuery": "전체 SQL",
+    "cancelQuery": "쿼리 취소",
+    "terminateSession": "종료",
+    "readOnlyNotice": "읽기 전용 연결",
+    "readOnlyBlocked": "읽기 전용 연결에서는 차단됩니다",
+    "currentSessionWarning": "Tabularis 자체 세션입니다. 중단하면 현재 연결에 영향을 줄 수 있습니다.",
+    "columns": {
+      "id": "ID",
+      "user": "사용자",
+      "host": "클라이언트 호스트",
+      "database": "데이터베이스",
+      "state": "상태",
+      "duration": "지속 시간",
+      "statement": "현재 구문",
+      "actions": "작업"
+    },
+    "queryModal": {
+      "title": "세션 #{{id}} — 현재 구문"
+    },
+    "confirmCancel": {
+      "title": "실행 중인 쿼리를 취소할까요?",
+      "message": "세션 #{{id}}(사용자: {{user}})의 활성 쿼리를 취소할까요? 세션 자체는 열린 상태로 유지됩니다."
+    },
+    "confirmTerminate": {
+      "title": "서버 세션을 종료할까요?",
+      "message": "세션 #{{id}}(사용자: {{user}})을 종료할까요? 현재 쿼리와 연결이 강제로 닫힙니다."
+    }
   }
 }

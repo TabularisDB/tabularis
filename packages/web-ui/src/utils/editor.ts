@@ -403,6 +403,21 @@ export function shouldUseCachedSchema(
     return isFresh;
 }
 
+/**
+ * Drops every cached snapshot of one connection. Keys are the connection id,
+ * then the database and schema when there are any, joined with `:`.
+ */
+export function dropSchemaCacheForConnection(
+    cache: Record<string, SchemaCache>,
+    connectionId: string,
+): Record<string, SchemaCache> {
+    return Object.fromEntries(
+        Object.entries(cache).filter(
+            ([key]) => key !== connectionId && !key.startsWith(`${connectionId}:`),
+        ),
+    );
+}
+
 export function createSchemaCacheEntry(data: TableSchema[], version: number): SchemaCache {
     return {
         data,

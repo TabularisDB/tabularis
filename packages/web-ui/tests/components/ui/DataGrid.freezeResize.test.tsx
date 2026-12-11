@@ -524,9 +524,9 @@ describe('DataGrid frozen geometry against the mounted viewport (#1717)', () => 
             const year = within(dateCell).getByRole('spinbutton');
             expect(year).toHaveValue(2026);
             expect(year).toHaveFocus();
-            const [, month] = within(dateCell).getAllByRole('combobox');
-            expect(month).toHaveValue('12');
-            await user.click(month);
+            const [, month] = within(dateCell).getAllByRole('button', {expanded: false});
+            expect(month).toHaveTextContent(/dec/i);
+            act(() => month.focus());
             await nextFrame();
             expect(month).toHaveFocus();
 

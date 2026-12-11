@@ -46,6 +46,36 @@
     "select": "Select"
   },
   "toolbar": {
+    "filterPresets": {
+      "menu": "Filter presets",
+      "empty": "No saved presets",
+      "save": "Save current filters…",
+      "saveDisabled": "Add a complete filter to save a preset",
+      "limitReached": "This table has the maximum of {{max}} presets",
+      "apply": "Apply preset {{name}}",
+      "rename": "Rename",
+      "renameLabel": "Rename preset {{name}}",
+      "delete": "Delete",
+      "deleteLabel": "Delete preset {{name}}",
+      "saveTitle": "Save filter preset",
+      "renameTitle": "Rename filter preset",
+      "nameLabel": "Preset name",
+      "namePlaceholder": "e.g. Active customers",
+      "deleteTitle": "Delete filter preset",
+      "deleteMessage": "Delete the preset \"{{name}}\"? This cannot be undone.",
+      "columnsDisabled": "Some conditions were disabled because their columns no longer exist.",
+      "errorEmpty": "Enter a name",
+      "errorTooLong": "Use at most {{max}} characters",
+      "errorDuplicate": "A preset with this name already exists",
+      "errorNoFilters": "Add a complete filter first",
+      "errorLimit": "This table already has {{max}} presets",
+      "errorTooLarge": "Not enough room to save more presets. Delete some first.",
+      "errorNotFound": "This preset no longer exists",
+      "errorLoading": "Saved presets are still loading. Try again in a moment.",
+      "errorLoadFailed": "Saved presets could not be loaded, so they cannot be changed. Restart Tabularis to try again.",
+      "errorConflict": "Couldn't save the preset because it was changed in another window. Please try again.",
+      "errorSave": "Could not save presets: {{error}}"
+    },
     "valuePicker": {
       "open": "Pick from values",
       "title": "Pick values",
@@ -133,7 +163,22 @@
     "description": "Block writes on this connection. Startup scripts are skipped while enabled.",
     "unsupported": "This driver does not support protected read-only queries.",
     "writeBlocked": "This connection is read-only. Disable read-only mode in its settings to allow writes.",
-    "banner": "{{name}} — read-only mode"
+    "banner": "{{name}} — read-only mode",
+    "allowWrites": "Allow writes",
+    "durationLabel": "Duration",
+    "duration1": "1 minute",
+    "duration5": "5 minutes",
+    "duration15": "15 minutes",
+    "confirmTitle": "Allow writes temporarily",
+    "confirmBody": "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open.",
+    "confirmProduction": "This is a production connection. Writes still ask for confirmation.",
+    "confirmAction": "Allow writes",
+    "lockNow": "Lock now",
+    "unlockedBanner": "{{name}} — writes allowed ({{time}})",
+    "heldBanner": "{{name}} — a query or transaction is still open, lock is waiting",
+    "rollbackAndLock": "Roll back and lock",
+    "heldHint": "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock.",
+    "closeDialog": "Close"
   },
   "textStats": {
     "characters": "Characters: {{count}}",
@@ -557,6 +602,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copy as Connection URL",
+    "connectionUrlCopied": "Connection URL copied (without the password)",
+    "connectionUrlCopiedTunnel": "Connection URL copied (without the password). The {{tunnel}} tunnel is not part of the URL: it points at the database as the tunnel reaches it.",
+    "connectionUrlCopyFailed": "Could not copy the connection URL",
     "title": "Connections",
     "addConnection": "Add Connection",
     "deprecated": "Deprecated",
@@ -895,6 +944,8 @@
       "rowDensityCompact": "Compact",
       "defaultSortDirection": "Default sort direction",
       "defaultSortDirectionDesc": "Initial sort order when clicking a column header for the first time.",
+      "rememberTableLayout": "Remember table layout",
+      "rememberTableLayoutDesc": "Restore hidden columns, column widths, sort order, and structured filters when reopening a table.",
       "sortAscending": "Ascending",
       "sortDescending": "Descending",
       "fontFamily": "Result font",
@@ -1282,12 +1333,6 @@
               "label": "Timezone",
               "description": "Session timezone sent to MySQL after connect."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Pool Max Size",
-              "description": "Maximum number of PostgreSQL connections kept in the pool."
-            }
           }
         }
       },
@@ -1311,6 +1356,7 @@
       "runQueryEditor": "Run query (in editor)",
       "runAll": "Run all statements",
       "runAllEditor": "Run all statements (in editor)",
+      "runStatementAndAdvance": "Run statement and move to next (in editor)",
       "tabSwitcher": "Switch tab",
       "copySelection": "Copy selection",
       "toggleSidebar": "Toggle sidebar",
@@ -1795,7 +1841,9 @@
     "waiting": "Waiting for your security key — touch it to confirm."
   },
   "dateInput": {
-    "useShownValue": "Use this value"
+    "useShownValue": "Use this value",
+    "day": "Day",
+    "month": "Month"
   },
   "dataGrid": {
     "jumpToColumn": "Jump to column",
@@ -1878,6 +1926,13 @@
     "unfreezeColumns": "Unfreeze columns",
     "freezeThroughRow": "Freeze up to this row",
     "unfreezeRows": "Unfreeze rows",
+    "columnOrder": {
+      "moveLeft": "Move column left",
+      "moveRight": "Move column right",
+      "moveUp": "Move field up",
+      "moveDown": "Move field down",
+      "reset": "Reset column order"
+    },
     "columnVisibility": {
       "hideColumn": "Hide column",
       "hideColumns_one": "Hide {{count}} column",
@@ -1895,6 +1950,7 @@
       "hiddenLabel_other": "{{count}} hidden columns"
     },
     "resetColumnWidths": "Reset column widths",
+    "resetLayout": "Reset layout",
     "copySelectedColumns": "Copy Selected Columns ({{count}})",
     "copyRangeN": "Copy Range ({{rows}}×{{cols}})",
     "copyAllRows": "Copy All ({{count}})",
@@ -1913,6 +1969,14 @@
     "editSelectionNoKey": "no primary key",
     "editSelectionNoChange": "Nothing to change in the selection",
     "editedCells": "Edited {{count}} cell(s)",
+    "typedEditTypeMismatch": "The value \"{{value}}\" doesn't fit the type of column(s) {{columns}}",
+    "typeEditValue": "Value for column {{column}}",
+    "typeEditValueSelected": "Value for {{count}} selected cells in column(s) {{columns}}",
+    "typedEditNotEditable": "This result can't be edited ({{reason}})",
+    "typedEditPrimaryKey": "Primary key column(s) {{columns}} can't be edited by typing",
+    "typedEditMaskedColumn": "Masked column(s) {{columns}} can't be edited by typing — reveal them first",
+    "typedEditUnsupportedColumn": "Column(s) {{columns}} take a value of their own and can't be edited by typing",
+    "typedEditSridColumn": "Column(s) {{columns}} use a coordinate system (SRID) and can't be edited by typing",
     "fillDown": "Fill down",
     "setToValue": "Set to value…",
     "setToValueTitle": "Set selected cells to a value",
@@ -2083,6 +2147,7 @@
     "copyWithoutComments": "Copy SQL Without Comments",
     "runStatement": "Run Statement",
     "runAll": "Run All",
+    "runStatementAndAdvance": "Run Statement and Move to Next",
     "export": "Export",
     "connected": "Connected",
     "disconnected": "Disconnected",
@@ -2241,6 +2306,9 @@
     "unsavedSqlFileTitle": "Discard unsaved file changes?",
     "unsavedSqlFileMessage": "One or more SQL files have unsaved changes. Closing these tabs will discard those changes.",
     "discardSqlFileChanges": "Discard Changes",
+    "discardTableEditsTitle": "Discard unsaved edits?",
+    "discardTableEditsMessage": "This table has unsaved edits. Loading new rows will discard them.",
+    "discardTableEdits": "Discard Edits",
     "saveFile": "Save",
     "saveFileAs": "Save As…",
     "saveOptions": "Save options",
@@ -2583,6 +2651,25 @@
       "filterOutline": "Filter outline...",
       "clearOutlineFilter": "Clear filter",
       "noOutlineMatches": "No matching outline entries",
+      "dependencies": {
+        "title": "Dependencies",
+        "selectCell": "Cell to inspect",
+        "unnamedCell": "SQL #{{position}}",
+        "namedCell": "#{{position}} {{name}}",
+        "uses": "Uses",
+        "params": "Parameters",
+        "usedBy": "Used by",
+        "noUses": "References no other cells",
+        "noParams": "References no parameters",
+        "noUsedBy": "No other cell uses this result",
+        "empty": "This cell references no cells or parameters, and no other cell uses its result.",
+        "missingTarget": "Cell {{position}} does not exist",
+        "markdownTarget": "Markdown cell, has no result",
+        "selfReference": "References itself",
+        "undefinedParam": "Not defined in this notebook",
+        "cycle": "Reference cycle, cannot be resolved: {{path}}",
+        "occurrences": "{{count}}×"
+      },
       "aiGenerate": "Generate SQL with AI",
       "aiExplain": "Explain this Query with AI",
       "cellNamePlaceholder": "Untitled",
@@ -2817,7 +2904,8 @@
     "noChanges": "No changes detected",
     "unsupported": "Unsupported driver",
     "pkNotSupported": "This driver only supports primary keys at table creation time",
-    "requiresExtension": "Requires extension: {{ext}}"
+    "requiresExtension": "Requires extension: {{ext}}",
+    "unknownSrid": "The reference system (SRID) of this column could not be read, so its type cannot be changed."
   },
   "createIndex": {
     "title": "Create Index",
@@ -3604,7 +3692,20 @@
     "addScope": "Add database / table",
     "databasePlaceholder": "database",
     "tablePlaceholder": "table (optional)",
-    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
+    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally.",
+    "roleAttributesScope": "Role attributes (Global)",
+    "roleAttributesLabel": "role attributes",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Can log in (LOGIN)",
+    "scopePlaceholderRole": "Empty = role attributes",
+    "initialPrivilegesHintRole": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes.",
+    "scopeType": "Scope type",
+    "scopeDatabaseOption": "Database",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "schema"
   },
   "deepLink": {
     "installTitle": "Install plugin from registry",
@@ -3621,55 +3722,6 @@
     "mismatchBody": "Your configured registry is {{configured}}. The link points elsewhere; review before continuing.",
     "updateConfirm": "Update to v{{version}}",
     "alreadyInstalled": "Version {{version}} is already installed."
-  },
-  "migration": {
-    "banner": {
-      "nudge": "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster.",
-      "nudgeWithDate": "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {{date}}). The plugin has the same features and gets updates faster.",
-      "offline": "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening.",
-      "reviewConnections": "Review connections"
-    },
-    "switchToPlugin": "Switch to plugin",
-    "switchToBuiltin": "Switch back to built-in",
-    "confirm": {
-      "title": "Switch to plugin?",
-      "message": "Switch {{name}} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin.",
-      "uriMessage": "Switch {{name}} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect.",
-      "confirmLabel": "Switch",
-      "confirmLabelUri": "Switch & re-enter later",
-      "undoTitle": "Switch back to built-in?",
-      "undoMessage": "Switch {{name}} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver.",
-      "undoConfirmLabel": "Switch back"
-    },
-    "toast": {
-      "success": "Switched {{name}} to the PostgreSQL plugin.",
-      "connectionFailure": "Couldn't connect to {{name}} using the plugin: {{error}}",
-      "connectionFailurePreexisting": "Couldn't connect to {{name}} with either driver: {{error}}. Not a plugin problem — the switch to the plugin was kept.",
-      "processFailureWithError": "The PostgreSQL plugin didn't start: {{error}}. This isn't specific to {{name}} — no connection was attempted.",
-      "processFailure": "The PostgreSQL plugin didn't start. This isn't specific to {{name}} — no connection was attempted.",
-      "failed": "Couldn't switch {{name}} to the plugin: {{error}}",
-      "undo": "Undo",
-      "undoFailed": "Couldn't switch {{name}} back to the built-in driver: {{error}}",
-      "reportIssue": "Report an issue"
-    },
-    "checklist": {
-      "title": "Review connections",
-      "subtitle_one": "{{count}} connection still on the built-in driver",
-      "subtitle_other": "{{count}} connections still on the built-in driver",
-      "migrateSelected_one": "Migrate {{count}} selected",
-      "migrateSelected_other": "Migrate {{count}} selected",
-      "reportThisGap": "Report this gap",
-      "alreadyReported": "Reported",
-      "testing": "Testing connection…",
-      "uriWarning": "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating.",
-      "noGaps": "No connections to review.",
-      "close": "Close",
-      "migratingNotice": "Migration continues even after you close this window.",
-      "gap": {
-        "ssl": "Uses SSL/TLS, not yet supported by the plugin",
-        "connection_uri": "Uses a connection string, not yet supported by the plugin"
-      }
-    }
   },
   "connectionCatalogue": {
     "searchPlaceholder": "Search databases…",
@@ -4084,5 +4136,42 @@
     "searchActions": "Search Actions",
     "toggleSidebar": "Toggle Sidebar",
     "toggleRightSidebar": "Toggle Right Sidebar"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessions",
+    "title": "Server Sessions",
+    "searchPlaceholder": "Filter by user, host, database, or query…",
+    "activeOnly": "Active only",
+    "refresh": "Refresh",
+    "loading": "Loading server sessions…",
+    "empty": "No active sessions found.",
+    "currentBadge": "Current",
+    "viewFullQuery": "Full SQL",
+    "cancelQuery": "Cancel query",
+    "terminateSession": "Terminate",
+    "readOnlyNotice": "Read-only connection",
+    "readOnlyBlocked": "Blocked on read-only connections",
+    "currentSessionWarning": "This is Tabularis's own session. Interrupting it may disrupt the current connection.",
+    "columns": {
+      "id": "ID",
+      "user": "User",
+      "host": "Client Host",
+      "database": "Database",
+      "state": "State",
+      "duration": "Duration",
+      "statement": "Current Statement",
+      "actions": "Actions"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Current Statement"
+    },
+    "confirmCancel": {
+      "title": "Cancel running query?",
+      "message": "Cancel the active query on session #{{id}} (user: {{user}})? The session itself will remain open."
+    },
+    "confirmTerminate": {
+      "title": "Terminate server session?",
+      "message": "Terminate session #{{id}} (user: {{user}})? Its current query and connection will be forcefully closed."
+    }
   }
 }

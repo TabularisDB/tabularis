@@ -46,6 +46,36 @@
     "select": "Chọn"
   },
   "toolbar": {
+    "filterPresets": {
+      "menu": "Bộ lọc đã lưu",
+      "empty": "Chưa có bộ lọc nào được lưu",
+      "save": "Lưu bộ lọc hiện tại…",
+      "saveDisabled": "Thêm một bộ lọc hoàn chỉnh để lưu",
+      "limitReached": "Bảng này đã đạt tối đa {{max}} bộ lọc đã lưu",
+      "apply": "Áp dụng bộ lọc {{name}}",
+      "rename": "Đổi tên",
+      "renameLabel": "Đổi tên bộ lọc {{name}}",
+      "delete": "Xóa",
+      "deleteLabel": "Xóa bộ lọc {{name}}",
+      "saveTitle": "Lưu bộ lọc",
+      "renameTitle": "Đổi tên bộ lọc đã lưu",
+      "nameLabel": "Tên bộ lọc",
+      "namePlaceholder": "vd. Khách hàng đang hoạt động",
+      "deleteTitle": "Xóa bộ lọc đã lưu",
+      "deleteMessage": "Xóa bộ lọc \"{{name}}\"? Không thể hoàn tác thao tác này.",
+      "columnsDisabled": "Một số điều kiện đã bị tắt vì các cột của chúng không còn tồn tại.",
+      "errorEmpty": "Nhập tên",
+      "errorTooLong": "Dùng tối đa {{max}} ký tự",
+      "errorDuplicate": "Đã có bộ lọc với tên này",
+      "errorNoFilters": "Hãy thêm một bộ lọc hoàn chỉnh trước",
+      "errorLimit": "Bảng này đã có {{max}} bộ lọc đã lưu",
+      "errorTooLarge": "Không đủ chỗ để lưu thêm bộ lọc. Hãy xóa bớt trước.",
+      "errorNotFound": "Bộ lọc này không còn tồn tại",
+      "errorLoading": "Các bộ lọc đã lưu vẫn đang được tải. Hãy thử lại sau giây lát.",
+      "errorLoadFailed": "Không thể tải các bộ lọc đã lưu nên không thể thay đổi chúng. Hãy khởi động lại Tabularis để thử lại.",
+      "errorConflict": "Không thể lưu bộ lọc vì nó đã được thay đổi ở cửa sổ khác. Vui lòng thử lại.",
+      "errorSave": "Không thể lưu bộ lọc: {{error}}"
+    },
     "valuePicker": {
       "open": "Chọn từ các giá trị",
       "title": "Chọn giá trị",
@@ -133,7 +163,22 @@
     "description": "Chặn thao tác ghi trên kết nối này. Bỏ qua tập lệnh khởi động khi bật chế độ này.",
     "unsupported": "Trình điều khiển này không hỗ trợ truy vấn chỉ đọc được bảo vệ.",
     "writeBlocked": "Kết nối này ở chế độ chỉ đọc. Tắt chế độ này trong cài đặt kết nối để cho phép ghi.",
-    "banner": "{{name}} — chỉ đọc"
+    "banner": "{{name}} — chỉ đọc",
+    "allowWrites": "Cho phép ghi",
+    "durationLabel": "Thời lượng",
+    "duration1": "1 phút",
+    "duration5": "5 phút",
+    "duration15": "15 phút",
+    "confirmTitle": "Cho phép ghi tạm thời",
+    "confirmBody": "Việc ghi chỉ ở cửa sổ này. Kết nối đã lưu vẫn chỉ đọc. Phiên bổ sung đóng khi hết thời gian, trừ khi một truy vấn hoặc giao dịch vẫn đang mở.",
+    "confirmProduction": "Đây là kết nối production. Thao tác ghi vẫn yêu cầu xác nhận.",
+    "confirmAction": "Cho phép ghi",
+    "lockNow": "Khóa ngay",
+    "unlockedBanner": "{{name}} — được phép ghi ({{time}})",
+    "heldBanner": "{{name}} — truy vấn hoặc giao dịch vẫn đang mở, khóa đang chờ",
+    "rollbackAndLock": "Hoàn tác và khóa",
+    "heldHint": "Một truy vấn đang chạy hoặc giao dịch đang mở giữ quyền ghi. Hãy dừng truy vấn hoặc hoàn tác giao dịch để khóa.",
+    "closeDialog": "Đóng"
   },
   "textStats": {
     "characters": "Ký tự: {{count}}",
@@ -555,6 +600,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Sao chép dưới dạng URL kết nối",
+    "connectionUrlCopied": "Đã sao chép URL kết nối (không có mật khẩu)",
+    "connectionUrlCopiedTunnel": "Đã sao chép URL kết nối (không có mật khẩu). Đường hầm {{tunnel}} không nằm trong URL: URL trỏ tới cơ sở dữ liệu như đường hầm truy cập.",
+    "connectionUrlCopyFailed": "Không thể sao chép URL kết nối",
     "title": "Kết nối",
     "addConnection": "Thêm kết nối",
     "deprecated": "Ngừng hỗ trợ",
@@ -883,6 +932,8 @@
       "rowDensityCompact": "Thu gọn",
       "defaultSortDirection": "Chiều sắp xếp mặc định",
       "defaultSortDirectionDesc": "Thứ tự sắp xếp ban đầu khi bấm vào tiêu đề cột lần đầu.",
+      "rememberTableLayout": "Ghi nhớ bố cục bảng",
+      "rememberTableLayoutDesc": "Khôi phục các cột đã ẩn, độ rộng cột, thứ tự sắp xếp và bộ lọc có cấu trúc khi mở lại bảng.",
       "sortAscending": "Tăng dần",
       "sortDescending": "Giảm dần",
       "fontFamily": "Phông chữ kết quả",
@@ -1268,12 +1319,6 @@
               "label": "Múi giờ",
               "description": "Múi giờ của phiên được gửi tới MySQL sau khi kết nối."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Kích thước pool tối đa",
-              "description": "Số kết nối PostgreSQL tối đa được giữ trong pool."
-            }
           }
         }
       },
@@ -1297,6 +1342,7 @@
       "runQueryEditor": "Chạy truy vấn (trong trình soạn thảo)",
       "runAll": "Chạy tất cả câu lệnh",
       "runAllEditor": "Chạy tất cả câu lệnh (trong trình soạn thảo)",
+      "runStatementAndAdvance": "Chạy câu lệnh và chuyển đến câu tiếp theo (trong trình soạn thảo)",
       "tabSwitcher": "Chuyển tab",
       "copySelection": "Sao chép vùng chọn",
       "toggleSidebar": "Bật/tắt thanh bên",
@@ -1778,7 +1824,9 @@
     "waiting": "Đang chờ khóa bảo mật — chạm vào khóa để xác nhận."
   },
   "dateInput": {
-    "useShownValue": "Dùng giá trị này"
+    "useShownValue": "Dùng giá trị này",
+    "day": "Ngày",
+    "month": "Tháng"
   },
   "dataGrid": {
     "jumpToColumn": "Nhảy tới cột",
@@ -1859,6 +1907,14 @@
     "unfreezeColumns": "Bỏ cố định các cột",
     "freezeThroughRow": "Cố định đến dòng này",
     "unfreezeRows": "Bỏ cố định các dòng",
+    "resetLayout": "Đặt lại bố cục",
+    "columnOrder": {
+      "moveLeft": "Di chuyển cột sang trái",
+      "moveRight": "Di chuyển cột sang phải",
+      "moveUp": "Di chuyển trường lên trên",
+      "moveDown": "Di chuyển trường xuống dưới",
+      "reset": "Đặt lại thứ tự cột"
+    },
     "columnVisibility": {
       "hideColumn": "Ẩn cột",
       "hideColumns_one": "Ẩn {{count}} cột",
@@ -1893,6 +1949,14 @@
     "editSelectionNoKey": "không có khóa chính",
     "editSelectionNoChange": "Không có gì để thay đổi trong vùng chọn",
     "editedCells": "Đã sửa {{count}} ô",
+    "typedEditTypeMismatch": "Giá trị \"{{value}}\" không khớp với kiểu của cột {{columns}}",
+    "typeEditValue": "Giá trị cho cột {{column}}",
+    "typeEditValueSelected": "Giá trị cho {{count}} ô đã chọn trong cột {{columns}}",
+    "typedEditNotEditable": "Kết quả này không thể chỉnh sửa ({{reason}})",
+    "typedEditPrimaryKey": "Không thể chỉnh sửa cột khóa chính {{columns}} bằng cách gõ",
+    "typedEditMaskedColumn": "Không thể chỉnh sửa cột được che {{columns}} bằng cách gõ — hãy hiển thị trước",
+    "typedEditUnsupportedColumn": "Cột {{columns}} có giá trị riêng nên không thể chỉnh sửa bằng cách gõ",
+    "typedEditSridColumn": "Các cột {{columns}} dùng hệ tọa độ (SRID) và không thể chỉnh sửa bằng cách nhập",
     "fillDown": "Điền xuống",
     "setToValue": "Đặt thành giá trị…",
     "setToValueTitle": "Đặt các ô đã chọn thành một giá trị",
@@ -2051,6 +2115,7 @@
     "copyWithoutComments": "Sao chép SQL không kèm comment",
     "runStatement": "Chạy câu lệnh",
     "runAll": "Chạy tất cả",
+    "runStatementAndAdvance": "Chạy câu lệnh và chuyển đến câu tiếp theo",
     "export": "Xuất",
     "connected": "Đã kết nối",
     "disconnected": "Đã ngắt kết nối",
@@ -2206,6 +2271,9 @@
     "unsavedSqlFileTitle": "Bỏ các thay đổi chưa lưu?",
     "unsavedSqlFileMessage": "Một hoặc nhiều tệp SQL có thay đổi chưa lưu. Đóng các tab này sẽ bỏ những thay đổi đó.",
     "discardSqlFileChanges": "Bỏ thay đổi",
+    "discardTableEditsTitle": "Bỏ các thay đổi chưa lưu?",
+    "discardTableEditsMessage": "Bảng này có thay đổi chưa lưu. Chúng sẽ bị mất khi tải các hàng mới.",
+    "discardTableEdits": "Bỏ thay đổi",
     "saveFile": "Lưu",
     "saveFileAs": "Lưu thành…",
     "saveOptions": "Tùy chọn lưu",
@@ -2548,6 +2616,25 @@
       "filterOutline": "Lọc dàn ý...",
       "clearOutlineFilter": "Xóa bộ lọc",
       "noOutlineMatches": "Không có mục dàn ý phù hợp",
+      "dependencies": {
+        "title": "Phụ thuộc",
+        "selectCell": "Ô cần kiểm tra",
+        "unnamedCell": "SQL #{{position}}",
+        "namedCell": "#{{position}} {{name}}",
+        "uses": "Sử dụng",
+        "params": "Tham số",
+        "usedBy": "Được dùng bởi",
+        "noUses": "Không tham chiếu ô nào khác",
+        "noParams": "Không tham chiếu tham số nào",
+        "noUsedBy": "Không có ô nào khác dùng kết quả này",
+        "empty": "Ô này không tham chiếu ô hay tham số nào, và không có ô nào khác dùng kết quả của nó.",
+        "missingTarget": "Ô {{position}} không tồn tại",
+        "markdownTarget": "Ô Markdown, không có kết quả",
+        "selfReference": "Tự tham chiếu chính nó",
+        "undefinedParam": "Chưa được định nghĩa trong notebook này",
+        "cycle": "Tham chiếu vòng, không thể giải quyết: {{path}}",
+        "occurrences": "{{count}}×"
+      },
       "aiGenerate": "Sinh SQL bằng AI",
       "aiExplain": "Giải thích truy vấn này bằng AI",
       "cellNamePlaceholder": "Chưa đặt tên",
@@ -2776,7 +2863,8 @@
     "noChanges": "Không có thay đổi nào",
     "unsupported": "Driver không được hỗ trợ",
     "pkNotSupported": "Driver này chỉ hỗ trợ khóa chính khi tạo bảng",
-    "requiresExtension": "Cần extension: {{ext}}"
+    "requiresExtension": "Cần extension: {{ext}}",
+    "unknownSrid": "Không thể đọc hệ thống tham chiếu (SRID) của cột này, nên không thể thay đổi kiểu của nó."
   },
   "createIndex": {
     "title": "Tạo chỉ mục",
@@ -3562,7 +3650,20 @@
     "addScope": "Thêm cơ sở dữ liệu / bảng",
     "databasePlaceholder": "cơ sở dữ liệu",
     "tablePlaceholder": "bảng (không bắt buộc)",
-    "initialPrivilegesHint": "Không bắt buộc: các quyền được cấp ngay sau khi tạo. Chọn một cơ sở dữ liệu, hoặc để trống để cấp quyền toàn cục."
+    "initialPrivilegesHint": "Không bắt buộc: các quyền được cấp ngay sau khi tạo. Chọn một cơ sở dữ liệu, hoặc để trống để cấp quyền toàn cục.",
+    "roleAttributesScope": "Thuộc tính vai trò (Toàn cục)",
+    "roleAttributesLabel": "thuộc tính vai trò",
+    "databaseScope": "CƠ SỞ DỮ LIỆU {{database}}",
+    "schemaScope": "LƯỢC ĐỒ {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Cho phép đăng nhập (LOGIN)",
+    "scopePlaceholderRole": "Trống = thuộc tính vai trò",
+    "initialPrivilegesHintRole": "Tùy chọn: quyền ban đầu được cấp ngay sau khi tạo. Chọn cơ sở dữ liệu hoặc để trống cho thuộc tính vai trò.",
+    "scopeType": "Loại phạm vi",
+    "scopeDatabaseOption": "Cơ sở dữ liệu",
+    "scopeSchemaOption": "Lược đồ",
+    "schemaPlaceholder": "lược đồ"
   },
   "deepLink": {
     "installTitle": "Cài plugin từ registry",
@@ -3579,55 +3680,6 @@
     "mismatchBody": "Registry bạn đã cấu hình là {{configured}}. Liên kết này trỏ tới nơi khác; hãy xem kỹ trước khi tiếp tục.",
     "updateConfirm": "Cập nhật lên v{{version}}",
     "alreadyInstalled": "Phiên bản {{version}} đã được cài."
-  },
-  "migration": {
-    "banner": {
-      "nudge": "Hãy thử plugin PostgreSQL mới — driver PostgreSQL tích hợp sẵn sắp bị ngừng. Plugin có đầy đủ tính năng tương tự và được cập nhật nhanh hơn.",
-      "nudgeWithDate": "Hãy thử plugin PostgreSQL mới — driver PostgreSQL tích hợp sẵn sắp bị ngừng (dự kiến {{date}}). Plugin có đầy đủ tính năng tương tự và được cập nhật nhanh hơn.",
-      "offline": "Không tải được plugin PostgreSQL — sẽ thử lại ở lần khởi động sau. Nếu lỗi này cứ lặp lại, hãy kiểm tra kết nối mạng.",
-      "reviewConnections": "Xem lại các kết nối"
-    },
-    "switchToPlugin": "Chuyển sang plugin",
-    "switchToBuiltin": "Quay lại driver tích hợp sẵn",
-    "confirm": {
-      "title": "Chuyển sang plugin?",
-      "message": "Chuyển {{name}} sang plugin PostgreSQL? Nếu kết nối đang mở, nó sẽ bị ngắt và mở lại bằng plugin.",
-      "uriMessage": "Chuyển {{name}} sang plugin PostgreSQL? Connection string của kết nối này đang lưu trong keychain và sẽ không được chuyển sang plugin — bạn sẽ phải nhập lại để kết nối.",
-      "confirmLabel": "Chuyển",
-      "confirmLabelUri": "Chuyển và nhập lại sau",
-      "undoTitle": "Quay lại driver tích hợp sẵn?",
-      "undoMessage": "Chuyển {{name}} về driver PostgreSQL tích hợp sẵn? Nếu kết nối đang mở, nó sẽ bị ngắt và mở lại bằng driver tích hợp sẵn.",
-      "undoConfirmLabel": "Quay lại"
-    },
-    "toast": {
-      "success": "Đã chuyển {{name}} sang plugin PostgreSQL.",
-      "connectionFailure": "Không kết nối được tới {{name}} bằng plugin: {{error}}",
-      "connectionFailurePreexisting": "Không kết nối được tới {{name}} bằng cả hai driver: {{error}}. Đây không phải lỗi của plugin — kết nối vẫn được giữ ở plugin.",
-      "processFailureWithError": "Plugin PostgreSQL không khởi động được: {{error}}. Lỗi này không riêng gì {{name}} — chưa có kết nối nào được thử.",
-      "processFailure": "Plugin PostgreSQL không khởi động được. Lỗi này không riêng gì {{name}} — chưa có kết nối nào được thử.",
-      "failed": "Không chuyển được {{name}} sang plugin: {{error}}",
-      "undo": "Hoàn tác",
-      "undoFailed": "Không chuyển được {{name}} về driver tích hợp sẵn: {{error}}",
-      "reportIssue": "Báo lỗi"
-    },
-    "checklist": {
-      "title": "Xem lại các kết nối",
-      "subtitle_one": "{{count}} kết nối vẫn đang dùng driver tích hợp sẵn",
-      "subtitle_other": "{{count}} kết nối vẫn đang dùng driver tích hợp sẵn",
-      "migrateSelected_one": "Chuyển {{count}} kết nối đã chọn",
-      "migrateSelected_other": "Chuyển {{count}} kết nối đã chọn",
-      "reportThisGap": "Báo thiếu sót này",
-      "alreadyReported": "Đã báo",
-      "testing": "Đang kiểm tra kết nối…",
-      "uriWarning": "Connection string đang lưu trong keychain và sẽ không được chuyển theo — bạn sẽ phải nhập lại sau khi chuyển.",
-      "noGaps": "Không có kết nối nào cần xem lại.",
-      "close": "Đóng",
-      "migratingNotice": "Quá trình chuyển vẫn tiếp tục kể cả khi bạn đóng cửa sổ này.",
-      "gap": {
-        "ssl": "Dùng SSL/TLS, plugin chưa hỗ trợ",
-        "connection_uri": "Dùng connection string, plugin chưa hỗ trợ"
-      }
-    }
   },
   "connectionCatalogue": {
     "searchPlaceholder": "Tìm cơ sở dữ liệu…",
@@ -4017,5 +4069,42 @@
     "searchActions": "Tìm thao tác",
     "toggleSidebar": "Bật/tắt thanh bên",
     "toggleRightSidebar": "Bật/tắt thanh bên phải"
+  },
+  "serverSessions": {
+    "tabTitle": "Phiên làm việc",
+    "title": "Phiên máy chủ",
+    "searchPlaceholder": "Lọc theo người dùng, máy chủ, cơ sở dữ liệu hoặc truy vấn…",
+    "activeOnly": "Chỉ đang hoạt động",
+    "refresh": "Làm mới",
+    "loading": "Đang tải các phiên máy chủ…",
+    "empty": "Không tìm thấy phiên nào đang hoạt động.",
+    "currentBadge": "Hiện tại",
+    "viewFullQuery": "SQL đầy đủ",
+    "cancelQuery": "Hủy truy vấn",
+    "terminateSession": "Ngắt phiên",
+    "readOnlyNotice": "Kết nối chỉ đọc",
+    "readOnlyBlocked": "Bị chặn trên kết nối chỉ đọc",
+    "currentSessionWarning": "Đây là phiên của chính Tabularis. Việc ngắt phiên này có thể ảnh hưởng đến kết nối hiện tại.",
+    "columns": {
+      "id": "ID",
+      "user": "Người dùng",
+      "host": "Máy khách",
+      "database": "Cơ sở dữ liệu",
+      "state": "Trạng thái",
+      "duration": "Thời lượng",
+      "statement": "Câu lệnh hiện tại",
+      "actions": "Thao tác"
+    },
+    "queryModal": {
+      "title": "Phiên #{{id}} — Câu lệnh hiện tại"
+    },
+    "confirmCancel": {
+      "title": "Hủy truy vấn đang chạy?",
+      "message": "Hủy truy vấn đang hoạt động trên phiên #{{id}} (người dùng: {{user}})? Bản thân phiên vẫn được giữ mở."
+    },
+    "confirmTerminate": {
+      "title": "Ngắt phiên máy chủ?",
+      "message": "Ngắt phiên #{{id}} (người dùng: {{user}})? Truy vấn hiện tại và kết nối của nó sẽ bị đóng cưỡng bức."
+    }
   }
 }

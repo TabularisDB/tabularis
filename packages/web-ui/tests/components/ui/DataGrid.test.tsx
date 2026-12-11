@@ -62,8 +62,8 @@ const {
     sidebarState,
     writeHtmlMock,
     downloadFileMock,
-    databaseMock,
     readClipboardMock,
+    databaseMock,
 } = vi.hoisted(() => ({
     openJsonViewerMock: vi.fn(),
     showToastMock: vi.fn(),
@@ -1186,7 +1186,9 @@ describe('DataGrid keyboard editing', () => {
 
             fireEvent.click(cellAt(container, 0, 1));
             fireEvent.keyDown(gridOf(container), {key: 'Enter'});
-            fireEvent.keyDown(container.querySelector('td select')!, {key: 'Enter'});
+            fireEvent.keyDown(container.querySelector('td button[aria-haspopup="listbox"]')!, {
+                key: 'Enter',
+            });
 
             expect(onPendingChange).toHaveBeenCalledTimes(1);
             expect(onPendingChange).toHaveBeenCalledWith({id: 1}, 'due', '2026-09-27');
@@ -4162,6 +4164,150 @@ describe('DataGrid Edit selection context menu (#1000)', () => {
         expect(onBeginBatchEdit).toHaveBeenCalledTimes(1);
         expect(onEndBatchEdit).toHaveBeenCalledTimes(1);
         expect(onPendingChange).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe('DataGrid Edit selection on a result without a row identity', () => {
+    const columns = ['id', 'name', 'city'];
+    const metadata = [
+        {
+            name: 'id',
+            data_type: 'integer',
+            is_pk: true,
+            is_nullable: false,
+            is_auto_increment: false,
+        },
+        {
+            name: 'name',
+            data_type: 'varchar(50)',
+            is_pk: false,
+            is_nullable: false,
+            is_auto_increment: false,
+        },
+        {
+            name: 'city',
+            data_type: 'varchar(50)',
+            is_pk: false,
+            is_nullable: true,
+            is_auto_increment: false,
+        },
+    ];
+    const data: unknown[][] = [
+        [1, ' alice ', 'Portland'],
+        [2, 'Bob', null],
+    ];
+    const cellAt = (container: HTMLElement, rowIndex: number, colIndex: number) =>
+        container.querySelector(
+            `tr[data-row-index="${rowIndex}"] td[data-col-index="${colIndex}"]`,
+        )!;
+
+    const renderGrid = (overrides: Partial<ComponentProps<typeof DataGrid>> = {}) => {
+        const onPendingChange = vi.fn();
+        const onPendingInsertionChange = vi.fn();
+        const utils = render(
+            <DataGrid
+                columns={columns}
+                data={data}
+                tableName="people"
+                // A result without a usable row identity: the existing rows
+                // cannot be staged, only the pending insertions can.
+                pkColumns={[]}
+                columnMetadata={metadata}
+                nullableColumns={['city']}
+                onPendingChange={onPendingChange}
+                onPendingInsertionChange={onPendingInsertionChange}
+                pendingInsertions={{
+                    'tmp-1': {
+                        tempId: 'tmp-1',
+                        data: {id: null, name: 'New', city: 'Oslo'},
+                        displayIndex: 2,
+                    },
+                }}
+                selectedRows={new Set()}
+                onSelectionChange={vi.fn()}
+                {...overrides}
+            />,
+        );
+        return {...utils, onPendingChange, onPendingInsertionChange};
+    };
+
+    const openEditSelection = async () => {
+        fireEvent.mouseEnter(await screen.findByText('dataGrid.editSelection'));
+    };
+
+    beforeEach(() => {
+        showToastMock.mockClear();
+        translationMock.mockClear();
+        readClipboardMock.mockReset();
+    });
+
+    it('refuses the edit selection of an existing row', async () => {
+        const {container, onPendingChange} = renderGrid();
+
+        fireEvent.contextMenu(cellAt(container, 0, 1));
+
+        // The submenu is disabled, with the reason.
+        expect(
+            (await screen.findByText('dataGrid.editSelectionUnavailable')).closest('button'),
+        ).toBeDisabled();
+        expect(screen.queryByText('dataGrid.editSelection')).toBeNull();
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(showToastMock).not.toHaveBeenCalled();
+    });
+
+    it('edits a pending insertion', async () => {
+        const {container, onPendingChange, onPendingInsertionChange} = renderGrid();
+
+        fireEvent.contextMenu(cellAt(container, 2, 1));
+        await openEditSelection();
+        fireEvent.click(await screen.findByText('dataGrid.setToValue'));
+
+        fireEvent.change(screen.getByLabelText('dataGrid.setToValueLabel'), {
+            target: {value: 'n/a'},
+        });
+        fireEvent.click(screen.getByText('dataGrid.setToValueApply'));
+
+        expect(onPendingInsertionChange.mock.calls).toEqual([['tmp-1', 'name', 'n/a']]);
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(showToastMock).toHaveBeenCalledWith('dataGrid.editedCells', {kind: 'success'});
+    });
+
+    it('refuses the edit selection that mixes an existing row and a pending insertion', async () => {
+        const {container, onPendingChange, onPendingInsertionChange} = renderGrid();
+
+        // The first row is an existing row, the last one a pending insertion.
+        fireEvent.click(cellAt(container, 0, 1));
+        fireEvent.click(cellAt(container, 2, 1), {shiftKey: true});
+        fireEvent.contextMenu(cellAt(container, 1, 1));
+
+        // The existing row would be skipped silently, so the whole selection
+        // is refused instead of reporting success for a part of it.
+        expect(
+            (await screen.findByText('dataGrid.editSelectionUnavailable')).closest('button'),
+        ).toBeDisabled();
+        expect(screen.queryByText('dataGrid.editSelection')).toBeNull();
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(onPendingInsertionChange).not.toHaveBeenCalled();
+        expect(showToastMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses a paste that reaches a row without a row identity', async () => {
+        readClipboardMock.mockResolvedValue('a\nb\nc');
+        const {container, onPendingChange, onPendingInsertionChange} = renderGrid();
+
+        // The paste reaches the existing rows and the pending insertion.
+        fireEvent.mouseDown(cellAt(container, 0, 1));
+        fireEvent.click(cellAt(container, 0, 1));
+        fireEvent.click(cellAt(container, 2, 1), {shiftKey: true});
+        fireEvent.keyDown(document, {key: 'v', metaKey: true});
+
+        await waitFor(() =>
+            expect(showToastMock).toHaveBeenCalledWith('dataGrid.pasteNotEditable', {
+                kind: 'info',
+            }),
+        );
+        expect(onPendingChange).not.toHaveBeenCalled();
+        expect(onPendingInsertionChange).not.toHaveBeenCalled();
     });
 });
 

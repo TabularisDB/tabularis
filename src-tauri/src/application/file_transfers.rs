@@ -17,6 +17,8 @@ const MAX_PENDING_TRANSFERS_PER_SESSION: usize = 64;
 const CONTENT_FILE: &str = "content";
 const MANIFEST_FILE: &str = "metadata.json";
 const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
+const MAX_FILE_NAME_LEN: usize = 128;
+const MAX_KEPT_EXTENSION_LEN: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct FileTransferStore {
@@ -565,18 +567,32 @@ pub fn safe_file_name(file_name: &str) -> String {
         .filter(|part| !part.is_empty())
         .next_back()
         .unwrap_or("download.bin");
-    let mut safe = String::with_capacity(base.len().min(128));
-    for character in base.chars() {
-        if safe.len() >= 128 {
-            break;
-        }
-        if character.is_ascii_alphanumeric()
-            || matches!(character, '.' | '-' | '_' | ' ' | '(' | ')')
-        {
-            safe.push(character);
-        } else {
-            safe.push('_');
-        }
+    let mut safe: String = base
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric()
+                || matches!(character, '.' | '-' | '_' | ' ' | '(' | ')')
+            {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.len() > MAX_FILE_NAME_LEN {
+        // Shorten the stem, not the extension: imports route uploads by it.
+        let extension = safe
+            .rfind('.')
+            .map(|dot| safe[dot..].to_string())
+            .filter(|extension| {
+                (2..=MAX_KEPT_EXTENSION_LEN + 1).contains(&extension.len())
+                    && extension[1..]
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric())
+            })
+            .unwrap_or_default();
+        safe.truncate(MAX_FILE_NAME_LEN - extension.len());
+        safe.push_str(&extension);
     }
     let safe = safe.trim().trim_matches('.');
     if safe.is_empty() || matches!(safe, "." | "..") {

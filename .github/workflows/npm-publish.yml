@@ -62,7 +62,7 @@ permissions:
 jobs:
   detect:
     name: Detect unpublished versions
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       packages: ${{ steps.detect.outputs.packages }}
     steps:
@@ -176,7 +176,7 @@ jobs:
     needs: [detect, publish]
     # Also after a partial failure: tag whatever did reach npm.
     if: ${{ !cancelled() && needs.detect.outputs.packages != '[]' && !inputs.dry_run }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write # push tags
       issues: write # relabel the release PR
@@ -234,7 +234,7 @@ jobs:
     # Runs after publish/tag so a just-merged release PR is already marked
     # tagged; otherwise release-please would refuse to open new release PRs.
     if: ${{ !cancelled() && !inputs.dry_run }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write # release branches
       pull-requests: write

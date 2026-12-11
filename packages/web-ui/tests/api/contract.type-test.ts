@@ -3,6 +3,7 @@ import type {
     CommandRequest,
     CommandResponse,
     TypedCommandCaller,
+    UiStateSetOutcome,
 } from '@/api/contract';
 import type {EventEnvelope, EventSubscriber} from '@/api/events';
 import type {RpcFailure} from '@/api/errors';
@@ -168,9 +169,14 @@ function assertCommandContract(caller: TypedCommandCaller): void {
     const uiState: Promise<Readonly<Record<string, unknown>>> = caller.call('get_ui_state', {
         keys: ['tabularis_sidebar_width'],
     });
-    const savedUiState: Promise<void> = caller.call('set_ui_state', {
+    const savedUiState: Promise<UiStateSetOutcome | null> = caller.call('set_ui_state', {
         key: 'tabularis_sidebar_width',
         value: 320,
+    });
+    const swappedUiState: Promise<UiStateSetOutcome | null> = caller.call('set_ui_state', {
+        key: 'tabularis:filter-presets',
+        value: {conn: {}},
+        expected: {value: null},
     });
     const sqlFile: Promise<string> = caller.call('read_sql_file', {
         path: '/srv/sql/report.sql',
@@ -179,6 +185,8 @@ function assertCommandContract(caller: TypedCommandCaller): void {
     caller.call('preview_local_theme_package', {path: '/a.zip', uploadToken: 't'});
     // @ts-expect-error UI state writes need a key.
     caller.call('set_ui_state', {value: 1});
+    // @ts-expect-error The expected value is wrapped, so null can mean "no value".
+    caller.call('set_ui_state', {key: 'k', value: 1, expected: null});
 
     // @ts-expect-error Log limits must be numeric.
     caller.call('get_logs', {request: {limit: '100'}});
@@ -270,6 +278,7 @@ function assertCommandContract(caller: TypedCommandCaller): void {
         serverThemeInstall,
         uiState,
         savedUiState,
+        swappedUiState,
         sqlFile,
     ];
 }
@@ -279,6 +288,11 @@ function assertEventContract(subscriber: EventSubscriber): void {
         const connectionId: string = payload.connectionId;
         const database: string = payload.database;
         void [connectionId, database];
+    });
+
+    subscriber.subscribe('schema-changed', (payload) => {
+        const connectionId: string = payload.connectionId;
+        void connectionId;
     });
 
     subscriber.subscribe('ssh-askpass://request', (payload) => {

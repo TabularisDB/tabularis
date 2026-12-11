@@ -171,6 +171,22 @@ export interface ThemePackageRequest {
 /** Values stored in the shared UI state database, keyed by UI state key. */
 export type UiStateEntries = Readonly<Record<string, unknown>>;
 
+/**
+ * The value a conditional `set_ui_state` expects to replace, compared as JSON;
+ * `null` expects the key to have no value. Wrapped so that "expect no value"
+ * differs from leaving the expectation out.
+ */
+export interface UiStateExpectation {
+    readonly value: unknown;
+}
+
+/**
+ * Answer to a conditional `set_ui_state`. On a conflict nothing was written and
+ * `current` is the stored value (`null` when there is none).
+ */
+export type UiStateSetOutcome =
+    {readonly applied: true} | {readonly applied: false; readonly current: unknown};
+
 export interface ConnectionParameters {
     read_only?: boolean;
     /** Omit to preserve the current override on edit; send null to inherit. */
@@ -303,6 +319,12 @@ interface ConnectionIdRequest {
     connectionId: string;
 }
 
+export interface WriteUnlockStatus {
+    active: boolean;
+    held_for_transaction: boolean;
+    remaining_seconds: number;
+}
+
 interface NotebookTargetRequest extends ConnectionIdRequest {
     notebookId: string;
 }
@@ -414,16 +436,33 @@ export interface DbUserInfo {
     user: string;
     host: string;
     locked: boolean;
+    can_login?: boolean;
+    is_superuser?: boolean;
+}
+
+export interface ServerSession {
+    id: string;
+    user: string;
+    host: string | null;
+    database: string | null;
+    command: string | null;
+    state: string | null;
+    duration_ms: number | null;
+    query: string | null;
+    is_current: boolean;
 }
 
 export interface DbPrivilegeCatalog {
     database: string[];
     global: string[];
     table: string[];
+    schema?: string[];
+    supports_host?: boolean;
 }
 
 export interface DbUserGrantSet {
     database: string | null;
+    schema?: string | null;
     table: string | null;
     privileges: string[];
 }
@@ -1277,7 +1316,11 @@ export interface CommandMap {
     get_db_users: CommandDefinition<ConnectionIdRequest, DbUserInfo[], 'sensitive'>;
     get_db_user_grants: CommandDefinition<DbUserTargetRequest, string[], 'sensitive'>;
     get_db_user_privileges: CommandDefinition<DbUserTargetRequest, DbUserGrantSet[], 'sensitive'>;
-    create_db_user: CommandDefinition<DbUserTargetRequest & {password: string}, void, 'sensitive'>;
+    create_db_user: CommandDefinition<
+        DbUserTargetRequest & {password: string; login?: boolean},
+        void,
+        'sensitive'
+    >;
     drop_db_user: CommandDefinition<DbUserTargetRequest, void, 'sensitive'>;
     set_db_user_password: CommandDefinition<
         DbUserTargetRequest & {password: string},
@@ -1287,10 +1330,22 @@ export interface CommandMap {
     apply_db_user_privileges: CommandDefinition<
         DbUserTargetRequest & {
             database: string | null;
+            schema?: string | null;
             table: string | null;
             privileges: string[];
             grant: boolean;
         },
+        void,
+        'sensitive'
+    >;
+    list_server_sessions: CommandDefinition<ConnectionIdRequest, ServerSession[], 'session'>;
+    cancel_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'sensitive'
+    >;
+    terminate_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
         void,
         'sensitive'
     >;
@@ -1311,6 +1366,17 @@ export interface CommandMap {
         number,
         'database'
     >;
+    grant_temporary_writes: CommandDefinition<
+        ConnectionIdRequest & {minutes: number},
+        WriteUnlockStatus,
+        'database'
+    >;
+    lock_temporary_writes: CommandDefinition<
+        ConnectionIdRequest & {rollback: boolean},
+        WriteUnlockStatus,
+        'database'
+    >;
+    temporary_write_status: CommandDefinition<ConnectionIdRequest, WriteUnlockStatus, 'database'>;
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
@@ -1707,7 +1773,16 @@ export interface CommandMap {
 
     /** Shared UI state (SQLite in the host config folder); omit keys to read all. */
     get_ui_state: CommandDefinition<{keys?: string[]} | undefined, UiStateEntries, 'session'>;
-    set_ui_state: CommandDefinition<{key: string; value: unknown}, void, 'session'>;
+    /**
+     * Without `expected`, replaces the value and answers `null`. With it, the
+     * backend writes only if the stored value still matches, atomically across
+     * windows and processes, and answers with the outcome.
+     */
+    set_ui_state: CommandDefinition<
+        {key: string; value: unknown; expected?: UiStateExpectation},
+        UiStateSetOutcome | null,
+        'session'
+    >;
     delete_ui_state: CommandDefinition<{key: string}, void, 'session'>;
 }
 

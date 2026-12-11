@@ -1639,6 +1639,18 @@ async fn routes_database_object_commands_through_the_shared_application_api() {
             "apply_db_user_privileges",
             serde_json::json!({"connectionId": connection, "user": "app", "host": "%", "database": "app_db", "table": null, "privileges": ["SELECT"], "grant": true}),
         ),
+        (
+            "list_server_sessions",
+            serde_json::json!({"connectionId": connection}),
+        ),
+        (
+            "cancel_server_session",
+            serde_json::json!({"connectionId": connection, "sessionId": "42"}),
+        ),
+        (
+            "terminate_server_session",
+            serde_json::json!({"connectionId": connection, "sessionId": "42"}),
+        ),
     ];
 
     for (command, payload) in commands {
@@ -2564,6 +2576,55 @@ async fn routes_theme_host_and_ui_state_commands_through_the_shared_application_
         let body = response_json(response).await;
         let routed = body["data"].as_str().unwrap_or_default().to_string();
         assert!(routed.contains(expected), "{command}: {routed}");
+    }
+}
+
+#[tokio::test]
+async fn decodes_the_optional_expectation_of_ui_state_writes() {
+    let dispatcher = RpcDispatcher::new(Arc::new(FixtureApplication::new(Duration::ZERO)));
+    let session = Some(Uuid::new_v4());
+    let routed = |payload: serde_json::Value| {
+        let dispatcher = &dispatcher;
+        async move {
+            let response = dispatch_json(
+                dispatcher,
+                "set_ui_state",
+                payload,
+                session,
+                AuthorizationLevel::Session,
+            )
+            .await;
+            (response.status(), response_json(response).await)
+        }
+    };
+
+    // Left out: an unconditional write, as before.
+    let (status, body) = routed(serde_json::json!({"key": "k", "value": 1})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"].as_str().unwrap().contains("expected: None"));
+
+    // `{"value": null}` expects no stored value, which is not the same as no expectation.
+    let (status, body) =
+        routed(serde_json::json!({"key": "k", "value": 1, "expected": {"value": null}})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"]
+        .as_str()
+        .unwrap()
+        .contains("expected: Some(UiStateExpectation { value: Null })"));
+
+    let (status, body) =
+        routed(serde_json::json!({"key": "k", "value": 1, "expected": {"value": {"a": 1}}})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"].as_str().unwrap().contains("expected: Some("));
+
+    // The expectation must be wrapped and has no other fields.
+    for expected in [
+        serde_json::json!({"a": 1}),
+        serde_json::json!({"value": 1, "extra": true}),
+    ] {
+        let (status, _) =
+            routed(serde_json::json!({"key": "k", "value": 1, "expected": expected})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{expected}");
     }
 }
 

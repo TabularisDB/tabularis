@@ -52,6 +52,7 @@ use host_commands::{
 
 pub const RPC_DEADLINE_HEADER_NAME: &str = "x-tabularis-deadline-ms";
 pub const RPC_CANCELLATION_HEADER_NAME: &str = "x-tabularis-cancellation-id";
+pub const RPC_WINDOW_HEADER_NAME: &str = "x-tabularis-window-id";
 
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
 const MAX_DEADLINE: Duration = Duration::from_secs(6 * 60 * 60);
@@ -201,6 +202,14 @@ enum RpcCommand {
     Plugin(PluginRpcCommand),
     Operational(OperationalRpcCommand),
     McpHost(McpHostRpcCommand),
+    WriteUnlock(WriteUnlockRpcCommand),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WriteUnlockRpcCommand {
+    Grant,
+    Lock,
+    Status,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -440,6 +449,9 @@ enum DatabaseObjectRpcCommand {
     DropDbUser,
     SetDbUserPassword,
     ApplyDbUserPrivileges,
+    ListServerSessions,
+    CancelServerSession,
+    TerminateServerSession,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1163,6 +1175,24 @@ struct DbUserTargetRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateDbUserRequest {
+    connection_id: String,
+    user: String,
+    host: String,
+    password: String,
+    #[serde(default)]
+    login: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ServerSessionTargetRequest {
+    connection_id: String,
+    session_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DbUserPasswordRequest {
     connection_id: String,
     user: String,
@@ -1177,6 +1207,8 @@ struct ApplyDbUserPrivilegesRequest {
     user: String,
     host: String,
     database: Option<String>,
+    #[serde(default)]
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -1762,7 +1794,23 @@ impl RpcDispatcher {
             lease: RequestLease::new(concurrency_permit),
         };
         let scrub_context = context.clone();
-        let invocation = self.invoke(command, context, &body, granted_authorization);
+        let caller =
+            session_id.map(|id| crate::application::read_only::Caller::web(id, window_id(headers)));
+        let invocation = async {
+            match caller {
+                Some(caller) => {
+                    crate::application::read_only::scope(
+                        caller,
+                        self.invoke(command, context, &body, granted_authorization),
+                    )
+                    .await
+                }
+                None => {
+                    self.invoke(command, context, &body, granted_authorization)
+                        .await
+                }
+            }
+        };
         match tokio::time::timeout(deadline, invocation).await {
             Ok(Ok(data)) => success(data),
             Ok(Err(InvocationError::Forbidden(message))) => failure(
@@ -2088,6 +2136,14 @@ impl RpcDispatcher {
                     .await
                     .map_err(InvocationError::Application)
             }
+            RpcCommand::WriteUnlock(command) => {
+                let (connection_id, unlock) =
+                    decode_write_unlock(command, body).map_err(InvocationError::InvalidPayload)?;
+                self.application
+                    .temporary_write(context, connection_id, unlock)
+                    .await
+                    .map_err(InvocationError::Application)
+            }
             RpcCommand::McpHost(command) => {
                 let command = decode_mcp_host_command(command, body)
                     .map_err(InvocationError::InvalidPayload)?;
@@ -2218,6 +2274,7 @@ impl RpcCommand {
                 .or_else(|| PluginRpcCommand::parse(name).map(Self::Plugin))
                 .or_else(|| OperationalRpcCommand::parse(name).map(Self::Operational))
                 .or_else(|| McpHostRpcCommand::parse(name).map(Self::McpHost))
+                .or_else(|| WriteUnlockRpcCommand::parse(name).map(Self::WriteUnlock))
                 .or_else(|| ThemeRpcCommand::parse(name).map(Self::Theme))
                 .or_else(|| HostSettingsRpcCommand::parse(name).map(Self::HostSettings))
                 .or_else(|| UiStateRpcCommand::parse(name).map(Self::UiState)),
@@ -2266,6 +2323,11 @@ impl RpcCommand {
             Self::Query(_) => CommandMetadata {
                 authorization: AuthorizationLevel::Database,
                 application_error_code: "QUERY_FAILED",
+                application_error_status: StatusCode::CONFLICT,
+            },
+            Self::WriteUnlock(_) => CommandMetadata {
+                authorization: AuthorizationLevel::Database,
+                application_error_code: "WRITE_UNLOCK_FAILED",
                 application_error_status: StatusCode::CONFLICT,
             },
             Self::Connection(command) => CommandMetadata {
@@ -2397,6 +2459,17 @@ impl McpHostRpcCommand {
         Some(match name {
             "get_mcp_status" => Self::GetStatus,
             "install_mcp_config" => Self::InstallConfig,
+            _ => return None,
+        })
+    }
+}
+
+impl WriteUnlockRpcCommand {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "grant_temporary_writes" => Self::Grant,
+            "lock_temporary_writes" => Self::Lock,
+            "temporary_write_status" => Self::Status,
             _ => return None,
         })
     }
@@ -2747,6 +2820,9 @@ impl DatabaseObjectRpcCommand {
             "drop_db_user" => Self::DropDbUser,
             "set_db_user_password" => Self::SetDbUserPassword,
             "apply_db_user_privileges" => Self::ApplyDbUserPrivileges,
+            "list_server_sessions" => Self::ListServerSessions,
+            "cancel_server_session" => Self::CancelServerSession,
+            "terminate_server_session" => Self::TerminateServerSession,
             _ => return None,
         })
     }
@@ -2762,6 +2838,8 @@ impl DatabaseObjectRpcCommand {
                 | Self::DropDbUser
                 | Self::SetDbUserPassword
                 | Self::ApplyDbUserPrivileges
+                | Self::CancelServerSession
+                | Self::TerminateServerSession
         )
     }
 }
@@ -3046,15 +3124,21 @@ fn decode_database_transfer_command(
         }
         DatabaseTransferRpcCommand::PlanTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::PlanTableTransfer { request: request.request }
+            DatabaseTransferCommand::PlanTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::RunTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::RunTableTransfer { request: request.request }
+            DatabaseTransferCommand::RunTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::CancelTableTransfer => {
             let request: CancelTableTransferRequest = decode_payload(body)?;
-            DatabaseTransferCommand::CancelTableTransfer { transfer_id: request.transfer_id }
+            DatabaseTransferCommand::CancelTableTransfer {
+                transfer_id: request.transfer_id,
+            }
         }
         DatabaseTransferRpcCommand::PreviewTableImport => {
             let request: ReadTableSqlHeaderRequest = decode_payload(body)?;
@@ -4157,6 +4241,31 @@ fn decode_database_object_command(
                 connection_id: request.connection_id,
             }
         }
+        DatabaseObjectRpcCommand::ListServerSessions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ListServerSessions {
+                connection_id: request.connection_id,
+            }
+        }
+        DatabaseObjectRpcCommand::CancelServerSession
+        | DatabaseObjectRpcCommand::TerminateServerSession => {
+            let request: ServerSessionTargetRequest = decode_payload(body)?;
+            match command {
+                DatabaseObjectRpcCommand::CancelServerSession => {
+                    DatabaseObjectCommand::CancelServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                DatabaseObjectRpcCommand::TerminateServerSession => {
+                    DatabaseObjectCommand::TerminateServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
         DatabaseObjectRpcCommand::GetDbUserGrants
         | DatabaseObjectRpcCommand::GetDbUserPrivileges
         | DatabaseObjectRpcCommand::DropDbUser => {
@@ -4184,22 +4293,23 @@ fn decode_database_object_command(
                 _ => unreachable!(),
             }
         }
-        DatabaseObjectRpcCommand::CreateDbUser | DatabaseObjectRpcCommand::SetDbUserPassword => {
+        DatabaseObjectRpcCommand::CreateDbUser => {
+            let request: CreateDbUserRequest = decode_payload(body)?;
+            DatabaseObjectCommand::CreateDbUser {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
+                login: request.login,
+            }
+        }
+        DatabaseObjectRpcCommand::SetDbUserPassword => {
             let request: DbUserPasswordRequest = decode_payload(body)?;
-            if command == DatabaseObjectRpcCommand::CreateDbUser {
-                DatabaseObjectCommand::CreateDbUser {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
-            } else {
-                DatabaseObjectCommand::SetDbUserPassword {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
+            DatabaseObjectCommand::SetDbUserPassword {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
             }
         }
         DatabaseObjectRpcCommand::ApplyDbUserPrivileges => {
@@ -4209,6 +4319,7 @@ fn decode_database_object_command(
                 user: request.user,
                 host: request.host,
                 database: request.database,
+                schema: request.schema,
                 table: request.table,
                 privileges: request.privileges,
                 grant: request.grant,
@@ -4800,6 +4911,71 @@ fn request_deadline(headers: &HeaderMap) -> Result<Duration, String> {
         ));
     }
     Ok(deadline)
+}
+
+fn window_id(headers: &HeaderMap) -> String {
+    let Some(value) = headers.get(RPC_WINDOW_HEADER_NAME) else {
+        return "session".to_string();
+    };
+    let Ok(value) = value.to_str() else {
+        return "session".to_string();
+    };
+    if value.is_empty()
+        || value.len() > 80
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return "session".to_string();
+    }
+    value.to_string()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WriteUnlockGrantRequest {
+    connection_id: String,
+    minutes: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WriteUnlockLockRequest {
+    connection_id: String,
+    rollback: bool,
+}
+
+fn decode_write_unlock(
+    command: WriteUnlockRpcCommand,
+    body: &[u8],
+) -> Result<(String, crate::application::read_only::WriteUnlockCommand), String> {
+    match command {
+        WriteUnlockRpcCommand::Grant => {
+            let request: WriteUnlockGrantRequest = decode_payload(body)?;
+            Ok((
+                request.connection_id,
+                crate::application::read_only::WriteUnlockCommand::Grant {
+                    minutes: request.minutes,
+                },
+            ))
+        }
+        WriteUnlockRpcCommand::Lock => {
+            let request: WriteUnlockLockRequest = decode_payload(body)?;
+            Ok((
+                request.connection_id,
+                crate::application::read_only::WriteUnlockCommand::Lock {
+                    rollback: request.rollback,
+                },
+            ))
+        }
+        WriteUnlockRpcCommand::Status => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            Ok((
+                request.connection_id,
+                crate::application::read_only::WriteUnlockCommand::Status,
+            ))
+        }
+    }
 }
 
 fn cancellation_id(headers: &HeaderMap) -> Result<Option<String>, String> {

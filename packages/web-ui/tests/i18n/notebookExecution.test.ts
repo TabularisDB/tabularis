@@ -4,13 +4,29 @@ import en from '@/i18n/locales/en.json';
 const locales = import.meta.glob('@/i18n/locales/*.json', {eager: true, import: 'default'});
 
 describe('notebook execution translations', () => {
-    it('checks all 13 catalogs', () => {
+    it('checks all 15 catalogs', () => {
         expect(
             Object.keys(locales)
                 .map((path) => path.split('/').at(-1))
                 .sort(),
         ).toEqual(
-            ['de', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'pt-BR', 'ru', 'tl', 'vi', 'zh-TW', 'zh']
+            [
+                'ar',
+                'de',
+                'en',
+                'es',
+                'fr',
+                'id',
+                'it',
+                'ja',
+                'ko',
+                'pt-BR',
+                'ru',
+                'tl',
+                'vi',
+                'zh-TW',
+                'zh',
+            ]
                 .map((locale) => `${locale}.json`)
                 .sort(),
         );

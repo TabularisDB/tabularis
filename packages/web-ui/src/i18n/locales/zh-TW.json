@@ -46,6 +46,36 @@
         "select": "選擇"
     },
     "toolbar": {
+        "filterPresets": {
+            "menu": "篩選預設",
+            "empty": "沒有已儲存的預設",
+            "save": "儲存目前篩選…",
+            "saveDisabled": "新增一個完整的篩選條件才能儲存預設",
+            "limitReached": "此資料表的預設已達上限 {{max}} 個",
+            "apply": "套用預設 {{name}}",
+            "rename": "重新命名",
+            "renameLabel": "重新命名預設 {{name}}",
+            "delete": "刪除",
+            "deleteLabel": "刪除預設 {{name}}",
+            "saveTitle": "儲存篩選預設",
+            "renameTitle": "重新命名篩選預設",
+            "nameLabel": "預設名稱",
+            "namePlaceholder": "例如：活躍客戶",
+            "deleteTitle": "刪除篩選預設",
+            "deleteMessage": "刪除預設「{{name}}」？此操作無法復原。",
+            "columnsDisabled": "部分條件已停用，因為其欄位已不存在。",
+            "errorEmpty": "請輸入名稱",
+            "errorTooLong": "最多 {{max}} 個字元",
+            "errorDuplicate": "已存在同名預設",
+            "errorNoFilters": "請先新增一個完整的篩選條件",
+            "errorLimit": "此資料表已有 {{max}} 個預設",
+            "errorTooLarge": "空間不足，無法儲存更多預設。請先刪除一些。",
+            "errorNotFound": "此預設已不存在",
+            "errorLoading": "已儲存的預設仍在載入中，請稍後再試。",
+            "errorLoadFailed": "無法載入已儲存的預設，因此無法變更。請重新啟動 Tabularis 後再試一次。",
+            "errorConflict": "此預設已在其他視窗中變更，因此無法儲存。請再試一次。",
+            "errorSave": "無法儲存預設：{{error}}"
+        },
         "valuePicker": {
             "open": "從值中選擇",
             "title": "選擇值",
@@ -133,7 +163,22 @@
       "description": "阻止透過此連線寫入。啟用時略過啟動指令碼。",
       "unsupported": "此驅動程式不支援受保護的唯讀查詢。",
       "writeBlocked": "此連線為唯讀。請在連線設定中停用此模式以允許寫入。",
-      "banner": "{{name}} — 唯讀模式"
+      "banner": "{{name}} — 唯讀模式",
+      "allowWrites": "允許寫入",
+      "durationLabel": "時長",
+      "duration1": "1 分鐘",
+      "duration5": "5 分鐘",
+      "duration15": "15 分鐘",
+      "confirmTitle": "暫時允許寫入",
+      "confirmBody": "寫入只在此視窗有效。已儲存的連線仍為唯讀。時間結束後會關閉額外的工作階段，除非查詢或交易仍未結束。",
+      "confirmProduction": "這是生產連線。寫入仍會要求確認。",
+      "confirmAction": "允許寫入",
+      "lockNow": "立即鎖定",
+      "unlockedBanner": "{{name}} — 允許寫入 ({{time}})",
+      "heldBanner": "{{name}} — 查詢或交易尚未結束，鎖定正在等待",
+      "rollbackAndLock": "復原並鎖定",
+      "heldHint": "執行中的查詢或未完成的交易讓寫入保持可用。停止查詢或復原交易後即可鎖定。",
+      "closeDialog": "關閉"
     },
     "textStats": {
       "characters": "字元數:{{count}}",
@@ -557,6 +602,10 @@
         }
     },
     "connections": {
+        "copyAsConnectionUrl": "複製為連線 URL",
+        "connectionUrlCopied": "已複製連線 URL（不含密碼）",
+        "connectionUrlCopiedTunnel": "已複製連線 URL（不含密碼）。{{tunnel}} 通道不包含在 URL 中：URL 指向通道所連到的資料庫。",
+        "connectionUrlCopyFailed": "無法複製連線 URL",
         "title": "連線",
         "addConnection": "新增連線",
         "deprecated": "已棄用",
@@ -889,6 +938,8 @@
             "rowDensityCompact": "緊湊",
             "defaultSortDirection": "預設排序方向",
             "defaultSortDirectionDesc": "首次點選欄標題時的初始排序順序。",
+            "rememberTableLayout": "記住資料表版面配置",
+            "rememberTableLayoutDesc": "重新開啟資料表時還原隱藏欄、欄寬、排序與結構化篩選條件。",
             "sortAscending": "升序",
             "sortDescending": "降序",
             "fontFamily": "結果字型",
@@ -1274,12 +1325,6 @@
                             "label": "時區",
                             "description": "連線建立後傳送給 MySQL 的工作階段時區。"
                         }
-                    },
-                    "postgres": {
-                        "poolMaxSize": {
-                            "label": "連線池最大大小",
-                            "description": "連線池中保留的 PostgreSQL 連線最大數量。"
-                        }
                     }
                 }
             },
@@ -1303,6 +1348,7 @@
             "runQueryEditor": "執行查詢（編輯器中）",
             "runAll": "執行所有語句",
             "runAllEditor": "執行所有語句（編輯器中）",
+            "runStatementAndAdvance": "執行目前語句並移至下一句（編輯器中）",
             "tabSwitcher": "切換標籤",
             "copySelection": "複製選區",
             "toggleSidebar": "切換側邊欄",
@@ -1784,9 +1830,18 @@
         "waiting": "正在等待您的安全金鑰 — 觸控以確認。"
     },
     "dateInput": {
-        "useShownValue": "使用此值"
+        "useShownValue": "使用此值",
+        "day": "日",
+        "month": "月"
     },
     "dataGrid": {
+        "columnOrder": {
+            "moveLeft": "將欄位向左移動",
+            "moveRight": "將欄位向右移動",
+            "moveUp": "將欄位向上移動",
+            "moveDown": "將欄位向下移動",
+            "reset": "重設欄位順序"
+        },
         "columnVisibility": {
             "hideColumn": "隱藏欄位",
             "hideColumns_one": "隱藏 {{count}} 個欄位",
@@ -1884,6 +1939,7 @@
         "freezeThroughRow": "凍結至此列",
         "unfreezeRows": "取消凍結列",
         "resetColumnWidths": "重設欄寬",
+        "resetLayout": "重設版面配置",
         "copySelectedColumns": "複製選取欄（{{count}}）",
         "copyRangeN": "複製範圍（{{rows}}×{{cols}}）",
         "copyAllRows": "複製全部（{{count}}）",
@@ -1902,6 +1958,14 @@
         "editSelectionNoKey": "無主鍵",
         "editSelectionNoChange": "所選內容無需更改",
         "editedCells": "已編輯 {{count}} 個儲存格",
+        "typedEditTypeMismatch": "值「{{value}}」與欄位 {{columns}} 的型別不相符",
+        "typeEditValue": "欄位 {{column}} 的值",
+        "typeEditValueSelected": "所選 {{count}} 個儲存格的值（欄位：{{columns}}）",
+        "typedEditNotEditable": "此結果無法編輯（{{reason}}）",
+        "typedEditPrimaryKey": "主鍵欄位 {{columns}} 無法透過輸入編輯",
+        "typedEditMaskedColumn": "已遮蔽的欄位 {{columns}} 無法透過輸入編輯 — 請先顯示",
+        "typedEditUnsupportedColumn": "欄位 {{columns}} 接受自己的值，無法透過輸入編輯",
+        "typedEditSridColumn": "欄 {{columns}} 使用座標系 (SRID)，無法透過輸入進行編輯",
         "fillDown": "向下填充",
         "setToValue": "設為值…",
         "setToValueTitle": "為所選儲存格設定值",
@@ -2061,6 +2125,7 @@
         "copyWithoutComments": "複製不含註解的 SQL",
         "runStatement": "執行目前語句",
         "runAll": "全部執行",
+        "runStatementAndAdvance": "執行目前語句並移至下一句",
         "export": "匯出",
         "connected": "已連線",
         "disconnected": "已斷開",
@@ -2215,6 +2280,9 @@
         "unsavedSqlFileTitle": "放棄未儲存的更改？",
         "unsavedSqlFileMessage": "一個或多個 SQL 檔案包含未儲存的更改。關閉這些標籤頁將放棄更改。",
         "discardSqlFileChanges": "放棄更改",
+        "discardTableEditsTitle": "要放棄未儲存的更改嗎？",
+        "discardTableEditsMessage": "此資料表有未儲存的更改。載入新資料列會將其放棄。",
+        "discardTableEdits": "放棄更改",
         "saveFile": "儲存",
         "saveFileAs": "另存為…",
         "saveOptions": "儲存選項",
@@ -2555,6 +2623,25 @@
             "filterOutline": "篩選大綱...",
             "clearOutlineFilter": "清除篩選",
             "noOutlineMatches": "沒有相符的大綱項目",
+            "dependencies": {
+                "title": "相依性",
+                "selectCell": "要檢查的儲存格",
+                "unnamedCell": "SQL #{{position}}",
+                "namedCell": "#{{position}} {{name}}",
+                "uses": "使用",
+                "params": "參數",
+                "usedBy": "被使用於",
+                "noUses": "未參照其他儲存格",
+                "noParams": "未參照參數",
+                "noUsedBy": "沒有其他儲存格使用此結果",
+                "empty": "此儲存格未參照任何儲存格或參數，也沒有其他儲存格使用其結果。",
+                "missingTarget": "儲存格 {{position}} 不存在",
+                "markdownTarget": "Markdown 儲存格，沒有結果",
+                "selfReference": "參照了自身",
+                "undefinedParam": "未在此筆記本中定義",
+                "cycle": "循環參照，無法解析：{{path}}",
+                "occurrences": "{{count}}×"
+            },
             "aiGenerate": "使用 AI 產生 SQL",
             "aiExplain": "使用 AI 解釋此查詢",
             "cellNamePlaceholder": "未命名",
@@ -2789,7 +2876,8 @@
         "noChanges": "未偵測到更改",
         "unsupported": "不支援的驅動程式",
         "pkNotSupported": "此驅動程式僅在資料表建立時支援主鍵",
-        "requiresExtension": "需要擴充功能：{{ext}}"
+        "requiresExtension": "需要擴充功能：{{ext}}",
+        "unknownSrid": "無法讀取此欄的參考系統 (SRID)，因此無法變更其類型。"
     },
     "createIndex": {
         "title": "建立索引",
@@ -3530,7 +3618,20 @@
         "addScope": "新增資料庫 / 資料表",
         "databasePlaceholder": "資料庫",
         "tablePlaceholder": "資料表（選用）",
-        "initialPrivilegesHint": "選用：建立後立即授予的初始權限。選擇一個資料庫，或留空以全域授予。"
+        "initialPrivilegesHint": "選用：建立後立即授予的初始權限。選擇一個資料庫，或留空以全域授予。",
+        "roleAttributesScope": "角色屬性 (全域)",
+        "roleAttributesLabel": "角色屬性",
+        "databaseScope": "資料庫 {{database}}",
+        "schemaScope": "結構描述 {{schema}}",
+        "noLogin": "NOLOGIN",
+        "superuser": "SUPERUSER",
+        "canLogin": "允許登入 (LOGIN)",
+        "scopePlaceholderRole": "留空 = 角色屬性",
+        "initialPrivilegesHintRole": "選填：建立後立即授予的初始權限。選擇資料庫，或留空以設定角色屬性。",
+        "scopeType": "範圍類型",
+        "scopeDatabaseOption": "資料庫",
+        "scopeSchemaOption": "結構描述",
+        "schemaPlaceholder": "結構描述"
     },
     "deepLink": {
         "installTitle": "從登錄庫安裝外掛",
@@ -3547,55 +3648,6 @@
         "mismatchBody": "你設定的登錄庫是 {{configured}}。連結指向其他位置 — 請先確認再繼續。",
         "updateConfirm": "更新到 v{{version}}",
         "alreadyInstalled": "版本 {{version}} 已安裝。"
-    },
-    "migration": {
-        "banner": {
-            "nudge": "試試新的 PostgreSQL 外掛 —內建 PostgreSQL 驅動程式正在退役。外掛功能相同且更新更快。",
-            "nudgeWithDate": "試試新的 PostgreSQL 外掛 —內建 PostgreSQL 驅動程式正在退役（暫定 {{date}}）。外掛功能相同且更新更快。",
-            "offline": "PostgreSQL 外掛無法下載 —下次啟動時會重試。如果持續出現，請檢查您的連線或網路。",
-            "reviewConnections": "檢視連線"
-        },
-        "switchToPlugin": "切換到外掛",
-        "switchToBuiltin": "切回內建驅動程式",
-        "confirm": {
-            "title": "切換到外掛？",
-            "message": "將 {{name}} 切換到 PostgreSQL 外掛？如果目前已連線，將斷開連線並使用外掛重新開啟。",
-            "uriMessage": "將 {{name}} 切換到 PostgreSQL 外掛？儲存在鑰匙圈中的連線字串不會被帶過來 —您需要重新輸入才能重新連線。",
-            "confirmLabel": "切換",
-            "confirmLabelUri": "切換並稍後重新輸入",
-            "undoTitle": "切回內建驅動程式？",
-            "undoMessage": "將 {{name}} 切回內建 PostgreSQL 驅動程式？如果目前已連線，將斷開連線並使用內建驅動程式重新開啟。",
-            "undoConfirmLabel": "切回"
-        },
-        "toast": {
-            "success": "已將 {{name}} 切換到 PostgreSQL 外掛。",
-            "connectionFailure": "無法使用外掛連線到 {{name}}：{{error}}",
-            "connectionFailurePreexisting": "無法使用任一驅動程式連線到 {{name}}：{{error}}。這不是外掛的問題——切換到外掛的操作已保留。",
-            "processFailureWithError": "PostgreSQL 外掛未啟動：{{error}}。這與 {{name}} 無關 —未嘗試連線。",
-            "processFailure": "PostgreSQL 外掛未啟動。這與 {{name}} 無關 —未嘗試連線。",
-            "failed": "無法將 {{name}} 切換到外掛：{{error}}",
-            "undo": "復原",
-            "undoFailed": "無法將 {{name}} 切換回內建驅動程式：{{error}}",
-            "reportIssue": "報告問題"
-        },
-        "checklist": {
-            "title": "檢視連線",
-            "subtitle_one": "還有 {{count}} 個連線使用內建驅動程式",
-            "subtitle_other": "還有 {{count}} 個連線使用內建驅動程式",
-            "migrateSelected_one": "遷移已選的 {{count}} 個",
-            "migrateSelected_other": "遷移已選的 {{count}} 個",
-            "reportThisGap": "報告此問題",
-            "alreadyReported": "已報告",
-            "testing": "正在測試連線…",
-            "uriWarning": "儲存在鑰匙圈中的連線字串不會被帶過來 —遷移後需要重新輸入。",
-            "noGaps": "沒有需要檢視的連線。",
-            "close": "關閉",
-            "migratingNotice": "即使關閉此視窗，遷移仍會繼續。",
-            "gap": {
-                "ssl": "使用 SSL/TLS，外掛尚不支援",
-                "connection_uri": "使用連線字串，外掛尚不支援"
-            }
-        }
     },
     "connectionCatalogue": {
         "searchPlaceholder": "搜尋資料庫…",
@@ -4007,5 +4059,42 @@
         "searchActions": "搜尋操作",
         "toggleSidebar": "切換側邊欄",
         "toggleRightSidebar": "切換右側邊欄"
+    },
+    "serverSessions": {
+        "tabTitle": "工作階段",
+        "title": "伺服器工作階段",
+        "searchPlaceholder": "依使用者、主機、資料庫或查詢篩選…",
+        "activeOnly": "僅限作用中",
+        "refresh": "重新整理",
+        "loading": "正在載入伺服器工作階段…",
+        "empty": "找不到作用中的工作階段。",
+        "currentBadge": "目前",
+        "viewFullQuery": "完整 SQL",
+        "cancelQuery": "取消查詢",
+        "terminateSession": "終止",
+        "readOnlyNotice": "唯讀連線",
+        "readOnlyBlocked": "在唯讀連線上已封鎖",
+        "currentSessionWarning": "這是 Tabularis 本身的工作階段。中斷它可能會影響目前的連線。",
+        "columns": {
+            "id": "ID",
+            "user": "使用者",
+            "host": "用戶端主機",
+            "database": "資料庫",
+            "state": "狀態",
+            "duration": "持續時間",
+            "statement": "目前陳述式",
+            "actions": "操作"
+        },
+        "queryModal": {
+            "title": "工作階段 #{{id}} — 目前陳述式"
+        },
+        "confirmCancel": {
+            "title": "取消執行中的查詢？",
+            "message": "取消工作階段 #{{id}}（使用者：{{user}}）上作用中的查詢？工作階段本身將保持開啟。"
+        },
+        "confirmTerminate": {
+            "title": "終止伺服器工作階段？",
+            "message": "終止工作階段 #{{id}}（使用者：{{user}}）？其目前的查詢與連線將被強制關閉。"
+        }
     }
 }

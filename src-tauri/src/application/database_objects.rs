@@ -1,7 +1,7 @@
 use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
 use crate::models::{
     ColumnDefinition, ConnectionParams, DbPrivilegeCatalog, DbUserGrantSet, DbUserInfo,
-    RoutineCallArg, RoutineParameter,
+    RoutineCallArg, RoutineParameter, ServerSession,
 };
 use crate::runtime::RuntimeContext;
 use serde::Serialize;
@@ -230,6 +230,7 @@ pub enum DatabaseObjectCommand {
         user: String,
         host: String,
         password: String,
+        login: Option<bool>,
     },
     DropDbUser {
         connection_id: String,
@@ -247,9 +248,21 @@ pub enum DatabaseObjectCommand {
         user: String,
         host: String,
         database: Option<String>,
+        schema: Option<String>,
         table: Option<String>,
         privileges: Vec<String>,
         grant: bool,
+    },
+    ListServerSessions {
+        connection_id: String,
+    },
+    CancelServerSession {
+        connection_id: String,
+        session_id: String,
+    },
+    TerminateServerSession {
+        connection_id: String,
+        session_id: String,
     },
 }
 
@@ -718,6 +731,24 @@ pub async fn execute(
         DatabaseObjectCommand::GetDbUsers { connection_id } => {
             json(get_db_users(runtime, session_id, &connection_id).await?)
         }
+        DatabaseObjectCommand::ListServerSessions { connection_id } => {
+            json(list_server_sessions(runtime, session_id, &connection_id).await?)
+        }
+        DatabaseObjectCommand::CancelServerSession {
+            connection_id,
+            session_id: target_session_id,
+        } => {
+            cancel_server_session(runtime, session_id, &connection_id, target_session_id).await?;
+            Ok(Value::Null)
+        }
+        DatabaseObjectCommand::TerminateServerSession {
+            connection_id,
+            session_id: target_session_id,
+        } => {
+            terminate_server_session(runtime, session_id, &connection_id, target_session_id)
+                .await?;
+            Ok(Value::Null)
+        }
         DatabaseObjectCommand::GetDbUserGrants {
             connection_id,
             user,
@@ -733,8 +764,18 @@ pub async fn execute(
             user,
             host,
             password,
+            login,
         } => {
-            create_db_user(runtime, session_id, &connection_id, user, host, password).await?;
+            create_db_user(
+                runtime,
+                session_id,
+                &connection_id,
+                user,
+                host,
+                password,
+                login,
+            )
+            .await?;
             Ok(Value::Null)
         }
         DatabaseObjectCommand::DropDbUser {
@@ -759,6 +800,7 @@ pub async fn execute(
             user,
             host,
             database,
+            schema,
             table,
             privileges,
             grant,
@@ -770,6 +812,7 @@ pub async fn execute(
                 user,
                 host,
                 database,
+                schema,
                 table,
                 privileges,
                 grant,
@@ -1178,9 +1221,19 @@ pub async fn get_add_column_sql(
         column.comment.as_deref(),
     )
     .await?;
-    driver
+    let statements = driver
         .get_add_column_sql_for_connection(&params, &table, column, schema.as_deref())
-        .await
+        .await?;
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a declaration, so it must never reach a statement: no
+    // driver may write it to the database.
+    if statements
+        .iter()
+        .any(|statement| crate::drivers::common::contains_unknown_srid(statement))
+    {
+        return Err(crate::drivers::common::unknown_srid_error());
+    }
+    Ok(statements)
 }
 
 pub async fn get_alter_column_sql(
@@ -1199,7 +1252,7 @@ pub async fn get_alter_column_sql(
         new_column.comment.as_deref(),
     )
     .await?;
-    driver
+    let statements = driver
         .get_alter_column_sql_for_connection(
             &params,
             &table,
@@ -1207,7 +1260,17 @@ pub async fn get_alter_column_sql(
             new_column,
             schema.as_deref(),
         )
-        .await
+        .await?;
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a declaration, so it must never reach a statement: no
+    // driver may write it to the database.
+    if statements
+        .iter()
+        .any(|statement| crate::drivers::common::contains_unknown_srid(statement))
+    {
+        return Err(crate::drivers::common::unknown_srid_error());
+    }
+    Ok(statements)
 }
 
 pub async fn get_create_index_sql(
@@ -1310,6 +1373,44 @@ pub async fn get_db_users(
     driver.get_db_users(&params).await
 }
 
+pub async fn list_server_sessions(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) -> Result<Vec<ServerSession>, String> {
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver.list_server_sessions(&params).await
+}
+
+pub async fn cancel_server_session(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    target_session_id: String,
+) -> Result<(), String> {
+    crate::application::read_only::ensure_writable(runtime, connection_id)?;
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver
+        .cancel_server_session(&params, &target_session_id)
+        .await
+}
+
+pub async fn terminate_server_session(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    target_session_id: String,
+) -> Result<(), String> {
+    crate::application::read_only::ensure_writable(runtime, connection_id)?;
+    let (driver, params) =
+        connected_driver_and_params(runtime, session_id, connection_id, None).await?;
+    driver
+        .terminate_server_session(&params, &target_session_id)
+        .await
+}
+
 pub async fn get_db_user_grants(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
@@ -1341,12 +1442,13 @@ pub async fn create_db_user(
     user: String,
     host: String,
     password: String,
+    login: Option<bool>,
 ) -> Result<(), String> {
     crate::application::read_only::ensure_writable(runtime, connection_id)?;
     let (driver, params) =
         connected_driver_and_params(runtime, session_id, connection_id, None).await?;
     driver
-        .create_db_user(&params, &user, &host, &password)
+        .create_db_user(&params, &user, &host, &password, login)
         .await
 }
 
@@ -1387,6 +1489,7 @@ pub async fn apply_db_user_privileges(
     user: String,
     host: String,
     database: Option<String>,
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -1400,6 +1503,7 @@ pub async fn apply_db_user_privileges(
             &user,
             &host,
             database.as_deref(),
+            schema.as_deref(),
             table.as_deref(),
             &privileges,
             grant,
@@ -1483,7 +1587,7 @@ pub async fn map_inferred_column_types(
     } else {
         crate::drivers::registry::get_driver(&driver)
             .await
-            .ok_or_else(|| format!("Unsupported driver: {driver}"))?
+            .ok_or_else(|| crate::drivers::registry::unsupported_driver_message(&driver))?
     };
     Ok(kinds
         .iter()
