@@ -1,8 +1,9 @@
 import {registerActivePlatformCapabilities} from '../../../src/platform/activeCapabilities';
 import type {PlatformCapabilities} from '../../../src/platform/capabilities';
+import {useState} from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
-import {TableToolbar} from '../../../src/components/ui/TableToolbar';
+import {TableToolbar} from '@/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import type {DriverCapabilities} from '../../../src/types/plugins';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
@@ -118,6 +119,102 @@ describe('TableToolbar', () => {
         expect(screen.getByText('WHERE')).toBeInTheDocument();
         expect(screen.getByText('ORDER BY')).toBeInTheDocument();
         expect(screen.getByText('LIMIT')).toBeInTheDocument();
+    });
+
+    it('applies filter, sort and limit from the compact button without requiring Enter', () => {
+        render(<TableToolbar {...defaultProps} initialLimit={100} />);
+        const filter = screen.getByRole('combobox', {name: 'toolbar.filters'});
+        const sort = screen.getByRole('combobox', {name: 'ORDER BY'});
+        const limit = screen.getByRole('spinbutton', {name: 'LIMIT'});
+        fireEvent.change(filter, {target: {value: 'id > 7'}});
+        fireEvent.change(sort, {target: {value: 'id DESC'}});
+        fireEvent.change(limit, {target: {value: '25'}});
+
+        const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+        fireEvent.blur(limit, {relatedTarget: apply});
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+        fireEvent.click(apply);
+        expect(mockOnUpdate).toHaveBeenCalledOnce();
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 7', expect.stringMatching(/id.*DESC/), 25, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it.each([false, true])(
+        'dispatches one touch Apply when blur has no related target (immediate props: %s)',
+        (immediate) => {
+            function Toolbar() {
+                const [limit, setLimit] = useState<number | undefined>(100);
+                return (
+                    <TableToolbar
+                        {...defaultProps}
+                        initialLimit={limit}
+                        onUpdate={(filter, sort, next) => {
+                            mockOnUpdate(filter, sort, next);
+                            if (immediate) setLimit(next);
+                        }}
+                    />
+                );
+            }
+            render(<Toolbar />);
+            const limit = screen.getByRole('spinbutton', {name: 'LIMIT'});
+            const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+            const touch = {pointerType: 'touch', pointerId: 1};
+            limit.focus();
+            fireEvent.change(limit, {target: {value: '25'}});
+            fireEvent.pointerDown(apply, touch);
+            fireEvent.pointerUp(apply, touch);
+            fireEvent.mouseDown(apply);
+            fireEvent.blur(limit, {relatedTarget: null});
+            fireEvent.mouseUp(apply);
+            fireEvent.click(apply, {detail: 1});
+            expect(mockOnUpdate.mock.calls).toEqual([['', '', 25]]);
+
+            // A later edit may return to the original value before props have caught up.
+            fireEvent.change(screen.getByRole('spinbutton', {name: 'LIMIT'}), {
+                target: {value: '100'},
+            });
+            fireEvent.click(screen.getByRole('button', {name: 'toolbar.apply'}));
+            expect(mockOnUpdate.mock.calls).toEqual([
+                ['', '', 25],
+                ['', '', 100],
+            ]);
+        },
+    );
+
+    it('preserves layout callbacks and clears saved filters once on a compact WHERE edit', () => {
+        const draft = vi.fn();
+        const reset = vi.fn();
+        render(
+            <TableToolbar
+                {...defaultProps}
+                initialFilter="id > 7"
+                initialLimit={100}
+                initialCombinator="OR"
+                onDraftEdit={draft}
+                onResetLayout={reset}
+                hasCustomLayout
+            />,
+        );
+        const limit = screen.getByRole('spinbutton', {name: 'LIMIT'});
+        const filter = screen.getByRole('combobox', {name: 'toolbar.filters'});
+        const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+        fireEvent.change(limit, {target: {value: '25'}});
+        fireEvent.click(apply);
+        expect(draft).toHaveBeenCalledOnce();
+        expect(mockOnUpdate).toHaveBeenLastCalledWith('id > 7', '', 25);
+
+        fireEvent.change(filter, {target: {value: 'id > 8'}});
+        fireEvent.blur(filter, {relatedTarget: null});
+        fireEvent.click(apply);
+        expect(draft).toHaveBeenCalledTimes(2);
+        expect(mockOnUpdate.mock.calls).toEqual([
+            ['id > 7', '', 25],
+            ['id > 8', '', 25, {filters: [], combinator: 'OR'}],
+        ]);
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.resetLayout'}));
+        expect(reset).toHaveBeenCalledOnce();
     });
 
     it('exposes a controlled, labeled refresh interval beside manual refresh', () => {
@@ -566,13 +663,13 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate).toHaveBeenCalledWith('', '', undefined);
     });
 
-    it('has correct CSS classes on container', () => {
+    it('allows toolbar controls to wrap instead of enforcing a fixed height', () => {
         const {container} = render(<TableToolbar {...defaultProps} />);
 
         // The outer wrapper is relative-positioned; the actual toolbar bar is the first child of it
         const wrapper = container.firstChild as HTMLElement;
         const toolbar = wrapper.firstChild as HTMLElement;
-        expect(toolbar).toHaveClass('h-10');
+        expect(toolbar).toHaveClass('min-h-10', 'flex-wrap');
         expect(toolbar).toHaveClass('bg-elevated');
         expect(toolbar).toHaveClass('border-y');
         expect(toolbar).toHaveClass('border-default');
@@ -913,6 +1010,30 @@ describe('TableToolbar', () => {
             expect(structured.combinator).toBe('AND');
             expect(structured.filters).toHaveLength(1);
             expect(structured.filters[0]).toMatchObject({column: 'id', value: '5'});
+        });
+
+        it('resubmits the same structured WHERE after a cancelled reload', () => {
+            const {rerender} = render(<TableToolbar {...panelProps} resetToken={0} />);
+            openPanel();
+            const submit = () => {
+                fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                    target: {value: '5'},
+                });
+                fireEvent.click(screen.getByText('toolbar.applyAll'));
+            };
+            submit();
+            rerender(<TableToolbar {...panelProps} resetToken={1} />);
+            fireEvent.click(screen.getByText('toolbar.addFirstFilter'));
+            submit();
+            expect(
+                mockOnUpdate.mock.calls.map(([sql, , , structured]) => [
+                    sql,
+                    structured.filters[0].value,
+                ]),
+            ).toEqual([
+                ['id = 5', '5'],
+                ['id = 5', '5'],
+            ]);
         });
 
         it('hands only the applied row over, enabled, with a row Apply', () => {

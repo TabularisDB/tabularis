@@ -1884,6 +1884,10 @@
     "month": "الشهر"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "تعديل الخلية",
+      "actions": "المزيد من الإجراءات"
+    },
     "jumpToColumn": "الانتقال إلى عمود",
     "searchColumns": "البحث في الأعمدة",
     "noMatchingColumns": "لا توجد أعمدة مطابقة",
@@ -3339,6 +3343,8 @@
     "wrapLines": "التفاف الأسطر"
   },
   "rowEditor": {
+    "resetDraft": "إعادة ضبط المسودة",
+    "stageChanges": "إضافة التغييرات إلى قائمة الانتظار",
     "title": "تعديل الصف",
     "subtitle": "الصف #{{row}}",
     "save": "حفظ التغييرات",

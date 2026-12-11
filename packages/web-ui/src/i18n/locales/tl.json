@@ -1805,6 +1805,10 @@
     "month": "Buwan"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "I-edit ang cell",
+      "actions": "Iba pang aksyon"
+    },
     "jumpToColumn": "Pumunta sa kolum",
     "searchColumns": "Maghanap ng mga kolum",
     "noMatchingColumns": "Walang katugmang kolum",
@@ -3221,6 +3225,8 @@
     "wrapLines": "I-wrap ang mga linya"
   },
   "rowEditor": {
+    "resetDraft": "I-reset ang draft",
+    "stageChanges": "Ihanda ang mga pagbabago",
     "title": "I-edit ang Row",
     "subtitle": "Row #{{row}}",
     "save": "I-save ang mga Pagbabago",

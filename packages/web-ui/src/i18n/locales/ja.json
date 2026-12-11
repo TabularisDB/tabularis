@@ -1789,6 +1789,10 @@
     "month": "月"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "セルを編集",
+      "actions": "その他の操作"
+    },
     "jumpToColumn": "列に移動",
     "searchColumns": "列を検索",
     "noMatchingColumns": "一致する列がありません",
@@ -3177,6 +3181,8 @@
     "wrapLines": "折り返し"
   },
   "rowEditor": {
+    "resetDraft": "下書きをリセット",
+    "stageChanges": "変更を保留にする",
     "title": "行を編集",
     "subtitle": "行 #{{row}}",
     "save": "変更を保存",

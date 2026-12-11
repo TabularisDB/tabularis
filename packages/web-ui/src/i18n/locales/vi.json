@@ -1829,6 +1829,10 @@
     "month": "Tháng"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "Sửa ô",
+      "actions": "Thao tác khác"
+    },
     "jumpToColumn": "Nhảy tới cột",
     "searchColumns": "Tìm cột",
     "noMatchingColumns": "Không có cột nào khớp",
@@ -3227,6 +3231,8 @@
     "wrapLines": "Tự động xuống dòng"
   },
   "rowEditor": {
+    "resetDraft": "Đặt lại bản nháp",
+    "stageChanges": "Chuẩn bị thay đổi",
     "title": "Sửa dòng",
     "subtitle": "Dòng #{{row}}",
     "save": "Lưu thay đổi",

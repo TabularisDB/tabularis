@@ -29,7 +29,6 @@ export const CellDiffEditor = ({
 }: CellDiffEditorProps) => {
     const editorTheme = useEditorTheme();
     const monacoRef = useRef<typeof MonacoTypes | null>(null);
-    const editorRef = useRef<MonacoTypes.editor.IStandaloneDiffEditor | null>(null);
 
     useEffect(() => {
         if (monacoRef.current) {
@@ -39,11 +38,8 @@ export const CellDiffEditor = ({
 
     const handleMount: DiffOnMount = (editor, monaco) => {
         monacoRef.current = monaco;
-        editorRef.current = editor;
         loadMonacoTheme(editorTheme, monaco);
 
-        editor.getOriginalEditor().updateOptions({readOnly: true});
-        editor.getModifiedEditor().updateOptions({readOnly});
         if (onChange) {
             editor.getModifiedEditor().onDidChangeModelContent(() => {
                 onChange(editor.getModifiedEditor().getValue());
@@ -61,6 +57,8 @@ export const CellDiffEditor = ({
             modified={modified}
             onMount={handleMount}
             options={{
+                originalEditable: false,
+                readOnly,
                 renderSideBySide,
                 useInlineViewWhenSpaceIsLimited: false,
                 minimap: {enabled: false},

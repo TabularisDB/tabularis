@@ -1810,6 +1810,10 @@
     "month": "Mes"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "Editar celda",
+      "actions": "Más acciones"
+    },
     "jumpToColumn": "Ir a columna",
     "searchColumns": "Buscar columnas",
     "noMatchingColumns": "No hay columnas coincidentes",
@@ -3116,6 +3120,8 @@
     "wrapLines": "Ajuste de línea"
   },
   "rowEditor": {
+    "resetDraft": "Restablecer borrador",
+    "stageChanges": "Preparar cambios",
     "title": "Editar Fila",
     "subtitle": "Fila #{{row}}",
     "save": "Guardar Cambios",

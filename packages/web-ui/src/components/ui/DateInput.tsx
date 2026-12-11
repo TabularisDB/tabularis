@@ -34,7 +34,9 @@ const Spinner = ({value, min, max, onChange, width = 'w-12'}: SpinnerProps) => {
     }, [value, min, max, onChange]);
 
     const handleWheel = useCallback(
-        (e: React.WheelEvent) => {
+        (e: React.WheelEvent<HTMLInputElement>) => {
+            // Wheel events can reach a disabled spinner inside a fieldset.
+            if (e.currentTarget.matches(':disabled')) return;
             e.preventDefault();
             if (e.deltaY < 0) increment();
             else decrement();

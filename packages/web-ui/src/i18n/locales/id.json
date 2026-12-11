@@ -1846,6 +1846,10 @@
     "month": "Bulan"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "Edit sel",
+      "actions": "Tindakan lainnya"
+    },
     "jumpToColumn": "Lompat ke kolom",
     "searchColumns": "Cari kolom",
     "noMatchingColumns": "Tidak ada kolom yang cocok",
@@ -3265,6 +3269,8 @@
     "wrapLines": "Bungkus baris"
   },
   "rowEditor": {
+    "resetDraft": "Atur ulang draf",
+    "stageChanges": "Tampung perubahan",
     "title": "Edit Baris",
     "subtitle": "Baris #{{row}}",
     "save": "Simpan Perubahan",

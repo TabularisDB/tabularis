@@ -145,7 +145,7 @@ export function ResultEntryContent({
     if (compact) {
         const gridHeight = getStackedGridHeight(entry.result.rows.length, undefined, rowHeight);
         return (
-            <div style={{height: gridHeight}} className="overflow-hidden">
+            <div style={{height: gridHeight}} className="min-w-0 max-w-full overflow-hidden">
                 <OrderedDataGrid
                     ref={commandTargetRef}
                     key={`${entry.id}-${entry.result.rows.length}`}
@@ -175,9 +175,9 @@ export function ResultEntryContent({
     }
 
     return (
-        <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 min-w-0 flex flex-col">
             {/* Status bar — a size container so it can shed detail in narrow panes */}
-            <div className="@container p-2 bg-elevated text-xs text-secondary border-b border-default flex justify-between items-center gap-2 shrink-0">
+            <div className="@container p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
                 <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                     <span className="truncate whitespace-nowrap">
                         {t('editor.rowsRetrieved', {

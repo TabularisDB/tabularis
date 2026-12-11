@@ -1835,6 +1835,10 @@
         "month": "月"
     },
     "dataGrid": {
+        "touch": {
+            "editCell": "編輯儲存格",
+            "actions": "更多操作"
+        },
         "columnOrder": {
             "moveLeft": "將欄位向左移動",
             "moveRight": "將欄位向右移動",
@@ -3196,6 +3200,8 @@
         "wrapLines": "自動換行"
     },
     "rowEditor": {
+        "resetDraft": "重設草稿",
+        "stageChanges": "暫存變更",
         "title": "編輯列",
         "subtitle": "列 #{{row}}",
         "save": "儲存更改",

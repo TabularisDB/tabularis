@@ -176,6 +176,10 @@ const TableToolbarInternal = ({
         initialLimit && initialLimit > 0 ? String(initialLimit) : '',
     );
 
+    // Keep the last submitted SQL while the parent catches up. A blur may
+    // submit before the Apply click, even when the button never takes focus.
+    const lastSubmittedSql = useRef<Parameters<TableToolbarProps['onUpdate']> | null>(null);
+
     // Autocomplete state — WHERE
     const [autocompleteOpen, setAutocompleteOpen] = useState(false);
     const [autocompleteItems, setAutocompleteItems] = useState<TableColumn[]>([]);
@@ -206,12 +210,9 @@ const TableToolbarInternal = ({
 
     // The change last handed to `onUpdate`. The caller can take a while to apply it
     // (a confirmation, a parameters dialog, a query still running), and until it does
-    // the boxes differ from what is applied: leaving a box meanwhile must not hand
-    // the same change over again. Enter, Apply and the buttons are deliberate, so
-    // they always go through.
-    const lastHandedOver = useRef('');
-    const changeKey = (filter: string, sort: string, limit: number | undefined) =>
-        JSON.stringify([filter, sort, limit ?? null]);
+    // the boxes differ from what is applied: blur and the compact Apply button
+    // must not hand the same SQL over twice. Enter and the structured filter
+    // actions can still submit deliberately.
     const handOver = useCallback(
         (
             filter: string,
@@ -220,7 +221,7 @@ const TableToolbarInternal = ({
             structured?: ToolbarStructuredFilters,
             settled?: {onDeclined: () => void; onAccepted: () => void},
         ) => {
-            lastHandedOver.current = changeKey(filter, sort, limit);
+            lastSubmittedSql.current = [filter, sort, limit];
             if (settled)
                 onUpdate(filter, sort, limit, structured, settled.onDeclined, settled.onAccepted);
             else if (structured) onUpdate(filter, sort, limit, structured);
@@ -238,15 +239,14 @@ const TableToolbarInternal = ({
     );
 
     const commitSql = useCallback(
-        (filter: string, sort: string, limit: string, fromBlur = false) => {
+        (filter: string, sort: string, limit: string, deduplicate = false) => {
             const limitVal = getLimitVal(limit);
-            const filterChanged = (filter || '') !== (initialFilter || '');
-            const sortChanged = (sort || '') !== (initialSort || '');
-            const limitChanged = limitVal !== initialLimit;
+            const sortClause = sortForUpdate(sort);
+            const last = deduplicate ? lastSubmittedSql.current : null;
+            const filterChanged = filter !== (last?.[0] ?? initialFilter ?? '');
+            const sortChanged = last ? sortClause !== last[1] : sort !== (initialSort || '');
+            const limitChanged = !Object.is(limitVal, last ? last[2] : initialLimit);
             if (filterChanged || sortChanged || limitChanged) {
-                const sortClause = sortForUpdate(sort);
-                if (fromBlur && lastHandedOver.current === changeKey(filter, sortClause, limitVal))
-                    return;
                 // A typed WHERE clause replaces the structured filters.
                 handOver(
                     filter,
@@ -633,10 +633,11 @@ const TableToolbarInternal = ({
         }
     };
 
-    const handleWhereBlur = () => {
+    const handleWhereBlur = (event: React.FocusEvent<HTMLInputElement>) => {
         if (autocompleteMouseDown.current) return;
         setAutocompleteOpen(false);
-        commitSql(filterInput, sortInput, limitInput, true);
+        if (!event.relatedTarget?.closest('[data-table-toolbar-apply]'))
+            commitSql(filterInput, sortInput, limitInput, true);
     };
 
     // ── ORDER BY autocomplete ────────────────────────────────────────────────────
@@ -731,11 +732,17 @@ const TableToolbarInternal = ({
             filter === (initialFilter || '') &&
             sortInput === (initialSort || '') &&
             limitVal === initialLimit;
-        if (unchanged || lastHandedOver.current === changeKey(filter, sortClause, limitVal)) return;
+        const last = lastSubmittedSql.current;
+        if (
+            unchanged ||
+            (last && filter === last[0] && sortClause === last[1] && Object.is(limitVal, last[2]))
+        )
+            return;
         handOver(filter, sortClause, limitVal);
     };
 
-    const handleSortBlur = () => {
+    const handleSortBlur = (event: React.FocusEvent<HTMLInputElement>) => {
+        if (event.relatedTarget?.closest('[data-table-toolbar-apply]')) return;
         if (sortAcMouseDown.current) return;
         setSortAcOpen(false);
         if (!panelOpen) {
@@ -745,7 +752,8 @@ const TableToolbarInternal = ({
         }
     };
 
-    const handleLimitBlur = () => {
+    const handleLimitBlur = (event: React.FocusEvent<HTMLInputElement>) => {
+        if (event.relatedTarget?.closest('[data-table-toolbar-apply]')) return;
         if (!panelOpen) {
             commitSql(filterInput, sortInput, limitInput, true);
         } else {
@@ -773,15 +781,18 @@ const TableToolbarInternal = ({
         // z-index keeps the autocomplete dropdowns above the grid below (a
         // container creates a stacking context that would otherwise paint under
         // later siblings).
-        <div className="@container relative z-30">
+        <div className="@container relative z-30 min-w-0 shrink-0">
             {/* Always-visible toolbar */}
-            <div className="h-10 bg-elevated border-y border-default flex items-center px-2 gap-2">
+            <div className="min-h-10 bg-elevated border-y border-default flex flex-wrap items-center px-2 gap-2 py-1 @[640px]:py-0">
                 {/* Filters button */}
                 {hasColumns && (
                     <button
+                        type="button"
                         onClick={togglePanel}
+                        aria-label={t('toolbar.toggleFilterPanel')}
+                        aria-expanded={panelOpen}
                         title={t('toolbar.toggleFilterPanel')}
-                        className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs border transition-all shrink-0 ${
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs border transition-all shrink-0 @max-[640px]:min-h-9 pointer-coarse:min-h-9 ${
                             panelOpen
                                 ? 'bg-accent-primary/20 border-accent-primary/50 text-accent'
                                 : 'text-muted border-default hover:text-accent hover:border-accent-primary/40'
@@ -826,7 +837,7 @@ const TableToolbarInternal = ({
 
                 {/* WHERE input — hidden while panel is open */}
                 {!panelOpen && (
-                    <div className="flex items-center gap-2 flex-1 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors relative">
+                    <div className="flex items-center gap-2 flex-[1_1_10rem] min-w-0 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors relative">
                         <Filter size={14} className="text-muted shrink-0" />
                         <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
                             WHERE
@@ -842,6 +853,7 @@ const TableToolbarInternal = ({
                             onChange={handleWhereChange}
                             onBlur={handleWhereBlur}
                             onKeyDown={handleWhereKeyDown}
+                            aria-label={t('toolbar.filters')}
                             role="combobox"
                             aria-autocomplete="list"
                             aria-expanded={autocompleteOpen && autocompleteItems.length > 0}
@@ -920,7 +932,7 @@ const TableToolbarInternal = ({
                 )}
 
                 {/* ORDER BY */}
-                <div className="relative flex items-center gap-1.5 flex-1 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors">
+                <div className="relative flex items-center gap-1.5 flex-[1_1_8rem] min-w-0 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors">
                     <ArrowUpDown size={14} className="text-muted shrink-0" />
                     <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
                         ORDER BY
@@ -936,6 +948,7 @@ const TableToolbarInternal = ({
                         onChange={handleSortChange}
                         onBlur={handleSortBlur}
                         onKeyDown={handleSortKeyDown}
+                        aria-label="ORDER BY"
                         role="combobox"
                         aria-autocomplete="list"
                         aria-expanded={sortAcOpen && sortAcItems.length > 0}
@@ -1009,10 +1022,26 @@ const TableToolbarInternal = ({
                         }}
                         onBlur={handleLimitBlur}
                         onKeyDown={handleSortLimitKeyDown}
+                        aria-label="LIMIT"
                         className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
                         placeholder={String(defaultLimit)}
                     />
                 </div>
+
+                {!panelOpen && (
+                    <button
+                        type="button"
+                        data-table-toolbar-apply
+                        onClick={() => {
+                            setAutocompleteOpen(false);
+                            setSortAcOpen(false);
+                            commitSql(filterInput, sortInput, limitInput, true);
+                        }}
+                        className="hidden @max-[640px]:inline-flex pointer-coarse:inline-flex min-h-9 items-center rounded border border-default px-2 text-xs text-secondary hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        {t('toolbar.apply')}
+                    </button>
+                )}
 
                 {/* Manual refresh + auto-refresh interval */}
                 {onAutoRefreshChange && (
@@ -1100,7 +1129,7 @@ const TableToolbarInternal = ({
                     className="w-full bg-elevated border-b border-default/80"
                 >
                     {/* Header */}
-                    <div className="flex items-center justify-between px-3 py-2 border-b border-default/60 bg-base/40">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-default/60 bg-base/40">
                         <div className="flex items-center gap-2">
                             <SlidersHorizontal size={13} className="text-muted" />
                             <span className="text-xs font-medium text-secondary">
@@ -1190,7 +1219,7 @@ const TableToolbarInternal = ({
                     </div>
 
                     {/* Footer */}
-                    <div className="flex items-center gap-2 px-3 py-2 border-t border-default/60 bg-base/40">
+                    <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-t border-default/60 bg-base/40">
                         <button
                             onClick={handleUnset}
                             className="px-2.5 py-1 rounded text-xs text-muted border border-default/70 hover:text-secondary hover:border-default transition-colors"
