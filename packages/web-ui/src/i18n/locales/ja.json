@@ -914,6 +914,8 @@
       "bottomBarDesc": "ウィンドウの下端に接続の色の太いバーを表示し、接続を見分けやすくします。"
     },
     "dataGrid": {
+      "scrollToClickedCell": "クリックしたセルまでスクロール",
+      "scrollToClickedCellDesc": "クリックしたセルが一部しか見えていない場合、全体が見えるまでスクロールします。キーボード操作ではフォーカス中のセルは常に表示されます。",
       "zebraStripes": "交互の行背景",
       "zebraStripesDesc": "1行おきに背景を網掛けし、横幅の広いテーブルでも行を追いやすくします。",
       "rowDensity": "行の密度",

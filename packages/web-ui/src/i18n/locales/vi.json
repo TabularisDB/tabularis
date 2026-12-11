@@ -924,6 +924,8 @@
       "title": "Lưới dữ liệu",
       "stickyHeaders": "Ghim tiêu đề cột",
       "stickyHeadersDesc": "Giữ tiêu đề cột luôn hiển thị ở trên cùng khi cuộn kết quả.",
+      "scrollToClickedCell": "Cuộn tới ô được nhấp",
+      "scrollToClickedCellDesc": "Khi ô được nhấp chỉ hiển thị một phần, cuộn để hiện toàn bộ ô. Điều hướng bằng bàn phím luôn giữ ô đang chọn trong tầm nhìn.",
       "zebraStripes": "Xen kẽ màu nền dòng",
       "zebraStripesDesc": "Tô nền cách một dòng để dễ dõi theo một dòng trên các bảng rộng.",
       "rowDensity": "Mật độ dòng",

@@ -930,6 +930,8 @@
             "title": "資料表格",
             "stickyHeaders": "固定欄標題",
             "stickyHeadersDesc": "捲動結果時讓欄標題持續顯示在頂端。",
+            "scrollToClickedCell": "捲動至點擊的儲存格",
+            "scrollToClickedCellDesc": "當點擊的儲存格只顯示一部分時，捲動使其完整可見。鍵盤導覽一律讓聚焦的儲存格保持可見。",
             "zebraStripes": "交替列背景",
             "zebraStripesDesc": "為每隔一列新增底色，便於在寬表中橫向追蹤某一列。",
             "rowDensity": "列密度",

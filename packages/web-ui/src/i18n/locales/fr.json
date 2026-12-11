@@ -933,6 +933,8 @@
       "bottomBarDesc": "Affiche une barre épaisse de la couleur de la connexion en bas de la fenêtre pour mieux distinguer les connexions."
     },
     "dataGrid": {
+      "scrollToClickedCell": "Défiler jusqu’à la cellule cliquée",
+      "scrollToClickedCellDesc": "Lorsqu’une cellule cliquée n’est que partiellement visible, elle est amenée entièrement dans la vue. La navigation au clavier garde toujours la cellule sélectionnée visible.",
       "zebraStripes": "Arrière-plan alterné des lignes",
       "zebraStripesDesc": "Ombrage une ligne sur deux pour suivre plus facilement une ligne dans les tableaux larges.",
       "rowDensity": "Densité des lignes",

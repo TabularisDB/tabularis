@@ -914,6 +914,8 @@
       "title": "Grade de Dados",
       "stickyHeaders": "Cabeçalhos de coluna fixos",
       "stickyHeadersDesc": "Mantém os cabeçalhos das colunas visíveis no topo ao rolar pelos resultados.",
+      "scrollToClickedCell": "Rolar até a célula clicada",
+      "scrollToClickedCellDesc": "Quando uma célula clicada aparece só em parte, rola até exibi-la por completo. A navegação por teclado sempre mantém a célula em foco visível.",
       "zebraStripes": "Fundo de linhas alternadas",
       "zebraStripesDesc": "Sombreia as linhas alternadas para ficar mais fácil acompanhar uma linha em tabelas largas.",
       "rowDensity": "Densidade das linhas",

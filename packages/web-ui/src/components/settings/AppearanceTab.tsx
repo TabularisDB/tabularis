@@ -185,6 +185,15 @@ export function AppearanceTab() {
                             />
                         </SettingRow>
                         <SettingRow
+                            label={t('settings.dataGrid.scrollToClickedCell')}
+                            description={t('settings.dataGrid.scrollToClickedCellDesc')}
+                        >
+                            <SettingToggle
+                                checked={settings.scrollToClickedCell ?? true}
+                                onChange={(v) => updateSetting('scrollToClickedCell', v)}
+                            />
+                        </SettingRow>
+                        <SettingRow
                             label={t('settings.dataGrid.zebraStripes')}
                             description={t('settings.dataGrid.zebraStripesDesc')}
                         >

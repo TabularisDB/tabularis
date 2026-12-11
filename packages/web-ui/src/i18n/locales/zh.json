@@ -906,6 +906,8 @@
       "bottomBarDesc": "在窗口底部显示一条使用连接颜色的粗颜色栏，使连接更容易区分。"
     },
     "dataGrid": {
+      "scrollToClickedCell": "滚动到单击的单元格",
+      "scrollToClickedCellDesc": "当单击的单元格只显示一部分时，滚动使其完整可见。键盘导航始终让聚焦的单元格保持可见。",
       "zebraStripes": "交替行背景",
       "zebraStripesDesc": "为每隔一行添加底色，便于在宽表中横向追踪某一行。",
       "rowDensity": "行密度",

@@ -827,6 +827,22 @@ export function buildCellRange(a: CellPosition, b: CellPosition): CellRangeRect 
 }
 
 /**
+ * The smallest scroll that brings `[start, end]` inside `[viewStart, viewEnd]`:
+ * zero when it already fits, the overflowing edge's distance otherwise. An
+ * element larger than the viewport aligns its start.
+ */
+export function getNearestRevealDelta(
+    start: number,
+    end: number,
+    viewStart: number,
+    viewEnd: number,
+): number {
+    if (start >= viewStart && end <= viewEnd) return 0;
+    if (end - start >= viewEnd - viewStart) return start - viewStart;
+    return end > viewEnd ? end - viewEnd : start - viewStart;
+}
+
+/**
  * Moves a cell position in the direction of an arrow key, clamped to the grid.
  * With `toEdge` the position jumps straight to the first/last row or column
  * (spreadsheet Ctrl+Arrow); otherwise it moves a single step.

@@ -852,6 +852,8 @@
       "bottomBarDesc": "창 하단에 연결 색상의 굵은 막대를 표시하여 연결을 더 쉽게 구분할 수 있습니다."
     },
     "dataGrid": {
+      "scrollToClickedCell": "클릭한 셀로 스크롤",
+      "scrollToClickedCellDesc": "클릭한 셀이 일부만 보이면 완전히 보이도록 스크롤합니다. 키보드 탐색은 포커스된 셀을 항상 화면에 유지합니다.",
       "zebraStripes": "줄무늬 행 배경",
       "zebraStripesDesc": "넓은 테이블에서 행을 더 쉽게 추적할 수 있도록 한 행 건너 음영을 적용합니다.",
       "rowDensity": "행 밀도",

@@ -936,6 +936,8 @@
       "title": "Data Grid",
       "stickyHeaders": "Sticky column headers",
       "stickyHeadersDesc": "Keep the column headers visible at the top while scrolling through results.",
+      "scrollToClickedCell": "Scroll to clicked cell",
+      "scrollToClickedCellDesc": "When a clicked cell is only partly visible, scroll it fully into view. Keyboard navigation always keeps the focused cell visible.",
       "zebraStripes": "Alternating row background",
       "zebraStripesDesc": "Shade every other row so it is easier to follow a row across wide tables.",
       "rowDensity": "Row density",
