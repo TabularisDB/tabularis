@@ -92,17 +92,23 @@ impl StoredSecrets {
 /// `~otheruser` is left unchanged. If the home directory is unavailable, the
 /// path is returned as typed.
 fn expand_leading_tilde(path: &str) -> String {
+    let home = directories::BaseDirs::new()
+        .map(|base_dirs| base_dirs.home_dir().to_string_lossy().into_owned());
+    expand_leading_tilde_in(path, home.as_deref())
+}
+
+/// [`expand_leading_tilde`] with the home directory given. Like OpenSSH, the
+/// home directory and the rest are joined with `/`, so on Windows its prompt
+/// shows `C:\Users\me/.ssh/id_ed25519`.
+pub(super) fn expand_leading_tilde_in(path: &str, home: Option<&str>) -> String {
     let relative = if path == "~" {
         Some("")
     } else {
         path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"))
     };
-    match (relative, directories::BaseDirs::new()) {
-        (Some(rest), Some(base_dirs)) => base_dirs
-            .home_dir()
-            .join(rest)
-            .to_string_lossy()
-            .into_owned(),
+    match (relative, home) {
+        (Some(""), Some(home)) => home.to_string(),
+        (Some(rest), Some(home)) => format!("{}/{rest}", home.trim_end_matches('/')),
         _ => path.to_string(),
     }
 }

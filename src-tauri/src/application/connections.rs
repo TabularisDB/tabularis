@@ -437,8 +437,11 @@ pub(crate) fn resolve_saved_connection_params(
     apply_credential_profile(runtime, &file, &mut params)?;
     params.extra.extend(plugin_secrets);
     params.connection_id = Some(connection_id.to_string());
-    let params =
+    let mut params =
         crate::application::tunnels::resolve_connection_params(runtime, &params, session_id)?;
+    // A blocking thread does not see the window scope. Query execution applies
+    // the grant again after `spawn_blocking` returns.
+    super::read_only::apply_active_unlock(runtime, connection_id, &mut params);
     Ok((driver_id, params))
 }
 

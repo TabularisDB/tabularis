@@ -4,6 +4,7 @@ import de from '@/i18n/locales/de.json';
 import en from '@/i18n/locales/en.json';
 import es from '@/i18n/locales/es.json';
 import fr from '@/i18n/locales/fr.json';
+import id from '@/i18n/locales/id.json';
 import itLocale from '@/i18n/locales/it.json';
 import ja from '@/i18n/locales/ja.json';
 import ko from '@/i18n/locales/ko.json';
@@ -13,7 +14,7 @@ import vi from '@/i18n/locales/vi.json';
 import zh from '@/i18n/locales/zh.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 
-const locales = {ar, de, en, es, fr, it: itLocale, ja, ko, ru, tl, vi, zh, 'zh-TW': zhTW};
+const locales = {ar, de, en, es, fr, id, it: itLocale, ja, ko, ru, tl, vi, zh, 'zh-TW': zhTW};
 
 describe('create database / schema translations', () => {
     it('defines every required string in each supported locale', () => {

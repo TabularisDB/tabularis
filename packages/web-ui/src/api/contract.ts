@@ -319,6 +319,12 @@ interface ConnectionIdRequest {
     connectionId: string;
 }
 
+export interface WriteUnlockStatus {
+    active: boolean;
+    held_for_transaction: boolean;
+    remaining_seconds: number;
+}
+
 interface NotebookTargetRequest extends ConnectionIdRequest {
     notebookId: string;
 }
@@ -1312,6 +1318,17 @@ export interface CommandMap {
         number,
         'database'
     >;
+    grant_temporary_writes: CommandDefinition<
+        ConnectionIdRequest & {minutes: number},
+        WriteUnlockStatus,
+        'database'
+    >;
+    lock_temporary_writes: CommandDefinition<
+        ConnectionIdRequest & {rollback: boolean},
+        WriteUnlockStatus,
+        'database'
+    >;
+    temporary_write_status: CommandDefinition<ConnectionIdRequest, WriteUnlockStatus, 'database'>;
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;

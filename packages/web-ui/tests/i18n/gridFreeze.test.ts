@@ -14,8 +14,8 @@ const keys = [
 ] as const;
 
 describe('Grid freeze translations', () => {
-    it('covers all 14 catalogs', () => {
-        expect(Object.keys(locales)).toHaveLength(14);
+    it('covers all 15 catalogs', () => {
+        expect(Object.keys(locales)).toHaveLength(15);
     });
 
     it.each(Object.entries(locales))('%s translates both layouts', (path, {dataGrid}) => {

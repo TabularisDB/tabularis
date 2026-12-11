@@ -15,7 +15,7 @@ describe('mcpApproval', () => {
             eager: true,
             import: 'default',
         });
-        expect(Object.keys(locales)).toHaveLength(14);
+        expect(Object.keys(locales)).toHaveLength(15);
         for (const [file, catalog] of Object.entries(locales)) {
             const {newConnection, mcp} = catalog;
             expect(newConnection, file).toMatchObject({

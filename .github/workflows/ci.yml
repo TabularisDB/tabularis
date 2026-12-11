@@ -178,5 +178,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: web-e2e-artifacts
-          path: e2e/web/.runtime
+          path: |
+            e2e/web/.runtime/test-results
+            e2e/web/.runtime/report
           if-no-files-found: ignore
+          include-hidden-files: true
