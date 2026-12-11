@@ -575,6 +575,30 @@ describe('statement run buttons in the editor', () => {
         });
     });
 
+    it('asks the backend for the transaction state after a failed Manual commit batch', async () => {
+        mocks.capabilities.manual_commit = true;
+        const pending = deferQueries();
+        render(<Harness initialTabs={[{...consoleTab(), transactionMode: 'manual'}]} />);
+        editorState.text = SCRIPT;
+        await act(async () => {
+            capturedRunAll?.();
+        });
+
+        // A web request past its deadline: a statement may have opened the transaction.
+        const [batch] = pending.splice(
+            pending.findIndex((call) => call.query === 'BATCH'),
+            1,
+        );
+        await act(async () => {
+            batch.reject?.(new Error('Request timed out'));
+        });
+
+        expect(calls('get_open_transactions')).toEqual([
+            ['get_open_transactions', {connectionId: 'connection-1'}],
+        ]);
+        delete mocks.capabilities.manual_commit;
+    });
+
     it('drops a row count that finishes after another statement is shown', async () => {
         const pending = deferQueries({deferCounts: true});
         render(<Harness initialTabs={[consoleTab()]} />);

@@ -522,6 +522,18 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const tabTransactionsRef = useRef(tabTransactions);
     tabTransactionsRef.current = tabTransactions;
     const {support: manualCommitSupport, modeOf, isManualCommit} = useTabTransactionMode();
+    // A failed Manual commit request, one past its deadline included, gets no
+    // state event for a run that may have opened the transaction: ask the
+    // backend, so Commit and Rollback show what it holds.
+    const refreshAfterFailedRun = useCallback(
+        (connectionId: string, tab: Tab | undefined) => {
+            if (!tab || !isManualCommit(tab)) return;
+            refreshConnectionTransactions(client, connectionId).catch((error: unknown) =>
+                console.warn('Could not refresh the open transactions:', error),
+            );
+        },
+        [client, isManualCommit],
+    );
     const transactionHint = (tabId: string) => {
         const pending = tabTransactions.get(tabId)?.pendingStatements ?? 0;
         return pending > 0
@@ -2070,14 +2082,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         );
                     }
                 } catch (err) {
-                    if (targetTab && isManualCommit(targetTab)) {
-                        // A request that expired gets no state event for its run, which
-                        // may have opened the transaction: ask the backend.
-                        refreshConnectionTransactions(client, targetConnectionId).catch(
-                            (error: unknown) =>
-                                console.warn('Could not refresh the open transactions:', error),
-                        );
-                    }
+                    refreshAfterFailedRun(targetConnectionId, targetTab);
                     const latestTab = tabsRef.current.find((tab) => tab.id === targetTabId);
                     if (backgroundRefresh && (!latestTab || !canApplyRefresh(latestTab)))
                         return false;
@@ -2156,6 +2161,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeDialect,
             getAutoRefreshSchedule,
             isManualCommit,
+            refreshAfterFailedRun,
         ],
     );
 
@@ -2328,6 +2334,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 );
             } catch (err) {
                 unlisten();
+                refreshAfterFailedRun(activeConnectionId, targetTab);
                 // Batch-level failure (e.g. connection acquisition, cancellation):
                 // mark only the entries that haven't already resolved via a live event
                 // as failed, so statements that completed first keep their results.
@@ -2432,6 +2439,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             guardQueryExecution,
             activeDialect,
             isManualCommit,
+            refreshAfterFailedRun,
         ],
     );
 
@@ -2721,6 +2729,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     });
                 }
             } catch (err) {
+                refreshAfterFailedRun(activeConnectionId, currentTab);
                 const latestTab = tabsRef.current.find((t) => t.id === targetTabId);
                 if (latestTab?.results) {
                     updateTab(targetTabId, {
@@ -2743,6 +2752,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             isMultiDb,
             selectedDatabases,
             isManualCommit,
+            refreshAfterFailedRun,
         ],
     );
 
@@ -2953,6 +2963,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             let page = 1;
             let limit = 10_000;
             while (true) {
+                // A page sent after the tab closed would open a session nobody
+                // can commit or roll back.
+                if (!tabsRef.current.some((tab) => tab.id === sessionId)) return null;
                 const res = await client.call('execute_query', {
                     connectionId: activeConnectionId,
                     query,

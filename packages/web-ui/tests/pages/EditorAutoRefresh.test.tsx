@@ -647,6 +647,47 @@ describe('table auto-refresh integration', () => {
         expect(mocks.writeClipboard).toHaveBeenCalledExactlyOnceWith('id\n1\n2\n3\n4');
     });
 
+    it('copies a Manual commit tab inside its transaction', async () => {
+        mocks.capabilities = {...mocks.capabilities, manual_commit: true};
+        vi.mocked(invoke).mockImplementation(async (command) =>
+            command === 'execute_query' ? {...initialResult, rows: []} : [],
+        );
+        const consoleTab: Tab = {
+            ...initialTab(),
+            type: 'console',
+            query: 'SELECT id FROM users',
+            transactionMode: 'manual',
+        };
+        render(<Harness initialTabs={[consoleTab]} />);
+        fireEvent.click(screen.getByRole('button', {name: 'Copy all rows'}));
+        await advance(0);
+        expect(queries()[0][1]).toMatchObject({sessionId: 'table-1', manualCommit: true});
+        delete mocks.capabilities.manual_commit;
+    });
+
+    it('stops copying once its tab closes, so no page reopens its session', async () => {
+        const firstPage = deferred<QueryResult>();
+        vi.mocked(invoke).mockImplementation((command, args) => {
+            if (command !== 'execute_query') return Promise.resolve([]);
+            return args?.page === 1
+                ? firstPage.promise
+                : Promise.resolve({...initialResult, rows: []});
+        });
+        render(<Harness />);
+        fireEvent.click(screen.getByRole('button', {name: 'Copy all rows'}));
+        await advance(0);
+        act(() => context.closeTab('table-1'));
+        await act(async () => {
+            firstPage.resolve({
+                ...initialResult,
+                pagination: {page: 1, page_size: 1, total_rows: null, has_more: true},
+            });
+        });
+        await advance(0);
+        expect(queries()).toHaveLength(1);
+        expect(mocks.writeClipboard).not.toHaveBeenCalled();
+    });
+
     it('does not copy a partial result when a subsequent page fails', async () => {
         vi.mocked(invoke).mockImplementation(async (command, args) => {
             if (command !== 'execute_query') return [];

@@ -475,8 +475,23 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         setClosedTabs(next);
     }, []);
 
+    // The guard can wait on the backend and on the user: a close applies to
+    // the connection it started on, with that connection's selection when it
+    // runs, not the one of the click.
+    const activeTabIdsRef = useRef(activeTabIds);
+    activeTabIdsRef.current = activeTabIds;
+    const selectedTabOf = useCallback(
+        (connectionId: string) => activeTabIdsRef.current[connectionId] || null,
+        [],
+    );
+    const selectTab = useCallback(
+        (connectionId: string, tabId: string | null) =>
+            setActiveTabIds((prevIds) => ({...prevIds, [connectionId]: tabId || ''})),
+        [],
+    );
+
     const closeTab = useCallback(
-        (id: string) => {
+        (connectionId: string, id: string) => {
             rememberClosedTabs([id]);
             // Flush and evict notebook cache for the closed tab
             const closedTab = tabsRef.current.find((t) => t.id === id);
@@ -485,116 +500,64 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             }
 
             setTabs((prev) => {
-                const {newTabs, newActiveTabId: nextActiveId} = closeTabWithState(
+                const activeId = selectedTabOf(connectionId);
+                const {newTabs, newActiveTabId} = closeTabWithState(
                     prev,
-                    activeConnectionId || '',
-                    activeTabId,
+                    connectionId,
+                    activeId,
                     id,
                 );
-
-                if (nextActiveId !== activeTabId) {
-                    setActiveTabIds((prevIds) => ({
-                        ...prevIds,
-                        [activeConnectionId || '']: nextActiveId || '',
-                    }));
-                }
-
+                if (newActiveTabId !== activeId) selectTab(connectionId, newActiveTabId);
                 return newTabs;
             });
         },
-        [activeConnectionId, activeTabId, rememberClosedTabs],
+        [rememberClosedTabs, selectedTabOf, selectTab],
     );
 
     // The bulk closes take the tabs to close, computed once before the
     // transaction guard checked them, so a tab opened meanwhile stays open.
     const closeAllTabs = useCallback(
-        (closedIds: string[]) => {
-            if (!activeConnectionId) return;
+        (connectionId: string, closedIds: string[]) => {
             rememberClosedTabs(closedIds);
             setTabs((prev) => {
                 const {newTabs, newActiveTabId} = closeAllTabsForConnection(
                     prev,
-                    activeConnectionId,
-                    activeTabId,
+                    connectionId,
+                    selectedTabOf(connectionId),
                     closedIds,
                 );
-                setActiveTabIds((prevIds) => ({
-                    ...prevIds,
-                    [activeConnectionId]: newActiveTabId || '',
-                }));
+                selectTab(connectionId, newActiveTabId);
                 return newTabs;
             });
         },
-        [activeConnectionId, activeTabId, rememberClosedTabs],
+        [rememberClosedTabs, selectedTabOf, selectTab],
     );
 
     const closeOtherTabs = useCallback(
-        (id: string, closedIds: string[]) => {
-            if (!activeConnectionId) return;
+        (connectionId: string, id: string, closedIds: string[]) => {
             rememberClosedTabs(closedIds);
             setTabs((prev) => {
-                const newTabs = closeOtherTabsForConnection(
-                    prev,
-                    activeConnectionId,
-                    id,
-                    closedIds,
-                );
-                setActiveTabIds((prevIds) => ({
-                    ...prevIds,
-                    [activeConnectionId]: id,
-                }));
+                const newTabs = closeOtherTabsForConnection(prev, connectionId, id, closedIds);
+                selectTab(connectionId, id);
                 return newTabs;
             });
         },
-        [activeConnectionId, rememberClosedTabs],
+        [rememberClosedTabs, selectTab],
     );
 
-    const closeTabsToLeftInternal = useCallback(
-        (id: string, closedIds: string[]) => {
-            if (!activeConnectionId) return;
+    const closeTabsToSide = useCallback(
+        (side: typeof closeTabsToLeft, connectionId: string, id: string, closedIds: string[]) => {
             rememberClosedTabs(closedIds);
             setTabs((prev) => {
-                const {newTabs, newActiveTabId} = closeTabsToLeft(
-                    prev,
-                    activeConnectionId,
-                    id,
-                    activeTabId,
-                    closedIds,
-                );
-                if (newActiveTabId && newActiveTabId !== activeTabId) {
-                    setActiveTabIds((prevIds) => ({
-                        ...prevIds,
-                        [activeConnectionId]: newActiveTabId,
-                    }));
+                const activeId = selectedTabOf(connectionId);
+                const {newTabs, newActiveTabId} = side(prev, connectionId, id, activeId, closedIds);
+                if (newActiveTabId && newActiveTabId !== activeId) {
+                    selectTab(connectionId, newActiveTabId);
                 }
                 return newTabs;
             });
         },
-        [activeConnectionId, activeTabId, rememberClosedTabs],
-    );
-
-    const closeTabsToRightInternal = useCallback(
-        (id: string, closedIds: string[]) => {
-            if (!activeConnectionId) return;
-            rememberClosedTabs(closedIds);
-            setTabs((prev) => {
-                const {newTabs, newActiveTabId} = closeTabsToRight(
-                    prev,
-                    activeConnectionId,
-                    id,
-                    activeTabId,
-                    closedIds,
-                );
-                if (newActiveTabId && newActiveTabId !== activeTabId) {
-                    setActiveTabIds((prevIds) => ({
-                        ...prevIds,
-                        [activeConnectionId]: newActiveTabId,
-                    }));
-                }
-                return newTabs;
-            });
-        },
-        [activeConnectionId, activeTabId, rememberClosedTabs],
+        [rememberClosedTabs, selectedTabOf, selectTab],
     );
 
     // Reopen the most recently closed tab of the active connection at its
@@ -708,44 +671,53 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             ),
         [activeConnectionId],
     );
-    // The guard can wait on the backend and on the user: the close then runs
-    // with the selection of that moment, not the one of the click.
-    const closers = {
-        closeTab,
-        closeAllTabs,
-        closeOtherTabs,
-        closeTabsToLeftInternal,
-        closeTabsToRightInternal,
-    };
-    const closersRef = useRef(closers);
-    useEffect(() => {
-        closersRef.current = closers;
-    });
     const guardedClose = useMemo(() => {
-        const latest = () => closersRef.current;
         const guard = (closedIds: string[], close: () => void) =>
             guardTabs(
                 tabsRef.current.filter((tab) => closedIds.includes(tab.id)),
                 close,
             );
-        const guardBulk = (closedIds: string[], close: (ids: string[]) => void) =>
-            guard(closedIds, () => close(closedIds));
+        const guardBulk = (
+            action: BulkTabCloseAction,
+            tabId: string | undefined,
+            close: (connectionId: string, ids: string[]) => void,
+        ) => {
+            if (!activeConnectionId) return;
+            const connectionId = activeConnectionId;
+            const closedIds = closingTabIds(action, tabId);
+            guard(closedIds, () => close(connectionId, closedIds));
+        };
         return {
-            closeTab: (id: string) => guard([id], () => latest().closeTab(id)),
-            closeAllTabs: () =>
-                guardBulk(closingTabIds('all'), (ids) => latest().closeAllTabs(ids)),
+            closeTab: (id: string) => {
+                const connectionId =
+                    tabsRef.current.find((tab) => tab.id === id)?.connectionId ??
+                    activeConnectionId ??
+                    '';
+                guard([id], () => closeTab(connectionId, id));
+            },
+            closeAllTabs: () => guardBulk('all', undefined, closeAllTabs),
             closeOtherTabs: (id: string) =>
-                guardBulk(closingTabIds('others', id), (ids) => latest().closeOtherTabs(id, ids)),
+                guardBulk('others', id, (connectionId, ids) =>
+                    closeOtherTabs(connectionId, id, ids),
+                ),
             closeTabsToLeft: (id: string) =>
-                guardBulk(closingTabIds('left', id), (ids) =>
-                    latest().closeTabsToLeftInternal(id, ids),
+                guardBulk('left', id, (connectionId, ids) =>
+                    closeTabsToSide(closeTabsToLeft, connectionId, id, ids),
                 ),
             closeTabsToRight: (id: string) =>
-                guardBulk(closingTabIds('right', id), (ids) =>
-                    latest().closeTabsToRightInternal(id, ids),
+                guardBulk('right', id, (connectionId, ids) =>
+                    closeTabsToSide(closeTabsToRight, connectionId, id, ids),
                 ),
         };
-    }, [guardTabs, closingTabIds]);
+    }, [
+        guardTabs,
+        closingTabIds,
+        activeConnectionId,
+        closeTab,
+        closeAllTabs,
+        closeOtherTabs,
+        closeTabsToSide,
+    ]);
 
     const contextValue = useMemo(
         () => ({
