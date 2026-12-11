@@ -307,6 +307,16 @@ describe('notebookRunAll', () => {
     });
 
     describe('findDisabledPrerequisites', () => {
+        it('follows result aliases, directly and through another cell', () => {
+            const cells = [
+                makeCell({id: 'off', alias: 'off', content: 'SELECT 1', isDisabled: true}),
+                makeCell({id: 'chain', alias: 'chain', content: 'SELECT * FROM {{off}}'}),
+            ];
+            expect(findDisabledPrerequisites('SELECT * FROM {{off}}', cells)).toEqual([0]);
+            expect(findDisabledPrerequisites('SELECT * FROM {{chain}}', cells)).toEqual([0]);
+            expect(findDisabledPrerequisites("SELECT '{{off}}' -- {{chain}}", cells)).toEqual([]);
+        });
+
         it('returns a directly referenced disabled cell, even when it has cached output', () => {
             const cells = [
                 makeCell({id: 'a', content: 'SELECT 1', isDisabled: true, result: cachedResult}),

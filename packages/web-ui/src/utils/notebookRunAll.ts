@@ -38,7 +38,7 @@ export function findDisabledPrerequisites(
     const pending = [sql];
     while (pending.length) {
         const text = pending.pop()!;
-        for (const {cellIndex} of extractCellReferences(text)) {
+        for (const {cellIndex} of extractCellReferences(text, undefined, cells)) {
             const target = cells[cellIndex];
             if (!target || target.type !== 'sql') continue;
             if (target.isDisabled) {
