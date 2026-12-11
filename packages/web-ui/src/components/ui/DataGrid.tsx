@@ -109,6 +109,7 @@ import {
     FROZEN_COLUMN_BOUNDARY_CLASS,
     getFrozenFieldLayout,
     getRangeCursor,
+    getNearestRevealDelta,
     FROZEN_HEADER_CELL_CLASS,
     summarizeSelection,
     countSelectionSummaryCandidateCells,
@@ -4101,6 +4102,42 @@ export const DataGrid = React.memo(function DataGrid({
         parent.focus({preventScroll: true});
     }, [focusedRowIndex, focusedColIndex, minRow, maxRow, minCol, maxCol]);
 
+    // The visible area of the scrollport, inside its sticky chrome: the header
+    // row (both layouts), the row-number gutter and frozen columns (normal), or
+    // the field labels and frozen fields (transposed).
+    const getRevealBounds = useCallback(
+        (parent: HTMLElement) => {
+            const view = parent.getBoundingClientRect();
+            const right = view.left + parent.clientWidth;
+            const bottom = view.top + parent.clientHeight;
+            const header = parent.querySelector('thead');
+            const headerHeight =
+                header && getComputedStyle(header).position === 'sticky'
+                    ? header.getBoundingClientRect().height
+                    : 0;
+            if (transposed) {
+                return {
+                    left: view.left + TRANSPOSED_FIELD_LABEL_WIDTH,
+                    right,
+                    top: view.top + frozenLayout.scrollPadding,
+                    bottom,
+                };
+            }
+            const gutter = parent.querySelector('thead th:first-child');
+            return {
+                left:
+                    frozenOffsets.size > 0
+                        ? view.left + frozenLayout.scrollPadding
+                        : gutter && getComputedStyle(gutter).position === 'sticky'
+                          ? gutter.getBoundingClientRect().right
+                          : view.left,
+                right,
+                top: view.top + headerHeight,
+                bottom,
+            };
+        },
+        [transposed, frozenLayout.scrollPadding, frozenOffsets],
+    );
     // The virtualizer covers the record axis (horizontal in transpose); the
     // cell covers the other. Read the current geometry without reacting to it.
     const isResizePreviewActive = resizePreview !== null;
@@ -4108,14 +4145,16 @@ export const DataGrid = React.memo(function DataGrid({
         recordAxisVirtualizer,
         scrollCellIntoView,
         isResizePreviewActive,
+        getRevealBounds,
     });
     useLayoutEffect(() => {
         selectionRevealRef.current = {
             recordAxisVirtualizer,
             scrollCellIntoView,
             isResizePreviewActive,
+            getRevealBounds,
         };
-    }, [recordAxisVirtualizer, scrollCellIntoView, isResizePreviewActive]);
+    }, [recordAxisVirtualizer, scrollCellIntoView, isResizePreviewActive, getRevealBounds]);
     const pendingSelectionRevealRef = useRef<{
         rowIndex: number;
         colIndex: number;
@@ -4125,72 +4164,30 @@ export const DataGrid = React.memo(function DataGrid({
         () => findInputRef.current?.closest('[role="search"]')?.contains(document.activeElement),
         [findInputRef],
     );
-    // Whether a record already sits fully inside the scrollport, so the reveal has
-    // nothing to do. Asking the virtualizer to scroll to where it already is looks
-    // harmless but is not; see the note in `runSelectionReveal`.
-    const isRecordInView = useCallback(
-        (rowIndex: number) => {
-            const parent = parentRef.current;
-            if (!parent) return false;
-            // A grid with no measurable scrollport (hidden tab, no layout) cannot
-            // say what is visible; let the virtualizer decide.
-            if (!parent.clientWidth || !parent.clientHeight) return false;
-            const view = parent.getBoundingClientRect();
-            if (transposed) {
-                // Records run along the horizontal axis; the field labels stay
-                // pinned at the left edge.
-                const record = parent.querySelector<HTMLElement>(
-                    `td[data-row-index="${rowIndex}"]`,
-                );
-                if (!record) return false;
-                const rect = record.getBoundingClientRect();
-                return (
-                    getRevealScrollDelta(
-                        rect.left,
-                        rect.right,
-                        view.left + TRANSPOSED_FIELD_LABEL_WIDTH,
-                        view.left + parent.clientWidth,
-                    ) === 0
-                );
-            }
-            const row = parent.querySelector<HTMLElement>(`tr[data-row-index="${rowIndex}"]`);
-            if (!row) return false;
-            const header = parent.querySelector('thead');
-            const headerHeight =
-                header && getComputedStyle(header).position === 'sticky'
-                    ? header.getBoundingClientRect().height
-                    : 0;
-            const rect = row.getBoundingClientRect();
-            return (
-                getRevealScrollDelta(
-                    rect.top,
-                    rect.bottom,
-                    view.top + headerHeight,
-                    view.top + parent.clientHeight,
-                ) === 0
-            );
-        },
-        [transposed],
-    );
     const runSelectionReveal = useCallback(
         (rowIndex: number, colIndex: number) => {
             const parent = parentRef.current;
             if (!parent || isFindBarFocused()) return;
-            // Scrolling to a row that is already on screen is a no-op for the
-            // grid, but not for TanStack Virtual: `scrollToIndex` starts a
+            const cellSelector = `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`;
+            let frame = 0;
+            let mountFrames = 0;
+            let corrections = 0;
+            let revealed = false;
+            // The virtualizer only owns rows outside its rendered window. Asking
+            // it to scroll to a row that is already mounted is a no-op for the
+            // grid but not for TanStack Virtual: `scrollToIndex` starts a
             // reconcile loop that re-issues `scrollTo` for up to five seconds
-            // whenever the element cannot sit exactly on the requested offset.
-            // Engines that snap scroll offsets to device pixels (WebKitGTK below
-            // a 1.0 device scale) land a pixel short every time, so the loop
-            // walks the grid to the top a pixel per frame, ignoring the wheel.
-            // Leaving an in-view record alone keeps that loop from ever starting.
-            if (!isRecordInView(rowIndex)) {
+            // whenever the element cannot sit exactly on the requested offset,
+            // and its own model (no sticky header, border-box height) can think a
+            // clipped row is visible. The reveal below scrolls the mounted cell
+            // itself instead.
+            if (!parent.querySelector(cellSelector)) {
                 selectionRevealRef.current.recordAxisVirtualizer.scrollToIndex(rowIndex, {
                     align: 'auto',
                 });
             }
-            // A virtualized row may mount on the next frame (e.g. after PageDown).
-            const frame = requestAnimationFrame(() => {
+            const settle = () => {
+                frame = 0;
                 if (
                     parentRef.current !== parent ||
                     selectionRevealRef.current.isResizePreviewActive ||
@@ -4198,14 +4195,46 @@ export const DataGrid = React.memo(function DataGrid({
                 ) {
                     return;
                 }
-                const cell = parent.querySelector<HTMLTableCellElement>(
-                    `td[data-row-index="${rowIndex}"][data-col-index="${colIndex}"]`,
-                );
-                if (cell) selectionRevealRef.current.scrollCellIntoView(cell);
-            });
-            return () => cancelAnimationFrame(frame);
+                const cell = parent.querySelector<HTMLElement>(cellSelector);
+                if (!cell) {
+                    // A virtualized row may mount on the next frame (e.g. after PageDown).
+                    if (mountFrames++ < 2) frame = requestAnimationFrame(settle);
+                    return;
+                }
+                if (!revealed) {
+                    revealed = true;
+                    selectionRevealRef.current.scrollCellIntoView(cell);
+                }
+                // No trustworthy geometry to correct against: a hidden tab, a
+                // test environment without layout, or no relative scrolling.
+                if (!parent.clientWidth || !parent.clientHeight) return;
+                if (typeof parent.scrollBy !== 'function') return;
+                // Engines that snap scroll offsets to device pixels (WebKitGTK
+                // below a 1.0 device scale) land a pixel or two short of the
+                // requested position. Measure where the cell actually ended up
+                // and close the gap; a few passes settle one device pixel.
+                const bounds = selectionRevealRef.current.getRevealBounds(parent);
+                const rect = cell.getBoundingClientRect();
+                const dx = getNearestRevealDelta(rect.left, rect.right, bounds.left, bounds.right);
+                const dy = getNearestRevealDelta(rect.top, rect.bottom, bounds.top, bounds.bottom);
+                if (dx === 0 && dy === 0) return;
+                // `scrollBy` rather than assigning `scrollLeft`/`scrollTop`: the
+                // absolute offset can map backwards at a fractional scale, while
+                // a relative scroll always moves toward the request. The extra
+                // pixel covers an engine that ignores a sub-pixel request; the
+                // next pass then sees the cell inside and stops.
+                parent.scrollBy({
+                    left: dx === 0 ? 0 : dx + Math.sign(dx),
+                    top: dy === 0 ? 0 : dy + Math.sign(dy),
+                });
+                if (corrections++ < 3) frame = requestAnimationFrame(settle);
+            };
+            frame = requestAnimationFrame(settle);
+            return () => {
+                if (frame) cancelAnimationFrame(frame);
+            };
         },
-        [isFindBarFocused, isRecordInView],
+        [isFindBarFocused],
     );
     const {rowIndex: revealRow, colIndex: revealCol} = focusedCell
         ? getRangeCursor(focusedCell, cellRange)

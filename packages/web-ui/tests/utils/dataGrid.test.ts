@@ -19,6 +19,7 @@ import {
     computePasteTargets,
     getRangeCursor,
     buildCellRange,
+    getNearestRevealDelta,
     extendCellRange,
     moveCellPosition,
     type ColumnDisplayInfo,
@@ -1265,6 +1266,24 @@ describe('dataGrid utils', () => {
                 rowIndex: 3,
                 colIndex: 3,
             });
+        });
+    });
+
+    describe('getNearestRevealDelta', () => {
+        it('is zero when the element already fits', () => {
+            expect(getNearestRevealDelta(10, 30, 0, 100)).toBe(0);
+        });
+
+        it('scrolls just enough for an element clipped at the end', () => {
+            expect(getNearestRevealDelta(80, 120, 0, 100)).toBe(20);
+        });
+
+        it('scrolls just enough for an element clipped at the start', () => {
+            expect(getNearestRevealDelta(-5, 20, 0, 100)).toBe(-5);
+        });
+
+        it('aligns the start of an element larger than the viewport', () => {
+            expect(getNearestRevealDelta(40, 160, 0, 100)).toBe(40);
         });
     });
 
