@@ -48,7 +48,10 @@ Tabularis は、3 つの標準搭載データベースドライバーと、DuckD
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    アプリは繁体字中国語、ベトナム語、インドネシア語にも対応しています。
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis は、3 つの標準搭載データベースドライバーと、DuckD
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="クエリエディターとデータグリッドを表示したデスクトップ SQL ワークスペース Tabularis" />
+  <a href="https://tabularis.dev/overview" title="Tabularis の紹介動画を見る">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="クエリエディターとデータグリッドを表示したデスクトップ SQL ワークスペース Tabularis" />
+  </a>
 </div>
 
 ## ダウンロード

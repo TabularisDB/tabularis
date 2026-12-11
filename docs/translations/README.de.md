@@ -48,7 +48,10 @@ Tabularis ist ein quelloffener Desktop-SQL-Workspace mit 3 integrierten Datenban
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    Die App ist auch auf traditionellem Chinesisch, Vietnamesisch und Indonesisch verfügbar.
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis ist ein quelloffener Desktop-SQL-Workspace mit 3 integrierten Datenban
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, ein Desktop-SQL-Workspace, mit Abfrage-Editor und Datentabelle" />
+  <a href="https://tabularis.dev/overview" title="Einführungsvideo zu Tabularis ansehen">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, ein Desktop-SQL-Workspace, mit Abfrage-Editor und Datentabelle" />
+  </a>
 </div>
 
 ## Downloads

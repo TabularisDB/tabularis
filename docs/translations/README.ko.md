@@ -48,7 +48,10 @@ Tabularis는 3종의 내장 데이터베이스 드라이버와 DuckDB, ClickHous
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    앱은 중국어 번체, 베트남어, 인도네시아어도 지원합니다.
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis는 3종의 내장 데이터베이스 드라이버와 DuckDB, ClickHous
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="쿼리 편집기와 데이터 테이블을 보여주는 데스크톱 SQL 워크스페이스 Tabularis" />
+  <a href="https://tabularis.dev/overview" title="Tabularis 소개 영상 보기">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="쿼리 편집기와 데이터 테이블을 보여주는 데스크톱 SQL 워크스페이스 Tabularis" />
+  </a>
 </div>
 
 ## 다운로드

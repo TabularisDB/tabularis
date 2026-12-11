@@ -48,7 +48,10 @@ Tabularis es un espacio de trabajo SQL de escritorio open source con 3 drivers d
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    La aplicación también está disponible en chino tradicional, vietnamita e indonesio.
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis es un espacio de trabajo SQL de escritorio open source con 3 drivers d
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, un espacio de trabajo SQL de escritorio, con el editor de consultas y la cuadrícula de datos" />
+  <a href="https://tabularis.dev/overview" title="Ver el vídeo de presentación de Tabularis">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, un espacio de trabajo SQL de escritorio, con el editor de consultas y la cuadrícula de datos" />
+  </a>
 </div>
 
 ## Descargas
