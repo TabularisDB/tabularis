@@ -372,6 +372,29 @@ describe('useFilterPresets', () => {
         vi.restoreAllMocks();
     });
 
+    it('enables changes after the presets alone recover from a failed load', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const backend = sharedUiStateBackend();
+        const client = backend.client();
+        client.call.mockRejectedValueOnce(new Error('offline'));
+        const store = new UiStateStore();
+        store.attach(client);
+        await act(settle);
+        const {result} = renderPresets(store);
+        expect(result.current.loadStatus).toBe('failed');
+        expect(warn).toHaveBeenCalled();
+        warn.mockRestore();
+
+        await act(async () => {
+            backend.announce(KEY, null);
+            await settle();
+        });
+        expect(result.current.loadStatus).toBe('loaded');
+        expect(store.getLoadStatus()).toBe('failed');
+        expect(await run(() => result.current.savePreset('Pending', [pending], 'AND'))).toBeNull();
+        expect(storedPresets(backend)).toEqual(['Pending']);
+    });
+
     it('has no presets without a table', async () => {
         const store = await newStore();
         const {result} = renderPresets(store, null);

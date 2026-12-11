@@ -38,9 +38,12 @@ export function useUiStateReady(store: UiStateStore = uiStateStore): boolean {
 }
 
 /** Whether the backend values were loaded, are still loading or failed to load. */
-export function useUiStateLoadStatus(store: UiStateStore = uiStateStore): UiStateLoadStatus {
+export function useUiStateLoadStatus(
+    store: UiStateStore = uiStateStore,
+    key?: string,
+): UiStateLoadStatus {
     return useSyncExternalStore(
         useCallback((listener: () => void) => store.subscribe(listener), [store]),
-        () => store.getLoadStatus(),
+        () => store.getLoadStatus(key),
     );
 }

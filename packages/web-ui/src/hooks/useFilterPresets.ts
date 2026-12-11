@@ -51,7 +51,7 @@ export function useFilterPresets(
     {store = uiStateStore}: {store?: UiStateStore} = {},
 ) {
     const [stored] = useUiState<unknown>(UI_STATE_KEYS.filterPresets, NO_PRESETS, {store});
-    const loadStatus = useUiStateLoadStatus(store);
+    const loadStatus = useUiStateLoadStatus(store, UI_STATE_KEYS.filterPresets.key);
     const all = useMemo(() => sanitizeFilterPresets(stored), [stored]);
     const scope = table ? filterPresetsScope(database, schema, table) : null;
 
@@ -73,7 +73,7 @@ export function useFilterPresets(
         ): Promise<FilterPresetError | null> => {
             if (!connectionId || !scope) return Promise.resolve('notFound');
             return enqueueChange(store, async () => {
-                const status = store.getLoadStatus();
+                const status = store.getLoadStatus(UI_STATE_KEYS.filterPresets.key);
                 if (status !== 'loaded') return status === 'failed' ? 'loadFailed' : 'loading';
                 // Why the last attempt wrote nothing; each attempt starts afresh.
                 const refused: {error: FilterPresetError | null} = {error: null};

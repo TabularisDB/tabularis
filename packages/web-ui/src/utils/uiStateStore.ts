@@ -176,6 +176,7 @@ export class UiStateStore {
     private client: TabularisClient | null = null;
     private ready = false;
     private loadStatus: UiStateLoadStatus = 'loading';
+    private readonly reconciledKeysRead = new Set<string>();
     private generation = 0;
 
     constructor(definitions: UiStateKeyDefinition<unknown>[] = DEFINITIONS) {
@@ -199,7 +200,8 @@ export class UiStateStore {
      * Unlike `isReady`, tells a failed load apart. A value written while it is not
      * `loaded` can replace a stored one this store never saw.
      */
-    getLoadStatus(): UiStateLoadStatus {
+    getLoadStatus(key?: string): UiStateLoadStatus {
+        if (key !== undefined && this.reconciledKeysRead.has(key)) return 'loaded';
         return this.loadStatus;
     }
 
@@ -304,6 +306,7 @@ export class UiStateStore {
         this.pending.clear();
         this.dirty.clear();
         this.superseded.clear();
+        this.reconciledKeysRead.clear();
         this.values.clear();
         this.client = null;
         this.ready = false;
@@ -332,6 +335,9 @@ export class UiStateStore {
         const generation = ++this.generation;
         this.client = client;
         this.dirty.clear();
+        this.reconciledKeysRead.clear();
+        this.loadStatus = 'loading';
+        this.notify();
         let unsubscribe: (() => void) | undefined;
         let disposed = false;
 
@@ -380,7 +386,7 @@ export class UiStateStore {
         const storage = safeStorage();
         for (const definition of this.definitions) {
             const {key} = definition;
-            if (this.dirty.has(key)) continue;
+            if (this.dirty.has(key) || this.reconciledKeysRead.has(key)) continue;
             const remoteValue = remote?.[key];
             if (remoteValue !== undefined && remoteValue !== null) {
                 this.applyLocal(key, remoteValue);
@@ -456,6 +462,7 @@ export class UiStateStore {
             if (generation !== this.generation) return;
             if (this.queuedReads.has(key)) return; // a newer read follows
             if (this.timers.has(key) || (this.localEdits.get(key) ?? 0) !== edits) return;
+            this.reconciledKeysRead.add(key);
             this.applyLocal(key, entries[key] ?? null);
         } catch (error) {
             console.warn(`Failed to re-read UI state "${key}":`, error);
