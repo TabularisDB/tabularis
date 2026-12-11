@@ -237,14 +237,16 @@ pub(super) fn finish(
 ///
 /// A late report settles against the state recorded since: when the
 /// transaction it ran in has ended, or it ran outside one, its change is
-/// visible and goes out at once, without touching what a newer transaction
-/// holds.
+/// visible and goes out at once. A boundary it crossed also releases what was
+/// held, but the flag stays set: a newer transaction may hold a change of its
+/// own, and announcing once more is harmless where missing one is not.
 fn settle_schema(session: &mut Session, operation: &SessionOperation, outcome: &Outcome) -> bool {
     let late = operation.ticket <= session.applied;
     let committed =
         operation.generation != session.generation || outcome.in_transaction == Some(false);
     if late && committed {
-        return outcome.schema.changed || outcome.schema.changed_before_boundary;
+        let released = outcome.schema.crossed_boundary && session.pending_schema_change;
+        return released || outcome.schema.changed || outcome.schema.changed_before_boundary;
     }
     let in_transaction = if late {
         session.in_transaction

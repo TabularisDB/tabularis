@@ -1906,6 +1906,40 @@ fn a_late_report_outside_a_transaction_is_announced_at_once() {
     forget(owner);
 }
 
+#[test]
+fn a_late_commit_releases_the_change_it_committed() {
+    let owner = Some(Uuid::new_v4());
+    // BEGIN, then CREATE TABLE held in the transaction, in Auto mode.
+    let begin = run(owner, "late-commit-db", "tab", sqlite(), false);
+    assert!(!operation::finish(
+        begin,
+        finished(Some(true), false),
+        |_| {}
+    ));
+    let ddl = run(owner, "late-commit-db", "tab", sqlite(), false);
+    assert!(!operation::finish(ddl, finished(Some(true), true), |_| {}));
+    // COMMIT and a new BEGIN overlap; the BEGIN reports first.
+    let commit = run(owner, "late-commit-db", "tab", sqlite(), false);
+    let next = overlapping(&commit, false);
+    assert!(!operation::finish(
+        next,
+        finished(Some(true), false),
+        |_| {}
+    ));
+    let ended = Outcome {
+        schema: schema_changes::Run {
+            crossed_boundary: true,
+            ..schema_changes::Run::changed(false)
+        },
+        ..finished(Some(false), false)
+    };
+    assert!(
+        operation::finish(commit, ended, |_| {}),
+        "the COMMIT made the table visible"
+    );
+    forget(owner);
+}
+
 /// Start a Commit or a Rollback on the tab session.
 fn end_operation(owner: Option<Uuid>, connection_id: &str) -> SessionOperation {
     let key = key(owner, connection_id, "tab");
