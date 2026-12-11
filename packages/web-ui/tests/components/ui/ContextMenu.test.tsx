@@ -108,6 +108,42 @@ describe('ContextMenu', () => {
         );
     });
 
+    it('repositions after a plugin loads and keeps oversized menus scrollable', () => {
+        let resize!: () => void;
+        const disconnect = vi.fn();
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(callback: () => void) {
+                    resize = callback;
+                }
+                observe() {}
+                disconnect = disconnect;
+            },
+        );
+        try {
+            const {container, unmount} = render(
+                <ContextMenu x={100} y={600} items={defaultItems} onClose={mockOnClose}>
+                    <div data-slot="explorer.table.context-menu.items" />
+                </ContextMenu>,
+            );
+            const menu = container.firstElementChild as HTMLElement;
+            Object.defineProperty(menu, 'offsetHeight', {value: 800, configurable: true});
+            act(() => resize());
+            expect(ContextMenuUtils.calculateContextMenuPosition).toHaveBeenLastCalledWith(
+                expect.objectContaining({menuHeight: 800}),
+            );
+            expect(menu.style.overflowY).toBe('auto');
+            Object.defineProperty(menu, 'offsetHeight', {value: 200});
+            act(() => resize());
+            expect(menu.style.overflowY).toBe('');
+            unmount();
+            expect(disconnect).toHaveBeenCalled();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('has correct CSS classes', () => {
         const {container} = render(
             <ContextMenu x={100} y={100} items={defaultItems} onClose={mockOnClose} />,

@@ -322,6 +322,8 @@ export interface ExplainParserManifestEntry {
 
 /** Manifest-level entry for a UI extension slot. */
 export interface UIExtensionManifestEntry {
+    /** Use explorer.view.context-menu.items or explorer.table.context-menu.items
+     * to target the corresponding Explorer object menu. */
     slot: string;
     module: string;
     order?: number;

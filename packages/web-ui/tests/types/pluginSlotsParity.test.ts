@@ -9,6 +9,8 @@ const SLOT_ANCHORS: Readonly<Record<string, string>> = {
     'editor.workspace.content': 'components/plugins/PluginWorkspaceView.tsx',
     'explorer.services': 'components/layout/ExplorerSidebar.tsx',
     'explorer.connection.actions': 'components/layout/ExplorerSidebar.tsx',
+    'explorer.view.context-menu.items': 'components/layout/ExplorerSidebar.tsx',
+    'explorer.table.context-menu.items': 'components/layout/ExplorerSidebar.tsx',
     'row-edit-modal.field.after': 'components/modals/NewRowModal.tsx',
     'row-edit-modal.footer.before': 'components/modals/NewRowModal.tsx',
     'row-editor-sidebar.field.after': 'components/ui/RowEditorPanel.tsx',

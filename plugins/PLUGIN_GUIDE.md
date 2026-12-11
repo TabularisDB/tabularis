@@ -652,6 +652,8 @@ Add an optional `ui_extensions` array to your manifest:
 | `editor.workspace.content` | Full-height main editor workspace | `pluginId`, `workspaceId`, `connectionId`, `driver`, `schema`, `connectionName?` | Provider-owned service UI; only the owning plugin renders |
 | `explorer.services` | Scrollable Explorer Structure body, before schema/tree sections | `connectionId`, `connectionName`, `driver`, `schema` | Native provider service rows opening main tabs |
 | `explorer.connection.actions` | Connection explorer, below its header | `connectionId`, `connectionName`, `driver`, `schema` | Connection-specific service tools |
+| `explorer.view.context-menu.items` | Below built-in actions on an Explorer view | `connectionId`, `driver`, `schema`, `database`, `objectName`, `objectType: "view"`, `onClose` | Diagram a view without loading its rows |
+| `explorer.table.context-menu.items` | Below built-in actions on an Explorer table | `connectionId`, `driver`, `schema`, `database`, `objectName`, `objectType: "table"`, `onClose` | Inspect table metadata |
 | `sidebar.footer.actions` | Narrow navigation icon rail footer (icon-sized controls) | `connectionId`, `driver` | Status indicators, quick actions |
 | `settings.plugin.actions` | Per-plugin actions in Settings modal | `targetPluginId` | Diagnostics, re-auth buttons |
 | `settings.plugin.before_settings` | Content above plugin settings form | `targetPluginId` | OAuth panels, status banners |
@@ -659,6 +661,30 @@ Add an optional `ui_extensions` array to your manifest:
 | `connection-modal.setup` | Add Connection after choosing the driver; General when editing | `driver`, `connectionId`, `isEditing`, `onConnectionCreated`, `onClose` | Provider-owned login and connection import; only the selected driver plugin renders. Requires runtime API `0.4.1` |
 | `connection-modal.connection_content` | Inside the connection form | `driver`, `database`, `connectionName`, `onDatabaseChange` | Custom connection fields; the callback is bridged over host RPC |
 | `connection-modal.extra_fields` | Below host/port in the connection form | `driver`, `extra`, `setExtraField`, `credentialFieldsHidden`, `setCredentialFieldsHidden`, `secretFields`, `setSecretField` | Plugin-specific connection fields (e.g. AWS region), including values stored per connection in the OS keychain. `setCredentialFieldsHidden(true)` hides and clears the host username/password inputs for drivers that authenticate without a login; while hidden the host also ignores the login of an imported connection string and drops the stored password on save. These callbacks are host RPC methods; callback functions are not cloned into the guest context. |
+
+### Explorer object menus
+
+To add an action to MySQL views, include this entry in `ui_extensions`.
+
+```json
+{
+  "slot": "explorer.view.context-menu.items",
+  "module": "ui/dist/index.js",
+  "driver": "mysql"
+}
+```
+
+Omit `driver` to support all drivers. Register the table slot separately to
+support tables. Materialized views have a separate menu and receive neither slot.
+
+The context identifies the clicked object even when another schema or database
+is active. `objectName` is unqualified. In a flat multi-database tree, both
+`schema` and `database` hold the database name. In a nested tree they identify
+the schema and its parent database separately. Missing qualifiers are `null`.
+File and folder drivers receive `null` for `database` to keep local paths private.
+
+Call `context.onClose()` when the action finishes. Closing the menu unmounts
+the plugin frame, so keep it open while displaying a plugin modal.
 
 ### Provider-owned connection setup
 
