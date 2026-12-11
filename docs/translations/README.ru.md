@@ -48,7 +48,10 @@ Tabularis представляет собой настольную среду д
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    Интерфейс приложения также доступен на традиционном китайском, вьетнамском и индонезийском языках.
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis представляет собой настольную среду д
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, настольная среда для работы с SQL, с редактором запросов и таблицей данных" />
+  <a href="https://tabularis.dev/overview" title="Посмотреть обзорное видео о Tabularis">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, настольная среда для работы с SQL, с редактором запросов и таблицей данных" />
+  </a>
 </div>
 
 ## Скачать

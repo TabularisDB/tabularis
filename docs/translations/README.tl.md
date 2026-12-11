@@ -48,7 +48,10 @@ Ang Tabularis ay isang open-source na desktop SQL workspace na may 3 built-in na
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    Sinusuportahan din ng app ang Tradisyonal na Tsino, Vietnamese at Indonesian.
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Ang Tabularis ay isang open-source na desktop SQL workspace na may 3 built-in na
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, isang desktop SQL workspace, na may query editor at data grid" />
+  <a href="https://tabularis.dev/overview" title="Panoorin ang video na nagpapakilala sa Tabularis">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, isang desktop SQL workspace, na may query editor at data grid" />
+  </a>
 </div>
 
 ## I-download
