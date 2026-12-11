@@ -201,6 +201,16 @@ describe('TransactionGuardProvider', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
     });
 
+    it('asks instead of committing when the remembered choice is not a known one', async () => {
+        state.closeAction = 'rollback ' as ManualCommitCloseAction;
+        holdTransaction('tab', 1);
+        const {onClose} = renderGuard([manualTab('tab')]);
+
+        expect(await screen.findByRole('dialog')).toBeTruthy();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(state.commit).not.toHaveBeenCalled();
+    });
+
     it('asks with the reason when the transaction state cannot be checked', async () => {
         state.checkError = new Error('backend unreachable');
         const {onClose} = renderGuard([manualTab('tab')]);

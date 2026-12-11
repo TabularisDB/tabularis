@@ -609,6 +609,8 @@ describe('table auto-refresh integration', () => {
                 expect(args).toMatchObject({
                     connectionId: 'connection-1',
                     sessionId: 'table-1',
+                    // An auto-commit tab: a statement the copy repeats is not held.
+                    manualCommit: false,
                     schema: 'private',
                     limit: 10000,
                 });

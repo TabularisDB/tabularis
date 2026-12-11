@@ -229,7 +229,7 @@ import {resolveTabLayout} from '@/utils/tabLayout';
 import {useSavedQueries} from '@/hooks/useSavedQueries';
 import {useQueryHistory} from '@/hooks/useQueryHistory';
 import {useSettings} from '@/hooks/useSettings';
-import {useTabTransactions} from '@/hooks/useTabTransactions';
+import {refreshConnectionTransactions, useTabTransactions} from '@/hooks/useTabTransactions';
 import {useTabTransactionMode} from '@/hooks/useTabTransactionMode';
 import {useEditor} from '@/hooks/useEditor';
 import {useConnectionLayoutContext} from '@/hooks/useConnectionLayoutContext';
@@ -2070,6 +2070,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         );
                     }
                 } catch (err) {
+                    if (targetTab && isManualCommit(targetTab)) {
+                        // A request that expired gets no state event for its run, which
+                        // may have opened the transaction: ask the backend.
+                        refreshConnectionTransactions(client, targetConnectionId).catch(
+                            (error: unknown) =>
+                                console.warn('Could not refresh the open transactions:', error),
+                        );
+                    }
                     const latestTab = tabsRef.current.find((tab) => tab.id === targetTabId);
                     if (backgroundRefresh && (!latestTab || !canApplyRefresh(latestTab)))
                         return false;
@@ -2932,8 +2940,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             schema: string | null | undefined,
             tableName: string | null,
             sessionId: string,
-            database?: string | null,
-            pkColumns?: string[] | null,
+            database: string | null | undefined,
+            pkColumns: string[] | null | undefined,
+            manualCommit: boolean,
         ): Promise<CopiedRows | null> => {
             const columns = result?.columns ?? [];
             if (!activeConnectionId || columns.length === 0 || !query.trim()) {
@@ -2949,8 +2958,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     query,
                     limit,
                     page,
-                    // Copying every row must see what the tab's own transaction sees.
+                    // Copying every row must see what the tab's own transaction sees,
+                    // and a statement it repeats stays in that transaction.
                     sessionId,
+                    manualCommit,
                     ...(schema ? {schema} : {}),
                     ...(database ? {database} : {}),
                 });
@@ -3017,6 +3028,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     tab.id,
                     tab.database,
                     tab.pkColumns,
+                    isManualCommit(tab),
                 );
             if (tab.type !== 'table') return fetch();
 
@@ -3038,6 +3050,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             activeSchema,
             fetchAllRows,
             getAutoRefreshSchedule,
+            isManualCommit,
             isMultiDb,
             selectedDatabases,
         ],
@@ -3058,9 +3071,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 tab.id,
                 tab.database,
                 entry.pkColumns,
+                isManualCommit(tab),
             );
         },
-        [activeSchema, fetchAllRows, isMultiDb, selectedDatabases],
+        [activeSchema, fetchAllRows, isManualCommit, isMultiDb, selectedDatabases],
     );
 
     const copyAllRows = useCallback(

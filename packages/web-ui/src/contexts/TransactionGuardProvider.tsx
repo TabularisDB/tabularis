@@ -155,7 +155,9 @@ export const TransactionGuardProvider = ({children}: {children: ReactNode}) => {
             const nothingPending = next.tabs.length === 0 && !uncheckedReason;
             if (nothingPending || remembered === 'rollback') {
                 next.proceed();
-            } else if (remembered === 'ask' || next.canCommit === false) {
+            } else if (remembered !== 'commit' || next.canCommit === false) {
+                // Anything but an exact `commit` asks: a malformed setting
+                // must not commit on the user's behalf.
                 ask(next, uncheckedReason);
             } else {
                 // A remembered commit that fails falls back to asking.

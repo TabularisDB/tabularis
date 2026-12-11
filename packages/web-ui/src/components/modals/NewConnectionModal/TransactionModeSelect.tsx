@@ -1,5 +1,6 @@
 import {useId} from 'react';
 import {useTranslation} from 'react-i18next';
+import {Select} from '@/components/ui/Select';
 import type {ManualCommitSupport, TransactionMode} from '@/utils/transactionMode';
 
 interface TransactionModeSelectProps {
@@ -25,19 +26,20 @@ export function TransactionModeSelect({value, support, onChange}: TransactionMod
             <label htmlFor={id} className="block text-xs font-medium text-secondary">
                 {t('newConnection.transactionMode')}
             </label>
-            <select
+            <Select
                 id={id}
+                ariaLabel={t('newConnection.transactionMode')}
+                variant="form"
                 value={value ?? 'auto'}
                 disabled={support === 'unsupported'}
-                onChange={(event) =>
-                    onChange(event.target.value === 'manual' ? 'manual' : undefined)
-                }
-                aria-describedby={hintId}
-                className="w-full rounded-lg border border-strong bg-base px-3 py-2 text-sm text-primary disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-            >
-                <option value="auto">{t('newConnection.transactionModeAuto')}</option>
-                <option value="manual">{t('newConnection.transactionModeManual')}</option>
-            </select>
+                onChange={(next) => onChange(next === 'manual' ? 'manual' : undefined)}
+                ariaDescribedBy={hintId}
+                options={['auto', 'manual']}
+                labels={{
+                    auto: t('newConnection.transactionModeAuto'),
+                    manual: t('newConnection.transactionModeManual'),
+                }}
+            />
             <p id={hintId} className="text-xs text-muted">
                 {t(
                     support === 'supported'

@@ -708,7 +708,21 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             ),
         [activeConnectionId],
     );
+    // The guard can wait on the backend and on the user: the close then runs
+    // with the selection of that moment, not the one of the click.
+    const closers = {
+        closeTab,
+        closeAllTabs,
+        closeOtherTabs,
+        closeTabsToLeftInternal,
+        closeTabsToRightInternal,
+    };
+    const closersRef = useRef(closers);
+    useEffect(() => {
+        closersRef.current = closers;
+    });
     const guardedClose = useMemo(() => {
+        const latest = () => closersRef.current;
         const guard = (closedIds: string[], close: () => void) =>
             guardTabs(
                 tabsRef.current.filter((tab) => closedIds.includes(tab.id)),
@@ -717,24 +731,21 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
         const guardBulk = (closedIds: string[], close: (ids: string[]) => void) =>
             guard(closedIds, () => close(closedIds));
         return {
-            closeTab: (id: string) => guard([id], () => closeTab(id)),
-            closeAllTabs: () => guardBulk(closingTabIds('all'), closeAllTabs),
+            closeTab: (id: string) => guard([id], () => latest().closeTab(id)),
+            closeAllTabs: () =>
+                guardBulk(closingTabIds('all'), (ids) => latest().closeAllTabs(ids)),
             closeOtherTabs: (id: string) =>
-                guardBulk(closingTabIds('others', id), (ids) => closeOtherTabs(id, ids)),
+                guardBulk(closingTabIds('others', id), (ids) => latest().closeOtherTabs(id, ids)),
             closeTabsToLeft: (id: string) =>
-                guardBulk(closingTabIds('left', id), (ids) => closeTabsToLeftInternal(id, ids)),
+                guardBulk(closingTabIds('left', id), (ids) =>
+                    latest().closeTabsToLeftInternal(id, ids),
+                ),
             closeTabsToRight: (id: string) =>
-                guardBulk(closingTabIds('right', id), (ids) => closeTabsToRightInternal(id, ids)),
+                guardBulk(closingTabIds('right', id), (ids) =>
+                    latest().closeTabsToRightInternal(id, ids),
+                ),
         };
-    }, [
-        guardTabs,
-        closingTabIds,
-        closeTab,
-        closeAllTabs,
-        closeOtherTabs,
-        closeTabsToLeftInternal,
-        closeTabsToRightInternal,
-    ]);
+    }, [guardTabs, closingTabIds]);
 
     const contextValue = useMemo(
         () => ({
