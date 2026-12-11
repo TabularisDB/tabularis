@@ -140,6 +140,57 @@ fn postgres_sqlstate_without_a_name_uses_the_fallback() {
 }
 
 #[test]
+fn a_sqlite_table_named_unable_to_open_database_file_is_not_a_missing_database() {
+    assert_eq!(
+        classify_message("sqlite", "no such table: unable to open database file"),
+        DbErrorClass::Other
+    );
+    assert_eq!(
+        database_from_message(
+            "sqlite",
+            "no such table: unable to open database file",
+            Some("orders.db"),
+        ),
+        None
+    );
+    assert_eq!(
+        database_from_message(
+            "sqlite",
+            "error returned from database: (code: 1) no such table: unable to open database file",
+            Some("orders.db"),
+        ),
+        None
+    );
+    assert_eq!(
+        database_from_message("sqlite", "unable to open database file", Some("orders.db")),
+        Some("orders.db".into())
+    );
+}
+
+#[test]
+fn a_postgres_missing_relation_named_invalid_catalog_name_is_not_a_missing_database() {
+    let message =
+        "error returned from database: ERROR: relation \"invalid_catalog_name\" does not exist";
+    assert_eq!(classify_message("postgresql", message), DbErrorClass::Other);
+    assert_eq!(
+        database_from_message("postgresql", message, Some("orders.db")),
+        None
+    );
+    assert_eq!(
+        database_from_message(
+            "postgres",
+            "ERROR: relation \"SQLSTATE 3D000\" does not exist",
+            Some("orders.db"),
+        ),
+        None
+    );
+    assert_eq!(
+        classify_message("postgresql", "invalid_catalog_name"),
+        DbErrorClass::Other
+    );
+}
+
+#[test]
 fn sqlite_unable_to_open_is_a_missing_database() {
     let message = "error returned from database: (code: 14) unable to open database file";
     assert_eq!(

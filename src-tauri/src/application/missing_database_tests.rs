@@ -4,6 +4,8 @@ use crate::runtime::events::NoopRuntimeEvents;
 use crate::runtime::paths::FixedRuntimePaths;
 use crate::runtime::secrets::RuntimeSecrets;
 use std::path::Path;
+use std::sync::{Arc as StdArc, Mutex as StdMutex};
+use tokio::sync::Barrier;
 
 struct NoSecrets;
 
@@ -68,8 +70,12 @@ fn runtime_in(dir: &Path) -> RuntimeContext {
 }
 
 fn save(runtime: &RuntimeContext, database: DatabaseSelection) {
+    save_as(runtime, "conn", database);
+}
+
+fn save_as(runtime: &RuntimeContext, id: &str, database: DatabaseSelection) {
     let saved = SavedConnection {
-        id: "conn".into(),
+        id: id.into(),
         name: "Conn".into(),
         params: ConnectionParams {
             driver: "mysql".into(),
@@ -96,13 +102,63 @@ fn save(runtime: &RuntimeContext, database: DatabaseSelection) {
 }
 
 fn stored_database(runtime: &RuntimeContext) -> DatabaseSelection {
+    stored_database_of(runtime, "conn")
+}
+
+fn stored_database_of(runtime: &RuntimeContext, id: &str) -> DatabaseSelection {
     crate::persistence::load_connections(&runtime.paths.connections_file())
         .unwrap()
         .into_iter()
-        .find(|connection| connection.id == "conn")
+        .find(|connection| connection.id == id)
         .unwrap()
         .params
         .database
+}
+
+fn session_database(runtime: &RuntimeContext, id: &str) -> DatabaseSelection {
+    let mut database = stored_database_of(runtime, id);
+    apply_live_selection(runtime, id, &mut database);
+    database
+}
+
+static SNAPSHOT_BARRIER: StdMutex<Option<(String, StdArc<Barrier>)>> = StdMutex::new(None);
+
+pub(super) async fn wait_for_concurrent_snapshots(connection_id: &str) {
+    let barrier = {
+        let guard = SNAPSHOT_BARRIER
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        guard
+            .as_ref()
+            .filter(|(id, _)| id == connection_id)
+            .map(|(_, barrier)| StdArc::clone(barrier))
+    };
+    if let Some(barrier) = barrier {
+        barrier.wait().await;
+    }
+}
+
+fn arm_snapshot_barrier(connection_id: &str, parties: usize) {
+    *SNAPSHOT_BARRIER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some((
+        connection_id.to_string(),
+        StdArc::new(Barrier::new(parties)),
+    ));
+}
+
+fn clear_snapshot_barrier() {
+    *SNAPSHOT_BARRIER
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = None;
+}
+
+struct ClearSnapshotBarrier;
+
+impl Drop for ClearSnapshotBarrier {
+    fn drop(&mut self) {
+        clear_snapshot_barrier();
+    }
 }
 
 #[tokio::test]
@@ -148,6 +204,97 @@ async fn a_typo_does_not_change_the_saved_selection() {
 
     assert_eq!(
         stored_database(&runtime),
+        selection_of(&["app", "analytics"])
+    );
+}
+
+#[tokio::test]
+async fn concurrent_prunes_remove_each_dropped_database_from_the_stored_selection() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    let connection_id = "concurrent-prune";
+    save_as(
+        &runtime,
+        connection_id,
+        selection_of(&["app", "analytics", "orders"]),
+    );
+    let state = Arc::new(ApplicationState::default());
+    arm_snapshot_barrier(connection_id, 2);
+    let _clear = ClearSnapshotBarrier;
+
+    let drop_app = note_missing_database(&runtime, &state, None, connection_id, "app");
+    let drop_analytics = note_missing_database(&runtime, &state, None, connection_id, "analytics");
+    tokio::join!(drop_app, drop_analytics);
+
+    assert_eq!(
+        stored_database_of(&runtime, connection_id),
+        selection_of(&["orders"])
+    );
+    assert_eq!(
+        session_database(&runtime, connection_id),
+        selection_of(&["orders"])
+    );
+}
+
+#[tokio::test]
+async fn a_failed_prune_keeps_the_reduced_selection_for_the_live_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    save(&runtime, selection_of(&["app", "analytics"]));
+    let state = Arc::new(ApplicationState::default());
+    crate::application::connections::connections_file_read_hooks::fail_next_write(
+        &runtime.paths.connections_file(),
+    );
+
+    note_missing_database(&runtime, &state, None, "conn", "analytics").await;
+
+    assert_eq!(
+        stored_database(&runtime),
+        selection_of(&["app", "analytics"])
+    );
+    assert_eq!(session_database(&runtime, "conn"), selection_of(&["app"]));
+
+    crate::application::connections::set_selected_databases(
+        &runtime,
+        &state,
+        "conn",
+        vec!["reports".into()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored_database(&runtime), selection_of(&["reports"]));
+    assert_eq!(
+        session_database(&runtime, "conn"),
+        selection_of(&["reports"])
+    );
+}
+
+#[tokio::test]
+async fn disconnect_drops_the_live_selection_and_uses_the_saved_connection() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    save(&runtime, selection_of(&["app", "analytics"]));
+    let state = Arc::new(ApplicationState::default());
+    crate::application::connections::connections_file_read_hooks::fail_next_write(
+        &runtime.paths.connections_file(),
+    );
+
+    note_missing_database(&runtime, &state, None, "conn", "app").await;
+    assert_eq!(
+        session_database(&runtime, "conn"),
+        selection_of(&["analytics"])
+    );
+
+    disconnect_connection(&runtime, Some(state.as_ref()), None, "conn")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        stored_database(&runtime),
+        selection_of(&["app", "analytics"])
+    );
+    assert_eq!(
+        session_database(&runtime, "conn"),
         selection_of(&["app", "analytics"])
     );
 }

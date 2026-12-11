@@ -6,7 +6,7 @@ pub(crate) use connection_secret_writes::SecretWrites;
 
 use crate::models::{
     ConnectionAppearance, ConnectionGroup, ConnectionParams, ConnectionsFile, CredentialProfile,
-    SavedConnection, TestConnectionRequest,
+    DatabaseSelection, SavedConnection, TestConnectionRequest,
 };
 use crate::plugin_secrets::PluginSecretChanges;
 use crate::runtime::{state::ApplicationState, RuntimeContext};
@@ -438,6 +438,7 @@ pub(crate) fn resolve_saved_connection_params(
     let driver_id = saved.params.driver.clone();
     let plugin_secrets = load_plugin_secrets(runtime, &saved);
     let mut params = saved.params;
+    super::missing_database::apply_live_selection(runtime, connection_id, &mut params.database);
     super::read_only::prepare_params(&mut params);
     restore_secrets_for_connect(runtime, connection_id, &mut params)?;
     apply_credential_profile(runtime, &file, &mut params)?;
@@ -601,6 +602,11 @@ fn modify_connections_file<T>(
                 return Err(error);
             }
         };
+        #[cfg(test)]
+        if connections_file_read_hooks::take_write_failure(&path) {
+            writes.rollback(runtime);
+            return Err("failed to persist connections file".to_string());
+        }
         if let Err(error) = crate::persistence::write_connections_file(&path, &file) {
             writes.rollback(runtime);
             return Err(error);
@@ -2021,6 +2027,7 @@ pub async fn disconnect_connection(
     };
 
     if !still_owned {
+        super::missing_database::clear_live_selection(runtime, connection_id);
         crate::health_check::unregister_connection(connection_id).await;
         if let Ok(saved) = find_connection(&load_file(runtime)?, connection_id) {
             if let Some(driver) = crate::drivers::registry::get_driver(&saved.params.driver).await {
@@ -2419,6 +2426,7 @@ fn json(value: impl Serialize) -> Result<Value, String> {
 #[cfg(test)]
 pub(crate) mod connections_file_read_hooks {
     use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
 
     thread_local! {
         static AFTER_READ_HOOK: RefCell<Option<Box<dyn FnOnce() + Send>>> = const { RefCell::new(None) };
@@ -2436,17 +2444,147 @@ pub(crate) mod connections_file_read_hooks {
             }
         });
     }
+
+    static FAIL_WRITES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn fail_next_write(path: &Path) {
+        FAIL_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(path.to_path_buf());
+    }
+
+    pub(crate) fn take_write_failure(path: &Path) -> bool {
+        let mut pending = FAIL_WRITES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(index) = pending.iter().position(|item| item == path) {
+            pending.remove(index);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[cfg(test)]
 #[path = "connections_tests.rs"]
 mod tests;
 
+fn database_selection_from_names(
+    mut databases: Vec<String>,
+    is_schema_based: bool,
+) -> DatabaseSelection {
+    if databases.len() == 1 && !is_schema_based {
+        DatabaseSelection::Single(databases.remove(0))
+    } else {
+        DatabaseSelection::Multiple(databases)
+    }
+}
+
+async fn schema_based_driver(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+) -> Result<bool, String> {
+    let driver = find_connection(&load_connections_snapshot(runtime)?, connection_id)?
+        .params
+        .driver;
+    Ok(crate::drivers::registry::get_driver(&driver)
+        .await
+        .map(|driver| driver.manifest().capabilities.schemas)
+        .unwrap_or(false))
+}
+
+/// Result of removing one database from the selection stored in the file.
+#[derive(Debug)]
+pub(crate) enum RemovedDatabase {
+    /// The name was removed from the selection that was stored at write time.
+    Applied {
+        removed_was_primary: bool,
+        persisted: bool,
+        error: Option<String>,
+    },
+    /// The stored selection no longer contains the name.
+    AlreadyAbsent,
+    /// Removing it left nothing. The saved record was not rewritten.
+    Emptied,
+}
+
+const SELECTION_UNCHANGED: &str = "selected database was not changed";
+
+/// Remove `missing` from the selection inside the connections-file lock.
+///
+/// The name is taken off the list read under that lock, not off a list
+/// computed earlier. Two concurrent drops therefore cannot write back a
+/// snapshot that still contains the other dropped database. The reduced
+/// selection is remembered for the live session before the write, so a failed
+/// write still leaves recovery and health checks on the databases that remain.
+pub(crate) async fn remove_selected_database(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    connection_id: &str,
+    missing: &str,
+) -> Result<RemovedDatabase, String> {
+    let missing = missing.trim().to_string();
+    if missing.is_empty() {
+        return Ok(RemovedDatabase::AlreadyAbsent);
+    }
+    let is_schema_based = schema_based_driver(runtime, connection_id).await?;
+    let mut outcome = None;
+    let write = modify_connections_file(runtime, state, |file, _writes| {
+        let connection = file
+            .connections
+            .iter_mut()
+            .find(|connection| connection.id == connection_id)
+            .ok_or_else(|| "Connection not found".to_string())?;
+        let current = connection.params.database.as_vec();
+        if !current.iter().any(|name| name == &missing) {
+            outcome = Some(RemovedDatabase::AlreadyAbsent);
+            return Err(SELECTION_UNCHANGED.to_string());
+        }
+        let removed_was_primary = connection.params.database.primary() == missing;
+        let remaining: Vec<String> = current
+            .into_iter()
+            .filter(|name| name != &missing)
+            .collect();
+        if remaining.is_empty() {
+            outcome = Some(RemovedDatabase::Emptied);
+            return Err(SELECTION_UNCHANGED.to_string());
+        }
+        let selection = database_selection_from_names(remaining, is_schema_based);
+        connection.params.database = selection.clone();
+        super::missing_database::remember_live_selection(runtime, connection_id, selection);
+        outcome = Some(RemovedDatabase::Applied {
+            removed_was_primary,
+            persisted: true,
+            error: None,
+        });
+        Ok(())
+    });
+    match write {
+        Ok(()) => Ok(outcome.unwrap_or(RemovedDatabase::AlreadyAbsent)),
+        Err(error) if error == SELECTION_UNCHANGED => {
+            Ok(outcome.unwrap_or(RemovedDatabase::AlreadyAbsent))
+        }
+        Err(error) => match outcome {
+            Some(RemovedDatabase::Applied {
+                removed_was_primary,
+                ..
+            }) => Ok(RemovedDatabase::Applied {
+                removed_was_primary,
+                persisted: false,
+                error: Some(error),
+            }),
+            _ => Err(error),
+        },
+    }
+}
+
 pub async fn set_selected_databases(
     runtime: &RuntimeContext,
     state: &Arc<ApplicationState>,
     connection_id: &str,
-    mut databases: Vec<String>,
+    databases: Vec<String>,
 ) -> Result<(), String> {
     if databases.is_empty() {
         return Err("Database selection cannot be empty".to_string());
@@ -2454,25 +2592,29 @@ pub async fn set_selected_databases(
     if databases.iter().any(|db| db.trim().is_empty()) {
         return Err("Database names cannot be empty".to_string());
     }
-    let driver = find_connection(&load_connections_snapshot(runtime)?, connection_id)?
-        .params
-        .driver;
-    let is_schema_based = crate::drivers::registry::get_driver(&driver)
-        .await
-        .map(|driver| driver.manifest().capabilities.schemas)
-        .unwrap_or(false);
-    let selection = if databases.len() == 1 && !is_schema_based {
-        crate::models::DatabaseSelection::Single(databases.remove(0))
-    } else {
-        crate::models::DatabaseSelection::Multiple(databases)
-    };
-    modify_connections_file(runtime, state, |file, _writes| {
+    let is_schema_based = schema_based_driver(runtime, connection_id).await?;
+    let selection = database_selection_from_names(databases, is_schema_based);
+    let mut displaced = None;
+    let written = modify_connections_file(runtime, state, |file, _writes| {
         let connection = file
             .connections
             .iter_mut()
             .find(|connection| connection.id == connection_id)
             .ok_or_else(|| "Connection not found".to_string())?;
+        // A failed prune keeps a reduced selection in memory. The user's list
+        // replaces it only once this write lands.
+        displaced = super::missing_database::take_live_selection(runtime, connection_id);
         connection.params.database = selection;
         Ok(())
-    })
+    });
+    if written.is_err() {
+        if let Some(previous) = displaced {
+            super::missing_database::restore_live_selection_if_absent(
+                runtime,
+                connection_id,
+                previous,
+            );
+        }
+    }
+    written
 }
