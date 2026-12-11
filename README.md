@@ -455,6 +455,23 @@ pnpm tauri dev
 pnpm tauri build
 ```
 
+### Translations
+
+[![Translate with Tolgee](https://docs.tolgee.io/img/badges/translate-with-tolgee.svg)](https://app.tolgee.io/projects/32587/community)
+
+To try suggesting translations in Tabularis Web, open **Settings → Localization → Translate in context**. Connect the [Tolgee Tools browser extension](https://docs.tolgee.io/translate-with-tolgee) to the page, then hold **Alt** or **Option** and click a localization label or description.
+
+New UI strings use [Lingui](https://lingui.dev) macros. Write them in English:
+
+```tsx
+import { useLingui } from "@lingui/react/macro";
+
+const { t } = useLingui();
+<button>{t`Add Connection`}</button>;
+```
+
+`pnpm tauri dev` regenerates the message catalogs (`packages/web-ui/src/locales/<lng>/messages.po`) on save, so new strings appear immediately via HMR. Untranslated strings fall back to English; the actual translations are managed in [Tolgee](https://tolgee.io) and delivered over the air, so they reach users without an app release. See [CONTRIBUTING.md](./CONTRIBUTING.md#translations) for the translator workflow.
+
 ## Roadmap
 
 - [x] [Plugin registry platform — OAuth publishing, release sync, download analytics](https://github.com/TabularisDB/tabularis/issues/196)

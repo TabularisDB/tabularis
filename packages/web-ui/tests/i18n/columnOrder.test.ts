@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {SUPPORTED_LANGUAGES} from '@/i18n/config';
+import {SUPPORTED_LANGUAGES} from '@/i18n/language';
 import en from '@/i18n/locales/en.json';
 
 const locales = import.meta.glob<typeof en>('@/i18n/locales/*.json', {

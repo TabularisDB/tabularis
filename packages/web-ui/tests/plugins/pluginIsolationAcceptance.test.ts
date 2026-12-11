@@ -26,7 +26,7 @@ describe('plugin isolation acceptance contract', () => {
             'script-src': "'self'",
             'worker-src': "'self' blob:",
             'connect-src':
-                'ipc: http://ipc.localhost https://raw.githubusercontent.com https://oauth2.googleapis.com',
+                'ipc: http://ipc.localhost https://raw.githubusercontent.com https://oauth2.googleapis.com https://cdn.tolg.ee',
             'img-src': expect.stringContaining('https:'),
             'frame-src': 'tabularis-plugin: http://tabularis-plugin.localhost',
             'object-src': "'none'",

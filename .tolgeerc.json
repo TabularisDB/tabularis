@@ -1,0 +1,44 @@
+{
+  "$schema": "https://docs.tolgee.io/cli-schema.json",
+  "apiUrl": "https://app.tolgee.io",
+  "projectId": 32587,
+  "format": "PO_ICU",
+  "patterns": ["./packages/web-ui/src/**/*.ts?(x)"],
+  "push": {
+    "files": [
+      {
+        "path": "packages/web-ui/src/locales/en/messages.po",
+        "language": "en"
+      },
+      {
+        "path": "packages/web-ui/src/locales/de/messages.po",
+        "language": "de"
+      },
+      {
+        "path": "packages/web-ui/src/locales/es/messages.po",
+        "language": "es"
+      },
+      {
+        "path": "packages/web-ui/src/locales/fr/messages.po",
+        "language": "fr"
+      },
+      {
+        "path": "packages/web-ui/src/locales/it/messages.po",
+        "language": "it"
+      },
+      {
+        "path": "packages/web-ui/src/locales/ja/messages.po",
+        "language": "ja"
+      },
+      {
+        "path": "packages/web-ui/src/locales/ru/messages.po",
+        "language": "ru"
+      },
+      {
+        "path": "packages/web-ui/src/locales/zh/messages.po",
+        "language": "zh"
+      }
+    ],
+    "forceMode": "KEEP"
+  }
+}

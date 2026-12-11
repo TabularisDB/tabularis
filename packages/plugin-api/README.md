@@ -43,7 +43,7 @@ export default MySlot.component;
 | `usePluginModal()` | `{ openModal, closeModal }` | Modal with custom React content rendered inside the plugin iframe |
 | `usePluginSetting(pluginId)` | `{ getSetting, setSetting, setSettings }` | Read/write the plugin's own settings |
 | `usePluginTheme()` | `{ themeId, themeName, isDark, colors }` | Current theme tokens |
-| `usePluginTranslation(pluginId)` | `t(key)` | Plugin-scoped i18next translator |
+| `usePluginTranslation(pluginId)` | `t(key, options?)` | Plugin-scoped translator from `locales/<lang>.json` (`{{var}}` placeholders) |
 | `openUrl(url)` | `Promise<void>` | Open a URL in the system browser |
 | `exchangeGoogleOAuthToken(request)` | `Promise<GoogleOAuthTokenResponse>` | Exchange or refresh Google OAuth tokens through the fixed Google token endpoint |
 

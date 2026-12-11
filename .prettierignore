@@ -9,6 +9,9 @@ packages/web-ui/src/themes/monaco
 packages/web-ui/src/themes/builtin-themes.json
 packages/web-ui/src/schemas
 packages/web-ui/src/i18n/locales
+packages/web-ui/src/locales
+packages/web-ui/src/i18n/legacy-messages.generated.ts
+packages/web-ui/src/i18n/tolgeeMigrationManifest.json
 *.md
 packages/web-ui/tests/fixtures
 .github

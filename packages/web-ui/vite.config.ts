@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react';
 
 import {normalizeWebBasePath} from './src/utils/webBasePath';
 import {generateThemeSchemaValidators} from '../../scripts/generate-theme-schema-validators';
+import {linguiWatch} from '../../scripts/i18n/vite-lingui-watch.mjs';
 
 const webUiRoot = fileURLToPath(new URL('.', import.meta.url));
 generateThemeSchemaValidators(fileURLToPath(new URL('./src', import.meta.url)));
@@ -15,7 +16,8 @@ export default defineConfig({
     appType: 'spa',
     base: buildBasePath === '/' ? './' : buildBasePath,
     plugins: [
-        react(),
+        react({babel: {plugins: ['@lingui/babel-plugin-lingui-macro']}}),
+        linguiWatch(),
         {
             name: 'tabularis-build-base',
             transformIndexHtml() {

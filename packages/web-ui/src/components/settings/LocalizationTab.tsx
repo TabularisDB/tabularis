@@ -1,7 +1,10 @@
-import {useMemo} from 'react';
-import {useTranslation} from 'react-i18next';
+import {useMemo, useRef} from 'react';
+import {useLingui} from '@lingui/react/macro';
+import {TranslationUpdateSettings} from './TranslationUpdateSettings';
 import {useSettings} from '@/hooks/useSettings';
-import {SUPPORTED_LANGUAGES, type AppLanguage} from '@/i18n/config';
+import {SUPPORTED_LANGUAGES, type AppLanguage} from '@/i18n/language';
+import {useTolgeeInContext} from '@/i18n/useTolgeeInContext';
+import {detectPlatformEnvironment} from '@/platform/environment';
 import {SettingSection, SettingRow} from './SettingControls';
 import {Select} from '@/components/ui/Select';
 
@@ -31,19 +34,30 @@ function zoneOffset(zone: string, at: Date): string {
 }
 
 export function LocalizationTab() {
-    const {t, i18n} = useTranslation();
+    const {t, i18n} = useLingui();
     const {settings, updateSetting} = useSettings();
+    const autoLabel = t`Auto (System)`;
+    const locale = i18n.locale;
+    const translationScope = useRef<HTMLDivElement>(null);
+    const translationUrl =
+        detectPlatformEnvironment() === 'browser' ? new URL(window.location.href) : undefined;
+    const inContext = translationUrl?.searchParams.get('translate') === '1';
+    const {wrap, connected} = useTolgeeInContext(inContext, locale, translationScope);
+    if (translationUrl) {
+        if (inContext) translationUrl.searchParams.delete('translate');
+        else translationUrl.searchParams.set('translate', '1');
+    }
 
     const langOptions = useMemo(() => ['auto', ...SUPPORTED_LANGUAGES.map((l) => l.id)], []);
     // Native name first, plus the name in the current UI language so both are searchable.
     const langLabels = useMemo(() => {
         let displayNames: Intl.DisplayNames | undefined;
         try {
-            displayNames = new Intl.DisplayNames([i18n.language], {type: 'language'});
+            displayNames = new Intl.DisplayNames([locale], {type: 'language'});
         } catch {
             displayNames = undefined;
         }
-        const labels: Record<string, string> = {auto: t('settings.auto')};
+        const labels: Record<string, string> = {auto: autoLabel};
         for (const {id, label} of SUPPORTED_LANGUAGES) {
             const localized = displayNames?.of(id);
             labels[id] =
@@ -52,7 +66,7 @@ export function LocalizationTab() {
                     : label;
         }
         return labels;
-    }, [t, i18n.language]);
+    }, [autoLabel, locale]);
 
     const zones = useMemo(() => supportedTimezones(), []);
     const tzOptions = useMemo(() => ['auto', ...zones], [zones]);
@@ -63,7 +77,7 @@ export function LocalizationTab() {
         const now = new Date();
         const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         const labels: Record<string, string> = {
-            auto: `${t('settings.auto')} (${zoneOffset(systemZone, now)})`,
+            auto: `${autoLabel} (${zoneOffset(systemZone, now)})`,
         };
         for (const zone of zones) {
             labels[zone] = `${zone} (${zoneOffset(zone, now)})`;
@@ -72,14 +86,36 @@ export function LocalizationTab() {
         // dayBucket is intentionally a dependency: it changes once per calendar day
         // so a long-running window refreshes DST/offset labels.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [zones, t, dayBucket]);
+    }, [zones, autoLabel, dayBucket]);
 
     return (
-        <div>
-            <SettingSection title={t('settings.localization')}>
+        <div ref={translationScope}>
+            <SettingSection
+                title={wrap('Localization', t`Localization`)}
+                action={
+                    translationUrl && (
+                        <a
+                            href={translationUrl.href}
+                            className="text-sm text-accent hover:underline"
+                        >
+                            {inContext ? t`Exit translation mode` : t`Translate in context`}
+                        </a>
+                    )
+                }
+                description={
+                    inContext
+                        ? connected
+                            ? t`Hold Alt or Option and click a highlighted label to suggest a translation.`
+                            : t`Connect the Tolgee Tools browser extension to start suggesting translations.`
+                        : undefined
+                }
+            >
                 <SettingRow
-                    label={t('settings.language')}
-                    description={t('settings.languageDesc')}
+                    label={wrap('Language', t`Language`)}
+                    description={wrap(
+                        "Choose your preferred language. 'Auto' will use your system language.",
+                        t`Choose your preferred language. 'Auto' will use your system language.`,
+                    )}
                     vertical
                 >
                     <Select
@@ -88,12 +124,15 @@ export function LocalizationTab() {
                         labels={langLabels}
                         onChange={(v) => updateSetting('language', v as AppLanguage)}
                         searchable
-                        searchPlaceholder={t('settings.languageSearch')}
+                        searchPlaceholder={t`Search languages...`}
                     />
                 </SettingRow>
                 <SettingRow
-                    label={t('settings.timezone')}
-                    description={t('settings.timezoneDesc')}
+                    label={wrap('Timezone', t`Timezone`)}
+                    description={wrap(
+                        "Timezone used to display timestamps and exports. 'Auto' follows your system timezone.",
+                        t`Timezone used to display timestamps and exports. 'Auto' follows your system timezone.`,
+                    )}
                     vertical
                 >
                     <Select
@@ -102,10 +141,11 @@ export function LocalizationTab() {
                         labels={tzLabels}
                         onChange={(v) => updateSetting('displayTimezone', v)}
                         searchable
-                        searchPlaceholder={t('settings.timezoneSearch')}
+                        searchPlaceholder={t`Search timezones...`}
                     />
                 </SettingRow>
             </SettingSection>
+            <TranslationUpdateSettings />
         </div>
     );
 }

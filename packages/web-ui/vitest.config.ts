@@ -11,7 +11,7 @@ generateThemeSchemaValidators(sourceRoot);
 
 export default defineConfig({
     root: repositoryRoot,
-    plugins: [react()],
+    plugins: [react({babel: {plugins: ['@lingui/babel-plugin-lingui-macro']}})],
     resolve: {
         alias: {
             '@': sourceRoot,
