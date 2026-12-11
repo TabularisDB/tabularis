@@ -73,6 +73,7 @@
       "errorNotFound": "이 프리셋은 더 이상 존재하지 않습니다",
       "errorLoading": "저장된 프리셋을 아직 불러오는 중입니다. 잠시 후 다시 시도하세요.",
       "errorLoadFailed": "저장된 프리셋을 불러오지 못해 변경할 수 없습니다. Tabularis를 다시 시작한 후 다시 시도하세요.",
+      "errorConflict": "다른 창에서 변경되어 프리셋을 저장하지 못했습니다. 다시 시도하세요.",
       "errorSave": "프리셋을 저장하지 못했습니다: {{error}}"
     },
     "valuePicker": {

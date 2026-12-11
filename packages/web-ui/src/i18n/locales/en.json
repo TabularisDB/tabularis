@@ -73,6 +73,7 @@
       "errorNotFound": "This preset no longer exists",
       "errorLoading": "Saved presets are still loading. Try again in a moment.",
       "errorLoadFailed": "Saved presets could not be loaded, so they cannot be changed. Restart Tabularis to try again.",
+      "errorConflict": "Couldn't save the preset because it was changed in another window. Please try again.",
       "errorSave": "Could not save presets: {{error}}"
     },
     "valuePicker": {

@@ -13,7 +13,7 @@ import {
 } from '@/utils/filterPresets';
 import {buildStructuredFilterClause, type StructuredFilter} from '@/utils/filterBar';
 import type {TableColumn} from '@/types/editor';
-import type {TabularisClient} from '@/api/client';
+import {sharedUiStateBackend} from '../../support/uiStateBackend';
 
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: vi.fn(),
@@ -80,17 +80,24 @@ const baseProps = {
 
 // Preset changes wait for the stored presets to load, so the shared store gets a
 // backend whose load succeeds and whose writes land at once.
-const backend = {
-    call: vi.fn(async (command: string) => (command === 'get_ui_state' ? {} : undefined)),
-    subscribe: vi.fn(async () => () => {}),
-} as unknown as TabularisClient;
+
+/** Holds the next preset change until `finish()`, then lets it run. */
+function holdNextUpdate() {
+    let finish!: () => void;
+    const realUpdate = uiStateStore.update.bind(uiStateStore);
+    const update = vi.spyOn(uiStateStore, 'update').mockImplementationOnce(async (key, change) => {
+        await new Promise<void>((resolve) => (finish = resolve));
+        return realUpdate(key, change);
+    });
+    return {finish: () => finish(), update};
+}
 
 describe('TableToolbar filter presets', () => {
     let detach: () => void;
 
     beforeEach(async () => {
         vi.clearAllMocks();
-        detach = uiStateStore.attach(backend);
+        detach = uiStateStore.attach(sharedUiStateBackend().client());
         await act(async () => {
             for (let i = 0; i < 10; i += 1) await Promise.resolve();
         });
@@ -308,10 +315,7 @@ describe('TableToolbar filter presets', () => {
 
     it('shows progress while a preset is being saved', async () => {
         const clause = buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS);
-        let finish!: () => void;
-        const commit = vi
-            .spyOn(uiStateStore, 'commit')
-            .mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+        const {finish, update} = holdNextUpdate();
         render(
             <TableToolbar
                 {...baseProps}
@@ -336,15 +340,12 @@ describe('TableToolbar filter presets', () => {
 
         await act(async () => finish());
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-        commit.mockRestore();
+        update.mockRestore();
     });
 
     it('does not let a dismissed save close the dialog opened after it', async () => {
         const clause = buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS);
-        let finish!: () => void;
-        const commit = vi
-            .spyOn(uiStateStore, 'commit')
-            .mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+        const {finish, update} = holdNextUpdate();
         render(
             <TableToolbar
                 {...baseProps}
@@ -376,7 +377,7 @@ describe('TableToolbar filter presets', () => {
 
         expect(second).toBeInTheDocument();
         expect(screen.getByRole('dialog', {name: 'toolbar.filterPresets.saveTitle'})).toBe(second);
-        commit.mockRestore();
+        update.mockRestore();
     });
 
     it('focuses Cancel in the delete confirmation and restores focus after', async () => {

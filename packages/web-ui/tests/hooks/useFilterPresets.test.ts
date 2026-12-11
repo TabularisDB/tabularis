@@ -1,6 +1,5 @@
 import {act, renderHook} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
-import type {TabularisClient} from '@/api/client';
 import {useFilterPresets} from '@/hooks/useFilterPresets';
 import {UI_STATE_KEYS, UiStateStore} from '@/utils/uiStateStore';
 import {
@@ -10,9 +9,11 @@ import {
     type FilterPresetError,
 } from '@/utils/filterPresets';
 import type {StructuredFilter} from '@/utils/filterBar';
+import {sharedUiStateBackend} from '../support/uiStateBackend';
 
 const KEY = UI_STATE_KEYS.filterPresets.key;
 const ORDERS = filterPresetsScope('shop', 'public', 'orders');
+const CUSTOMERS = filterPresetsScope('shop', 'public', 'customers');
 
 const pending: StructuredFilter = {id: 'f1', column: 'status', operator: '=', value: 'pending'};
 const big: StructuredFilter = {id: 'f2', column: 'amount', operator: '>', value: '1000'};
@@ -22,48 +23,22 @@ const bareStore = () => new UiStateStore([UI_STATE_KEYS.filterPresets]);
 const renderPresets = (store: UiStateStore, table: string | null = 'orders', conn = 'conn-1') =>
     renderHook(() => useFilterPresets(conn, 'shop', 'public', table, {store}));
 
-/**
- * A backend that keeps one value per key. With `hold`, every write waits for
- * `release`, so a test decides when each write lands.
- */
-function heldBackend({hold = true, fail = false}: {hold?: boolean; fail?: boolean} = {}) {
-    const data: Record<string, unknown> = {};
-    const held: (() => void)[] = [];
-    const call = vi.fn(async (command: string, args: {key?: string; value?: unknown}) => {
-        if (command === 'get_ui_state') {
-            if (fail) throw new Error('offline');
-            return {...data};
-        }
-        if (command === 'set_ui_state') {
-            if (hold) await new Promise<void>((resolve) => held.push(resolve));
-            data[args.key as string] = args.value;
-        }
-        return undefined;
-    });
-    const client = {
-        call,
-        subscribe: vi.fn(async () => () => {}),
-    } as unknown as TabularisClient;
-    return {
-        data,
-        client,
-        held,
-        /** Lets the oldest held write land. */
-        release: () => held.shift()?.(),
-    };
-}
-
 async function settle() {
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
 }
 
-/** A store whose initial load succeeded, writing to a backend that answers at once. */
-async function newStore() {
+/** A store whose initial load succeeded, on its own or a shared backend. */
+async function newStore(backend = sharedUiStateBackend()) {
     const store = bareStore();
-    store.attach(heldBackend({hold: false}).client);
+    store.attach(backend.client());
     await act(settle);
     return store;
 }
+
+const storedPresets = (backend: ReturnType<typeof sharedUiStateBackend>, scope = ORDERS) =>
+    (backend.data[KEY] as Record<string, Record<string, FilterPreset[]>>)['conn-1'][scope].map(
+        (preset) => preset.name,
+    );
 
 async function run(action: () => Promise<FilterPresetError | null>) {
     let result: FilterPresetError | null = null;
@@ -210,10 +185,8 @@ describe('useFilterPresets', () => {
     });
 
     it('keeps both of two saves in flight at the same time', async () => {
-        const backend = heldBackend();
-        const store = bareStore();
-        store.attach(backend.client);
-        await act(settle);
+        const backend = sharedUiStateBackend({holdWrites: true});
+        const store = await newStore(backend);
         const orders = renderPresets(store, 'orders');
         const customers = renderPresets(store, 'customers');
 
@@ -226,13 +199,13 @@ describe('useFilterPresets', () => {
         });
 
         // Both saves started and neither has finished: the first write is held.
-        expect(backend.held).toHaveLength(1);
+        expect(backend.heldWrites).toHaveLength(1);
         await act(async () => {
             backend.release();
             await settle();
         });
         // The second write is sent only once the first landed, built on top of it.
-        expect(backend.held).toHaveLength(1);
+        expect(backend.heldWrites).toHaveLength(1);
         await act(async () => {
             backend.release();
             await settle();
@@ -242,16 +215,104 @@ describe('useFilterPresets', () => {
         expect(await customersSave).toBeNull();
         expect(orders.result.current.presets.map((p) => p.name)).toEqual(['Pending']);
         expect(customers.result.current.presets.map((p) => p.name)).toEqual(['Big']);
-        const stored = backend.data[KEY] as Record<string, Record<string, FilterPreset[]>>;
-        expect(Object.keys(stored['conn-1']).sort()).toEqual(
-            [filterPresetsScope('shop', 'public', 'customers'), ORDERS].sort(),
+        expect(storedPresets(backend)).toEqual(['Pending']);
+        expect(storedPresets(backend, CUSTOMERS)).toEqual(['Big']);
+        // Queued in the window, so neither write had to be redone.
+        expect(backend.outcomes.every((outcome) => outcome.applied)).toBe(true);
+    });
+
+    // Two windows (independent stores) on one backend, both writes in flight at once.
+    it.each([
+        ['different tables', 'customers', CUSTOMERS],
+        ['the same table', 'orders', ORDERS],
+    ])(
+        'keeps both acknowledged saves from two windows on %s',
+        async (_case, otherTable, otherScope) => {
+            const backend = sharedUiStateBackend({holdWrites: true});
+            const first = await newStore(backend);
+            const second = await newStore(backend);
+            const inFirst = renderPresets(first, 'orders');
+            const inSecond = renderPresets(second, otherTable);
+
+            let firstSave!: Promise<FilterPresetError | null>;
+            let secondSave!: Promise<FilterPresetError | null>;
+            await act(async () => {
+                firstSave = inFirst.result.current.savePreset('Pending', [pending], 'AND');
+                secondSave = inSecond.result.current.savePreset('Big', [big], 'AND');
+                await settle();
+            });
+            // Both read the same stored value and both writes are in flight.
+            expect(backend.heldWrites).toHaveLength(2);
+
+            await act(async () => {
+                backend.release(); // the first lands
+                backend.release(); // the second conflicts and is redone on top
+                await settle();
+                backend.release();
+                await settle();
+            });
+
+            expect(await firstSave).toBeNull();
+            expect(await secondSave).toBeNull();
+            expect(backend.outcomes.map((outcome) => outcome.applied)).toEqual([true, false, true]);
+            const expected =
+                otherScope === ORDERS
+                    ? [[ORDERS, ['Pending', 'Big']]]
+                    : [
+                          [ORDERS, ['Pending']],
+                          [CUSTOMERS, ['Big']],
+                      ];
+            for (const [scope, names] of expected) {
+                expect(storedPresets(backend, scope as string)).toEqual(names);
+            }
+            // Both windows show both saves.
+            expect(inFirst.result.current.presets.map((p) => p.name)).toEqual(
+                otherScope === ORDERS ? ['Pending', 'Big'] : ['Pending'],
+            );
+            expect(inSecond.result.current.presets.map((p) => p.name)).toEqual(
+                otherScope === ORDERS ? ['Pending', 'Big'] : ['Big'],
+            );
+        },
+    );
+
+    it('builds on the stored presets even after a late notification replaced them in memory', async () => {
+        const backend = sharedUiStateBackend();
+        const store = await newStore(backend);
+        const {result} = renderPresets(store);
+        await run(() => result.current.savePreset('Pending', [pending], 'AND'));
+
+        // A notification for a value older than the save arrives late.
+        act(() => backend.announce(KEY, {}));
+        expect(result.current.presets).toEqual([]);
+
+        expect(await run(() => result.current.savePreset('Big', [big], 'AND'))).toBeNull();
+        expect(storedPresets(backend)).toEqual(['Pending', 'Big']);
+        expect(result.current.presets.map((p) => p.name)).toEqual(['Pending', 'Big']);
+    });
+
+    it('reports a conflict when other windows keep changing the presets', async () => {
+        const backend = sharedUiStateBackend();
+        const store = await newStore(backend);
+        const {result} = renderPresets(store);
+        const update = store.update.bind(store);
+        vi.spyOn(store, 'update').mockImplementation((key, change) =>
+            update(key, (current) => {
+                // Another window writes before every attempt lands.
+                backend.data[KEY] = {other: Math.random()};
+                return change(current);
+            }),
         );
+
+        expect(await run(() => result.current.savePreset('Pending', [pending], 'AND'))).toBe(
+            'conflict',
+        );
+        expect(backend.outcomes.map((outcome) => outcome.applied)).toEqual([false, false, false]);
     });
 
     it('runs the next change after one that failed', async () => {
         const store = await newStore();
         const {result} = renderPresets(store);
-        const commit = vi.spyOn(store, 'commit').mockRejectedValueOnce(new Error('disk full'));
+        const update = vi.spyOn(store, 'update').mockRejectedValueOnce(new Error('disk full'));
 
         let failed!: Promise<FilterPresetError | null>;
         let next!: Promise<FilterPresetError | null>;
@@ -263,7 +324,7 @@ describe('useFilterPresets', () => {
 
         await expect(failed).rejects.toThrow('disk full');
         expect(await next).toBeNull();
-        expect(commit).toHaveBeenCalledTimes(2);
+        expect(update).toHaveBeenCalledTimes(2);
         expect(result.current.presets.map((p) => p.name)).toEqual(['Big']);
     });
 
@@ -284,7 +345,7 @@ describe('useFilterPresets', () => {
         );
         expect(store.get(KEY, null)).toBeNull();
 
-        store.attach(heldBackend({hold: false}).client);
+        store.attach(sharedUiStateBackend().client());
         await act(settle);
         expect(result.current.loadStatus).toBe('loaded');
         expect(await run(() => result.current.savePreset('Pending', [pending], 'AND'))).toBeNull();
@@ -292,9 +353,10 @@ describe('useFilterPresets', () => {
 
     it('refuses changes after the stored presets failed to load', async () => {
         vi.spyOn(console, 'warn').mockImplementation(() => {});
-        const backend = heldBackend({hold: false, fail: true});
+        const backend = sharedUiStateBackend({failReads: true});
+        const client = backend.client();
         const store = bareStore();
-        store.attach(backend.client);
+        store.attach(client);
         await act(settle);
         const {result} = renderPresets(store);
 
@@ -304,7 +366,7 @@ describe('useFilterPresets', () => {
         expect(await run(() => result.current.savePreset('Pending', [pending], 'AND'))).toBe(
             'loadFailed',
         );
-        expect(backend.client.call).not.toHaveBeenCalledWith('set_ui_state', expect.anything());
+        expect(client.call).not.toHaveBeenCalledWith('set_ui_state', expect.anything());
         vi.restoreAllMocks();
     });
 

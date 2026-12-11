@@ -29,10 +29,18 @@ export type PresetNameError = 'empty' | 'tooLong' | 'duplicate';
 /**
  * Why a preset change was not saved; a failed backend write rejects instead.
  * `loading` and `loadFailed`: the stored presets were not read yet, or could not
- * be, so a write could replace presets this window never saw.
+ * be, so a write could replace presets this window never saw. `conflict`: other
+ * windows kept changing the presets and every attempt to save on top lost.
  */
 export type FilterPresetError =
-    PresetNameError | 'noFilters' | 'limit' | 'tooLarge' | 'notFound' | 'loading' | 'loadFailed';
+    | PresetNameError
+    | 'noFilters'
+    | 'limit'
+    | 'tooLarge'
+    | 'notFound'
+    | 'loading'
+    | 'loadFailed'
+    | 'conflict';
 
 const ERROR_KEYS: Record<FilterPresetError, string> = {
     empty: 'toolbar.filterPresets.errorEmpty',
@@ -44,6 +52,7 @@ const ERROR_KEYS: Record<FilterPresetError, string> = {
     notFound: 'toolbar.filterPresets.errorNotFound',
     loading: 'toolbar.filterPresets.errorLoading',
     loadFailed: 'toolbar.filterPresets.errorLoadFailed',
+    conflict: 'toolbar.filterPresets.errorConflict',
 };
 
 /** Where a table's presets live: its database, schema and name. */

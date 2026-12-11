@@ -73,6 +73,7 @@
       "errorNotFound": "Bộ lọc này không còn tồn tại",
       "errorLoading": "Các bộ lọc đã lưu vẫn đang được tải. Hãy thử lại sau giây lát.",
       "errorLoadFailed": "Không thể tải các bộ lọc đã lưu nên không thể thay đổi chúng. Hãy khởi động lại Tabularis để thử lại.",
+      "errorConflict": "Không thể lưu bộ lọc vì nó đã được thay đổi ở cửa sổ khác. Vui lòng thử lại.",
       "errorSave": "Không thể lưu bộ lọc: {{error}}"
     },
     "valuePicker": {

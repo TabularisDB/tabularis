@@ -73,6 +73,7 @@
       "errorNotFound": "Este preajuste ya no existe",
       "errorLoading": "Los preajustes guardados aún se están cargando. Inténtalo de nuevo en un momento.",
       "errorLoadFailed": "No se pudieron cargar los preajustes guardados, así que no se pueden cambiar. Reinicia Tabularis para volver a intentarlo.",
+      "errorConflict": "No se pudo guardar el preajuste porque se cambió en otra ventana. Inténtalo de nuevo.",
       "errorSave": "No se pudieron guardar los preajustes: {{error}}"
     },
     "valuePicker": {

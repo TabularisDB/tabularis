@@ -73,6 +73,7 @@
       "errorNotFound": "Diese Vorlage existiert nicht mehr",
       "errorLoading": "Gespeicherte Vorlagen werden noch geladen. Versuchen Sie es gleich noch einmal.",
       "errorLoadFailed": "Gespeicherte Vorlagen konnten nicht geladen werden und lassen sich daher nicht ändern. Starten Sie Tabularis neu, um es erneut zu versuchen.",
+      "errorConflict": "Die Vorlage konnte nicht gespeichert werden, weil sie in einem anderen Fenster geändert wurde. Bitte versuchen Sie es erneut.",
       "errorSave": "Vorlagen konnten nicht gespeichert werden: {{error}}"
     },
     "valuePicker": {

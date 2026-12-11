@@ -73,6 +73,7 @@
       "errorNotFound": "Ce préréglage n’existe plus",
       "errorLoading": "Les préréglages enregistrés sont encore en cours de chargement. Réessayez dans un instant.",
       "errorLoadFailed": "Impossible de charger les préréglages enregistrés : ils ne peuvent donc pas être modifiés. Redémarrez Tabularis pour réessayer.",
+      "errorConflict": "Impossible d’enregistrer le préréglage, car il a été modifié dans une autre fenêtre. Veuillez réessayer.",
       "errorSave": "Impossible d’enregistrer les préréglages : {{error}}"
     },
     "valuePicker": {

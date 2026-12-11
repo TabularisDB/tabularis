@@ -73,6 +73,7 @@
       "errorNotFound": "Esta predefinição não existe mais",
       "errorLoading": "As predefinições salvas ainda estão carregando. Tente novamente em instantes.",
       "errorLoadFailed": "Não foi possível carregar as predefinições salvas, então elas não podem ser alteradas. Reinicie o Tabularis para tentar novamente.",
+      "errorConflict": "Não foi possível salvar a predefinição porque ela foi alterada em outra janela. Tente novamente.",
       "errorSave": "Não foi possível salvar as predefinições: {{error}}"
     },
     "valuePicker": {

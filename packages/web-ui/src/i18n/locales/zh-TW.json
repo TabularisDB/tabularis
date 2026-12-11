@@ -73,6 +73,7 @@
             "errorNotFound": "此預設已不存在",
             "errorLoading": "已儲存的預設仍在載入中，請稍後再試。",
             "errorLoadFailed": "無法載入已儲存的預設，因此無法變更。請重新啟動 Tabularis 後再試一次。",
+            "errorConflict": "此預設已在其他視窗中變更，因此無法儲存。請再試一次。",
             "errorSave": "無法儲存預設：{{error}}"
         },
         "valuePicker": {
