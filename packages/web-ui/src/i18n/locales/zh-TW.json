@@ -567,6 +567,10 @@
         }
     },
     "connections": {
+        "copyAsConnectionUrl": "複製為連線 URL",
+        "connectionUrlCopied": "已複製連線 URL（不含密碼）",
+        "connectionUrlCopiedTunnel": "已複製連線 URL（不含密碼）。{{tunnel}} 通道不包含在 URL 中：URL 指向通道所連到的資料庫。",
+        "connectionUrlCopyFailed": "無法複製連線 URL",
         "title": "連線",
         "addConnection": "新增連線",
         "deprecated": "已棄用",
@@ -1919,6 +1923,14 @@
         "editSelectionNoKey": "無主鍵",
         "editSelectionNoChange": "所選內容無需更改",
         "editedCells": "已編輯 {{count}} 個儲存格",
+        "typedEditTypeMismatch": "值「{{value}}」與欄位 {{columns}} 的型別不相符",
+        "typeEditValue": "欄位 {{column}} 的值",
+        "typeEditValueSelected": "所選 {{count}} 個儲存格的值（欄位：{{columns}}）",
+        "typedEditNotEditable": "此結果無法編輯（{{reason}}）",
+        "typedEditPrimaryKey": "主鍵欄位 {{columns}} 無法透過輸入編輯",
+        "typedEditMaskedColumn": "已遮蔽的欄位 {{columns}} 無法透過輸入編輯 — 請先顯示",
+        "typedEditUnsupportedColumn": "欄位 {{columns}} 接受自己的值，無法透過輸入編輯",
+        "typedEditSridColumn": "欄 {{columns}} 使用座標系 (SRID)，無法透過輸入進行編輯",
         "fillDown": "向下填充",
         "setToValue": "設為值…",
         "setToValueTitle": "為所選儲存格設定值",
@@ -2233,6 +2245,9 @@
         "unsavedSqlFileTitle": "放棄未儲存的更改？",
         "unsavedSqlFileMessage": "一個或多個 SQL 檔案包含未儲存的更改。關閉這些標籤頁將放棄更改。",
         "discardSqlFileChanges": "放棄更改",
+        "discardTableEditsTitle": "要放棄未儲存的更改嗎？",
+        "discardTableEditsMessage": "此資料表有未儲存的更改。載入新資料列會將其放棄。",
+        "discardTableEdits": "放棄更改",
         "saveFile": "儲存",
         "saveFileAs": "另存為…",
         "saveOptions": "儲存選項",
@@ -2807,7 +2822,8 @@
         "noChanges": "未偵測到更改",
         "unsupported": "不支援的驅動程式",
         "pkNotSupported": "此驅動程式僅在資料表建立時支援主鍵",
-        "requiresExtension": "需要擴充功能：{{ext}}"
+        "requiresExtension": "需要擴充功能：{{ext}}",
+        "unknownSrid": "無法讀取此欄的參考系統 (SRID)，因此無法變更其類型。"
     },
     "createIndex": {
         "title": "建立索引",
@@ -3547,7 +3563,20 @@
         "addScope": "新增資料庫 / 資料表",
         "databasePlaceholder": "資料庫",
         "tablePlaceholder": "資料表（選用）",
-        "initialPrivilegesHint": "選用：建立後立即授予的初始權限。選擇一個資料庫，或留空以全域授予。"
+        "initialPrivilegesHint": "選用：建立後立即授予的初始權限。選擇一個資料庫，或留空以全域授予。",
+        "roleAttributesScope": "角色屬性 (全域)",
+        "roleAttributesLabel": "角色屬性",
+        "databaseScope": "資料庫 {{database}}",
+        "schemaScope": "結構描述 {{schema}}",
+        "noLogin": "NOLOGIN",
+        "superuser": "SUPERUSER",
+        "canLogin": "允許登入 (LOGIN)",
+        "scopePlaceholderRole": "留空 = 角色屬性",
+        "initialPrivilegesHintRole": "選填：建立後立即授予的初始權限。選擇資料庫，或留空以設定角色屬性。",
+        "scopeType": "範圍類型",
+        "scopeDatabaseOption": "資料庫",
+        "scopeSchemaOption": "結構描述",
+        "schemaPlaceholder": "結構描述"
     },
     "deepLink": {
         "installTitle": "從登錄庫安裝外掛",

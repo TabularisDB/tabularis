@@ -533,6 +533,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "연결 URL로 복사",
+    "connectionUrlCopied": "연결 URL을 복사했습니다(비밀번호 제외)",
+    "connectionUrlCopiedTunnel": "연결 URL을 복사했습니다(비밀번호 제외). {{tunnel}} 터널은 URL에 포함되지 않으며, URL은 터널이 도달하는 데이터베이스를 가리킵니다.",
+    "connectionUrlCopyFailed": "연결 URL을 복사할 수 없습니다",
     "title": "연결",
     "addConnection": "연결 추가",
     "deprecated": "사용 중단",
@@ -1822,6 +1826,14 @@
     "editSelectionNoKey": "기본 키 없음",
     "editSelectionNoChange": "선택 영역에서 변경할 내용이 없습니다",
     "editedCells": "셀 {{count}}개를 편집했습니다",
+    "typedEditTypeMismatch": "\"{{value}}\" 값은 {{columns}} 열의 형식과 일치하지 않습니다",
+    "typeEditValue": "{{column}} 열의 값",
+    "typeEditValueSelected": "선택한 {{count}}개 셀의 값(열: {{columns}})",
+    "typedEditNotEditable": "이 결과는 편집할 수 없습니다 ({{reason}})",
+    "typedEditPrimaryKey": "기본 키 열 {{columns}}은(는) 입력으로 편집할 수 없습니다",
+    "typedEditMaskedColumn": "마스킹된 컬럼 {{columns}}은(는) 입력으로 편집할 수 없습니다 — 먼저 표시하세요",
+    "typedEditUnsupportedColumn": "컬럼 {{columns}}은(는) 자체 값을 가지므로 입력으로 편집할 수 없습니다",
+    "typedEditSridColumn": "열 {{columns}}은(는) 좌표계(SRID)를 사용하므로 입력으로 편집할 수 없습니다",
     "fillDown": "아래로 채우기",
     "setToValue": "값 설정…",
     "setToValueTitle": "선택한 셀에 값 설정",
@@ -2146,6 +2158,9 @@
     "unsavedSqlFileTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
     "unsavedSqlFileMessage": "하나 이상의 SQL 파일에 저장하지 않은 변경 사항이 있습니다. 탭을 닫으면 변경 사항이 삭제됩니다.",
     "discardSqlFileChanges": "변경 사항 버리기",
+    "discardTableEditsTitle": "저장하지 않은 변경 사항을 버리시겠습니까?",
+    "discardTableEditsMessage": "이 테이블에 저장하지 않은 변경 사항이 있습니다. 새 행을 불러오면 변경 사항이 사라집니다.",
+    "discardTableEdits": "변경 사항 버리기",
     "saveFile": "저장",
     "saveFileAs": "다른 이름으로 저장…",
     "saveOptions": "저장 옵션",
@@ -2721,7 +2736,8 @@
     "noChanges": "변경 사항이 없습니다",
     "unsupported": "지원하지 않는 드라이버입니다",
     "pkNotSupported": "이 드라이버는 테이블 생성 시점에만 기본 키를 지원합니다",
-    "requiresExtension": "필요한 확장 기능: {{ext}}"
+    "requiresExtension": "필요한 확장 기능: {{ext}}",
+    "unknownSrid": "이 열의 참조 시스템(SRID)을 읽을 수 없어 유형을 변경할 수 없습니다."
   },
   "createIndex": {
     "title": "인덱스 생성",
@@ -3497,7 +3513,20 @@
     "addScope": "데이터베이스 / 테이블 추가",
     "databasePlaceholder": "데이터베이스",
     "tablePlaceholder": "테이블 (선택 사항)",
-    "initialPrivilegesHint": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나, 비워두면 전역으로 부여됩니다."
+    "initialPrivilegesHint": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나, 비워두면 전역으로 부여됩니다.",
+    "roleAttributesScope": "역할 속성 (전역)",
+    "roleAttributesLabel": "역할 속성",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "로그인 허용 (LOGIN)",
+    "scopePlaceholderRole": "비워 두면 역할 속성",
+    "initialPrivilegesHintRole": "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나 비워 두어 역할 속성을 설정하세요.",
+    "scopeType": "범위 유형",
+    "scopeDatabaseOption": "데이터베이스",
+    "scopeSchemaOption": "스키마",
+    "schemaPlaceholder": "스키마"
   },
   "connectionCatalogue": {
     "deprecated": "사용 중단",

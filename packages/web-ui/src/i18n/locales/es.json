@@ -580,6 +580,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copiar como URL de conexión",
+    "connectionUrlCopied": "URL de conexión copiada (sin la contraseña)",
+    "connectionUrlCopiedTunnel": "URL de conexión copiada (sin la contraseña). El túnel {{tunnel}} no forma parte de la URL: apunta a la base de datos tal como la alcanza el túnel.",
+    "connectionUrlCopyFailed": "No se pudo copiar la URL de conexión",
     "title": "Conexiones",
     "addConnection": "Agregar Conexión",
     "deprecated": "Obsoleto",
@@ -1892,6 +1896,14 @@
     "editSelectionNoKey": "sin clave primaria",
     "editSelectionNoChange": "No hay nada que cambiar en la selección",
     "editedCells": "{{count}} celda(s) editada(s)",
+    "typedEditTypeMismatch": "El valor \"{{value}}\" no coincide con el tipo de la(s) columna(s) {{columns}}",
+    "typeEditValue": "Valor de la columna {{column}}",
+    "typeEditValueSelected": "Valor para {{count}} celdas seleccionadas en la(s) columna(s) {{columns}}",
+    "typedEditNotEditable": "Este resultado no se puede editar ({{reason}})",
+    "typedEditPrimaryKey": "La(s) columna(s) de clave primaria {{columns}} no se pueden editar escribiendo",
+    "typedEditMaskedColumn": "La(s) columna(s) enmascarada(s) {{columns}} no se pueden editar escribiendo — muéstralas primero",
+    "typedEditUnsupportedColumn": "La(s) columna(s) {{columns}} aceptan un valor propio y no se pueden editar escribiendo",
+    "typedEditSridColumn": "Las columnas {{columns}} usan un sistema de coordenadas (SRID) y no se pueden editar escribiendo",
     "fillDown": "Rellenar hacia abajo",
     "setToValue": "Establecer valor…",
     "setToValueTitle": "Establecer un valor en las celdas seleccionadas",
@@ -2214,6 +2226,9 @@
     "unsavedSqlFileTitle": "¿Descartar los cambios sin guardar?",
     "unsavedSqlFileMessage": "Uno o más archivos SQL tienen cambios sin guardar. Al cerrar estas pestañas se descartarán.",
     "discardSqlFileChanges": "Descartar cambios",
+    "discardTableEditsTitle": "¿Descartar los cambios sin guardar?",
+    "discardTableEditsMessage": "Esta tabla tiene cambios sin guardar. Se descartarán al cargar nuevas filas.",
+    "discardTableEdits": "Descartar cambios",
     "saveFile": "Guardar",
     "saveFileAs": "Guardar como…",
     "saveOptions": "Opciones de guardado",
@@ -2739,7 +2754,8 @@
     "noChanges": "No se detectaron cambios",
     "unsupported": "Driver no soportado",
     "pkNotSupported": "Este driver solo soporta claves primarias en la creación de la tabla",
-    "requiresExtension": "Requiere extensión: {{ext}}"
+    "requiresExtension": "Requiere extensión: {{ext}}",
+    "unknownSrid": "No se pudo leer el sistema de referencia (SRID) de esta columna, por lo que su tipo no se puede cambiar."
   },
   "createIndex": {
     "title": "Crear Índice",
@@ -3443,7 +3459,20 @@
     "addScope": "Añadir base de datos / tabla",
     "databasePlaceholder": "base de datos",
     "tablePlaceholder": "tabla (opcional)",
-    "initialPrivilegesHint": "Opcional: privilegios iniciales concedidos justo después de la creación. Elige una base de datos o déjalo vacío para conceder globalmente."
+    "initialPrivilegesHint": "Opcional: privilegios iniciales concedidos justo después de la creación. Elige una base de datos o déjalo vacío para conceder globalmente.",
+    "roleAttributesScope": "Atributos de rol (Global)",
+    "roleAttributesLabel": "atributos de rol",
+    "databaseScope": "BASE DE DATOS {{database}}",
+    "schemaScope": "ESQUEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Puede iniciar sesión (LOGIN)",
+    "scopePlaceholderRole": "Vacío = atributos de rol",
+    "initialPrivilegesHintRole": "Opcional: privilegios iniciales otorgados tras la creación. Elija una base de datos o déjelo vacío para atributos de rol.",
+    "scopeType": "Tipo de ámbito",
+    "scopeDatabaseOption": "Base de datos",
+    "scopeSchemaOption": "Esquema",
+    "schemaPlaceholder": "esquema"
   },
   "deepLink": {
     "installTitle": "Instalar plugin desde el registro",

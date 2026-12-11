@@ -554,6 +554,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Als Verbindungs-URL kopieren",
+    "connectionUrlCopied": "Verbindungs-URL kopiert (ohne Passwort)",
+    "connectionUrlCopiedTunnel": "Verbindungs-URL kopiert (ohne Passwort). Der {{tunnel}}-Tunnel ist nicht Teil der URL: Sie zeigt auf die Datenbank, wie der Tunnel sie erreicht.",
+    "connectionUrlCopyFailed": "Verbindungs-URL konnte nicht kopiert werden",
     "title": "Verbindungen",
     "addConnection": "Verbindung hinzufügen",
     "deprecated": "Veraltet",
@@ -1861,6 +1865,14 @@
     "editSelectionNoKey": "kein Primärschlüssel",
     "editSelectionNoChange": "In der Auswahl gibt es nichts zu ändern",
     "editedCells": "{{count}} Zelle(n) bearbeitet",
+    "typedEditTypeMismatch": "Der Wert \"{{value}}\" passt nicht zum Typ der Spalte(n) {{columns}}",
+    "typeEditValue": "Wert für die Spalte {{column}}",
+    "typeEditValueSelected": "Wert für {{count}} ausgewählte Zellen in Spalte(n) {{columns}}",
+    "typedEditNotEditable": "Dieses Ergebnis kann nicht bearbeitet werden ({{reason}})",
+    "typedEditPrimaryKey": "Primärschlüssel-Spalte(n) {{columns}} kann nicht durch Tippen bearbeitet werden",
+    "typedEditMaskedColumn": "Maskierte Spalte(n) {{columns}} kann nicht durch Tippen bearbeitet werden — zuerst sichtbar machen",
+    "typedEditUnsupportedColumn": "Spalte(n) {{columns}} nimmt einen eigenen Wert an und kann nicht durch Tippen bearbeitet werden",
+    "typedEditSridColumn": "Spalte(n) {{columns}} verwendet ein Koordinatensystem (SRID) und kann nicht durch Tippen bearbeitet werden",
     "fillDown": "Nach unten ausfüllen",
     "setToValue": "Auf Wert setzen…",
     "setToValueTitle": "Ausgewählte Zellen auf einen Wert setzen",
@@ -2188,6 +2200,9 @@
     "unsavedSqlFileTitle": "Ungespeicherte Änderungen verwerfen?",
     "unsavedSqlFileMessage": "Eine oder mehrere SQL-Dateien enthalten ungespeicherte Änderungen. Beim Schließen dieser Tabs gehen sie verloren.",
     "discardSqlFileChanges": "Änderungen verwerfen",
+    "discardTableEditsTitle": "Nicht gespeicherte Änderungen verwerfen?",
+    "discardTableEditsMessage": "Diese Tabelle hat nicht gespeicherte Änderungen. Sie gehen verloren, wenn neue Zeilen geladen werden.",
+    "discardTableEdits": "Änderungen verwerfen",
     "saveFile": "Speichern",
     "saveFileAs": "Speichern unter…",
     "saveOptions": "Speicheroptionen",
@@ -2764,7 +2779,8 @@
     "noChanges": "Keine Änderungen erkannt",
     "unsupported": "Nicht unterstützter Treiber",
     "pkNotSupported": "Dieser Treiber unterstützt Primärschlüssel nur beim Erstellen einer Tabelle",
-    "requiresExtension": "Erfordert Erweiterung: {{ext}}"
+    "requiresExtension": "Erfordert Erweiterung: {{ext}}",
+    "unknownSrid": "Das Referenzsystem (SRID) dieser Spalte konnte nicht gelesen werden, daher kann ihr Typ nicht geändert werden."
   },
   "createIndex": {
     "title": "Index erstellen",
@@ -3506,7 +3522,20 @@
     "addScope": "Datenbank / Tabelle hinzufügen",
     "databasePlaceholder": "Datenbank",
     "tablePlaceholder": "Tabelle (optional)",
-    "initialPrivilegesHint": "Optional: Anfangsrechte, die direkt nach der Erstellung gewährt werden. Wähle eine Datenbank oder lasse das Feld leer, um global zu gewähren."
+    "initialPrivilegesHint": "Optional: Anfangsrechte, die direkt nach der Erstellung gewährt werden. Wähle eine Datenbank oder lasse das Feld leer, um global zu gewähren.",
+    "roleAttributesScope": "Rollenattribute (Global)",
+    "roleAttributesLabel": "Rollenattribute",
+    "databaseScope": "DATENBANK {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Anmeldung erlauben (LOGIN)",
+    "scopePlaceholderRole": "Leer = Rollenattribute",
+    "initialPrivilegesHintRole": "Optional: anfängliche Berechtigungen direkt nach der Erstellung. Wählen Sie eine Datenbank oder lassen Sie das Feld für Rollenattribute leer.",
+    "scopeType": "Bereichstyp",
+    "scopeDatabaseOption": "Datenbank",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "Schema"
   },
   "deepLink": {
     "installTitle": "Plugin aus Registry installieren",

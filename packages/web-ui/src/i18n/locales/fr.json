@@ -567,6 +567,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copier comme URL de connexion",
+    "connectionUrlCopied": "URL de connexion copiée (sans le mot de passe)",
+    "connectionUrlCopiedTunnel": "URL de connexion copiée (sans le mot de passe). Le tunnel {{tunnel}} ne fait pas partie de l’URL : elle désigne la base de données telle que le tunnel l’atteint.",
+    "connectionUrlCopyFailed": "Impossible de copier l’URL de connexion",
     "title": "Connexions",
     "addConnection": "Ajouter une connexion",
     "deprecated": "Obsolète",
@@ -1897,6 +1901,14 @@
     "editSelectionNoKey": "aucune clé primaire",
     "editSelectionNoChange": "Rien à modifier dans la sélection",
     "editedCells": "{{count}} cellule(s) modifiée(s)",
+    "typedEditTypeMismatch": "La valeur « {{value}} » ne correspond pas au type de la ou des colonnes {{columns}}",
+    "typeEditValue": "Valeur de la colonne {{column}}",
+    "typeEditValueSelected": "Valeur pour {{count}} cellules sélectionnées dans la ou les colonnes {{columns}}",
+    "typedEditNotEditable": "Ce résultat ne peut pas être modifié ({{reason}})",
+    "typedEditPrimaryKey": "La ou les colonnes de clé primaire {{columns}} ne peuvent pas être modifiées par saisie",
+    "typedEditMaskedColumn": "La ou les colonnes masquées {{columns}} ne peuvent pas être modifiées par saisie — affichez-les d'abord",
+    "typedEditUnsupportedColumn": "La ou les colonnes {{columns}} acceptent une valeur propre et ne peuvent pas être modifiées par saisie",
+    "typedEditSridColumn": "La ou les colonnes {{columns}} utilisent un système de coordonnées (SRID) et ne peuvent pas être modifiées par saisie",
     "fillDown": "Recopier vers le bas",
     "setToValue": "Définir une valeur…",
     "setToValueTitle": "Définir une valeur pour les cellules sélectionnées",
@@ -2222,6 +2234,9 @@
     "unsavedSqlFileTitle": "Ignorer les modifications non enregistrées ?",
     "unsavedSqlFileMessage": "Un ou plusieurs fichiers SQL ont des modifications non enregistrées. La fermeture de ces onglets les supprimera.",
     "discardSqlFileChanges": "Ignorer les modifications",
+    "discardTableEditsTitle": "Ignorer les modifications non enregistrées ?",
+    "discardTableEditsMessage": "Cette table contient des modifications non enregistrées. Elles seront perdues au chargement de nouvelles lignes.",
+    "discardTableEdits": "Ignorer les modifications",
     "saveFile": "Enregistrer",
     "saveFileAs": "Enregistrer sous…",
     "saveOptions": "Options d'enregistrement",
@@ -2799,7 +2814,8 @@
     "noChanges": "Aucun changement détecté",
     "unsupported": "Pilote non pris en charge",
     "pkNotSupported": "Ce pilote ne prend en charge les clés primaires qu’à la création de la table",
-    "requiresExtension": "Extension requise : {{ext}}"
+    "requiresExtension": "Extension requise : {{ext}}",
+    "unknownSrid": "Le système de référence (SRID) de cette colonne n'a pas pu être lu, son type ne peut donc pas être modifié."
   },
   "createIndex": {
     "title": "Créer un index",
@@ -3585,7 +3601,20 @@
     "addScope": "Ajouter une base / table",
     "databasePlaceholder": "base de données",
     "tablePlaceholder": "table (optionnel)",
-    "initialPrivilegesHint": "Optionnel : privilèges initiaux accordés juste après la création. Choisissez une base, ou laissez vide pour accorder globalement."
+    "initialPrivilegesHint": "Optionnel : privilèges initiaux accordés juste après la création. Choisissez une base, ou laissez vide pour accorder globalement.",
+    "roleAttributesScope": "Attributs de rôle (Global)",
+    "roleAttributesLabel": "attributs de rôle",
+    "databaseScope": "BASE {{database}}",
+    "schemaScope": "SCHÉMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Peut se connecter (LOGIN)",
+    "scopePlaceholderRole": "Vide = attributs de rôle",
+    "initialPrivilegesHintRole": "Optionnel : privilèges initiaux accordés après la création. Choisissez une base ou laissez vide pour les attributs de rôle.",
+    "scopeType": "Type de portée",
+    "scopeDatabaseOption": "Base de données",
+    "scopeSchemaOption": "Schéma",
+    "schemaPlaceholder": "schéma"
   },
   "deepLink": {
     "installTitle": "Installer un plugin depuis le registre",

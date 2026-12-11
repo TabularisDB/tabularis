@@ -819,7 +819,9 @@ export function SandboxedPluginFrame({pluginId, module, context}: Props) {
                           height: workspace ? frameRect.height : height,
                           clipPath: frameRect.clip,
                           border: 0,
-                          zIndex: 1,
+                          // The grid toolbar is a z-30 stacking context; the frame
+                          // must reach its level or it is drawn underneath it.
+                          zIndex: context.__tabularisSlot === 'data-grid.toolbar.actions' ? 30 : 1,
                           overflow: 'hidden',
                           pointerEvents: 'none',
                           visibility: frameVisible ? undefined : 'hidden',
