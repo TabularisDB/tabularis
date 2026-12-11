@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {StrictMode, useState} from 'react';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {TableToolbar} from '@/components/ui/TableToolbar';
@@ -311,6 +311,61 @@ describe('TableToolbar filter presets', () => {
 
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         expect(presetsButton()).toHaveFocus();
+    });
+
+    it('keeps focus in the save dialog under StrictMode', async () => {
+        const clause = buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS);
+        render(
+            <StrictMode>
+                <TableToolbar
+                    {...baseProps}
+                    initialFilter={clause}
+                    initialStructuredFilters={[pending]}
+                    onUpdate={vi.fn()}
+                />
+            </StrictMode>,
+        );
+
+        fireEvent.click(
+            within(openMenu()).getByRole('menuitem', {name: 'toolbar.filterPresets.save'}),
+        );
+        const dialog = screen.getByRole('dialog', {name: 'toolbar.filterPresets.saveTitle'});
+        // StrictMode's extra effect cleanup hands the focus to the opener; the
+        // effect set up again must take it back.
+        await waitFor(() =>
+            expect(within(dialog).getByLabelText('toolbar.filterPresets.nameLabel')).toHaveFocus(),
+        );
+
+        fireEvent.keyDown(document, {key: 'Escape'});
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(presetsButton()).toHaveFocus();
+    });
+
+    it('closes the save dialog on a backdrop click and returns focus', async () => {
+        const clause = buildStructuredFilterClause([pending], null, 'AND', 'auto', COLUMNS);
+        render(
+            <TableToolbar
+                {...baseProps}
+                initialFilter={clause}
+                initialStructuredFilters={[pending]}
+                onUpdate={vi.fn()}
+            />,
+        );
+        fireEvent.click(
+            within(openMenu()).getByRole('menuitem', {name: 'toolbar.filterPresets.save'}),
+        );
+        const dialog = screen.getByRole('dialog', {name: 'toolbar.filterPresets.saveTitle'});
+
+        // A press inside the dialog keeps it open; one on the backdrop closes it.
+        fireEvent.mouseDown(dialog);
+        expect(dialog).toBeInTheDocument();
+        const backdrop = dialog.parentElement;
+        if (!backdrop) throw new Error('no backdrop');
+        fireEvent.mouseDown(backdrop);
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(presetsButton()).toHaveFocus();
+        expect(storedPresets()).toEqual([]);
     });
 
     it('shows progress while a preset is being saved', async () => {

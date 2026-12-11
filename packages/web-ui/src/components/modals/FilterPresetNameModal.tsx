@@ -27,14 +27,22 @@ const FOCUSABLE =
     'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * Keeps Tab and Shift+Tab inside the dialog while it is mounted, and gives the
- * focus back to whatever had it before (the presets button) once it unmounts.
+ * Puts the focus on `initialFocus`, keeps Tab and Shift+Tab inside the dialog
+ * while it is mounted, and gives the focus back to whatever had it before (the
+ * presets button) once it unmounts.
  */
-function useDialogFocus(dialog: React.RefObject<HTMLElement | null>) {
+function useDialogFocus(
+    dialog: React.RefObject<HTMLElement | null>,
+    initialFocus: React.RefObject<HTMLElement | null>,
+) {
     // Read on the first render: by the time effects run, autoFocus has already
     // moved the focus into the dialog.
     const [opener] = useState(() => document.activeElement);
     useEffect(() => {
+        // autoFocus covers the first mount. StrictMode then runs this cleanup, which
+        // hands the focus back to the opener, and sets the effect up again: without
+        // this the dialog would stay open with the focus outside it.
+        initialFocus.current?.focus();
         const trapTab = (event: KeyboardEvent) => {
             const root = dialog.current;
             if (event.key !== 'Tab' || !root) return;
@@ -59,7 +67,7 @@ function useDialogFocus(dialog: React.RefObject<HTMLElement | null>) {
             document.removeEventListener('keydown', trapTab, true);
             if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
         };
-    }, [dialog, opener]);
+    }, [dialog, initialFocus, opener]);
 }
 
 // The form only exists while the modal is open, so its state starts fresh on
@@ -74,7 +82,8 @@ const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) =>
     const [submitError, setSubmitError] = useState('');
     const [busy, setBusy] = useState(false);
     const dialogRef = useRef<HTMLDivElement>(null);
-    useDialogFocus(dialogRef);
+    const nameRef = useRef<HTMLInputElement>(null);
+    useDialogFocus(dialogRef, nameRef);
     // A save still running when this form was dismissed must not act on whatever
     // dialog is open by the time it finishes: onClose would close that one.
     const mounted = useRef(true);
@@ -148,6 +157,7 @@ const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) =>
                         {t('toolbar.filterPresets.nameLabel')}
                     </label>
                     <input
+                        ref={nameRef}
                         id={nameId}
                         autoCorrect="off"
                         autoCapitalize="off"
@@ -197,7 +207,7 @@ const NameForm = ({onClose, presets, preset = null, onSubmit}: NameFormProps) =>
 };
 
 export const FilterPresetNameModal = ({isOpen, ...props}: FilterPresetNameModalProps) => (
-    <Modal isOpen={isOpen} onClose={props.onClose}>
+    <Modal isOpen={isOpen} onClose={props.onClose} closeOnBackdrop>
         <NameForm key={props.preset?.id ?? 'new'} {...props} />
     </Modal>
 );
