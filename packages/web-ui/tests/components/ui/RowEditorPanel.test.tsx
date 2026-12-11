@@ -1,9 +1,13 @@
 import {registerActivePlatformCapabilities} from '../../../src/platform/activeCapabilities';
 import type {PlatformCapabilities} from '../../../src/platform/capabilities';
 import type {EditorProps} from '@monaco-editor/react';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {RightSidebar} from '@/components/layout/RightSidebar';
 import {RowEditorPanel} from '@/components/ui/RowEditorPanel';
+import {RightSidebarProvider} from '@/contexts/RightSidebarProvider';
+import {DEFAULT_SETTINGS, SettingsContext} from '@/contexts/SettingsContext';
+import {useRightSidebar} from '@/hooks/useRightSidebar';
 import {USE_DEFAULT_SENTINEL} from '@/utils/dataGrid';
 import {useDatabase} from '../../../src/hooks/useDatabase';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
@@ -30,6 +34,7 @@ registerActivePlatformCapabilities({
     pluginFrameBaseUrl: () => '/api/v1/sandbox/plugins/',
 } as unknown as PlatformCapabilities);
 
+vi.unmock('lucide-react');
 vi.mock('../../../src/hooks/useDatabase', () => ({useDatabase: vi.fn()}));
 vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => ({})}));
 vi.mock('@/hooks/useEditorTheme', () => ({useEditorTheme: () => ({id: 'tabularis-dark'})}));
@@ -303,6 +308,89 @@ describe('RowEditorPanel compact form', () => {
         expect(screen.getByRole('button', {name: 'dataGrid.setNull'})).toBeDisabled();
         expect(screen.queryByRole('button', {name: 'rowEditor.stageChanges'})).toBeNull();
         expect(props.onChange).not.toHaveBeenCalled();
+    });
+});
+
+describe.each([
+    {name: 'status', type: "enum('pending','active')", initial: 'pending', option: 'active'},
+    {name: 'tags', type: "set('news','tech')", initial: 'news', option: 'tech'},
+])('RightSidebar touch row editor with $type', ({name, type, initial, option}) => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each(['staging', 'a second Escape'])('preserves the draft until %s', async (finish) => {
+        setDatabase('mysql');
+        vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), {matches: false}));
+        const onChange = vi.fn(() => true);
+        const isSet = name === 'tags';
+
+        function OpenRecord() {
+            const {openRowEditor, onChangeRef} = useRightSidebar();
+            return (
+                <button
+                    type="button"
+                    onClick={() => {
+                        onChangeRef.current = onChange;
+                        openRowEditor({
+                            rowData: {name: 'Before', [name]: initial},
+                            rowIndex: 0,
+                            isInsertion: false,
+                            columns: [{name: 'name'}, {name, type}],
+                            touchMode: true,
+                        });
+                    }}
+                >
+                    Open record
+                </button>
+            );
+        }
+
+        render(
+            <SettingsContext.Provider
+                value={{settings: DEFAULT_SETTINGS, updateSetting: vi.fn(), isLoading: false}}
+            >
+                <RightSidebarProvider>
+                    <OpenRecord />
+                    <RightSidebar />
+                </RightSidebarProvider>
+            </SettingsContext.Provider>,
+        );
+        const opener = screen.getByRole('button', {name: 'Open record'});
+        opener.focus();
+        fireEvent.click(opener);
+        const sidebar = screen.getByRole('complementary');
+        const nameInput = await within(sidebar).findByRole('textbox');
+        expect(nameInput).toHaveValue('Before');
+        fireEvent.change(nameInput, {target: {value: 'Draft name'}});
+
+        const picker = within(sidebar).getByRole('button', {name: initial});
+        fireEvent.click(picker);
+        const optionButton = screen.getByRole('button', {name: option});
+        expect(sidebar).not.toContainElement(optionButton);
+        optionButton.focus();
+        if (isSet) fireEvent.click(optionButton);
+        expect(optionButton).toHaveFocus();
+        fireEvent.keyDown(optionButton, {key: 'Escape'});
+
+        expect(sidebar).toBeInTheDocument();
+        expect(optionButton).not.toBeInTheDocument();
+        expect(picker).toHaveFocus();
+        expect(nameInput).toHaveValue('Draft name');
+        expect(onChange).not.toHaveBeenCalled();
+        const stage = within(sidebar).getByRole('button', {name: 'rowEditor.stageChanges'});
+        expect(stage).toBeEnabled();
+
+        if (finish === 'staging') {
+            fireEvent.click(stage);
+            expect(onChange.mock.calls).toEqual([
+                ['name', 'Draft name'],
+                ...(isSet ? [['tags', 'news,tech']] : []),
+            ]);
+        } else {
+            fireEvent.keyDown(picker, {key: 'Escape'});
+            expect(onChange).not.toHaveBeenCalled();
+        }
+        expect(sidebar).not.toBeInTheDocument();
+        expect(opener).toHaveFocus();
     });
 });
 
