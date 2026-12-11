@@ -460,7 +460,8 @@ mod server_tests {
 
 mod take_for_prompt_tests {
     use super::super::server::{
-        openssh_key_passphrase_prompt, StoredSecrets, OPENSSH_KEY_PATH_PROMPT_BYTES,
+        expand_leading_tilde_in, openssh_key_passphrase_prompt, StoredSecrets,
+        OPENSSH_KEY_PATH_PROMPT_BYTES,
     };
 
     fn secrets(
@@ -568,6 +569,32 @@ mod take_for_prompt_tests {
         assert_eq!(
             stored.take_for_prompt("Enter passphrase for key '~/.ssh/id_ed25519': "),
             None
+        );
+    }
+
+    #[test]
+    fn tilde_joins_home_with_a_slash_like_openssh() {
+        // Windows' OpenSSH prompts for `C:\Users\me/.ssh/id_ed25519`.
+        assert_eq!(
+            expand_leading_tilde_in("~/.ssh/id_ed25519", Some(r"C:\Users\me")),
+            r"C:\Users\me/.ssh/id_ed25519"
+        );
+        assert_eq!(
+            expand_leading_tilde_in("~/.ssh/id_ed25519", Some("/home/me")),
+            "/home/me/.ssh/id_ed25519"
+        );
+        assert_eq!(
+            expand_leading_tilde_in("~/.ssh/id_ed25519", Some("/")),
+            "/.ssh/id_ed25519"
+        );
+        assert_eq!(expand_leading_tilde_in("~", Some("/home/me")), "/home/me");
+        assert_eq!(
+            expand_leading_tilde_in("~other/.ssh/id", Some("/home/me")),
+            "~other/.ssh/id"
+        );
+        assert_eq!(
+            expand_leading_tilde_in("~/.ssh/id_ed25519", None),
+            "~/.ssh/id_ed25519"
         );
     }
 }
