@@ -4,12 +4,14 @@ import type {PaletteItem} from '@/types/palette';
 import {requestOpenDataFiles} from './dataFiles';
 import {createTableCountRequest, createTableConsoleRequest} from './databaseObjectActions';
 import {PINNED_PALETTE_RELEVANCE} from './paletteItems';
+import {requestShortcutsOverlay} from './shortcutsOverlay';
 import type {TableTransferCommands} from './tableTransferCommands';
 
 interface BuiltInCommandLabels {
     openSettings: string;
     openConnections: string;
     openDataFile: string;
+    showShortcuts: string;
     newConsole: string;
     openTableInConsole: string;
     inspectTable: string;
@@ -88,6 +90,19 @@ export function createBuiltInCommandItems(
                 id: 'app.open-data-file',
                 label: labels.openDataFile,
                 execute: () => requestOpenDataFiles(),
+            },
+        },
+        {
+            id: 'app.show-shortcuts',
+            shortcut: getShortcut('show_shortcuts'),
+            title: labels.showShortcuts,
+            group: labels.navigationCategory,
+            keywords: ['keyboard', 'shortcuts', 'keybindings', 'hotkeys', 'help'],
+            icon: 'command',
+            primaryAction: {
+                id: 'app.show-shortcuts',
+                label: labels.showShortcuts,
+                execute: () => requestShortcutsOverlay(),
             },
         },
     ];
@@ -280,6 +295,14 @@ export function createBuiltInCommandItems(
             editorCommands.run,
             ['run', 'execute', 'query', 'selection', 'statement'],
             'run_query_editor',
+        );
+    }
+    if (editorCommands?.runStatementAndAdvance) {
+        addEditorCommand(
+            'editor.run-statement-and-advance',
+            editorCommands.runStatementAndAdvance,
+            ['run', 'execute', 'statement', 'next', 'step', 'advance'],
+            'run_statement_and_advance',
         );
     }
     if (editorCommands?.runAll) {

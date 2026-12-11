@@ -2,6 +2,7 @@ pub mod export;
 pub mod extract;
 pub mod types;
 
+mod cancel;
 mod explain;
 
 #[cfg(test)]
@@ -685,6 +686,7 @@ async fn exec_on_sqlite_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -694,12 +696,33 @@ async fn exec_on_sqlite_conn(
     let mut pagination: Option<Pagination> = None;
     let final_query: String;
     let mut manual_limit = limit;
+    // Set when the page is taken while reading rows instead of by a page
+    // clause: rows of earlier pages to skip, and rows to keep.
+    let mut rows_to_skip = 0usize;
+    let mut rows_to_keep: Option<usize> = None;
 
     if is_select && limit.is_some() {
         let l = limit.unwrap();
+        let rules = crate::drivers::common::ScanRules {
+            hash_comments: false,
+            line_comment_requires_space: false,
+            backslash_escapes: false,
+            // `LIMIT -1 OFFSET <n>` skips rows without a cap.
+            negative_limit_unbounded: true,
+        };
 
-        final_query =
-            crate::drivers::common::build_paginated_query_for(query, l, page, false, false);
+        if crate::drivers::common::has_unread_row_limit(query, rules) {
+            // `LIMIT 2+3`, `LIMIT 5 OFFSET 1+1`: SQLite takes any scalar
+            // expression there, and a page clause after it would be a second
+            // LIMIT. The query runs as written, so its count, offset and
+            // errors stay SQLite's own.
+            final_query = query.to_string();
+            rows_to_skip = crate::drivers::common::calculate_offset(page, l) as usize;
+            // +1 for has_more detection, as in the page clause.
+            rows_to_keep = Some(l as usize + 1);
+        } else {
+            final_query = crate::drivers::common::build_paginated_query_for(query, l, page, rules);
+        }
 
         pagination = Some(Pagination {
             page,
@@ -734,6 +757,11 @@ async fn exec_on_sqlite_conn(
                     columns = row.columns().iter().map(|c| c.name().to_string()).collect();
                 }
 
+                if rows_to_skip > 0 {
+                    rows_to_skip -= 1;
+                    continue;
+                }
+
                 if let Some(l) = manual_limit {
                     if json_rows.len() >= l as usize {
                         truncated = true;
@@ -747,6 +775,10 @@ async fn exec_on_sqlite_conn(
                     json_row.push(val);
                 }
                 json_rows.push(json_row);
+
+                if rows_to_keep.is_some_and(|keep| json_rows.len() >= keep) {
+                    break;
+                }
             }
             Err(e) => return Err(e.to_string()),
         }
@@ -772,9 +804,18 @@ async fn exec_on_sqlite_conn(
         truncated,
         pagination,
         additional_results: None,
+        column_sources: None,
         server_time_ms: server_time,
         fetch_time_ms: fetch_time,
     })
+}
+
+/// Takes a pooled connection for one run, with the progress handler that
+/// lets the query timeout and Stop interrupt it.
+async fn acquire_sqlite_run(params: &ConnectionParams) -> Result<cancel::InFlight, String> {
+    let pool = get_sqlite_pool(params).await?;
+    let conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    cancel::InFlight::new(conn).await
 }
 
 pub async fn execute_query(
@@ -783,9 +824,12 @@ pub async fn execute_query(
     limit: Option<u32>,
     page: u32,
 ) -> Result<QueryResult, String> {
-    let pool = get_sqlite_pool(params).await?;
-    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
-    exec_on_sqlite_conn(&mut *conn, query, limit, page).await
+    let mut run = acquire_sqlite_run(params).await?;
+    let outcome = run
+        .exec_within_query_timeout(params, query, limit, page)
+        .await?;
+    run.release().await;
+    outcome
 }
 
 /// Runs one statement with `PRAGMA query_only` on, inside a transaction that
@@ -800,22 +844,21 @@ pub async fn execute_read_only_query(
     page: u32,
 ) -> Result<QueryResult, String> {
     use sqlx::Executor as _;
-    let pool = get_sqlite_pool(params).await?;
-    let mut guard =
-        crate::drivers::common::DetachOnDrop::new(pool.acquire().await.map_err(|e| e.to_string())?);
-    guard
-        .conn()
+    let mut run = acquire_sqlite_run(params).await?;
+    run.conn()
         .execute(sqlx::raw_sql("PRAGMA query_only = ON; BEGIN"))
         .await
         .map_err(|e| e.to_string())?;
-    let outcome = exec_on_sqlite_conn(guard.conn(), query, limit, page).await;
+    let outcome = run
+        .exec_within_query_timeout(params, query, limit, page)
+        .await?;
     let cleanup = if params.read_only {
         "ROLLBACK"
     } else {
         "ROLLBACK; PRAGMA query_only = OFF"
     };
-    match guard.conn().execute(sqlx::raw_sql(cleanup)).await {
-        Ok(_) => guard.release(),
+    match run.conn().execute(sqlx::raw_sql(cleanup)).await {
+        Ok(_) => run.release().await,
         Err(e) => log::warn!("SQLite: resetting after a read-only query failed: {e}"),
     }
     outcome
@@ -825,6 +868,8 @@ pub async fn execute_read_only_query(
 /// `BEGIN`/`COMMIT` and temporary-table visibility survive across
 /// statements. SQLite has no user variables, but transactions and temp
 /// tables still require a stable connection.
+///
+/// The query timeout applies to each statement on its own.
 pub async fn execute_batch(
     params: &ConnectionParams,
     queries: &[String],
@@ -832,18 +877,51 @@ pub async fn execute_batch(
     page: u32,
     on_progress: Option<&crate::drivers::driver_trait::BatchProgressFn>,
 ) -> Result<Vec<crate::models::BatchStatementResult>, String> {
-    let pool = get_sqlite_pool(params).await?;
-    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    let mut run = acquire_sqlite_run(params).await?;
     let mut results = Vec::with_capacity(queries.len());
+    let mut stopped = false;
     for (idx, q) in queries.iter().enumerate() {
         let start = std::time::Instant::now();
-        let outcome = exec_on_sqlite_conn(&mut *conn, q, limit, page).await;
+        let outcome = run
+            .exec_within_query_timeout(params, q, limit, page)
+            .await?;
+        stopped = matches!(&outcome, Err(e) if cancel::is_stopped(e));
         let res = crate::models::BatchStatementResult::from_outcome(start, outcome);
         if let Some(cb) = on_progress {
             cb(idx, &res);
         }
         results.push(res);
+        if stopped {
+            // SQLite rolls back an open transaction when it stops a write, so
+            // running on would continue in autocommit.
+            for idx in idx + 1..queries.len() {
+                let res = crate::models::BatchStatementResult::from_outcome(
+                    std::time::Instant::now(),
+                    Err("Not run: an earlier statement was stopped by the query timeout".into()),
+                );
+                if let Some(cb) = on_progress {
+                    cb(idx, &res);
+                }
+                results.push(res);
+            }
+            break;
+        }
     }
+    if stopped {
+        // A stopped read can leave the batch's transaction open, and its
+        // COMMIT never ran. Roll it back rather than pool a connection that
+        // holds the write lock; close the connection if that fails.
+        use sqlx::Executor as _;
+        match run.conn().execute(sqlx::raw_sql("ROLLBACK")).await {
+            Ok(_) => {}
+            Err(e) if e.to_string().contains("no transaction is active") => {}
+            Err(e) => {
+                log::warn!("SQLite: rolling back after a stopped batch failed: {e}");
+                return Ok(results);
+            }
+        }
+    }
+    run.release().await;
     Ok(results)
 }
 
@@ -1090,7 +1168,7 @@ impl SqliteDriver {
                     drop_table_sql: false,
                     column_stats: false,
                     query_classification: false,
-                    query_timeout: false,
+                    query_timeout: true,
                     alter_column: false,
                     create_foreign_keys: false,
                     no_connection_required: false,
@@ -1098,11 +1176,13 @@ impl SqliteDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    table_copy: false,
                     table_export: None,
                     table_import: None,
                     triggers: true,
                     supports_ssl: false,
                     user_management: false,
+                    server_sessions: false,
                     unix_socket: false,
                     sql_dialect: Some(SqlDialect::Sqlite),
                     sql_syntax: None,

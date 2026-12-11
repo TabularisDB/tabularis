@@ -8,9 +8,12 @@ mod helpers;
 mod multi_result;
 mod routines;
 mod row_identity;
+mod sessions;
 mod stmt_classify;
 mod users;
 
+#[cfg(test)]
+mod cancel_tests;
 #[cfg(test)]
 mod column_comment_tests;
 #[cfg(test)]
@@ -29,13 +32,14 @@ pub use explain::explain_query;
 use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
-    mysql_bytes_literal, mysql_column_types, mysql_default_sql, mysql_on_update,
-    mysql_row_max_length, mysql_row_str, mysql_row_str_opt, mysql_server_flags,
-    mysql_string_literal,
+    mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
+    mysql_default_sql, mysql_on_update, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
+    mysql_server_flags,  mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, SpatialSrsLookup, qualified_name,
 };
 use row_identity::get_float_columns;
 use sqlx::{Column, Row};
-use stmt_classify::{is_text_protocol_stmt, HASH_COMMENTS};
+use stmt_classify::{is_single_statement, is_text_protocol_stmt, HASH_COMMENTS};
 
 /// Whether this connection must avoid the prepared-statement protocol.
 ///
@@ -113,6 +117,72 @@ async fn server_no_backslash_escapes(pool: &sqlx::MySqlPool) -> Result<bool, Str
         .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES")))
 }
 
+/// The SRID attribute of the spatial columns of a table.
+///
+/// MySQL 8 keeps the reference system of a spatial column in
+/// `information_schema.columns.SRS_ID`, not in its type, so the type alone
+/// does not say which reference system the column holds. MySQL 5.7 and MariaDB
+/// do not have that column, so the lookup is skipped there and the columns
+/// keep their plain type.
+async fn fetch_spatial_srs_ids(
+    pool: &sqlx::MySqlPool,
+    text: TextProto,
+    db_name: &str,
+    table_name: &str,
+    version: &str,
+) -> SpatialSrsLookup {
+    let supports_srs_id = mysql_supports_srs_lookup(version);
+    if !supports_srs_id {
+        return mysql_spatial_srs_lookup(false, Ok(std::collections::HashMap::new()));
+    }
+    let query = "SELECT column_name, srs_id FROM information_schema.columns \
+WHERE table_schema = ? AND table_name = ? AND srs_id IS NOT NULL";
+    let found = match fetch_all_rows(pool, text, query, &[db_name, table_name]).await {
+        Ok(rows) => mysql_spatial_srs_ids(mysql_spatial_srs_rows(&rows)),
+        Err(err) => Err(err),
+    };
+    if let Err(err) = &found {
+        log::debug!(
+            "MySQL: Could not read the SRS_ID of the spatial columns of {}.{}: {}",
+            db_name,
+            table_name,
+            err
+        );
+    }
+    // The reference system of the spatial columns is unknown when the query
+    // failed, so they are marked as such instead of being reported as columns
+    // without a reference system.
+    mysql_spatial_srs_lookup(supports_srs_id, found)
+}
+
+/// The decoded rows of the reference system query: the column and its
+/// reference system, or the error the decode produced.
+///
+/// A row that cannot be decoded is kept as its error: the decision about the
+/// lookup belongs to [`mysql_spatial_srs_ids`], which is pure.
+fn mysql_spatial_srs_rows(
+    rows: &[sqlx::mysql::MySqlRow],
+) -> Vec<Result<(String, Option<u64>), String>> {
+    rows.iter()
+        .map(|row| {
+            let column: Result<String, String> = row.try_get(0).map_err(|e| e.to_string());
+            let srs_id: Result<Option<u64>, String> = row.try_get(1).map_err(|e| e.to_string());
+            match (column, srs_id) {
+                (Ok(column), Ok(srs_id)) => Ok((column, srs_id)),
+                (Err(err), _) | (_, Err(err)) => Err(err),
+            }
+        })
+        .collect()
+}
+
+/// Whether an introspection statement goes over the text protocol: always
+/// behind a bastion, and otherwise when it has nothing to bind and is
+/// provably one statement. Preparing such a statement costs a round trip of
+/// its own the first time a connection runs it, and gives nothing back.
+fn sends_as_text(text: TextProto, sql: &str, binds: &[&str]) -> bool {
+    text.enabled || (binds.is_empty() && is_single_statement(sql))
+}
+
 /// Runs a `SELECT` and returns all rows, choosing the wire protocol from
 /// `text`. In text mode the `?` placeholders are inlined as escaped string
 /// literals (see [`inline_str_placeholders`]); otherwise they are bound
@@ -125,7 +195,7 @@ async fn fetch_all_rows(
     binds: &[&str],
 ) -> Result<Vec<sqlx::mysql::MySqlRow>, String> {
     use sqlx::Executor;
-    if text.enabled {
+    if sends_as_text(text, sql, binds) {
         let rendered = inline_str_placeholders(sql, binds, text.no_backslash_escapes);
         pool.fetch_all(sqlx::raw_sql(&rendered))
             .await
@@ -147,7 +217,7 @@ async fn fetch_one_row(
     binds: &[&str],
 ) -> Result<sqlx::mysql::MySqlRow, String> {
     use sqlx::Executor;
-    if text.enabled {
+    if sends_as_text(text, sql, binds) {
         let rendered = inline_str_placeholders(sql, binds, text.no_backslash_escapes);
         pool.fetch_one(sqlx::raw_sql(&rendered))
             .await
@@ -169,7 +239,7 @@ async fn fetch_optional_row(
     binds: &[&str],
 ) -> Result<Option<sqlx::mysql::MySqlRow>, String> {
     use sqlx::Executor;
-    if text.enabled {
+    if sends_as_text(text, sql, binds) {
         let rendered = inline_str_placeholders(sql, binds, text.no_backslash_escapes);
         pool.fetch_optional(sqlx::raw_sql(&rendered))
             .await
@@ -282,8 +352,11 @@ pub async fn get_schemas(_params: &ConnectionParams) -> Result<Vec<String>, Stri
 
 pub async fn get_databases(params: &ConnectionParams) -> Result<Vec<String>, String> {
     let pool = get_mysql_pool(params).await?;
-    let text = resolve_text_proto(&pool, params).await?;
-    let rows = fetch_all_rows(&pool, text, "SHOW DATABASES", &[]).await?;
+    // Some MySQL-compatible servers reject SHOW DATABASES as a prepared statement.
+    let rows = sqlx::raw_sql("SHOW DATABASES")
+        .fetch_all(&pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(rows.iter().map(|r| mysql_row_str(r, 0)).collect())
 }
 
@@ -333,6 +406,10 @@ pub async fn get_columns(
     "#;
 
     let rows = fetch_all_rows(&pool, text, query, &[db_name, table_name]).await?;
+    // The server version comes with the rows: the SRID attribute of a spatial
+    // column exists from MySQL 8 on.
+    let version = rows.first().map(|row| mysql_row_str(row, 11)).unwrap_or_default();
+    let srs_ids = fetch_spatial_srs_ids(&pool, text, db_name, table_name, &version).await;
 
     Ok(rows
         .iter()
@@ -357,6 +434,12 @@ pub async fn get_columns(
                 .and_then(|v| i32::try_from(v).ok());
 
             let (data_type, full_type) = mysql_column_types(raw_data_type, column_type);
+            // A spatial column that declares a reference system keeps it in
+            // its full type, the way MySQL writes the column definition. A
+            // column whose reference system could not be read is marked as
+            // unknown, so nothing is written into it blind.
+            let full_type = mysql_spatial_column_type(&data_type, &column_name, &srs_ids)
+                .or(full_type);
 
             let is_auto_increment = extra.contains("auto_increment");
 
@@ -1175,15 +1258,37 @@ pub async fn get_views(
     Ok(views)
 }
 
+/// Pool whose session database is `schema` when one is given, so unqualified
+/// names in a statement resolve there and not in the connection's default
+/// database (same routing as `acquire_mysql_conn`).
+async fn get_mysql_pool_in(
+    params: &ConnectionParams,
+    schema: Option<&str>,
+) -> Result<sqlx::MySqlPool, String> {
+    match schema.filter(|s| !s.is_empty()) {
+        Some(db) => {
+            let mut p = params.clone();
+            p.database = crate::models::DatabaseSelection::Single(db.to_string());
+            get_mysql_pool(&p).await
+        }
+        None => get_mysql_pool(params).await,
+    }
+}
+
 pub async fn get_view_definition(
     params: &ConnectionParams,
     view_name: &str,
+    schema: Option<&str>,
 ) -> Result<String, String> {
+    use sqlx::Executor;
     let pool = get_mysql_pool(params).await?;
-    let text = resolve_text_proto(&pool, params).await?;
-    let escaped_name = escape_identifier(view_name);
-    let query = format!("SHOW CREATE VIEW `{}`", escaped_name);
-    let row = fetch_one_row(&pool, text, &query, &[])
+    let query = format!("SHOW CREATE VIEW {}", qualified_name(schema, view_name));
+    // Always the text protocol: MySQL 5.7 keeps returning the old definition
+    // when a cached prepared `SHOW CREATE VIEW` is re-executed after another
+    // connection altered the view (create/alter run on the view database's
+    // pool, so the next Edit View would show the SQL from before the save).
+    let row = pool
+        .fetch_one(sqlx::raw_sql(&query))
         .await
         .map_err(|e| format!("Failed to get view definition: {}", e))?;
     let definition = mysql_row_str(&row, 1);
@@ -1195,10 +1300,14 @@ pub async fn create_view(
     params: &ConnectionParams,
     view_name: &str,
     definition: &str,
+    schema: Option<&str>,
 ) -> Result<(), String> {
-    let pool = get_mysql_pool(params).await?;
-    let escaped_name = escape_identifier(view_name);
-    let query = format!("CREATE VIEW `{}` AS {}", escaped_name, definition);
+    let pool = get_mysql_pool_in(params, schema).await?;
+    let query = format!(
+        "CREATE VIEW {} AS {}",
+        qualified_name(schema, view_name),
+        definition
+    );
     sqlx::raw_sql(&query)
         .execute(&pool)
         .await
@@ -1210,10 +1319,14 @@ pub async fn alter_view(
     params: &ConnectionParams,
     view_name: &str,
     definition: &str,
+    schema: Option<&str>,
 ) -> Result<(), String> {
-    let pool = get_mysql_pool(params).await?;
-    let escaped_name = escape_identifier(view_name);
-    let query = format!("ALTER VIEW `{}` AS {}", escaped_name, definition);
+    let pool = get_mysql_pool_in(params, schema).await?;
+    let query = format!(
+        "ALTER VIEW {} AS {}",
+        qualified_name(schema, view_name),
+        definition
+    );
     // `ALTER VIEW` is not supported by MySQL's prepared-statement protocol
     // (server error 1295), so it must go through `raw_sql()` (text protocol)
     // rather than `sqlx::query()`. See `is_text_protocol_stmt` for context.
@@ -1224,10 +1337,13 @@ pub async fn alter_view(
     Ok(())
 }
 
-pub async fn drop_view(params: &ConnectionParams, view_name: &str) -> Result<(), String> {
+pub async fn drop_view(
+    params: &ConnectionParams,
+    view_name: &str,
+    schema: Option<&str>,
+) -> Result<(), String> {
     let pool = get_mysql_pool(params).await?;
-    let escaped_name = escape_identifier(view_name);
-    let query = format!("DROP VIEW IF EXISTS `{}`", escaped_name);
+    let query = format!("DROP VIEW IF EXISTS {}", qualified_name(schema, view_name));
     // Routed through `raw_sql()` (text protocol) for consistency with
     // create/alter view, which the prepared-statement protocol rejects
     // with server error 1295.
@@ -1445,7 +1561,7 @@ async fn acquire_mysql_conn(
         get_mysql_pool(params).await?
     };
     let conn = pool.acquire().await.map_err(|e| e.to_string())?;
-    cancel::InFlight::new(conn, &pool).await
+    Ok(cancel::InFlight::new(conn, &pool))
 }
 
 /// Executes one statement on an already-acquired connection. Used by both
@@ -1475,17 +1591,24 @@ async fn exec_on_mysql_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
     }
 
+    // The statement runs as written, with no values to bind, so preparing it
+    // buys nothing and costs a round trip of its own. It goes as text
+    // (COM_QUERY) when it is provably one statement, which is what the
+    // prepared protocol otherwise guarantees, and always behind a bastion,
+    // which rejects prepares.
+    let as_text = text.enabled || is_single_statement(query);
+
     // Non-result-set statements (INSERT / UPDATE / DELETE / DDL) go through
-    // `execute()` so we can return the actual `rows_affected`. In text mode
-    // they must use `raw_sql` (COM_QUERY) since the bastion rejects prepares.
+    // `execute()` so we can return the actual `rows_affected`.
     if !crate::drivers::common::returns_result_set_for(query, *HASH_COMMENTS) {
         use sqlx::Executor;
-        let exec_result = if text.enabled {
+        let exec_result = if as_text {
             conn.execute(sqlx::raw_sql(query)).await
         } else {
             conn.execute(sqlx::query(query)).await
@@ -1498,6 +1621,7 @@ async fn exec_on_mysql_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -1512,8 +1636,17 @@ async fn exec_on_mysql_conn(
     if is_select && limit.is_some() {
         let l = limit.unwrap();
 
-        final_query =
-            crate::drivers::common::build_paginated_query_for(query, l, page, *HASH_COMMENTS, true);
+        final_query = crate::drivers::common::build_paginated_query_for(
+            query,
+            l,
+            page,
+            crate::drivers::common::ScanRules {
+                hash_comments: *HASH_COMMENTS,
+                line_comment_requires_space: true,
+                backslash_escapes: true,
+                negative_limit_unbounded: false,
+            },
+        );
 
         pagination = Some(Pagination {
             page,
@@ -1540,7 +1673,7 @@ async fn exec_on_mysql_conn(
     {
         use futures::stream::StreamExt;
         use sqlx::Executor;
-        let mut event_stream = if text.enabled {
+        let mut event_stream = if as_text {
             (&mut *conn).fetch_many(sqlx::raw_sql(&final_query))
         } else {
             (&mut *conn).fetch_many(sqlx::query(&final_query))
@@ -1557,6 +1690,12 @@ async fn exec_on_mysql_conn(
                     if collector.needs_columns() {
                         collector.set_columns(
                             row.columns().iter().map(|c| c.name().to_string()).collect(),
+                        );
+                        collector.set_column_sources(
+                            row.columns()
+                                .iter()
+                                .map(|c| c.source().map(multi_result::column_source_from_mysql))
+                                .collect(),
                         );
                     }
 
@@ -1590,6 +1729,7 @@ async fn exec_on_mysql_conn(
         result_sets.remove(0)
     };
     let columns = primary.columns;
+    let column_sources = Some(primary.column_sources).filter(|s| !s.is_empty());
     let mut json_rows = primary.rows;
     if primary.truncated {
         truncated = true;
@@ -1607,6 +1747,7 @@ async fn exec_on_mysql_conn(
                     truncated: set.truncated,
                     pagination: None,
                     additional_results: None,
+                    column_sources: Some(set.column_sources).filter(|s| !s.is_empty()),
                     server_time_ms: None,
                     fetch_time_ms: None,
                 })
@@ -1631,6 +1772,7 @@ async fn exec_on_mysql_conn(
         truncated,
         pagination,
         additional_results,
+        column_sources,
         server_time_ms: server_time,
         fetch_time_ms: fetch_time,
     })
@@ -1789,6 +1931,8 @@ pub async fn get_db_users(
                         user: user.to_string(),
                         host: host.to_string(),
                         locked: false,
+                        can_login: None,
+                        is_superuser: None,
                     }]);
                 }
             }
@@ -1800,6 +1944,8 @@ pub async fn get_db_users(
             user: mysql_row_str(r, 0),
             host: mysql_row_str(r, 1),
             locked: has_lock && mysql_row_str(r, 2).eq_ignore_ascii_case("Y"),
+            can_login: None,
+            is_superuser: None,
         })
         .collect())
 }
@@ -1966,20 +2112,12 @@ use std::collections::HashMap;
 const DEFAULT_MYSQL_MAX_ALLOWED_PACKET: u64 = 1_073_741_824;
 const DEFAULT_MYSQL_SOCKET_TIMEOUT_MS: u64 = 600_000;
 const DEFAULT_MYSQL_CONNECT_TIMEOUT_MS: u64 = 60_000;
-const DEFAULT_MYSQL_TIMEZONE: &str = "SYSTEM";
 
 fn mysql_setting_value(key: &str) -> Option<serde_json::Value> {
     crate::config::get_cached_config()
         .plugins
         .and_then(|plugins| plugins.get("mysql").cloned())
         .and_then(|plugin| plugin.settings.get(key).cloned())
-}
-
-fn mysql_string_setting(key: &str, default: &str) -> String {
-    mysql_setting_value(key)
-        .and_then(|value| value.as_str().map(ToOwned::to_owned))
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| default.to_string())
 }
 
 fn mysql_numeric_setting(key: &str, default: u64) -> u64 {
@@ -2044,10 +2182,12 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    table_copy: false,
                     table_export: None,
                     table_import: None,
                     triggers: true,
                     user_management: true,
+                    server_sessions: true,
                     supports_ssl: true,
                     unix_socket: true,
                     sql_dialect: Some(SqlDialect::Mysql),
@@ -2093,9 +2233,10 @@ impl MysqlDriver {
                         key: "timezone".to_string(),
                         label: "Timezone".to_string(),
                         setting_type: "string".to_string(),
-                        default: Some(serde_json::json!(DEFAULT_MYSQL_TIMEZONE)),
+                        default: None,
                         description: Some(
-                            "Session timezone sent to MySQL after connect.".to_string(),
+                            "Session timezone sent to MySQL after connect. Leave empty to use the server's default."
+                                .to_string(),
                         ),
                         required: false,
                         options: vec![],
@@ -2145,7 +2286,9 @@ impl DatabaseDriver for MysqlDriver {
         let socket_timeout =
             mysql_numeric_setting("socketTimeout", DEFAULT_MYSQL_SOCKET_TIMEOUT_MS);
         let connect_timeout = crate::pool_manager::mysql_connect_timeout(params).as_millis();
-        let timezone = mysql_string_setting("timezone", DEFAULT_MYSQL_TIMEZONE);
+        let timezone = crate::pool_manager::mysql_timezone_setting()
+            .map(|timezone| format!("&timezone={}", encode(&timezone)))
+            .unwrap_or_default();
         let ssl_mode = match params.ssl_mode.as_deref() {
             Some("disabled") | Some("disable") => "disabled",
             Some("preferred") | Some("prefer") => "preferred",
@@ -2155,7 +2298,7 @@ impl DatabaseDriver for MysqlDriver {
             _ => "required",
         };
         Ok(format!(
-            "mysql://{}@{}:{}/{}?maxAllowedPacket={}&socketTimeout={}&connectTimeout={}&timezone={}&ssl-mode={}",
+            "mysql://{}@{}:{}/{}?maxAllowedPacket={}&socketTimeout={}&connectTimeout={}{}&ssl-mode={}",
             credentials,
             params.host.as_deref().unwrap_or("localhost"),
             params.port.unwrap_or(3306),
@@ -2163,7 +2306,7 @@ impl DatabaseDriver for MysqlDriver {
             max_allowed_packet,
             socket_timeout,
             connect_timeout,
-            encode(&timezone),
+            timezone,
             ssl_mode,
         ))
     }
@@ -2182,10 +2325,11 @@ impl DatabaseDriver for MysqlDriver {
         crate::pool_manager::with_connect_timeout(params, async {
             let options = crate::pool_manager::build_mysql_options(params, None)?;
             match options.connect().await {
-                Ok(mut conn) => {
-                    let result = conn.ping().await.map_err(|e| e.to_string());
+                // The handshake and the session's `SET` have just been
+                // answered: a ping would ask the same thing again.
+                Ok(conn) => {
                     let _ = conn.close().await;
-                    result
+                    Ok(())
                 }
                 // Mirror the pool's auto-fallback: in auto mode (`pipes_as_concat`
                 // unset), retry without the forced sql_mode so a PlanetScale/Vitess
@@ -2198,10 +2342,9 @@ impl DatabaseDriver for MysqlDriver {
                         let mut fallback = params.clone();
                         fallback.pipes_as_concat = Some(false);
                         let options = crate::pool_manager::build_mysql_options(&fallback, None)?;
-                        let mut conn = options.connect().await.map_err(|e| e.to_string())?;
-                        let result = conn.ping().await.map_err(|e| e.to_string());
+                        let conn = options.connect().await.map_err(|e| e.to_string())?;
                         let _ = conn.close().await;
-                        result
+                        Ok(())
                     } else {
                         Err(e)
                     }
@@ -2288,9 +2431,9 @@ impl DatabaseDriver for MysqlDriver {
         &self,
         params: &crate::models::ConnectionParams,
         view_name: &str,
-        _schema: Option<&str>,
+        schema: Option<&str>,
     ) -> Result<String, String> {
-        get_view_definition(params, view_name).await
+        get_view_definition(params, view_name, schema).await
     }
 
     async fn get_view_columns(
@@ -2307,9 +2450,9 @@ impl DatabaseDriver for MysqlDriver {
         params: &crate::models::ConnectionParams,
         view_name: &str,
         definition: &str,
-        _schema: Option<&str>,
+        schema: Option<&str>,
     ) -> Result<(), String> {
-        create_view(params, view_name, definition).await
+        create_view(params, view_name, definition, schema).await
     }
 
     async fn alter_view(
@@ -2317,18 +2460,18 @@ impl DatabaseDriver for MysqlDriver {
         params: &crate::models::ConnectionParams,
         view_name: &str,
         definition: &str,
-        _schema: Option<&str>,
+        schema: Option<&str>,
     ) -> Result<(), String> {
-        alter_view(params, view_name, definition).await
+        alter_view(params, view_name, definition, schema).await
     }
 
     async fn drop_view(
         &self,
         params: &crate::models::ConnectionParams,
         view_name: &str,
-        _schema: Option<&str>,
+        schema: Option<&str>,
     ) -> Result<(), String> {
-        drop_view(params, view_name).await
+        drop_view(params, view_name, schema).await
     }
 
     async fn get_routines(
@@ -2373,6 +2516,29 @@ impl DatabaseDriver for MysqlDriver {
         get_db_users(params).await
     }
 
+    async fn list_server_sessions(
+        &self,
+        params: &crate::models::ConnectionParams,
+    ) -> Result<Vec<crate::models::ServerSession>, String> {
+        sessions::list_server_sessions(params).await
+    }
+
+    async fn cancel_server_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        sessions::cancel_server_session(params, session_id).await
+    }
+
+    async fn terminate_server_session(
+        &self,
+        params: &crate::models::ConnectionParams,
+        session_id: &str,
+    ) -> Result<(), String> {
+        sessions::terminate_server_session(params, session_id).await
+    }
+
     async fn get_db_user_grants(
         &self,
         params: &crate::models::ConnectionParams,
@@ -2388,6 +2554,7 @@ impl DatabaseDriver for MysqlDriver {
         user: &str,
         host: &str,
         password: &str,
+        _login: Option<bool>,
     ) -> Result<(), String> {
         create_db_user(params, user, host, password).await
     }
@@ -2426,10 +2593,14 @@ impl DatabaseDriver for MysqlDriver {
         user: &str,
         host: &str,
         database: Option<&str>,
+        schema: Option<&str>,
         table: Option<&str>,
         privileges: &[String],
         grant: bool,
     ) -> Result<(), String> {
+        if schema.is_some_and(|s| !s.trim().is_empty()) {
+            return Err("Schema-scoped privileges are not supported by MySQL".to_string());
+        }
         apply_db_user_privileges(params, user, host, database, table, privileges, grant).await
     }
 
@@ -2698,6 +2869,15 @@ impl DatabaseDriver for MysqlDriver {
         new_column: crate::models::ColumnDefinition,
         _schema: Option<&str>,
     ) -> Result<Vec<String>, String> {
+        // A spatial column whose reference system could not be read carries
+        // the marker in its type. Restating the definition would drop the
+        // reference system the column may have, so only a rename, which does
+        // not restate the definition, is allowed.
+        if crate::drivers::common::contains_unknown_srid(&old_column.data_type)
+            || crate::drivers::common::contains_unknown_srid(&new_column.data_type)
+        {
+            return mysql_alter_column_with_unknown_srid(table, &old_column, &new_column);
+        }
         let mut def = String::new();
         if old_column.name != new_column.name {
             def.push_str(&format!(

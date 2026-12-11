@@ -18,7 +18,11 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
             expect(request).toBeUndefined();
             return {groups: [], connections: []};
         }
-        if (command === 'get_ssh_connections' || command === 'get_k8s_connections') {
+        if (
+            command === 'get_ssh_connections' ||
+            command === 'get_k8s_connections' ||
+            command === 'list_credential_profiles'
+        ) {
             expect(request).toBeUndefined();
             return [];
         }
@@ -65,6 +69,16 @@ defineTransportContractSuite('Tauri adapter mock', serializationFixture, async (
                 mimeType: 'text/csv',
                 token: 'query-export-download-token',
                 size: 14,
+            };
+        }
+        if (command === 'export_rows_to_xlsx') {
+            expect(request).toEqual({columns: ['id', 'name'], rows: [[1, 'Ada']]});
+            return {
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
             };
         }
         if (command === 'cancel_export') return null;

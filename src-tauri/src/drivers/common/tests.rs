@@ -1,11 +1,32 @@
 use super::{
     build_paginated_query, build_paginated_query_for, calculate_query_timing,
     calculate_query_timing_from_start, decode_blob_wire_format, encode_blob, encode_blob_full,
-    full_type_if_distinct, i64_to_json, is_explainable_query, is_explainable_query_for,
-    is_select_query, is_select_query_for, parse_unsafe_bigint_string, returns_result_set,
-    returns_result_set_for, strip_leading_sql_comments, strip_leading_sql_comments_for,
-    strip_limit_offset, transaction_effect, u64_to_json, TransactionEffect, DEFAULT_MAX_BLOB_SIZE,
-    JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT, MAX_BLOB_PREVIEW_SIZE,
+    full_type_if_distinct, has_unread_row_limit, i64_to_json, is_explainable_query,
+    is_explainable_query_for, is_select_query, is_select_query_for, parse_unsafe_bigint_string,
+    returns_result_set, returns_result_set_for, strip_leading_sql_comments,
+    strip_leading_sql_comments_for, strip_limit_offset, transaction_effect, u64_to_json, ScanRules,
+    TransactionEffect, DEFAULT_MAX_BLOB_SIZE, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT,
+    MAX_BLOB_PREVIEW_SIZE,
+};
+
+const MYSQL: ScanRules = ScanRules {
+    hash_comments: true,
+    line_comment_requires_space: true,
+    backslash_escapes: true,
+    negative_limit_unbounded: false,
+};
+
+const POSTGRES_SQLITE: ScanRules = ScanRules {
+    hash_comments: false,
+    line_comment_requires_space: false,
+    backslash_escapes: false,
+    negative_limit_unbounded: false,
+};
+
+/// SQLite's rules: as [`POSTGRES_SQLITE`], and a negative LIMIT is no limit.
+const SQLITE: ScanRules = ScanRules {
+    negative_limit_unbounded: true,
+    ..POSTGRES_SQLITE
 };
 
 #[test]
@@ -109,6 +130,31 @@ fn test_strip_leading_sql_comments_for_hash_comments() {
         strip_leading_sql_comments_for("# note\nSELECT 1", false),
         strip_leading_sql_comments("# note\nSELECT 1")
     );
+}
+
+#[test]
+fn test_returns_result_set_for_statements_that_return_rows() {
+    // These return rows, which the execute path used to drop.
+    for query in [
+        "CHECK TABLE orders",
+        "ANALYZE TABLE orders",
+        "ANALYZE SELECT * FROM orders",
+        "OPTIMIZE TABLE orders",
+        "REPAIR TABLE orders",
+        "CHECKSUM TABLE orders",
+        "HELP 'contents'",
+    ] {
+        assert!(returns_result_set(query), "{query}");
+    }
+    // A cursor FETCH would be cut at the editor's row limit after the cursor
+    // moved past every row, so it is left out on purpose.
+    for query in [
+        "FETCH 10 FROM orders_cursor",
+        "MOVE 10 IN orders_cursor",
+        "CLOSE orders_cursor",
+    ] {
+        assert!(!returns_result_set(query), "{query}");
+    }
 }
 
 #[test]
@@ -341,6 +387,176 @@ fn test_extract_user_limit_table_name_contains_limit_with_real_limit() {
 }
 
 #[test]
+fn test_build_paginated_query_reads_sqlite_negative_limit_as_no_limit() {
+    // SQLite has no OFFSET without LIMIT; `LIMIT -1` means no upper bound.
+    // It used to be left in place, and a second LIMIT was appended.
+    for q in [
+        "SELECT * FROM t LIMIT -1 OFFSET 5",
+        "SELECT * FROM t LIMIT 5, -1",
+        "SELECT * FROM t ORDER BY id LIMIT -1 OFFSET 5;",
+    ] {
+        let base = if q.contains("ORDER BY") {
+            "SELECT * FROM t ORDER BY id"
+        } else {
+            "SELECT * FROM t"
+        };
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            format!("{base} LIMIT 101 OFFSET 105"),
+            "{q}"
+        );
+    }
+    assert_eq!(
+        build_paginated_query_for("SELECT * FROM t LIMIT -1", 100, 1, SQLITE),
+        "SELECT * FROM t LIMIT 101 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_keeps_an_offset_above_u32_max() {
+    // The offset used to be cut to `u32` and fall back to 0, so the editor
+    // showed rows the original query skips. Both SQLite spellings.
+    for q in [
+        "SELECT id FROM (SELECT 1 AS id) t LIMIT -1 OFFSET 4294967296",
+        "SELECT id FROM (SELECT 1 AS id) t LIMIT 4294967296, -1",
+    ] {
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, SQLITE),
+            "SELECT id FROM (SELECT 1 AS id) t LIMIT 101 OFFSET 4294967296",
+            "{q}"
+        );
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            "SELECT id FROM (SELECT 1 AS id) t LIMIT 101 OFFSET 4294967396",
+            "{q}"
+        );
+    }
+    // The same for the other drivers.
+    assert_eq!(
+        build_paginated_query("SELECT * FROM t LIMIT 10 OFFSET 4294967296", 100, 1),
+        "SELECT * FROM t LIMIT 10 OFFSET 4294967296"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_returns_empty_sqlite_page_past_i64_max() {
+    for q in [
+        "SELECT id FROM t LIMIT -1 OFFSET 9223372036854775807",
+        "SELECT id FROM t LIMIT 9223372036854775807, -1",
+    ] {
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, SQLITE),
+            "SELECT id FROM t LIMIT 101 OFFSET 9223372036854775807",
+            "{q}"
+        );
+        assert_eq!(
+            build_paginated_query_for(q, 100, 2, SQLITE),
+            "SELECT id FROM t LIMIT 0 OFFSET 9223372036854775807",
+            "{q}"
+        );
+    }
+}
+
+#[test]
+fn test_build_paginated_query_leaves_negative_limit_to_mysql_and_postgres() {
+    // MySQL and PostgreSQL reject a negative LIMIT; the query must still reach
+    // them with it, so the user sees that error instead of a paged result.
+    let q = "SELECT * FROM orders LIMIT -1";
+    for result in [
+        build_paginated_query(q, 100, 1),
+        build_paginated_query_for(q, 100, 1, MYSQL),
+        build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+    ] {
+        assert!(
+            result.starts_with("SELECT * FROM orders LIMIT -1 "),
+            "{result}"
+        );
+    }
+    assert_eq!(
+        super::extract_user_limit("SELECT * FROM t LIMIT -1 OFFSET 5"),
+        None
+    );
+    assert_eq!(
+        strip_limit_offset("SELECT * FROM t LIMIT 5, -1"),
+        "SELECT * FROM t LIMIT 5, -1"
+    );
+}
+
+#[test]
+fn test_has_unread_row_limit_for_an_expression_count_or_offset() {
+    // SQLite takes any scalar expression there; the scanner reads numbers.
+    for q in [
+        "SELECT * FROM t LIMIT 2+3",
+        "SELECT * FROM t LIMIT 3 OFFSET 1+1",
+        "SELECT * FROM t LIMIT 5 OFFSET (2 - 1) * 5",
+        "SELECT * FROM t LIMIT (SELECT count(*) / 4 FROM t)",
+        "SELECT * FROM t LIMIT 1+1, 2+3",
+        // The offset is read, the count before it is not.
+        "SELECT * FROM t ORDER BY id LIMIT 2*3 OFFSET 4;",
+        "SELECT * FROM t LIMIT-1 OFFSET 5",
+        "SELECT * FROM t LIMIT 2+3 -- five",
+        "select * from t limit 2+3;\n-- done",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_clause_the_scanner_reads() {
+    for q in [
+        "SELECT * FROM t",
+        "SELECT * FROM t LIMIT 5",
+        "SELECT * FROM t LIMIT 5 OFFSET 10;",
+        "SELECT * FROM t LIMIT 10, 5 -- page 3",
+        "SELECT * FROM t LIMIT -1 OFFSET 5",
+        // LIMIT in a string, a quoted name, a comment or a subquery is not
+        // the query's own clause.
+        "SELECT 'LIMIT 2+3' AS \"limit\" FROM t",
+        "SELECT * FROM t -- LIMIT 2+3\nORDER BY id",
+        "SELECT * FROM (SELECT * FROM t LIMIT 2+3) s",
+        // Names that start with the keyword.
+        "SELECT limits, limit_rows FROM t ORDER BY limit_rows",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_for_a_keyword_glued_to_a_dot_or_a_bind_parameter() {
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name, so a leading-dot number or a bind parameter can follow it with
+    // no space.
+    for q in [
+        "SELECT * FROM t LIMIT.5*2",
+        "select * from t limit.5*2",
+        "SELECT * FROM t LIMIT.5*30 OFFSET 2",
+        "SELECT * FROM t LIMIT?1",
+        "SELECT * FROM t LIMIT:n",
+        "SELECT * FROM t LIMIT@n",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_name_that_starts_with_the_keyword() {
+    // `$` and digits continue a name in SQLite, so these are not the keyword.
+    for q in [
+        "SELECT limit$n, limit15 FROM t",
+        "SELECT * FROM t ORDER BY n LIMIT$n",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_reads_the_limit_after_a_union() {
+    let union = "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1";
+    assert!(has_unread_row_limit(&format!("{union} LIMIT 3+12"), SQLITE));
+    assert!(!has_unread_row_limit(&format!("{union} LIMIT 15"), SQLITE));
+}
+
+#[test]
 fn test_build_paginated_query_no_user_limit() {
     let q = "SELECT o.id FROM orders o ORDER BY o.created_at DESC";
     let result = build_paginated_query(q, 100, 1);
@@ -476,6 +692,80 @@ fn test_build_paginated_query_keeps_block_comment_marker_inside_string() {
 }
 
 #[test]
+fn test_build_paginated_query_keeps_locking_clause_last() {
+    // MySQL accepts LIMIT only before FOR UPDATE / LOCK IN SHARE MODE, and a
+    // user LIMIT before the clause used to get a second LIMIT after it.
+    for (q, expected) in [
+        (
+            "SELECT * FROM t FOR UPDATE",
+            "SELECT * FROM t LIMIT 101 OFFSET 0 FOR UPDATE",
+        ),
+        (
+            "SELECT * FROM t LIMIT 5 FOR UPDATE;",
+            "SELECT * FROM t LIMIT 5 OFFSET 0 FOR UPDATE",
+        ),
+        (
+            "SELECT * FROM t ORDER BY id LIMIT 50 OFFSET 10 FOR SHARE SKIP LOCKED",
+            "SELECT * FROM t ORDER BY id LIMIT 50 OFFSET 10 FOR SHARE SKIP LOCKED",
+        ),
+        (
+            "SELECT * FROM a JOIN b ON a.id = b.id FOR UPDATE OF a, b NOWAIT FOR KEY SHARE OF c",
+            "SELECT * FROM a JOIN b ON a.id = b.id LIMIT 101 OFFSET 0 FOR UPDATE OF a, b NOWAIT FOR KEY SHARE OF c",
+        ),
+        (
+            "SELECT * FROM t FOR NO KEY UPDATE -- lock",
+            "SELECT * FROM t LIMIT 101 OFFSET 0 FOR NO KEY UPDATE",
+        ),
+        (
+            "SELECT * FROM t LOCK IN SHARE MODE",
+            "SELECT * FROM t LIMIT 101 OFFSET 0 LOCK IN SHARE MODE",
+        ),
+    ] {
+        assert_eq!(build_paginated_query(q, 100, 1), expected, "{q}");
+    }
+    // A FOR that is not a locking clause is left alone.
+    assert_eq!(
+        build_paginated_query("SELECT 'FOR UPDATE' AS x FROM t", 100, 1),
+        "SELECT 'FOR UPDATE' AS x FROM t LIMIT 101 OFFSET 0"
+    );
+    assert_eq!(
+        build_paginated_query_for(
+            "SELECT * FROM t WHERE x IN (SELECT y FROM u FOR UPDATE)",
+            100,
+            1,
+            POSTGRES_SQLITE,
+        ),
+        "SELECT * FROM t WHERE x IN (SELECT y FROM u FOR UPDATE) LIMIT 101 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_reads_limit_after_locking_clause() {
+    // PostgreSQL accepts LIMIT/OFFSET after the locking clause. The `OF` table
+    // list used to take `LIMIT 5` as table names, which gave two limits.
+    for (q, expected) in [
+        (
+            "SELECT * FROM orders FOR UPDATE OF orders LIMIT 5",
+            "SELECT * FROM orders FOR UPDATE OF orders LIMIT 5 OFFSET 0",
+        ),
+        (
+            "SELECT * FROM orders FOR SHARE OF orders, items OFFSET 3 LIMIT 5",
+            "SELECT * FROM orders FOR SHARE OF orders, items LIMIT 5 OFFSET 3",
+        ),
+        (
+            "SELECT * FROM orders FOR UPDATE LIMIT 5",
+            "SELECT * FROM orders FOR UPDATE LIMIT 5 OFFSET 0",
+        ),
+    ] {
+        assert_eq!(
+            build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+            expected,
+            "{q}"
+        );
+    }
+}
+
+#[test]
 fn test_build_paginated_query_honors_user_limit_before_trailing_semicolon() {
     let q = "SELECT * FROM t ORDER BY id LIMIT 50;";
     let result = build_paginated_query(q, 100, 1);
@@ -570,6 +860,68 @@ fn test_build_paginated_query_honors_postgres_row_limit_forms() {
         assert_eq!(build_paginated_query(q, 100, 1), page_1, "{q}");
         assert_eq!(build_paginated_query(q, 2, 2), page_2, "{q}");
     }
+}
+
+#[test]
+fn test_build_paginated_query_ignores_quotes_in_comments() {
+    // An apostrophe or parenthesis in a comment must not hide the user's
+    // LIMIT, or a second LIMIT is appended after it.
+    for (q, expected) in [
+        (
+            "SELECT * FROM t -- don't page\nLIMIT 5",
+            "SELECT * FROM t -- don't page\nLIMIT 5 OFFSET 0",
+        ),
+        (
+            "SELECT * FROM t /* it's here */ LIMIT 5 OFFSET 2",
+            "SELECT * FROM t /* it's here */\nLIMIT 5 OFFSET 2",
+        ),
+        (
+            "SELECT * FROM t WHERE id IN (1, 2 /* (3? it's gone */) LIMIT 5",
+            "SELECT * FROM t WHERE id IN (1, 2 /* (3? it's gone */) LIMIT 5 OFFSET 0",
+        ),
+        (
+            "SELECT * FROM (\n  SELECT * FROM t -- user's rows\n) s LIMIT 5",
+            "SELECT * FROM (\n  SELECT * FROM t -- user's rows\n) s LIMIT 5 OFFSET 0",
+        ),
+        (
+            "SELECT 1 AS x-- it's\nLIMIT 5",
+            "SELECT 1 AS x-- it's\nLIMIT 5 OFFSET 0",
+        ),
+    ] {
+        assert_eq!(build_paginated_query(q, 100, 1), expected, "{q}");
+    }
+    // `--` followed by text is not a comment in MySQL, and a quote in a
+    // string is still a string.
+    assert_eq!(
+        build_paginated_query("SELECT '-- x' FROM t LIMIT 5", 100, 1),
+        "SELECT '-- x' FROM t LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_build_paginated_query_for_skips_comments_by_dialect() {
+    // PostgreSQL and SQLite: `--` needs no space after it.
+    let q = "SELECT * FROM orders --don't page\nLIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+        "SELECT * FROM orders --don't page\nLIMIT 5 OFFSET 0"
+    );
+    let q = "SELECT data #>> '{a}' FROM t -- it's\nLIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(q, 100, 1, POSTGRES_SQLITE),
+        "SELECT data #>> '{a}' FROM t -- it's\nLIMIT 5 OFFSET 0"
+    );
+    // MySQL: `5--3` is arithmetic, and `#` starts a comment.
+    let q = "SELECT 5--3 AS x FROM t LIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(q, 100, 1, MYSQL),
+        "SELECT 5--3 AS x FROM t LIMIT 5 OFFSET 0"
+    );
+    let q = "SELECT * FROM t # don't page\nLIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(q, 100, 1, MYSQL),
+        "SELECT * FROM t # don't page\nLIMIT 5 OFFSET 0"
+    );
 }
 
 #[test]
@@ -701,13 +1053,13 @@ fn test_build_paginated_query_multiline_comments_with_user_limit() {
 fn test_build_paginated_query_for_postgres_keeps_hash_operators_and_strips_semicolon() {
     let with_limit = "SELECT data #>> '{a}' FROM t LIMIT 5";
     assert_eq!(
-        build_paginated_query_for(with_limit, 100, 1, false, false),
+        build_paginated_query_for(with_limit, 100, 1, POSTGRES_SQLITE),
         "SELECT data #>> '{a}' FROM t LIMIT 5 OFFSET 0"
     );
 
     let with_semicolon = "SELECT data #>> '{a}' FROM t;";
     assert_eq!(
-        build_paginated_query_for(with_semicolon, 100, 1, false, false),
+        build_paginated_query_for(with_semicolon, 100, 1, POSTGRES_SQLITE),
         "SELECT data #>> '{a}' FROM t LIMIT 101 OFFSET 0"
     );
 }
@@ -716,31 +1068,118 @@ fn test_build_paginated_query_for_postgres_keeps_hash_operators_and_strips_semic
 fn test_build_paginated_query_for_postgres_sqlite_handles_unspaced_dash_comments() {
     let trailing_comment = "SELECT * FROM t --note";
     assert_eq!(
-        build_paginated_query_for(trailing_comment, 100, 1, false, false),
+        build_paginated_query_for(trailing_comment, 100, 1, POSTGRES_SQLITE),
         "SELECT * FROM t --note\nLIMIT 101 OFFSET 0"
     );
 
     let with_limit = "SELECT * FROM t LIMIT 5 --note";
     assert_eq!(
-        build_paginated_query_for(with_limit, 100, 1, false, false),
+        build_paginated_query_for(with_limit, 100, 1, POSTGRES_SQLITE),
         "SELECT * FROM t LIMIT 5 OFFSET 0"
     );
 
     let with_semicolon = "SELECT * FROM t; --note";
     assert_eq!(
-        build_paginated_query_for(with_semicolon, 100, 1, false, false),
+        build_paginated_query_for(with_semicolon, 100, 1, POSTGRES_SQLITE),
         "SELECT * FROM t LIMIT 101 OFFSET 0"
     );
 }
 
 #[test]
+fn test_build_paginated_query_for_postgres_sqlite_string_ending_in_backslash() {
+    let like_escape = r"SELECT id FROM files WHERE name LIKE '%\_%' ESCAPE '\' ORDER BY id LIMIT 3";
+    assert_eq!(
+        build_paginated_query_for(like_escape, 500, 1, POSTGRES_SQLITE),
+        r"SELECT id FROM files WHERE name LIKE '%\_%' ESCAPE '\' ORDER BY id LIMIT 3 OFFSET 0"
+    );
+
+    let path = r"SELECT id FROM files WHERE dir = 'C:\' ORDER BY id LIMIT 2;";
+    assert_eq!(
+        build_paginated_query_for(path, 500, 1, POSTGRES_SQLITE),
+        r"SELECT id FROM files WHERE dir = 'C:\' ORDER BY id LIMIT 2 OFFSET 0"
+    );
+
+    let trailing_comment = r"SELECT id FROM files WHERE dir <> 'C:\' ORDER BY id -- skip the root";
+    assert_eq!(
+        build_paginated_query_for(trailing_comment, 5, 2, POSTGRES_SQLITE),
+        "SELECT id FROM files WHERE dir <> 'C:\\' ORDER BY id -- skip the root\nLIMIT 6 OFFSET 5"
+    );
+
+    let e_string = r"SELECT E'it\'s LIMIT 5' FROM t LIMIT 50 -- cap";
+    assert_eq!(
+        build_paginated_query_for(e_string, 100, 1, POSTGRES_SQLITE),
+        r"SELECT E'it\'s LIMIT 5' FROM t LIMIT 50 OFFSET 0"
+    );
+
+    let comment_after_backslash = "SELECT id FROM files WHERE dir = 'C:\\' -- don't page\nLIMIT 4";
+    assert_eq!(
+        build_paginated_query_for(comment_after_backslash, 100, 1, POSTGRES_SQLITE),
+        "SELECT id FROM files WHERE dir = 'C:\\' -- don't page\nLIMIT 4 OFFSET 0"
+    );
+
+    let continued_e_string = "SELECT E'a'\n'it\\'s' LIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(continued_e_string, 100, 1, POSTGRES_SQLITE),
+        "SELECT E'a'\n'it\\'s' LIMIT 5 OFFSET 0"
+    );
+
+    let continued_e_string_comment = "SELECT E'a'\n'b\\'' -- it's\nLIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(continued_e_string_comment, 100, 1, POSTGRES_SQLITE),
+        "SELECT E'a'\n'b\\'' -- it's\nLIMIT 5 OFFSET 0"
+    );
+
+    let continued_e_string_line_comment =
+        "SELECT id, E'a' -- note\n'b\\'' AS s FROM files ORDER BY id LIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(continued_e_string_line_comment, 100, 1, POSTGRES_SQLITE),
+        "SELECT id, E'a' -- note\n'b\\'' AS s FROM files ORDER BY id LIMIT 5 OFFSET 0"
+    );
+
+    let continued_e_string_cr = "SELECT E'a'\r'it\\'s' LIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(continued_e_string_cr, 100, 1, POSTGRES_SQLITE),
+        "SELECT E'a'\r'it\\'s' LIMIT 5 OFFSET 0"
+    );
+
+    let same_line_is_not_continued = r"SELECT E'a', 'C:\' FROM t LIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(same_line_is_not_continued, 100, 1, POSTGRES_SQLITE),
+        r"SELECT E'a', 'C:\' FROM t LIMIT 5 OFFSET 0"
+    );
+
+    let plain_then_plain = "SELECT 'a'\n'C:\\' FROM t LIMIT 5";
+    assert_eq!(
+        build_paginated_query_for(plain_then_plain, 100, 1, POSTGRES_SQLITE),
+        "SELECT 'a'\n'C:\\' FROM t LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
+fn test_is_e_string() {
+    let at_quote = |sql: &str| {
+        let chars: Vec<(usize, char)> = sql.char_indices().collect();
+        let i = chars.iter().position(|&(_, ch)| ch == '\'').unwrap();
+        super::query::is_e_string(&chars, i)
+    };
+    assert!(at_quote(r"E'a\'b'"));
+    assert!(at_quote(r"SELECT e'a\'b'"));
+    assert!(at_quote(r"WHERE x=E'\n'"));
+    assert!(at_quote(r"(E'\t')"));
+    assert!(!at_quote(r"ESCAPE'\'"));
+    assert!(!at_quote(r"name'x'"));
+    assert!(!at_quote(r"col_e'x'"));
+    assert!(!at_quote("'plain'"));
+}
+
+#[test]
 fn test_build_paginated_query_for_mysql_preserves_hash_and_spaced_dash_comments() {
     assert_eq!(
-        build_paginated_query_for("SELECT * FROM t # note", 100, 1, true, true),
+        build_paginated_query_for("SELECT * FROM t # note", 100, 1, MYSQL),
         "SELECT * FROM t # note\nLIMIT 101 OFFSET 0"
     );
     assert_eq!(
-        build_paginated_query_for("SELECT 1--2;", 1, 1, true, true),
+        build_paginated_query_for("SELECT 1--2;", 1, 1, MYSQL),
         "SELECT 1--2 LIMIT 2 OFFSET 0"
     );
 }
@@ -1145,6 +1584,141 @@ fn transaction_effect_does_not_match_plpgsql_block_bodies() {
         transaction_effect("DO $$ BEGIN RAISE NOTICE 'hi'; END $$"),
         TransactionEffect::None
     );
+}
+
+/// The marker that says the reference system of a spatial column could not
+/// be read.
+mod unknown_srid_marker_tests {
+    use crate::drivers::common::{
+        contains_unknown_srid, full_type_has_unknown_srid, full_type_without_unknown_srid,
+        unknown_srid_error, SRID_UNKNOWN_MARKER, UNKNOWN_SRID_ERROR_CODE,
+    };
+
+    #[test]
+    fn the_marker_is_recognized() {
+        assert!(full_type_has_unknown_srid("point SRID unknown"));
+        assert!(full_type_has_unknown_srid("point srid unknown"));
+        assert!(!full_type_has_unknown_srid("point SRID 4326"));
+        assert!(!full_type_has_unknown_srid("point"));
+        // A member that says it is not the marker's own type.
+        assert!(!full_type_has_unknown_srid("enum('SRID unknown','none')"));
+    }
+
+    #[test]
+    fn the_marker_is_read_with_trailing_whitespace() {
+        // The frontend reads the marker the same way, so both sides agree on
+        // what carries it.
+        assert!(full_type_has_unknown_srid("point SRID unknown "));
+        assert!(full_type_has_unknown_srid("point SRID unknown\t"));
+        assert_eq!(full_type_without_unknown_srid("point SRID unknown "), "point");
+    }
+
+    #[test]
+    fn the_marker_is_stripped_before_a_statement() {
+        assert_eq!(full_type_without_unknown_srid("point SRID unknown"), "point");
+        assert_eq!(
+            full_type_without_unknown_srid("point SRID unknown"),
+            "point".to_string()
+        );
+        // A type that does not carry the marker is left alone.
+        assert_eq!(
+            full_type_without_unknown_srid("point SRID 4326"),
+            "point SRID 4326"
+        );
+        assert_eq!(full_type_without_unknown_srid("varchar(255)"), "varchar(255)");
+    }
+
+    #[test]
+    fn the_marker_is_not_a_declaration() {
+        // The marker must never be written back as a type.
+        assert!(!SRID_UNKNOWN_MARKER.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn the_marker_is_found_anywhere_in_a_statement() {
+        // A statement that carries the marker would write it to the database,
+        // so the marker is looked for in the whole statement, not only at the
+        // end of the type.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point SRID unknown NOT NULL"
+        ));
+        assert!(contains_unknown_srid("point SRID unknown"));
+        assert!(contains_unknown_srid("POINT SRID UNKNOWN"));
+        // A statement without the marker is left alone.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point SRID 4326 NOT NULL"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point NOT NULL"
+        ));
+    }
+
+    #[test]
+    fn a_member_that_says_the_marker_is_not_the_marker() {
+        // An ENUM or a SET may hold the words in a member: the marker belongs
+        // to the type in front of it, so such a type is not marked.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `e` enum('SRID unknown','none') NOT NULL"
+        ));
+        assert!(!contains_unknown_srid("set('SRID unknown','none')"));
+        // The words alone are not a marker either.
+        assert!(!contains_unknown_srid("SRID unknown"));
+        assert!(!contains_unknown_srid("a SRID unknowns"));
+    }
+
+    #[test]
+    fn the_words_in_a_quoted_literal_are_not_the_marker() {
+        // A comment may say the words without naming a reference system, so
+        // the statement is not refused for it.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` ADD COLUMN `c` VARCHAR(20) COMMENT 'the SRID unknown marker'"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` VARCHAR(20) COMMENT \"the SRID unknown marker\""
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'the SRID unknown marker'"
+        ));
+    }
+
+    #[test]
+    fn the_words_in_a_quoted_identifier_are_not_the_marker() {
+        // A table or column may be named after the words.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t SRID unknown` ADD COLUMN `c` INT"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c SRID unknown` INT"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown"
+        ));
+    }
+
+    #[test]
+    fn a_backslash_escapes_the_quote_of_a_literal() {
+        // A backslash escapes the character after it inside a literal, so the
+        // literal does not end at the escaped quote: the words after it are
+        // still inside the literal.
+        assert!(!contains_unknown_srid(
+            "CREATE TABLE `t` (`c` VARCHAR(20) COMMENT 'C:\\', `d` point SRID unknown)"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'C:\\path'"
+        ));
+    }
+
+    #[test]
+    fn the_error_carries_the_code_the_frontend_translates() {
+        let error = unknown_srid_error();
+        assert!(error.starts_with(UNKNOWN_SRID_ERROR_CODE));
+        // The code is what the frontend looks for, so it must not appear
+        // anywhere else in the message.
+        assert_eq!(error.matches(UNKNOWN_SRID_ERROR_CODE).count(), 1);
+    }
 }
 
 #[test]

@@ -1,6 +1,12 @@
 //! Connection-wide write policy shared by desktop, web and MCP.
 
 mod classification;
+mod unlock;
+
+pub use unlock::{
+    apply_active_unlock, current_caller, execute as temporary_write, is_allowed,
+    revoke_desktop_window, scope, Caller, WriteUnlockCommand, WriteUnlockStatus,
+};
 
 use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities};
 use crate::models::{ConnectionParams, QueryResult};
@@ -29,15 +35,26 @@ pub fn validate_support(
 }
 
 /// Resolve the saved policy rather than trusting flags supplied by a caller.
+///
+/// A temporary write grant for the current window is the only exception, and
+/// it never rewrites the saved connection. Callers outside that window,
+/// including MCP, still see the saved policy.
 pub fn ensure_writable(runtime: &RuntimeContext, connection_id: &str) -> Result<(), String> {
     let saved = super::connections::load_connections(&runtime.paths.connections_file())?
         .into_iter()
         .find(|connection| connection.id == connection_id)
         .ok_or_else(|| "Connection not found".to_string())?;
-    if saved.params.read_only {
+    if saved.params.read_only && !unlock::is_allowed(runtime, connection_id) {
         return Err(WRITE_BLOCKED.into());
     }
     Ok(())
+}
+
+pub fn connection_is_read_only(
+    params: &ConnectionParams,
+    capabilities: &DriverCapabilities,
+) -> bool {
+    params.read_only || capabilities.readonly
 }
 
 /// The policy decision for a query whose kind is already known (see
@@ -49,8 +66,12 @@ pub fn validate_kind(
     kind: &str,
 ) -> Result<(), String> {
     validate_support(params, capabilities)?;
-    if params.read_only && kind != "select" {
-        return Err(WRITE_BLOCKED.into());
+    if connection_is_read_only(params, capabilities) && kind != "select" {
+        return Err(if params.read_only {
+            WRITE_BLOCKED.into()
+        } else {
+            "This driver is read-only and cannot run this query.".into()
+        });
     }
     Ok(())
 }
@@ -66,7 +87,7 @@ pub async fn validate_query(
     let capabilities = &driver.manifest().capabilities;
     validate_support(params, capabilities)?;
     // A writable connection needs no verdict, and a plugin is not asked for one.
-    if !params.read_only {
+    if !connection_is_read_only(params, capabilities) {
         return Ok(());
     }
     validate_kind(

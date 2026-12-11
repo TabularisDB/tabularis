@@ -11,8 +11,21 @@ use crate::persistence;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, Window};
 use uuid::Uuid;
+
+pub(crate) fn in_caller_window<'a, R, T>(
+    window: &'a Window<R>,
+    work: impl std::future::Future<Output = T> + 'a,
+) -> impl std::future::Future<Output = T> + 'a
+where
+    R: Runtime,
+{
+    crate::application::read_only::scope(
+        crate::application::read_only::Caller::desktop(window.label().to_string()),
+        work,
+    )
+}
 
 #[tauri::command]
 pub async fn get_connection_metadata<R: Runtime>(
@@ -52,7 +65,12 @@ async fn execute_connection_command<R: Runtime>(
 #[tauri::command]
 pub async fn get_connections<R: Runtime>(app: AppHandle<R>) -> Result<serde_json::Value, String> {
     migrate_ssh_connections(&app).await.ok();
-    migrate_postgres_ssl_mode_spelling(&app).await.ok();
+    if let Err(e) = migrate_builtin_driver_ids(&app).await {
+        log::warn!("Driver-id migration failed: {e}");
+    }
+    if let Err(e) = migrate_postgres_ssl_mode_spelling(&app).await {
+        log::warn!("SSL-mode spelling migration failed: {e}");
+    }
     execute_connection_command(
         &app,
         crate::application::connections::ConnectionCommand::GetConnections,
@@ -65,7 +83,12 @@ pub async fn get_connections_with_groups<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<serde_json::Value, String> {
     migrate_ssh_connections(&app).await.ok();
-    migrate_postgres_ssl_mode_spelling(&app).await.ok();
+    if let Err(e) = migrate_builtin_driver_ids(&app).await {
+        log::warn!("Driver-id migration failed: {e}");
+    }
+    if let Err(e) = migrate_postgres_ssl_mode_spelling(&app).await {
+        log::warn!("SSL-mode spelling migration failed: {e}");
+    }
     execute_connection_command(
         &app,
         crate::application::connections::ConnectionCommand::GetConnectionsWithGroups,
@@ -126,7 +149,10 @@ pub async fn duplicate_connection<R: Runtime>(
 ) -> Result<serde_json::Value, String> {
     execute_connection_command(
         &app,
-        crate::application::connections::ConnectionCommand::DuplicateConnection { id },
+        crate::application::connections::ConnectionCommand::DuplicateConnection {
+            id,
+            allow_approval_override: true,
+        },
     )
     .await
 }
@@ -349,6 +375,67 @@ pub async fn create_connection_tag<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn list_credential_profiles<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<serde_json::Value, String> {
+    execute_connection_command(
+        &app,
+        crate::application::connections::ConnectionCommand::ListCredentialProfiles,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn create_credential_profile<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    username: String,
+    password: String,
+) -> Result<serde_json::Value, String> {
+    execute_connection_command(
+        &app,
+        crate::application::connections::ConnectionCommand::CreateCredentialProfile {
+            name,
+            username,
+            password,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn update_credential_profile<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+    name: String,
+    username: String,
+    password: Option<String>,
+) -> Result<serde_json::Value, String> {
+    execute_connection_command(
+        &app,
+        crate::application::connections::ConnectionCommand::UpdateCredentialProfile {
+            id,
+            name,
+            username,
+            password,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_credential_profile<R: Runtime>(
+    app: AppHandle<R>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    execute_connection_command(
+        &app,
+        crate::application::connections::ConnectionCommand::DeleteCredentialProfile { id },
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn update_connection_tag<R: Runtime>(
     app: AppHandle<R>,
     id: String,
@@ -478,6 +565,11 @@ fn lookup_saved_connection<R: Runtime>(
 /// SSH secrets, connection URI) but without plugin-owned secrets. Used by the
 /// edit modal and by the Test Connection / Load Databases flows, which resolve
 /// plugin secrets themselves once the pending changes are known.
+///
+/// A referenced credential profile is deliberately left unresolved: the
+/// reference is kept and the password stays `None`, matching the web transport,
+/// so a missing profile secret can never fail the edit form. Execution reads go
+/// through [`find_connection_by_id`], which resolves the profile.
 pub fn find_connection_metadata_by_id<R: Runtime>(
     app: &AppHandle<R>,
     id: &str,
@@ -487,17 +579,23 @@ pub fn find_connection_metadata_by_id<R: Runtime>(
     let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
     restore_runtime_connection_uri(&cache, &conn.id, &mut conn.params)?;
 
+    let has_profile = conn.params.credential_profile_id.is_some();
     // Load passwords from keychain via the in-memory cache (warm hit = lookup,
     // cold miss = keychain call + cache). Skip IAM-auth connections: their
     // 15-min tokens must come from the `password` field, never the keychain,
     // so a stale token from an older release can't be surfaced in the modal.
+    // A referenced credential profile owns the DB password: the connection's own
+    // keychain entry is skipped here, and the profile is resolved on the
+    // execution path (`find_connection_by_id`) rather than on this metadata read.
     if conn.params.save_in_keychain.unwrap_or(false) && !conn.params.use_iam_auth.unwrap_or(false) {
-        match credential_cache::get_db_password_cached(&cache, &conn.id) {
-            Ok(pwd) => conn.params.password = Some(pwd),
-            Err(e) => eprintln!(
-                "[Keyring Error] Failed to get DB password for {}: {}",
-                conn.id, e
-            ),
+        if !has_profile {
+            match credential_cache::get_db_password_cached(&cache, &conn.id) {
+                Ok(pwd) => conn.params.password = Some(pwd),
+                Err(e) => eprintln!(
+                    "[Keyring Error] Failed to get DB password for {}: {}",
+                    conn.id, e
+                ),
+            }
         }
         if conn.params.ssh_enabled.unwrap_or(false) {
             if let Ok(ssh_pwd) = credential_cache::get_ssh_password_cached(&cache, &conn.id) {
@@ -519,26 +617,32 @@ pub fn find_connection_metadata_by_id<R: Runtime>(
 }
 
 /// Load a connection for driver execution. Unlike the metadata/edit path,
-/// this resolves plugin-owned secrets into `params.extra` only in memory.
+/// this resolves the referenced credential profile and hydrates plugin-owned
+/// secrets into `params.extra` only in memory.
 pub fn find_connection_by_id<R: Runtime>(
     app: &AppHandle<R>,
     id: &str,
 ) -> Result<SavedConnection, String> {
     let mut conn = find_connection_metadata_by_id(app, id)?;
+    if conn.params.credential_profile_id.is_some() {
+        let runtime = app.state::<crate::runtime::RuntimeContext>();
+        let file = persistence::load_connections_file(&runtime.paths.connections_file())?;
+        crate::application::connections::resolve_credential_profile(
+            &mut conn.params,
+            &file.credential_profiles,
+            |profile_id| {
+                runtime
+                    .secrets
+                    .get(&crate::application::connections::profile_db_secret_account(
+                        profile_id,
+                    ))
+            },
+        )
+        .map_err(|error| format!("Failed to load connection '{id}': {error}"))?;
+    }
     let cache = app.state::<std::sync::Arc<crate::credential_cache::CredentialCache>>();
     crate::plugin_secrets::hydrate_connection(&cache, &mut conn);
     Ok(conn)
-}
-
-pub(crate) fn save_connections_and_invalidate<R: Runtime>(
-    app: &AppHandle<R>,
-    path: &std::path::Path,
-    file: &crate::models::ConnectionsFile,
-) -> Result<(), String> {
-    persistence::save_connections_file(path, file)?;
-    app.state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>()
-        .invalidate();
-    Ok(())
 }
 
 #[tauri::command]
@@ -585,6 +689,7 @@ pub async fn set_selected_databases<R: Runtime>(
 ) -> Result<(), String> {
     crate::application::connections::set_selected_databases(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         &connection_id,
         databases,
     )
@@ -635,18 +740,22 @@ pub async fn get_routine_parameters<R: Runtime>(
 
 #[tauri::command]
 pub async fn routine_debug<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     version: u32,
     command: crate::routine_debug::DebugCommand,
 ) -> Result<crate::routine_debug::DebugResponse, String> {
-    crate::application::routine_debug::execute(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        version,
-        command,
-    )
+    in_caller_window(&window, async move {
+        crate::application::routine_debug::execute(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            version,
+            command,
+        )
+        .await
+    })
     .await
 }
 
@@ -775,6 +884,7 @@ pub async fn get_routine_edit_script<R: Runtime>(
 
 #[tauri::command]
 pub async fn drop_routine<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     routine_name: String,
@@ -783,16 +893,19 @@ pub async fn drop_routine<R: Runtime>(
     database: Option<String>,
     identity_args: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_routine(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        routine_name,
-        routine_type,
-        schema,
-        database,
-        identity_args,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_routine(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            routine_name,
+            routine_type,
+            schema,
+            database,
+            identity_args,
+        )
+        .await
+    })
     .await
 }
 
@@ -820,129 +933,139 @@ async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
         return Ok(()); // Nothing to migrate
     }
 
-    // Load connections using persistence (handles both old and new formats)
-    let mut conn_file = persistence::load_connections_file(&conn_path)?;
-    let connections = &conn_file.connections;
-
-    // Check if any connections have old embedded SSH params
-    let needs_migration = connections
-        .iter()
-        .any(|c| c.params.ssh_enabled.unwrap_or(false) && c.params.ssh_connection_id.is_none());
-
-    if !needs_migration {
-        return Ok(()); // No migration needed
-    }
-
-    eprintln!("[Migration] Starting SSH connections migration...");
-
     let ssh_path = get_ssh_config_path(app)?;
-    let mut ssh_connections: Vec<SshConnection> = if ssh_path.exists() {
-        let ssh_content = fs::read_to_string(&ssh_path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&ssh_content).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let migrated_ssh_count = persistence::with_connections_file_exclusive(|| {
+        // Load connections using persistence (handles both old and new formats)
+        let mut conn_file = persistence::read_connections_file(&conn_path)?;
 
-    let mut migrated_connections = Vec::new();
-    let mut ssh_connection_map: HashMap<String, String> = HashMap::new(); // (ssh_key -> ssh_id)
+        // Check if any connections have old embedded SSH params
+        let needs_migration = conn_file
+            .connections
+            .iter()
+            .any(|c| c.params.ssh_enabled.unwrap_or(false) && c.params.ssh_connection_id.is_none());
 
-    for mut conn in conn_file.connections.clone() {
-        if conn.params.ssh_enabled.unwrap_or(false) && conn.params.ssh_connection_id.is_none() {
-            // Extract SSH params
-            if let (Some(host), Some(user)) = (&conn.params.ssh_host, &conn.params.ssh_user) {
-                let port = conn.params.ssh_port.unwrap_or(22);
-                let key_file = conn.params.ssh_key_file.clone().unwrap_or_default();
-
-                // Create unique key for this SSH config
-                let ssh_key = format!("{}:{}:{}:{}", host, port, user, key_file);
-
-                // Check if we already created an SSH connection for this config
-                let ssh_id = if let Some(existing_id) = ssh_connection_map.get(&ssh_key) {
-                    existing_id.clone()
-                } else {
-                    // Create new SSH connection
-                    let new_ssh_id = Uuid::new_v4().to_string();
-                    let ssh_name = format!("{}@{}", user, host);
-
-                    // Migrate credentials from connection keychain to SSH keychain
-                    if conn.params.save_in_keychain.unwrap_or(false) {
-                        if let Ok(ssh_pwd) = keychain_utils::get_ssh_password(&conn.id, &conn.name)
-                        {
-                            if !ssh_pwd.trim().is_empty() {
-                                keychain_utils::set_ssh_password(&new_ssh_id, &ssh_pwd).ok();
-                            }
-                        }
-                        if let Ok(ssh_pass) =
-                            keychain_utils::get_ssh_key_passphrase(&conn.id, &conn.name)
-                        {
-                            if !ssh_pass.trim().is_empty() {
-                                keychain_utils::set_ssh_key_passphrase(&new_ssh_id, &ssh_pass).ok();
-                            }
-                        }
-                    }
-
-                    let new_ssh_conn = SshConnection {
-                        id: new_ssh_id.clone(),
-                        name: ssh_name,
-                        host: host.clone(),
-                        port,
-                        user: user.clone(),
-                        auth_type: Some(if !key_file.is_empty() {
-                            "ssh_key".to_string()
-                        } else {
-                            "password".to_string()
-                        }),
-                        password: None,
-                        key_file: if key_file.is_empty() {
-                            None
-                        } else {
-                            Some(key_file.clone())
-                        },
-                        key_passphrase: None,
-                        allow_passphrase_prompt: None,
-                        save_in_keychain: conn.params.save_in_keychain,
-                    };
-
-                    ssh_connections.push(new_ssh_conn);
-                    ssh_connection_map.insert(ssh_key, new_ssh_id.clone());
-                    new_ssh_id
-                };
-
-                // Update connection to reference the SSH connection
-                conn.params.ssh_connection_id = Some(ssh_id);
-                // Clear old embedded SSH params
-                conn.params.ssh_host = None;
-                conn.params.ssh_port = None;
-                conn.params.ssh_user = None;
-                conn.params.ssh_password = None;
-                conn.params.ssh_key_file = None;
-                conn.params.ssh_key_passphrase = None;
-            }
+        if !needs_migration {
+            return Ok(None);
         }
 
-        migrated_connections.push(conn);
+        eprintln!("[Migration] Starting SSH connections migration...");
+
+        let mut ssh_connections: Vec<SshConnection> = if ssh_path.exists() {
+            let ssh_content = fs::read_to_string(&ssh_path).map_err(|e| e.to_string())?;
+            serde_json::from_str(&ssh_content).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        let mut migrated_connections = Vec::new();
+        let mut ssh_connection_map: HashMap<String, String> = HashMap::new(); // (ssh_key -> ssh_id)
+
+        for mut conn in conn_file.connections.clone() {
+            if conn.params.ssh_enabled.unwrap_or(false) && conn.params.ssh_connection_id.is_none() {
+                // Extract SSH params
+                if let (Some(host), Some(user)) = (&conn.params.ssh_host, &conn.params.ssh_user) {
+                    let port = conn.params.ssh_port.unwrap_or(22);
+                    let key_file = conn.params.ssh_key_file.clone().unwrap_or_default();
+
+                    // Create unique key for this SSH config
+                    let ssh_key = format!("{}:{}:{}:{}", host, port, user, key_file);
+
+                    // Check if we already created an SSH connection for this config
+                    let ssh_id = if let Some(existing_id) = ssh_connection_map.get(&ssh_key) {
+                        existing_id.clone()
+                    } else {
+                        // Create new SSH connection
+                        let new_ssh_id = Uuid::new_v4().to_string();
+                        let ssh_name = format!("{}@{}", user, host);
+
+                        // Migrate credentials from connection keychain to SSH keychain
+                        if conn.params.save_in_keychain.unwrap_or(false) {
+                            if let Ok(ssh_pwd) =
+                                keychain_utils::get_ssh_password(&conn.id, &conn.name)
+                            {
+                                if !ssh_pwd.trim().is_empty() {
+                                    keychain_utils::set_ssh_password(&new_ssh_id, &ssh_pwd).ok();
+                                }
+                            }
+                            if let Ok(ssh_pass) =
+                                keychain_utils::get_ssh_key_passphrase(&conn.id, &conn.name)
+                            {
+                                if !ssh_pass.trim().is_empty() {
+                                    keychain_utils::set_ssh_key_passphrase(&new_ssh_id, &ssh_pass)
+                                        .ok();
+                                }
+                            }
+                        }
+
+                        let new_ssh_conn = SshConnection {
+                            id: new_ssh_id.clone(),
+                            name: ssh_name,
+                            host: host.clone(),
+                            port,
+                            user: user.clone(),
+                            auth_type: Some(if !key_file.is_empty() {
+                                "ssh_key".to_string()
+                            } else {
+                                "password".to_string()
+                            }),
+                            password: None,
+                            key_file: if key_file.is_empty() {
+                                None
+                            } else {
+                                Some(key_file.clone())
+                            },
+                            key_passphrase: None,
+                            allow_passphrase_prompt: None,
+                            save_in_keychain: conn.params.save_in_keychain,
+                        };
+
+                        ssh_connections.push(new_ssh_conn);
+                        ssh_connection_map.insert(ssh_key, new_ssh_id.clone());
+                        new_ssh_id
+                    };
+
+                    // Update connection to reference the SSH connection
+                    conn.params.ssh_connection_id = Some(ssh_id);
+                    // Clear old embedded SSH params
+                    conn.params.ssh_host = None;
+                    conn.params.ssh_port = None;
+                    conn.params.ssh_user = None;
+                    conn.params.ssh_password = None;
+                    conn.params.ssh_key_file = None;
+                    conn.params.ssh_key_passphrase = None;
+                }
+            }
+
+            migrated_connections.push(conn);
+        }
+
+        // Save migrated SSH connections
+        let ssh_json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
+        persistence::write_private_file(&ssh_path, ssh_json)?;
+
+        // Save migrated connections using new format (preserving groups)
+        conn_file.connections = migrated_connections;
+        persistence::write_connections_file(&conn_path, &conn_file)?;
+
+        Ok(Some(ssh_connections.len()))
+    })?;
+
+    if let Some(count) = migrated_ssh_count {
+        app.state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>()
+            .invalidate();
+        eprintln!(
+            "[Migration] Successfully migrated {} SSH connections",
+            count
+        );
     }
 
-    // Save migrated SSH connections
-    let ssh_json = serde_json::to_string_pretty(&ssh_connections).map_err(|e| e.to_string())?;
-    persistence::write_private_file(&ssh_path, ssh_json)?;
-
-    // Save migrated connections using new format (preserving groups)
-    conn_file.connections = migrated_connections;
-    save_connections_and_invalidate(app, &conn_path, &conn_file)?;
-
-    eprintln!(
-        "[Migration] Successfully migrated {} SSH connections",
-        ssh_connections.len()
-    );
     Ok(())
 }
 
 /// Migrates already-persisted `ssl_mode` values on postgres-dialect
-/// connections (driver id other than the builtin `"postgres"`) from the
-/// stale MySQL-style spelling to the Postgres-style spelling the plugin
-/// actually understands. Idempotent — a no-op once every affected
-/// connection has been rewritten. See
+/// connections from the stale MySQL-style spelling to the Postgres-style
+/// spelling the plugin actually understands. Idempotent — a no-op once
+/// every affected connection has been rewritten. See
 /// `connection_migrations::migrate_postgres_ssl_mode_spelling_at_path` for
 /// the full rationale, including the concurrency guard against a race with
 /// the `--mcp` process's own call to the same function.
@@ -951,6 +1074,31 @@ async fn migrate_postgres_ssl_mode_spelling<R: Runtime>(app: &AppHandle<R>) -> R
     let migrated =
         crate::connection_migrations::migrate_postgres_ssl_mode_spelling_at_path(&conn_path)
             .await?;
+    if migrated {
+        app.state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>()
+            .invalidate();
+    }
+    Ok(())
+}
+
+/// Force-migrates saved connections still on the built-in `"postgres"` driver
+/// to the `"postgresql"` plugin, now that the built-in driver is being
+/// removed. Runs automatically at launch (no dismissible nudge, no undo) so
+/// no saved connection is left pointing at a driver id that no longer
+/// resolves. See `connection_migrations::migrate_builtin_driver_ids_at_path`
+/// for the full rationale, including the concurrency guard.
+async fn migrate_builtin_driver_ids<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let conn_path = get_config_path(app)?;
+    let plugins_dir = app
+        .state::<crate::runtime::RuntimeContext>()
+        .paths
+        .plugins_dir();
+    let usable = crate::plugins::force_install::usable_replacement_plugins(&plugins_dir).await;
+    let migrated =
+        crate::connection_migrations::migrate_builtin_driver_ids_when(&conn_path, |plugin_id| {
+            usable.iter().any(|id| id == plugin_id)
+        })
+        .await?;
     if migrated {
         app.state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>()
             .invalidate();
@@ -1314,6 +1462,7 @@ pub async fn get_indexes<R: Runtime>(
 
 #[tauri::command]
 pub async fn delete_record<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -1321,20 +1470,24 @@ pub async fn delete_record<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
-    crate::application::records::delete_record(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        pk_map,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::records::delete_record(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            pk_map,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn update_record<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -1344,17 +1497,20 @@ pub async fn update_record<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
-    crate::application::records::update_record(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        pk_map,
-        col_name,
-        new_val,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::records::update_record(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            pk_map,
+            col_name,
+            new_val,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1462,6 +1618,7 @@ pub async fn load_blob_from_file<R: Runtime>(
 
 #[tauri::command]
 pub async fn insert_record<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -1469,15 +1626,18 @@ pub async fn insert_record<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
-    crate::application::records::insert_record(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        data,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::records::insert_record(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            data,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1491,6 +1651,7 @@ pub async fn cancel_query(
 
 #[tauri::command]
 pub async fn execute_query<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     state: State<'_, std::sync::Arc<QueryCancellationState>>,
     connection_id: String,
@@ -1501,19 +1662,22 @@ pub async fn execute_query<R: Runtime>(
     database: Option<String>,
     session_id: Option<String>,
 ) -> Result<QueryResult, String> {
-    crate::application::queries::execute_query(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        &state,
-        crate::application::queries::QueryRequestScope::DESKTOP,
-        crate::application::queries::QueryResponsePolicy::Unbounded,
-        connection_id,
-        query,
-        limit,
-        page,
-        schema,
-        session_id,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::queries::execute_query(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &state,
+            crate::application::queries::QueryRequestScope::DESKTOP,
+            crate::application::queries::QueryResponsePolicy::Unbounded,
+            connection_id,
+            query,
+            limit,
+            page,
+            schema,
+            session_id,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1575,6 +1739,7 @@ pub async fn release_query_session<R: Runtime>(
 /// `Vec` is still returned at the end for final reconciliation / fallback.
 #[tauri::command]
 pub async fn execute_query_batch<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     state: State<'_, std::sync::Arc<QueryCancellationState>>,
     connection_id: String,
@@ -1586,25 +1751,29 @@ pub async fn execute_query_batch<R: Runtime>(
     batch_id: Option<String>,
     session_id: Option<String>,
 ) -> Result<Vec<BatchStatementResult>, String> {
-    crate::application::queries::execute_query_batch(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        &state,
-        crate::application::queries::QueryRequestScope::DESKTOP,
-        crate::application::queries::QueryResponsePolicy::Unbounded,
-        connection_id,
-        queries,
-        limit,
-        page,
-        schema,
-        session_id,
-        batch_id,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::queries::execute_query_batch(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &state,
+            crate::application::queries::QueryRequestScope::DESKTOP,
+            crate::application::queries::QueryResponsePolicy::Unbounded,
+            connection_id,
+            queries,
+            limit,
+            page,
+            schema,
+            session_id,
+            batch_id,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn explain_query_plan<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     state: State<'_, std::sync::Arc<QueryCancellationState>>,
     connection_id: String,
@@ -1613,16 +1782,19 @@ pub async fn explain_query_plan<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<ExplainQueryOutput, String> {
-    crate::application::queries::explain_query_plan(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        &state,
-        crate::application::queries::QueryRequestScope::DESKTOP,
-        connection_id,
-        query,
-        analyze,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::queries::explain_query_plan(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &state,
+            crate::application::queries::QueryRequestScope::DESKTOP,
+            connection_id,
+            query,
+            analyze,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1651,6 +1823,7 @@ pub async fn preview_dml_changes<R: Runtime>(
 
 #[tauri::command]
 pub async fn count_query<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     query: String,
@@ -1658,15 +1831,71 @@ pub async fn count_query<R: Runtime>(
     database: Option<String>,
     session_id: Option<String>,
 ) -> Result<u64, String> {
-    crate::application::queries::count_query(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        connection_id,
-        query,
-        schema,
-        session_id,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::queries::count_query(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            connection_id,
+            query,
+            schema,
+            session_id,
+            database,
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn grant_temporary_writes<R: Runtime>(
+    window: Window<R>,
+    app: AppHandle<R>,
+    connection_id: String,
+    minutes: u64,
+) -> Result<crate::application::read_only::WriteUnlockStatus, String> {
+    in_caller_window(&window, async move {
+        crate::application::read_only::temporary_write(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &connection_id,
+            crate::application::read_only::WriteUnlockCommand::Grant { minutes },
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn lock_temporary_writes<R: Runtime>(
+    window: Window<R>,
+    app: AppHandle<R>,
+    connection_id: String,
+    rollback: bool,
+) -> Result<crate::application::read_only::WriteUnlockStatus, String> {
+    in_caller_window(&window, async move {
+        crate::application::read_only::temporary_write(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &connection_id,
+            crate::application::read_only::WriteUnlockCommand::Lock { rollback },
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn temporary_write_status<R: Runtime>(
+    window: Window<R>,
+    app: AppHandle<R>,
+    connection_id: String,
+) -> Result<crate::application::read_only::WriteUnlockStatus, String> {
+    in_caller_window(&window, async move {
+        crate::application::read_only::temporary_write(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            &connection_id,
+            crate::application::read_only::WriteUnlockCommand::Status,
+        )
+        .await
+    })
     .await
 }
 
@@ -1844,6 +2073,7 @@ pub async fn get_view_definition<R: Runtime>(
 
 #[tauri::command]
 pub async fn create_view<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     view_name: String,
@@ -1851,20 +2081,24 @@ pub async fn create_view<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::create_view(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        view_name,
-        definition,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::create_view(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            view_name,
+            definition,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn alter_view<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     view_name: String,
@@ -1872,34 +2106,41 @@ pub async fn alter_view<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::alter_view(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        view_name,
-        definition,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::alter_view(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            view_name,
+            definition,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn drop_view<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     view_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_view(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        view_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_view(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            view_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -1979,20 +2220,24 @@ pub async fn get_materialized_view_definition<R: Runtime>(
 
 #[tauri::command]
 pub async fn refresh_materialized_view<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     view_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::refresh_materialized_view(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        view_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::refresh_materialized_view(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            view_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -2036,25 +2281,30 @@ pub async fn get_trigger_definition<R: Runtime>(
 
 #[tauri::command]
 pub async fn create_trigger<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     trigger_sql: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::create_trigger(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        trigger_sql,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::create_trigger(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            trigger_sql,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn drop_trigger<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     trigger_name: String,
@@ -2062,15 +2312,18 @@ pub async fn drop_trigger<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_trigger(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        trigger_name,
-        table_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_trigger(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            trigger_name,
+            table_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
@@ -2100,6 +2353,49 @@ pub async fn get_db_users<R: Runtime>(
 }
 
 #[tauri::command]
+pub async fn list_server_sessions<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+) -> Result<Vec<crate::models::ServerSession>, String> {
+    crate::application::database_objects::list_server_sessions(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_server_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::database_objects::cancel_server_session(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        session_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn terminate_server_session<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    session_id: String,
+) -> Result<(), String> {
+    crate::application::database_objects::terminate_server_session(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        &connection_id,
+        session_id,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_db_user_grants<R: Runtime>(
     app: AppHandle<R>,
     connection_id: String,
@@ -2118,56 +2414,70 @@ pub async fn get_db_user_grants<R: Runtime>(
 
 #[tauri::command]
 pub async fn create_db_user<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
     password: String,
+    login: Option<bool>,
 ) -> Result<(), String> {
-    crate::application::database_objects::create_db_user(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        user,
-        host,
-        password,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::create_db_user(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            user,
+            host,
+            password,
+            login,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn drop_db_user<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_db_user(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        user,
-        host,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_db_user(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            user,
+            host,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn set_db_user_password<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
     password: String,
 ) -> Result<(), String> {
-    crate::application::database_objects::set_db_user_password(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        user,
-        host,
-        password,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::set_db_user_password(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            user,
+            host,
+            password,
+        )
+        .await
+    })
     .await
 }
 
@@ -2189,27 +2499,34 @@ pub async fn get_db_user_privileges<R: Runtime>(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_db_user_privileges<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     user: String,
     host: String,
     database: Option<String>,
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
 ) -> Result<(), String> {
-    crate::application::database_objects::apply_db_user_privileges(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        user,
-        host,
-        database,
-        table,
-        privileges,
-        grant,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::apply_db_user_privileges(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            user,
+            host,
+            database,
+            schema,
+            table,
+            privileges,
+            grant,
+        )
+        .await
+    })
     .await
 }
 
@@ -2399,6 +2716,7 @@ pub async fn get_drop_table_sql<R: Runtime>(
 
 #[tauri::command]
 pub async fn drop_index_action<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -2406,20 +2724,24 @@ pub async fn drop_index_action<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_index(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        index_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_index(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            index_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 
 #[tauri::command]
 pub async fn drop_foreign_key_action<R: Runtime>(
+    window: Window<R>,
     app: AppHandle<R>,
     connection_id: String,
     table: String,
@@ -2427,15 +2749,18 @@ pub async fn drop_foreign_key_action<R: Runtime>(
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<(), String> {
-    crate::application::database_objects::drop_foreign_key(
-        &app.state::<crate::runtime::RuntimeContext>(),
-        None,
-        &connection_id,
-        table,
-        fk_name,
-        schema,
-        database,
-    )
+    in_caller_window(&window, async move {
+        crate::application::database_objects::drop_foreign_key(
+            &app.state::<crate::runtime::RuntimeContext>(),
+            None,
+            &connection_id,
+            table,
+            fk_name,
+            schema,
+            database,
+        )
+        .await
+    })
     .await
 }
 

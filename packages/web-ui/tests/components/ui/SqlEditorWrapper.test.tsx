@@ -15,6 +15,7 @@ interface MonacoEditorMockProps {
         minimap?: {enabled?: boolean};
         acceptSuggestionOnEnter?: string;
         folding?: boolean;
+        glyphMargin?: boolean;
         showFoldingControls?: string;
         renderControlCharacters?: boolean;
         renderWhitespace?: string;
@@ -35,6 +36,12 @@ const monacoRenderState = vi.hoisted(() => ({
 const registerSqlFoldingProviderMock = vi.hoisted(() => vi.fn());
 const setSqlFoldingDialectMock = vi.hoisted(() => vi.fn());
 const installSqlFoldPreviewMock = vi.hoisted(() => vi.fn(() => ({dispose: vi.fn()})));
+const statementRunButtonsDisposeMock = vi.hoisted(() => vi.fn());
+const installStatementRunButtonsMock = vi.hoisted(() =>
+    vi.fn((_editor: unknown, _monaco: unknown, _options: unknown) => ({
+        dispose: statementRunButtonsDisposeMock,
+    })),
+);
 const matchesShortcutMock = vi.hoisted(() =>
     vi.fn<(event: KeyboardEvent, id: string) => boolean>(),
 );
@@ -68,6 +75,7 @@ vi.mock('@/components/ui/LazyMonaco', async () => {
                     data-minimap={String(options?.minimap?.enabled)}
                     data-accept-suggestion-on-enter={options?.acceptSuggestionOnEnter}
                     data-folding={String(options?.folding)}
+                    data-glyph-margin={String(options?.glyphMargin)}
                     data-folding-controls={options?.showFoldingControls}
                     data-render-control-characters={String(options?.renderControlCharacters)}
                     data-render-whitespace={options?.renderWhitespace}
@@ -111,6 +119,10 @@ vi.mock('@/utils/sqlFolding', () => ({
 
 vi.mock('@/utils/sqlFoldPreview', () => ({
     installSqlFoldPreview: installSqlFoldPreviewMock,
+}));
+
+vi.mock('@/utils/sqlStatementRunButtons', () => ({
+    installStatementRunButtons: installStatementRunButtonsMock,
 }));
 
 // Mock monaco KeyMod and KeyCode
@@ -772,6 +784,85 @@ describe('SqlEditorWrapper', () => {
         expect(installSqlFoldPreviewMock).toHaveBeenCalledOnce();
     });
 
+    describe('statement run buttons', () => {
+        it('installs gutter buttons that run through onRunStatement', () => {
+            const onRunStatement = vi.fn();
+            render(
+                <SqlEditorWrapper
+                    initialValue="SELECT 1;"
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    dialect="postgres"
+                    onRunStatement={onRunStatement}
+                />,
+                {wrapper},
+            );
+            expect(screen.getByTestId('monaco-editor')).toHaveAttribute(
+                'data-glyph-margin',
+                'true',
+            );
+
+            mountCapturedEditor();
+
+            expect(installStatementRunButtonsMock).toHaveBeenCalledOnce();
+            const options = installStatementRunButtonsMock.mock.calls[0][2] as {
+                onRun: (sql: string) => void;
+                getDialect: () => unknown;
+                getLabel: (line: number) => string;
+                getTooltip: () => string;
+            };
+            expect(options.getDialect()).toBe('postgres');
+            expect(options.getLabel(3)).toBe('editor.runStatementOnLine');
+            expect(options.getTooltip()).toBe('editor.runStatementGutterTooltip');
+            options.onRun('SELECT 1');
+            expect(onRunStatement).toHaveBeenCalledExactlyOnceWith('SELECT 1');
+            expect(mockOnRun).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['without onRunStatement', {dialect: 'postgres'}],
+            ['without a dialect', {onRunStatement: vi.fn()}],
+        ])('keeps the gutter empty %s', (_name, props) => {
+            render(
+                <SqlEditorWrapper
+                    initialValue="SELECT 1;"
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    {...props}
+                />,
+                {wrapper},
+            );
+            expect(screen.getByTestId('monaco-editor')).toHaveAttribute(
+                'data-glyph-margin',
+                'false',
+            );
+            mountCapturedEditor();
+            expect(installStatementRunButtonsMock).not.toHaveBeenCalled();
+        });
+
+        it('removes the buttons when the setting turns them off', () => {
+            const props = {
+                initialValue: 'SELECT 1;',
+                onChange: mockOnChange,
+                onRun: mockOnRun,
+                dialect: 'postgres',
+            };
+            const {rerender} = render(<SqlEditorWrapper {...props} onRunStatement={vi.fn()} />, {
+                wrapper,
+            });
+            mountCapturedEditor();
+            expect(installStatementRunButtonsMock).toHaveBeenCalledOnce();
+
+            rerender(<SqlEditorWrapper {...props} onRunStatement={undefined} />);
+
+            expect(statementRunButtonsDisposeMock).toHaveBeenCalledOnce();
+            expect(screen.getByTestId('monaco-editor')).toHaveAttribute(
+                'data-glyph-margin',
+                'false',
+            );
+        });
+    });
+
     it('renders editor component', async () => {
         render(
             <SqlEditorWrapper
@@ -996,6 +1087,53 @@ describe('SqlEditorWrapper', () => {
         expect(event.stopPropagation).toHaveBeenCalledOnce();
         expect(togglePaletteMock).toHaveBeenCalledWith('actions');
         expect(trigger).not.toHaveBeenCalled();
+    });
+
+    describe('Run statement and move to next shortcut', () => {
+        const pressRunAndAdvance = (onRunStatementAndAdvance?: () => void) => {
+            matchesShortcutMock.mockImplementation(
+                (_event, id) => id === 'run_statement_and_advance',
+            );
+            render(
+                <SqlEditorWrapper
+                    initialValue=""
+                    onChange={mockOnChange}
+                    onRun={mockOnRun}
+                    onRunStatementAndAdvance={onRunStatementAndAdvance}
+                    editorKey="run-and-advance"
+                />,
+                {wrapper},
+            );
+            const {keyDownHandlers} = mountCapturedEditor();
+            const event = {
+                browserEvent: new KeyboardEvent('keydown', {
+                    key: 'Enter',
+                    shiftKey: true,
+                    altKey: true,
+                }),
+                preventDefault: vi.fn(),
+                stopPropagation: vi.fn(),
+            };
+            keyDownHandlers[0](event);
+            return event;
+        };
+
+        it('calls the handler and keeps the key from Monaco', () => {
+            const onRunStatementAndAdvance = vi.fn();
+            const event = pressRunAndAdvance(onRunStatementAndAdvance);
+
+            expect(onRunStatementAndAdvance).toHaveBeenCalledOnce();
+            expect(event.preventDefault).toHaveBeenCalledOnce();
+            expect(event.stopPropagation).toHaveBeenCalledOnce();
+            expect(mockOnRun).not.toHaveBeenCalled();
+        });
+
+        it('leaves the key to Monaco in editors without the handler', () => {
+            const event = pressRunAndAdvance();
+
+            expect(event.preventDefault).not.toHaveBeenCalled();
+            expect(event.stopPropagation).not.toHaveBeenCalled();
+        });
     });
 
     it('leaves the unified palette shortcut available to Monaco chords', () => {
