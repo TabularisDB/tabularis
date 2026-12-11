@@ -145,6 +145,7 @@ vi.mock('@monaco-editor/react', () => ({
 vi.mock('lucide-react', () => ({
     LayoutDashboard: () => null,
     GitBranch: () => null,
+    GitCommitHorizontal: () => null,
     Brain: () => null,
     Users: () => null,
     ShieldCheck: () => null,

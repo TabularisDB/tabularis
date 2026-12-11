@@ -9,6 +9,7 @@ import {getAdjacentTabGap} from '@/utils/tabDnd';
 import {createNotebook, flushAllPendingSaves, setNotebookState} from '@/utils/notebookStore';
 import {registerPendingEditorFlush} from '@/utils/pendingEditorChanges';
 import {DatabaseContext} from '@/contexts/DatabaseContext';
+import {TransactionGuardContext} from '@/contexts/TransactionGuardContext';
 import {invoke} from '@tauri-apps/api/core';
 import React from 'react';
 import type {TableSchema} from '@/types/editor';
@@ -703,6 +704,132 @@ describe('EditorProvider', () => {
 
         expect(result.current.tabs[0].title).toBe('Updated Title');
         expect(result.current.tabs[0].query).toBe('SELECT * FROM users');
+    });
+
+    it('keeps the tab the user selected while a guarded close waited', () => {
+        let proceed = () => {};
+        const guard = {
+            guardTabs: (_tabs: unknown, next: () => void) => {
+                proceed = next;
+            },
+            guardConnection: (_connectionId: string, next: () => void) => next(),
+        };
+        const editor = createWrapper('conn-1');
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(
+                TransactionGuardContext.Provider,
+                {value: guard},
+                React.createElement(editor, null, children),
+            );
+        const {result} = renderHook(() => useEditor(), {wrapper});
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [first, closed, selected] = result.current.tabs.map((tab) => tab.id);
+        act(() => {
+            result.current.setActiveTabId(closed);
+        });
+
+        act(() => {
+            result.current.closeTab(closed);
+        });
+        act(() => {
+            result.current.setActiveTabId(selected);
+        });
+        act(() => proceed());
+
+        expect(result.current.tabs.map((tab) => tab.id)).toEqual([first, selected]);
+        expect(result.current.activeTabId).toBe(selected);
+    });
+
+    it('keeps a pinned tab the user selected while Close Others waited', () => {
+        let proceed = () => {};
+        const guard = {
+            guardTabs: (_tabs: unknown, next: () => void) => {
+                proceed = next;
+            },
+            guardConnection: (_connectionId: string, next: () => void) => next(),
+        };
+        const editor = createWrapper('conn-1');
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(
+                TransactionGuardContext.Provider,
+                {value: guard},
+                React.createElement(editor, null, children),
+            );
+        const {result} = renderHook(() => useEditor(), {wrapper});
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [pinned, kept, closed] = result.current.tabs.map((tab) => tab.id);
+        act(() => {
+            result.current.setTabPinned(pinned, true);
+        });
+
+        act(() => {
+            result.current.closeOtherTabs(kept);
+        });
+        act(() => {
+            result.current.setActiveTabId(pinned);
+        });
+        act(() => proceed());
+
+        expect(result.current.tabs.map((tab) => tab.id)).not.toContain(closed);
+        expect(result.current.activeTabId).toBe(pinned);
+    });
+
+    it('applies a guarded bulk close to the connection it started on', async () => {
+        let proceed = () => {};
+        const guard = {
+            guardTabs: (_tabs: unknown, next: () => void) => {
+                proceed = next;
+            },
+            guardConnection: (_connectionId: string, next: () => void) => next(),
+        };
+        const conn = {current: 'conn-1'};
+        const editor = createWrapper(() => conn.current);
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(
+                TransactionGuardContext.Provider,
+                {value: guard},
+                React.createElement(editor, null, children),
+            );
+        const {result, rerender} = renderHook(() => useEditor(), {wrapper});
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [kept, closed] = result.current.tabs.map((tab) => tab.id);
+
+        act(() => {
+            result.current.closeOtherTabs(kept);
+        });
+        conn.current = 'conn-2';
+        rerender();
+        await waitFor(() => expect(result.current.activeTabId).not.toBeNull());
+        const otherTab = result.current.activeTabId;
+        act(() => proceed());
+
+        expect(result.current.activeTabId).toBe(otherTab);
+        conn.current = 'conn-1';
+        rerender();
+        expect(result.current.tabs.map((tab) => tab.id)).toEqual([kept]);
+        expect(result.current.tabs.map((tab) => tab.id)).not.toContain(closed);
+        expect(result.current.activeTabId).toBe(kept);
     });
 
     it('should set active tab', () => {

@@ -232,6 +232,7 @@ impl WebEventBus {
             | "schema-changed"
             | "batch-statement-complete"
             | "session-transaction-state"
+            | "session-transaction-ended"
             | "query-status"
             | "query-cancelled"
             | "dump_progress"

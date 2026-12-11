@@ -286,16 +286,17 @@ export function closeTabWithState(
 /**
  * Closes every unpinned tab of a connection. Pinned tabs stay open: the active tab
  * stays active when it is one of them, otherwise the last pinned tab becomes active.
+ * `closedIds`, when given, are the tabs to close, as checked before closing them.
  */
 export function closeAllTabsForConnection(
     tabs: Tab[],
     connectionId: string,
     activeTabId: string | null = null,
-): {newTabs: Tab[]; newActiveTabId: string | null} {
-    const closedIds = getBulkClosedTabIds(
+    closedIds: readonly string[] = getBulkClosedTabIds(
         tabs.filter((t) => t.connectionId === connectionId),
         'all',
-    );
+    ),
+): {newTabs: Tab[]; newActiveTabId: string | null} {
     const newTabs = tabs.filter(
         (t) => t.connectionId !== connectionId || !closedIds.includes(t.id),
     );
@@ -308,17 +309,20 @@ export function closeAllTabsForConnection(
     };
 }
 
-/** Closes every other unpinned tab of a connection, keeping `keepTabId` and pinned tabs. */
+/**
+ * Closes every other unpinned tab of a connection, keeping `keepTabId` and pinned tabs.
+ * `closedIds`, when given, are the tabs to close, as checked before closing them.
+ */
 export function closeOtherTabsForConnection(
     tabs: Tab[],
     connectionId: string,
     keepTabId: string,
-): Tab[] {
-    const closedIds = getBulkClosedTabIds(
+    closedIds: readonly string[] = getBulkClosedTabIds(
         tabs.filter((t) => t.connectionId === connectionId),
         'others',
         keepTabId,
-    );
+    ),
+): Tab[] {
     return tabs.filter((t) => t.connectionId !== connectionId || !closedIds.includes(t.id));
 }
 
@@ -327,6 +331,7 @@ export function closeTabsToLeft(
     connectionId: string,
     targetTabId: string,
     activeTabId: string | null,
+    closedIds?: readonly string[],
 ): {newTabs: Tab[]; newActiveTabId: string | null} {
     const connTabs = tabs.filter((t) => t.connectionId === connectionId);
     const targetIndex = connTabs.findIndex((t) => t.id === targetTabId);
@@ -336,7 +341,7 @@ export function closeTabsToLeft(
     }
 
     // Pinned tabs to the left stay open.
-    const tabsToClose = getBulkClosedTabIds(connTabs, 'left', targetTabId);
+    const tabsToClose = closedIds ?? getBulkClosedTabIds(connTabs, 'left', targetTabId);
     const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
     const remainingConnTabs = connTabs.filter((t) => !tabsToClose.includes(t.id));
 
@@ -354,6 +359,7 @@ export function closeTabsToRight(
     connectionId: string,
     targetTabId: string,
     activeTabId: string | null,
+    closedIds?: readonly string[],
 ): {newTabs: Tab[]; newActiveTabId: string | null} {
     const connTabs = tabs.filter((t) => t.connectionId === connectionId);
     const targetIndex = connTabs.findIndex((t) => t.id === targetTabId);
@@ -363,7 +369,7 @@ export function closeTabsToRight(
     }
 
     // Pinned tabs to the right stay open.
-    const tabsToClose = getBulkClosedTabIds(connTabs, 'right', targetTabId);
+    const tabsToClose = closedIds ?? getBulkClosedTabIds(connTabs, 'right', targetTabId);
     const otherConnTabs = tabs.filter((t) => t.connectionId !== connectionId);
     const remainingConnTabs = connTabs.filter((t) => !tabsToClose.includes(t.id));
 

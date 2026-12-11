@@ -312,9 +312,13 @@ async fn finish_cleanup(runtime: RuntimeContext, plan: CleanupPlan) {
     if plan.rollback {
         // Web windows share an owner. The caller key limits the rollback to
         // the window that asked. Desktop windows stay shared.
-        query_sessions::detach_matching(plan.owner, &plan.connection_id, Some(&plan.caller_key))
-            .rollback(&runtime)
-            .await;
+        query_sessions::rollback_connection(
+            &runtime,
+            plan.owner,
+            &plan.connection_id,
+            Some(&plan.caller_key),
+        )
+        .await;
     }
     // Last grant: release every remaining pinned session before the pool
     // closes. Hold the grant map across the selection so a grant created in
@@ -325,6 +329,7 @@ async fn finish_cleanup(runtime: RuntimeContext, plan: CleanupPlan) {
             None
         } else {
             Some(query_sessions::detach_matching(
+                &runtime,
                 plan.owner,
                 &plan.connection_id,
                 None,
@@ -334,7 +339,7 @@ async fn finish_cleanup(runtime: RuntimeContext, plan: CleanupPlan) {
     let Some(detached) = detached else {
         return;
     };
-    detached.rollback(&runtime).await;
+    detached.rollback().await;
     // A new grant can start while that rollback is awaited.
     if grants_for_connection(&plan.connection_id) {
         return;

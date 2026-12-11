@@ -476,6 +476,11 @@
           "default": false,
           "description": "Implements execute_read_only_query with database-enforced write protection. Enables optional read-only mode per connection. Errors must never fall back to ordinary execution."
         },
+        "manual_commit": {
+          "type": "boolean",
+          "default": false,
+          "description": "Supports the editor's Manual commit mode. Requires session-aware execute_query and execute_query_batch that honour manual_commit, plus commit_session, rollback_session and get_session_state. Without it the editor stays in auto-commit and the host refuses Manual commit runs. See \"Manual Commit\" in PLUGIN_GUIDE.md."
+        },
         "table_copy": {
           "type": "boolean",
           "default": false,

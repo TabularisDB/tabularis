@@ -12,6 +12,7 @@ import {Connections} from './pages/Connections';
 import {LoadingState} from './components/ui/LoadingState';
 import {LazyConnectionEditorRoute} from './components/ui/LazyConnectionEditorRoute';
 import {ConnectionHealthMonitor} from './components/ConnectionHealthMonitor';
+import {TabTransactionMonitor} from './components/TabTransactionMonitor';
 import {UpdateNotificationModal} from './components/modals/UpdateNotificationModal';
 import {CommunityModal} from './components/modals/CommunityModal';
 import {WhatsNewModal} from './components/modals/WhatsNewModal';
@@ -153,6 +154,7 @@ export function App() {
                 <BrowserPlatformDialogs />
                 <BrowserRouter basename={WEB_UI_BASE_PATH}>
                     <ConnectionHealthMonitor />
+                    <TabTransactionMonitor />
                     <PluginRuntimeWarningToasts />
                     <KeybindingsProvider>
                         <PluginSlotProvider>

@@ -1559,7 +1559,17 @@ pub(crate) async fn read_in_open_transaction(
         "RELEASE SAVEPOINT tabularis_read".to_string(),
     ];
     let (results, _) = drv
-        .execute_batch_in_session(params, &batch, limit, page, schema, Some(session_id), None)
+        .execute_batch_in_session(
+            params,
+            &batch,
+            limit,
+            page,
+            schema,
+            Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                session_id,
+            )),
+            None,
+        )
         .await?;
     // With no transaction open (a stale badge) only the savepoint lines fail; the read still runs.
     match results.into_iter().nth(1) {
@@ -1592,7 +1602,17 @@ pub(crate) async fn write_in_open_transaction(
         "RELEASE SAVEPOINT tabularis_write".to_string(),
     ];
     let (results, _) = drv
-        .execute_batch_in_session(params, &batch, limit, page, schema, Some(session_id), None)
+        .execute_batch_in_session(
+            params,
+            &batch,
+            limit,
+            page,
+            schema,
+            Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                session_id,
+            )),
+            None,
+        )
         .await?;
     match results.into_iter().nth(1) {
         Some(BatchStatementResult {
@@ -1606,7 +1626,17 @@ pub(crate) async fn write_in_open_transaction(
                 "RELEASE SAVEPOINT tabularis_write".to_string(),
             ];
             let _ = drv
-                .execute_batch_in_session(params, &undo, None, 1, schema, Some(session_id), None)
+                .execute_batch_in_session(
+                    params,
+                    &undo,
+                    None,
+                    1,
+                    schema,
+                    Some(crate::drivers::driver_trait::QuerySession::auto_commit(
+                        session_id,
+                    )),
+                    None,
+                )
                 .await;
             Err(e)
         }

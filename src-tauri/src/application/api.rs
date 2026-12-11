@@ -349,6 +349,7 @@ impl ApplicationApi for RuntimeApplicationApi {
             context.session_id,
             &context.request_id,
             command,
+            context.lease,
         )
         .await
         .map_err(ApplicationError::new)

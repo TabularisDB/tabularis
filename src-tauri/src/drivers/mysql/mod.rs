@@ -34,8 +34,8 @@ use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
     mysql_default_sql, mysql_on_update, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
-    mysql_server_flags,  mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, SpatialSrsLookup, qualified_name,
+    mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, qualified_name, SpatialSrsLookup,
 };
 use row_identity::get_float_columns;
 use sqlx::{Column, Row};
@@ -408,7 +408,10 @@ pub async fn get_columns(
     let rows = fetch_all_rows(&pool, text, query, &[db_name, table_name]).await?;
     // The server version comes with the rows: the SRID attribute of a spatial
     // column exists from MySQL 8 on.
-    let version = rows.first().map(|row| mysql_row_str(row, 11)).unwrap_or_default();
+    let version = rows
+        .first()
+        .map(|row| mysql_row_str(row, 11))
+        .unwrap_or_default();
     let srs_ids = fetch_spatial_srs_ids(&pool, text, db_name, table_name, &version).await;
 
     Ok(rows
@@ -438,8 +441,8 @@ pub async fn get_columns(
             // its full type, the way MySQL writes the column definition. A
             // column whose reference system could not be read is marked as
             // unknown, so nothing is written into it blind.
-            let full_type = mysql_spatial_column_type(&data_type, &column_name, &srs_ids)
-                .or(full_type);
+            let full_type =
+                mysql_spatial_column_type(&data_type, &column_name, &srs_ids).or(full_type);
 
             let is_auto_increment = extra.contains("auto_increment");
 
@@ -2182,6 +2185,8 @@ impl MysqlDriver {
                     explain: true,
                     readonly: false,
                     read_only_queries: true,
+                    // Comes with tab sessions for this driver (#1745).
+                    manual_commit: false,
                     table_copy: false,
                     table_export: None,
                     table_import: None,

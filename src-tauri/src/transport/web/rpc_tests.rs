@@ -2771,6 +2771,31 @@ async fn rejects_server_paths_when_the_file_browser_is_disabled() {
 }
 
 #[test]
+fn decodes_the_manual_commit_flag_of_editor_runs() {
+    for (name, payload) in [
+        (
+            "execute_query",
+            serde_json::json!({"connectionId":"db", "query":"UPDATE t SET a = 1", "sessionId":"tab", "manualCommit":true}),
+        ),
+        (
+            "execute_query_batch",
+            serde_json::json!({"connectionId":"db", "queries":["UPDATE t SET a = 1"], "sessionId":"tab", "manualCommit":true}),
+        ),
+    ] {
+        let command = decode_query_command(
+            QueryRpcCommand::parse(name).unwrap(),
+            &serde_json::to_vec(&payload).unwrap(),
+        )
+        .unwrap();
+        match command {
+            QueryCommand::Execute { manual_commit, .. }
+            | QueryCommand::ExecuteBatch { manual_commit, .. } => assert!(manual_commit, "{name}"),
+            _ => panic!("unexpected query command"),
+        }
+    }
+}
+
+#[test]
 fn decodes_merged_database_commands_and_tab_sessions() {
     for (name, payload) in [
         (
@@ -2811,6 +2836,35 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             _ => panic!("unexpected query command"),
         }
     }
+    let command = decode_query_command(
+        QueryRpcCommand::parse("get_open_transactions").unwrap(),
+        br#"{"connectionId":"db"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        command,
+        QueryCommand::OpenTransactions { connection_id } if connection_id == "db"
+    ));
+    for (name, expected) in [
+        ("commit_query_session", TransactionEnd::Commit),
+        ("rollback_query_session", TransactionEnd::Rollback),
+    ] {
+        let payload = serde_json::json!({"connectionId":"db", "sessionId":"tab"});
+        let command = decode_query_command(
+            QueryRpcCommand::parse(name).unwrap(),
+            &serde_json::to_vec(&payload).unwrap(),
+        )
+        .unwrap();
+        let QueryCommand::EndTransaction {
+            query_session_id,
+            end,
+            ..
+        } = command
+        else {
+            panic!("{name} must end the tab's transaction")
+        };
+        assert_eq!((query_session_id.as_str(), end), ("tab", expected));
+    }
     for (name, payload) in [
         ("get_data_types", serde_json::json!({"driver":"sqlite"})),
         (
@@ -2828,10 +2882,13 @@ fn decodes_merged_database_commands_and_tab_sessions() {
         )
         .unwrap();
     }
-    assert_eq!(
-        crate::transport::web::events::WebEventBus::authorization_for("session-transaction-state"),
-        Some(AuthorizationLevel::Database)
-    );
+    for event in ["session-transaction-state", "session-transaction-ended"] {
+        assert_eq!(
+            crate::transport::web::events::WebEventBus::authorization_for(event),
+            Some(AuthorizationLevel::Database),
+            "{event}"
+        );
+    }
 }
 
 fn connection_policy_payload(command: &str, params: Value) -> Value {

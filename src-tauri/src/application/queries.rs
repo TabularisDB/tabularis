@@ -1,4 +1,5 @@
-use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver};
+use super::query_sessions::{SessionRun, TransactionEnd};
+use crate::drivers::driver_trait::{BatchProgressFn, DatabaseDriver, QuerySession};
 use crate::models::{BatchStatementResult, ExplainQueryOutput, QueryResult};
 use crate::runtime::{state::ApplicationState, RuntimeContext};
 use serde::Serialize;
@@ -25,6 +26,7 @@ pub enum QueryCommand {
         page: Option<u32>,
         schema: Option<String>,
         query_session_id: Option<String>,
+        manual_commit: bool,
         database: Option<String>,
     },
     PluginReadOnly {
@@ -39,6 +41,7 @@ pub enum QueryCommand {
         page: Option<u32>,
         schema: Option<String>,
         query_session_id: Option<String>,
+        manual_commit: bool,
         batch_id: Option<String>,
         database: Option<String>,
     },
@@ -60,7 +63,15 @@ pub enum QueryCommand {
         connection_id: String,
         query_session_id: String,
     },
+    EndTransaction {
+        connection_id: String,
+        query_session_id: String,
+        end: TransactionEnd,
+    },
     GetServerNow {
+        connection_id: String,
+    },
+    OpenTransactions {
         connection_id: String,
     },
     PreviewDml {
@@ -119,6 +130,7 @@ pub async fn execute(
     session_id: Option<Uuid>,
     request_id: &str,
     command: QueryCommand,
+    lease: super::api::RequestLease,
 ) -> Result<Value, String> {
     let scope = QueryRequestScope {
         session_id,
@@ -135,6 +147,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             database,
         } => execute_query(
             runtime,
@@ -147,6 +160,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             database,
         )
         .await
@@ -165,6 +179,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             batch_id,
             database,
         } => execute_query_batch(
@@ -178,6 +193,7 @@ pub async fn execute(
             page,
             schema,
             query_session_id,
+            manual_commit,
             batch_id,
             database,
         )
@@ -231,6 +247,23 @@ pub async fn execute(
             .await?;
             Ok(Value::Null)
         }
+        QueryCommand::EndTransaction {
+            connection_id,
+            query_session_id,
+            end,
+        } => super::query_sessions::end_transaction(
+            runtime,
+            scope.session_id,
+            &connection_id,
+            &query_session_id,
+            end,
+            lease,
+        )
+        .await
+        .map(|()| Value::Null),
+        QueryCommand::OpenTransactions { connection_id } => json(
+            super::query_sessions::open_transactions(scope.session_id, &connection_id),
+        ),
         QueryCommand::GetServerNow { connection_id } => {
             get_server_now(runtime, scope.session_id, connection_id)
                 .await
@@ -279,8 +312,10 @@ impl QueryCommand {
             | Self::Count { connection_id, .. }
             | Self::Explain { connection_id, .. }
             | Self::GetServerNow { connection_id }
+            | Self::OpenTransactions { connection_id }
             | Self::PreviewDml { connection_id, .. }
-            | Self::ReleaseSession { connection_id, .. } => connection_id,
+            | Self::ReleaseSession { connection_id, .. }
+            | Self::EndTransaction { connection_id, .. } => connection_id,
         }
     }
 }
@@ -297,6 +332,7 @@ pub async fn execute_query(
     page: Option<u32>,
     schema: Option<String>,
     query_session_id: Option<String>,
+    manual_commit: bool,
     database: Option<String>,
 ) -> Result<QueryResult, String> {
     log::info!(
@@ -323,17 +359,39 @@ pub async fn execute_query(
     );
     let ends_transaction =
         super::schema_changes::ends_transaction(&sanitized_query, &driver.manifest().capabilities);
+    let run = SessionRun::prepare(
+        driver.as_ref(),
+        &params,
+        std::slice::from_ref(&sanitized_query),
+        manual_commit,
+        query_session_id.is_some(),
+    )
+    .await?;
 
     let effective_limit = response_limit(policy, limit);
-    let driver_session = query_session_id.as_deref().map(|id| {
-        super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
-    });
+    let (mut tab_session, run) = join_tab_session(
+        scope.session_id,
+        &connection_id,
+        query_session_id.as_deref(),
+        &driver,
+        &params,
+        std::slice::from_ref(&sanitized_query),
+        run,
+    )
+    .await?;
+    if run.manual_commit() {
+        // Started here too: a first run dropped before it reports still
+        // leaves a transaction for the idle rollback to watch.
+        super::query_sessions::watch_idle_transactions(runtime);
+    }
     let session_driver = driver.clone();
-    let task_session = driver_session.as_ref().map(|run| run.key().to_string());
-    let spawned_session = task_session.clone();
-    let task = tokio::spawn(async move {
+    let task_session = tab_session
+        .as_ref()
+        .map(|session| session.key().to_string());
+    let manual_commit = run.manual_commit();
+    let (task, cancel) = spawn_in_session(tab_session.take(), async move {
         if params.read_only {
-            if let Some(id) = spawned_session.as_deref() {
+            if let Some(id) = task_session.as_deref() {
                 driver.release_session(id).await;
             }
             return super::read_only::execute_query(
@@ -354,75 +412,58 @@ pub async fn execute_query(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                spawned_session.as_deref(),
+                task_session
+                    .as_deref()
+                    .map(|id| QuerySession { id, manual_commit }),
             )
             .await
     });
     let _registration = QueryTaskRegistration::new(
         cancellation,
         cancellation_slot(scope, &connection_id),
-        Arc::new(task.abort_handle()),
+        Arc::new(cancel),
     );
-    let result = task.await;
+    let (result, mut tab_session) = split_held(task.await);
     // A cancelled statement may or may not have reached the database before the
     // task was dropped. A refresh reads the catalogue, so it is right either way.
     let cancelled_ddl = schema_change && matches!(&result, Err(error) if error.is_cancelled());
     if !matches!(&result, Ok(Ok(_))) {
-        if let Some(id) = task_session.as_deref() {
-            let in_transaction = session_driver
-                .session_in_transaction(id)
-                .await
-                .unwrap_or(false);
-            // A failed run changed nothing, but it can end the transaction that
-            // was holding an earlier change back.
-            let announce = super::query_sessions::settle_schema_change(
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                cancelled_ddl,
-                in_transaction,
-            );
-            super::query_sessions::report(
-                runtime,
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                in_transaction,
-            );
-            if announce {
-                emit_schema_changed(runtime, scope.session_id, &connection_id);
-            }
-        }
+        let change = run.pending_change_unknown();
+        // A failed run changed nothing, but it can end the transaction that
+        // was holding an earlier change back.
+        let schema = super::schema_changes::Run::changed(cancelled_ddl);
+        report_held_state(
+            runtime,
+            session_driver.as_ref(),
+            tab_session.take(),
+            change,
+            schema,
+        )
+        .await;
     }
 
     match result {
         Ok(Ok((query_result, in_transaction))) => {
             // `COMMIT AND CHAIN` leaves a transaction open, so the boundary is
             // passed on: what the tab held was committed and is visible now.
-            let announce = super::query_sessions::settle_schema_run(
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                super::schema_changes::Run {
-                    changed: schema_change
-                        || (settles_transaction
-                            && !reports_transactions(&session_driver, task_session.as_deref())
-                                .await),
-                    crossed_boundary: ends_transaction,
-                    changed_before_boundary: false,
-                },
-                in_transaction,
-            );
-            super::query_sessions::report(
+            let tab_key = tab_session.as_ref().map(|session| session.key());
+            let schema = super::schema_changes::Run {
+                changed: schema_change
+                    || (settles_transaction
+                        && !reports_transactions(&session_driver, tab_key).await),
+                crossed_boundary: ends_transaction,
+                changed_before_boundary: false,
+            };
+            let change = run.pending_change([true]);
+            report_run(
                 runtime,
                 scope.session_id,
                 &connection_id,
-                query_session_id.as_deref(),
+                tab_session.take(),
                 in_transaction,
+                change,
+                schema,
             );
-            if announce {
-                emit_schema_changed(runtime, scope.session_id, &connection_id);
-            }
             enforce_response_size(policy, &query_result)?;
             log::info!(
                 "Query executed successfully, returned {} rows",
@@ -439,7 +480,7 @@ pub async fn execute_query(
         }
         Err(error) if error.is_cancelled() => {
             emit_query_cancelled(runtime, scope, &connection_id);
-            if cancelled_ddl && driver_session.is_none() {
+            if cancelled_ddl && query_session_id.is_none() {
                 emit_schema_changed(runtime, scope.session_id, &connection_id);
             }
             log::warn!("Query was cancelled");
@@ -512,6 +553,7 @@ pub async fn execute_query_batch(
     page: Option<u32>,
     schema: Option<String>,
     query_session_id: Option<String>,
+    manual_commit: bool,
     batch_id: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<BatchStatementResult>, String> {
@@ -556,6 +598,14 @@ pub async fn execute_query_batch(
             super::schema_changes::ends_transaction(query, &driver.manifest().capabilities)
         })
         .collect();
+    let run = SessionRun::prepare(
+        driver.as_ref(),
+        &params,
+        &sanitized_queries,
+        manual_commit,
+        query_session_id.is_some(),
+    )
+    .await?;
 
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
@@ -573,15 +623,29 @@ pub async fn execute_query_batch(
         }) as Arc<BatchProgressFn>
     });
     let effective_limit = response_limit(policy, limit);
-    let driver_session = query_session_id.as_deref().map(|id| {
-        super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
-    });
+    let (mut tab_session, run) = join_tab_session(
+        scope.session_id,
+        &connection_id,
+        query_session_id.as_deref(),
+        &driver,
+        &params,
+        &sanitized_queries,
+        run,
+    )
+    .await?;
+    if run.manual_commit() {
+        // Started here too: a first run dropped before it reports still
+        // leaves a transaction for the idle rollback to watch.
+        super::query_sessions::watch_idle_transactions(runtime);
+    }
     let session_driver = driver.clone();
-    let task_session = driver_session.as_ref().map(|run| run.key().to_string());
-    let spawned_session = task_session.clone();
-    let task = tokio::spawn(async move {
+    let task_session = tab_session
+        .as_ref()
+        .map(|session| session.key().to_string());
+    let manual_commit = run.manual_commit();
+    let (task, cancel) = spawn_in_session(tab_session.take(), async move {
         if params.read_only {
-            if let Some(id) = spawned_session.as_deref() {
+            if let Some(id) = task_session.as_deref() {
                 driver.release_session(id).await;
             }
             let mut results = Vec::with_capacity(sanitized_queries.len());
@@ -611,7 +675,9 @@ pub async fn execute_query_batch(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                spawned_session.as_deref(),
+                task_session
+                    .as_deref()
+                    .map(|id| QuerySession { id, manual_commit }),
                 progress.as_deref(),
             )
             .await
@@ -619,36 +685,23 @@ pub async fn execute_query_batch(
     let _registration = QueryTaskRegistration::new(
         cancellation,
         cancellation_slot(scope, &connection_id),
-        Arc::new(task.abort_handle()),
+        Arc::new(cancel),
     );
-    let result = task.await;
+    let (result, mut tab_session) = split_held(task.await);
     // A cancelled script may have run some of its DDL before it was dropped.
     let cancelled_ddl = schema_change_per_statement.iter().any(|ddl| *ddl)
         && matches!(&result, Err(error) if error.is_cancelled());
     if !matches!(&result, Ok(Ok(_))) {
-        if let Some(id) = task_session.as_deref() {
-            let in_transaction = session_driver
-                .session_in_transaction(id)
-                .await
-                .unwrap_or(false);
-            let announce = super::query_sessions::settle_schema_change(
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                cancelled_ddl,
-                in_transaction,
-            );
-            super::query_sessions::report(
-                runtime,
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                in_transaction,
-            );
-            if announce {
-                emit_schema_changed(runtime, scope.session_id, &connection_id);
-            }
-        }
+        let change = run.pending_change_unknown();
+        let schema = super::schema_changes::Run::changed(cancelled_ddl);
+        report_held_state(
+            runtime,
+            session_driver.as_ref(),
+            tab_session.take(),
+            change,
+            schema,
+        )
+        .await;
     }
 
     match result {
@@ -676,30 +729,24 @@ pub async fn execute_query_batch(
             // once, so ending the transaction is when a rollback must be told.
             let settled_transaction = (0..batch_results.len())
                 .any(|index| ran(&settles_transaction_per_statement, index));
+            let tab_key = tab_session.as_ref().map(|session| session.key());
             let changed = changed_after_boundary
-                || (settled_transaction
-                    && !reports_transactions(&session_driver, task_session.as_deref()).await);
-            let announce = super::query_sessions::settle_schema_run(
-                scope.session_id,
-                &connection_id,
-                query_session_id.as_deref(),
-                super::schema_changes::Run {
-                    changed,
-                    crossed_boundary: last_boundary.is_some(),
-                    changed_before_boundary,
-                },
-                in_transaction,
-            );
-            super::query_sessions::report(
+                || (settled_transaction && !reports_transactions(&session_driver, tab_key).await);
+            let schema = super::schema_changes::Run {
+                changed,
+                crossed_boundary: last_boundary.is_some(),
+                changed_before_boundary,
+            };
+            let change = run.pending_change(batch_results.iter().map(|r| r.error.is_none()));
+            report_run(
                 runtime,
                 scope.session_id,
                 &connection_id,
-                query_session_id.as_deref(),
+                tab_session.take(),
                 in_transaction,
+                change,
+                schema,
             );
-            if announce {
-                emit_schema_changed(runtime, scope.session_id, &connection_id);
-            }
             enforce_response_size(policy, &batch_results)?;
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
                 if let Some(database) = dropped {
@@ -713,7 +760,7 @@ pub async fn execute_query_batch(
         Ok(Err(error)) => Err(error),
         Err(error) if error.is_cancelled() => {
             emit_query_cancelled(runtime, scope, &connection_id);
-            if cancelled_ddl && driver_session.is_none() {
+            if cancelled_ddl && query_session_id.is_none() {
                 emit_schema_changed(runtime, scope.session_id, &connection_id);
             }
             Err("Query cancelled".to_string())
@@ -798,8 +845,11 @@ pub async fn count_query(
         .await?
     } else {
         match query_session_id.as_deref() {
-            Some(id) => {
-                let id = super::query_sessions::key(session_id, &connection_id, id);
+            Some(tab_id) => {
+                // Held until the count returns, so an idle rollback waits.
+                let _read =
+                    super::query_sessions::hold_for_read(session_id, &connection_id, tab_id)?;
+                let id = super::query_sessions::key(session_id, &connection_id, tab_id);
                 crate::commands::read_in_open_transaction(
                     driver.as_ref(),
                     &params,
@@ -996,6 +1046,126 @@ pub(super) async fn driver_and_params(
     Ok((driver, params, admitted))
 }
 
+/// The task of a [`spawn_in_session`] run: the work's outcome and the
+/// operation it handed back.
+type SessionTask<T> = tokio::task::JoinHandle<(
+    Result<T, tokio::task::JoinError>,
+    Option<super::query_sessions::SessionOperation>,
+)>;
+
+/// Run `work` in its own task, and return a task that holds the run's
+/// tab-session operation until the work stopped, with the handle that
+/// cancels the work. Aborting a task only stops it at its next await, after
+/// any call it already sent to the driver, so the operation must not end
+/// before: a Commit or Rollback accepted earlier could reach the driver ahead
+/// of that call. A cancelled run still hands its operation back, so the
+/// caller can ask the driver what the run left.
+fn spawn_in_session<T: Send + 'static>(
+    session: Option<super::query_sessions::SessionOperation>,
+    work: impl std::future::Future<Output = T> + Send + 'static,
+) -> (SessionTask<T>, AbortHandle) {
+    let mut session = session;
+    if let Some(session) = session.as_mut() {
+        session.mark_sent();
+    }
+    let work = tokio::spawn(work);
+    let cancel = work.abort_handle();
+    let task = tokio::spawn(async move {
+        let held = session;
+        (work.await, held)
+    });
+    (task, cancel)
+}
+
+/// The outcome of a [`spawn_in_session`] task, and the operation it handed
+/// back. A task that panicked ended its operation itself.
+fn split_held<T>(
+    joined: Result<
+        (
+            Result<T, tokio::task::JoinError>,
+            Option<super::query_sessions::SessionOperation>,
+        ),
+        tokio::task::JoinError,
+    >,
+) -> (
+    Result<T, tokio::task::JoinError>,
+    Option<super::query_sessions::SessionOperation>,
+) {
+    match joined {
+        Ok((outcome, session)) => (outcome, session),
+        Err(error) => (Err(error), None),
+    }
+}
+
+/// Register a run in its tab session, if it has one. A run that joins an
+/// open or starting Manual commit transaction runs and counts as Manual
+/// commit, even when its request did not ask for it.
+async fn join_tab_session(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    driver: &Arc<dyn DatabaseDriver>,
+    params: &crate::models::ConnectionParams,
+    queries: &[String],
+    run: SessionRun,
+) -> Result<(Option<super::query_sessions::SessionOperation>, SessionRun), String> {
+    let Some(tab_id) = tab_id else {
+        return Ok((None, run));
+    };
+    let session = super::query_sessions::register(
+        owner,
+        connection_id,
+        tab_id,
+        driver.clone(),
+        run.manual_commit(),
+    )?;
+    let run = if session.manual_commit() && !run.manual_commit() {
+        SessionRun::prepare(driver.as_ref(), params, queries, true, true).await?
+    } else {
+        run
+    };
+    Ok((Some(session), run))
+}
+
+/// End a tab-session run that returned no state (a failure, a cancellation)
+/// with the state the driver still holds, or none when it cannot tell.
+async fn report_held_state(
+    runtime: &RuntimeContext,
+    driver: &dyn DatabaseDriver,
+    tab_session: Option<super::query_sessions::SessionOperation>,
+    change: super::query_sessions::PendingChange,
+    schema: super::schema_changes::Run,
+) {
+    let Some(tab_session) = tab_session else {
+        return;
+    };
+    let in_transaction = driver.session_in_transaction(tab_session.key()).await;
+    super::query_sessions::report(runtime, tab_session, in_transaction, change, schema);
+}
+
+/// Report a finished run on its tab, which settles its schema change too.
+/// Without a tab nothing holds the change back, so it is announced at once.
+#[allow(clippy::too_many_arguments)]
+fn report_run(
+    runtime: &RuntimeContext,
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_session: Option<super::query_sessions::SessionOperation>,
+    in_transaction: bool,
+    change: super::query_sessions::PendingChange,
+    schema: super::schema_changes::Run,
+) {
+    match tab_session {
+        Some(session) => {
+            super::query_sessions::report(runtime, session, Some(in_transaction), change, schema)
+        }
+        None if schema.changed || schema.changed_before_boundary => {
+            emit_schema_changed(runtime, owner, connection_id)
+        }
+        None => {}
+    }
+}
+
 fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> String {
     match (scope.session_id, scope.request_id) {
         (Some(session_id), Some(request_id)) => format!(
@@ -1057,7 +1227,11 @@ fn emit_database_dropped(
 /// Tells open Explorers that objects on this connection were added, renamed or
 /// removed. The payload names only the connection: each client refreshes the
 /// layout it shows, which it knows better than the statement does.
-fn emit_schema_changed(runtime: &RuntimeContext, session_id: Option<Uuid>, connection_id: &str) {
+pub(super) fn emit_schema_changed(
+    runtime: &RuntimeContext,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+) {
     let payload = serde_json::json!({"connectionId": connection_id});
     let _ = emit_event(&*runtime.events, session_id, "schema-changed", payload);
 }
