@@ -2,8 +2,41 @@ import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig, ChartType} from '@/types/notebook';
 
 export interface ChartDataPoint {
-    label: string;
-    [key: string]: string | number;
+    category: string;
+    values: Record<string, number>;
+}
+
+/**
+ * A prototype-less dictionary for series values. SQL aliases are arbitrary
+ * strings, so a plain object would treat names such as `__proto__`,
+ * `constructor` or `toString` as inherited members instead of series entries.
+ */
+function createSeriesValues(): Record<string, number> {
+    return Object.create(null) as Record<string, number>;
+}
+
+/**
+ * SQL results can contain JSON objects. An object without a callable
+ * `toString`/`valueOf` throws when coerced, which would abort the whole chart
+ * render or HTML export. Treat uncoercible values as zero instead.
+ */
+function toChartNumber(value: unknown): number {
+    if (typeof value === 'number') return value;
+    try {
+        return Number(value) || 0;
+    } catch {
+        return 0;
+    }
+}
+
+/** Same guard for category labels; an uncoercible value becomes an empty label. */
+function toChartLabel(value: unknown): string {
+    if (value == null) return '';
+    try {
+        return String(value);
+    } catch {
+        return '';
+    }
 }
 
 export function canRenderChart(result: QueryResult): boolean {
@@ -79,13 +112,13 @@ export function transformResultToChartData(
     if (valueIndices.length === 0) return [];
 
     return result.rows.map((row) => {
-        const point: ChartDataPoint = {
-            label: row[labelIdx] != null ? String(row[labelIdx]) : '',
-        };
+        const values = createSeriesValues();
         for (const {name, idx} of valueIndices) {
-            const val = row[idx];
-            point[name] = typeof val === 'number' ? val : Number(val) || 0;
+            values[name] = toChartNumber(row[idx]);
         }
-        return point;
+        return {
+            category: toChartLabel(row[labelIdx]),
+            values,
+        };
     });
 }
