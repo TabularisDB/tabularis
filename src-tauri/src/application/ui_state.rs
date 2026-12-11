@@ -56,17 +56,32 @@ pub async fn execute(runtime: &RuntimeContext, command: UiStateCommand) -> Resul
             value,
             expected: Some(expected),
         } => {
-            match crate::ui_state::compare_and_set_entry(&database, &key, &value, &expected.value)
+            // Runs on its own task so that dropping this future (the web RPC
+            // deadline does) cannot stop it between `BEGIN IMMEDIATE` and sqlx's
+            // rollback guard, which would return the pooled connection with a
+            // write transaction still open. The caller may stop waiting; the
+            // write still commits or rolls back, and a committed one is announced.
+            let runtime = runtime.clone();
+            tokio::spawn(async move {
+                match crate::ui_state::compare_and_set_entry(
+                    &database,
+                    &key,
+                    &value,
+                    &expected.value,
+                )
                 .await?
-            {
-                CompareAndSetOutcome::Applied => {
-                    notify(runtime, &key, value);
-                    Ok(json!({ "applied": true }))
+                {
+                    CompareAndSetOutcome::Applied => {
+                        notify(&runtime, &key, value);
+                        Ok(json!({ "applied": true }))
+                    }
+                    CompareAndSetOutcome::Conflict { current } => {
+                        Ok(json!({ "applied": false, "current": current }))
+                    }
                 }
-                CompareAndSetOutcome::Conflict { current } => {
-                    Ok(json!({ "applied": false, "current": current }))
-                }
-            }
+            })
+            .await
+            .map_err(|error| format!("The UI state write stopped unexpectedly: {error}"))?
         }
         UiStateCommand::Delete { key } => {
             if crate::ui_state::delete_entry(&database, &key).await? {

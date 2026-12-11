@@ -248,6 +248,11 @@ fn describe_write_error(error: sqlx::Error) -> String {
 /// another one, can write between the comparison and the update. A competing
 /// writer waits up to the busy timeout; past it the call fails with
 /// [`BUSY_MESSAGE`].
+///
+/// Do not drop this future part way: cancelled between `BEGIN IMMEDIATE` and
+/// the creation of sqlx's rollback guard, it can return its pooled connection
+/// with the transaction still open. Callers that can be cancelled run it on its
+/// own task (see `application::ui_state`).
 pub async fn compare_and_set_entry(
     database: &Path,
     key: &str,
