@@ -20,4 +20,11 @@ describe('provider select visible viewport', () => {
         expect(position.maxHeight).toBe(208);
         expect(position.top - position.maxHeight).toBeGreaterThanOrEqual(80);
     });
+    it('keeps the horizontal position of a DOMRect trigger', () => {
+        document.documentElement.style.setProperty('--tabularis-plugin-visible-top', '80px');
+        const rect = new DOMRect(120, 200, 260, 40);
+        const position = pluginSelectPosition(rect);
+        expect(position.left).toBe(120);
+        expect(position.width).toBe(260);
+    });
 });
