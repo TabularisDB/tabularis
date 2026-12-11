@@ -1,6 +1,7 @@
 import {createContext, useCallback, useContext} from 'react';
 import {useDatabase} from './useDatabase';
 import {isReadOnlyQuery} from '@/utils/sqlAnalysis';
+import {isTemporaryWriteUnlocked} from '@/utils/writeUnlock';
 import {useTranslation} from 'react-i18next';
 import {useAlert} from './useAlert';
 
@@ -8,7 +9,10 @@ import {useAlert} from './useAlert';
  * Connection write gate: read-only policy first, then production confirmation.
  *
  * `useProductionGuard()` returns `guardWrite(connectionId, sql?)`: it
- * refuses writes on a read-only connection regardless of snooze or provider.
+ * refuses writes on a read-only connection regardless of snooze or provider,
+ * unless this window holds a temporary write grant. That grant skips only the
+ * read-only block. Production confirmation still runs, and a snooze cannot
+ * skip it while the saved connection is read-only.
  * Otherwise it resolves `true` immediately unless the connection is classified as
  * production AND the operation is (or may be) a write, in which case a
  * confirmation dialog is shown by `ProductionGuardProvider`. Ticking
@@ -21,6 +25,7 @@ export type GuardRequest = (
     connectionName: string,
     sql?: string,
     signal?: AbortSignal,
+    options?: {allowSnooze?: boolean},
 ) => Promise<boolean>;
 
 export const ProductionGuardContext = createContext<GuardRequest | null>(null);
@@ -43,15 +48,23 @@ export function useProductionGuard() {
             if (signal?.aborted) return false;
             if (!connectionId) return true;
             const conn = connections.find((c) => c.id === connectionId);
-            if (conn?.params.read_only && (sql === undefined || !isReadOnlyQuery(sql))) {
+            if (
+                conn?.params.read_only &&
+                !isTemporaryWriteUnlocked(connectionId) &&
+                (sql === undefined || !isReadOnlyQuery(sql))
+            ) {
                 showAlert(t('readOnly.writeBlocked'), {kind: 'warning'});
                 return false;
             }
-            if (conn?.environment !== 'production') return true;
+            if (!conn || conn.environment !== 'production') return true;
             if (sql !== undefined && isReadOnlyQuery(sql)) return true;
-            if (snoozedConnectionIds.has(connectionId)) return true;
+            const grantedReadOnly = conn.params.read_only && isTemporaryWriteUnlocked(connectionId);
+            if (!grantedReadOnly && snoozedConnectionIds.has(connectionId)) return true;
             // No provider in this window: don't silently block the operation.
             if (!request) return true;
+            if (grantedReadOnly) {
+                return request(connectionId, conn.name, sql, signal, {allowSnooze: false});
+            }
             return signal
                 ? request(connectionId, conn.name, sql, signal)
                 : request(connectionId, conn.name, sql);

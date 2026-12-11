@@ -1,3 +1,41 @@
+# [0.36.0](https://github.com/TabularisDB/tabularis/compare/v0.35.0...v0.36.0) (2026-12-11)
+
+
+### Bug Fixes
+
+* **ci:** retry Ubuntu build dependency installation after mirror errors ([#1809](https://github.com/TabularisDB/tabularis/issues/1809)) ([ac8f95c](https://github.com/TabularisDB/tabularis/commit/ac8f95c89dd3d33c27ed37960d6259c5ffb4407e))
+* **editor:** ask before a reload discards unsaved table edits ([#1796](https://github.com/TabularisDB/tabularis/issues/1796)) ([084326c](https://github.com/TabularisDB/tabularis/commit/084326c9adadf34772830830692b68daff1c9b75)), closes [#1793](https://github.com/TabularisDB/tabularis/issues/1793)
+* **explorer:** refresh the Explorer after DDL run from the SQL console ([#1791](https://github.com/TabularisDB/tabularis/issues/1791)) ([ae05e33](https://github.com/TabularisDB/tabularis/commit/ae05e338b50caf76a9f16866a5206c16c9f009d6)), closes [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787) [#1787](https://github.com/TabularisDB/tabularis/issues/1787)
+* **export:** show the Excel export modal when the save dialog fails ([#1774](https://github.com/TabularisDB/tabularis/issues/1774)) ([c1f0b34](https://github.com/TabularisDB/tabularis/commit/c1f0b342f683c61451ecec4aefb8d25698a51bbd))
+* **export:** show the export modal when the save dialog fails on a streaming export ([#1810](https://github.com/TabularisDB/tabularis/issues/1810)) ([015f36e](https://github.com/TabularisDB/tabularis/commit/015f36e5c622e6187802aae4cc63d1194fe86cd6))
+* **i18n:** translate column reordering in Arabic ([#1801](https://github.com/TabularisDB/tabularis/issues/1801)) ([dc75597](https://github.com/TabularisDB/tabularis/commit/dc7559732ebf354b5a0afe16a5c81ac05feb71ec))
+* **mcp:** stop SSH tunnels when the MCP server exits ([#1804](https://github.com/TabularisDB/tabularis/issues/1804)) ([0858849](https://github.com/TabularisDB/tabularis/commit/085884973b34128dd1cdb132e38ac61e7efd328c))
+* **menu:** focus the main window and keep manual update checks ([#1758](https://github.com/TabularisDB/tabularis/issues/1758)) ([9cfe599](https://github.com/TabularisDB/tabularis/commit/9cfe5995501d4a14a39e55d011f2298c63adea65))
+* **pagination:** read a LIMIT keyword glued to what follows on SQLite ([#1780](https://github.com/TabularisDB/tabularis/issues/1780)) ([c0c634e](https://github.com/TabularisDB/tabularis/commit/c0c634e2b747624338ec3101bbd65bad6e3cd134))
+* **plugins:** draw data grid toolbar plugin buttons above the toolbar ([#1817](https://github.com/TabularisDB/tabularis/issues/1817)) ([9cedb04](https://github.com/TabularisDB/tabularis/commit/9cedb047c7758e8f07edb1ab653ac72af07c6baf))
+* **ssh:** send the saved key passphrase on Windows for ~/ key paths ([#1823](https://github.com/TabularisDB/tabularis/issues/1823)) ([0a0ea15](https://github.com/TabularisDB/tabularis/commit/0a0ea15ec91c3792d7b862787551e0f952488585))
+
+
+### Features
+
+* **connections:** copy a connection as a URL ([#1728](https://github.com/TabularisDB/tabularis/issues/1728)) ([77a1f50](https://github.com/TabularisDB/tabularis/commit/77a1f503f2e4cb78e784f3aafef644a9ec63fffa))
+* **connections:** temporarily unlock writes on a read-only connection ([#1775](https://github.com/TabularisDB/tabularis/issues/1775)) ([a9535bb](https://github.com/TabularisDB/tabularis/commit/a9535bb4deadfeec611c5e9ab3131abe7735f994))
+* **drivers:** report result column origins as column_sources ([#1598](https://github.com/TabularisDB/tabularis/issues/1598)) ([b5e5e03](https://github.com/TabularisDB/tabularis/commit/b5e5e03862dc9c741d8442a2460b1e32ca3448cc)), closes [#690](https://github.com/TabularisDB/tabularis/issues/690)
+* **editor:** run the current statement and move to the next ([#1729](https://github.com/TabularisDB/tabularis/issues/1729)) ([e0c3465](https://github.com/TabularisDB/tabularis/commit/e0c346500901a8a47564f3a23c964cb29e82dc41)), closes [#1697](https://github.com/TabularisDB/tabularis/issues/1697)
+* **grid:** add saved filter presets per table ([#1816](https://github.com/TabularisDB/tabularis/issues/1816)) ([41816b5](https://github.com/TabularisDB/tabularis/commit/41816b5036db698a05bb3ff94decd8643860d931))
+* **grid:** edit several cells at once by typing into the selection ([#1693](https://github.com/TabularisDB/tabularis/issues/1693)) ([6639d54](https://github.com/TabularisDB/tabularis/commit/6639d5417e10e1b823aba9c395f26ae801aa84f0))
+* **grid:** remember table layout when reopening a table ([#1743](https://github.com/TabularisDB/tabularis/issues/1743)) ([37b8b79](https://github.com/TabularisDB/tabularis/commit/37b8b79ad5f39a37a800dde8ae79cdd8702db5bb))
+* **grid:** reorder result columns from the header menu or by dragging ([#1772](https://github.com/TabularisDB/tabularis/issues/1772)) ([4c11f2d](https://github.com/TabularisDB/tabularis/commit/4c11f2da3259770c2a97679536e0baee3f2cc48a)), closes [#1709](https://github.com/TabularisDB/tabularis/issues/1709) [#1709](https://github.com/TabularisDB/tabularis/issues/1709) [#1709](https://github.com/TabularisDB/tabularis/issues/1709) [#1709](https://github.com/TabularisDB/tabularis/issues/1709)
+* **i18n:** add Arabic (ar) translation ([#1789](https://github.com/TabularisDB/tabularis/issues/1789)) ([55c4fee](https://github.com/TabularisDB/tabularis/commit/55c4feeb2352b40658116d645a0b5216e897b965))
+* **i18n:** add Indonesian (id) translation ([#1820](https://github.com/TabularisDB/tabularis/issues/1820)) ([7c77de4](https://github.com/TabularisDB/tabularis/commit/7c77de444ce15977ed65b1b1f867eb7171ebe59b))
+* **import:** accept gzip-compressed SQL dumps (.sql.gz) ([#1727](https://github.com/TabularisDB/tabularis/issues/1727)) ([d894ae9](https://github.com/TabularisDB/tabularis/commit/d894ae982013ecd18d287e6618dcf84adbfcfe24))
+* **notebook:** inspect a cell's input and output dependencies ([#1607](https://github.com/TabularisDB/tabularis/issues/1607)) ([e81e814](https://github.com/TabularisDB/tabularis/commit/e81e814239e1bd943c6b67a34120583259c1003a)), closes [#1506](https://github.com/TabularisDB/tabularis/issues/1506)
+* **plugins:** support driver actions in the connection wizard ([#1799](https://github.com/TabularisDB/tabularis/issues/1799)) ([d484508](https://github.com/TabularisDB/tabularis/commit/d4845089f694c70e78b0e141f13b8f2bd367bba1))
+* remove built-in PostgreSQL driver (force-migrate + delete) ([#1625](https://github.com/TabularisDB/tabularis/issues/1625)) ([b7c9f1c](https://github.com/TabularisDB/tabularis/commit/b7c9f1c5e4229ee284419749b18b70b160c1d1a6)), closes [#631](https://github.com/TabularisDB/tabularis/issues/631) [#1](https://github.com/TabularisDB/tabularis/issues/1) [#2](https://github.com/TabularisDB/tabularis/issues/2) [#3](https://github.com/TabularisDB/tabularis/issues/3) [#1642](https://github.com/TabularisDB/tabularis/issues/1642) [#1359](https://github.com/TabularisDB/tabularis/issues/1359)
+* **sessions:** list active server sessions and cancel or terminate them ([#1748](https://github.com/TabularisDB/tabularis/issues/1748)) ([540a6f4](https://github.com/TabularisDB/tabularis/commit/540a6f41f415aa7a86f909bb3837d93cde1edcf5))
+* **users:** extend host contract and UI for schema-based user management ([#1690](https://github.com/TabularisDB/tabularis/issues/1690)) ([2241ed3](https://github.com/TabularisDB/tabularis/commit/2241ed31d9a4f9ddc40dbcd438ef776eeba9a9bd)), closes [#1681](https://github.com/TabularisDB/tabularis/issues/1681)
+* **web-ui:** establish shared responsive layout and viewport conventions ([#1610](https://github.com/TabularisDB/tabularis/issues/1610)) ([7065fcb](https://github.com/TabularisDB/tabularis/commit/7065fcb464c04e67b8bcd393c8564c5918029374)), closes [#1581](https://github.com/TabularisDB/tabularis/issues/1581)
+
 # [0.35.0](https://github.com/TabularisDB/tabularis/compare/v0.34.0...v0.35.0) (2026-12-04)
 
 

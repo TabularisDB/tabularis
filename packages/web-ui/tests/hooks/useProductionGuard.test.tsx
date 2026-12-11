@@ -5,6 +5,7 @@ import {
     snoozedConnectionIds,
     useProductionGuard,
 } from '@/hooks/useProductionGuard';
+import {applyWriteUnlockStatus, clearWriteUnlockForTest} from '@/utils/writeUnlock';
 import type {ReactNode} from 'react';
 
 const mocks = vi.hoisted(() => ({
@@ -34,6 +35,7 @@ describe('read-only policy and the production guard', () => {
         mocks.connection.params.read_only = true;
         mocks.connection.environment = 'production';
         snoozedConnectionIds.clear();
+        clearWriteUnlockForTest();
         vi.clearAllMocks();
     });
 
@@ -55,6 +57,54 @@ describe('read-only policy and the production guard', () => {
         const {result} = renderHook(useProductionGuard, {wrapper});
         expect(await result.current('connection', 'SELECT * FROM items')).toBe(true);
         expect(mocks.request).not.toHaveBeenCalled();
+    });
+
+    it('lets a temporary grant through and still confirms production', async () => {
+        applyWriteUnlockStatus('connection', {
+            active: true,
+            held_for_transaction: false,
+            remaining_seconds: 30,
+        });
+        const {result} = renderHook(useProductionGuard, {wrapper});
+        expect(await result.current('connection', 'DELETE FROM items')).toBe(true);
+        expect(mocks.showAlert).not.toHaveBeenCalled();
+        expect(mocks.request).toHaveBeenCalledWith(
+            'connection',
+            'Production',
+            'DELETE FROM items',
+            undefined,
+            {allowSnooze: false},
+        );
+    });
+
+    it('does not let a production snooze skip a granted read-only write', async () => {
+        snoozedConnectionIds.add('connection');
+        applyWriteUnlockStatus('connection', {
+            active: true,
+            held_for_transaction: false,
+            remaining_seconds: 30,
+        });
+        const {result} = renderHook(useProductionGuard, {wrapper});
+        expect(await result.current('connection', 'DELETE FROM items')).toBe(true);
+        expect(mocks.request).toHaveBeenCalledWith(
+            'connection',
+            'Production',
+            'DELETE FROM items',
+            undefined,
+            {allowSnooze: false},
+        );
+    });
+
+    it('lets a temporary grant write on a development connection without a provider', async () => {
+        mocks.connection.environment = 'development';
+        applyWriteUnlockStatus('connection', {
+            active: true,
+            held_for_transaction: true,
+            remaining_seconds: 0,
+        });
+        const {result} = renderHook(useProductionGuard);
+        expect(await result.current('connection', 'DELETE FROM items')).toBe(true);
+        expect(mocks.showAlert).not.toHaveBeenCalled();
     });
 
     it('retains the PR473 production confirmation when read-only mode is off', async () => {
