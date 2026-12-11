@@ -665,6 +665,28 @@ describe('table auto-refresh integration', () => {
         delete mocks.capabilities.manual_commit;
     });
 
+    it('asks the backend for the transaction state after a failed Manual commit copy', async () => {
+        mocks.capabilities = {...mocks.capabilities, manual_commit: true};
+        vi.mocked(invoke).mockImplementation(async (command) => {
+            if (command === 'execute_query') throw new Error('Request timed out');
+            return [];
+        });
+        const consoleTab: Tab = {
+            ...initialTab(),
+            type: 'console',
+            query: 'SELECT id FROM users',
+            transactionMode: 'manual',
+        };
+        render(<Harness initialTabs={[consoleTab]} />);
+        fireEvent.click(screen.getByRole('button', {name: 'Copy all rows'}));
+        await advance(0);
+        expect(
+            vi.mocked(invoke).mock.calls.filter(([command]) => command === 'get_open_transactions'),
+        ).toHaveLength(1);
+        expect(mocks.writeClipboard).not.toHaveBeenCalled();
+        delete mocks.capabilities.manual_commit;
+    });
+
     it('stops copying once its tab closes, so no page reopens its session', async () => {
         const firstPage = deferred<QueryResult>();
         vi.mocked(invoke).mockImplementation((command, args) => {

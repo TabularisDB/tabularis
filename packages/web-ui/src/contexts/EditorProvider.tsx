@@ -1,4 +1,4 @@
-import {useState, useEffect, useMemo, useCallback, useRef} from 'react';
+import {useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef} from 'react';
 import type {ReactNode} from 'react';
 import type {Tab, SchemaCache, TableSchema, QueryResultEntry} from '@/types/editor';
 import {EditorContext, type AddTabOptions} from './EditorContext';
@@ -479,7 +479,9 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     // the connection it started on, with that connection's selection when it
     // runs, not the one of the click.
     const activeTabIdsRef = useRef(activeTabIds);
-    activeTabIdsRef.current = activeTabIds;
+    useLayoutEffect(() => {
+        activeTabIdsRef.current = activeTabIds;
+    }, [activeTabIds]);
     const selectedTabOf = useCallback(
         (connectionId: string) => activeTabIdsRef.current[connectionId] || null,
         [],
@@ -538,11 +540,13 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
             rememberClosedTabs(closedIds);
             setTabs((prev) => {
                 const newTabs = closeOtherTabsForConnection(prev, connectionId, id, closedIds);
-                selectTab(connectionId, id);
+                // A pinned tab the user selected meanwhile stays open and selected.
+                const selected = selectedTabOf(connectionId);
+                if (!newTabs.some((tab) => tab.id === selected)) selectTab(connectionId, id);
                 return newTabs;
             });
         },
-        [rememberClosedTabs, selectTab],
+        [rememberClosedTabs, selectedTabOf, selectTab],
     );
 
     const closeTabsToSide = useCallback(

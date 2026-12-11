@@ -748,6 +748,48 @@ describe('EditorProvider', () => {
         expect(result.current.activeTabId).toBe(selected);
     });
 
+    it('keeps a pinned tab the user selected while Close Others waited', () => {
+        let proceed = () => {};
+        const guard = {
+            guardTabs: (_tabs: unknown, next: () => void) => {
+                proceed = next;
+            },
+            guardConnection: (_connectionId: string, next: () => void) => next(),
+        };
+        const editor = createWrapper('conn-1');
+        const wrapper = ({children}: {children: React.ReactNode}) =>
+            React.createElement(
+                TransactionGuardContext.Provider,
+                {value: guard},
+                React.createElement(editor, null, children),
+            );
+        const {result} = renderHook(() => useEditor(), {wrapper});
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [pinned, kept, closed] = result.current.tabs.map((tab) => tab.id);
+        act(() => {
+            result.current.setTabPinned(pinned, true);
+        });
+
+        act(() => {
+            result.current.closeOtherTabs(kept);
+        });
+        act(() => {
+            result.current.setActiveTabId(pinned);
+        });
+        act(() => proceed());
+
+        expect(result.current.tabs.map((tab) => tab.id)).not.toContain(closed);
+        expect(result.current.activeTabId).toBe(pinned);
+    });
+
     it('applies a guarded bulk close to the connection it started on', async () => {
         let proceed = () => {};
         const guard = {

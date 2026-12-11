@@ -1883,6 +1883,29 @@ fn a_late_report_in_the_open_transaction_stays_held() {
     take_matching(owner, Some("late-open-db"), None);
 }
 
+#[test]
+fn a_late_report_outside_a_transaction_is_announced_at_once() {
+    let owner = Some(Uuid::new_v4());
+    // CREATE TABLE and BEGIN overlap in Auto mode; the BEGIN reports first.
+    let ddl = run(owner, "late-auto-db", "tab", sqlite(), false);
+    let begin = overlapping(&ddl, false);
+    assert!(!operation::finish(
+        begin,
+        finished(Some(true), false),
+        |_| {}
+    ));
+    assert!(
+        operation::finish(ddl, finished(Some(false), true), |_| {}),
+        "the table was committed before the transaction began"
+    );
+    let commit = end_operation(owner, "late-auto-db");
+    assert!(
+        !operation::finish(commit, finished(Some(false), false), |_| {}),
+        "the new transaction held nothing"
+    );
+    forget(owner);
+}
+
 /// Start a Commit or a Rollback on the tab session.
 fn end_operation(owner: Option<Uuid>, connection_id: &str) -> SessionOperation {
     let key = key(owner, connection_id, "tab");

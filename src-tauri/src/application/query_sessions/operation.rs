@@ -236,11 +236,14 @@ pub(super) fn finish(
 /// reading an unknown transaction state as [`record_latest`] does.
 ///
 /// A late report settles against the state recorded since: when the
-/// transaction it ran in has ended, its change is visible and goes out at
-/// once, without touching what a newer transaction holds.
+/// transaction it ran in has ended, or it ran outside one, its change is
+/// visible and goes out at once, without touching what a newer transaction
+/// holds.
 fn settle_schema(session: &mut Session, operation: &SessionOperation, outcome: &Outcome) -> bool {
     let late = operation.ticket <= session.applied;
-    if late && operation.generation != session.generation {
+    let committed =
+        operation.generation != session.generation || outcome.in_transaction == Some(false);
+    if late && committed {
         return outcome.schema.changed || outcome.schema.changed_before_boundary;
     }
     let in_transaction = if late {

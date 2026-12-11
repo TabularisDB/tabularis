@@ -2965,19 +2965,25 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             while (true) {
                 // A page sent after the tab closed would open a session nobody
                 // can commit or roll back.
-                if (!tabsRef.current.some((tab) => tab.id === sessionId)) return null;
-                const res = await client.call('execute_query', {
-                    connectionId: activeConnectionId,
-                    query,
-                    limit,
-                    page,
-                    // Copying every row must see what the tab's own transaction sees,
-                    // and a statement it repeats stays in that transaction.
-                    sessionId,
-                    manualCommit,
-                    ...(schema ? {schema} : {}),
-                    ...(database ? {database} : {}),
-                });
+                const tab = tabsRef.current.find((t) => t.id === sessionId);
+                if (!tab) return null;
+                const res = await client
+                    .call('execute_query', {
+                        connectionId: activeConnectionId,
+                        query,
+                        limit,
+                        page,
+                        // Copying every row must see what the tab's own transaction sees,
+                        // and a statement it repeats stays in that transaction.
+                        sessionId,
+                        manualCommit,
+                        ...(schema ? {schema} : {}),
+                        ...(database ? {database} : {}),
+                    })
+                    .catch((error: unknown) => {
+                        refreshAfterFailedRun(activeConnectionId, tab);
+                        throw error;
+                    });
                 if (page === 1) fetchedColumns = res.columns ?? columns;
                 rows.push(...res.rows);
                 if (!res.pagination?.has_more || res.rows.length === 0) break;
@@ -3007,6 +3013,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             csvDelimiter,
             csvIncludeHeaders,
             settings.copyNullLabel,
+            refreshAfterFailedRun,
         ],
     );
 
