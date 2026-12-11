@@ -1,15 +1,14 @@
 name: Windows release signing
 
 on:
-  workflow_call:
-    secrets:
-      SIGNPATH_API_TOKEN:
-        required: true
-      TAURI_PRIVATE_KEY:
-        required: true
-      TAURI_KEY_PASSWORD:
-        required: false
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Stable release tag; leave both inputs empty to validate the latest release."
+        type: string
+      release_sha:
+        description: "Expected commit of the stable release tag."
+        type: string
   # Bootstrap the validation before this workflow exists on main.
   push:
     branches: [ci/signpath-windows-test]
@@ -34,11 +33,16 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == TabularisDB/tabularis ]]
+          [[ -n "$RELEASE_TAG" || -z "$RELEASE_SHA" ]]
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch && -n "$RELEASE_TAG" ]]; then
+            tag="$RELEASE_TAG"
           elif [[ ( "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch ) ||
                   ( "$GITHUB_REF" == refs/heads/ci/signpath-windows-test && "$GITHUB_EVENT_NAME" == push ) ]]; then
             tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
@@ -46,7 +50,8 @@ jobs:
             echo "::error::Unsupported signing origin"; exit 1
           fi
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+          if [[ -n "$RELEASE_TAG" ]]; then [[ "$tag" == "$RELEASE_TAG" && "$sha" == "$RELEASE_SHA" ]]; fi
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then [[ "$sha" == "$GITHUB_SHA" ]]; fi
           status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status)
           [[ "$status" == identical || "$status" == ahead ]]

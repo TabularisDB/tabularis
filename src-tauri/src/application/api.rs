@@ -128,6 +128,15 @@ pub trait ApplicationApi: Send + Sync {
         command: queries::QueryCommand,
     ) -> Result<Value, ApplicationError>;
 
+    async fn temporary_write(
+        &self,
+        _context: ApplicationRequestContext,
+        _connection_id: String,
+        _command: super::read_only::WriteUnlockCommand,
+    ) -> Result<Value, ApplicationError> {
+        Err(ApplicationError::new("temporary_writes_unavailable"))
+    }
+
     async fn execute_connection_command(
         &self,
         context: ApplicationRequestContext,
@@ -344,6 +353,18 @@ impl ApplicationApi for RuntimeApplicationApi {
         )
         .await
         .map_err(ApplicationError::new)
+    }
+
+    async fn temporary_write(
+        &self,
+        _context: ApplicationRequestContext,
+        connection_id: String,
+        command: super::read_only::WriteUnlockCommand,
+    ) -> Result<Value, ApplicationError> {
+        let status = super::read_only::temporary_write(&self.runtime, &connection_id, command)
+            .await
+            .map_err(ApplicationError::new)?;
+        serde_json::to_value(status).map_err(|error| ApplicationError::new(error.to_string()))
     }
 
     async fn execute_connection_command(

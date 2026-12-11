@@ -307,6 +307,7 @@ import {
     tableLayoutScope,
     updateTableLayout,
 } from '@/utils/tableLayout';
+import {filterPresetsLocation} from '@/utils/filterPresets';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
 import {buildStructuredFilterClause, type FilterCombinator} from '@/utils/filterBar';
 
@@ -996,6 +997,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
+    const activePresetsLocation = filterPresetsLocation(
+        isMultiDb,
+        activeTableLayoutDatabase,
+        activeTabQuerySchema ?? null,
+    );
     const activeTableLayout = useTableLayout(
         activeConnectionId,
         activeTableLayoutDatabase,
@@ -3822,9 +3828,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             sort: string,
             limit: number | undefined,
             structured?: ToolbarStructuredFilters,
-            // For callers other than the toolbar, which have set something up for the
-            // change that a declined one must take down again.
+            // For callers that have set something up for the change that a declined
+            // one must take down again, or that follow up once it is settled (the
+            // toolbar puts the focus back on its presets button after a preset).
             onDeclined?: () => void,
+            onAccepted?: () => void,
         ) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
@@ -3863,6 +3871,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }),
                         });
                     }
+                    onAccepted?.();
                 };
 
                 // Pass values directly to runQuery to avoid race conditions with ref updates
@@ -7271,6 +7280,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialCombinator={activeTab.filterCombinator}
                             onDraftEdit={handleToolbarDraftEdit}
                             onResetLayout={handleResetTableLayout}
+                            presetDatabase={activePresetsLocation.database}
+                            presetSchema={activePresetsLocation.schema}
                             hasCustomLayout={
                                 activeTableLayout.hasLayout ||
                                 activeHiddenColumns.size > 0 ||

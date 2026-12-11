@@ -1979,3 +1979,125 @@ fn a_commit_that_ends_while_the_tab_closes_still_releases_the_held_change() {
     assert!(!published, "the closed tab is not told a state");
     forget(owner);
 }
+
+/// Report that `run` left the tab's transaction open, or not.
+fn report_state(runtime: &RuntimeContext, run: SessionOperation, in_transaction: bool) {
+    report(
+        runtime,
+        run,
+        Some(in_transaction),
+        PendingChange::default(),
+        schema_changes::Run::default(),
+    );
+}
+
+#[test]
+fn a_cancelled_run_stops_counting_as_busy() {
+    let owner = Some(Uuid::new_v4());
+    let running = run(owner, "cancel-db", "tab", sqlite(), false);
+    let key = running.key().to_string();
+    assert!(connection_busy(owner, "cancel-db"));
+    assert!(connection_has_active_run(owner, "cancel-db"));
+    drop(running);
+    assert!(!connection_busy(owner, "cancel-db"));
+    assert!(!sessions().lock().unwrap().contains_key(&key));
+}
+
+#[test]
+fn a_run_without_a_tab_counts_until_it_ends() {
+    let owner = Some(Uuid::new_v4());
+    let running = begin_connection_run(owner, "untabbed-db");
+    assert!(connection_has_active_run(owner, "untabbed-db"));
+    drop(running);
+    assert!(!connection_busy(owner, "untabbed-db"));
+}
+
+#[test]
+fn an_open_transaction_keeps_the_connection_busy() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    report_state(&runtime, run(owner, "held-db", "tab", sqlite(), true), true);
+    assert!(connection_busy(owner, "held-db"));
+    assert!(!connection_has_active_run(owner, "held-db"));
+    forget(owner);
+}
+
+#[tokio::test]
+async fn a_web_rollback_keeps_another_windows_session() {
+    use crate::application::read_only::{scope, Caller};
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Uuid::new_v4();
+    let open_in = |window: &'static str, tab: &'static str| {
+        let runtime = runtime.clone();
+        scope(Caller::web(owner, window), async move {
+            let run = run(Some(owner), "window-db", tab, sqlite(), true);
+            let key = run.key().to_string();
+            report_state(&runtime, run, true);
+            key
+        })
+    };
+    let left = open_in("left", "tab-left").await;
+    let right = open_in("right", "tab-right").await;
+    rollback_connection(
+        &runtime,
+        Some(owner),
+        "window-db",
+        Some(&format!("web:{owner}:left")),
+    )
+    .await;
+    {
+        let sessions = sessions().lock().unwrap();
+        assert!(!sessions.contains_key(&left));
+        assert!(sessions.contains_key(&right));
+    }
+    forget(Some(owner));
+}
+
+#[tokio::test]
+async fn a_transaction_the_driver_ended_stops_holding_the_connection() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let open = manual_commit_driver(calls.clone(), None, true);
+    report_state(&runtime, run(owner, "probe-db", "open", open, true), true);
+    let ended = manual_commit_driver(calls, None, false);
+    report_state(&runtime, run(owner, "probe-db", "ended", ended, true), true);
+
+    refresh_held_transactions(&runtime, owner, "probe-db").await;
+
+    let open = open_transactions(owner, "probe-db");
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].session_id, "open");
+    forget(owner);
+}
+
+#[test]
+fn a_probe_does_not_end_a_newer_transaction() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    report_state(
+        &runtime,
+        run(owner, "probe-race-db", "tab", sqlite(), true),
+        true,
+    );
+    let (probe, _) = probe_held(owner, "probe-race-db").pop().unwrap();
+    // A run reports a transaction while the driver answers the probe.
+    report_state(
+        &runtime,
+        run(owner, "probe-race-db", "tab", sqlite(), true),
+        true,
+    );
+    let ended = Outcome {
+        in_transaction: Some(false),
+        change: PendingChange::default(),
+        activity: false,
+        schema: Default::default(),
+    };
+    finish_and_publish(&runtime, probe, ended, |_| {});
+    assert!(connection_busy(owner, "probe-race-db"));
+    forget(owner);
+}

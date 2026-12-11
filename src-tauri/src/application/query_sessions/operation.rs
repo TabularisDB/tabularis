@@ -45,6 +45,9 @@ pub(super) enum OperationKind {
     End,
     /// An idle rollback, which holds the session until it ends.
     IdleRollback,
+    /// A check of the transaction state for a write grant: it neither holds
+    /// the session nor counts as activity.
+    Probe,
 }
 
 /// An operation in flight on a tab session. Dropping it without
@@ -297,6 +300,7 @@ fn end(session: &mut Session, operation: &SessionOperation) {
             session.last_activity = now;
         }
         OperationKind::End => session.ending = false,
+        OperationKind::Probe => {}
     }
 }
 

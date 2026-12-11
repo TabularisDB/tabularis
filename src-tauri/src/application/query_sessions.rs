@@ -24,6 +24,10 @@ struct Session {
     instance: u64,
     owner: Option<Uuid>,
     connection_id: String,
+    /// Window scope the first run started in, when one was active. A
+    /// rollback of a write grant reaches only that window's `web:` sessions;
+    /// desktop windows stay shared.
+    caller_key: Option<String>,
     tab_id: String,
     driver: Arc<dyn DatabaseDriver>,
     active_runs: usize,
@@ -89,6 +93,11 @@ pub fn register(
     let session = sessions
         .entry(key.clone())
         .or_insert_with(|| Session::new(owner, connection_id, tab_id, driver));
+    // A session created by another window keeps that window's key: the
+    // window that holds the grant must still reach its transaction.
+    if session.caller_key.is_none() {
+        session.caller_key = current_caller_key();
+    }
     let mode = session.mode_for(manual_commit);
     let kind = OperationKind::Run {
         manual_commit: mode,
@@ -117,6 +126,10 @@ pub fn hold_for_read(
     Ok(Some(read))
 }
 
+fn current_caller_key() -> Option<String> {
+    super::read_only::current_caller().map(|caller| caller.key().to_string())
+}
+
 impl Session {
     fn new(
         owner: Option<Uuid>,
@@ -129,6 +142,7 @@ impl Session {
             instance: INSTANCES.fetch_add(1, Ordering::Relaxed),
             owner,
             connection_id: connection_id.to_string(),
+            caller_key: None,
             tab_id: tab_id.to_string(),
             driver,
             active_runs: 0,
@@ -556,6 +570,165 @@ pub async fn release_connection(
         detached.release_in_background();
     }
     count
+}
+
+fn connection_runs() -> &'static Mutex<HashMap<(Option<Uuid>, String), usize>> {
+    static RUNS: OnceLock<Mutex<HashMap<(Option<Uuid>, String), usize>>> = OnceLock::new();
+    RUNS.get_or_init(Default::default)
+}
+
+/// Counts a query that has no tab session, so a write grant's expiry can see
+/// it. The count drops when the guard does.
+pub struct ConnectionRun {
+    owner: Option<Uuid>,
+    connection_id: String,
+}
+
+pub fn begin_connection_run(owner: Option<Uuid>, connection_id: &str) -> ConnectionRun {
+    let mut runs = connection_runs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    *runs.entry((owner, connection_id.to_string())).or_insert(0) += 1;
+    ConnectionRun {
+        owner,
+        connection_id: connection_id.to_string(),
+    }
+}
+
+impl Drop for ConnectionRun {
+    fn drop(&mut self) {
+        let key = (self.owner, self.connection_id.clone());
+        let mut runs = connection_runs()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(count) = runs.get_mut(&key) else {
+            return;
+        };
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            runs.remove(&key);
+        }
+    }
+}
+
+fn connection_run_active(owner: Option<Uuid>, connection_id: &str) -> bool {
+    connection_runs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&(owner, connection_id.to_string()))
+        .is_some_and(|count| *count > 0)
+}
+
+fn any_session(owner: Option<Uuid>, connection_id: &str, test: impl Fn(&Session) -> bool) -> bool {
+    sessions()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .values()
+        .any(|session| {
+            session.owner == owner && session.connection_id == connection_id && test(session)
+        })
+}
+
+/// A query is in flight, or a tab holds a transaction open.
+pub fn connection_busy(owner: Option<Uuid>, connection_id: &str) -> bool {
+    any_session(owner, connection_id, |session| {
+        session.active_runs > 0 || session.in_transaction
+    }) || connection_run_active(owner, connection_id)
+}
+
+pub fn connection_has_active_run(owner: Option<Uuid>, connection_id: &str) -> bool {
+    any_session(owner, connection_id, |session| session.active_runs > 0)
+        || connection_run_active(owner, connection_id)
+}
+
+/// Ask the driver about the idle transactions that keep a write grant alive:
+/// the plugin may have ended one since the last report, on its own idle
+/// expiry for example. A transaction it confirms gone is recorded as ended.
+pub async fn refresh_held_transactions(
+    runtime: &RuntimeContext,
+    owner: Option<Uuid>,
+    connection_id: &str,
+) {
+    for (probe, driver) in probe_held(owner, connection_id) {
+        if driver.session_in_transaction(probe.key()).await != Some(false) {
+            continue;
+        }
+        let outcome = Outcome {
+            in_transaction: Some(false),
+            change: PendingChange::default(),
+            activity: false,
+            schema: Default::default(),
+        };
+        finish_and_publish(runtime, probe, outcome, |_| {});
+    }
+}
+
+fn probe_held(
+    owner: Option<Uuid>,
+    connection_id: &str,
+) -> Vec<(SessionOperation, Arc<dyn DatabaseDriver>)> {
+    let mut sessions = sessions().lock().unwrap_or_else(|error| error.into_inner());
+    sessions
+        .iter_mut()
+        .filter(|(_, session)| {
+            session.owner == owner
+                && session.connection_id == connection_id
+                && session.active_runs == 0
+                && session.in_transaction
+        })
+        .filter_map(|(key, session)| {
+            let probe = operation::start(key, session, OperationKind::Probe).ok()?;
+            Some((probe, session.driver.clone()))
+        })
+        .collect()
+}
+
+/// Tab sessions taken from one window's tabs on a connection, to roll back.
+pub struct DetachedSessions(Vec<Detached>);
+
+impl DetachedSessions {
+    /// Release each session, which rolls its transaction back, and wait for
+    /// the releases that can run now.
+    pub async fn rollback(self) {
+        for mut detached in self.0 {
+            if let Some(release) = detached.release.take() {
+                let _ = release.start().await;
+            }
+        }
+    }
+}
+
+/// Detach the sessions of `owner` on a connection now, so the caller can
+/// hold another lock across the decision and the selection;
+/// [`DetachedSessions::rollback`] does the I/O. Web windows share an
+/// authenticated session id, so a `web:` caller key selects only that
+/// window's sessions. Desktop windows share `owner == None` and stay together.
+pub fn detach_matching(
+    runtime: &RuntimeContext,
+    owner: Option<Uuid>,
+    connection_id: &str,
+    caller_key: Option<&str>,
+) -> DetachedSessions {
+    let window = caller_key.filter(|key| key.starts_with("web:"));
+    DetachedSessions(detach_where(
+        |session| {
+            session.owner == owner
+                && session.connection_id == connection_id
+                && window.is_none_or(|key| session.caller_key.as_deref() == Some(key))
+        },
+        Some(runtime),
+    ))
+}
+
+pub async fn rollback_connection(
+    runtime: &RuntimeContext,
+    owner: Option<Uuid>,
+    connection_id: &str,
+    caller_key: Option<&str>,
+) {
+    detach_matching(runtime, owner, connection_id, caller_key)
+        .rollback()
+        .await;
 }
 
 pub fn clear_owner(owner: Uuid) {
