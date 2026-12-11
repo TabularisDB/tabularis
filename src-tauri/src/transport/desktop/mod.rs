@@ -13,9 +13,9 @@ pub mod config;
 pub mod connection_appearance;
 pub mod connection_import_commands;
 pub mod connection_window;
-pub mod data_files;
 #[cfg(test)]
 mod connection_window_tests;
+pub mod data_files;
 pub mod database_backup;
 pub mod dump_commands;
 #[cfg(feature = "e2e-testing")]
@@ -216,18 +216,17 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             // `postgresql` plugin when a `postgres` connection exists). Spawned,
             // not `block_on`, so a slow or failed registry fetch never delays
             // window creation — same pattern as the health-check spawn below.
-            // See `.github/planning/postgres-plugin-force-install.md`.
-            for (builtin_id, plugin_id) in crate::plugins::force_install::MIGRATABLE_DRIVERS {
-                let handle = app.handle().clone();
-                let builtin_id = builtin_id.to_string();
-                let plugin_id = plugin_id.to_string();
+            // The web server and `--mcp` run the same function from bootstrap.
+            {
+                let runtime = app.state::<crate::runtime::RuntimeContext>().inner().clone();
+                let cache = app
+                    .state::<std::sync::Arc<crate::connection_cache::ConnectionCache>>()
+                    .inner()
+                    .clone();
                 tauri::async_runtime::spawn(async move {
-                    crate::transport::desktop::plugins::force_install::ensure_plugin_installed_if_needed(
-                        &handle,
-                        &builtin_id,
-                        &plugin_id,
-                    )
-                    .await;
+                    crate::plugins::force_install::ensure_replacement_plugins(&runtime).await;
+                    // The install step may have moved connections on disk.
+                    cache.invalidate();
                 });
             }
 
@@ -353,6 +352,18 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
                 }
                 tauri::WindowEvent::CloseRequested { .. } => {
                     window_placement::persist(window);
+                }
+                // The main window adds items to the macOS menu bar, and their click
+                // handlers run in its webview. Once that webview is gone the items do
+                // nothing, so the app falls back to the default menu.
+                #[cfg(target_os = "macos")]
+                tauri::WindowEvent::Destroyed => {
+                    let app = window.app_handle();
+                    let restored =
+                        tauri::menu::Menu::default(app).and_then(|menu| app.set_menu(menu));
+                    if let Err(e) = restored {
+                        log::warn!("Failed to restore the default menu: {}", e);
+                    }
                 }
                 _ => {}
             }
@@ -484,6 +495,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             explain_import::load_explain_from_file,
             explain_import::get_pending_explain_file,
             export::export_query_to_file,
+            export::export_rows_to_xlsx,
             export::cancel_export,
             sql_file::read_sql_file,
             sql_file::write_sql_file,
@@ -493,6 +505,8 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             linked_folders::list_linked_directory,
             linked_folders::read_linked_sql_file,
             linked_folders::write_linked_sql_file,
+            linked_folders::search_linked_folder,
+            linked_folders::cancel_linked_folder_search,
             linked_folders::linked_git_status,
             linked_folders::linked_git_review,
             linked_folders::linked_git_commit,
@@ -620,6 +634,10 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::drop_db_user,
             commands::set_db_user_password,
             commands::apply_db_user_privileges,
+            // Server sessions
+            commands::list_server_sessions,
+            commands::cancel_server_session,
+            commands::terminate_server_session,
             // MCP
             mcp::install::get_mcp_status,
             mcp::install::install_mcp_config,
@@ -755,7 +773,6 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
                 // Back up the freshest state before the process ends (no-op
                 // unless backups are enabled and due).
                 backup::run_exit_backup(app_handle);
-                tauri::async_runtime::block_on(crate::runtime::lifecycle::release_pinned_sessions());
                 run_shutdown_hooks.run();
             }
         });

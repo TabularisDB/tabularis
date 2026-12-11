@@ -13,6 +13,7 @@ import {
     getCellStateClass,
     buildPkMap,
     serializePkKey,
+    estimateIdentityValueLength,
     parsePasteMatrix,
     stripHeaderRow,
     computePasteTargets,
@@ -27,9 +28,11 @@ import {
     resolveLockedColumnWidths,
     resizeLockedColumn,
     getResizedTableWidth,
-    getFrozenFirstColumnLayout,
+    getFrozenFieldLayout,
     getFrozenCellBackdropClass,
     isUuidColumnType,
+    canSelectEditorText,
+    focusEditorInput,
     isOriginalCellValue,
     navigateCell,
     toLogicalArrowKey,
@@ -866,6 +869,73 @@ describe('dataGrid utils', () => {
         });
     });
 
+    describe('estimateIdentityValueLength', () => {
+        it('estimates scalar values within the available character budget', () => {
+            expect(estimateIdentityValueLength(null, 4)).toBe(4);
+            expect(estimateIdentityValueLength('x', 8)).toBe(8);
+            expect(estimateIdentityValueLength('x', 7)).toBeNull();
+            expect(estimateIdentityValueLength(42, 2)).toBe(2);
+            expect(estimateIdentityValueLength(true, 4)).toBe(4);
+            expect(estimateIdentityValueLength(undefined, 4)).toBe(4);
+        });
+
+        it('rejects strings beyond the per-value bound before estimating them', () => {
+            expect(estimateIdentityValueLength('x'.repeat(4_096), 30_000)).not.toBeNull();
+            expect(estimateIdentityValueLength('x'.repeat(4_097), 30_000)).toBeNull();
+        });
+
+        it('accounts for valid and invalid dates and rejects custom date serialization', () => {
+            expect(estimateIdentityValueLength(new Date(0), 26)).toBe(26);
+            expect(estimateIdentityValueLength(new Date(Number.NaN), 4)).toBe(4);
+
+            const dateWithOwnHook = new Date(0);
+            dateWithOwnHook.toJSON = () => 'custom';
+            expect(estimateIdentityValueLength(dateWithOwnHook, 100)).toBeNull();
+        });
+
+        it('estimates arrays and nested plain objects within the remaining budget', () => {
+            expect(estimateIdentityValueLength([1, 'x'], 12)).toBe(12);
+            expect(estimateIdentityValueLength({a: 1}, 12)).toBe(12);
+            expect(estimateIdentityValueLength({a: {b: 1}}, 23)).toBe(23);
+            expect(estimateIdentityValueLength(new Array(10_001), 100_000)).toBeNull();
+        });
+
+        it('rejects values whose shape cannot be safely preflighted', () => {
+            const cyclic: Record<string, unknown> = {};
+            cyclic.self = cyclic;
+
+            const accessor = Object.defineProperty({}, 'value', {
+                enumerable: true,
+                get: () => {
+                    throw new Error('must not invoke accessors');
+                },
+            });
+            const withHook = {toJSON: () => ({})};
+            const customPrototype = Object.create({inherited: true}) as {value: number};
+            customPrototype.value = 1;
+            const arrayWithHook: unknown[] = [];
+            Object.defineProperty(arrayWithHook, 'toJSON', {value: () => []});
+
+            expect(estimateIdentityValueLength(cyclic, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(accessor, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(withHook, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(customPrototype, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(arrayWithHook, 1_000)).toBeNull();
+            expect(estimateIdentityValueLength(42n, 100)).toBeNull();
+        });
+
+        it('respects the maximum nesting depth', () => {
+            const nested = (depth: number): unknown => {
+                let value: unknown = 1;
+                for (let index = 0; index < depth; index++) value = [value];
+                return value;
+            };
+
+            expect(estimateIdentityValueLength(nested(64), 1_000)).not.toBeNull();
+            expect(estimateIdentityValueLength(nested(65), 1_000)).toBeNull();
+        });
+    });
+
     describe('parsePasteMatrix', () => {
         it('parses tab-separated cells and newline-separated rows', () => {
             expect(parsePasteMatrix('a\tb\nc\td')).toEqual([
@@ -1430,22 +1500,153 @@ describe('resolveLockedColumnWidths', () => {
     });
 });
 
-describe('getFrozenFirstColumnLayout', () => {
-    it('should sit after the fallback gutter width before columns are measured', () => {
-        expect(getFrozenFirstColumnLayout(null)).toEqual({
-            left: 49,
-            scrollPaddingLeft: 50,
+describe('getFrozenFieldLayout', () => {
+    const options = {
+        visibleColIndices: [0, 2, 5],
+        frozenThrough: 2,
+        columnWidths: [58, 120, 90, 200],
+        transposed: false,
+        stickyColumnHeaders: true,
+        rowHeight: 25,
+        viewportSize: 0,
+    };
+
+    it.each([{frozenThrough: null}, {visibleColIndices: []}, {visibleColIndices: [3, 5]}])(
+        'leaves no boundary or offsets without visible frozen columns (%o)',
+        (overrides) => {
+            expect(getFrozenFieldLayout({...options, ...overrides})).toEqual({
+                offsets: new Map(),
+                boundaryColIndex: null,
+                scrollPadding: 58,
+            });
+        },
+    );
+
+    it('anchors the first field under the shared 1px border before measurement', () => {
+        expect(getFrozenFieldLayout({...options, frozenThrough: 0, columnWidths: null})).toEqual({
+            offsets: new Map([[0, 49]]),
+            boundaryColIndex: 0,
+            scrollPadding: 98,
         });
     });
 
-    // The collapsed border between the gutter and the column belongs to the
-    // column's box but is painted by the table where the column started, so the
-    // sticky cell is pulled 1px under the gutter to cover it.
-    it('should overlap the gutter by the shared 1px border', () => {
-        expect(getFrozenFirstColumnLayout([58, 120, 200])).toEqual({
-            left: 57,
-            scrollPaddingLeft: 178,
+    it('accumulates rendered widths, skipping hidden logical columns', () => {
+        expect(getFrozenFieldLayout(options)).toEqual({
+            offsets: new Map([
+                [0, 57],
+                [2, 177],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 268,
         });
+    });
+
+    it('clamps the prefix to the last visible column and preserves space on a narrow viewport', () => {
+        expect(getFrozenFieldLayout({...options, frozenThrough: 30})).toEqual({
+            offsets: new Map([
+                [0, 57],
+                [2, 177],
+                [5, 267],
+            ]),
+            boundaryColIndex: 5,
+            scrollPadding: 468,
+        });
+        expect(getFrozenFieldLayout({...options, viewportSize: 300})).toEqual({
+            offsets: new Map([[0, 57]]),
+            boundaryColIndex: 0,
+            scrollPadding: 178,
+        });
+    });
+
+    const narrowOptions = {
+        ...options,
+        visibleColIndices: [0, 1],
+        frozenThrough: 0,
+        columnWidths: [50, 150, 40],
+        viewportSize: 242,
+    };
+
+    it.each([
+        {visibleColIndices: [0, 1], columnWidths: [50, 150, 40]},
+        {visibleColIndices: [0, 1, 2], columnWidths: [50, 150, 20, 20]},
+    ])('freezes when all the remaining columns fit (%o)', (overrides) => {
+        expect(getFrozenFieldLayout({...narrowOptions, ...overrides})).toEqual({
+            offsets: new Map([[0, 49]]),
+            boundaryColIndex: 0,
+            scrollPadding: 200,
+        });
+    });
+
+    it.each([
+        {columnWidths: [50, 150, 40], viewportSize: 239},
+        {columnWidths: [50, 150, 100], viewportSize: 242},
+    ])('does not freeze without room for the required scrollable area (%o)', (overrides) => {
+        expect(getFrozenFieldLayout({...narrowOptions, ...overrides})).toEqual({
+            offsets: new Map(),
+            boundaryColIndex: null,
+            scrollPadding: 50,
+        });
+    });
+
+    it('freezes the entire requested prefix when it exactly fits the viewport', () => {
+        expect(
+            getFrozenFieldLayout({...narrowOptions, frozenThrough: 1, viewportSize: 240}),
+        ).toEqual({
+            offsets: new Map([
+                [0, 49],
+                [1, 199],
+            ]),
+            boundaryColIndex: 1,
+            scrollPadding: 240,
+        });
+    });
+
+    it('freezes a transposed field when the shorter measured remaining row fits', () => {
+        expect(
+            getFrozenFieldLayout({
+                ...narrowOptions,
+                transposed: true,
+                transposedHeights: {
+                    header: 40,
+                    fields: new Map([
+                        [0, 32],
+                        [1, 20],
+                    ]),
+                },
+                viewportSize: 93,
+            }),
+        ).toEqual({
+            offsets: new Map([[0, 40]]),
+            boundaryColIndex: 0,
+            scrollPadding: 72,
+        });
+    });
+
+    it('uses measured field heights and optional record header height in transposed mode', () => {
+        const transposed = {
+            ...options,
+            transposed: true,
+            transposedHeights: {header: 40, fields: new Map([[0, 32]])},
+        };
+        expect(getFrozenFieldLayout(transposed)).toEqual({
+            offsets: new Map([
+                [0, 40],
+                [2, 72],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 97,
+        });
+        expect(getFrozenFieldLayout({...transposed, stickyColumnHeaders: false})).toEqual({
+            offsets: new Map([
+                [0, 0],
+                [2, 32],
+            ]),
+            boundaryColIndex: 2,
+            scrollPadding: 57,
+        });
+        expect(getFrozenFieldLayout({...transposed, viewportSize: 100}).offsets).toEqual(
+            new Map([[0, 40]]),
+        );
     });
 });
 
@@ -1660,6 +1861,124 @@ describe('navigateCell', () => {
     it('ignores keys that do not navigate', () => {
         expect(nav('Enter')).toBeNull();
         expect(nav('a', true)).toBeNull();
+    });
+});
+
+describe('canSelectEditorText', () => {
+    it('accepts a textarea and a text input', () => {
+        expect(canSelectEditorText(document.createElement('textarea'))).toBe(true);
+        expect(canSelectEditorText(document.createElement('input'))).toBe(true);
+        const password = document.createElement('input');
+        password.type = 'password';
+        expect(canSelectEditorText(password)).toBe(true);
+    });
+
+    it('refuses the inputs that have no selectable text', () => {
+        const number = document.createElement('input');
+        number.type = 'number';
+        expect(canSelectEditorText(number)).toBe(false);
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        expect(canSelectEditorText(checkbox)).toBe(false);
+        expect(canSelectEditorText(document.createElement('div'))).toBe(false);
+        expect(canSelectEditorText(null)).toBe(false);
+    });
+});
+
+describe('focusEditorInput', () => {
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+
+    it('focuses an input that is already mounted', () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        focusEditorInput(() => input);
+        expect(document.activeElement).toBe(input);
+        input.remove();
+    });
+
+    it('waits for a virtualized input that mounts later', async () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        let mounted = false;
+        focusEditorInput(() => (mounted ? input : null));
+        expect(document.activeElement).not.toBe(input);
+
+        mounted = true;
+        await nextFrame();
+        await nextFrame();
+        expect(document.activeElement).toBe(input);
+        input.remove();
+    });
+
+    it('stops waiting when the editor is closed', async () => {
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        const cancel = focusEditorInput(() => null);
+        cancel();
+        await nextFrame();
+        await nextFrame();
+        expect(document.activeElement).not.toBe(input);
+        input.remove();
+    });
+
+    it('gives up after the frame budget', async () => {
+        const onGiveUp = vi.fn();
+        focusEditorInput(() => null, {maxFrames: 2, maxWaitMs: 60_000, onGiveUp});
+        await nextFrame();
+        await nextFrame();
+        await nextFrame();
+        expect(onGiveUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up when the input does not mount in time', async () => {
+        const onGiveUp = vi.fn();
+        // The frames are plentiful, but the wait is over: a backgrounded tab
+        // must not leave the editor open without a focused input.
+        focusEditorInput(() => null, {maxFrames: 100, maxWaitMs: 10, onGiveUp});
+        await nextFrame();
+        await nextFrame();
+        expect(onGiveUp).toHaveBeenCalledTimes(1);
+    });
+
+    it('selects the whole value when the editor asks for it', () => {
+        const input = document.createElement('textarea');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'all'});
+        expect(input.selectionStart).toBe(0);
+        expect(input.selectionEnd).toBe('Alice'.length);
+        input.remove();
+    });
+
+    it('puts the caret behind the value when the editor asks for it', () => {
+        const input = document.createElement('input');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'end'});
+        expect(input.selectionStart).toBe('Alice'.length);
+        expect(input.selectionEnd).toBe('Alice'.length);
+        input.remove();
+    });
+
+    it('leaves the text alone when the editor asks for it', () => {
+        const input = document.createElement('textarea');
+        input.value = 'Alice';
+        document.body.appendChild(input);
+        focusEditorInput(() => input, {selection: 'none'});
+        // The value is not selected, so typing appends to it instead of
+        // replacing it — the behaviour Enter and F2 keep.
+        expect(input.selectionStart === 0 && input.selectionEnd === 'Alice'.length).toBe(false);
+        input.remove();
+    });
+
+    it('does not select an input that has no selectable text', () => {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.value = '42';
+        document.body.appendChild(input);
+        expect(() => focusEditorInput(() => input, {selection: 'all'})).not.toThrow();
+        expect(document.activeElement).toBe(input);
+        input.remove();
     });
 });
 

@@ -18,7 +18,7 @@ use crate::application::{
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    ManagedConnectionPolicy, PolicyDenial,
+    ManagedConnectionPolicy, PolicyDenial, RequestLease,
 };
 use crate::models::{
     ColumnDefinition, ConnectionAppearance, ConnectionParams, K8sConnectionInput, RoutineCallArg,
@@ -296,6 +296,7 @@ enum GenericExportRpcCommand {
     ExportQuery,
     ExportTable,
     CancelExport,
+    ExportRowsToXlsx,
     ExportAiActivityJson,
     ExportAiActivityCsv,
     ExportAiSessionAsNotebook,
@@ -441,6 +442,9 @@ enum DatabaseObjectRpcCommand {
     DropDbUser,
     SetDbUserPassword,
     ApplyDbUserPrivileges,
+    ListServerSessions,
+    CancelServerSession,
+    TerminateServerSession,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1164,6 +1168,24 @@ struct DbUserTargetRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateDbUserRequest {
+    connection_id: String,
+    user: String,
+    host: String,
+    password: String,
+    #[serde(default)]
+    login: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ServerSessionTargetRequest {
+    connection_id: String,
+    session_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DbUserPasswordRequest {
     connection_id: String,
     user: String,
@@ -1178,6 +1200,8 @@ struct ApplyDbUserPrivilegesRequest {
     user: String,
     host: String,
     database: Option<String>,
+    #[serde(default)]
+    schema: Option<String>,
     table: Option<String>,
     privileges: Vec<String>,
     grant: bool,
@@ -1274,6 +1298,13 @@ struct QueryExportRequest {
     csv_delimiter: Option<String>,
     database: Option<String>,
     session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RowsXlsxExportRequest {
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1716,7 +1747,7 @@ impl RpcDispatcher {
                 )
             }
         };
-        let _concurrency_permit = match self.concurrency.try_acquire(session_id) {
+        let concurrency_permit = match self.concurrency.try_acquire(session_id) {
             Ok(permit) => permit,
             Err(RpcAdmissionError::SessionBusy) => {
                 return failure(
@@ -1757,6 +1788,7 @@ impl RpcDispatcher {
             cancellation_id,
             authorization: granted_authorization,
             session_id,
+            lease: RequestLease::new(concurrency_permit),
         };
         let scrub_context = context.clone();
         let invocation = self.invoke(command, context, &body, granted_authorization);
@@ -2515,6 +2547,7 @@ impl GenericExportRpcCommand {
             "export_query_to_file" => Self::ExportQuery,
             "export_table_to_sql" => Self::ExportTable,
             "cancel_export" => Self::CancelExport,
+            "export_rows_to_xlsx" => Self::ExportRowsToXlsx,
             "export_ai_activity_json" => Self::ExportAiActivityJson,
             "export_ai_activity_csv" => Self::ExportAiActivityCsv,
             "export_ai_session_as_notebook" => Self::ExportAiSessionAsNotebook,
@@ -2525,7 +2558,9 @@ impl GenericExportRpcCommand {
 
     fn authorization(self) -> AuthorizationLevel {
         match self {
-            Self::ExportQuery | Self::CancelExport => AuthorizationLevel::Database,
+            Self::ExportQuery | Self::CancelExport | Self::ExportRowsToXlsx => {
+                AuthorizationLevel::Database
+            }
             Self::ExportTable
             | Self::ExportAiActivityJson
             | Self::ExportAiActivityCsv
@@ -2742,6 +2777,9 @@ impl DatabaseObjectRpcCommand {
             "drop_db_user" => Self::DropDbUser,
             "set_db_user_password" => Self::SetDbUserPassword,
             "apply_db_user_privileges" => Self::ApplyDbUserPrivileges,
+            "list_server_sessions" => Self::ListServerSessions,
+            "cancel_server_session" => Self::CancelServerSession,
+            "terminate_server_session" => Self::TerminateServerSession,
             _ => return None,
         })
     }
@@ -2757,6 +2795,8 @@ impl DatabaseObjectRpcCommand {
                 | Self::DropDbUser
                 | Self::SetDbUserPassword
                 | Self::ApplyDbUserPrivileges
+                | Self::CancelServerSession
+                | Self::TerminateServerSession
         )
     }
 }
@@ -3041,15 +3081,21 @@ fn decode_database_transfer_command(
         }
         DatabaseTransferRpcCommand::PlanTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::PlanTableTransfer { request: request.request }
+            DatabaseTransferCommand::PlanTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::RunTableTransfer => {
             let request: TableTransferRpcRequest = decode_payload(body)?;
-            DatabaseTransferCommand::RunTableTransfer { request: request.request }
+            DatabaseTransferCommand::RunTableTransfer {
+                request: request.request,
+            }
         }
         DatabaseTransferRpcCommand::CancelTableTransfer => {
             let request: CancelTableTransferRequest = decode_payload(body)?;
-            DatabaseTransferCommand::CancelTableTransfer { transfer_id: request.transfer_id }
+            DatabaseTransferCommand::CancelTableTransfer {
+                transfer_id: request.transfer_id,
+            }
         }
         DatabaseTransferRpcCommand::PreviewTableImport => {
             let request: ReadTableSqlHeaderRequest = decode_payload(body)?;
@@ -3102,6 +3148,13 @@ fn decode_generic_export_command(
             let request: ConnectionIdRequest = decode_payload(body)?;
             GenericExportCommand::CancelExport {
                 connection_id: request.connection_id,
+            }
+        }
+        GenericExportRpcCommand::ExportRowsToXlsx => {
+            let request: RowsXlsxExportRequest = decode_payload(body)?;
+            GenericExportCommand::ExportRowsToXlsx {
+                columns: request.columns,
+                rows: request.rows,
             }
         }
         GenericExportRpcCommand::ExportAiActivityJson => {
@@ -4150,6 +4203,31 @@ fn decode_database_object_command(
                 connection_id: request.connection_id,
             }
         }
+        DatabaseObjectRpcCommand::ListServerSessions => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ListServerSessions {
+                connection_id: request.connection_id,
+            }
+        }
+        DatabaseObjectRpcCommand::CancelServerSession
+        | DatabaseObjectRpcCommand::TerminateServerSession => {
+            let request: ServerSessionTargetRequest = decode_payload(body)?;
+            match command {
+                DatabaseObjectRpcCommand::CancelServerSession => {
+                    DatabaseObjectCommand::CancelServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                DatabaseObjectRpcCommand::TerminateServerSession => {
+                    DatabaseObjectCommand::TerminateServerSession {
+                        connection_id: request.connection_id,
+                        session_id: request.session_id,
+                    }
+                }
+                _ => unreachable!(),
+            }
+        }
         DatabaseObjectRpcCommand::GetDbUserGrants
         | DatabaseObjectRpcCommand::GetDbUserPrivileges
         | DatabaseObjectRpcCommand::DropDbUser => {
@@ -4177,22 +4255,23 @@ fn decode_database_object_command(
                 _ => unreachable!(),
             }
         }
-        DatabaseObjectRpcCommand::CreateDbUser | DatabaseObjectRpcCommand::SetDbUserPassword => {
+        DatabaseObjectRpcCommand::CreateDbUser => {
+            let request: CreateDbUserRequest = decode_payload(body)?;
+            DatabaseObjectCommand::CreateDbUser {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
+                login: request.login,
+            }
+        }
+        DatabaseObjectRpcCommand::SetDbUserPassword => {
             let request: DbUserPasswordRequest = decode_payload(body)?;
-            if command == DatabaseObjectRpcCommand::CreateDbUser {
-                DatabaseObjectCommand::CreateDbUser {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
-            } else {
-                DatabaseObjectCommand::SetDbUserPassword {
-                    connection_id: request.connection_id,
-                    user: request.user,
-                    host: request.host,
-                    password: request.password,
-                }
+            DatabaseObjectCommand::SetDbUserPassword {
+                connection_id: request.connection_id,
+                user: request.user,
+                host: request.host,
+                password: request.password,
             }
         }
         DatabaseObjectRpcCommand::ApplyDbUserPrivileges => {
@@ -4202,6 +4281,7 @@ fn decode_database_object_command(
                 user: request.user,
                 host: request.host,
                 database: request.database,
+                schema: request.schema,
                 table: request.table,
                 privileges: request.privileges,
                 grant: request.grant,

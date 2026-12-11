@@ -9,8 +9,37 @@ use std::str::FromStr;
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
-    RoutineParameter, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    RoutineParameter, ServerSession, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
+
+/// One column of a [`CopyRows`] page: its name and the driver's own type name
+/// (`int8`, `timestamptz`), which the host maps to a conversion.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CopyColumn {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_name: String,
+}
+
+/// A page of a lossless `read_rows` response.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CopyRows {
+    #[serde(default)]
+    pub columns: Vec<CopyColumn>,
+    #[serde(default)]
+    pub rows: Vec<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub has_more: bool,
+}
+
+/// Result of one `insert_records` batch.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct CopyInsertOutcome {
+    #[serde(default)]
+    pub affected_rows: u64,
+    #[serde(default)]
+    pub skipped: u64,
+}
 
 /// Plugin-declared native whole-file backup. The host echoes `format` and
 /// takes the file extension and UI labels from the plugin.
@@ -285,6 +314,8 @@ pub struct DriverCapabilities {
     /// Plugins opt in via their manifest. Defaults to `false`.
     #[serde(default, alias = "userManagement")]
     pub user_management: bool,
+    #[serde(default, alias = "serverSessions")]
+    pub server_sessions: bool,
     /// Supports managing stored routines (run with parameters, create from
     /// template, edit definition, drop). Requires `routines` to be useful;
     /// plugins opt in via their manifest. Defaults to `false`.
@@ -341,6 +372,11 @@ pub struct DriverCapabilities {
     /// Manual commit runs. Defaults to `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_commit: bool,
+    /// Implements the lossless `read_rows`, `insert_records` and
+    /// `release_session` RPCs, so the host can copy a table row by row to or
+    /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub table_copy: bool,
     /// Offers "Export table to SQL" on table nodes (#709). `None` (the
     /// manifest omits it) means enabled; non-SQL plugins set `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -473,13 +509,8 @@ pub struct DeprecationInfo {
 /// (see the design doc's "Measuring adoption" section).
 pub fn deprecation_for_builtin(builtin_id: &str) -> Option<DeprecationInfo> {
     match builtin_id {
-        "postgres" => Some(DeprecationInfo {
-            replacement_id: Some("postgresql".to_string()),
-            removal_date: Some("2026-10-05".to_string()),
-            removal_version: None,
-        }),
-        // mysql and sqlite are expected to follow the same path later; not
-        // deprecated yet, so they return `None` and get no badge.
+        // mysql and sqlite are expected to follow the same deprecation path
+        // later; not deprecated yet, so they return `None` and get no badge.
         _ => None,
     }
 }
@@ -1116,6 +1147,35 @@ pub trait DatabaseDriver: Send + Sync {
         Err(MANUAL_COMMIT_UNSUPPORTED.to_string())
     }
 
+    /// Lossless page of a `SELECT`, for table-to-table copy. Only called when
+    /// `capabilities.table_copy` is set. `session_id` pins one snapshot (and
+    /// one cursor) across pages; the caller releases it with
+    /// [`Self::release_session`] on every exit path.
+    async fn read_rows(
+        &self,
+        _params: &ConnectionParams,
+        _query: &str,
+        _limit: u32,
+        _page: u32,
+        _schema: Option<&str>,
+        _session_id: &str,
+    ) -> Result<CopyRows, String> {
+        Err("This driver does not support table copy".to_string())
+    }
+
+    /// Writes one batch of typed rows into `table` in a single transaction.
+    /// Only called when `capabilities.table_copy` is set.
+    async fn insert_records(
+        &self,
+        _params: &ConnectionParams,
+        _table: &str,
+        _schema: Option<&str>,
+        _rows: Vec<serde_json::Map<String, serde_json::Value>>,
+        _skip_conflicts: bool,
+    ) -> Result<CopyInsertOutcome, String> {
+        Err("This driver does not support table copy".to_string())
+    }
+
     /// Whether `session_id` is still inside a transaction, asked after a
     /// failed or cancelled run, which returns no flag. A driver that pins only
     /// while a transaction is open can answer with whether it holds a pinned
@@ -1464,6 +1524,29 @@ pub trait DatabaseDriver: Send + Sync {
         Err("User management is not supported by this driver".into())
     }
 
+    async fn list_server_sessions(
+        &self,
+        _params: &ConnectionParams,
+    ) -> Result<Vec<ServerSession>, String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn cancel_server_session(
+        &self,
+        _params: &ConnectionParams,
+        _session_id: &str,
+    ) -> Result<(), String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn terminate_server_session(
+        &self,
+        _params: &ConnectionParams,
+        _session_id: &str,
+    ) -> Result<(), String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
     /// Returns the grants of one account as raw SQL statements
     /// (e.g. the output of MySQL's `SHOW GRANTS FOR`).
     async fn get_db_user_grants(
@@ -1488,13 +1571,14 @@ pub trait DatabaseDriver: Send + Sync {
         Err("User management is not supported by this driver".into())
     }
 
-    /// Creates an account with the given password.
+    /// Creates an account with the given password and optional login capability.
     async fn create_db_user(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _password: &str,
+        _login: Option<bool>,
     ) -> Result<(), String> {
         Err("User management is not supported by this driver".into())
     }
@@ -1521,15 +1605,18 @@ pub trait DatabaseDriver: Send + Sync {
     }
 
     /// Grants (`grant == true`) or revokes a set of privileges for an
-    /// account. Scope: global (`database == None`), one database
-    /// (`db.*`), or one table (`db.table` when `table` is `Some`).
+    /// account. Scope: global (`database == None && schema == None`), one
+    /// database (`db.*`), one schema (`SCHEMA "s"`), or one table
+    /// (`db.table` / `schema.table` when `table` is `Some`).
     /// Drivers must validate `privileges` against their own allowlist.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_db_user_privileges(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _database: Option<&str>,
+        _schema: Option<&str>,
         _table: Option<&str>,
         _privileges: &[String],
         _grant: bool,

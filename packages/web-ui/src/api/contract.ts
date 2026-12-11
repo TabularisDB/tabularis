@@ -69,6 +69,7 @@ import type {
     LinkedFileContent,
     LinkedFileSaved,
     LinkedFolder,
+    LinkedFolderSearchResult,
     LinkedFolderStatus,
 } from '@/types/linkedFolders';
 import type {RequestId} from './errors';
@@ -418,16 +419,33 @@ export interface DbUserInfo {
     user: string;
     host: string;
     locked: boolean;
+    can_login?: boolean;
+    is_superuser?: boolean;
+}
+
+export interface ServerSession {
+    id: string;
+    user: string;
+    host: string | null;
+    database: string | null;
+    command: string | null;
+    state: string | null;
+    duration_ms: number | null;
+    query: string | null;
+    is_current: boolean;
 }
 
 export interface DbPrivilegeCatalog {
     database: string[];
     global: string[];
     table: string[];
+    schema?: string[];
+    supports_host?: boolean;
 }
 
 export interface DbUserGrantSet {
     database: string | null;
+    schema?: string | null;
     table: string | null;
     privileges: string[];
 }
@@ -684,9 +702,17 @@ export interface TableImportResult {
 export interface QueryExportRequest extends ConnectionIdRequest {
     sessionId?: string;
     query: string;
-    format: 'csv' | 'json' | 'ndjson' | 'markdown' | 'html';
+    format: 'csv' | 'json' | 'ndjson' | 'markdown' | 'html' | 'xlsx';
     csvDelimiter?: string;
     database?: string;
+    /** Desktop-only save path. Browser requests omit this and receive a download. */
+    filePath?: string;
+}
+
+/** Rows the client already holds (the grid's loaded rows), written as an Excel workbook. */
+export interface RowsXlsxExportRequest {
+    columns: string[];
+    rows: unknown[][];
     /** Desktop-only save path. Browser requests omit this and receive a download. */
     filePath?: string;
 }
@@ -1235,7 +1261,11 @@ export interface CommandMap {
     get_db_users: CommandDefinition<ConnectionIdRequest, DbUserInfo[], 'sensitive'>;
     get_db_user_grants: CommandDefinition<DbUserTargetRequest, string[], 'sensitive'>;
     get_db_user_privileges: CommandDefinition<DbUserTargetRequest, DbUserGrantSet[], 'sensitive'>;
-    create_db_user: CommandDefinition<DbUserTargetRequest & {password: string}, void, 'sensitive'>;
+    create_db_user: CommandDefinition<
+        DbUserTargetRequest & {password: string; login?: boolean},
+        void,
+        'sensitive'
+    >;
     drop_db_user: CommandDefinition<DbUserTargetRequest, void, 'sensitive'>;
     set_db_user_password: CommandDefinition<
         DbUserTargetRequest & {password: string},
@@ -1245,10 +1275,22 @@ export interface CommandMap {
     apply_db_user_privileges: CommandDefinition<
         DbUserTargetRequest & {
             database: string | null;
+            schema?: string | null;
             table: string | null;
             privileges: string[];
             grant: boolean;
         },
+        void,
+        'sensitive'
+    >;
+    list_server_sessions: CommandDefinition<ConnectionIdRequest, ServerSession[], 'session'>;
+    cancel_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'sensitive'
+    >;
+    terminate_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
         void,
         'sensitive'
     >;
@@ -1404,6 +1446,7 @@ export interface CommandMap {
 
     cancel_export: CommandDefinition<ConnectionIdRequest, void, 'database'>;
     export_query_to_file: CommandDefinition<QueryExportRequest, GeneratedFile | null, 'database'>;
+    export_rows_to_xlsx: CommandDefinition<RowsXlsxExportRequest, GeneratedFile | null, 'database'>;
     export_ai_activity_json: CommandDefinition<undefined, string, 'sensitive'>;
     export_ai_activity_csv: CommandDefinition<undefined, string, 'sensitive'>;
     export_ai_session_as_notebook: CommandDefinition<
@@ -1634,6 +1677,16 @@ export interface CommandMap {
         LinkedFileSaved,
         'local-admin'
     >;
+    search_linked_folder: CommandDefinition<
+        {
+            id: string;
+            query: string;
+            caseSensitive: boolean;
+        },
+        LinkedFolderSearchResult,
+        'local-admin'
+    >;
+    cancel_linked_folder_search: CommandDefinition<undefined, void, 'local-admin'>;
 
     get_connection_metadata: CommandDefinition<
         ConnectionIdRequest,

@@ -15,7 +15,7 @@
   "properties": {
     "ui_extensions": {
       "type": "array",
-      "description": "Optional plugin UI contributions. Provider onboarding inside Add Connection uses connection-modal.setup (runtime API 0.2.2): declaring it replaces generic SQL fields even if the UI is unavailable; it supplies driver, connectionId, isEditing, onConnectionCreated and onClose and renders only the owning plugin. New connections have no host Save/Test actions; editing retains host name/environment and Appearance/Privacy metadata with Save. Optional global actions use connections.actions; service sections belong in explorer.services; compact connection actions use explorer.connection.actions; persistent main editor workspaces use editor.workspace.content; sidebar.footer.actions is the narrow icon rail.",
+      "description": "Optional plugin UI contributions. Provider onboarding inside Add Connection uses connection-modal.setup (runtime API 0.2.2): declaring it replaces generic SQL fields even if the UI is unavailable; it supplies driver, connectionId, isEditing, onConnectionCreated and onClose and renders only the owning plugin. New connections have no host Save/Test actions; editing retains host name/environment and Appearance/Privacy metadata with Save. Optional actions alongside the selected driver’s standard creation fields use connection-modal.actions. Optional global actions use connections.actions; service sections belong in explorer.services; compact connection actions use explorer.connection.actions; persistent main editor workspaces use editor.workspace.content; sidebar.footer.actions is the narrow icon rail.",
       "items": {
         "type": "object",
         "required": [
@@ -128,6 +128,11 @@
           "type": "boolean",
           "default": false,
           "description": "true if the driver supports trigger metadata and trigger management RPCs. Generic dialects use a complete-SQL editor and save through create_trigger without dropping first."
+        },
+        "server_sessions": {
+          "type": "boolean",
+          "default": false,
+          "description": "true if the driver supports listing active server sessions and cancelling or terminating them via list_server_sessions, cancel_server_session, and terminate_server_session."
         },
         "file_based": {
           "type": "boolean",
@@ -475,6 +480,11 @@
           "type": "boolean",
           "default": false,
           "description": "Supports the editor's Manual commit mode. Requires session-aware execute_query and execute_query_batch that honour manual_commit, plus commit_session, rollback_session and get_session_state. Without it the editor stays in auto-commit and the host refuses Manual commit runs. See \"Manual Commit\" in PLUGIN_GUIDE.md."
+        },
+        "table_copy": {
+          "type": "boolean",
+          "default": false,
+          "description": "Implements the lossless read_rows, insert_records and release_session RPCs, so the host can copy a table row by row to or from this driver. Requires sql_dialect \"postgres\"; the host plans conversions with PostgreSQL type names."
         },
         "table_export": {
           "type": "boolean",

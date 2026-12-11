@@ -96,6 +96,8 @@ pub(super) struct SessionState {
     pub in_transaction: bool,
     pub pending_statements: usize,
     pub manual_commit: bool,
+    /// The transaction that held a schema change back has just ended.
+    pub schema_changed: bool,
 }
 
 /// Start an operation on `session`, unless an idle rollback holds it. An
@@ -201,10 +203,15 @@ pub(super) fn finish(
     } else if operation.generation == session.generation && session.in_transaction {
         session.pending_statements = outcome.change.late(session.pending_statements);
     }
+    let schema_changed = session.pending_schema_change && !session.in_transaction;
+    if schema_changed {
+        session.pending_schema_change = false;
+    }
     publish(SessionState {
         in_transaction: session.in_transaction,
         pending_statements: session.pending_statements,
         manual_commit: session.manual_commit,
+        schema_changed,
     });
     forget_if_unused(&mut sessions, &operation.key);
 }

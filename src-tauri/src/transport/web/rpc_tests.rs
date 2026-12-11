@@ -113,6 +113,11 @@ impl FixtureApplication {
     }
 
     async fn record(&self, context: ApplicationRequestContext) {
+        // A recorded context must not keep holding the request's admission.
+        let context = ApplicationRequestContext {
+            lease: Default::default(),
+            ..context
+        };
         self.contexts
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -284,6 +289,17 @@ impl ApplicationApi for FixtureApplication {
             }
             crate::application::generic_exports::GenericExportCommand::CancelExport { .. } => {
                 Value::Null
+            }
+            crate::application::generic_exports::GenericExportCommand::ExportRowsToXlsx {
+                ..
+            } => {
+                serde_json::json!({
+                    "kind": "download",
+                    "fileName": "result.xlsx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "token": "rows-export-download-token",
+                    "size": 5120
+                })
             }
         })
     }
@@ -752,7 +768,11 @@ fn declares_authorization_for_each_registered_command() {
 
 #[test]
 fn registers_generic_export_commands_with_explicit_authorization() {
-    for name in ["export_query_to_file", "cancel_export"] {
+    for name in [
+        "export_query_to_file",
+        "cancel_export",
+        "export_rows_to_xlsx",
+    ] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(
             command.metadata().authorization,
@@ -1618,6 +1638,18 @@ async fn routes_database_object_commands_through_the_shared_application_api() {
         (
             "apply_db_user_privileges",
             serde_json::json!({"connectionId": connection, "user": "app", "host": "%", "database": "app_db", "table": null, "privileges": ["SELECT"], "grant": true}),
+        ),
+        (
+            "list_server_sessions",
+            serde_json::json!({"connectionId": connection}),
+        ),
+        (
+            "cancel_server_session",
+            serde_json::json!({"connectionId": connection, "sessionId": "42"}),
+        ),
+        (
+            "terminate_server_session",
+            serde_json::json!({"connectionId": connection, "sessionId": "42"}),
         ),
     ];
 

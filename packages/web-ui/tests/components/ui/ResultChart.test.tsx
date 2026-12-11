@@ -1,4 +1,5 @@
 import {describe, it, expect, vi} from 'vitest';
+import {chooseOption, openSelect, optionLabels} from '../../support/select';
 import {fireEvent, render, screen} from '@testing-library/react';
 import {ResultChart} from '@/components/ui/ResultChart';
 import type {QueryResult} from '@/types/editor';
@@ -133,8 +134,8 @@ describe('ResultChart', () => {
         const onConfigChange = vi.fn();
         render(<ResultChart result={sales} config={null} onConfigChange={onConfigChange} />);
         const select = screen.getByLabelText('editor.resultChart.xAxis');
-        expect(select).toHaveDisplayValue('region');
-        fireEvent.change(select, {target: {value: '0'}});
+        expect(select).toHaveTextContent('region');
+        chooseOption(select, sales.columns[0]);
         expect(onConfigChange).toHaveBeenCalledWith({
             type: 'bar',
             labelIndex: 0,
@@ -292,7 +293,7 @@ describe('ResultChart', () => {
         };
         render(<ResultChart result={sales} config={stale} onConfigChange={vi.fn()} />);
         expect(screen.getByTestId('line-chart')).toHaveAttribute('data-series', 'revenue');
-        expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveDisplayValue('region');
+        expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveTextContent('region');
     });
 
     describe('with a single numeric column', () => {
@@ -307,7 +308,7 @@ describe('ResultChart', () => {
             translations.length = 0;
             render(<ResultChart result={amounts} config={null} onConfigChange={vi.fn()} />);
             expect(screen.getByTestId('bar-chart')).toHaveAttribute('data-series', 'amount');
-            expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveDisplayValue(
+            expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveTextContent(
                 'editor.resultChart.rowNumber',
             );
             const summary = translations.find((c) => c.key === 'editor.resultChart.summary');
@@ -321,19 +322,26 @@ describe('ResultChart', () => {
                 affected_rows: 0,
             };
             render(<ResultChart result={result} config={null} onConfigChange={vi.fn()} />);
-            expect(screen.getByRole('option', {name: 'revenue'})).toBeDisabled();
-            expect(screen.getByRole('option', {name: 'region'})).toBeEnabled();
+            openSelect(screen.getByLabelText('editor.resultChart.xAxis'));
+            expect(screen.getByRole('option', {name: 'revenue'})).toHaveAttribute(
+                'aria-disabled',
+                'true',
+            );
+            expect(screen.getByRole('option', {name: 'region'})).not.toHaveAttribute(
+                'aria-disabled',
+            );
             expect(
                 screen.getByRole('option', {name: 'editor.resultChart.rowNumber'}),
-            ).toBeEnabled();
+            ).not.toHaveAttribute('aria-disabled');
         });
 
         it('offers the row number as X for any result', () => {
             const onConfigChange = vi.fn();
             render(<ResultChart result={sales} config={null} onConfigChange={onConfigChange} />);
-            fireEvent.change(screen.getByLabelText('editor.resultChart.xAxis'), {
-                target: {value: String(ROW_NUMBER)},
-            });
+            chooseOption(
+                screen.getByLabelText('editor.resultChart.xAxis'),
+                'editor.resultChart.rowNumber',
+            );
             expect(onConfigChange).toHaveBeenCalledWith({
                 type: 'bar',
                 labelIndex: ROW_NUMBER,
@@ -448,7 +456,7 @@ describe('ResultChart', () => {
             ).toBeInTheDocument();
             expect(screen.queryByRole('figure')).not.toBeInTheDocument();
             // The axis pickers stay, so the X column can be changed right there.
-            expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveDisplayValue('region');
+            expect(screen.getByLabelText('editor.resultChart.xAxis')).toHaveTextContent('region');
         });
 
         it('explains why a pie shows one value column, and one Y click fixes it', () => {
@@ -553,11 +561,9 @@ describe('ResultChart', () => {
             const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
             try {
                 render(<ResultChart result={joined} config={null} onConfigChange={vi.fn()} />);
-                const options = Array.from(
-                    screen.getByLabelText('editor.resultChart.xAxis').querySelectorAll('option'),
-                );
-                expect(options.map((o) => o.value)).toEqual(['-1', '0', '1', '2', '3']);
-                expect(options.map((o) => o.textContent)).toEqual([
+                openSelect(screen.getByLabelText('editor.resultChart.xAxis'));
+                // Every option has its own value (see the pick-by-position test below).
+                expect(optionLabels()).toEqual([
                     'editor.resultChart.rowNumber',
                     'id',
                     'id (2)',
@@ -574,9 +580,9 @@ describe('ResultChart', () => {
         it('puts the second column on X when its option is picked', () => {
             const onConfigChange = vi.fn();
             render(<ResultChart result={joined} config={null} onConfigChange={onConfigChange} />);
-            fireEvent.change(screen.getByLabelText('editor.resultChart.xAxis'), {
-                target: {value: '1'},
-            });
+            // Both columns share a name, so pick by position: row number, then 0 and 1.
+            openSelect(screen.getByLabelText('editor.resultChart.xAxis'));
+            fireEvent.click(screen.getAllByRole('option')[2]);
             expect(onConfigChange).toHaveBeenLastCalledWith(
                 expect.objectContaining({labelIndex: 1}),
             );

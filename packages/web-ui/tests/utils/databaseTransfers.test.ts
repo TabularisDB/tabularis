@@ -142,12 +142,15 @@ describe('databaseTransfers', () => {
             target_label: 'Path',
         };
         expect(databaseImportFilters(capabilities)).toEqual([
-            {name: 'SQL / Zip / Opaque backup (.bin)', extensions: ['sql', 'zip', 'bin']},
+            {
+                name: 'SQL / Zip / Gzip / Opaque backup (.bin)',
+                extensions: ['sql', 'zip', 'gz', 'bin'],
+            },
         ]);
         expect(isNativeBackupFile('backup.BIN', capabilities)).toBe(true);
         expect(isNativeBackupFile('backup.sql', capabilities)).toBe(false);
         expect(databaseImportFilters(null)).toEqual([
-            {name: 'SQL / Zip File', extensions: ['sql', 'zip']},
+            {name: 'SQL / Zip / Gzip File', extensions: ['sql', 'zip', 'gz']},
         ]);
         const unsafe = {
             ...capabilities,
@@ -158,7 +161,7 @@ describe('databaseTransfers', () => {
             },
         };
         expect(databaseImportFilters(unsafe)).toEqual([
-            {name: 'SQL / Zip File', extensions: ['sql', 'zip']},
+            {name: 'SQL / Zip / Gzip File', extensions: ['sql', 'zip', 'gz']},
         ]);
         expect(isNativeBackupFile('backup.evil', unsafe)).toBe(false);
         expect(dumpSaveFilters(unsafe.native_backup)).toEqual([
@@ -169,7 +172,7 @@ describe('databaseTransfers', () => {
             native_backup: true,
         } as unknown as typeof capabilities;
         expect(databaseImportFilters(legacy)).toEqual([
-            {name: 'SQL / Zip File', extensions: ['sql', 'zip']},
+            {name: 'SQL / Zip / Gzip File', extensions: ['sql', 'zip', 'gz']},
         ]);
         expect(isNativeBackupFile('backup.fbk', legacy)).toBe(false);
     });

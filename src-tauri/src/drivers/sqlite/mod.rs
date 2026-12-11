@@ -686,6 +686,7 @@ async fn exec_on_sqlite_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -695,22 +696,33 @@ async fn exec_on_sqlite_conn(
     let mut pagination: Option<Pagination> = None;
     let final_query: String;
     let mut manual_limit = limit;
+    // Set when the page is taken while reading rows instead of by a page
+    // clause: rows of earlier pages to skip, and rows to keep.
+    let mut rows_to_skip = 0usize;
+    let mut rows_to_keep: Option<usize> = None;
 
     if is_select && limit.is_some() {
         let l = limit.unwrap();
+        let rules = crate::drivers::common::ScanRules {
+            hash_comments: false,
+            line_comment_requires_space: false,
+            backslash_escapes: false,
+            // `LIMIT -1 OFFSET <n>` skips rows without a cap.
+            negative_limit_unbounded: true,
+        };
 
-        final_query = crate::drivers::common::build_paginated_query_for(
-            query,
-            l,
-            page,
-            crate::drivers::common::ScanRules {
-                hash_comments: false,
-                line_comment_requires_space: false,
-                backslash_escapes: false,
-                // `LIMIT -1 OFFSET <n>` skips rows without a cap.
-                negative_limit_unbounded: true,
-            },
-        );
+        if crate::drivers::common::has_unread_row_limit(query, rules) {
+            // `LIMIT 2+3`, `LIMIT 5 OFFSET 1+1`: SQLite takes any scalar
+            // expression there, and a page clause after it would be a second
+            // LIMIT. The query runs as written, so its count, offset and
+            // errors stay SQLite's own.
+            final_query = query.to_string();
+            rows_to_skip = crate::drivers::common::calculate_offset(page, l) as usize;
+            // +1 for has_more detection, as in the page clause.
+            rows_to_keep = Some(l as usize + 1);
+        } else {
+            final_query = crate::drivers::common::build_paginated_query_for(query, l, page, rules);
+        }
 
         pagination = Some(Pagination {
             page,
@@ -745,6 +757,11 @@ async fn exec_on_sqlite_conn(
                     columns = row.columns().iter().map(|c| c.name().to_string()).collect();
                 }
 
+                if rows_to_skip > 0 {
+                    rows_to_skip -= 1;
+                    continue;
+                }
+
                 if let Some(l) = manual_limit {
                     if json_rows.len() >= l as usize {
                         truncated = true;
@@ -758,6 +775,10 @@ async fn exec_on_sqlite_conn(
                     json_row.push(val);
                 }
                 json_rows.push(json_row);
+
+                if rows_to_keep.is_some_and(|keep| json_rows.len() >= keep) {
+                    break;
+                }
             }
             Err(e) => return Err(e.to_string()),
         }
@@ -783,6 +804,7 @@ async fn exec_on_sqlite_conn(
         truncated,
         pagination,
         additional_results: None,
+        column_sources: None,
         server_time_ms: server_time,
         fetch_time_ms: fetch_time,
     })
@@ -1156,11 +1178,13 @@ impl SqliteDriver {
                     read_only_queries: true,
                     // Comes with tab sessions for this driver (#1745).
                     manual_commit: false,
+                    table_copy: false,
                     table_export: None,
                     table_import: None,
                     triggers: true,
                     supports_ssl: false,
                     user_management: false,
+                    server_sessions: false,
                     unix_socket: false,
                     sql_dialect: Some(SqlDialect::Sqlite),
                     sql_syntax: None,

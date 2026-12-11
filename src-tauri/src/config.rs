@@ -124,6 +124,7 @@ pub struct AppConfig {
     pub connection_color_bar: Option<bool>,
     /// Default sort direction on data grid header click: `"asc"` or `"desc"`.
     pub default_sort_direction: Option<String>,
+    pub remember_table_layout: Option<bool>,
     /// Keep the row editor sidebar in sync with the selected grid row. Default: true.
     pub row_editor_follow_selection: Option<bool>,
     pub group_sidebar_connections_by_folder: Option<bool>,
@@ -201,6 +202,8 @@ pub struct AppConfig {
     /// Enable Vim keybindings (normal/visual/insert modes) in SQL editors. Default: false.
     pub editor_vim_mode: Option<bool>,
     pub run_statement_under_cursor: Option<bool>,
+    /// Show a run button in the SQL editor's gutter beside each statement. Default: true.
+    pub editor_statement_run_buttons: Option<bool>,
     /// Delay destructive-query and production-write confirmations for five seconds. Default: false.
     pub safety_confirmation_delay_enabled: Option<bool>,
     /// Send a desktop notification when a long-running query finishes while the window is unfocused. Default: true.
@@ -879,6 +882,17 @@ mod tests {
         assert!(json.contains("defaultSortDirection"));
         let parsed: AppConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.default_sort_direction.as_deref(), Some("desc"));
+    }
+
+    #[test]
+    fn remember_table_layout_serializes_with_camel_case_and_round_trips() {
+        let mut config = AppConfig::default();
+        assert!(config.remember_table_layout.is_none());
+        config.remember_table_layout = Some(false);
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains("rememberTableLayout"));
+        let parsed: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.remember_table_layout, Some(false));
     }
 
     #[test]

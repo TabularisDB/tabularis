@@ -4,6 +4,7 @@ import {
     toConnectionParams,
     looksLikeConnectionString,
     getSupportedConnectionStringProtocols,
+    getConnectionStringProtocol,
     type ParsedConnectionString,
     type ConnectionStringDriver,
 } from '@/utils/connectionStringParser';
@@ -176,14 +177,21 @@ describe('connectionStringParser', () => {
             }
         });
 
-        it('should resolve aliases against builtin drivers when no drivers are provided', () => {
-            const postgresql = parseConnectionString('postgresql://user@host/db');
+        it('should resolve aliases against provided drivers when no builtin fallback exists', () => {
+            // 'postgres' is no longer in BUILTIN_DRIVER_IDS (the built-in driver
+            // was removed), so the fallback path can't resolve postgres/postgresql.
+            // Pass CAPABILITY_DRIVERS explicitly — this mirrors how NewConnectionModal
+            // calls parseConnectionString in production (always passes drivers).
+            const postgresql = parseConnectionString(
+                'postgresql://user@host/db',
+                CAPABILITY_DRIVERS,
+            );
             expect(postgresql.success).toBe(true);
             if (postgresql.success) {
                 expect(postgresql.params.driver).toBe('postgres');
             }
 
-            const mariadb = parseConnectionString('mariadb://user@host/db');
+            const mariadb = parseConnectionString('mariadb://user@host/db', CAPABILITY_DRIVERS);
             expect(mariadb.success).toBe(true);
             if (mariadb.success) {
                 expect(mariadb.params.driver).toBe('mysql');
@@ -239,6 +247,30 @@ describe('connectionStringParser', () => {
                 expect(result.params.driver).toBe('sqlite');
                 expect(result.params.database).toBe('/absolute/path/db.sqlite');
             }
+        });
+
+        it.each([
+            ['sqlite:///../archive.db', '../archive.db'],
+            ['sqlite:///./app.db', './app.db'],
+            ['sqlite:////srv/db/../archive.db?mode=ro', '/srv/db/../archive.db'],
+            ['sqlite3:///%2E%2E/x%20y.db', '../x y.db'],
+        ])('should keep the dot segments of the SQLite path %s', (connectionString, database) => {
+            const result = parseConnectionString(connectionString, CAPABILITY_DRIVERS);
+            expect(result.success && result.params.database).toBe(database);
+        });
+
+        it('should keep a database named with dot segments', () => {
+            const result = parseConnectionString(
+                'postgres://u@[::1]:5432/..?sslmode=require#x',
+                CAPABILITY_DRIVERS,
+            );
+            expect(result.success && result.params).toMatchObject({
+                host: '::1',
+                port: 5432,
+                username: 'u',
+                database: '..',
+                ssl_mode: 'require',
+            });
         });
 
         it('should decode URL-encoded characters in credentials', () => {
@@ -628,8 +660,8 @@ describe('connectionStringParser', () => {
             expect(protocols).toContain('sqlite3');
         });
 
-        it('should include aliases for builtin drivers when no drivers are provided', () => {
-            const protocols = getSupportedConnectionStringProtocols();
+        it('should include aliases for provided drivers', () => {
+            const protocols = getSupportedConnectionStringProtocols(CAPABILITY_DRIVERS);
             expect(protocols).toContain('postgresql');
             expect(protocols).toContain('mariadb');
         });
@@ -881,7 +913,7 @@ describe('connectionStringParser', () => {
 
 describe('connection strings with a % that is not an escape', () => {
     const params = (connectionString: string) => {
-        const result = parseConnectionString(connectionString);
+        const result = parseConnectionString(connectionString, CAPABILITY_DRIVERS);
         if (!result.success) throw new Error(result.error);
         return result.params;
     };
@@ -927,5 +959,77 @@ describe('connection strings with an IPv6 host', () => {
 
     it('drops the brackets from the displayed host of a passthrough URI', () => {
         expect(params('mongodb://user@[::1]:27017/app', URI_PASSTHROUGH_DRIVERS).host).toBe('::1');
+    });
+});
+
+describe('getConnectionStringProtocol', () => {
+    it('prefers the scheme of the declared example', () => {
+        expect(getConnectionStringProtocol('postgres', CAPABILITY_DRIVERS)).toEqual({
+            protocol: 'postgres',
+            local: false,
+            passthrough: false,
+            unixSocket: false,
+        });
+        expect(getConnectionStringProtocol('mysql', CAPABILITY_DRIVERS)?.unixSocket).toBe(true);
+    });
+
+    it('uses the driver id for a local driver without an example', () => {
+        expect(getConnectionStringProtocol('sqlite', CAPABILITY_DRIVERS)).toMatchObject({
+            protocol: 'sqlite',
+            local: true,
+        });
+    });
+
+    it('falls back to the built-in drivers when none are given', () => {
+        expect(getConnectionStringProtocol('mysql')?.protocol).toBe('mysql');
+    });
+
+    it('picks a scheme that parses back to a plugin driver', () => {
+        const drivers: ConnectionStringDriver[] = [
+            ...CAPABILITY_DRIVERS,
+            createRemoteDriver('pg-plugin', 'postgresql://user:pass@localhost:5432/db'),
+        ];
+        const resolved = getConnectionStringProtocol('pg-plugin', drivers);
+        expect(resolved?.protocol).toBe('postgresql');
+        const parsed = parseConnectionString(`${resolved?.protocol}://h/db`, drivers);
+        expect(parsed.success && parsed.params.driver).toBe('pg-plugin');
+    });
+
+    it('keeps the example scheme of a driver whose schemes another driver claims', () => {
+        // The PostgreSQL plugin sorts after the deprecated built-in and takes
+        // `postgres://` on import; the built-in still writes `postgres://`.
+        const drivers: ConnectionStringDriver[] = [
+            ...CAPABILITY_DRIVERS,
+            createRemoteDriver('postgresql', 'postgres://user:pass@localhost:5432/db'),
+        ];
+        const parsed = parseConnectionString('postgres://h/db', drivers);
+        expect(parsed.success && parsed.params.driver).toBe('postgresql');
+        expect(getConnectionStringProtocol('postgres', drivers)?.protocol).toBe('postgres');
+        expect(getConnectionStringProtocol('postgresql', drivers)?.protocol).toBe('postgres');
+    });
+
+    it('reports passthrough drivers', () => {
+        expect(getConnectionStringProtocol('mongodb', URI_PASSTHROUGH_DRIVERS)).toMatchObject({
+            protocol: 'mongodb',
+            passthrough: true,
+        });
+    });
+
+    it('returns null for a driver without a known protocol', () => {
+        expect(getConnectionStringProtocol('unknown', CAPABILITY_DRIVERS)).toBeNull();
+        const optedOut: ConnectionStringDriver = {
+            id: 'oracle',
+            capabilities: {
+                schemas: true,
+                views: true,
+                routines: true,
+                file_based: false,
+                folder_based: false,
+                connection_string: false,
+                identifier_quote: '"',
+                alter_primary_key: true,
+            },
+        };
+        expect(getConnectionStringProtocol('oracle', [optedOut])).toBeNull();
     });
 });

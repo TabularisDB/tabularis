@@ -54,6 +54,9 @@ struct Session {
     /// The tab went away while an operation used the session: it is released
     /// once the last one ends, and refuses new ones meanwhile.
     release_when_idle: bool,
+    /// DDL ran inside a transaction that is still open, so `schema-changed`
+    /// has not gone out yet (see `schema_changes::settle`).
+    pending_schema_change: bool,
 }
 
 /// How the editor ends a tab's transaction.
@@ -142,6 +145,7 @@ impl Session {
             ending: false,
             idle_rollback: false,
             release_when_idle: false,
+            pending_schema_change: false,
         }
     }
 
@@ -170,14 +174,51 @@ impl Session {
     }
 }
 
+/// Records a finished run on its tab and says whether `schema-changed` is due.
+/// A run that ended a transaction releases what the tab held, even when a new
+/// transaction is already open.
+///
+/// A run without a tab session, or one whose session is gone, cannot be
+/// inside a transaction we track, so its change is announced at once.
+fn settle_schema_run(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    run: super::schema_changes::Run,
+    in_transaction: bool,
+) -> bool {
+    let Some(tab_id) = tab_id else {
+        return run.changed || run.changed_before_boundary;
+    };
+    let key = key(owner, connection_id, tab_id);
+    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(session) = sessions.get_mut(&key) else {
+        return run.changed || run.changed_before_boundary;
+    };
+    let settled =
+        super::schema_changes::settle_run(session.pending_schema_change, run, in_transaction);
+    session.pending_schema_change = settled.pending;
+    settled.emit
+}
+
 /// End a run with the transaction state the driver reported (`None` when it
-/// could not tell), and tell the editor the session's state.
-pub fn report(
+/// could not tell), settle its schema change, and tell the editor the
+/// session's state.
+pub(super) fn report(
     runtime: &RuntimeContext,
     run: SessionOperation,
     in_transaction: Option<bool>,
     change: PendingChange,
+    schema: super::schema_changes::Run,
 ) {
+    let (owner, connection_id) = (run.owner, run.connection_id.clone());
+    let announce = settle_schema_run(
+        owner,
+        &connection_id,
+        Some(&run.tab_id),
+        schema,
+        in_transaction.unwrap_or(false),
+    );
     let outcome = Outcome {
         in_transaction,
         change,
@@ -188,6 +229,9 @@ pub fn report(
             idle::start_sweep(runtime);
         }
     });
+    if announce {
+        super::queries::emit_schema_changed(runtime, owner, &connection_id);
+    }
 }
 
 /// End `operation` with `outcome` and send the editor the resulting state.
@@ -202,6 +246,9 @@ fn finish_and_publish(
     let (connection_id, tab_id) = (operation.connection_id.clone(), operation.tab_id.clone());
     operation::finish(operation, outcome, |state| {
         emit_state(runtime, owner, TabState::of(&connection_id, &tab_id, state));
+        if state.schema_changed {
+            super::queries::emit_schema_changed(runtime, owner, &connection_id);
+        }
         also(state);
     });
 }

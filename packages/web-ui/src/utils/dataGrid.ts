@@ -302,6 +302,144 @@ export function serializePkKey(pkMap: Record<string, unknown>): string {
     return JSON.stringify(Object.fromEntries(entries));
 }
 
+export const MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH = 4_096;
+const MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS = 10_000;
+const MAX_SELECTION_SUMMARY_IDENTITY_DEPTH = 64;
+
+/** Estimate JSON-serialized identity value length without serializing it. */
+export function estimateIdentityValueLength(
+    value: unknown,
+    remaining: number,
+    ancestors: Set<object> = new Set(),
+    depth = 0,
+): number | null {
+    if (value === null) return remaining >= 4 ? 4 : null;
+    if (typeof value === 'string') {
+        if (value.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) return null;
+        const length = value.length * 6 + 2;
+        return length <= remaining ? length : null;
+    }
+    if (typeof value === 'number') {
+        const length = Number.isFinite(value) ? String(value).length : 4;
+        return length <= remaining ? length : null;
+    }
+    if (typeof value === 'boolean') {
+        const length = value ? 4 : 5;
+        return length <= remaining ? length : null;
+    }
+    if (typeof value === 'bigint') {
+        // serializePkKey uses JSON.stringify without a BigInt replacer.
+        return null;
+    }
+    if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') {
+        return remaining >= 4 ? 4 : null;
+    }
+    if (value instanceof Date) {
+        if (
+            Object.getPrototypeOf(value) !== Date.prototype ||
+            Object.prototype.hasOwnProperty.call(value, 'toJSON')
+        ) {
+            return null;
+        }
+        const length = Number.isNaN(Date.prototype.getTime.call(value)) ? 4 : 26;
+        return length <= remaining ? length : null;
+    }
+    if (!Array.isArray(value)) {
+        const prototype = Object.getPrototypeOf(value);
+        if (
+            // Custom prototypes and serialization hooks cannot be preflighted safely.
+            (prototype !== Object.prototype && prototype !== null) ||
+            Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
+            (prototype === Object.prototype &&
+                Object.prototype.hasOwnProperty.call(Object.prototype, 'toJSON')) ||
+            ancestors.has(value) ||
+            depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH
+        ) {
+            return null;
+        }
+
+        ancestors.add(value);
+        let length = 2;
+        let itemCount = 0;
+        for (const key in value) {
+            if (!Object.prototype.hasOwnProperty.call(value, key)) {
+                ancestors.delete(value);
+                return null;
+            }
+            if (itemCount >= MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS) {
+                ancestors.delete(value);
+                return null;
+            }
+            const descriptor = Object.getOwnPropertyDescriptor(value, key);
+            if (!descriptor || !descriptor.enumerable) continue;
+            if (!('value' in descriptor)) {
+                ancestors.delete(value);
+                return null;
+            }
+
+            const separatorLength = itemCount === 0 ? 0 : 1;
+            const keyLength = key.length * 6 + 2;
+            if (key.length > MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH) {
+                ancestors.delete(value);
+                return null;
+            }
+            const valueLength = estimateIdentityValueLength(
+                descriptor.value,
+                remaining - length - separatorLength - keyLength - 1,
+                ancestors,
+                depth + 1,
+            );
+            if (valueLength === null) {
+                ancestors.delete(value);
+                return null;
+            }
+            length += separatorLength + keyLength + 1 + valueLength;
+            if (length > remaining) {
+                ancestors.delete(value);
+                return null;
+            }
+            itemCount++;
+        }
+        ancestors.delete(value);
+        return length <= remaining ? length : null;
+    }
+    if (
+        depth >= MAX_SELECTION_SUMMARY_IDENTITY_DEPTH ||
+        value.length > MAX_SELECTION_SUMMARY_IDENTITY_ARRAY_ITEMS ||
+        Object.getPrototypeOf(value) !== Array.prototype ||
+        Object.prototype.hasOwnProperty.call(value, 'toJSON') ||
+        Object.prototype.hasOwnProperty.call(Array.prototype, 'toJSON') ||
+        ancestors.has(value)
+    ) {
+        return null;
+    }
+
+    ancestors.add(value);
+    let length = 2;
+    for (let index = 0; index < value.length; index++) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if ((descriptor && !('value' in descriptor)) || (!descriptor && index in value)) {
+            ancestors.delete(value);
+            return null;
+        }
+        const separatorLength = index === 0 ? 0 : 1;
+        const item = descriptor?.value ?? null;
+        const itemLength = estimateIdentityValueLength(
+            item,
+            remaining - length - separatorLength,
+            ancestors,
+            depth + 1,
+        );
+        if (itemLength === null) {
+            ancestors.delete(value);
+            return null;
+        }
+        length += separatorLength + itemLength;
+    }
+    ancestors.delete(value);
+    return length <= remaining ? length : null;
+}
+
 function cellValuesEqual(a: unknown, b: unknown): boolean {
     if (a === b) return true;
     if (typeof a === 'object' || typeof b === 'object') {
@@ -1001,6 +1139,106 @@ export function isOriginalCellValue(value: unknown, original: unknown): boolean 
     return String(value) === String(original);
 }
 
+/** The input types whose text can be selected. */
+const TEXT_SELECTABLE_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'password']);
+
+/**
+ * Whether an editor element can take a text selection. Number and date inputs
+ * refuse `select()`, and a checkbox has no text to select, so the editor only
+ * selects its value when the element supports it.
+ */
+export function canSelectEditorText(element: Element | null | undefined): boolean {
+    if (!element) return false;
+    if (element instanceof HTMLTextAreaElement) return true;
+    if (element instanceof HTMLInputElement) {
+        return TEXT_SELECTABLE_INPUT_TYPES.has(element.type.toLowerCase());
+    }
+    return false;
+}
+
+export interface EditorFocusOptions {
+    /**
+     * What happens to the input's text once it has the focus: `all` selects
+     * the whole value, `end` puts the caret behind it, `none` leaves it.
+     */
+    selection?: 'all' | 'end' | 'none';
+    /** Whether the focus may scroll the cell into view. */
+    preventScroll?: boolean;
+    /** How many frames to wait for a virtualized input to mount. */
+    maxFrames?: number;
+    /**
+     * How long to wait for the input, in milliseconds. The bound keeps a
+     * backgrounded tab, where the frames are throttled, from leaving the
+     * editor open without a focused input.
+     */
+    maxWaitMs?: number;
+    /**
+     * Called when the input never mounts. The editor is then closed, so it
+     * doesn't stay open without a focused input.
+     */
+    onGiveUp?: () => void;
+}
+
+/**
+ * Focuses the editor input as soon as it is mounted, and places the caret as
+ * the editor asks for.
+ *
+ * A virtualized cell is only rendered once the grid has scrolled to it, so
+ * the editor can open before its input exists. The focus follows the input
+ * over the next frames instead of being lost, which would leave the editor
+ * open without a focused input. The wait is bounded by the frames and by the
+ * wall clock, so a throttled background tab cannot wait forever.
+ *
+ * Returns a function that stops waiting for the input.
+ */
+export function focusEditorInput(
+    getInput: () => HTMLInputElement | HTMLTextAreaElement | null,
+    options: EditorFocusOptions = {},
+): () => void {
+    const {
+        selection = 'none',
+        preventScroll = false,
+        maxFrames = 30,
+        maxWaitMs = 1000,
+        onGiveUp,
+    } = options;
+    let frame: number | null = null;
+    let attempts = 0;
+    const startedAt = Date.now();
+    const focus = () => {
+        const input = getInput();
+        if (!input) {
+            const waited = Date.now() - startedAt;
+            if (attempts < maxFrames && waited < maxWaitMs) {
+                attempts += 1;
+                frame = requestAnimationFrame(focus);
+            } else {
+                // The input never mounted: the editor is closed, so it doesn't
+                // stay open without a focused input.
+                onGiveUp?.();
+            }
+            return;
+        }
+        frame = null;
+        input.focus({preventScroll});
+        if (selection !== 'none' && canSelectEditorText(input)) {
+            if (selection === 'all') {
+                input.select();
+            } else {
+                const end = input.value.length;
+                input.setSelectionRange(end, end);
+            }
+        }
+    };
+    focus();
+    return () => {
+        if (frame !== null) {
+            cancelAnimationFrame(frame);
+            frame = null;
+        }
+    };
+}
+
 /** One cell write produced by a paste operation */
 export interface PasteTarget {
     rowIndex: number;
@@ -1295,33 +1533,77 @@ export const DATA_GRID_GUTTER_FALLBACK_WIDTH = 50;
  */
 const DATA_GRID_GUTTER_BORDER_WIDTH = 1;
 
-export interface FrozenFirstColumnLayout {
-    /**
-     * Sticky `left` offset of the frozen column: right after the gutter, pulled
-     * under its shared border so the border strip is covered too.
-     */
-    left: number;
-    /**
-     * Scroll padding that keeps `scrollIntoView` from parking the active cell
-     * under the gutter and the frozen column.
-     */
-    scrollPaddingLeft: number;
+export interface FrozenFieldLayout {
+    /** Sticky left (normal) or top (transposed), keyed by logical column index. */
+    offsets: ReadonlyMap<number, number>;
+    boundaryColIndex: number | null;
+    scrollPadding: number;
 }
 
-/**
- * Offsets for the frozen first data column (#1152). `columnWidths` are the
- * locked widths (gutter first); before they are measured the gutter falls back
- * to its CSS width and the frozen column adds no scroll padding.
- */
-export function getFrozenFirstColumnLayout(
-    columnWidths: readonly number[] | null,
-): FrozenFirstColumnLayout {
-    const gutter = columnWidths?.[0] ?? DATA_GRID_GUTTER_FALLBACK_WIDTH;
-    return {
-        left: gutter - DATA_GRID_GUTTER_BORDER_WIDTH,
-        scrollPaddingLeft: gutter + (columnWidths?.[1] ?? 0),
-    };
+interface FrozenFieldLayoutOptions {
+    visibleColIndices: readonly number[];
+    /** The logical column selected in the menu, including when it is later hidden. */
+    frozenThrough: number | null;
+    /** Rendered widths (gutter first), once measured. */
+    columnWidths: readonly number[] | null;
+    transposed: boolean;
+    stickyColumnHeaders: boolean;
+    rowHeight: number;
+    /** Actual transposed row heights can exceed their CSS minimum. */
+    transposedHeights?: {header: number; fields: ReadonlyMap<number, number>};
+    /** Viewport extent along the frozen axis, or zero before measurement. */
+    viewportSize: number;
 }
+
+/** Compute the visible frozen prefix and its cumulative offsets in either layout. */
+export function getFrozenFieldLayout({
+    visibleColIndices,
+    frozenThrough,
+    columnWidths,
+    transposed,
+    stickyColumnHeaders,
+    rowHeight,
+    transposedHeights,
+    viewportSize,
+}: FrozenFieldLayoutOptions): FrozenFieldLayout {
+    const leadingSize = transposed
+        ? stickyColumnHeaders
+            ? (transposedHeights?.header ?? DATA_GRID_ROW_HEIGHT)
+            : 0
+        : (columnWidths?.[0] ?? DATA_GRID_GUTTER_FALLBACK_WIDTH);
+    const offsets = new Map<number, number>();
+    let boundaryColIndex = null;
+    let scrollPadding = leadingSize;
+    if (frozenThrough === null) return {offsets, boundaryColIndex, scrollPadding};
+
+    const fieldSizes = visibleColIndices.map((colIndex, position) =>
+        transposed
+            ? (transposedHeights?.fields.get(colIndex) ?? rowHeight)
+            : (columnWidths?.[position + 1] ?? DATA_GRID_MIN_COLUMN_WIDTH),
+    );
+    const remainingSizes = new Array<number>(fieldSizes.length + 1);
+    remainingSizes[fieldSizes.length] = 0;
+    for (let position = fieldSizes.length - 1; position >= 0; position--) {
+        remainingSizes[position] = fieldSizes[position] + remainingSizes[position + 1];
+    }
+
+    // Leave space to scroll, or just enough for the remaining fields if smaller.
+    const minScrollableSize = transposed ? rowHeight : DATA_GRID_MIN_COLUMN_WIDTH;
+    for (const [position, colIndex] of visibleColIndices.entries()) {
+        if (colIndex > frozenThrough) break;
+        const nextPadding = scrollPadding + fieldSizes[position];
+        const reserve = Math.min(minScrollableSize, remainingSizes[position + 1]);
+        if (viewportSize > 0 && nextPadding + reserve > viewportSize) break;
+        offsets.set(colIndex, scrollPadding - (transposed ? 0 : DATA_GRID_GUTTER_BORDER_WIDTH));
+        boundaryColIndex = colIndex;
+        scrollPadding = nextPadding;
+    }
+    return {offsets, boundaryColIndex, scrollPadding};
+}
+
+// Paint the separator on the sticky overlay: collapsed table borders do not move.
+export const FROZEN_COLUMN_BOUNDARY_CLASS = 'after:border-r-2 after:border-strong';
+export const FROZEN_FIELD_BOUNDARY_CLASS = 'after:border-b-2 after:border-strong';
 
 export interface FrozenCellRowState {
     isSelected: boolean;
@@ -1368,10 +1650,10 @@ export const FROZEN_HEADER_CELL_CLASS = `sticky z-[15] ${FROZEN_CELL_LAYERS} bef
 export const TRANSPOSED_FIELD_LABEL_CLASS = `sticky left-0 z-[5] ${FROZEN_CELL_LAYERS} before:bg-base`;
 
 /**
- * Field label of the frozen first row when transposed: above the frozen row's
- * cells and the other labels scrolling under it, still below the header row.
+ * Frozen field labels stay above frozen cells (including their editors) and
+ * other field labels, still below the record header row.
  */
-export const TRANSPOSED_FROZEN_FIELD_LABEL_CLASS = `sticky left-0 z-[6] ${FROZEN_CELL_LAYERS} before:bg-base`;
+export const TRANSPOSED_FROZEN_FIELD_LABEL_CLASS = `sticky left-0 z-[8] ${FROZEN_CELL_LAYERS} before:bg-base`;
 
 /**
  * Backdrop for a frozen (sticky) body cell. The row tints are translucent, so

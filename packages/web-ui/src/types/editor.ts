@@ -1,5 +1,7 @@
 import type {ForeignKey} from './schema';
+import type {ColumnSource} from './plugins';
 import type {GridHistory} from '@/utils/gridUndo';
+import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import type {LinkedFileRef} from './linkedFolders';
 import type {TransactionMode} from '@/utils/transactionMode';
 
@@ -51,6 +53,11 @@ export interface QueryResult {
     /// `src-tauri/src/models.rs::QueryResult`; the first set stays in
     /// `columns` / `rows`.
     additional_results?: QueryResult[];
+    /// Origin of each column, aligned with `columns`. An entry is `null` for
+    /// an expression or computed column; a missing field means the driver does
+    /// not report origins (every column is read-only). Mirrors
+    /// `src-tauri/src/models.rs::QueryResult`.
+    column_sources?: (ColumnSource | null)[];
     server_time_ms?: number;
     fetch_time_ms?: number;
 }
@@ -106,7 +113,14 @@ export type AutoRefreshInterval = 0 | 5000 | 10000 | 30000 | 60000;
 export interface Tab {
     id: string;
     title: string;
-    type: 'console' | 'table' | 'query_builder' | 'notebook' | 'users' | 'plugin-workspace';
+    type:
+        | 'console'
+        | 'table'
+        | 'query_builder'
+        | 'notebook'
+        | 'users'
+        | 'sessions'
+        | 'plugin-workspace';
     query: string;
     result: QueryResult | null;
     error: string;
@@ -134,11 +148,14 @@ export interface Tab {
     filterClause?: string; // SQL WHERE clause (without "WHERE")
     sortClause?: string; // SQL ORDER BY clause (without "ORDER BY")
     limitClause?: number; // SQL LIMIT value
+    structuredFilters?: StructuredFilter[];
+    filterCombinator?: FilterCombinator;
     // Grid shows columns as rows and records as columns (#561)
     transposed?: boolean;
     pageSize?: number; // Per-tab rows-per-page override; 0 = fetch all rows (no pagination); unset = follow the global setting
     queryParams?: Record<string, string>; // Saved values for query parameters
     schema?: string; // Schema name (PostgreSQL) for query reconstruction
+    pendingLocation?: {lineNumber: number; columnNumber: number};
     /** Database name for a schema-based multi-db driver browsing several
      * databases on one connection (see isSchemaBasedMultiDb). Distinct from
      * `schema` — unlike MySQL's flat multi-db mode, which reuses `schema` to

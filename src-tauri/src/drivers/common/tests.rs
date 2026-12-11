@@ -1,11 +1,12 @@
 use super::{
     build_paginated_query, build_paginated_query_for, calculate_query_timing,
     calculate_query_timing_from_start, decode_blob_wire_format, encode_blob, encode_blob_full,
-    full_type_if_distinct, i64_to_json, is_explainable_query, is_explainable_query_for,
-    is_select_query, is_select_query_for, parse_unsafe_bigint_string, returns_result_set,
-    returns_result_set_for, strip_leading_sql_comments, strip_leading_sql_comments_for,
-    strip_limit_offset, transaction_effect, u64_to_json, ScanRules, TransactionEffect,
-    DEFAULT_MAX_BLOB_SIZE, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT, MAX_BLOB_PREVIEW_SIZE,
+    full_type_if_distinct, has_unread_row_limit, i64_to_json, is_explainable_query,
+    is_explainable_query_for, is_select_query, is_select_query_for, parse_unsafe_bigint_string,
+    returns_result_set, returns_result_set_for, strip_leading_sql_comments,
+    strip_leading_sql_comments_for, strip_limit_offset, transaction_effect, u64_to_json, ScanRules,
+    TransactionEffect, DEFAULT_MAX_BLOB_SIZE, JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_UINT,
+    MAX_BLOB_PREVIEW_SIZE,
 };
 
 const MYSQL: ScanRules = ScanRules {
@@ -479,6 +480,80 @@ fn test_build_paginated_query_leaves_negative_limit_to_mysql_and_postgres() {
         strip_limit_offset("SELECT * FROM t LIMIT 5, -1"),
         "SELECT * FROM t LIMIT 5, -1"
     );
+}
+
+#[test]
+fn test_has_unread_row_limit_for_an_expression_count_or_offset() {
+    // SQLite takes any scalar expression there; the scanner reads numbers.
+    for q in [
+        "SELECT * FROM t LIMIT 2+3",
+        "SELECT * FROM t LIMIT 3 OFFSET 1+1",
+        "SELECT * FROM t LIMIT 5 OFFSET (2 - 1) * 5",
+        "SELECT * FROM t LIMIT (SELECT count(*) / 4 FROM t)",
+        "SELECT * FROM t LIMIT 1+1, 2+3",
+        // The offset is read, the count before it is not.
+        "SELECT * FROM t ORDER BY id LIMIT 2*3 OFFSET 4;",
+        "SELECT * FROM t LIMIT-1 OFFSET 5",
+        "SELECT * FROM t LIMIT 2+3 -- five",
+        "select * from t limit 2+3;\n-- done",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_clause_the_scanner_reads() {
+    for q in [
+        "SELECT * FROM t",
+        "SELECT * FROM t LIMIT 5",
+        "SELECT * FROM t LIMIT 5 OFFSET 10;",
+        "SELECT * FROM t LIMIT 10, 5 -- page 3",
+        "SELECT * FROM t LIMIT -1 OFFSET 5",
+        // LIMIT in a string, a quoted name, a comment or a subquery is not
+        // the query's own clause.
+        "SELECT 'LIMIT 2+3' AS \"limit\" FROM t",
+        "SELECT * FROM t -- LIMIT 2+3\nORDER BY id",
+        "SELECT * FROM (SELECT * FROM t LIMIT 2+3) s",
+        // Names that start with the keyword.
+        "SELECT limits, limit_rows FROM t ORDER BY limit_rows",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_for_a_keyword_glued_to_a_dot_or_a_bind_parameter() {
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name, so a leading-dot number or a bind parameter can follow it with
+    // no space.
+    for q in [
+        "SELECT * FROM t LIMIT.5*2",
+        "select * from t limit.5*2",
+        "SELECT * FROM t LIMIT.5*30 OFFSET 2",
+        "SELECT * FROM t LIMIT?1",
+        "SELECT * FROM t LIMIT:n",
+        "SELECT * FROM t LIMIT@n",
+    ] {
+        assert!(has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_is_false_for_a_name_that_starts_with_the_keyword() {
+    // `$` and digits continue a name in SQLite, so these are not the keyword.
+    for q in [
+        "SELECT limit$n, limit15 FROM t",
+        "SELECT * FROM t ORDER BY n LIMIT$n",
+    ] {
+        assert!(!has_unread_row_limit(q, SQLITE), "{q}");
+    }
+}
+
+#[test]
+fn test_has_unread_row_limit_reads_the_limit_after_a_union() {
+    let union = "SELECT a FROM t UNION SELECT b FROM u ORDER BY 1";
+    assert!(has_unread_row_limit(&format!("{union} LIMIT 3+12"), SQLITE));
+    assert!(!has_unread_row_limit(&format!("{union} LIMIT 15"), SQLITE));
 }
 
 #[test]
@@ -1509,6 +1584,141 @@ fn transaction_effect_does_not_match_plpgsql_block_bodies() {
         transaction_effect("DO $$ BEGIN RAISE NOTICE 'hi'; END $$"),
         TransactionEffect::None
     );
+}
+
+/// The marker that says the reference system of a spatial column could not
+/// be read.
+mod unknown_srid_marker_tests {
+    use crate::drivers::common::{
+        contains_unknown_srid, full_type_has_unknown_srid, full_type_without_unknown_srid,
+        unknown_srid_error, SRID_UNKNOWN_MARKER, UNKNOWN_SRID_ERROR_CODE,
+    };
+
+    #[test]
+    fn the_marker_is_recognized() {
+        assert!(full_type_has_unknown_srid("point SRID unknown"));
+        assert!(full_type_has_unknown_srid("point srid unknown"));
+        assert!(!full_type_has_unknown_srid("point SRID 4326"));
+        assert!(!full_type_has_unknown_srid("point"));
+        // A member that says it is not the marker's own type.
+        assert!(!full_type_has_unknown_srid("enum('SRID unknown','none')"));
+    }
+
+    #[test]
+    fn the_marker_is_read_with_trailing_whitespace() {
+        // The frontend reads the marker the same way, so both sides agree on
+        // what carries it.
+        assert!(full_type_has_unknown_srid("point SRID unknown "));
+        assert!(full_type_has_unknown_srid("point SRID unknown\t"));
+        assert_eq!(full_type_without_unknown_srid("point SRID unknown "), "point");
+    }
+
+    #[test]
+    fn the_marker_is_stripped_before_a_statement() {
+        assert_eq!(full_type_without_unknown_srid("point SRID unknown"), "point");
+        assert_eq!(
+            full_type_without_unknown_srid("point SRID unknown"),
+            "point".to_string()
+        );
+        // A type that does not carry the marker is left alone.
+        assert_eq!(
+            full_type_without_unknown_srid("point SRID 4326"),
+            "point SRID 4326"
+        );
+        assert_eq!(full_type_without_unknown_srid("varchar(255)"), "varchar(255)");
+    }
+
+    #[test]
+    fn the_marker_is_not_a_declaration() {
+        // The marker must never be written back as a type.
+        assert!(!SRID_UNKNOWN_MARKER.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn the_marker_is_found_anywhere_in_a_statement() {
+        // A statement that carries the marker would write it to the database,
+        // so the marker is looked for in the whole statement, not only at the
+        // end of the type.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point SRID unknown NOT NULL"
+        ));
+        assert!(contains_unknown_srid("point SRID unknown"));
+        assert!(contains_unknown_srid("POINT SRID UNKNOWN"));
+        // A statement without the marker is left alone.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point SRID 4326 NOT NULL"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `p` point NOT NULL"
+        ));
+    }
+
+    #[test]
+    fn a_member_that_says_the_marker_is_not_the_marker() {
+        // An ENUM or a SET may hold the words in a member: the marker belongs
+        // to the type in front of it, so such a type is not marked.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `e` enum('SRID unknown','none') NOT NULL"
+        ));
+        assert!(!contains_unknown_srid("set('SRID unknown','none')"));
+        // The words alone are not a marker either.
+        assert!(!contains_unknown_srid("SRID unknown"));
+        assert!(!contains_unknown_srid("a SRID unknowns"));
+    }
+
+    #[test]
+    fn the_words_in_a_quoted_literal_are_not_the_marker() {
+        // A comment may say the words without naming a reference system, so
+        // the statement is not refused for it.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` ADD COLUMN `c` VARCHAR(20) COMMENT 'the SRID unknown marker'"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` VARCHAR(20) COMMENT \"the SRID unknown marker\""
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'the SRID unknown marker'"
+        ));
+    }
+
+    #[test]
+    fn the_words_in_a_quoted_identifier_are_not_the_marker() {
+        // A table or column may be named after the words.
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t SRID unknown` ADD COLUMN `c` INT"
+        ));
+        assert!(!contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c SRID unknown` INT"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown"
+        ));
+    }
+
+    #[test]
+    fn a_backslash_escapes_the_quote_of_a_literal() {
+        // A backslash escapes the character after it inside a literal, so the
+        // literal does not end at the escaped quote: the words after it are
+        // still inside the literal.
+        assert!(!contains_unknown_srid(
+            "CREATE TABLE `t` (`c` VARCHAR(20) COMMENT 'C:\\', `d` point SRID unknown)"
+        ));
+        // The marker in the type of the same statement still counts.
+        assert!(contains_unknown_srid(
+            "ALTER TABLE `t` MODIFY COLUMN `c` point SRID unknown COMMENT 'C:\\path'"
+        ));
+    }
+
+    #[test]
+    fn the_error_carries_the_code_the_frontend_translates() {
+        let error = unknown_srid_error();
+        assert!(error.starts_with(UNKNOWN_SRID_ERROR_CODE));
+        // The code is what the frontend looks for, so it must not appear
+        // anywhere else in the message.
+        assert_eq!(error.matches(UNKNOWN_SRID_ERROR_CODE).count(), 1);
+    }
 }
 
 #[test]
