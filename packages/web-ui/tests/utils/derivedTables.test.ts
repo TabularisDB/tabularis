@@ -1,5 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {maskNestedSqlBodies, parseDerivedTables} from '@/utils/derivedTables';
+import {
+    maskNestedSqlBodies,
+    maskOutsideLastQueryBlock,
+    parseDerivedTables,
+} from '@/utils/derivedTables';
 
 const names = (sql: string, cursor = sql.length) =>
     parseDerivedTables(sql, cursor).map((t) => [t.name, t.columns.map((c) => c.name)]);
@@ -103,5 +107,31 @@ describe('derived table and CTE autocomplete scope', () => {
         const sql = "SELECT * FROM outer_t WHERE msg = 'FROM inner_t' AND x IN (1, 2)";
         expect(maskNestedSqlBodies(sql)).toBe(sql);
         expect(names(sql)).toEqual([]);
+    });
+
+    it('keeps only the query block the text ends in', () => {
+        const insert = 'INSERT INTO target_t (id) SELECT a.id FROM a JOIN ';
+        expect(maskOutsideLastQueryBlock(insert)).toHaveLength(insert.length);
+        expect(maskOutsideLastQueryBlock(insert).trim()).toBe('SELECT a.id FROM a JOIN');
+
+        const union = 'SELECT 1 FROM first_t UNION ALL SELECT 2 FROM second_t JOIN ';
+        expect(maskOutsideLastQueryBlock(union).trim()).toBe('SELECT 2 FROM second_t JOIN');
+
+        // A branch written without SELECT (FROM-first) starts at its set operator.
+        expect(maskOutsideLastQueryBlock('FROM first_t EXCEPT FROM second_t').trim()).toBe(
+            'EXCEPT FROM second_t',
+        );
+    });
+
+    it('does not start a query block at a nested SELECT', () => {
+        const sql = 'SELECT * FROM outer_t WHERE id IN (SELECT id FROM inner_t) AND ';
+        expect(maskOutsideLastQueryBlock(sql)).toBe(sql);
+    });
+
+    it('blanks comments and string contents in the query block, keeping positions', () => {
+        const sql = 'SELECT \'FROM a\' AS "FROM b" -- FROM c\nFROM outer_t /* FROM d */ o';
+        const masked = maskOutsideLastQueryBlock(sql);
+        expect(masked).toBe('SELECT \'      \' AS "FROM b"          \nFROM outer_t              o');
+        expect(masked).toHaveLength(sql.length);
     });
 });
