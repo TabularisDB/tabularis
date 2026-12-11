@@ -9,6 +9,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {ClipboardImportModal} from '@/components/modals/ClipboardImportModal';
+import {chooseOption} from '../../support/select';
 
 const invokeMock = vi.mocked(invoke);
 const client = {call: invoke};
@@ -349,9 +350,7 @@ describe('ClipboardImportModal target schema', () => {
         });
 
         // Switch sheet to Metrics
-        const sheetButton = screen.getByRole('button', {name: 'clipboardImport.sheetLabel'});
-        fireEvent.click(sheetButton);
-        fireEvent.click(await screen.findByRole('button', {name: 'Metrics'}));
+        chooseOption(screen.getByRole('button', {name: 'clipboardImport.sheetLabel'}), 'Metrics');
         await screen.findAllByText('alpha');
         expect(invokeMock).toHaveBeenCalledWith('preview_xlsx_import', {
             filePath: '/tmp/report.xlsx',
@@ -637,15 +636,14 @@ describe('ClipboardImportModal target schema', () => {
 
         // Enter append mode and select existing table metrics_existing
         fireEvent.click(screen.getByRole('button', {name: /clipboardImport\.appendTo/}));
-        fireEvent.click(
+        chooseOption(
             screen.getByRole('button', {name: 'clipboardImport.selectTablePlaceholder'}),
+            'metrics_existing',
         );
-        fireEvent.click(await screen.findByRole('button', {name: 'metrics_existing'}));
         await waitFor(() => expect(importButton).not.toBeDisabled());
 
         // Switch to Metrics (no header -> col_1/col_2 do not match)
-        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.sheetLabel'}));
-        fireEvent.click(await screen.findByRole('button', {name: 'Metrics'}));
+        chooseOption(screen.getByRole('button', {name: 'clipboardImport.sheetLabel'}), 'Metrics');
         await screen.findAllByText('alpha');
         await waitFor(() => expect(importButton).toBeDisabled());
 
@@ -654,8 +652,7 @@ describe('ClipboardImportModal target schema', () => {
         await waitFor(() => expect(importButton).not.toBeDisabled());
 
         // Switch back to Sales -> id auto-maps and Import stays enabled
-        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.sheetLabel'}));
-        fireEvent.click(await screen.findByRole('button', {name: 'Sales'}));
+        chooseOption(screen.getByRole('button', {name: 'clipboardImport.sheetLabel'}), 'Sales');
         await screen.findAllByText('42');
         await waitFor(() => expect(importButton).not.toBeDisabled());
 
