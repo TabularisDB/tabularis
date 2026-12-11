@@ -268,6 +268,7 @@ export const GenerateSQLModal = ({isOpen, onClose, target, openEditor}: Generate
                         <button
                             key={tabId}
                             onClick={() => setTab(tabId)}
+                            aria-pressed={tab === tabId}
                             className={clsx(
                                 'flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap',
                                 tab === tabId

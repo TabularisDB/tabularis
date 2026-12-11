@@ -9,7 +9,7 @@ import type {ForeignKey, Index} from '@/types/schema';
 import type {DatabaseDriver} from './connections';
 import {resolveTypeModifiers} from './columnType';
 import {quoteIdentifier, quoteIdentifierWith, quoteTableRef} from './identifiers';
-import {toBindParamName} from './queryParameters';
+import {toUniqueBindParamNames} from './queryParameters';
 import type {TableQueryTab} from './tableQueryTemplates';
 
 export type {ForeignKey, Index, DatabaseDriver};
@@ -483,15 +483,18 @@ export function generateTableQuerySQL(
                 return `INSERT INTO ${table} (column)\nVALUES (:column);`;
             }
             const fields = columnNames.map((name) => quoteIdentifier(name, driver)).join(', ');
-            const values = columnNames.map((name) => `:${toBindParamName(name)}`).join(', ');
+            const values = toUniqueBindParamNames(columnNames)
+                .map((param) => `:${param}`)
+                .join(', ');
             return `INSERT INTO ${table} (${fields})\nVALUES (${values});`;
         }
         case 'update': {
             if (columnNames.length === 0) {
                 return `UPDATE ${table}\nSET column = :column\nWHERE 1 = 0;`;
             }
+            const params = toUniqueBindParamNames(columnNames);
             const setClauses = columnNames
-                .map((name) => `  ${quoteIdentifier(name, driver)} = :${toBindParamName(name)}`)
+                .map((name, i) => `  ${quoteIdentifier(name, driver)} = :${params[i]}`)
                 .join(',\n');
             return `UPDATE ${table}\nSET\n${setClauses}\nWHERE 1 = 0;`;
         }

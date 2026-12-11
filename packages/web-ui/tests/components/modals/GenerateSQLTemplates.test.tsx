@@ -166,7 +166,10 @@ describe('optional driver-owned SQL templates', () => {
         });
         render(modal('opted', openEditor));
         await screen.findByTestId('preview');
-        fireEvent.click(screen.getByRole('button', {name: 'generateSQL.tabInsert'}));
+        const insertTab = screen.getByRole('button', {name: 'generateSQL.tabInsert'});
+        expect(insertTab).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(insertTab);
+        expect(insertTab).toHaveAttribute('aria-pressed', 'true');
         const insertSql =
             'INSERT INTO "sales"."orders" ("order id", "note")\nVALUES (:order_id, :note);';
         expect(screen.getByTestId('preview').textContent).toBe(insertSql);

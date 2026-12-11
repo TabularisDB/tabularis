@@ -12,6 +12,7 @@ import {
     type Index,
     type DatabaseDriver,
 } from '@/utils/sqlGenerator';
+import {extractQueryParams} from '@/utils/queryParameters';
 import type {DriverCapabilities} from '@/types/plugins';
 
 const makeCaps = (overrides: Partial<DriverCapabilities> = {}): DriverCapabilities => ({
@@ -1379,6 +1380,27 @@ describe('sqlGenerator utils', () => {
                     'INSERT INTO `a``b` (`c``d`)\nVALUES (:c_d);',
                 );
             });
+
+            it('should give columns that sanitize to the same name distinct placeholders', () => {
+                const sql = generateTableQuerySQL(
+                    'insert',
+                    'orders',
+                    ['ship-to', 'ship_to'],
+                    'sqlite',
+                );
+                expect(sql).toBe(
+                    'INSERT INTO "orders" ("ship-to", "ship_to")\nVALUES (:ship_to, :ship_to_2);',
+                );
+                expect(extractQueryParams(sql)).toEqual(['ship_to', 'ship_to_2']);
+            });
+        });
+
+        it('should give UPDATE columns that sanitize to the same name distinct placeholders', () => {
+            expect(
+                generateTableQuerySQL('update', 'orders', ['ship-to', 'ship_to'], 'sqlite'),
+            ).toBe(
+                'UPDATE "orders"\nSET\n  "ship-to" = :ship_to,\n  "ship_to" = :ship_to_2\nWHERE 1 = 0;',
+            );
         });
 
         it('should keep the placeholder templates when no columns are known', () => {
