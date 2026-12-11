@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import {SUPPORTED_LANGUAGES} from '@/i18n/config';
 import en from '@/i18n/locales/en.json';
 
 const locales = import.meta.glob<typeof en>('@/i18n/locales/*.json', {
@@ -13,8 +14,9 @@ const placeholders = (text: string): string[] =>
     [...text.matchAll(/\{\{(\w+)\}\}/gu)].map(([, name]) => name).sort();
 
 describe('Filter preset translations', () => {
-    it('covers all 14 catalogs', () => {
-        expect(Object.keys(locales)).toHaveLength(14);
+    it('covers the registered language catalogs', () => {
+        const catalogs = Object.keys(locales).map((path) => path.split('/').pop());
+        expect(catalogs.sort()).toEqual(SUPPORTED_LANGUAGES.map(({id}) => id + '.json').sort());
     });
 
     it.each(Object.entries(locales))('%s translates every preset string', (path, {toolbar}) => {
