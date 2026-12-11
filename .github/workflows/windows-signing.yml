@@ -1,22 +1,14 @@
 name: Windows release signing
 
 on:
-  workflow_call:
+  workflow_dispatch:
     inputs:
       release_tag:
-        required: true
+        description: "Stable release tag; leave both inputs empty to validate the latest release."
         type: string
       release_sha:
-        required: true
+        description: "Expected commit of the stable release tag."
         type: string
-    secrets:
-      SIGNPATH_API_TOKEN:
-        required: true
-      TAURI_PRIVATE_KEY:
-        required: true
-      TAURI_KEY_PASSWORD:
-        required: false
-  workflow_dispatch:
   # Bootstrap the validation before this workflow exists on main.
   push:
     branches: [ci/signpath-windows-test]
@@ -46,6 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == TabularisDB/tabularis ]]
+          [[ -n "$RELEASE_TAG" || -z "$RELEASE_SHA" ]]
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             tag="$GITHUB_REF_NAME"
           elif [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch && -n "$RELEASE_TAG" ]]; then

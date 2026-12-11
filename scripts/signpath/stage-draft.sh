@@ -3,8 +3,9 @@ set -euo pipefail
 
 [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 version=${RELEASE_TAG#v}
-direct="verified/windows-signed-direct-$GITHUB_RUN_ID"
-winget="verified/windows-signed-winget-$GITHUB_RUN_ID"
+[[ "$SIGNING_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+direct="verified/windows-signed-direct-$SIGNING_RUN_ID"
+winget="verified/windows-signed-winget-$SIGNING_RUN_ID"
 prefix="tabularis_${version}"
 msi="${prefix}_x64_en-US.msi"
 nsis="${prefix}_x64-setup.exe"
