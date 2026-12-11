@@ -62,6 +62,15 @@ describe('queryParameters', () => {
                 'a_3',
             ]);
         });
+
+        it('should suffix names inherited from Object.prototype', () => {
+            const params = toUniqueBindParamNames(['constructor', 'toString', '__proto__', 'id']);
+            expect(params).toEqual(['constructor_2', 'toString_2', '__proto___2', 'id']);
+            const storedParams: Record<string, string> = {};
+            for (const param of params) {
+                expect(param in storedParams).toBe(false);
+            }
+        });
     });
 
     describe('extractQueryParams', () => {

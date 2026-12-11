@@ -22,7 +22,9 @@ export const toBindParamName = (name: string): string => {
  * console asks for one value per column instead of reusing a single value.
  */
 export const toUniqueBindParamNames = (names: string[]): string[] => {
-    const used = new Set<string>();
+    // Inherited names such as `constructor` would resolve to Object.prototype
+    // members when the editor looks up stored parameter values.
+    const used = new Set<string>(Object.getOwnPropertyNames(Object.prototype));
     return names.map((name) => {
         const base = toBindParamName(name);
         let candidate = base;
