@@ -6,6 +6,7 @@ import {useSettings} from '@/hooks/useSettings';
 import {useEditorTheme} from '@/hooks/useEditorTheme';
 import {getAiExplanationLanguage} from '@/i18n/language';
 import {Modal} from '@/components/ui/Modal';
+import {AiMarkdown} from '@/components/ui/AiMarkdown';
 import type {BeforeMount} from '@monaco-editor/react';
 import {MonacoEditor} from '@/components/ui/LazyMonaco';
 import type * as MonacoTypes from 'monaco-editor';
@@ -133,16 +134,16 @@ export const AiExplainModal = ({isOpen, onClose, query}: AiExplainModalProps) =>
                         <div className="block text-xs font-semibold text-muted uppercase tracking-wider mb-2">
                             Explanation
                         </div>
-                        <div className="bg-base border border-strong rounded-lg p-4 min-h-[150px] text-secondary leading-relaxed whitespace-pre-wrap">
+                        <div className="bg-base border border-strong rounded-lg p-4 min-h-[150px] text-sm text-secondary leading-relaxed break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
                             {isLoading ? (
                                 <div className="flex items-center gap-2 text-muted">
                                     <Loader2 size={16} className="animate-spin" />
                                     Generating explanation...
                                 </div>
                             ) : error ? (
-                                <div className="text-error-text">{error}</div>
+                                <div className="text-error-text whitespace-pre-wrap">{error}</div>
                             ) : (
-                                explanation
+                                <AiMarkdown text={explanation} />
                             )}
                         </div>
                     </div>
