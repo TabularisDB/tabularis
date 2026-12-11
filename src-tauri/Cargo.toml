@@ -88,6 +88,7 @@ keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "li
 tauri-plugin-opener = { version = "2", optional = true }
 once_cell = "1.20"
 csv = "1.4.0"
+calamine = { version = "0.39.0", features = ["dates"] }
 # Excel (.xlsx) export. constant_memory streams rows to a temp file.
 rust_xlsxwriter = { version = "0.105", features = ["constant_memory"] }
 reqwest = { version = "0.13.1", features = ["json", "socks"] }

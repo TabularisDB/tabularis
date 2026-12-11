@@ -685,6 +685,48 @@ export interface TableSqlHeader {
     exported: string;
 }
 
+export interface XlsxInferredColumn {
+    name: string;
+    sqlType: 'INTEGER' | 'REAL' | 'BOOLEAN' | 'DATE' | 'DATETIME' | 'TEXT' | 'JSON';
+    nullable: boolean;
+    sampleValues: string[];
+    confidence: 'high' | 'low';
+}
+
+export interface XlsxPreviewResult {
+    sheets: string[];
+    selectedSheet: string;
+    headers: string[];
+    rows: string[][];
+    inferredColumns: XlsxInferredColumn[];
+    rowCount: number;
+    hasHeaderRow: boolean;
+    warnings: string[];
+}
+
+export type XlsxImportSourceRequest =
+    {filePath: string; uploadToken?: never} | {uploadToken: string; filePath?: never};
+
+export type PreviewXlsxImportRequest = XlsxImportSourceRequest & {
+    sheetName?: string;
+    hasHeaderRow?: boolean;
+};
+
+export type ExecuteXlsxImportRequest = XlsxImportSourceRequest & {
+    req: {
+        connection_id: string;
+        table_name: string;
+        schema: string | null;
+        sheet_name: string;
+        has_header_row: boolean;
+        column_indices: number[];
+        columns: ColumnDefinition[];
+        create_table: boolean;
+        if_exists: 'fail' | 'append' | 'replace';
+        add_columns?: ColumnDefinition[];
+    };
+};
+
 export interface TableImportFileRequest extends ConnectionIdRequest {
     /** Desktop-only source path. */
     filePath?: string;
@@ -791,6 +833,12 @@ export interface CommandMap {
                 add_columns: ColumnDefinition[];
             };
         },
+        {rows_inserted: number; table_created: boolean},
+        'database'
+    >;
+    preview_xlsx_import: CommandDefinition<PreviewXlsxImportRequest, XlsxPreviewResult, 'database'>;
+    execute_xlsx_import: CommandDefinition<
+        ExecuteXlsxImportRequest,
         {rows_inserted: number; table_created: boolean},
         'database'
     >;

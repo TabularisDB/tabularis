@@ -3295,9 +3295,9 @@
   "clipboardImport": {
     "fileReadError": "Die Datei konnte nicht gelesen werden",
     "fileNotFile": "Wählen Sie eine reguläre Datei.",
-    "fileUnsupported": "Wählen Sie eine CSV-, TSV-, JSON- oder Markdown-Datei.",
+    "fileUnsupported": "Wählen Sie eine CSV-, TSV-, JSON-, Markdown- oder Excel-(.xlsx)-Datei.",
     "fileTooLarge": "Die Datei ist größer als 20 MiB. Wählen Sie eine kleinere Datei.",
-    "fileHint": "CSV, TSV, JSON-Array oder Markdown-Tabelle. Maximale Dateigröße: 20 MiB.",
+    "fileHint": "CSV, TSV, JSON-Array, Markdown-Tabelle oder Excel (.xlsx). Maximale Dateigröße: 20 MiB.",
     "fileSource": "Datei auswählen...",
     "clipboardSource": "Zwischenablage",
     "title": "Daten importieren",
@@ -3346,7 +3346,8 @@
     "targetColumnPlaceholder": "Ziel wählen...",
     "skipColumn": "Überspringen (nicht importieren)",
     "createNewColumn": "Neue Spalte erstellen",
-    "typePlaceholder": "Typ"
+    "typePlaceholder": "Typ",
+    "sheetLabel": "Tabellenblatt"
   },
   "aiActivity": {
     "title": "KI-Aktivität",

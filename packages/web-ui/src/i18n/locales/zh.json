@@ -3239,9 +3239,9 @@
   "clipboardImport": {
     "fileReadError": "无法读取文件",
     "fileNotFile": "请选择普通文件。",
-    "fileUnsupported": "请选择 CSV、TSV、JSON 或 Markdown 文件。",
+    "fileUnsupported": "请选择 CSV、TSV、JSON、Markdown 或 Excel (.xlsx) 文件。",
     "fileTooLarge": "文件超过 20 MiB。请选择更小的文件。",
-    "fileHint": "CSV、TSV、JSON 数组或 Markdown 表格。最大文件大小：20 MiB。",
+    "fileHint": "CSV、TSV、JSON 数组、Markdown 表格或 Excel (.xlsx)。最大文件大小：20 MiB。",
     "fileSource": "选择文件...",
     "clipboardSource": "剪贴板",
     "title": "导入数据",
@@ -3290,7 +3290,8 @@
     "targetColumnPlaceholder": "选择目标...",
     "skipColumn": "跳过（不导入）",
     "createNewColumn": "创建新列",
-    "typePlaceholder": "类型"
+    "typePlaceholder": "类型",
+    "sheetLabel": "工作表"
   },
   "aiActivity": {
     "title": "AI 活动",

@@ -3374,9 +3374,9 @@
   "clipboardImport": {
     "fileReadError": "Impossible de lire le fichier",
     "fileNotFile": "Choisissez un fichier ordinaire.",
-    "fileUnsupported": "Choisissez un fichier CSV, TSV, JSON ou Markdown.",
+    "fileUnsupported": "Choisissez un fichier CSV, TSV, JSON, Markdown ou Excel (.xlsx).",
     "fileTooLarge": "Le fichier dépasse 20 MiB. Choisissez un fichier plus petit.",
-    "fileHint": "CSV, TSV, tableau JSON ou tableau Markdown. Taille maximale : 20 MiB.",
+    "fileHint": "CSV, TSV, tableau JSON, tableau Markdown ou Excel (.xlsx). Taille maximale : 20 MiB.",
     "fileSource": "Choisir un fichier...",
     "clipboardSource": "Presse-papiers",
     "title": "Importer des données",
@@ -3425,7 +3425,8 @@
     "targetColumnPlaceholder": "Choisir la cible...",
     "skipColumn": "Ignorer (ne pas importer)",
     "createNewColumn": "Créer une nouvelle colonne",
-    "typePlaceholder": "Type"
+    "typePlaceholder": "Type",
+    "sheetLabel": "Feuille"
   },
   "aiActivity": {
     "title": "Activité IA",
