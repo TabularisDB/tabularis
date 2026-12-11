@@ -2865,6 +2865,7 @@
     "tabCreateTable": "Criar Tabela",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [campos]",
+    "tabInsert": "Inserir",
     "tabUpdate": "Atualizar",
     "tabDelete": "Excluir",
     "unknownDialect": "Não foi possível gerar o SQL: o dialeto do banco de dados desta conexão é desconhecido."

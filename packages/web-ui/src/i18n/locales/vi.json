@@ -2842,6 +2842,7 @@
     "tabCreateTable": "Create Table",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [fields]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "Không sinh được SQL: không xác định được dialect cơ sở dữ liệu của kết nối này."

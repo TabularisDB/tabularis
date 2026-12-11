@@ -2956,6 +2956,7 @@
     "tabCreateTable": "إنشاء جدول",
     "tabSelectAll": "SELECT *",
     "tabSelectFields": "SELECT [الحقول]",
+    "tabInsert": "INSERT",
     "tabUpdate": "UPDATE",
     "tabDelete": "DELETE",
     "unknownDialect": "يتعذّر إنشاء SQL: لهجة قاعدة البيانات لهذا الاتصال غير معروفة."
