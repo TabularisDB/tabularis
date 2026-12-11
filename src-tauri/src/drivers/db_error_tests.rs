@@ -4,13 +4,13 @@ use super::*;
 fn mysql_unknown_database_is_not_a_generic_error() {
     let message = "error returned from database: 1049 (42000): Unknown database 'app'";
     assert_eq!(
-        classify_message(message),
+        classify_message("mysql", message),
         DbErrorClass::DatabaseNotFound {
             database: Some("app".into()),
         }
     );
     assert_eq!(
-        database_from_message(message, Some("other")),
+        database_from_message("mysql", message, Some("other")),
         Some("app".into())
     );
 }
@@ -19,7 +19,7 @@ fn mysql_unknown_database_is_not_a_generic_error() {
 fn mysql_unknown_database_with_backticks_keeps_the_name() {
     let message = "1049 (42000): Unknown database `my db`";
     assert_eq!(
-        classify_message(message),
+        classify_message("mysql", message),
         DbErrorClass::DatabaseNotFound {
             database: Some("my db".into()),
         }
@@ -30,11 +30,11 @@ fn mysql_unknown_database_with_backticks_keeps_the_name() {
 fn mysql_no_database_selected_has_no_name() {
     let message = "1046 (3D000): No database selected";
     assert_eq!(
-        classify_message(message),
+        classify_message("mysql", message),
         DbErrorClass::DatabaseNotFound { database: None }
     );
     assert_eq!(
-        database_from_message(message, Some("app")),
+        database_from_message("mysql", message, Some("app")),
         Some("app".into())
     );
 }
@@ -42,17 +42,35 @@ fn mysql_no_database_selected_has_no_name() {
 #[test]
 fn a_missing_table_whose_name_contains_1049_is_not_a_missing_database() {
     let message = "no such table: invoices_1049";
-    assert_eq!(classify_message(message), DbErrorClass::Other);
-    assert_eq!(database_from_message(message, Some("orders.db")), None);
+    assert_eq!(classify_message("sqlite", message), DbErrorClass::Other);
+    assert_eq!(
+        database_from_message("sqlite", message, Some("orders.db")),
+        None
+    );
     assert_eq!(
         database_from_message(
+            "sqlite",
             "error returned from database: (code: 1) no such table: invoices_1049",
             Some("orders.db"),
         ),
         None
     );
     assert_eq!(
-        database_from_message("no such table: invoices_1046", Some("orders.db")),
+        database_from_message("sqlite", "no such table: invoices_1046", Some("orders.db")),
+        None
+    );
+}
+
+#[test]
+fn a_sqlite_table_named_invalid_catalog_name_is_not_a_missing_database() {
+    let message = "no such table: invalid_catalog_name";
+    assert_eq!(classify_message("sqlite", message), DbErrorClass::Other);
+    assert_eq!(
+        database_from_message("sqlite", message, Some("orders.db")),
+        None
+    );
+    assert_eq!(
+        database_from_message("sqlite", "no such table: SQLSTATE 3D000", Some("orders.db")),
         None
     );
 }
@@ -60,11 +78,15 @@ fn a_missing_table_whose_name_contains_1049_is_not_a_missing_database() {
 #[test]
 fn a_duplicate_key_value_of_1049_is_not_a_missing_database() {
     assert_eq!(
-        classify_message("1062 (23000): Duplicate entry '1049' for key 'PRIMARY'"),
+        classify_message(
+            "mysql",
+            "1062 (23000): Duplicate entry '1049' for key 'PRIMARY'"
+        ),
         DbErrorClass::Other
     );
     assert_eq!(
         database_from_message(
+            "mysql",
             "Duplicate entry '1049' for key 'PRIMARY'",
             Some("orders.db"),
         ),
@@ -75,15 +97,15 @@ fn a_duplicate_key_value_of_1049_is_not_a_missing_database() {
 #[test]
 fn a_nearby_errno_is_not_1049() {
     assert_eq!(
-        classify_message("1146 (42S02): Table 'app.missing' doesn't exist"),
+        classify_message("mysql", "1146 (42S02): Table 'app.missing' doesn't exist"),
         DbErrorClass::Other
     );
     assert_eq!(
-        classify_message("1044 (42000): Access denied for user"),
+        classify_message("mysql", "1044 (42000): Access denied for user"),
         DbErrorClass::Other
     );
     assert_eq!(
-        classify_message("10490: not a database error"),
+        classify_message("mysql", "10490: not a database error"),
         DbErrorClass::Other
     );
 }
@@ -92,13 +114,13 @@ fn a_nearby_errno_is_not_1049() {
 fn postgres_sqlstate_3d000_names_the_catalog_when_the_message_does() {
     let message = "error: database \"analytics\" does not exist (SQLSTATE 3D000)";
     assert_eq!(
-        classify_message(message),
+        classify_message("postgresql", message),
         DbErrorClass::DatabaseNotFound {
             database: Some("analytics".into()),
         }
     );
     assert_eq!(
-        database_from_message(message, Some("app")),
+        database_from_message("postgresql", message, Some("orders.db")),
         Some("analytics".into())
     );
 }
@@ -107,36 +129,46 @@ fn postgres_sqlstate_3d000_names_the_catalog_when_the_message_does() {
 fn postgres_sqlstate_without_a_name_uses_the_fallback() {
     let message = "FATAL: invalid_catalog_name SQLSTATE 3D000";
     assert_eq!(
-        classify_message(message),
+        classify_message("postgresql", message),
         DbErrorClass::DatabaseNotFound { database: None }
     );
     assert_eq!(
-        database_from_message(message, Some("app")),
-        Some("app".into())
+        database_from_message("postgresql", message, Some("orders.db")),
+        Some("orders.db".into())
     );
+    assert_eq!(classify_message("sqlite", message), DbErrorClass::Other);
 }
 
 #[test]
 fn sqlite_unable_to_open_is_a_missing_database() {
     let message = "error returned from database: (code: 14) unable to open database file";
     assert_eq!(
-        classify_message(message),
+        classify_message("sqlite", message),
         DbErrorClass::DatabaseNotFound { database: None }
     );
     assert_eq!(
-        database_from_message(message, Some("/data/app.db")),
+        database_from_message("sqlite", message, Some("/data/app.db")),
         Some("/data/app.db".into())
     );
 }
 
 #[test]
 fn a_refused_connection_stays_unclassified() {
-    assert_eq!(classify_message("connection refused"), DbErrorClass::Other);
     assert_eq!(
-        classify_message("pool timed out while waiting for an open connection"),
+        classify_message("mysql", "connection refused"),
         DbErrorClass::Other
     );
-    assert_eq!(database_from_message("syntax error", Some("app")), None);
+    assert_eq!(
+        classify_message(
+            "sqlite",
+            "pool timed out while waiting for an open connection"
+        ),
+        DbErrorClass::Other
+    );
+    assert_eq!(
+        database_from_message("postgresql", "syntax error", Some("app")),
+        None
+    );
 }
 
 #[test]

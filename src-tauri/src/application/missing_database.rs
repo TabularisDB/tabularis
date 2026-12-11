@@ -70,7 +70,16 @@ fn named_database(
     explicit_database: Option<&str>,
     error: &str,
 ) -> Option<String> {
-    let class = crate::drivers::db_error::classify_message(error);
+    let saved = match saved_connection(runtime, connection_id) {
+        Ok(saved) => saved,
+        Err(error) => {
+            log::warn!(
+                "Could not read connection {connection_id} to classify a driver error: {error}"
+            );
+            return None;
+        }
+    };
+    let class = crate::drivers::db_error::classify_message(&saved.params.driver, error);
     let crate::drivers::db_error::DbErrorClass::DatabaseNotFound { database } = class else {
         return None;
     };
@@ -83,18 +92,8 @@ fn named_database(
     {
         return Some(name.to_string());
     }
-    match saved_connection(runtime, connection_id) {
-        Ok(saved) => {
-            let name = saved.params.database.primary().trim().to_string();
-            (!name.is_empty()).then_some(name)
-        }
-        Err(error) => {
-            log::warn!(
-                "Could not read connection {connection_id} to name a missing database: {error}"
-            );
-            None
-        }
-    }
+    let name = saved.params.database.primary().trim().to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 /// Prune or tear down, then tell the UI with `database-dropped`. The UI

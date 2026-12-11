@@ -165,8 +165,8 @@ impl PingOutcome {
 
 /// Turn a ping's error string into a link failure or a missing database.
 /// `fallback` is the database the ping was aimed at when the message has no name.
-pub fn outcome_from_ping_error(fallback: &str, error: &str) -> PingOutcome {
-    match crate::drivers::db_error::database_from_message(error, Some(fallback)) {
+pub fn outcome_from_ping_error(driver: &str, fallback: &str, error: &str) -> PingOutcome {
+    match crate::drivers::db_error::database_from_message(driver, error, Some(fallback)) {
         Some(database) => PingOutcome::DatabaseMissing { database },
         None => PingOutcome::Error(error.to_string()),
     }
@@ -459,7 +459,7 @@ mod tests {
     #[test]
     fn two_unreachable_pings_still_fail_the_link() {
         let mut tracker = HealthTracker::new(INTERVAL);
-        let down = outcome_from_ping_error("app", "connection refused");
+        let down = outcome_from_ping_error("mysql", "app", "connection refused");
         assert!(down.is_link_failure());
         assert!(down.missing_database().is_none());
         assert_eq!(
@@ -475,7 +475,8 @@ mod tests {
     #[test]
     fn a_missing_database_does_not_count_toward_tearing_the_link_down() {
         let mut tracker = HealthTracker::new(INTERVAL);
-        let missing = outcome_from_ping_error("app", "1049 (42000): Unknown database 'analytics'");
+        let missing =
+            outcome_from_ping_error("mysql", "app", "1049 (42000): Unknown database 'analytics'");
         assert_eq!(missing.missing_database(), Some("analytics"));
         assert!(!missing.is_link_failure());
         assert!(missing.server_answered());
@@ -492,7 +493,7 @@ mod tests {
 
     #[test]
     fn a_missing_database_ping_does_not_read_auto_reconnect() {
-        let missing = outcome_from_ping_error("app.db", "unable to open database file");
+        let missing = outcome_from_ping_error("sqlite", "app.db", "unable to open database file");
         assert_eq!(missing.missing_database(), Some("app.db"));
         let tick = [ping("a", lease(1), missing, PingVerdict::Healthy)];
         let mut reads = 0;
@@ -522,7 +523,7 @@ mod tests {
 
     #[test]
     fn mysql_no_database_selected_uses_the_ping_target() {
-        let outcome = outcome_from_ping_error("app", "1046 (3D000): No database selected");
+        let outcome = outcome_from_ping_error("mysql", "app", "1046 (3D000): No database selected");
         assert_eq!(outcome.missing_database(), Some("app"));
         assert!(!outcome.is_link_failure());
     }
