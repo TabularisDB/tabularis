@@ -23,7 +23,6 @@ concurrency:
 
 jobs:
   meta:
-    # SignPath requires GitHub-hosted runners throughout the Windows build's ancestry.
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.meta.outputs.ref }}
@@ -115,17 +114,43 @@ jobs:
   signed-windows:
     needs: meta
     if: needs.meta.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
     permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/windows-signing.yml
-    with:
-      release_tag: ${{ needs.meta.outputs.tag }}
-      release_sha: ${{ needs.meta.outputs.ref }}
-    secrets:
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
-      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+      actions: write
+    outputs:
+      run_id: ${{ steps.dispatch.outputs.run_id }}
+    steps:
+      # SignPath validates all runners in the signing run, including sibling jobs.
+      - name: Start the standalone Windows workflow
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_SHA: ${{ needs.meta.outputs.ref }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api -X POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/windows-signing.yml/dispatches" \
+            -f ref="$GITHUB_REF_NAME" -f "inputs[release_tag]=$RELEASE_TAG" \
+            -f "inputs[release_sha]=$RELEASE_SHA" --jq .workflow_run_id)
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "[Windows signing run $run_id]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Wait for both verified Windows builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_RUN_ID: ${{ steps.dispatch.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          while true; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNING_RUN_ID" --jq '.conclusion // "pending"')
+            case "$result" in
+              success) exit 0 ;;
+              pending) sleep 60 ;;
+              *) echo "::error::Windows signing run $SIGNING_RUN_ID ended with $result"; exit 1 ;;
+            esac
+          done
 
   publish-tauri:
     # The Blacksmith builds can fill the draft while Windows signs on GitHub.
@@ -155,10 +180,13 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: windows-signed-*-${{ github.run_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.signed-windows.outputs.run_id }}
+          pattern: windows-signed-*-${{ needs.signed-windows.outputs.run_id }}
           path: verified
       - name: Add verified assets and updater entries to the release draft
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          SIGNING_RUN_ID: ${{ needs.signed-windows.outputs.run_id }}
         run: bash scripts/signpath/stage-draft.sh
