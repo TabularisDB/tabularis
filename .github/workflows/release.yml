@@ -153,7 +153,7 @@ jobs:
           done
 
   publish-tauri:
-    # The Blacksmith builds can fill the draft while Windows signs on GitHub.
+    # macOS and Linux can fill the draft while the standalone Windows workflow signs.
     needs: meta
     permissions:
       contents: write
