@@ -133,7 +133,22 @@
     "description": "Blockiert Schreibzugriffe auf diese Verbindung. Startskripte werden in diesem Modus übersprungen.",
     "unsupported": "Dieser Treiber unterstützt keine geschützten schreibgeschützten Abfragen.",
     "writeBlocked": "Diese Verbindung ist schreibgeschützt. Deaktivieren Sie diesen Modus in den Verbindungseinstellungen, um Schreibzugriffe zu erlauben.",
-    "banner": "{{name}} — schreibgeschützt"
+    "banner": "{{name}} — schreibgeschützt",
+    "allowWrites": "Schreibzugriff erlauben",
+    "durationLabel": "Dauer",
+    "duration1": "1 Minute",
+    "duration5": "5 Minuten",
+    "duration15": "15 Minuten",
+    "confirmTitle": "Schreibzugriff vorübergehend erlauben",
+    "confirmBody": "Der Schreibzugriff gilt nur für dieses Fenster. Die gespeicherte Verbindung bleibt schreibgeschützt. Die zusätzliche Sitzung wird geschlossen, wenn die Zeit abläuft, außer eine Abfrage oder Transaktion ist noch offen.",
+    "confirmProduction": "Dies ist eine Produktionsverbindung. Schreibvorgänge fragen weiterhin nach einer Bestätigung.",
+    "confirmAction": "Schreibzugriff erlauben",
+    "lockNow": "Jetzt sperren",
+    "unlockedBanner": "{{name}} — Schreibzugriff erlaubt ({{time}})",
+    "heldBanner": "{{name}} — Abfrage oder Transaktion noch offen, die Sperre wartet",
+    "rollbackAndLock": "Zurückrollen und sperren",
+    "heldHint": "Eine laufende Abfrage oder eine offene Transaktion hält den Schreibzugriff offen. Stoppen Sie die Abfrage oder rollen Sie die Transaktion zurück, um zu sperren.",
+    "closeDialog": "Schließen"
   },
   "textStats": {
     "characters": "Zeichen: {{count}}",

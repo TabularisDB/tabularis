@@ -27,9 +27,9 @@ async fn owner_cleanup_preserves_other_browsers_and_desktop() {
     clear_owner(first);
     {
         let sessions = sessions().lock().unwrap();
-        assert!(!sessions.contains_key(&own));
-        assert!(sessions.contains_key(&other));
-        assert!(sessions.contains_key(&desktop));
+        assert!(!sessions.contains_key(own.key()));
+        assert!(sessions.contains_key(other.key()));
+        assert!(sessions.contains_key(desktop.key()));
     }
     take_matching(Some(second), None);
     take_matching(None, Some("isolation-test-db"));
@@ -48,9 +48,11 @@ fn overlapping_read_completion_keeps_later_transaction_registered() {
     );
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let key = register(owner, "db", "tab", driver.clone());
-    register(owner, "db", "tab", driver);
+    let ongoing = register(owner, "db", "tab", driver.clone());
+    let key = ongoing.key().to_string();
+    let completing = register(owner, "db", "tab", driver);
     report(&runtime, owner, "db", Some("tab"), false);
+    drop(completing);
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
     report(&runtime, owner, "db", Some("tab"), true);
     let released = take_matching(owner, Some("db"));
@@ -75,9 +77,11 @@ fn out_of_order_completions_keep_later_transaction_registered() {
     );
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    let key = register(owner, "db", "tab", driver.clone());
-    register(owner, "db", "tab", driver);
+    let ongoing = register(owner, "db", "tab", driver.clone());
+    let key = ongoing.key().to_string();
+    let completing = register(owner, "db", "tab", driver);
     report(&runtime, owner, "db", Some("tab"), true);
+    drop(completing);
     assert_eq!(sessions().lock().unwrap()[&key].active_runs, 1);
     report(&runtime, owner, "db", Some("tab"), false);
     let released = take_matching(owner, Some("db"));
@@ -102,9 +106,9 @@ async fn release_connection_counts_only_that_connections_sessions() {
     );
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    register(owner, "release-count-db", "tab-1", driver.clone());
-    register(owner, "release-count-db", "tab-2", driver.clone());
-    register(owner, "release-count-other", "tab-1", driver);
+    let _first = register(owner, "release-count-db", "tab-1", driver.clone());
+    let _second = register(owner, "release-count-db", "tab-2", driver.clone());
+    let _other = register(owner, "release-count-other", "tab-1", driver);
     assert_eq!(
         release_connection(&runtime, owner, "release-count-db").await,
         2
@@ -116,16 +120,99 @@ async fn release_connection_counts_only_that_connections_sessions() {
     assert_eq!(take_matching(owner, None).len(), 1);
 }
 
-fn tab_session(connection_id: &str) -> (Option<Uuid>, String) {
+#[test]
+fn cancelled_run_clears_its_active_count_without_a_report() {
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    register(owner, connection_id, "tab", driver);
-    (owner, "tab".to_string())
+    let connection_id = format!("cancel-db-{owner:?}");
+    let run = register(owner, &connection_id, "tab", driver);
+    let key = run.key().to_string();
+    assert!(connection_busy(owner, &connection_id));
+    drop(run);
+    assert!(!connection_busy(owner, &connection_id));
+    assert!(!sessions().lock().unwrap().contains_key(&key));
+}
+
+#[tokio::test]
+async fn web_rollback_keeps_another_windows_session() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    let owner = Uuid::new_v4();
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let connection_id = format!("rollback-window-{owner}");
+    let left = crate::application::read_only::scope(
+        crate::application::read_only::Caller::web(owner, "left"),
+        async { register(Some(owner), &connection_id, "tab-left", driver.clone()) },
+    )
+    .await;
+    let right = crate::application::read_only::scope(
+        crate::application::read_only::Caller::web(owner, "right"),
+        async { register(Some(owner), &connection_id, "tab-right", driver) },
+    )
+    .await;
+    rollback_connection(
+        &runtime,
+        Some(owner),
+        &connection_id,
+        Some(&format!("web:{owner}:left")),
+    )
+    .await;
+    let sessions = sessions().lock().unwrap();
+    assert!(!sessions.contains_key(left.key()));
+    assert!(sessions.contains_key(right.key()));
+}
+
+#[test]
+fn idle_transaction_refresh_does_not_clear_a_newer_transaction() {
+    let owner = Some(Uuid::new_v4());
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let connection_id = format!("driver-rollback-{owner:?}");
+    let root = tempfile::tempdir().unwrap();
+    let runtime = RuntimeContext::new(
+        Arc::new(crate::runtime::paths::FixedRuntimePaths::new(
+            root.path().into(),
+            root.path().into(),
+        )),
+        Arc::new(crate::runtime::events::NoopRuntimeEvents),
+        Arc::new(crate::runtime::secrets::KeyringRuntimeSecrets),
+    );
+    let run = register(owner, &connection_id, "tab", driver);
+    let key = run.key().to_string();
+    report(&runtime, owner, &connection_id, Some("tab"), true);
+    drop(run);
+    let first_run = sessions().lock().unwrap()[&key].last_run;
+    assert!(connection_busy(owner, &connection_id));
+
+    let driver = sessions().lock().unwrap()[&key].driver.clone();
+    let run = register(owner, &connection_id, "tab", driver);
+    report(&runtime, owner, &connection_id, Some("tab"), true);
+    drop(run);
+    clear_idle_transaction(&runtime, &key, first_run);
+    assert!(connection_busy(owner, &connection_id));
+
+    let last_run = sessions().lock().unwrap()[&key].last_run;
+    clear_idle_transaction(&runtime, &key, last_run);
+    assert!(!connection_busy(owner, &connection_id));
+    take_matching(owner, Some(&connection_id));
+}
+
+fn tab_session(connection_id: &str) -> (Option<Uuid>, String, SessionRun) {
+    let owner = Some(Uuid::new_v4());
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let run = register(owner, connection_id, "tab", driver);
+    (owner, "tab".to_string(), run)
 }
 
 #[test]
 fn committed_ddl_is_announced_when_the_transaction_ends() {
-    let (owner, tab) = tab_session("commit-db");
+    let (owner, tab, _run) = tab_session("commit-db");
     // BEGIN, then CREATE TABLE inside the transaction, then COMMIT.
     assert!(!settle_schema_change(
         owner,
@@ -151,7 +238,7 @@ fn committed_ddl_is_announced_when_the_transaction_ends() {
 
 #[test]
 fn rolled_back_ddl_still_refreshes_so_no_ghost_table_stays() {
-    let (owner, tab) = tab_session("rollback-db");
+    let (owner, tab, _run) = tab_session("rollback-db");
     // BEGIN, CREATE TABLE, ROLLBACK: the host sees the same flags as a commit.
     assert!(!settle_schema_change(
         owner,
@@ -169,7 +256,7 @@ fn rolled_back_ddl_still_refreshes_so_no_ghost_table_stays() {
 
 #[test]
 fn a_failed_run_that_ends_the_transaction_releases_the_held_change() {
-    let (owner, tab) = tab_session("failed-db");
+    let (owner, tab, _run) = tab_session("failed-db");
     assert!(!settle_schema_change(
         owner,
         "failed-db",
@@ -193,8 +280,8 @@ fn a_failed_run_that_ends_the_transaction_releases_the_held_change() {
 fn pending_changes_belong_to_their_own_tab() {
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
-    register(owner, "tabs-db", "first", driver.clone());
-    register(owner, "tabs-db", "second", driver);
+    let _first = register(owner, "tabs-db", "first", driver.clone());
+    let _second = register(owner, "tabs-db", "second", driver);
     assert!(!settle_schema_change(
         owner,
         "tabs-db",

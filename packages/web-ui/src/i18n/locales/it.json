@@ -141,7 +141,22 @@
     "description": "Blocca le scritture su questa connessione. Gli script di avvio vengono ignorati in questa modalità.",
     "unsupported": "Questo driver non supporta query protette in sola lettura.",
     "writeBlocked": "Questa connessione è in sola lettura. Disattiva questa modalità nelle impostazioni per consentire le scritture.",
-    "banner": "{{name}} — sola lettura"
+    "banner": "{{name}} — sola lettura",
+    "allowWrites": "Consenti scritture",
+    "durationLabel": "Durata",
+    "duration1": "1 minuto",
+    "duration5": "5 minuti",
+    "duration15": "15 minuti",
+    "confirmTitle": "Consenti scritture temporaneamente",
+    "confirmBody": "Le scritture restano solo in questa finestra. La connessione salvata resta in sola lettura. La sessione aggiuntiva si chiude allo scadere del tempo, salvo una query o una transazione ancora aperta.",
+    "confirmProduction": "Questa è una connessione di produzione. Le scritture chiedono ancora conferma.",
+    "confirmAction": "Consenti scritture",
+    "lockNow": "Blocca ora",
+    "unlockedBanner": "{{name}} — scritture consentite ({{time}})",
+    "heldBanner": "{{name}} — query o transazione ancora aperta, il blocco è in attesa",
+    "rollbackAndLock": "Annulla e blocca",
+    "heldHint": "Una query in esecuzione o una transazione aperta mantiene le scritture. Ferma la query o annulla la transazione per bloccare.",
+    "closeDialog": "Chiudi"
   },
   "textStats": {
     "characters": "Caratteri: {{count}}",

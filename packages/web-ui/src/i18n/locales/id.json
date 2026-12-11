@@ -133,7 +133,22 @@
     "description": "Blokir penulisan pada koneksi ini. Skrip startup dilewati selama mode ini aktif.",
     "unsupported": "Driver ini tidak mendukung kueri baca-saja yang terlindungi.",
     "writeBlocked": "Koneksi ini baca-saja. Nonaktifkan mode baca-saja di pengaturannya untuk mengizinkan penulisan.",
-    "banner": "{{name}} — mode baca-saja"
+    "banner": "{{name}} — mode baca-saja",
+    "allowWrites": "Izinkan penulisan",
+    "durationLabel": "Durasi",
+    "duration1": "1 menit",
+    "duration5": "5 menit",
+    "duration15": "15 menit",
+    "confirmTitle": "Izinkan penulisan sementara",
+    "confirmBody": "Penulisan hanya diizinkan di jendela ini. Koneksi yang disimpan tetap baca-saja. Sesi tambahan ditutup saat waktu habis, kecuali jika kueri masih berjalan atau transaksi masih terbuka.",
+    "confirmProduction": "Ini adalah koneksi produksi. Penulisan tetap memerlukan konfirmasi.",
+    "confirmAction": "Izinkan penulisan",
+    "lockNow": "Kunci sekarang",
+    "unlockedBanner": "{{name}} — penulisan diizinkan ({{time}})",
+    "heldBanner": "{{name}} — penguncian menunggu kueri atau transaksi selesai",
+    "rollbackAndLock": "Batalkan transaksi dan kunci",
+    "heldHint": "Kueri yang berjalan atau transaksi terbuka membuat penulisan tetap diizinkan. Hentikan kueri atau batalkan transaksi untuk mengunci.",
+    "closeDialog": "Tutup"
   },
   "textStats": {
     "characters": "Karakter: {{count}}",

@@ -79,7 +79,7 @@ pub async fn preview(
     session_id: Option<Uuid>,
     request: DmlPreviewRequest,
 ) -> Result<DmlPreview, String> {
-    let (driver, params) = super::queries::driver_and_params(
+    let (driver, params, _admitted) = super::queries::driver_and_params(
         runtime,
         session_id,
         &request.connection_id,

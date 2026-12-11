@@ -23,6 +23,7 @@ import {
 } from '@/api/events';
 import type {FileTransferMetadata, FileUploadRequest} from '@/api/fileTransfers';
 import {MANAGED_CONNECTION_DENIED_CODE, type SessionNegotiation} from '@/api/session';
+import {TABULARIS_WINDOW_HEADER, tabularisWindowId} from '@/utils/writeUnlock';
 
 const EXPECTED_API_VERSION = 'v1';
 const OPEN = 1;
@@ -589,6 +590,7 @@ export class HttpTransport implements TabularisTransport {
             'content-type': 'application/json',
             'x-request-id': requestId,
             'x-tabularis-csrf': session.csrfToken,
+            [TABULARIS_WINDOW_HEADER]: tabularisWindowId,
         });
         if (options?.deadlineMs !== undefined) {
             headers.set('x-tabularis-deadline-ms', String(options.deadlineMs));
