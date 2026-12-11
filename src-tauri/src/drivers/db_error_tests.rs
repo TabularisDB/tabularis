@@ -95,6 +95,61 @@ fn a_duplicate_key_value_of_1049_is_not_a_missing_database() {
 }
 
 #[test]
+fn mysql_unknown_database_without_an_errno_still_names_the_database() {
+    let message = "Unknown database 'x'";
+    assert_eq!(
+        classify_message("mysql", message),
+        DbErrorClass::DatabaseNotFound {
+            database: Some("x".into()),
+        }
+    );
+    assert_eq!(
+        database_from_message("mysql", message, Some("shop")),
+        Some("x".into())
+    );
+    assert_eq!(
+        classify_message("mysql", "No database selected"),
+        DbErrorClass::DatabaseNotFound { database: None }
+    );
+}
+
+#[test]
+fn a_phrase_inside_another_mysql_errno_is_not_a_missing_database() {
+    let duplicate = "error returned from database: 1062 (23000): Duplicate entry 'no database selected' for key 'users.note'";
+    assert_eq!(classify_message("mysql", duplicate), DbErrorClass::Other);
+    assert_eq!(
+        database_from_message("mysql", duplicate, Some("shop")),
+        None
+    );
+    let missing_table =
+        "error returned from database: 1146 (42S02): Table 'shop.no database selected' doesn't exist";
+    assert_eq!(
+        classify_message("mysql", missing_table),
+        DbErrorClass::Other
+    );
+    assert_eq!(
+        database_from_message("mysql", missing_table, Some("shop")),
+        None
+    );
+}
+
+#[test]
+fn a_quoted_postgres_value_that_mentions_a_database_is_not_a_missing_database() {
+    let message = "error returned from database: invalid input syntax for type integer: \"database orders does not exist\"";
+    assert_eq!(classify_message("postgresql", message), DbErrorClass::Other);
+    assert_eq!(
+        database_from_message("postgresql", message, Some("orders.db")),
+        None
+    );
+    assert_eq!(
+        classify_message("postgresql", "FATAL: database `analytics` does not exist"),
+        DbErrorClass::DatabaseNotFound {
+            database: Some("analytics".into()),
+        }
+    );
+}
+
+#[test]
 fn a_nearby_errno_is_not_1049() {
     assert_eq!(
         classify_message("mysql", "1146 (42S02): Table 'app.missing' doesn't exist"),
