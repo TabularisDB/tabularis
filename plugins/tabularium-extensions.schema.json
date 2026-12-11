@@ -426,7 +426,7 @@
           "slot": {
             "type": "string",
             "maxLength": 80,
-            "description": "Target slot identifier. Use explorer.services for native service sections and explorer.connection.actions for compact connection tools; sidebar.footer.actions is the narrow icon rail."
+            "description": "Target slot identifier. Use explorer.services for native service sections and explorer.connection.actions for compact connection tools; sidebar.footer.actions is the narrow icon rail. Use explorer.view.context-menu.items and explorer.table.context-menu.items for actions below the built-in Explorer menu items on views and tables, respectively."
           },
           "module": {
             "type": "string",

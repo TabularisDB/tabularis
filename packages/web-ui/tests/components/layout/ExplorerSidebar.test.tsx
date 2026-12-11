@@ -1,6 +1,8 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import {render, screen, fireEvent, waitFor, act, within} from '@testing-library/react';
 import {invoke} from '@tauri-apps/api/core';
+import {PluginSlotProvider} from '@/contexts/PluginSlotProvider';
+import type {SlotContext} from '@/types/pluginSlots';
 import {ExplorerSidebar} from '@/components/layout/ExplorerSidebar';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useSavedQueries} from '@/hooks/useSavedQueries';
@@ -19,6 +21,7 @@ import {tableTransferCommandStore} from '@/utils/tableTransferCommands';
 const translateMock = vi.hoisted(() => (key: string) => key);
 const toastSpy = vi.hoisted(() => vi.fn());
 
+vi.mock('i18next', () => ({default: {language: 'en', hasResourceBundle: () => true}}));
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({t: translateMock}),
 }));
@@ -102,6 +105,24 @@ vi.mock('@/components/modals/ClipboardImportModal', () => ({
 // (the global setup mock only stubs a fixed subset).
 vi.mock('lucide-react', async (importOriginal) => await importOriginal());
 
+const pluginContext = vi.hoisted(() => vi.fn<(context: SlotContext) => void>());
+vi.mock('@/plugins/sandbox/SandboxedPluginFrame', () => ({
+    SandboxedPluginFrame: ({module, context}: {module: string; context: SlotContext}) => {
+        pluginContext(context);
+        const onClose = context.onClose;
+        return (
+            <button
+                type="button"
+                onClick={() => {
+                    if (typeof onClose === 'function') onClose();
+                }}
+            >
+                {module}
+            </button>
+        );
+    },
+}));
+
 const sidebarItemMocks = vi.hoisted(() => ({
     sidebarTableItemProps: [] as Array<Record<string, unknown>>,
     sidebarViewItemProps: [] as Array<Record<string, unknown>>,
@@ -143,16 +164,17 @@ const DISPLAY = 'could not connect: TLS handshake failed';
 const DEBUG = 'InvalidCertificate(UnknownIssuer)\n  caused by: certificate verify failed';
 const RAW_ERROR = `${DISPLAY}\n\n${DEBUG}`;
 
-const renderSidebar = () =>
-    render(
-        <ExplorerSidebar
-            sidebarWidth={280}
-            startResize={vi.fn()}
-            onCollapse={vi.fn()}
-            sidebarTab="structure"
-            onSidebarTabChange={vi.fn()}
-        />,
-    );
+const sidebar = () => (
+    <ExplorerSidebar
+        sidebarWidth={280}
+        startResize={vi.fn()}
+        onCollapse={vi.fn()}
+        sidebarTab="structure"
+        onSidebarTabChange={vi.fn()}
+    />
+);
+
+const renderSidebar = (wrapper?: typeof PluginSlotProvider) => render(sidebar(), {wrapper});
 
 describe('ExplorerSidebar — schema load error block', () => {
     const connect = vi.fn();
@@ -361,6 +383,142 @@ describe('ExplorerSidebar — database object navigation', () => {
         renderSidebar();
         fireEvent.contextMenu(screen.getByText(name));
     };
+
+    describe('Explorer plugin menus', () => {
+        const renderPlugins = (overrides: Record<string, unknown>) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                ...databaseState,
+                activeDriver: 'custom-driver',
+                activeDatabaseName: 'primary',
+                ...overrides,
+            } as unknown as ReturnType<typeof useDatabase>);
+            vi.mocked(useDrivers).mockReturnValue({
+                allDrivers: [],
+                installedPlugins: [{id: 'tools'}],
+            } as unknown as ReturnType<typeof useDrivers>);
+            vi.mocked(invoke).mockImplementation(async (command) =>
+                command === 'get_plugin_manifest'
+                    ? {
+                          id: 'tools',
+                          ui_extensions: [
+                              {
+                                  slot: 'explorer.view.context-menu.items',
+                                  module: 'diagram.js',
+                                  driver: 'custom-driver',
+                              },
+                              {
+                                  slot: 'explorer.view.context-menu.items',
+                                  module: 'other.js',
+                                  driver: 'other',
+                              },
+                              {slot: 'explorer.table.context-menu.items', module: 'table.js'},
+                          ],
+                      }
+                    : undefined,
+            );
+            return renderSidebar(PluginSlotProvider);
+        };
+
+        it('adds only matching actions below built-ins and closes without opening the object', async () => {
+            renderPlugins({});
+            fireEvent.contextMenu(screen.getByText('active_orders'));
+            const action = await screen.findByText('diagram.js');
+            expect(screen.queryByText('other.js')).toBeNull();
+            expect(screen.queryByText('table.js')).toBeNull();
+            expect(
+                screen.getByText('sidebar.showData').closest('button')?.parentElement
+                    ?.lastElementChild,
+            ).toContainElement(action);
+            expect(pluginContext.mock.lastCall?.[0]).toMatchObject({
+                connectionId: 'c1',
+                driver: 'custom-driver',
+                schema: null,
+                database: 'primary',
+                objectName: 'active_orders',
+                objectType: 'view',
+            });
+            fireEvent.click(action);
+            expect(screen.queryByText('sidebar.showData')).toBeNull();
+            expect(objectNavigation.open).not.toHaveBeenCalled();
+        });
+
+        it('uses the clicked database for a table in a flat multi-database tree', async () => {
+            renderPlugins({
+                activeCapabilities: {schemas: false, file_based: false},
+                selectedDatabases: ['archive'],
+                activeSchema: 'primary',
+                databaseDataMap: {archive: {tables: [{name: 'archived_orders'}], isLoaded: true}},
+            });
+            fireEvent.click(screen.getByText('archive'));
+            fireEvent.contextMenu(screen.getByText('archived_orders'));
+            await screen.findByText('table.js');
+            expect(screen.queryByText('diagram.js')).toBeNull();
+            expect(pluginContext.mock.lastCall?.[0]).toMatchObject({
+                objectType: 'table',
+                objectName: 'archived_orders',
+                schema: 'archive',
+                database: 'archive',
+            });
+        });
+
+        it('keeps the clicked schema and database distinct in a nested tree', async () => {
+            renderPlugins({
+                activeCapabilities: {schemas: true, file_based: false, views: true},
+                selectedDatabases: ['warehouse'],
+                activeSchema: 'public',
+                nestedDatabaseDataMap: {
+                    warehouse: {
+                        schemasLoaded: true,
+                        schemas: ['sales'],
+                        selectedSchemas: ['sales'],
+                        schemaDataMap: {sales: {views: [{name: 'recent_orders'}], isLoaded: true}},
+                    },
+                },
+            });
+            fireEvent.click(screen.getByText('warehouse'));
+            fireEvent.click(screen.getByText('sales'));
+            fireEvent.contextMenu(screen.getByText('recent_orders'));
+            await screen.findByText('diagram.js');
+            expect(pluginContext.mock.lastCall?.[0]).toMatchObject({
+                objectName: 'recent_orders',
+                schema: 'sales',
+                database: 'warehouse',
+            });
+        });
+
+        it('does not expose local database paths', async () => {
+            renderPlugins({
+                activeCapabilities: {file_based: true},
+                activeDatabaseName: '/private/orders.db',
+            });
+            fireEvent.contextMenu(screen.getByText('orders'));
+            await screen.findByText('table.js');
+            expect(pluginContext.mock.lastCall?.[0].database).toBeNull();
+        });
+
+        it('does not send an open menu target to a different connection', async () => {
+            const {rerender} = renderPlugins({});
+            fireEvent.contextMenu(screen.getByText('active_orders'));
+            await screen.findByText('diagram.js');
+            vi.mocked(useDatabase).mockReturnValue({
+                ...databaseState,
+                activeConnectionId: 'c2',
+                activeDriver: 'custom-driver',
+            } as unknown as ReturnType<typeof useDatabase>);
+            rerender(sidebar());
+            expect(screen.queryByText('diagram.js')).toBeNull();
+        });
+
+        it('adds no wrapper when no plugin is installed', () => {
+            openContextMenuOn('active_orders');
+            expect(
+                screen
+                    .getByText('sidebar.showData')
+                    .closest('button')
+                    ?.parentElement?.querySelector('[data-slot]'),
+            ).toBeNull();
+        });
+    });
 
     it('double-clicking a table opens it', () => {
         renderSidebar();

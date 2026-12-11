@@ -347,16 +347,42 @@ export const ContextMenu = ({
     onEscape,
 }: ContextMenuProps) => {
     const menuRef = useRef<HTMLDivElement>(null);
-    const [menuSize, setMenuSize] = useState<{width: number; height: number} | null>(null);
+    const [menuSize, setMenuSize] = useState<{
+        width: number;
+        height: number;
+        maxHeight?: number;
+    } | null>(null);
+    const hasChildren = Boolean(children);
 
     useEffect(() => {
         if (compact) {
             menuRef.current?.focus({preventScroll: true});
-        } else if (menuRef.current) {
-            const menuRect = menuRef.current.getBoundingClientRect();
-            setMenuSize({width: menuRect.width, height: menuRect.height});
+            return;
         }
-    }, [compact]);
+        const menu = menuRef.current;
+        if (!menu) return;
+        const measure = () => {
+            if (!hasChildren || !menu.querySelector('[data-slot]')) {
+                const {width, height} = menu.getBoundingClientRect();
+                setMenuSize({width, height});
+                return;
+            }
+            // Layout dimensions exclude the opening animation's scale transform.
+            const {offsetWidth: width, offsetHeight: height} = menu;
+            const available = window.innerHeight - 20;
+            setMenuSize({width, height, maxHeight: height >= available ? available : undefined});
+        };
+        measure();
+        if (!hasChildren) return;
+        // Sandboxed plugin frames report their height after the menu opens.
+        const observer = new ResizeObserver(measure);
+        observer.observe(menu);
+        window.addEventListener('resize', measure);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    }, [compact, hasChildren]);
 
     const position = useMemo(() => {
         if (!menuSize) {
@@ -418,6 +444,10 @@ export const ContextMenu = ({
     const style: React.CSSProperties = {
         top: position.top,
         left: position.left,
+        ...(menuSize?.maxHeight !== undefined && {
+            maxHeight: menuSize.maxHeight,
+            overflowY: 'auto',
+        }),
     };
 
     const menu = (
@@ -442,7 +472,7 @@ export const ContextMenu = ({
                         item={item}
                         onClose={onClose}
                         openLeft={openSubmenuLeft}
-                        compact={compact}
+                        compact={compact || menuSize?.maxHeight !== undefined}
                     />
                 ) : (
                     <MenuRow key={key} item={item} onClose={onClose} />
