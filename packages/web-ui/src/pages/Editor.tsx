@@ -33,7 +33,7 @@ import {
     type EditorExportFormat,
     type ResultExportFormat,
 } from '@/utils/resultExport';
-import {serializePkKey, buildPkMap} from '@/utils/dataGrid';
+import {serializePkKey, buildPkMap, updateSortClause} from '@/utils/dataGrid';
 import {
     createGridHistory,
     recordGridEdit,
@@ -271,7 +271,6 @@ import {
     type ColumnStatsSupport,
     type PluginColumnStatsFetcher,
 } from '@/utils/columnStats';
-import {getNextSortClause} from '@/utils/tableToolbar';
 import {clampTabGap, getAdjacentTabGap} from '@/utils/tabDnd';
 import {getBulkClosedTabIds} from '@/utils/tabPins';
 import {
@@ -303,6 +302,7 @@ import {
     tableLayoutScope,
     updateTableLayout,
 } from '@/utils/tableLayout';
+import {filterPresetsLocation} from '@/utils/filterPresets';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
 import {buildStructuredFilterClause, type FilterCombinator} from '@/utils/filterBar';
 
@@ -712,6 +712,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const exportMenuRef = useRef<HTMLDivElement>(null);
     const dbDropdownRef = useRef<HTMLDivElement>(null);
     const dataGridCommandTargetRef = useRef<DataGridCommandTarget>(null);
+    const pendingSortFocusRef = useRef<{
+        tabId: string;
+        sortClause: string;
+        columnIndex: number;
+        columnName: string;
+        staleResult: QueryResult | null | undefined;
+        sawLoading: boolean;
+    } | null>(null);
     const getResultCommands = useCallback(
         () => dataGridCommandTargetRef.current?.getResultCommands() ?? null,
         [],
@@ -968,6 +976,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
+    const activePresetsLocation = filterPresetsLocation(
+        isMultiDb,
+        activeTableLayoutDatabase,
+        activeTabQuerySchema ?? null,
+    );
     const activeTableLayout = useTableLayout(
         activeConnectionId,
         activeTableLayoutDatabase,
@@ -3771,9 +3784,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             sort: string,
             limit: number | undefined,
             structured?: ToolbarStructuredFilters,
-            // For callers other than the toolbar, which have set something up for the
-            // change that a declined one must take down again.
+            // For callers that have set something up for the change that a declined
+            // one must take down again, or that follow up once it is settled (the
+            // toolbar puts the focus back on its presets button after a preset).
             onDeclined?: () => void,
+            onAccepted?: () => void,
         ) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
@@ -3812,6 +3827,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }),
                         });
                     }
+                    onAccepted?.();
                 };
 
                 // Pass values directly to runQuery to avoid race conditions with ref updates
@@ -4203,17 +4219,38 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     );
 
     const handleSort = useCallback(
-        (colName: string) => {
+        (
+            colName: string,
+            {additive, keyboardColumnIndex}: {additive: boolean; keyboardColumnIndex?: number} = {
+                additive: false,
+            },
+        ) => {
             if (!activeTab) return;
 
             const currentSort = activeTab.sortClause || '';
             const defaultDir = settings.defaultSortDirection ?? 'asc';
-            const newSort = getNextSortClause(
+            const newSort = updateSortClause(
                 currentSort,
                 colName,
+                additive,
                 defaultDir,
                 activeCapabilities ?? activeDriver,
+                activeTab.result?.columns ?? [],
             );
+            if (newSort === currentSort) return;
+
+            if (additive && keyboardColumnIndex !== undefined) {
+                pendingSortFocusRef.current = {
+                    tabId: activeTab.id,
+                    sortClause: newSort,
+                    columnIndex: keyboardColumnIndex,
+                    columnName: colName,
+                    staleResult: activeTab.result,
+                    sawLoading: false,
+                };
+            } else {
+                pendingSortFocusRef.current = null;
+            }
 
             handleToolbarUpdate(activeTab.filterClause || '', newSort, activeTab.limitClause);
         },
@@ -4225,6 +4262,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             handleToolbarUpdate,
         ],
     );
+
+    useLayoutEffect(() => {
+        const pending = pendingSortFocusRef.current;
+        if (!pending) return;
+        if (pending.tabId !== activeTab?.id || pending.sortClause !== activeTab.sortClause) {
+            pendingSortFocusRef.current = null;
+            return;
+        }
+        if (activeTab.isLoading) {
+            pending.sawLoading = true;
+            return;
+        }
+        if (!activeTab.result || activeTab.result === pending.staleResult) {
+            if (pending.sawLoading) pendingSortFocusRef.current = null;
+            return;
+        }
+        pendingSortFocusRef.current = null;
+        if (document.activeElement === document.body) {
+            dataGridCommandTargetRef.current?.focusSortButton(
+                pending.columnIndex,
+                pending.columnName,
+            );
+        }
+    }, [activeTab?.id, activeTab?.sortClause, activeTab?.result, activeTab?.isLoading]);
 
     const isBatchingGridEditRef = useRef(false);
     const batchBeforeSnapshotRef = useRef<GridPendingSnapshot | null>(null);
@@ -7197,6 +7258,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialCombinator={activeTab.filterCombinator}
                             onDraftEdit={handleToolbarDraftEdit}
                             onResetLayout={handleResetTableLayout}
+                            presetDatabase={activePresetsLocation.database}
+                            presetSchema={activePresetsLocation.schema}
                             hasCustomLayout={
                                 activeTableLayout.hasLayout ||
                                 activeHiddenColumns.size > 0 ||
