@@ -2930,6 +2930,8 @@
         "focusedOn": "聚焦於",
         "focusOnTable": "聚焦於資料表",
         "exportMermaid": "匯出為 Mermaid 圖表",
+        "exportSvg": "匯出為 SVG",
+        "exportPng": "匯出為 PNG",
         "exportSuccess": "圖表已匯出",
         "exportDbml": "匯出為 DBML",
         "exportMarkdown": "匯出為 Markdown",

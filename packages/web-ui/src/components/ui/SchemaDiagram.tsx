@@ -1,4 +1,4 @@
-import {useEffect, useState, useMemo, useCallback} from 'react';
+import {useEffect, useState, useMemo, useCallback, useRef} from 'react';
 import {
     ReactFlow,
     Background,
@@ -50,6 +50,7 @@ import {withThemeAlpha} from '@/utils/themeColor';
 import {DEFAULT_SETTINGS} from '@/contexts/SettingsContext';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {downloadTextFile} from '@/utils/fileDownloads';
+import {exportDiagramImage, type DiagramImageFormat} from '@/utils/schemaDiagramImageExport';
 
 const nodeTypes = {
     schemaTable: SchemaTableNodeComponent,
@@ -186,6 +187,8 @@ const SchemaDiagramContent = ({
     } | null>(null);
     const [exportMenu, setExportMenu] = useState<{x: number; y: number} | null>(null);
     const [searchParams] = useSearchParams();
+    const flowWrapperRef = useRef<HTMLDivElement>(null);
+    const imageExportInFlight = useRef(false);
 
     // Callback per gestire il click su una tabella
     const handleTableClick = useCallback((tableId: string) => {
@@ -279,6 +282,69 @@ const SchemaDiagramContent = ({
             connectionId,
             database,
             schema,
+            platform,
+            showAlert,
+            t,
+        ],
+    );
+
+    // Export the diagram as an image (SVG / PNG). The full diagram is rendered
+    // for the capture (even while a single table is focused on screen), the
+    // bounds are measured from the rendered nodes, and the previously rendered
+    // nodes are restored afterwards.
+    const handleImageExport = useCallback(
+        async (format: DiagramImageFormat) => {
+            if (allNodes.length === 0 || imageExportInFlight.current) return;
+
+            const flowElement = flowWrapperRef.current?.querySelector<HTMLElement>('.react-flow');
+            if (!flowElement) return;
+
+            imageExportInFlight.current = true;
+            const renderedNodes = nodes;
+            const renderedEdges = edges;
+            try {
+                // Render every node for the capture: while a table is focused,
+                // `nodes` holds only the filtered subgraph.
+                setNodes(allNodes);
+                setEdges(allEdges);
+                await new Promise<void>((resolve) =>
+                    requestAnimationFrame(() => {
+                        requestAnimationFrame(() => resolve());
+                    }),
+                );
+
+                const contents = await exportDiagramImage({
+                    flowElement,
+                    background: currentTheme.colors.bg.base,
+                    format,
+                });
+                const extension = format === 'svg' ? 'svg' : 'png';
+                const mimeType = format === 'svg' ? 'image/svg+xml' : 'image/png';
+                const downloaded = await platform.downloadFile({
+                    fileName: `schema_${new Date().toISOString().slice(0, 10)}.${extension}`,
+                    contents,
+                    mimeType,
+                    filters: [{name: format.toUpperCase(), extensions: [extension]}],
+                });
+                if (downloaded) {
+                    showAlert(t('erDiagram.exportSuccess'), {kind: 'info'});
+                }
+            } catch (err) {
+                showAlert(String(err), {kind: 'error'});
+            } finally {
+                setNodes(renderedNodes);
+                setEdges(renderedEdges);
+                imageExportInFlight.current = false;
+            }
+        },
+        [
+            allNodes,
+            allEdges,
+            nodes,
+            edges,
+            setNodes,
+            setEdges,
+            currentTheme,
             platform,
             showAlert,
             t,
@@ -486,7 +552,7 @@ const SchemaDiagramContent = ({
     }, [nodes.length]);
 
     return (
-        <div className="w-full h-full relative bg-base">
+        <div ref={flowWrapperRef} className="w-full h-full relative bg-base">
             {loading && (
                 <div className="absolute inset-0 z-50 flex items-center justify-center bg-base/80 backdrop-blur-sm">
                     <div className="flex flex-col items-center gap-3 text-secondary">
@@ -618,6 +684,16 @@ const SchemaDiagramContent = ({
                             label: t('erDiagram.exportMarkdown'),
                             icon: Download,
                             action: () => handleExport('markdown'),
+                        },
+                        {
+                            label: t('erDiagram.exportSvg'),
+                            icon: Download,
+                            action: () => handleImageExport('svg'),
+                        },
+                        {
+                            label: t('erDiagram.exportPng'),
+                            icon: Download,
+                            action: () => handleImageExport('png'),
                         },
                         {
                             label: t('erDiagram.exportDot'),

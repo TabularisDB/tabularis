@@ -2922,6 +2922,8 @@
     "focusedOn": "Focalisé sur",
     "focusOnTable": "Focaliser sur la table",
     "exportMermaid": "Exporter en diagramme Mermaid",
+    "exportSvg": "Exporter en SVG",
+    "exportPng": "Exporter en PNG",
     "exportSuccess": "Diagramme exporté",
     "exportDbml": "Exporter en DBML",
     "exportMarkdown": "Exporter en Markdown",

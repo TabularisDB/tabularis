@@ -2917,6 +2917,8 @@
     "focusedOn": "Đang tập trung vào",
     "focusOnTable": "Tập trung vào bảng",
     "exportMermaid": "Xuất ra sơ đồ Mermaid",
+    "exportSvg": "Xuất dạng SVG",
+    "exportPng": "Xuất dạng PNG",
     "exportSuccess": "Đã xuất sơ đồ",
     "exportDbml": "Xuất ra DBML",
     "exportMarkdown": "Xuất ra Markdown",
