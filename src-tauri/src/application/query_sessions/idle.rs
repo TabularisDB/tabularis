@@ -141,6 +141,7 @@ async fn roll_back(
         in_transaction: if closed { Some(false) } else { None },
         change: PendingChange::default(),
         activity: false,
+        schema: Default::default(),
     };
     let owner = rollback.owner;
     let ended = serde_json::json!({

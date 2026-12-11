@@ -14,6 +14,7 @@
 //! created again under the same key is a new instance, which the operations
 //! of the old one never touch.
 
+use super::super::schema_changes::Run as SchemaRun;
 use super::{sessions, PendingChange, Session};
 use uuid::Uuid;
 
@@ -60,11 +61,20 @@ pub struct SessionOperation {
     generation: u64,
     kind: OperationKind,
     finished: bool,
+    /// Its statements may have reached the driver (see [`Self::mark_sent`]).
+    sent: bool,
 }
 
 impl SessionOperation {
     pub fn key(&self) -> &str {
         &self.key
+    }
+
+    /// Call before the run's statements can reach the driver. A Manual
+    /// commit run dropped before then sent nothing, so it leaves no pending
+    /// statement behind.
+    pub fn mark_sent(&mut self) {
+        self.sent = true;
     }
 
     /// Whether the session runs this operation in Manual commit: a run that
@@ -88,6 +98,9 @@ pub(super) struct Outcome {
     /// rollback that could not confirm the end does not, so the next sweep
     /// retries it.
     pub activity: bool,
+    /// The schema changes the operation made, or the transaction boundary it
+    /// crossed (see `schema_changes::settle_run`).
+    pub schema: SchemaRun,
 }
 
 /// The state of a session after an operation ended: what the editor shows.
@@ -96,8 +109,6 @@ pub(super) struct SessionState {
     pub in_transaction: bool,
     pub pending_statements: usize,
     pub manual_commit: bool,
-    /// The transaction that held a schema change back has just ended.
-    pub schema_changed: bool,
 }
 
 /// Start an operation on `session`, unless an idle rollback holds it. An
@@ -171,6 +182,7 @@ fn begin(key: &str, session: &mut Session, kind: OperationKind) -> SessionOperat
         generation: session.generation,
         kind,
         finished: false,
+        sent: false,
     }
 }
 
@@ -178,42 +190,59 @@ fn begin(key: &str, session: &mut Session, kind: OperationKind) -> SessionOperat
 /// state. Publishing happens under the session lock, so the editor receives
 /// the states in the order they were recorded. A released session publishes
 /// the closed state; a session replaced since publishes nothing.
+///
+/// Returns whether `schema-changed` is due: the operation changed the schema
+/// outside a transaction, or ended the transaction that held a change back.
+/// That holds even for a tab already closing, whose state is not published.
 pub(super) fn finish(
     mut operation: SessionOperation,
     outcome: Outcome,
     publish: impl FnOnce(SessionState),
-) {
+) -> bool {
     operation.finished = true;
     let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(session) = sessions.get_mut(&operation.key) else {
-        publish(SessionState::default());
-        return;
+    let session = sessions
+        .get_mut(&operation.key)
+        .filter(|session| session.instance == operation.instance);
+    let Some(session) = session else {
+        // Not a session we track any more, so nothing holds the change back.
+        if !sessions.contains_key(&operation.key) {
+            publish(SessionState::default());
+        }
+        return outcome.schema.changed || outcome.schema.changed_before_boundary;
     };
-    if session.instance != operation.instance {
-        return;
-    }
     end(session, &operation);
+    let announce = settle_schema(session, &outcome);
     if session.release_when_idle {
         // The tab is gone and was told so: the session only waits to go.
         release_if_idle(&mut sessions, &operation.key);
-        return;
+        return announce;
     }
     if operation.ticket > session.applied {
         record_latest(session, &operation, outcome);
     } else if operation.generation == session.generation && session.in_transaction {
         session.pending_statements = outcome.change.late(session.pending_statements);
     }
-    let schema_changed = session.pending_schema_change && !session.in_transaction;
-    if schema_changed {
-        session.pending_schema_change = false;
-    }
     publish(SessionState {
         in_transaction: session.in_transaction,
         pending_statements: session.pending_statements,
         manual_commit: session.manual_commit,
-        schema_changed,
     });
     forget_if_unused(&mut sessions, &operation.key);
+    announce
+}
+
+/// Fold the operation's schema change into what the session holds back,
+/// reading an unknown transaction state as [`record_latest`] does.
+fn settle_schema(session: &mut Session, outcome: &Outcome) -> bool {
+    let in_transaction = outcome.in_transaction.unwrap_or(session.manual_commit);
+    let settled = super::super::schema_changes::settle_run(
+        session.pending_schema_change,
+        outcome.schema,
+        in_transaction,
+    );
+    session.pending_schema_change = settled.pending;
+    settled.emit
 }
 
 /// Record the outcome of the latest operation as the session's state. A
@@ -300,12 +329,11 @@ impl Drop for SessionOperation {
             release_if_idle(&mut sessions, &self.key);
             return;
         }
-        if matches!(
-            self.kind,
-            OperationKind::Run {
-                manual_commit: true
-            }
-        ) {
+        let manual_run = self.kind
+            == OperationKind::Run {
+                manual_commit: true,
+            };
+        if manual_run && self.sent {
             count_aborted_run(session, self);
         }
         forget_if_unused(&mut sessions, &self.key);

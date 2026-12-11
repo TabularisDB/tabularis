@@ -415,6 +415,7 @@ fn an_idle_rollback_refuses_runs_until_it_ends() {
         in_transaction: Some(false),
         change: PendingChange::default(),
         activity: true,
+        schema: schema_changes::Run::default(),
     };
     operation::finish(rollback, closed, |_| {});
     let after = register(owner, "db", "tab", sqlite(), true);
@@ -627,9 +628,16 @@ async fn committing_ends_the_transaction_and_tells_the_editor() {
         schema_changes::Run::default(),
     );
 
-    end_transaction(&runtime, owner, "db", "tab", TransactionEnd::Commit)
-        .await
-        .unwrap();
+    end_transaction(
+        &runtime,
+        owner,
+        "db",
+        "tab",
+        TransactionEnd::Commit,
+        Default::default(),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(*calls.lock().unwrap(), ["commit_session"]);
     let last = state_events(&events).pop().unwrap();
@@ -654,9 +662,16 @@ async fn a_failed_commit_reports_the_state_the_driver_still_holds() {
         schema_changes::Run::default(),
     );
 
-    let error = end_transaction(&runtime, owner, "db", "tab", TransactionEnd::Commit)
-        .await
-        .unwrap_err();
+    let error = end_transaction(
+        &runtime,
+        owner,
+        "db",
+        "tab",
+        TransactionEnd::Commit,
+        Default::default(),
+    )
+    .await
+    .unwrap_err();
 
     assert!(error.contains("commit_session failed"), "{error}");
     assert_eq!(
@@ -679,6 +694,7 @@ async fn ending_a_tab_without_a_session_has_nothing_to_do() {
         "db",
         "never-ran",
         TransactionEnd::Rollback,
+        Default::default(),
     )
     .await
     .unwrap();
@@ -814,7 +830,8 @@ fn an_aborted_manual_commit_run_leaves_the_tab_open() {
     let owner = Some(Uuid::new_v4());
     // A web request that timed out before its first Manual commit run
     // reported: the run may have opened a transaction.
-    let aborted = run(owner, "db", "tab", sqlite(), true);
+    let mut aborted = run(owner, "db", "tab", sqlite(), true);
+    aborted.mark_sent();
     let key = aborted.key().to_string();
     drop(aborted);
 
@@ -823,6 +840,36 @@ fn an_aborted_manual_commit_run_leaves_the_tab_open() {
         let session = &sessions[&key];
         assert!(session.in_transaction, "closing the tab asks first");
         assert_eq!(session.pending_statements, 1);
+    }
+    forget(owner);
+}
+
+#[test]
+fn a_run_dropped_before_it_sent_anything_adds_no_pending_statement() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = noop_runtime(&root);
+    let owner = Some(Uuid::new_v4());
+    let opened = run(owner, "db", "tab", sqlite(), true);
+    let key = opened.key().to_string();
+    report(
+        &runtime,
+        opened,
+        Some(true),
+        PendingChange::default(),
+        schema_changes::Run::default(),
+    );
+    // A request that expired while the run was still being prepared.
+    drop(run(owner, "db", "tab", sqlite(), true));
+
+    {
+        let sessions = sessions().lock().unwrap();
+        let session = &sessions[&key];
+        assert!(session.in_transaction);
+        assert_eq!(
+            session.pending_statements, 0,
+            "nothing was asked of the driver"
+        );
+        assert_eq!(session.runs, 0, "the tab takes runs again");
     }
     forget(owner);
 }
@@ -913,9 +960,16 @@ async fn ending_a_transaction_waits_for_the_running_statement() {
     );
     let running = run(owner, "db", "tab", driver, true);
 
-    let error = end_transaction(&runtime, owner, "db", "tab", TransactionEnd::Rollback)
-        .await
-        .unwrap_err();
+    let error = end_transaction(
+        &runtime,
+        owner,
+        "db",
+        "tab",
+        TransactionEnd::Rollback,
+        Default::default(),
+    )
+    .await
+    .unwrap_err();
 
     assert_eq!(error, STATEMENT_RUNNING);
     assert!(calls.lock().unwrap().is_empty());
@@ -1028,7 +1082,8 @@ fn an_aborted_run_in_the_open_transaction_still_counts() {
         PendingChange::default(),
         schema_changes::Run::default(),
     );
-    let write = run(owner, "db", "tab", sqlite(), true);
+    let mut write = run(owner, "db", "tab", sqlite(), true);
+    write.mark_sent();
     let select = overlapping(&write, true);
 
     // The later SELECT reports first, then the write is dropped.
@@ -1180,7 +1235,8 @@ fn a_run_joining_a_manual_commit_transaction_runs_in_manual_commit() {
 #[test]
 fn a_long_run_dropped_without_a_report_counts_as_activity() {
     let owner = Some(Uuid::new_v4());
-    let write = run(owner, "db", "tab", sqlite(), true);
+    let mut write = run(owner, "db", "tab", sqlite(), true);
+    write.mark_sent();
     let key = write.key().to_string();
     // The run lasted longer than the idle timeout before its request expired.
     let long_ago = Instant::now() - MANUAL_COMMIT_IDLE_TIMEOUT;
@@ -1443,18 +1499,22 @@ async fn provisioning_waits_for_a_release_a_closed_tab_started() {
     closing.await.unwrap().unwrap();
 }
 
-/// Events that note whether each closed state was published while the
-/// session table was locked.
+/// Events that record each closed state, with whether it was published
+/// while the session table was locked.
 #[derive(Default)]
 struct LockWitness {
-    closed_outside_the_lock: Mutex<Vec<serde_json::Value>>,
+    closed: Mutex<Vec<(String, bool)>>,
 }
 
 impl crate::runtime::events::RuntimeEvents for LockWitness {
     fn emit(&self, event: &str, payload: serde_json::Value) -> Result<(), String> {
-        let closed = event == "session-transaction-state" && payload["in_transaction"] == false;
-        if closed && sessions().try_lock().is_ok() {
-            self.closed_outside_the_lock.lock().unwrap().push(payload);
+        if event == "session-transaction-state" && payload["in_transaction"] == false {
+            let tab = payload["session_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let locked = sessions().try_lock().is_err();
+            self.closed.lock().unwrap().push((tab, locked));
         }
         Ok(())
     }
@@ -1494,11 +1554,25 @@ async fn closed_states_are_published_while_the_keys_are_reserved() {
         detached.release_in_background();
     }
     release_provisioned_connection(&runtime, "witness-db").await;
+    // A Commit on a tab with no session reports it closed as well.
+    end_transaction(
+        &runtime,
+        owner,
+        "witness-db",
+        "none",
+        TransactionEnd::Commit,
+        Default::default(),
+    )
+    .await
+    .unwrap();
 
-    assert_eq!(
-        *witness.closed_outside_the_lock.lock().unwrap(),
-        Vec::<serde_json::Value>::new(),
-        "a busy session released in between could free its key for a new one"
+    let closed = witness.closed.lock().unwrap().clone();
+    let mut tabs: Vec<&str> = closed.iter().map(|(tab, _)| tab.as_str()).collect();
+    tabs.sort_unstable();
+    assert_eq!(tabs, ["closed", "disconnected", "none", "provisioned"]);
+    assert!(
+        closed.iter().all(|(_, locked)| *locked),
+        "a state published after the key is free could overtake a new session's: {closed:?}"
     );
     forget(owner);
 }
@@ -1518,14 +1592,32 @@ async fn a_commit_is_recorded_when_its_caller_stops_waiting() {
         schema_changes::Run::default(),
     );
 
+    // Stands for the permits the web transport admitted the request with.
+    let admission = Arc::new(());
+    let lease = crate::application::api::RequestLease::new(admission.clone());
     let committing = tokio::spawn({
         let runtime = runtime.clone();
-        async move { end_transaction(&runtime, owner, "commit-db", "tab", TransactionEnd::Commit).await }
+        async move {
+            end_transaction(
+                &runtime,
+                owner,
+                "commit-db",
+                "tab",
+                TransactionEnd::Commit,
+                lease,
+            )
+            .await
+        }
     });
     held.started().await;
     // A web request past its deadline drops the call.
     committing.abort();
     let _ = committing.await;
+    assert_eq!(
+        Arc::strong_count(&admission),
+        2,
+        "the commit still running keeps its admission"
+    );
     held.finish.send(()).unwrap();
 
     let recorded = tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -1535,6 +1627,11 @@ async fn a_commit_is_recorded_when_its_caller_stops_waiting() {
     })
     .await;
     assert!(recorded.is_ok(), "the commit's outcome is recorded");
+    assert_eq!(
+        Arc::strong_count(&admission),
+        1,
+        "and gives its admission back"
+    );
     assert!(
         register(owner, "commit-db", "tab", held.driver.clone(), true).is_ok(),
         "the tab takes new runs once the commit ended"
@@ -1581,21 +1678,26 @@ async fn the_idle_rollback_leaves_a_closing_tab_to_its_release() {
     closing.await.unwrap().unwrap();
 }
 
-/// Settle a run that crossed no transaction boundary.
+/// Finish a run of the tab that crossed no transaction boundary, and say
+/// whether `schema-changed` is due.
 fn settle_schema_change(
     owner: Option<Uuid>,
     connection_id: &str,
-    tab_id: Option<&str>,
+    tab_id: &str,
     ran_ddl: bool,
-    in_transaction: bool,
+    in_transaction: Option<bool>,
 ) -> bool {
-    settle_schema_run(
-        owner,
-        connection_id,
-        tab_id,
-        schema_changes::Run::changed(ran_ddl),
+    let run = run(owner, connection_id, tab_id, sqlite(), false);
+    operation::finish(run, finished(in_transaction, ran_ddl), |_| {})
+}
+
+fn finished(in_transaction: Option<bool>, ran_ddl: bool) -> Outcome {
+    Outcome {
         in_transaction,
-    )
+        change: PendingChange::default(),
+        activity: true,
+        schema: schema_changes::Run::changed(ran_ddl),
+    }
 }
 
 /// A tab session with a run in flight, which the test keeps until it ends.
@@ -1612,20 +1714,20 @@ fn committed_ddl_is_announced_when_the_transaction_ends() {
     assert!(!settle_schema_change(
         owner,
         "commit-db",
-        Some(&tab),
+        &tab,
         false,
-        true
+        Some(true)
     ));
     assert!(
-        !settle_schema_change(owner, "commit-db", Some(&tab), true, true),
+        !settle_schema_change(owner, "commit-db", &tab, true, Some(true)),
         "another connection cannot see the table yet"
     );
     assert!(
-        settle_schema_change(owner, "commit-db", Some(&tab), false, false),
+        settle_schema_change(owner, "commit-db", &tab, false, Some(false)),
         "the commit makes the table visible"
     );
     assert!(
-        !settle_schema_change(owner, "commit-db", Some(&tab), false, false),
+        !settle_schema_change(owner, "commit-db", &tab, false, Some(false)),
         "announced once, not on every later run"
     );
     take_matching(owner, Some("commit-db"), None);
@@ -1638,12 +1740,12 @@ fn rolled_back_ddl_still_refreshes_so_no_ghost_table_stays() {
     assert!(!settle_schema_change(
         owner,
         "rollback-db",
-        Some(&tab),
+        &tab,
         true,
-        true
+        Some(true)
     ));
     assert!(
-        settle_schema_change(owner, "rollback-db", Some(&tab), false, false),
+        settle_schema_change(owner, "rollback-db", &tab, false, Some(false)),
         "the refresh reads the catalogue, which no longer holds the table"
     );
     take_matching(owner, Some("rollback-db"), None);
@@ -1655,18 +1757,18 @@ fn a_failed_run_that_ends_the_transaction_releases_the_held_change() {
     assert!(!settle_schema_change(
         owner,
         "failed-db",
-        Some(&tab),
+        &tab,
         true,
-        true
+        Some(true)
     ));
     // The next statement fails and the driver rolls the transaction back:
     // the failure path reports ran_ddl = false, in_transaction = false.
     assert!(settle_schema_change(
         owner,
         "failed-db",
-        Some(&tab),
+        &tab,
         false,
-        false
+        Some(false)
     ));
     take_matching(owner, Some("failed-db"), None);
 }
@@ -1679,57 +1781,87 @@ fn pending_changes_belong_to_their_own_tab() {
     assert!(!settle_schema_change(
         owner,
         "tabs-db",
-        Some("first"),
+        "first",
         true,
-        true
+        Some(true)
     ));
     assert!(
-        !settle_schema_change(owner, "tabs-db", Some("second"), false, false),
+        !settle_schema_change(owner, "tabs-db", "second", false, Some(false)),
         "a commit in another tab does not release this tab's change"
     );
     assert!(settle_schema_change(
         owner,
         "tabs-db",
-        Some("first"),
+        "first",
         false,
-        false
+        Some(false)
     ));
     take_matching(owner, Some("tabs-db"), None);
 }
 
 #[test]
-fn a_run_without_a_tab_session_is_announced_at_once() {
-    assert!(settle_schema_change(None, "no-tab-db", None, true, false));
-    assert!(!settle_schema_change(None, "no-tab-db", None, false, false));
-    // The tab id is set but no session is registered (already released).
-    assert!(settle_schema_change(
-        None,
-        "no-tab-db",
-        Some("gone"),
-        true,
-        false
+fn a_run_whose_session_is_gone_is_announced_at_once() {
+    let owner = Some(Uuid::new_v4());
+    let ddl = run(owner, "gone-db", "tab", sqlite(), false);
+    forget(owner);
+    assert!(operation::finish(ddl, finished(Some(true), true), |_| {}));
+}
+
+#[test]
+fn an_unknown_state_keeps_the_change_of_a_manual_commit_transaction_held() {
+    let owner = Some(Uuid::new_v4());
+    let ddl = run(owner, "probe-db", "tab", sqlite(), true);
+    assert!(!operation::finish(ddl, finished(Some(true), true), |_| {}));
+    let failed = run(owner, "probe-db", "tab", sqlite(), true);
+    assert!(
+        !operation::finish(failed, finished(None, false), |_| {}),
+        "the transaction is taken as still open, as the editor shows it"
+    );
+    let commit = end_operation(owner, "probe-db");
+    assert!(operation::finish(
+        commit,
+        finished(Some(false), false),
+        |_| {}
     ));
+    forget(owner);
+}
+
+/// Start a Commit or a Rollback on the tab session.
+fn end_operation(owner: Option<Uuid>, connection_id: &str) -> SessionOperation {
+    let key = key(owner, connection_id, "tab");
+    let mut sessions = sessions().lock().unwrap();
+    start_end(&key, sessions.get_mut(&key).unwrap()).unwrap()
 }
 
 #[test]
 fn ending_the_transaction_from_the_editor_releases_the_held_change() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = noop_runtime(&root);
-    let (owner, tab, held) = tab_session("end-db");
-    let ddl = schema_changes::Run::changed(true);
-    report(&runtime, held, Some(true), PendingChange::default(), ddl);
-    let key = key(owner, "end-db", &tab);
-    let ending = {
-        let mut sessions = sessions().lock().unwrap();
-        start_end(&key, sessions.get_mut(&key).unwrap()).unwrap()
-    };
-    let ended = Outcome {
-        in_transaction: Some(false),
-        change: PendingChange::default(),
-        activity: true,
-    };
-    let mut announced = false;
-    operation::finish(ending, ended, |state| announced = state.schema_changed);
-    assert!(announced, "Commit or Rollback lets the Explorer refresh");
-    take_matching(owner, Some("end-db"), None);
+    let owner = Some(Uuid::new_v4());
+    let ddl = run(owner, "end-db", "tab", sqlite(), true);
+    assert!(!operation::finish(ddl, finished(Some(true), true), |_| {}));
+    let commit = end_operation(owner, "end-db");
+    assert!(
+        operation::finish(commit, finished(Some(false), false), |_| {}),
+        "Commit or Rollback lets the Explorer refresh"
+    );
+    forget(owner);
+}
+
+#[test]
+fn a_commit_that_ends_while_the_tab_closes_still_releases_the_held_change() {
+    let owner = Some(Uuid::new_v4());
+    let ddl = run(owner, "closing-db", "tab", sqlite(), true);
+    assert!(!operation::finish(ddl, finished(Some(true), true), |_| {}));
+    let commit = end_operation(owner, "closing-db");
+    let key = key(owner, "closing-db", "tab");
+    sessions()
+        .lock()
+        .unwrap()
+        .get_mut(&key)
+        .unwrap()
+        .release_when_idle = true;
+    let mut published = false;
+    let announced = operation::finish(commit, finished(Some(false), false), |_| published = true);
+    assert!(announced, "the committed table is visible to the Explorer");
+    assert!(!published, "the closed tab is not told a state");
+    forget(owner);
 }

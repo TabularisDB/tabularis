@@ -174,33 +174,6 @@ impl Session {
     }
 }
 
-/// Records a finished run on its tab and says whether `schema-changed` is due.
-/// A run that ended a transaction releases what the tab held, even when a new
-/// transaction is already open.
-///
-/// A run without a tab session, or one whose session is gone, cannot be
-/// inside a transaction we track, so its change is announced at once.
-fn settle_schema_run(
-    owner: Option<Uuid>,
-    connection_id: &str,
-    tab_id: Option<&str>,
-    run: super::schema_changes::Run,
-    in_transaction: bool,
-) -> bool {
-    let Some(tab_id) = tab_id else {
-        return run.changed || run.changed_before_boundary;
-    };
-    let key = key(owner, connection_id, tab_id);
-    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(session) = sessions.get_mut(&key) else {
-        return run.changed || run.changed_before_boundary;
-    };
-    let settled =
-        super::schema_changes::settle_run(session.pending_schema_change, run, in_transaction);
-    session.pending_schema_change = settled.pending;
-    settled.emit
-}
-
 /// End a run with the transaction state the driver reported (`None` when it
 /// could not tell), settle its schema change, and tell the editor the
 /// session's state.
@@ -211,27 +184,17 @@ pub(super) fn report(
     change: PendingChange,
     schema: super::schema_changes::Run,
 ) {
-    let (owner, connection_id) = (run.owner, run.connection_id.clone());
-    let announce = settle_schema_run(
-        owner,
-        &connection_id,
-        Some(&run.tab_id),
-        schema,
-        in_transaction.unwrap_or(false),
-    );
     let outcome = Outcome {
         in_transaction,
         change,
         activity: true,
+        schema,
     };
     finish_and_publish(runtime, run, outcome, |state| {
         if state.manual_commit && state.in_transaction {
             idle::start_sweep(runtime);
         }
     });
-    if announce {
-        super::queries::emit_schema_changed(runtime, owner, &connection_id);
-    }
 }
 
 /// End `operation` with `outcome` and send the editor the resulting state.
@@ -244,13 +207,13 @@ fn finish_and_publish(
 ) {
     let owner = operation.owner;
     let (connection_id, tab_id) = (operation.connection_id.clone(), operation.tab_id.clone());
-    operation::finish(operation, outcome, |state| {
+    let schema_changed = operation::finish(operation, outcome, |state| {
         emit_state(runtime, owner, TabState::of(&connection_id, &tab_id, state));
-        if state.schema_changed {
-            super::queries::emit_schema_changed(runtime, owner, &connection_id);
-        }
         also(state);
     });
+    if schema_changed {
+        super::queries::emit_schema_changed(runtime, owner, &connection_id);
+    }
 }
 
 /// What the editor shows for a tab: its transaction and the statements
@@ -311,23 +274,24 @@ pub async fn end_transaction(
     connection_id: &str,
     tab_id: &str,
     end: TransactionEnd,
+    lease: super::api::RequestLease,
 ) -> Result<(), String> {
     let key = key(owner, connection_id, tab_id);
-    let started = {
+    let (ending, driver) = {
         let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        match sessions.get_mut(&key) {
-            Some(session) => Some((start_end(&key, session)?, session.driver.clone())),
-            None => None,
-        }
-    };
-    let Some((ending, driver)) = started else {
-        emit_state(runtime, owner, TabState::closed(connection_id, tab_id));
-        return Ok(());
+        let Some(session) = sessions.get_mut(&key) else {
+            // Under the lock, so a run registering the tab next reports after.
+            emit_state(runtime, owner, TabState::closed(connection_id, tab_id));
+            return Ok(());
+        };
+        (start_end(&key, session)?, session.driver.clone())
     };
     // Its own task: a caller that stops waiting (a web request past its
     // deadline) must not leave a commit that reached the driver unrecorded.
     let runtime = runtime.clone();
     tokio::spawn(async move {
+        // Keeps the request's admission until the driver answered.
+        let _lease = lease;
         let outcome = match end {
             TransactionEnd::Commit => driver.commit_session(&key).await,
             TransactionEnd::Rollback => driver.rollback_session(&key).await,
@@ -340,6 +304,7 @@ pub async fn end_transaction(
             in_transaction: in_transaction_after,
             change: PendingChange::default(),
             activity: true,
+            schema: Default::default(),
         };
         finish_and_publish(&runtime, ending, ended, |_| {});
         outcome

@@ -130,6 +130,7 @@ pub async fn execute(
     session_id: Option<Uuid>,
     request_id: &str,
     command: QueryCommand,
+    lease: super::api::RequestLease,
 ) -> Result<Value, String> {
     let scope = QueryRequestScope {
         session_id,
@@ -256,6 +257,7 @@ pub async fn execute(
             &connection_id,
             &query_session_id,
             end,
+            lease,
         )
         .await
         .map(|()| Value::Null),
@@ -1022,6 +1024,10 @@ fn spawn_in_session<T: Send + 'static>(
     session: Option<super::query_sessions::SessionOperation>,
     work: impl std::future::Future<Output = T> + Send + 'static,
 ) -> (SessionTask<T>, AbortHandle) {
+    let mut session = session;
+    if let Some(session) = session.as_mut() {
+        session.mark_sent();
+    }
     let work = tokio::spawn(work);
     let cancel = work.abort_handle();
     let task = tokio::spawn(async move {

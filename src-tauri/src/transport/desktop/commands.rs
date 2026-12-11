@@ -1713,6 +1713,7 @@ pub async fn commit_query_session<R: Runtime>(
         &connection_id,
         &session_id,
         crate::application::query_sessions::TransactionEnd::Commit,
+        Default::default(),
     )
     .await
 }
@@ -1730,6 +1731,7 @@ pub async fn rollback_query_session<R: Runtime>(
         &connection_id,
         &session_id,
         crate::application::query_sessions::TransactionEnd::Rollback,
+        Default::default(),
     )
     .await
 }
