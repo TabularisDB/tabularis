@@ -14,16 +14,17 @@ on:
         description: "PR number to build (from any fork). Builds from refs/pull/<N>/head and is ALWAYS marked as prerelease so it bypasses AUR/Snap/Winget."
         required: false
       tag_name:
-        description: "Tag/release name (e.g. v0.10.0-json-beta.1). Required when pr_number is set."
+        description: "Tag/release name. To retry an unpublished stable release, run from main and enter its existing tag. Required for PR builds."
         required: false
 
 concurrency:
-  group: release-${{ inputs.tag_name || github.ref }}
+  group: release-${{ inputs.tag_name || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   meta:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # SignPath requires GitHub-hosted runners throughout the Windows build's ancestry.
+    runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.meta.outputs.ref }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -52,7 +53,16 @@ jobs:
           if [[ "$tag" == *-* ]]; then
             prerelease=true
           else
-            [[ "$prerelease" == false && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$ref" == "refs/tags/$tag" ]]
+            [[ "$prerelease" == false && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+            if [[ "$ref" == "refs/tags/$tag" ]]; then
+              [[ "$sha" == "$GITHUB_SHA" ]]
+            else
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$ref" == refs/heads/main && "$tag" == "$REQUESTED_TAG" ]]
+            fi
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status)
+            [[ "$status" == identical || "$status" == ahead ]]
+            ref="$sha"
             # A rerun may resume a draft, but must never modify a public release.
             published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
               ".[] | select(.tag_name == \"$tag\" and .draft == false) | .id")
@@ -63,9 +73,10 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
-      # The changelog mapping lives on the tagged commit, not on PR heads,
-      # so always read it from the ref that triggered the workflow.
+      # Read stable release notes from the same commit used for the binaries.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.meta.outputs.prerelease == 'false' && steps.meta.outputs.ref || github.sha }}
 
       # Prepend the announcement blog post (from packages/web-ui/src/data/changelog.ts) to the
       # release body when one exists for this version. GitHub's auto-generated
@@ -108,17 +119,17 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/windows-signing.yml
+    with:
+      release_tag: ${{ needs.meta.outputs.tag }}
+      release_sha: ${{ needs.meta.outputs.ref }}
     secrets:
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
       TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
       TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
 
   publish-tauri:
-    needs: [meta, signed-windows]
-    if: >-
-      !cancelled() && needs.meta.result == 'success' &&
-      (needs.signed-windows.result == 'success' ||
-       (needs.meta.outputs.prerelease == 'true' && needs.signed-windows.result == 'skipped'))
+    # The Blacksmith builds can fill the draft while Windows signs on GitHub.
+    needs: meta
     permissions:
       contents: write
     uses: ./.github/workflows/build.yml
