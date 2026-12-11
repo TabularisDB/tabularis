@@ -5,6 +5,7 @@ import {
     canSaveFilterPreset,
     createFilterPreset,
     deleteFilterPreset,
+    filterPresetsLocation,
     filterPresetsScope,
     filtersFromPreset,
     fitsFilterPresetStorage,
@@ -299,6 +300,31 @@ describe('filterPresets', () => {
             const size = new TextEncoder().encode(JSON.stringify(stored)).length;
             expect(fitsFilterPresetStorage(stored, size)).toBe(true);
             expect(fitsFilterPresetStorage(stored, size - 1)).toBe(false);
+        });
+    });
+
+    describe('filterPresetsLocation', () => {
+        it('scopes by the query database in the flat multi-database layout', () => {
+            // The connection database is the first selected one; it changes when the
+            // selection does, the table's query database does not.
+            const before = filterPresetsLocation(true, 'shop', 'billing');
+            const after = filterPresetsLocation(true, 'analytics', 'billing');
+
+            expect(before).toEqual({database: 'billing', schema: null});
+            expect(filterPresetsScope(before.database, before.schema, 'orders')).toBe(
+                filterPresetsScope(after.database, after.schema, 'orders'),
+            );
+        });
+
+        it('keeps the database and schema in other layouts', () => {
+            expect(filterPresetsLocation(false, 'shop', 'public')).toEqual({
+                database: 'shop',
+                schema: 'public',
+            });
+            expect(filterPresetsLocation(false, null, null)).toEqual({
+                database: null,
+                schema: null,
+            });
         });
     });
 });

@@ -58,6 +58,23 @@ const ERROR_KEYS: Record<FilterPresetError, string> = {
 /** Where a table's presets live: its database, schema and name. */
 export const filterPresetsScope = tableLayoutScope;
 
+/**
+ * The database and schema that scope the active table's presets. In the flat
+ * multi-database layout the connection's database is only the first selected
+ * one, so it changes with the selection and would move every table's presets;
+ * there the table is identified by the database its queries run on. Other
+ * layouts keep the connection's database and the table's schema.
+ */
+export function filterPresetsLocation(
+    flatMultiDatabase: boolean,
+    connectionDatabase: string | null,
+    querySchema: string | null,
+): {database: string | null; schema: string | null} {
+    return flatMultiDatabase
+        ? {database: querySchema, schema: null}
+        : {database: connectionDatabase, schema: querySchema};
+}
+
 export function getTableFilterPresets(
     stored: StoredFilterPresets,
     connectionId: string,
