@@ -451,27 +451,91 @@ describe('TableToolbar filter presets', () => {
         expect(storedPresets()).toHaveLength(1);
     });
 
-    it('returns focus to the presets button after applying remounts the toolbar', async () => {
-        seed([preset({})]);
-        // Like the Editor: the applied filter comes back as initialFilter, which
-        // re-keys and remounts the internal toolbar.
-        function Harness() {
-            const [filter, setFilter] = useState('');
-            return <TableToolbar {...baseProps} initialFilter={filter} onUpdate={setFilter} />;
-        }
-        render(<Harness />);
+    /**
+     * Like the Editor: an accepted filter comes back as initialFilter and a declined
+     * one bumps resetToken, both of which remount the internal toolbar. With `hold`,
+     * the decision waits (e.g. for the discard-edits confirmation) until
+     * `decision.accept()` or `decision.decline()`.
+     */
+    const decision: {accept?: () => void; decline?: () => void; setFilter?: (f: string) => void} =
+        {};
+    function Harness({hold = false}: {hold?: boolean}) {
+        const [filter, setFilter] = useState('');
+        const [resetToken, setResetToken] = useState(0);
+        decision.setFilter = setFilter;
+        return (
+            <TableToolbar
+                {...baseProps}
+                initialFilter={filter}
+                resetToken={resetToken}
+                onUpdate={(next, _sort, _limit, _structured, onDeclined, onAccepted) => {
+                    decision.accept = () => {
+                        setFilter(next);
+                        onAccepted?.();
+                    };
+                    decision.decline = () => {
+                        setResetToken((token) => token + 1);
+                        onDeclined?.();
+                    };
+                    if (!hold) decision.accept();
+                }}
+            />
+        );
+    }
 
+    const applyPendingFromKeyboard = async () => {
         const trigger = presetsButton();
         trigger.focus();
         fireEvent.keyDown(trigger, {key: 'ArrowDown'});
         const item = presetItem(screen.getByRole('menu'), 'Pending');
         await waitFor(() => expect(item).toHaveFocus());
-
         fireEvent.click(item);
+        return trigger;
+    };
+
+    it('returns focus to the presets button after applying remounts the toolbar', async () => {
+        seed([preset({})]);
+        render(<Harness />);
+
+        const trigger = await applyPendingFromKeyboard();
 
         await waitFor(() => expect(presetsButton()).toHaveFocus());
         // A new button: the toolbar really remounted.
         expect(presetsButton()).not.toBe(trigger);
         expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    });
+
+    it.each([
+        ['confirmed', 'accept'],
+        ['cancelled', 'decline'],
+    ] as const)(
+        'returns focus to the presets button once a held apply is %s',
+        async (_case, outcome) => {
+            seed([preset({})]);
+            render(<Harness hold />);
+            const trigger = await applyPendingFromKeyboard();
+
+            // Longer than the old 500 ms window: the request no longer expires.
+            await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+            act(() => decision[outcome]?.());
+
+            await waitFor(() => expect(presetsButton()).toHaveFocus());
+            expect(presetsButton()).not.toBe(trigger);
+        },
+    );
+
+    it('does not move focus when an apply is never settled', async () => {
+        seed([preset({})]);
+        render(<Harness hold />);
+        await applyPendingFromKeyboard();
+
+        // Focus moves on, then something else remounts the toolbar while the apply
+        // is still undecided: the presets button must not take the focus.
+        act(() => document.body.focus());
+        act(() => decision.setFilter?.('id > 1'));
+        await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+        expect(screen.getByDisplayValue('id > 1')).toBeInTheDocument();
+        expect(presetsButton()).not.toHaveFocus();
     });
 });

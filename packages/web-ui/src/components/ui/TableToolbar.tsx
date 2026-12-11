@@ -1,4 +1,4 @@
-import React, {useState, useRef, useCallback, useId} from 'react';
+import React, {useState, useRef, useCallback, useEffect, useId} from 'react';
 import {useTranslation} from 'react-i18next';
 import {
     Filter,
@@ -78,6 +78,10 @@ interface TableToolbarProps {
         sort: string,
         limit: number | undefined,
         structured?: ToolbarStructuredFilters,
+        /** Called if the caller turns the change down (e.g. edits stay unsaved). */
+        onDeclined?: () => void,
+        /** Called once the caller takes the change. */
+        onAccepted?: () => void,
     ) => void;
     onRefresh?: () => void;
     refreshDisabled?: boolean;
@@ -114,10 +118,10 @@ interface TableToolbarInternalProps extends TableToolbarProps {
     onTriggerApplied: (filterId: string) => void;
     onResetApplied: (filterId: string) => void;
     onResetAllApplied: () => void;
-    /** Asks the presets button to take focus once the toolbar has remounted. */
-    requestPresetsFocus: () => void;
-    /** Returns whether focus was requested, and clears the request. */
-    consumePresetsFocus: () => boolean;
+    /** Gets the presets button, so focus can return to it across remounts. */
+    presetsButtonRef: React.RefObject<HTMLButtonElement | null>;
+    /** Focuses the presets button after the next render. */
+    focusPresetsAfterRender: () => void;
 }
 
 // ─── Internal toolbar ─────────────────────────────────────────────────────────
@@ -141,8 +145,8 @@ const TableToolbarInternal = ({
     onTriggerApplied,
     onResetApplied,
     onResetAllApplied,
-    requestPresetsFocus,
-    consumePresetsFocus,
+    presetsButtonRef,
+    focusPresetsAfterRender,
     onUpdate,
     onRefresh,
     refreshDisabled,
@@ -214,9 +218,12 @@ const TableToolbarInternal = ({
             sort: string,
             limit: number | undefined,
             structured?: ToolbarStructuredFilters,
+            settled?: {onDeclined: () => void; onAccepted: () => void},
         ) => {
             lastHandedOver.current = changeKey(filter, sort, limit);
-            if (structured) onUpdate(filter, sort, limit, structured);
+            if (settled)
+                onUpdate(filter, sort, limit, structured, settled.onDeclined, settled.onAccepted);
+            else if (structured) onUpdate(filter, sort, limit, structured);
             else onUpdate(filter, sort, limit);
         },
         [onUpdate],
@@ -367,9 +374,6 @@ const TableToolbarInternal = ({
     // columns the table no longer has are disabled (only once columns are known).
     const handleApplyPreset = (preset: FilterPreset) => {
         onDraftEdit?.();
-        // onUpdate below usually remounts this toolbar (see the wrapper's key), which
-        // drops the focus the menu just returned to its button.
-        requestPresetsFocus();
         const fromPreset = filtersFromPreset(preset);
         const {filters, changed} = hasColumns
             ? reconcileStructuredFilters(
@@ -391,10 +395,16 @@ const TableToolbarInternal = ({
             if (filter.enabled !== false && isFilterComplete(filter)) onTriggerApplied(filter.id);
         });
         setFilterInput(clause);
-        handOver(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
-            filters,
-            combinator: preset.combinator,
-        });
+        // Taking or declining the change usually remounts this toolbar (see the
+        // wrapper's key), which drops the focus the menu returned to its button.
+        // Either way, once the caller has decided, the focus goes back to it.
+        handOver(
+            clause,
+            formatSortClause(sortInput, quotingDriver),
+            getLimitVal(limitInput),
+            {filters, combinator: preset.combinator},
+            {onAccepted: focusPresetsAfterRender, onDeclined: focusPresetsAfterRender},
+        );
         if (changed) showToast(t('toolbar.filterPresets.columnsDisabled'), {kind: 'warning'});
     };
 
@@ -798,7 +808,7 @@ const TableToolbarInternal = ({
                         onSave={() => setSavingPreset(true)}
                         onRename={setPresetToRename}
                         onDelete={setPresetToDelete}
-                        consumeFocusRequest={consumePresetsFocus}
+                        triggerRef={presetsButtonRef}
                     />
                 )}
 
@@ -1276,22 +1286,19 @@ export const TableToolbar = (props: TableToolbarProps) => {
         setAppliedFilters({});
     }, []);
 
-    // Applying a preset remounts the internal toolbar (so can a reset, through the
-    // key below); this ref outlives it, so the new presets button can take the
-    // keyboard focus back. A request no remount consumed (the query did not
-    // change) expires instead of stealing focus later.
-    const presetsFocusRequested = useRef(false);
-    const requestPresetsFocus = useCallback(() => {
-        presetsFocusRequested.current = true;
-        setTimeout(() => {
-            presetsFocusRequested.current = false;
-        }, 500);
+    // Applying a preset remounts the internal toolbar once the caller takes the
+    // change (new clauses, new key) or declines it (new resetToken). The caller
+    // reports either outcome in the same update as the props that remount it, so
+    // the effect below runs after that render and focuses whichever presets
+    // button is then shown. A change the caller never settles focuses nothing.
+    const presetsButtonRef = useRef<HTMLButtonElement | null>(null);
+    const [presetsFocusRequest, setPresetsFocusRequest] = useState(0);
+    const focusPresetsAfterRender = useCallback(() => {
+        setPresetsFocusRequest((request) => request + 1);
     }, []);
-    const consumePresetsFocus = useCallback(() => {
-        const requested = presetsFocusRequested.current;
-        presetsFocusRequested.current = false;
-        return requested;
-    }, []);
+    useEffect(() => {
+        if (presetsFocusRequest > 0) presetsButtonRef.current?.focus();
+    }, [presetsFocusRequest]);
 
     const stateKey = `${props.initialFilter}-${props.initialSort}-${props.initialLimit}-${props.resetToken ?? 0}`;
     return (
@@ -1308,8 +1315,8 @@ export const TableToolbar = (props: TableToolbarProps) => {
             onTriggerApplied={handleTriggerApplied}
             onResetApplied={handleResetApplied}
             onResetAllApplied={handleResetAllApplied}
-            requestPresetsFocus={requestPresetsFocus}
-            consumePresetsFocus={consumePresetsFocus}
+            presetsButtonRef={presetsButtonRef}
+            focusPresetsAfterRender={focusPresetsAfterRender}
         />
     );
 };

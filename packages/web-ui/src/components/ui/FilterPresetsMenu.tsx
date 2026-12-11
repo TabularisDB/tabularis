@@ -20,8 +20,8 @@ interface FilterPresetsMenuProps {
     onSave: () => void;
     onRename: (preset: FilterPreset) => void;
     onDelete: (preset: FilterPreset) => void;
-    /** Called on mount: true when the button should take focus (after a remount). */
-    consumeFocusRequest?: () => boolean;
+    /** Also receives the trigger button, for focus that must outlive this menu. */
+    triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 const MENU_WIDTH = 288;
@@ -41,7 +41,7 @@ export function FilterPresetsMenu({
     onSave,
     onRename,
     onDelete,
-    consumeFocusRequest,
+    triggerRef,
 }: FilterPresetsMenuProps) {
     const {t} = useTranslation();
     const [position, setPosition] = useState<{top: number; left: number}>();
@@ -73,9 +73,13 @@ export function FilterPresetsMenu({
         );
     };
 
-    useEffect(() => {
-        if (consumeFocusRequest?.()) trigger.current?.focus();
-    }, [consumeFocusRequest]);
+    const setTrigger = useCallback(
+        (node: HTMLButtonElement | null) => {
+            trigger.current = node;
+            if (triggerRef) triggerRef.current = node;
+        },
+        [triggerRef],
+    );
 
     useEffect(() => {
         if (!position) return;
@@ -157,7 +161,7 @@ export function FilterPresetsMenu({
     return (
         <>
             <button
-                ref={trigger}
+                ref={setTrigger}
                 type="button"
                 aria-label={label}
                 title={label}

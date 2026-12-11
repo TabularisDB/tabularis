@@ -3771,9 +3771,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             sort: string,
             limit: number | undefined,
             structured?: ToolbarStructuredFilters,
-            // For callers other than the toolbar, which have set something up for the
-            // change that a declined one must take down again.
+            // For callers that have set something up for the change that a declined
+            // one must take down again, or that follow up once it is settled (the
+            // toolbar puts the focus back on its presets button after a preset).
             onDeclined?: () => void,
+            onAccepted?: () => void,
         ) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
@@ -3812,6 +3814,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }),
                         });
                     }
+                    onAccepted?.();
                 };
 
                 // Pass values directly to runQuery to avoid race conditions with ref updates
