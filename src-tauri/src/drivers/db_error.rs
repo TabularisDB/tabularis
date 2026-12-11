@@ -59,7 +59,10 @@ fn classify_mysql(message: &str) -> DbErrorClass {
             };
         }
         Some(1046) => return DbErrorClass::DatabaseNotFound { database: None },
-        _ => {}
+        // Another errno already identifies the failure. A phrase inside that
+        // message, such as a duplicate key or a missing table, is not 1049/1046.
+        Some(_) => return DbErrorClass::Other,
+        None => {}
     }
     if contains_ignore_ascii_case(message, "unknown database") {
         return DbErrorClass::DatabaseNotFound {
@@ -286,21 +289,45 @@ fn unknown_database_name(message: &str) -> Option<String> {
     quoted_or_token(rest)
 }
 
-/// Postgres: `database "name" does not exist`.
+/// Postgres: `database "name" does not exist`, outside quotes.
+///
+/// The same quote tracking as [`labeled_sqlstate_3d000`] skips a phrase that
+/// only appears inside a value, such as `"database orders does not exist"`.
+/// Backtick-quoted names stay names: backticks are not string quotes here.
 fn database_does_not_exist(message: &str) -> Option<String> {
     let lower = message.to_ascii_lowercase();
-    let mut search_from = 0;
-    while let Some(rel) = lower[search_from..].find("database ") {
-        let at = search_from + rel;
-        let rest = message[at + "database ".len()..].trim_start();
-        if let Some(name) = quoted_or_token(rest) {
-            let consumed = quoted_len(rest).unwrap_or(name.len());
-            let after = rest[consumed..].trim_start();
-            if after.to_ascii_lowercase().starts_with("does not exist") {
-                return Some(name);
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut offset = 0;
+    let mut rest = lower.as_str();
+    while !rest.is_empty() {
+        let ch = rest.chars().next().unwrap();
+        let len = ch.len_utf8();
+        if !in_double && ch == '\'' {
+            in_single = !in_single;
+            rest = &rest[len..];
+            offset += len;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+            rest = &rest[len..];
+            offset += len;
+            continue;
+        }
+        if !in_single && !in_double && rest.starts_with("database ") {
+            let name_at = offset + "database ".len();
+            let name_src = message[name_at..].trim_start();
+            if let Some(name) = quoted_or_token(name_src) {
+                let consumed = quoted_len(name_src).unwrap_or(name.len());
+                let after = name_src[consumed..].trim_start();
+                if after.to_ascii_lowercase().starts_with("does not exist") {
+                    return Some(name);
+                }
             }
         }
-        search_from = at + "database ".len();
+        rest = &rest[len..];
+        offset += len;
     }
     None
 }
