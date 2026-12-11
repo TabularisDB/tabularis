@@ -2533,6 +2533,7 @@
       "includedInReport": "보고서에 포함됨",
       "excludedFromReport": "보고서에서 제외됨",
       "reportOutdated": "만료됨",
+      "refreshOutdatedResult": "현재 입력을 사용하려면 이 셀을 다시 실행하세요.",
       "reportNoOutput": "아직 출력이 없습니다. 노트북을 실행하여 결과를 불러오세요.",
       "reportEmpty": "이 보고서에 포함된 셀이 없습니다.",
       "scalarRef": {

@@ -2646,6 +2646,7 @@
       "includedInReport": "Included in Report",
       "excludedFromReport": "Excluded from Report",
       "reportOutdated": "Outdated",
+      "refreshOutdatedResult": "Run this cell again to use the current inputs.",
       "reportNoOutput": "No output yet. Run the notebook to load results.",
       "reportEmpty": "No cells are included in this report.",
       "scalarRef": {

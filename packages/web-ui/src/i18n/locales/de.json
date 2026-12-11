@@ -2575,6 +2575,7 @@
       "includedInReport": "Im Bericht enthalten",
       "excludedFromReport": "Vom Bericht ausgeschlossen",
       "reportOutdated": "Veraltet",
+      "refreshOutdatedResult": "Führe diese Zelle erneut aus, um die aktuellen Eingaben zu verwenden.",
       "reportNoOutput": "Noch keine Ausgabe. Führen Sie das Notebook aus, um Ergebnisse zu laden.",
       "reportEmpty": "Keine Zellen sind in diesem Bericht enthalten.",
       "scalarRef": {

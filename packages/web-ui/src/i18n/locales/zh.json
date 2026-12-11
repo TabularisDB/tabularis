@@ -2542,6 +2542,7 @@
       "includedInReport": "已包含在报告中",
       "excludedFromReport": "已从报告中排除",
       "reportOutdated": "已过时",
+      "refreshOutdatedResult": "重新运行此单元格以使用当前输入。",
       "reportNoOutput": "尚无输出。请运行笔记本以加载结果。",
       "reportEmpty": "此报告中未包含任何单元格。",
       "scalarRef": {

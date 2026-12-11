@@ -2550,6 +2550,7 @@
       "includedInReport": "Incluido en el informe",
       "excludedFromReport": "Excluido del informe",
       "reportOutdated": "Desactualizado",
+      "refreshOutdatedResult": "Vuelve a ejecutar esta celda para usar las entradas actuales.",
       "reportNoOutput": "Sin resultados aún. Ejecuta el cuaderno para cargarlos.",
       "reportEmpty": "No hay celdas incluidas en este informe.",
       "scalarRef": {
