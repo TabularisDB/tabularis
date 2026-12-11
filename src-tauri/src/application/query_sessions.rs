@@ -2,6 +2,7 @@
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::runtime::RuntimeContext;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
@@ -16,8 +17,11 @@ struct Session {
     active_runs: usize,
     saw_transaction: bool,
     in_transaction: bool,
-    /// Set when the driver recorded transaction state while its session lock was held.
-    observed: bool,
+    overlapping_runs: bool,
+    last_run: u64,
+    /// DDL ran inside a transaction that is still open, so `schema-changed`
+    /// has not gone out yet (see `schema_changes::settle`).
+    pending_schema_change: bool,
 }
 
 /// Decrements the session's active-run count when the request ends, including
@@ -65,23 +69,6 @@ impl Drop for ConnectionRun {
     }
 }
 
-fn install_transaction_observer() {
-    static INSTALLED: OnceLock<()> = OnceLock::new();
-    let _ = INSTALLED.get_or_init(|| {
-        crate::drivers::postgres::session::set_transaction_observer(note_transaction);
-    });
-}
-
-fn note_transaction(session_key: &str, in_transaction: bool) {
-    let mut sessions = sessions().lock().unwrap_or_else(|error| error.into_inner());
-    let Some(session) = sessions.get_mut(session_key) else {
-        return;
-    };
-    session.in_transaction = in_transaction;
-    session.saw_transaction |= in_transaction;
-    session.observed = true;
-}
-
 fn sessions() -> &'static Mutex<HashMap<String, Session>> {
     static SESSIONS: OnceLock<Mutex<HashMap<String, Session>>> = OnceLock::new();
     SESSIONS.get_or_init(Default::default)
@@ -97,7 +84,7 @@ pub fn register(
     tab_id: &str,
     driver: Arc<dyn DatabaseDriver>,
 ) -> SessionRun {
-    install_transaction_observer();
+    static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
     let key = key(owner, connection_id, tab_id);
     let caller_key =
         crate::application::read_only::current_caller().map(|caller| caller.key().to_string());
@@ -111,7 +98,9 @@ pub fn register(
         active_runs: 0,
         saw_transaction: false,
         in_transaction: false,
-        observed: false,
+        overlapping_runs: false,
+        last_run: 0,
+        pending_schema_change: false,
     });
     // A session created by another window keeps that window's key. Overwriting
     // it would point roll back at the new window and leave the window that
@@ -120,7 +109,9 @@ pub fn register(
     if session.caller_key.is_none() {
         session.caller_key = caller_key;
     }
+    session.overlapping_runs |= session.active_runs > 0;
     session.active_runs += 1;
+    session.last_run = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
     SessionRun { key }
 }
 
@@ -137,10 +128,56 @@ impl Drop for SessionRun {
             return;
         };
         session.active_runs = session.active_runs.saturating_sub(1);
+        if session.active_runs == 0 {
+            session.overlapping_runs = false;
+        }
         if session.active_runs == 0 && !session.saw_transaction && !session.in_transaction {
             sessions.remove(&self.key);
         }
     }
+}
+
+/// Records a finished run on its tab and says whether `schema-changed` is due.
+///
+/// A run without a tab session, or one whose session is gone, cannot be inside
+/// a transaction we track, so its change is announced at once.
+pub fn settle_schema_change(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    ran_ddl: bool,
+    in_transaction: bool,
+) -> bool {
+    settle_schema_run(
+        owner,
+        connection_id,
+        tab_id,
+        super::schema_changes::Run::changed(ran_ddl),
+        in_transaction,
+    )
+}
+
+/// [`settle_schema_change`] for a run that may have ended a transaction, which
+/// releases what the tab held even when a new transaction is already open.
+pub(super) fn settle_schema_run(
+    owner: Option<Uuid>,
+    connection_id: &str,
+    tab_id: Option<&str>,
+    run: super::schema_changes::Run,
+    in_transaction: bool,
+) -> bool {
+    let Some(tab_id) = tab_id else {
+        return run.changed || run.changed_before_boundary;
+    };
+    let key = key(owner, connection_id, tab_id);
+    let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(session) = sessions.get_mut(&key) else {
+        return run.changed || run.changed_before_boundary;
+    };
+    let settled =
+        super::schema_changes::settle_run(session.pending_schema_change, run, in_transaction);
+    session.pending_schema_change = settled.pending;
+    settled.emit
 }
 
 pub fn report(
@@ -151,28 +188,19 @@ pub fn report(
     in_transaction: bool,
 ) {
     let Some(tab_id) = tab_id else { return };
+    let key = key(owner, connection_id, tab_id);
+    if let Some(session) = sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(&key)
     {
-        let key = key(owner, connection_id, tab_id);
-        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        let outcome = sessions.get_mut(&key).map(|session| {
-            // A driver observation was recorded under the session lock. A report
-            // that arrives late must not replace it with an older flag.
-            // The active-run count belongs to `SessionRun`, so cancellation
-            // still clears it when this report never runs.
-            if !session.observed {
-                session.in_transaction = in_transaction;
-                session.saw_transaction |= in_transaction;
-            }
-            session.in_transaction
-        });
-        drop(sessions);
-        let Some(visible) = outcome else {
-            emit_state(runtime, owner, tab_id, in_transaction);
-            return;
-        };
-        emit_state(runtime, owner, tab_id, visible);
-        return;
+        // Concurrent requests can report in a different order from execution.
+        // Keep the hold for expiry to recheck against the driver after both end.
+        session.in_transaction =
+            in_transaction || (session.overlapping_runs && session.in_transaction);
+        session.saw_transaction |= in_transaction;
     }
+    emit_state(runtime, owner, tab_id, in_transaction);
 }
 
 fn emit_state(runtime: &RuntimeContext, owner: Option<Uuid>, tab_id: &str, in_transaction: bool) {
@@ -262,9 +290,51 @@ pub fn connection_has_active_run(owner: Option<Uuid>, connection_id: &str) -> bo
     session_busy || connection_run_active(owner, connection_id)
 }
 
+/// Refresh idle transactions that keep a write grant alive. The plugin may
+/// have rolled one back since the last query response, for example on idle expiry.
+pub async fn refresh_held_transactions(
+    runtime: &RuntimeContext,
+    owner: Option<Uuid>,
+    connection_id: &str,
+) {
+    let idle_transactions: Vec<_> = sessions()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .filter(|(_, session)| {
+            session.owner == owner
+                && session.connection_id == connection_id
+                && session.active_runs == 0
+                && session.in_transaction
+        })
+        .map(|(key, session)| (key.clone(), session.last_run, session.driver.clone()))
+        .collect();
+    for (key, last_run, driver) in idle_transactions {
+        if driver.session_in_transaction(&key).await == Some(false) {
+            clear_idle_transaction(runtime, &key, last_run);
+        }
+    }
+}
+
+fn clear_idle_transaction(runtime: &RuntimeContext, key: &str, last_run: u64) {
+    let (owner, tab_id) = {
+        let mut sessions = sessions().lock().unwrap_or_else(|error| error.into_inner());
+        let Some(session) = sessions.get_mut(key) else {
+            return;
+        };
+        if session.last_run != last_run || session.active_runs != 0 || !session.in_transaction {
+            return;
+        }
+        session.in_transaction = false;
+        session.pending_schema_change = false;
+        (session.owner, session.tab_id.clone())
+    };
+    emit_state(runtime, owner, &tab_id, false);
+}
+
 /// Roll back pinned sessions for one window and connection.
 ///
-/// PostgreSQL `release_session` rolls the pinned transaction back. Drivers
+/// The driver's `release_session` rolls the pinned transaction back. Drivers
 /// without a pinned session no-op.
 pub struct DetachedSessions {
     owner: Option<Uuid>,

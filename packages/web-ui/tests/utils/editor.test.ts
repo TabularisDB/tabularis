@@ -22,6 +22,7 @@ import {
     updateTabInList,
     shouldUseCachedSchema,
     createSchemaCacheEntry,
+    dropSchemaCacheForConnection,
     reconstructTableQuery,
     formatExportFileName,
     validatePageNumber,
@@ -828,6 +829,34 @@ describe('editor', () => {
 
             expect(result).not.toBe(tabs);
             expect(tabs[0].title).toBe('Test');
+        });
+    });
+
+    describe('dropSchemaCacheForConnection', () => {
+        const entry = (): SchemaCache => ({data: [], version: 0, timestamp: Date.now()});
+
+        it('drops every snapshot of the connection and keeps the others', () => {
+            const cache = {
+                conn: entry(),
+                'conn:public': entry(),
+                'conn:db:public': entry(),
+                'conn-2': entry(),
+                'conn-2:public': entry(),
+            };
+            expect(Object.keys(dropSchemaCacheForConnection(cache, 'conn'))).toEqual([
+                'conn-2',
+                'conn-2:public',
+            ]);
+        });
+
+        it('does not touch the cache it was given', () => {
+            const cache = {conn: entry()};
+            dropSchemaCacheForConnection(cache, 'conn');
+            expect(Object.keys(cache)).toEqual(['conn']);
+        });
+
+        it('returns an empty cache for an empty cache', () => {
+            expect(dropSchemaCacheForConnection({}, 'conn')).toEqual({});
         });
     });
 

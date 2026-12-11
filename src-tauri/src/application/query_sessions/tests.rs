@@ -170,7 +170,7 @@ async fn web_rollback_keeps_another_windows_session() {
 }
 
 #[test]
-fn driver_rollback_clears_the_transaction_hold() {
+fn idle_transaction_refresh_does_not_clear_a_newer_transaction() {
     let owner = Some(Uuid::new_v4());
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
     let connection_id = format!("driver-rollback-{owner:?}");
@@ -186,8 +186,133 @@ fn driver_rollback_clears_the_transaction_hold() {
     let run = register(owner, &connection_id, "tab", driver);
     let key = run.key().to_string();
     report(&runtime, owner, &connection_id, Some("tab"), true);
-    assert!(connection_busy(owner, &connection_id));
-    crate::drivers::postgres::session::observe_transaction(&key, false);
     drop(run);
+    let first_run = sessions().lock().unwrap()[&key].last_run;
+    assert!(connection_busy(owner, &connection_id));
+
+    let driver = sessions().lock().unwrap()[&key].driver.clone();
+    let run = register(owner, &connection_id, "tab", driver);
+    report(&runtime, owner, &connection_id, Some("tab"), true);
+    drop(run);
+    clear_idle_transaction(&runtime, &key, first_run);
+    assert!(connection_busy(owner, &connection_id));
+
+    let last_run = sessions().lock().unwrap()[&key].last_run;
+    clear_idle_transaction(&runtime, &key, last_run);
     assert!(!connection_busy(owner, &connection_id));
+    take_matching(owner, Some(&connection_id));
+}
+
+fn tab_session(connection_id: &str) -> (Option<Uuid>, String, SessionRun) {
+    let owner = Some(Uuid::new_v4());
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let run = register(owner, connection_id, "tab", driver);
+    (owner, "tab".to_string(), run)
+}
+
+#[test]
+fn committed_ddl_is_announced_when_the_transaction_ends() {
+    let (owner, tab, _run) = tab_session("commit-db");
+    // BEGIN, then CREATE TABLE inside the transaction, then COMMIT.
+    assert!(!settle_schema_change(
+        owner,
+        "commit-db",
+        Some(&tab),
+        false,
+        true
+    ));
+    assert!(
+        !settle_schema_change(owner, "commit-db", Some(&tab), true, true),
+        "another connection cannot see the table yet"
+    );
+    assert!(
+        settle_schema_change(owner, "commit-db", Some(&tab), false, false),
+        "the commit makes the table visible"
+    );
+    assert!(
+        !settle_schema_change(owner, "commit-db", Some(&tab), false, false),
+        "announced once, not on every later run"
+    );
+    take_matching(owner, Some("commit-db"));
+}
+
+#[test]
+fn rolled_back_ddl_still_refreshes_so_no_ghost_table_stays() {
+    let (owner, tab, _run) = tab_session("rollback-db");
+    // BEGIN, CREATE TABLE, ROLLBACK: the host sees the same flags as a commit.
+    assert!(!settle_schema_change(
+        owner,
+        "rollback-db",
+        Some(&tab),
+        true,
+        true
+    ));
+    assert!(
+        settle_schema_change(owner, "rollback-db", Some(&tab), false, false),
+        "the refresh reads the catalogue, which no longer holds the table"
+    );
+    take_matching(owner, Some("rollback-db"));
+}
+
+#[test]
+fn a_failed_run_that_ends_the_transaction_releases_the_held_change() {
+    let (owner, tab, _run) = tab_session("failed-db");
+    assert!(!settle_schema_change(
+        owner,
+        "failed-db",
+        Some(&tab),
+        true,
+        true
+    ));
+    // The next statement fails and the driver rolls the transaction back:
+    // the failure path reports ran_ddl = false, in_transaction = false.
+    assert!(settle_schema_change(
+        owner,
+        "failed-db",
+        Some(&tab),
+        false,
+        false
+    ));
+    take_matching(owner, Some("failed-db"));
+}
+
+#[test]
+fn pending_changes_belong_to_their_own_tab() {
+    let owner = Some(Uuid::new_v4());
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let _first = register(owner, "tabs-db", "first", driver.clone());
+    let _second = register(owner, "tabs-db", "second", driver);
+    assert!(!settle_schema_change(
+        owner,
+        "tabs-db",
+        Some("first"),
+        true,
+        true
+    ));
+    assert!(
+        !settle_schema_change(owner, "tabs-db", Some("second"), false, false),
+        "a commit in another tab does not release this tab's change"
+    );
+    assert!(settle_schema_change(
+        owner,
+        "tabs-db",
+        Some("first"),
+        false,
+        false
+    ));
+    take_matching(owner, Some("tabs-db"));
+}
+
+#[test]
+fn a_run_without_a_tab_session_is_announced_at_once() {
+    assert!(settle_schema_change(None, "no-tab-db", None, true, false));
+    assert!(!settle_schema_change(None, "no-tab-db", None, false, false));
+    // The tab id is set but no session is registered (already released).
+    assert!(settle_schema_change(
+        None,
+        "no-tab-db",
+        Some("gone"),
+        true,
+        false
+    ));
 }

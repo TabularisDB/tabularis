@@ -3,7 +3,8 @@
 //! The saved connection is never rewritten. MCP and any other caller that does
 //! not enter [`scope`] keep using the protected session. An unlocked window
 //! copies the parameters with `read_only` cleared, which the pool manager
-//! keys separately, and that writable pool is closed when the grant ends.
+//! keys separately. At expiry the host releases pinned driver sessions and
+//! closes the writable pools it owns.
 
 use crate::application::query_sessions;
 use crate::runtime::RuntimeContext;
@@ -375,6 +376,7 @@ async fn watch_expiry(runtime: RuntimeContext, caller: Caller, connection_id: St
             }
             continue;
         }
+        query_sessions::refresh_held_transactions(&runtime, caller.owner, &connection_id).await;
         let (allowed, cleanup) = evaluate(&caller, &connection_id, false, false);
         if let Some(cleanup) = cleanup {
             finish_cleanup(runtime.clone(), cleanup).await;

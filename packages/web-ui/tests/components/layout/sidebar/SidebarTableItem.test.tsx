@@ -15,6 +15,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('lucide-react', async () => await vi.importActual('lucide-react'));
+vi.mock('@/hooks/usePlatformCapabilities', () => import('../../../support/tauriBackedHooks'));
 
 describe('SidebarTableItem', () => {
     const defaultProps = {
@@ -92,6 +93,40 @@ describe('SidebarTableItem', () => {
         for (const call of vi.mocked(invoke).mock.calls) {
             expect(call[1]).not.toHaveProperty('database');
         }
+    });
+
+    it('keeps the newest metadata when an older read finishes last (#1787)', async () => {
+        const column = (name: string) => ({
+            name,
+            data_type: 'int',
+            is_pk: false,
+            is_nullable: true,
+            is_auto_increment: false,
+        });
+        let releaseFirst!: (columns: unknown[]) => void;
+        let columnReads = 0;
+        vi.mocked(invoke).mockImplementation(((command: string) => {
+            if (command !== 'get_columns') return Promise.resolve([]);
+            columnReads += 1;
+            if (columnReads === 1) {
+                return new Promise((resolve) => {
+                    releaseFirst = resolve;
+                });
+            }
+            return Promise.resolve([column('a'), column('b'), column('c')]);
+        }) as never);
+
+        const {rerender} = render(<SidebarTableItem {...defaultProps} schemaVersion={1} />);
+        expandTable();
+        await waitFor(() => expect(columnReads).toBe(1));
+
+        // A schema change starts a second read before the first one returns.
+        rerender(<SidebarTableItem {...defaultProps} schemaVersion={2} />);
+        await waitFor(() => expect(screen.getByText('c')).toBeTruthy());
+
+        releaseFirst([column('a'), column('b')]);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(screen.getByText('c')).toBeTruthy();
     });
 
     it('re-fetches metadata when the database prop changes for the same table', async () => {

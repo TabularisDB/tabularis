@@ -550,6 +550,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copiar como URL de conexão",
+    "connectionUrlCopied": "URL de conexão copiada (sem a senha)",
+    "connectionUrlCopiedTunnel": "URL de conexão copiada (sem a senha). O túnel {{tunnel}} não faz parte da URL: ela aponta para o banco de dados como o túnel o alcança.",
+    "connectionUrlCopyFailed": "Não foi possível copiar a URL de conexão",
     "title": "Conexões",
     "addConnection": "Adicionar Conexão",
     "deprecated": "Descontinuado",
@@ -888,6 +892,8 @@
       "rowDensityCompact": "Compacta",
       "defaultSortDirection": "Direção padrão de ordenação",
       "defaultSortDirectionDesc": "Ordem de ordenação inicial ao clicar no cabeçalho de uma coluna pela primeira vez.",
+      "rememberTableLayout": "Lembrar layout da tabela",
+      "rememberTableLayoutDesc": "Restaurar colunas ocultas, larguras de coluna, ordenação e filtros estruturados ao reabrir uma tabela.",
       "sortAscending": "Crescente",
       "sortDescending": "Decrescente",
       "fontFamily": "Fonte dos resultados",
@@ -1275,12 +1281,6 @@
               "label": "Fuso Horário",
               "description": "Fuso horário de sessão enviado ao MySQL após a conexão."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Tamanho Máximo do Pool",
-              "description": "Número máximo de conexões PostgreSQL mantidas no pool."
-            }
           }
         }
       },
@@ -1304,6 +1304,7 @@
       "runQueryEditor": "Executar consulta (no editor)",
       "runAll": "Executar todas as instruções",
       "runAllEditor": "Executar todas as instruções (no editor)",
+      "runStatementAndAdvance": "Executar instrução e ir para a próxima (no editor)",
       "tabSwitcher": "Trocar de aba",
       "copySelection": "Copiar seleção",
       "toggleSidebar": "Alternar barra lateral",
@@ -1876,6 +1877,13 @@
     "unfreezeColumns": "Descongelar colunas",
     "freezeThroughRow": "Congelar até esta linha",
     "unfreezeRows": "Descongelar linhas",
+    "columnOrder": {
+      "moveLeft": "Mover coluna para a esquerda",
+      "moveRight": "Mover coluna para a direita",
+      "moveUp": "Mover campo para cima",
+      "moveDown": "Mover campo para baixo",
+      "reset": "Redefinir a ordem das colunas"
+    },
     "columnVisibility": {
       "hideColumn": "Ocultar coluna",
       "hideColumns_one": "Ocultar {{count}} coluna",
@@ -1893,6 +1901,7 @@
       "hiddenLabel_other": "{{count}} colunas ocultas"
     },
     "resetColumnWidths": "Redefinir largura das colunas",
+    "resetLayout": "Redefinir layout",
     "copySelectedColumns": "Copiar Colunas Selecionadas ({{count}})",
     "copyRangeN": "Copiar Intervalo ({{rows}}×{{cols}})",
     "copyAllRows": "Copiar Tudo ({{count}})",
@@ -1911,6 +1920,14 @@
     "editSelectionNoKey": "sem chave primária",
     "editSelectionNoChange": "Nada a alterar na seleção",
     "editedCells": "{{count}} célula(s) editada(s)",
+    "typedEditTypeMismatch": "O valor \"{{value}}\" não corresponde ao tipo da(s) coluna(s) {{columns}}",
+    "typeEditValue": "Valor da coluna {{column}}",
+    "typeEditValueSelected": "Valor para {{count}} células selecionadas na(s) coluna(s) {{columns}}",
+    "typedEditNotEditable": "Este resultado não pode ser editado ({{reason}})",
+    "typedEditPrimaryKey": "A(s) coluna(s) de chave primária {{columns}} não podem ser editadas digitando",
+    "typedEditMaskedColumn": "A(s) coluna(s) mascarada(s) {{columns}} não podem ser editadas digitando — revele-as primeiro",
+    "typedEditUnsupportedColumn": "A(s) coluna(s) {{columns}} aceitam um valor próprio e não podem ser editadas digitando",
+    "typedEditSridColumn": "As colunas {{columns}} usam um sistema de coordenadas (SRID) e não podem ser editadas digitando",
     "fillDown": "Preencher para baixo",
     "setToValue": "Definir valor…",
     "setToValueTitle": "Definir um valor nas células selecionadas",
@@ -2081,6 +2098,7 @@
     "run": "Executar",
     "runSelection": "Executar seleção",
     "runAll": "Executar Tudo",
+    "runStatementAndAdvance": "Executar instrução e ir para a próxima",
     "export": "Exportar",
     "connected": "Conectado",
     "disconnected": "Desconectado",
@@ -2239,6 +2257,9 @@
     "unsavedSqlFileTitle": "Descartar alterações não salvas?",
     "unsavedSqlFileMessage": "Um ou mais arquivos SQL têm alterações não salvas. Fechar essas abas descartará as alterações.",
     "discardSqlFileChanges": "Descartar alterações",
+    "discardTableEditsTitle": "Descartar as alterações não salvas?",
+    "discardTableEditsMessage": "Esta tabela tem alterações não salvas. Elas serão descartadas ao carregar novas linhas.",
+    "discardTableEdits": "Descartar alterações",
     "saveFile": "Salvar",
     "saveFileAs": "Salvar como…",
     "saveOptions": "Opções de salvamento",
@@ -2816,7 +2837,8 @@
     "noChanges": "Nenhuma alteração detectada",
     "unsupported": "Driver não suportado",
     "pkNotSupported": "Este driver só suporta chaves primárias no momento da criação da tabela",
-    "requiresExtension": "Requer extensão: {{ext}}"
+    "requiresExtension": "Requer extensão: {{ext}}",
+    "unknownSrid": "O sistema de referência (SRID) desta coluna não pôde ser lido, portanto seu tipo não pode ser alterado."
   },
   "createIndex": {
     "title": "Criar Índice",
@@ -3602,7 +3624,20 @@
     "addScope": "Adicionar banco de dados / tabela",
     "databasePlaceholder": "banco de dados",
     "tablePlaceholder": "tabela (opcional)",
-    "initialPrivilegesHint": "Opcional: privilégios iniciais concedidos logo após a criação. Escolha um banco de dados ou deixe vazio para conceder globalmente."
+    "initialPrivilegesHint": "Opcional: privilégios iniciais concedidos logo após a criação. Escolha um banco de dados ou deixe vazio para conceder globalmente.",
+    "roleAttributesScope": "Atributos da função (Global)",
+    "roleAttributesLabel": "atributos da função",
+    "databaseScope": "BANCO {{database}}",
+    "schemaScope": "ESQUEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Pode fazer login (LOGIN)",
+    "scopePlaceholderRole": "Vazio = atributos da função",
+    "initialPrivilegesHintRole": "Opcional: privilégios iniciais concedidos após a criação. Escolha um banco ou deixe vazio para atributos da função.",
+    "scopeType": "Tipo de escopo",
+    "scopeDatabaseOption": "Banco de dados",
+    "scopeSchemaOption": "Esquema",
+    "schemaPlaceholder": "esquema"
   },
   "deepLink": {
     "installTitle": "Instalar plugin do registro",
@@ -3619,55 +3654,6 @@
     "mismatchBody": "Seu registro configurado é {{configured}}. O link aponta para outro lugar; revise antes de continuar.",
     "updateConfirm": "Atualizar para v{{version}}",
     "alreadyInstalled": "A versão {{version}} já está instalada."
-  },
-  "migration": {
-    "banner": {
-      "nudge": "Experimente o novo plugin do PostgreSQL — o driver integrado do PostgreSQL está sendo descontinuado. O plugin tem os mesmos recursos e recebe atualizações mais rápido.",
-      "nudgeWithDate": "Experimente o novo plugin do PostgreSQL — o driver integrado do PostgreSQL está sendo descontinuado (provisoriamente em {{date}}). O plugin tem os mesmos recursos e recebe atualizações mais rápido.",
-      "offline": "O plugin do PostgreSQL não pôde ser baixado — tentaremos novamente no próximo início. Verifique sua conexão ou rede se isso persistir.",
-      "reviewConnections": "Revisar conexões"
-    },
-    "switchToPlugin": "Mudar para o plugin",
-    "switchToBuiltin": "Voltar para o integrado",
-    "confirm": {
-      "title": "Mudar para o plugin?",
-      "message": "Mudar {{name}} para o plugin do PostgreSQL? Se estiver conectado atualmente, será desconectado e reaberto usando o plugin.",
-      "uriMessage": "Mudar {{name}} para o plugin do PostgreSQL? A string de conexão armazenada no chaveiro não será transferida — você precisará digitá-la novamente para reconectar.",
-      "confirmLabel": "Mudar",
-      "confirmLabelUri": "Mudar e digitar novamente depois",
-      "undoTitle": "Voltar para o driver integrado?",
-      "undoMessage": "Voltar {{name}} para o driver integrado do PostgreSQL? Se estiver conectado atualmente, será desconectado e reaberto usando o driver integrado.",
-      "undoConfirmLabel": "Voltar"
-    },
-    "toast": {
-      "success": "{{name}} foi alterado para o plugin do PostgreSQL.",
-      "connectionFailure": "Não foi possível conectar a {{name}} usando o plugin: {{error}}",
-      "connectionFailurePreexisting": "Não foi possível conectar a {{name}} com nenhum dos drivers: {{error}}. Não é um problema do plugin — a troca para o plugin foi mantida.",
-      "processFailureWithError": "O plugin do PostgreSQL não iniciou: {{error}}. Isso não é específico de {{name}} — nenhuma conexão foi tentada.",
-      "processFailure": "O plugin do PostgreSQL não iniciou. Isso não é específico de {{name}} — nenhuma conexão foi tentada.",
-      "failed": "Não foi possível alterar {{name}} para o plugin: {{error}}",
-      "undo": "Desfazer",
-      "undoFailed": "Não foi possível voltar {{name}} para o driver integrado: {{error}}",
-      "reportIssue": "Reportar um problema"
-    },
-    "checklist": {
-      "title": "Revisar conexões",
-      "subtitle_one": "{{count}} conexão ainda no driver integrado",
-      "subtitle_other": "{{count}} conexões ainda no driver integrado",
-      "migrateSelected_one": "Migrar {{count}} selecionada",
-      "migrateSelected_other": "Migrar {{count}} selecionadas",
-      "reportThisGap": "Reportar este problema",
-      "alreadyReported": "Reportado",
-      "testing": "Testando conexão…",
-      "uriWarning": "A string de conexão armazenada no chaveiro não será transferida — você precisará digitá-la novamente após a migração.",
-      "noGaps": "Nenhuma conexão para revisar.",
-      "close": "Fechar",
-      "migratingNotice": "A migração continua mesmo se você fechar esta janela.",
-      "gap": {
-        "ssl": "Usa SSL/TLS, ainda não suportado pelo plugin",
-        "connection_uri": "Usa uma string de conexão, ainda não suportada pelo plugin"
-      }
-    }
   },
   "connectionCatalogue": {
     "searchPlaceholder": "Buscar bancos de dados…",
@@ -4104,5 +4090,42 @@
     "searchActions": "Buscar ações",
     "toggleSidebar": "Alternar barra lateral",
     "toggleRightSidebar": "Alternar barra lateral direita"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessões",
+    "title": "Sessões do servidor",
+    "searchPlaceholder": "Filtrar por usuário, host, banco ou consulta…",
+    "activeOnly": "Somente ativas",
+    "refresh": "Atualizar",
+    "loading": "Carregando sessões do servidor…",
+    "empty": "Nenhuma sessão ativa encontrada.",
+    "currentBadge": "Atual",
+    "viewFullQuery": "SQL completo",
+    "cancelQuery": "Cancelar consulta",
+    "terminateSession": "Encerrar",
+    "readOnlyNotice": "Conexão somente leitura",
+    "readOnlyBlocked": "Bloqueado em conexões somente leitura",
+    "currentSessionWarning": "Esta é a própria sessão do Tabularis. Interrompê-la pode afetar a conexão atual.",
+    "columns": {
+      "id": "ID",
+      "user": "Usuário",
+      "host": "Host cliente",
+      "database": "Banco de dados",
+      "state": "Estado",
+      "duration": "Duração",
+      "statement": "Instrução atual",
+      "actions": "Ações"
+    },
+    "queryModal": {
+      "title": "Sessão #{{id}} — Instrução atual"
+    },
+    "confirmCancel": {
+      "title": "Cancelar consulta em execução?",
+      "message": "Cancelar a consulta ativa na sessão #{{id}} (usuário: {{user}})? A sessão permanecerá aberta."
+    },
+    "confirmTerminate": {
+      "title": "Encerrar sessão do servidor?",
+      "message": "Encerrar a sessão #{{id}} (usuário: {{user}})? A consulta atual e a conexão serão fechadas à força."
+    }
   }
 }
