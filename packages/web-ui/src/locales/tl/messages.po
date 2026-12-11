@@ -283,8 +283,16 @@ msgid "{migrated} of {total} migrated"
 msgstr "{migrated} of {total} migrated"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — a query or transaction is still open, lock is waiting"
+msgstr "{name} — may query o transaksyon na bukas pa, naghihintay ang lock"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} — read-only mode"
 msgstr "{name} — read-only"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — writes allowed ({time})"
+msgstr "{name} — pinapayagan ang pagsulat ({time})"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} (unsaved changes)"
@@ -375,8 +383,20 @@ msgid "⚠️ AI Provider not configured. Please go to Settings > AI."
 msgstr "⚠️ Hindi naka-configure ang AI Provider. Pumunta sa Settings > AI."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "1 minute"
+msgstr "1 minuto"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "12 h"
 msgstr "12 oras"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "15 minutes"
+msgstr "15 minuto"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "5 minutes"
+msgstr "5 minuto"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "6 h"
@@ -451,6 +471,10 @@ msgid "A restart is required to apply changes."
 msgstr "Kailangan ng restart para mailapat ang mga pagbabago."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock."
+msgstr "May tumatakbong query o bukas na transaksyon na pinapanatili ang pagsulat. Ihinto ang query o i-roll back ang transaksyon para i-lock."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "A scatter plot needs a numeric X axis"
 msgstr "Kailangan ng scatter plot ng numeric na X axis"
 
@@ -503,6 +527,10 @@ msgid "Action for all:"
 msgstr "Aksyon para sa lahat:"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Actions"
+msgstr "Mga Aksyon"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgctxt "aiActivity"
 msgid "Actions"
 msgstr "Mga Aksyon"
@@ -523,6 +551,10 @@ msgstr "Aktibong baseline"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active database"
 msgstr "Aktibong database"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Active only"
+msgstr "Aktibo lang"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active queries and connections through this plugin will be interrupted."
@@ -817,8 +849,16 @@ msgid "Allow SSH password/PIN prompt"
 msgstr "Payagan ang SSH password/PIN prompt"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes"
+msgstr "Payagan ang pagsulat"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Allow writes from MCP"
 msgstr "Payagan ang write mula sa MCP"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes temporarily"
+msgstr "Pansamantalang payagan ang pagsulat"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Already exists"
@@ -995,10 +1035,12 @@ msgid "Are you sure you want to delete {count} selected connection(s)?"
 msgstr "Sigurado ka bang gusto mong burahin ang {count} napiling koneksyon?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
+msgid ""
+"Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
 "\n"
 "WARNING: This will permanently delete all data in this column. This action cannot be undone."
-msgstr "Sigurado ka bang gusto mong burahin ang column na \"{column}\" sa table na \"{table}\"?\n"
+msgstr ""
+"Sigurado ka bang gusto mong burahin ang column na \"{column}\" sa table na \"{table}\"?\n"
 "\n"
 "BABALA: Permanenteng mabubura ang lahat ng data sa column na ito. Hindi na ito mababawi."
 
@@ -1043,9 +1085,11 @@ msgid "Are you sure you want to drop view \"{view}\"?"
 msgstr "Sigurado ka bang gusto mong i-drop ang view na \"{view}\"?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to import \"{file}\"?\n"
+msgid ""
+"Are you sure you want to import \"{file}\"?\n"
 "This may overwrite existing data."
-msgstr "Sigurado ka bang gusto mong i-import ang \"{file}\"?\n"
+msgstr ""
+"Sigurado ka bang gusto mong i-import ang \"{file}\"?\n"
 "Maaari nitong i-overwrite ang umiiral na data."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
@@ -1286,6 +1330,10 @@ msgid "Blocked by a disabled cell"
 msgstr "Naharang ng naka-disable na cell"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Blocked on read-only connections"
+msgstr "Nakabloke sa mga read-only na koneksyon"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Boolean"
 msgstr "Boolean"
 
@@ -1398,6 +1446,10 @@ msgid "Call timeout"
 msgstr "Timeout ng tawag"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Can log in (LOGIN)"
+msgstr "Maaaring mag-login (LOGIN)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "cancel"
 msgstr "kanselahin"
 
@@ -1410,8 +1462,20 @@ msgid "Cancel in-progress backup"
 msgstr "Kanselahin ang kasalukuyang backup"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel query"
+msgstr "Kanselahin ang query"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel running query?"
+msgstr "Kanselahin ang tumatakbong query?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancel save as profile"
 msgstr "Kanselahin ang save bilang profile"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel the active query on session #{id} (user: {user})? The session itself will remain open."
+msgstr "Kanselahin ang aktibong query sa session #{id} (user: {user})? Mananatiling bukas ang session."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancelled"
@@ -1802,6 +1866,10 @@ msgid "Client"
 msgstr "Client"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Client Host"
+msgstr "Client Host"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Client-observed timings from queries executed in Tabularis ({executions} in window, {stored}/{maxStored} retained)."
 msgstr "Client-observed na oras mula sa mga query na pinatakbo sa Tabularis ({executions} sa window, {stored}/{maxStored} naka-save)."
 
@@ -1992,6 +2060,14 @@ msgstr "Mga istatistika ng column"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Column usage"
 msgstr "Paggamit ng column"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} take a value of their own and can't be edited by typing"
+msgstr "Ang column na {columns} ay may sariling halaga at hindi maaaring i-edit sa pag-type"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} use a coordinate system (SRID) and can't be edited by typing"
+msgstr "Ang mga column {columns} ay gumagamit ng coordinate system (SRID) at hindi maaaring i-edit sa pamamagitan ng pag-type"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "columns"
@@ -2283,8 +2359,8 @@ msgid "Connection string example"
 msgstr "Halimbawa ng connection string"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
-msgstr "Ang connection string na naka-imbak sa keychain ay hindi madadala — kakailanganin mong ilagay ulit ito pagkatapos lumipat."
+#~ msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
+#~ msgstr "Ang connection string na naka-imbak sa keychain ay hindi madadala — kakailanganin mong ilagay ulit ito pagkatapos lumipat."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection test failed"
@@ -2305,6 +2381,14 @@ msgstr "Kailangan ang connection URI"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection URIs must be saved in the OS keychain. Enable “Save passwords in Keychain” to continue."
 msgstr "Dapat i-save ang mga connection URI sa OS keychain. I-enable ang “I-save ang mga password sa Keychain” para magpatuloy."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password)"
+msgstr "Nakopya ang connection URL (walang password)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password). The {tunnel} tunnel is not part of the URL: it points at the database as the tunnel reaches it."
+msgstr "Nakopya ang connection URL (walang password). Hindi kasama sa URL ang {tunnel} tunnel: tumuturo ito sa database ayon sa naaabot ng tunnel."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "connections"
@@ -2438,6 +2522,10 @@ msgstr ""
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as `column`"
 msgstr "Kopyahin bilang `column`"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Copy as Connection URL"
+msgstr "Kopyahin bilang Connection URL"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as HTML table"
@@ -2584,6 +2672,10 @@ msgid "Could not be read"
 msgstr "Hindi mabasa"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Could not copy the connection URL"
+msgstr "Hindi makopya ang connection URL"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Could not copy the summary."
 msgstr "Hindi makopya ang buod."
 
@@ -2640,12 +2732,12 @@ msgid "Couldn't check which connections use this profile. Try again."
 msgstr "Hindi matukoy kung aling mga koneksyon ang gumagamit ng profile na ito. Subukang muli."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} using the plugin: {error}"
-msgstr "Hindi makakonekta sa {name} gamit ang plugin: {error}"
+#~ msgid "Couldn't connect to {name} using the plugin: {error}"
+#~ msgstr "Hindi makakonekta sa {name} gamit ang plugin: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
-msgstr "Hindi makakonekta sa {name} gamit ang alinman sa dalawang driver: {error}. Hindi ito problema ng plugin — nanatili ang paglipat sa plugin."
+#~ msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
+#~ msgstr "Hindi makakonekta sa {name} gamit ang alinman sa dalawang driver: {error}. Hindi ito problema ng plugin — nanatili ang paglipat sa plugin."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Couldn't copy the cell source to the clipboard"
@@ -2680,12 +2772,12 @@ msgid "Couldn't submit the decision: {error}"
 msgstr "Hindi maipadala ang desisyon: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} back to the built-in driver: {error}"
-msgstr "Hindi maibalik ang {name} sa built-in driver: {error}"
+#~ msgid "Couldn't switch {name} back to the built-in driver: {error}"
+#~ msgstr "Hindi maibalik ang {name} sa built-in driver: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} to the plugin: {error}"
-msgstr "Hindi ma-switch ang {name} sa plugin: {error}"
+#~ msgid "Couldn't switch {name} to the plugin: {error}"
+#~ msgstr "Hindi ma-switch ang {name} sa plugin: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Count"
@@ -2887,6 +2979,10 @@ msgid "Current results"
 msgstr "Kasalukuyang resulta"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Current Statement"
+msgstr "Kasalukuyang Statement"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Current version"
 msgstr "Kasalukuyang bersyon"
 
@@ -3009,6 +3105,10 @@ msgstr "database"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database"
 msgstr "Database"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "DATABASE {database}"
+msgstr "DATABASE {database}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database / schema"
@@ -3501,6 +3601,14 @@ msgid "Discard Changes"
 msgstr "Itapon ang mga pagbabago"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard Edits"
+msgstr "Itapon ang mga pagbabago"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard unsaved edits?"
+msgstr "Itapon ang mga hindi pa naka-save na pagbabago?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Discard unsaved file changes?"
 msgstr "Itapon ang mga hindi na-save na pagbabago?"
 
@@ -3989,6 +4097,10 @@ msgstr "Walang laman"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty = global (*.*)"
 msgstr "Walang laman = global (*.*)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Empty = role attributes"
+msgstr "Walang laman = mga katangian ng role"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty cell"
@@ -5040,6 +5152,10 @@ msgid "Filter by type"
 msgstr "I-filter ayon sa uri"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Filter by user, host, database, or query…"
+msgstr "I-filter ayon sa user, host, database, o query…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Filter conditions"
 msgstr "Mga kondisyon ng filter"
 
@@ -5238,6 +5354,10 @@ msgstr "Frontend Dependencies"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Frontend Dev Dependencies"
 msgstr "Frontend Dev Dependencies"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Full SQL"
+msgstr "Buong SQL"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Fullscreen"
@@ -5574,6 +5694,10 @@ msgstr "IANA timezone na ginagamit sa pagkalkula ng araw-araw na iskedyul."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Icon"
 msgstr "Icon"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "ID"
+msgstr "ID"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "If exists"
@@ -6379,6 +6503,10 @@ msgid "Loading schemas..."
 msgstr "Naglo-load ng mga schema..."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Loading server sessions…"
+msgstr "Nilo-load ang mga session ng server…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Loading trigger definition..."
 msgstr "Naglo-load ng trigger definition..."
 
@@ -6434,6 +6562,10 @@ msgstr "Mga lokasyon"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock node positions"
 msgstr "I-lock ang posisyon ng mga node"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Lock now"
+msgstr "I-lock ngayon"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock query"
@@ -6560,6 +6692,10 @@ msgid "Mask sensitive columns"
 msgstr "I-mask ang mga sensitibong column"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Masked column(s) {columns} can't be edited by typing — reveal them first"
+msgstr "Hindi maaaring i-edit sa pag-type ang masked na column na {columns} — ipakita muna"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Match {current} of {total}"
 msgstr "Tugma {current} sa {total}"
 
@@ -6628,8 +6764,8 @@ msgid "Maximum"
 msgstr "Maximum"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Maximum number of PostgreSQL connections kept in the pool."
-msgstr "Maximum na bilang ng PostgreSQL connections na pinapanatili sa pool."
+#~ msgid "Maximum number of PostgreSQL connections kept in the pool."
+#~ msgstr "Maximum na bilang ng PostgreSQL connections na pinapanatili sa pool."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Maximum number of query history entries stored per connection."
@@ -6676,8 +6812,8 @@ msgid "Metric"
 msgstr "Metric"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Migration continues even after you close this window."
-msgstr "Magpapatuloy ang migration kahit isara mo ang window na ito."
+#~ msgid "Migration continues even after you close this window."
+#~ msgstr "Magpapatuloy ang migration kahit isara mo ang window na ito."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Min"
@@ -6774,12 +6910,28 @@ msgid "Move \"{name}\""
 msgstr "Ilipat ang \"{name}\""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column left"
+msgstr "Ilipat ang column pakaliwa"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column right"
+msgstr "Ilipat ang column pakanan"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move down"
 msgstr "Ibaba"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move Down"
 msgstr "Ilipat Pababa"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field down"
+msgstr "Ilipat ang field pababa"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field up"
+msgstr "Ilipat ang field pataas"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move panel"
@@ -7062,6 +7214,10 @@ msgid "No active session. Please select a connection."
 msgstr "Walang aktibong session. Pumili ng connection."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "No active sessions found."
+msgstr "Walang nakitang aktibong session."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No backup yet."
 msgstr "Wala pang backup."
 
@@ -7114,8 +7270,8 @@ msgid "No connections match \"{query}\""
 msgstr "Walang koneksyong tumugma sa \"{query}\""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "No connections to review."
-msgstr "Walang koneksyon na susuriin."
+#~ msgid "No connections to review."
+#~ msgstr "Walang koneksyon na susuriin."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No contexts available"
@@ -7512,6 +7668,10 @@ msgstr "Nakopya ang mga detalye ng node sa clipboard"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Nodes"
 msgstr "Mga Node"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "NOLOGIN"
+msgstr "NOLOGIN"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "None"
@@ -8007,6 +8167,10 @@ msgid "Optional proxy password. Stored in the OS keychain, never in config.json.
 msgstr "Optional proxy password. Stored in the OS keychain, never in config.json."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes."
+msgstr "Opsyonal: mga paunang pribilehiyo pagkatapos ng paggawa. Pumili ng database o iwanang walang laman para sa mga katangian ng role."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
 msgstr "Opsyonal: mga paunang pribilehiyong ibibigay agad pagkatapos gumawa. Pumili ng database, o iwanang walang laman para ibigay ito nang global."
 
@@ -8411,8 +8575,8 @@ msgid "POINT(30 40)"
 msgstr "POINT(30 40)"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Pool Max Size"
-msgstr "Pool Max Size"
+#~ msgid "Pool Max Size"
+#~ msgstr "Pool Max Size"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Pooler mode"
@@ -8556,6 +8720,10 @@ msgstr "Nakaraang pahina"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Primary Key"
 msgstr "Primary Key"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Primary key column(s) {columns} can't be edited by typing"
+msgstr "Hindi maaaring i-edit sa pag-type ang pangunahing key na column na {columns}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "primary key not in the result"
@@ -8798,6 +8966,10 @@ msgid "Read through a subquery or CTE."
 msgstr "Binasa sa pamamagitan ng subquery o CTE."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Read-only connection"
+msgstr "Read-only na koneksyon"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Read-only connections"
 msgstr "Mga read-only na koneksyon"
 
@@ -8998,6 +9170,10 @@ msgid "Reload plugins"
 msgstr "I-reload ang mga plugin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Remember table layout"
+msgstr "Tandaan ang layout ng talahanayan"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Remind Me Later"
 msgstr "Paalalahanan Mamaya"
 
@@ -9108,8 +9284,8 @@ msgid "Report a plugin issue"
 msgstr "I-report ang isyu sa plugin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report an issue"
-msgstr "I-report ang isyu"
+#~ msgid "Report an issue"
+#~ msgstr "I-report ang isyu"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Report an Issue…"
@@ -9124,12 +9300,12 @@ msgid "report it on GitHub."
 msgstr "i-report ito sa GitHub."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report this gap"
-msgstr "I-report ang isyung ito"
+#~ msgid "Report this gap"
+#~ msgstr "I-report ang isyung ito"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Reported"
-msgstr "Na-report"
+#~ msgid "Reported"
+#~ msgstr "Na-report"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Requests to configured AI providers. Per-provider overrides can still customize or disable."
@@ -9170,6 +9346,10 @@ msgstr "I-reset ang ayos ng mga column"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset column widths"
 msgstr "I-reset ang lapad ng mga column"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Reset layout"
+msgstr "I-reset ang layout"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset to default"
@@ -9262,6 +9442,10 @@ msgstr "Ibalik ang database"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore editor"
 msgstr "Ibalik ang editor"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Restore hidden columns, column widths, sort order, and structured filters when reopening a table."
+msgstr "Ibalik ang mga nakatagong column, lapad ng column, pag-uuri, at nakabalangkas na filter kapag binuksang muli ang talahanayan."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore into a new or empty database. Existing databases are never overwritten."
@@ -9368,8 +9552,8 @@ msgid "Review & adjust"
 msgstr "Suriin at ayusin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Review connections"
-msgstr ""
+#~ msgid "Review connections"
+#~ msgstr ""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Review connections from {source}"
@@ -9394,6 +9578,18 @@ msgstr "Bawiin ang {privileges} mula kay {account} sa {scope}?"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Revoke privileges"
 msgstr "Bawiin ang mga pribilehiyo"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "role attributes"
+msgstr "mga katangian ng role"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Role attributes (Global)"
+msgstr "Mga katangian ng role (Global)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Roll back and lock"
+msgstr "I-roll back at i-lock"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Rollback"
@@ -9680,6 +9876,14 @@ msgid "Run Statement"
 msgstr "Patakbuhin ang statement"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run Statement and Move to Next"
+msgstr "Patakbuhin ang statement at lumipat sa susunod"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run statement and move to next (in editor)"
+msgstr "Patakbuhin ang statement at lumipat sa susunod (sa editor)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Run statement on line {line}"
 msgstr "Patakbuhin ang statement sa linya {line}"
 
@@ -9908,8 +10112,16 @@ msgid "Scheduled database content backups run while Tabularis is open. (A superv
 msgstr "Tumatakbo ang naka-iskedyul na backup ng laman ng database habang bukas ang Tabularis. (May nakaplanong supervised na system service sa susunod na milestone.)"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "schema"
+msgstr "schema"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema"
 msgstr "Schema"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SCHEMA {schema}"
+msgstr "SCHEMA {schema}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema name"
@@ -9938,6 +10150,10 @@ msgstr "Mga Schema"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Scope dump to a specific schema (optional for PostgreSQL)."
 msgstr "Limitahan ang dump sa isang partikular na schema (opsyonal para sa PostgreSQL)."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Scope type"
+msgstr "Uri ng saklaw"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Screenshots (open externally)"
@@ -10353,6 +10569,10 @@ msgid "Server folder path. Backups are written on the Tabularis host; the manual
 msgstr "Path ng folder sa server. Isinusulat ang mga backup sa Tabularis host; nagda-download din ang manual na aksyon ng kopya sa browser."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Server Sessions"
+msgstr "Mga Session ng Server"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Server version"
 msgstr "Bersyon ng server"
 
@@ -10363,6 +10583,10 @@ msgstr "Mga update na pinamamahalaan ng server"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Service"
 msgstr "Service"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Session #{id} — Current Statement"
+msgstr "Session #{id} — Kasalukuyang Statement"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Session timezone sent to MySQL after connect."
@@ -11033,6 +11257,10 @@ msgid "Startup Script"
 msgstr "Startup Script"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "State"
+msgstr "Estado"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Static"
 msgstr "Static"
 
@@ -11188,6 +11416,10 @@ msgid "Summary copied, with literal values hidden."
 msgstr "Nakopya ang buod, nakatago ang mga literal na value."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SUPERUSER"
+msgstr "SUPERUSER"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Support on GitHub Sponsors"
 msgstr "Sumuporta sa GitHub Sponsors"
 
@@ -11196,36 +11428,36 @@ msgid "Support the Development"
 msgstr "Suportahan ang Development"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch"
-msgstr "Lumipat"
+#~ msgid "Switch"
+#~ msgstr "Lumipat"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
-msgstr "Ibalik ang {name} sa built-in na PostgreSQL driver? Kung kasalukuyang konektado, ito ay magdiskonekta at mabubuksan muli gamit ang built-in driver."
+#~ msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
+#~ msgstr "Ibalik ang {name} sa built-in na PostgreSQL driver? Kung kasalukuyang konektado, ito ay magdiskonekta at mabubuksan muli gamit ang built-in driver."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
-msgstr "Lumipat ang {name} sa PostgreSQL plugin? Kung kasalukuyang konektado, ito ay magdiskonekta at mabubuksan muli gamit ang plugin."
+#~ msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
+#~ msgstr "Lumipat ang {name} sa PostgreSQL plugin? Kung kasalukuyang konektado, ito ay magdiskonekta at mabubuksan muli gamit ang plugin."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
-msgstr "Lumipat ang {name} sa PostgreSQL plugin? Ang connection string na naka-imbak sa keychain ay hindi madadala — kakailanganin mong ilagay ulit ito para makakonekta."
+#~ msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
+#~ msgstr "Lumipat ang {name} sa PostgreSQL plugin? Ang connection string na naka-imbak sa keychain ay hindi madadala — kakailanganin mong ilagay ulit ito para makakonekta."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch & re-enter later"
-msgstr "Lumipat at ilagay ulit mamaya"
+#~ msgid "Switch & re-enter later"
+#~ msgstr "Lumipat at ilagay ulit mamaya"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back"
-msgstr "Ibalik"
+#~ msgid "Switch back"
+#~ msgstr "Ibalik"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in"
-msgstr "Switch back to built-in"
+#~ msgid "Switch back to built-in"
+#~ msgstr "Switch back to built-in"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in?"
-msgstr "Bumalik sa built-in driver?"
+#~ msgid "Switch back to built-in?"
+#~ msgstr "Bumalik sa built-in driver?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch Connection"
@@ -11244,12 +11476,12 @@ msgid "Switch to Horizontal Layout"
 msgstr "Lumipat sa Horizontal Layout"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin"
-msgstr "Switch to plugin"
+#~ msgid "Switch to plugin"
+#~ msgstr "Switch to plugin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin?"
-msgstr "Lumipat sa plugin?"
+#~ msgid "Switch to plugin?"
+#~ msgstr "Lumipat sa plugin?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch to SQL WHERE input"
@@ -11260,8 +11492,8 @@ msgid "Switch to Vertical Layout"
 msgstr "Lumipat sa Vertical Layout"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switched {name} to the PostgreSQL plugin."
-msgstr "Na-switch ang {name} sa PostgreSQL plugin."
+#~ msgid "Switched {name} to the PostgreSQL plugin."
+#~ msgstr "Na-switch ang {name} sa PostgreSQL plugin."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "System"
@@ -11450,6 +11682,18 @@ msgid "Temp or Sort Ops"
 msgstr "Temp o Sort Ops"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate"
+msgstr "Wakasan"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate server session?"
+msgstr "Wakasan ang server session?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate session #{id} (user: {user})? Its current query and connection will be forcefully closed."
+msgstr "Wakasan ang session #{id} (user: {user})? Sapilitang isasara ang kasalukuyang query at koneksyon nito."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Test"
 msgstr "I-test"
 
@@ -11474,8 +11718,8 @@ msgid "Test stopped by user"
 msgstr "Inihinto ng user ang pagsubok"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Testing connection…"
-msgstr "Sinusubukan ang koneksyon…"
+#~ msgid "Testing connection…"
+#~ msgstr "Sinusubukan ang koneksyon…"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Testing..."
@@ -11642,16 +11886,16 @@ msgid "The plugin process could not be launched. Check the error details below."
 msgstr "Hindi ma-launch ang plugin process. Tingnan ang mga detalye ng error sa ibaba."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
-msgstr "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
+#~ msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
+#~ msgstr "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
-msgstr "Hindi nag-start ang PostgreSQL plugin: {error}. Hindi ito partikular sa {name} — walang sinubukang koneksyon."
+#~ msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "Hindi nag-start ang PostgreSQL plugin: {error}. Hindi ito partikular sa {name} — walang sinubukang koneksyon."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
-msgstr "Hindi nag-start ang PostgreSQL plugin. Hindi ito partikular sa {name} — walang sinubukang koneksyon."
+#~ msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "Hindi nag-start ang PostgreSQL plugin. Hindi ito partikular sa {name} — walang sinubukang koneksyon."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The provider registry is unavailable. Installed providers remain available."
@@ -11684,6 +11928,10 @@ msgstr "Hindi inaprubahan ang query."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The quick brown fox jumps over the lazy dog"
 msgstr "Ang mabilis na kayumangging soro ay tumalon sa tamad na aso"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The reference system (SRID) of this column could not be read, so its type cannot be changed."
+msgstr "Hindi nabasa ng reference system (SRID) ng column na ito, kaya ang type nito ay hindi maaaring baguhin."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The result has no column \"{column}\". Pick another column."
@@ -11780,6 +12028,10 @@ msgstr "Read-only ang target na koneksyon."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The target table does not exist. Tables are never created by a transfer."
 msgstr "Walang target na talahanayan. Hindi gumagawa ng talahanayan ang paglilipat."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The value \"{value}\" doesn't fit the type of column(s) {columns}"
+msgstr "Ang halaga \"{value}\" ay hindi tumutugma sa uri ng column na {columns}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The value is copied unchanged."
@@ -11954,6 +12206,14 @@ msgid "This independent snapshot controls SQL colors instead of the legacy named
 msgstr "Ang hiwalay na snapshot na ito ang kumokontrol sa mga kulay ng SQL sa halip na lumang alias. Ipinapakita muna ang pagbabago at sinusuri ang orihinal na rebisyon bago i-save."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is a production connection. Writes still ask for confirmation."
+msgstr "Produksyon ang koneksyong ito. Hihiling pa rin ng kumpirmasyon ang pagsulat."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is Tabularis's own session. Interrupting it may disrupt the current connection."
+msgstr "Ito ang sariling session ng Tabularis. Maaaring maapektuhan ang kasalukuyang koneksyon kung ititigil ito."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This JSON viewer session expired. Return to the source and open it again."
 msgstr "Nag-expire ang session ng JSON viewer. Bumalik sa pinagmulan at buksan itong muli."
 
@@ -12030,6 +12290,10 @@ msgid "This release is incompatible or does not have exactly one universal asset
 msgstr "Hindi compatible ang release o walang eksaktong isang universal archive."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This result can't be edited ({reason})"
+msgstr "Hindi maaaring i-edit ang result na ito ({reason})"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This routine takes no parameters. The invocation script will open in the editor."
 msgstr "Walang parameter ang routine na ito. Bubuksan ang invocation script sa editor."
 
@@ -12056,6 +12320,10 @@ msgstr "Aapektuhan ng statement na ito ang bawat row sa table dahil walang WHERE
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This step accounts for a large share of the total execution time."
 msgstr "Malaking bahagi ng kabuuang oras ng pagpapatakbo ang napupunta sa hakbang na ito."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This table has unsaved edits. Loading new rows will discard them."
+msgstr "May mga hindi pa naka-save na pagbabago ang talahanayang ito. Mawawala ang mga ito kapag nag-load ng mga bagong hilera."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This table was not found in the database. Its notes are kept."
@@ -12391,12 +12659,12 @@ msgid "Try again"
 msgstr "Subukang muli"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
-msgstr "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
+#~ msgstr "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
-msgstr "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
+#~ msgstr "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Turn on the global proxy. Individual scopes below must also be checked for traffic to use it."
@@ -12729,6 +12997,10 @@ msgid "Used when an MCP tool call does not specify output_format. JSON preserves
 msgstr "Ginagamit kapag hindi tinukoy ng MCP tool call ang output_format. Pinapanatili ng JSON ang compatibility; maaaring bawasan ng TOON ang paggamit ng token."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "User"
+msgstr "User"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "username"
 msgstr "username"
 
@@ -12749,12 +13021,12 @@ msgid "Users & Privileges"
 msgstr "Mga user at pribilehiyo"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses a connection string, not yet supported by the plugin"
-msgstr "Gumagamit ng connection string, hindi pa suportado ng plugin"
+#~ msgid "Uses a connection string, not yet supported by the plugin"
+#~ msgstr "Gumagamit ng connection string, hindi pa suportado ng plugin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses SSL/TLS, not yet supported by the plugin"
-msgstr "Gumagamit ng SSL/TLS, hindi pa suportado ng plugin"
+#~ msgid "Uses SSL/TLS, not yet supported by the plugin"
+#~ msgstr "Gumagamit ng SSL/TLS, hindi pa suportado ng plugin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Uses your OS default font"
@@ -12801,6 +13073,14 @@ msgstr "Value"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Value (e.g. 'text' or 123)"
 msgstr "Value (hal. 'text' o 123)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for {count} selected cells in column(s) {columns}"
+msgstr "Halaga para sa {count} na napiling cell sa column na {columns}"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for column {column}"
+msgstr "Halaga para sa column na {column}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Values"
@@ -13059,6 +13339,10 @@ msgstr "Magsulat ng Markdown dito..."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Writes only"
 msgstr "Mga write lang"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open."
+msgstr "Ang pagsulat ay sa window na ito lamang. Nananatiling read-only ang naka-save na koneksyon. Magsasara ang karagdagang session kapag natapos ang oras, maliban kung may query o transaksyon na bukas pa."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "X axis"

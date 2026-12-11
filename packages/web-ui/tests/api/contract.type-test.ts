@@ -281,6 +281,11 @@ function assertEventContract(subscriber: EventSubscriber): void {
         void [connectionId, database];
     });
 
+    subscriber.subscribe('schema-changed', (payload) => {
+        const connectionId: string = payload.connectionId;
+        void connectionId;
+    });
+
     subscriber.subscribe('ssh-askpass://request', (payload) => {
         const id: number = payload.id;
         const prompt: string = payload.prompt;

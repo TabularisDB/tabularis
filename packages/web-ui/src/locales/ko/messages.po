@@ -283,8 +283,16 @@ msgid "{migrated} of {total} migrated"
 msgstr "{total}개 중 {migrated}개 마이그레이션됨"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — a query or transaction is still open, lock is waiting"
+msgstr "{name} — 실행 중인 쿼리 또는 열린 트랜잭션, 잠금 대기"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} — read-only mode"
 msgstr "{name} — 읽기 전용"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — writes allowed ({time})"
+msgstr "{name} — 쓰기 허용 ({time})"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} (unsaved changes)"
@@ -375,8 +383,20 @@ msgid "⚠️ AI Provider not configured. Please go to Settings > AI."
 msgstr "⚠️ AI 제공자가 설정되지 않았습니다. 설정 > AI로 이동하세요."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "1 minute"
+msgstr "1분"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "12 h"
 msgstr "12시간"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "15 minutes"
+msgstr "15분"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "5 minutes"
+msgstr "5분"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "6 h"
@@ -451,6 +471,10 @@ msgid "A restart is required to apply changes."
 msgstr "변경 사항을 적용하려면 재시작이 필요합니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock."
+msgstr "실행 중인 쿼리 또는 열린 트랜잭션이 쓰기를 유지합니다. 잠그려면 쿼리를 중지하거나 트랜잭션을 롤백하세요."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "A scatter plot needs a numeric X axis"
 msgstr "분산형 차트에는 숫자 X축이 필요합니다"
 
@@ -503,6 +527,10 @@ msgid "Action for all:"
 msgstr ""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Actions"
+msgstr "작업"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgctxt "aiActivity"
 msgid "Actions"
 msgstr "작업"
@@ -523,6 +551,10 @@ msgstr "활성 베이스라인"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active database"
 msgstr "활성 데이터베이스"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Active only"
+msgstr "활성만"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active queries and connections through this plugin will be interrupted."
@@ -817,8 +849,16 @@ msgid "Allow SSH password/PIN prompt"
 msgstr "SSH 비밀번호/PIN 입력창 허용"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes"
+msgstr "쓰기 허용"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Allow writes from MCP"
 msgstr "MCP 쓰기 허용"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes temporarily"
+msgstr "일시적으로 쓰기 허용"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Already exists"
@@ -995,10 +1035,12 @@ msgid "Are you sure you want to delete {count} selected connection(s)?"
 msgstr ""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
+msgid ""
+"Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
 "\n"
 "WARNING: This will permanently delete all data in this column. This action cannot be undone."
-msgstr "테이블 \"{table}\"에서 컬럼 \"{column}\"을(를) 삭제하시겠습니까?\n"
+msgstr ""
+"테이블 \"{table}\"에서 컬럼 \"{column}\"을(를) 삭제하시겠습니까?\n"
 "\n"
 "경고: 이 컬럼의 모든 데이터가 영구적으로 삭제됩니다. 이 작업은 되돌릴 수 없습니다."
 
@@ -1043,9 +1085,11 @@ msgid "Are you sure you want to drop view \"{view}\"?"
 msgstr "\"{view}\" 뷰를 삭제하시겠습니까?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to import \"{file}\"?\n"
+msgid ""
+"Are you sure you want to import \"{file}\"?\n"
 "This may overwrite existing data."
-msgstr "\"{file}\"을(를) 가져오시겠습니까?\n"
+msgstr ""
+"\"{file}\"을(를) 가져오시겠습니까?\n"
 "기존 데이터를 덮어쓸 수 있습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
@@ -1286,6 +1330,10 @@ msgid "Blocked by a disabled cell"
 msgstr "비활성화된 셀로 인해 차단됨"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Blocked on read-only connections"
+msgstr "읽기 전용 연결에서는 차단됩니다"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Boolean"
 msgstr "불리언"
 
@@ -1398,6 +1446,10 @@ msgid "Call timeout"
 msgstr "호출 시간 제한"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Can log in (LOGIN)"
+msgstr "로그인 허용 (LOGIN)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "cancel"
 msgstr "취소"
 
@@ -1410,8 +1462,20 @@ msgid "Cancel in-progress backup"
 msgstr "진행 중인 백업 취소"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel query"
+msgstr "쿼리 취소"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel running query?"
+msgstr "실행 중인 쿼리를 취소할까요?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancel save as profile"
 msgstr "프로필로 저장 취소"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel the active query on session #{id} (user: {user})? The session itself will remain open."
+msgstr "세션 #{id}(사용자: {user})의 활성 쿼리를 취소할까요? 세션 자체는 열린 상태로 유지됩니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancelled"
@@ -1802,6 +1866,10 @@ msgid "Client"
 msgstr "클라이언트"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Client Host"
+msgstr "클라이언트 호스트"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Client-observed timings from queries executed in Tabularis ({executions} in window, {stored}/{maxStored} retained)."
 msgstr "Tabularis에서 실행된 쿼리의 클라이언트 관측 시간(기간 내 {executions}건, {stored}/{maxStored}건 보관)."
 
@@ -1992,6 +2060,14 @@ msgstr "열 통계"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Column usage"
 msgstr "열 사용처"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} take a value of their own and can't be edited by typing"
+msgstr "컬럼 {columns}은(는) 자체 값을 가지므로 입력으로 편집할 수 없습니다"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} use a coordinate system (SRID) and can't be edited by typing"
+msgstr "열 {columns}은(는) 좌표계(SRID)를 사용하므로 입력으로 편집할 수 없습니다"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "columns"
@@ -2283,8 +2359,8 @@ msgid "Connection string example"
 msgstr "?? ??? ??"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
-msgstr "키체인에 저장된 연결 문자열은 유지되지 않습니다 —마이그레이션 후 다시 입력해야 합니다."
+#~ msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
+#~ msgstr "키체인에 저장된 연결 문자열은 유지되지 않습니다 —마이그레이션 후 다시 입력해야 합니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection test failed"
@@ -2305,6 +2381,14 @@ msgstr "연결 URI는 필수입니다"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection URIs must be saved in the OS keychain. Enable “Save passwords in Keychain” to continue."
 msgstr "연결 URI는 OS 키체인에 저장해야 합니다. “키체인에 비밀번호 저장”을 활성화하세요."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password)"
+msgstr "연결 URL을 복사했습니다(비밀번호 제외)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password). The {tunnel} tunnel is not part of the URL: it points at the database as the tunnel reaches it."
+msgstr "연결 URL을 복사했습니다(비밀번호 제외). {tunnel} 터널은 URL에 포함되지 않으며, URL은 터널이 도달하는 데이터베이스를 가리킵니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "connections"
@@ -2438,6 +2522,10 @@ msgstr ""
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as `column`"
 msgstr "`column` 형식으로 복사"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Copy as Connection URL"
+msgstr "연결 URL로 복사"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as HTML table"
@@ -2584,6 +2672,10 @@ msgid "Could not be read"
 msgstr "읽을 수 없음"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Could not copy the connection URL"
+msgstr "연결 URL을 복사할 수 없습니다"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Could not copy the summary."
 msgstr "요약을 복사할 수 없습니다."
 
@@ -2640,12 +2732,12 @@ msgid "Couldn't check which connections use this profile. Try again."
 msgstr "이 프로필을 사용하는 연결을 확인할 수 없습니다. 다시 시도하세요."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} using the plugin: {error}"
-msgstr "플러그인을 사용하여 {name}에 연결할 수 없습니다: {error}"
+#~ msgid "Couldn't connect to {name} using the plugin: {error}"
+#~ msgstr "플러그인을 사용하여 {name}에 연결할 수 없습니다: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
-msgstr "{name}은(는) 두 드라이버 모두로 연결할 수 없습니다: {error}. 플러그인 문제가 아닙니다 — 플러그인으로의 전환은 유지됩니다."
+#~ msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
+#~ msgstr "{name}은(는) 두 드라이버 모두로 연결할 수 없습니다: {error}. 플러그인 문제가 아닙니다 — 플러그인으로의 전환은 유지됩니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Couldn't copy the cell source to the clipboard"
@@ -2680,12 +2772,12 @@ msgid "Couldn't submit the decision: {error}"
 msgstr "결정을 전송할 수 없습니다: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} back to the built-in driver: {error}"
-msgstr "{name}을(를) 내장 드라이버로 다시 전환할 수 없습니다: {error}"
+#~ msgid "Couldn't switch {name} back to the built-in driver: {error}"
+#~ msgstr "{name}을(를) 내장 드라이버로 다시 전환할 수 없습니다: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} to the plugin: {error}"
-msgstr "{name}을(를) 플러그인으로 전환할 수 없습니다: {error}"
+#~ msgid "Couldn't switch {name} to the plugin: {error}"
+#~ msgstr "{name}을(를) 플러그인으로 전환할 수 없습니다: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Count"
@@ -2887,6 +2979,10 @@ msgid "Current results"
 msgstr "현재 결과"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Current Statement"
+msgstr "현재 구문"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Current version"
 msgstr "현재 버전"
 
@@ -3009,6 +3105,10 @@ msgstr "데이터베이스"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database"
 msgstr "데이터베이스"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "DATABASE {database}"
+msgstr "DATABASE {database}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database / schema"
@@ -3501,6 +3601,14 @@ msgid "Discard Changes"
 msgstr "변경 사항 버리기"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard Edits"
+msgstr "변경 사항 버리기"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard unsaved edits?"
+msgstr "저장하지 않은 변경 사항을 버리시겠습니까?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Discard unsaved file changes?"
 msgstr "저장하지 않은 변경 사항을 버리시겠습니까?"
 
@@ -3989,6 +4097,10 @@ msgstr "비어 있음"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty = global (*.*)"
 msgstr "비워두면 전역 (*.*)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Empty = role attributes"
+msgstr "비워 두면 역할 속성"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty cell"
@@ -5040,6 +5152,10 @@ msgid "Filter by type"
 msgstr "종류별 필터"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Filter by user, host, database, or query…"
+msgstr "사용자, 호스트, 데이터베이스 또는 쿼리로 필터…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Filter conditions"
 msgstr "필터 조건"
 
@@ -5238,6 +5354,10 @@ msgstr "프런트엔드 의존성"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Frontend Dev Dependencies"
 msgstr "프런트엔드 개발 의존성"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Full SQL"
+msgstr "전체 SQL"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Fullscreen"
@@ -5574,6 +5694,10 @@ msgstr "매일 일정을 계산할 때 사용할 IANA 시간대입니다."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Icon"
 msgstr "아이콘"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "ID"
+msgstr "ID"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "If exists"
@@ -6379,6 +6503,10 @@ msgid "Loading schemas..."
 msgstr "스키마를 불러오는 중..."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Loading server sessions…"
+msgstr "서버 세션을 불러오는 중…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Loading trigger definition..."
 msgstr "트리거 정의를 불러오는 중..."
 
@@ -6434,6 +6562,10 @@ msgstr "위치"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock node positions"
 msgstr "노드 위치 고정"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Lock now"
+msgstr "지금 잠그기"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock query"
@@ -6560,6 +6692,10 @@ msgid "Mask sensitive columns"
 msgstr "민감한 열 마스킹"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Masked column(s) {columns} can't be edited by typing — reveal them first"
+msgstr "마스킹된 컬럼 {columns}은(는) 입력으로 편집할 수 없습니다 — 먼저 표시하세요"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Match {current} of {total}"
 msgstr "{total}개 중 {current}번째 일치 항목"
 
@@ -6628,8 +6764,8 @@ msgid "Maximum"
 msgstr "최대"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Maximum number of PostgreSQL connections kept in the pool."
-msgstr "풀에 유지할 PostgreSQL 연결의 최대 개수입니다."
+#~ msgid "Maximum number of PostgreSQL connections kept in the pool."
+#~ msgstr "풀에 유지할 PostgreSQL 연결의 최대 개수입니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Maximum number of query history entries stored per connection."
@@ -6676,8 +6812,8 @@ msgid "Metric"
 msgstr "지표"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Migration continues even after you close this window."
-msgstr "이 창을 닫아도 마이그레이션은 계속 진행됩니다."
+#~ msgid "Migration continues even after you close this window."
+#~ msgstr "이 창을 닫아도 마이그레이션은 계속 진행됩니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Min"
@@ -6774,12 +6910,28 @@ msgid "Move \"{name}\""
 msgstr "\"{name}\" 이동"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column left"
+msgstr "컬럼을 왼쪽으로 이동"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column right"
+msgstr "컬럼을 오른쪽으로 이동"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move down"
 msgstr "아래로 이동"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move Down"
 msgstr "아래로 이동"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field down"
+msgstr "필드를 아래로 이동"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field up"
+msgstr "필드를 위로 이동"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move panel"
@@ -7062,6 +7214,10 @@ msgid "No active session. Please select a connection."
 msgstr "활성 세션이 없습니다. 연결을 선택하세요."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "No active sessions found."
+msgstr "활성 세션이 없습니다."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No backup yet."
 msgstr "아직 백업이 없습니다."
 
@@ -7114,8 +7270,8 @@ msgid "No connections match \"{query}\""
 msgstr "\"{query}\"와(과) 일치하는 연결이 없습니다"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "No connections to review."
-msgstr "검토할 연결이 없습니다."
+#~ msgid "No connections to review."
+#~ msgstr "검토할 연결이 없습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No contexts available"
@@ -7512,6 +7668,10 @@ msgstr "노드 세부 정보가 클립보드에 복사되었습니다"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Nodes"
 msgstr "노드"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "NOLOGIN"
+msgstr "NOLOGIN"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "None"
@@ -8007,6 +8167,10 @@ msgid "Optional proxy password. Stored in the OS keychain, never in config.json.
 msgstr "Optional proxy password. Stored in the OS keychain, never in config.json."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes."
+msgstr "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나 비워 두어 역할 속성을 설정하세요."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
 msgstr "선택 사항: 생성 직후 부여할 초기 권한입니다. 데이터베이스를 선택하거나, 비워두면 전역으로 부여됩니다."
 
@@ -8411,8 +8575,8 @@ msgid "POINT(30 40)"
 msgstr "POINT(30 40)"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Pool Max Size"
-msgstr "풀 최대 크기"
+#~ msgid "Pool Max Size"
+#~ msgstr "풀 최대 크기"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Pooler mode"
@@ -8556,6 +8720,10 @@ msgstr "이전 페이지"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Primary Key"
 msgstr "기본 키"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Primary key column(s) {columns} can't be edited by typing"
+msgstr "기본 키 열 {columns}은(는) 입력으로 편집할 수 없습니다"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "primary key not in the result"
@@ -8798,6 +8966,10 @@ msgid "Read through a subquery or CTE."
 msgstr "하위 쿼리나 CTE를 통해 읽습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Read-only connection"
+msgstr "읽기 전용 연결"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Read-only connections"
 msgstr "읽기 전용 연결"
 
@@ -8998,6 +9170,10 @@ msgid "Reload plugins"
 msgstr "플러그인 새로고침"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Remember table layout"
+msgstr "테이블 레이아웃 기억"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Remind Me Later"
 msgstr "나중에 다시 알림"
 
@@ -9108,8 +9284,8 @@ msgid "Report a plugin issue"
 msgstr "플러그인 문제 신고"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report an issue"
-msgstr "문제 신고"
+#~ msgid "Report an issue"
+#~ msgstr "문제 신고"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Report an Issue…"
@@ -9124,12 +9300,12 @@ msgid "report it on GitHub."
 msgstr "GitHub에 알려주세요."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report this gap"
-msgstr "이 문제 신고"
+#~ msgid "Report this gap"
+#~ msgstr "이 문제 신고"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Reported"
-msgstr "신고됨"
+#~ msgid "Reported"
+#~ msgstr "신고됨"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Requests to configured AI providers. Per-provider overrides can still customize or disable."
@@ -9170,6 +9346,10 @@ msgstr "열 순서 초기화"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset column widths"
 msgstr "열 너비 초기화"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Reset layout"
+msgstr "레이아웃 초기화"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset to default"
@@ -9262,6 +9442,10 @@ msgstr "데이터베이스 복원"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore editor"
 msgstr "에디터 복원"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Restore hidden columns, column widths, sort order, and structured filters when reopening a table."
+msgstr "테이블을 다시 열 때 숨겨진 열, 열 너비, 정렬 순서 및 구조화된 필터를 복원합니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore into a new or empty database. Existing databases are never overwritten."
@@ -9368,8 +9552,8 @@ msgid "Review & adjust"
 msgstr "검토 및 조정"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Review connections"
-msgstr "연결 검토"
+#~ msgid "Review connections"
+#~ msgstr "연결 검토"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Review connections from {source}"
@@ -9394,6 +9578,18 @@ msgstr "{scope}에서 {account}의 {privileges} 권한을 취소하시겠습니�
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Revoke privileges"
 msgstr "권한 취소"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "role attributes"
+msgstr "역할 속성"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Role attributes (Global)"
+msgstr "역할 속성 (전역)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Roll back and lock"
+msgstr "롤백 후 잠그기"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Rollback"
@@ -9680,6 +9876,14 @@ msgid "Run Statement"
 msgstr "문 실행"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run Statement and Move to Next"
+msgstr "문 실행 후 다음으로 이동"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run statement and move to next (in editor)"
+msgstr "문 실행 후 다음 문으로 이동 (에디터에서)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Run statement on line {line}"
 msgstr "{line}번째 줄의 구문 실행"
 
@@ -9908,8 +10112,16 @@ msgid "Scheduled database content backups run while Tabularis is open. (A superv
 msgstr "데이터베이스 내용 예약 백업은 Tabularis가 열려 있는 동안 실행됩니다. (관리되는 시스템 서비스는 다음 마일스톤에서 제공될 예정입니다.)"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "schema"
+msgstr "스키마"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema"
 msgstr "스키마"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SCHEMA {schema}"
+msgstr "SCHEMA {schema}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema name"
@@ -9938,6 +10150,10 @@ msgstr "스키마"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Scope dump to a specific schema (optional for PostgreSQL)."
 msgstr "덤프를 특정 스키마로 제한합니다 (PostgreSQL에서는 선택 사항)."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Scope type"
+msgstr "범위 유형"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Screenshots (open externally)"
@@ -10353,6 +10569,10 @@ msgid "Server folder path. Backups are written on the Tabularis host; the manual
 msgstr "서버 폴더 경로입니다. 백업은 Tabularis 호스트에 저장되며 수동 실행 시 브라우저 사본도 다운로드됩니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Server Sessions"
+msgstr "서버 세션"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Server version"
 msgstr "서버 버전"
 
@@ -10363,6 +10583,10 @@ msgstr "서버 관리 업데이트"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Service"
 msgstr "Service"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Session #{id} — Current Statement"
+msgstr "세션 #{id} — 현재 구문"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Session timezone sent to MySQL after connect."
@@ -11033,6 +11257,10 @@ msgid "Startup Script"
 msgstr "시작 스크립트"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "State"
+msgstr "상태"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Static"
 msgstr "고정"
 
@@ -11188,6 +11416,10 @@ msgid "Summary copied, with literal values hidden."
 msgstr "리터럴 값을 숨기고 요약을 복사했습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SUPERUSER"
+msgstr "SUPERUSER"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Support on GitHub Sponsors"
 msgstr "GitHub Sponsors에서 후원하기"
 
@@ -11196,36 +11428,36 @@ msgid "Support the Development"
 msgstr "개발 지원하기"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch"
-msgstr "전환"
+#~ msgid "Switch"
+#~ msgstr "전환"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
-msgstr "{name}을(를) 내장 PostgreSQL 드라이버로 되돌리시겠습니까? 현재 연결되어 있다면 연결이 끊기고 내장 드라이버로 다시 열립니다."
+#~ msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
+#~ msgstr "{name}을(를) 내장 PostgreSQL 드라이버로 되돌리시겠습니까? 현재 연결되어 있다면 연결이 끊기고 내장 드라이버로 다시 열립니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
-msgstr "{name}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 현재 연결되어 있다면 연결이 끊기고 플러그인으로 다시 열립니다."
+#~ msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
+#~ msgstr "{name}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 현재 연결되어 있다면 연결이 끊기고 플러그인으로 다시 열립니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
-msgstr "{name}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 키체인에 저장된 연결 문자열은 유지되지 않습니다 —다시 연결하려면 재입력해야 합니다."
+#~ msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
+#~ msgstr "{name}을(를) PostgreSQL 플러그인으로 전환하시겠습니까? 키체인에 저장된 연결 문자열은 유지되지 않습니다 —다시 연결하려면 재입력해야 합니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch & re-enter later"
-msgstr "전환 후 나중에 재입력"
+#~ msgid "Switch & re-enter later"
+#~ msgstr "전환 후 나중에 재입력"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back"
-msgstr "되돌리기"
+#~ msgid "Switch back"
+#~ msgstr "되돌리기"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in"
-msgstr "내장 드라이버로 되돌리기"
+#~ msgid "Switch back to built-in"
+#~ msgstr "내장 드라이버로 되돌리기"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in?"
-msgstr "내장 드라이버로 되돌리시겠습니까?"
+#~ msgid "Switch back to built-in?"
+#~ msgstr "내장 드라이버로 되돌리시겠습니까?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch Connection"
@@ -11244,12 +11476,12 @@ msgid "Switch to Horizontal Layout"
 msgstr "가로 레이아웃으로 전환"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin"
-msgstr "플러그인으로 전환"
+#~ msgid "Switch to plugin"
+#~ msgstr "플러그인으로 전환"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin?"
-msgstr "플러그인으로 전환하시겠습니까?"
+#~ msgid "Switch to plugin?"
+#~ msgstr "플러그인으로 전환하시겠습니까?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch to SQL WHERE input"
@@ -11260,8 +11492,8 @@ msgid "Switch to Vertical Layout"
 msgstr "세로 레이아웃으로 전환"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switched {name} to the PostgreSQL plugin."
-msgstr "{name}을(를) PostgreSQL 플러그인으로 전환했습니다."
+#~ msgid "Switched {name} to the PostgreSQL plugin."
+#~ msgstr "{name}을(를) PostgreSQL 플러그인으로 전환했습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "System"
@@ -11450,6 +11682,18 @@ msgid "Temp or Sort Ops"
 msgstr "임시/정렬 연산"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate"
+msgstr "종료"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate server session?"
+msgstr "서버 세션을 종료할까요?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate session #{id} (user: {user})? Its current query and connection will be forcefully closed."
+msgstr "세션 #{id}(사용자: {user})을 종료할까요? 현재 쿼리와 연결이 강제로 닫힙니다."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Test"
 msgstr "테스트"
 
@@ -11474,8 +11718,8 @@ msgid "Test stopped by user"
 msgstr "사용자가 테스트를 중지했습니다"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Testing connection…"
-msgstr "연결 테스트 중…"
+#~ msgid "Testing connection…"
+#~ msgstr "연결 테스트 중…"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Testing..."
@@ -11642,16 +11886,16 @@ msgid "The plugin process could not be launched. Check the error details below."
 msgstr "플러그인 프로세스를 실행할 수 없습니다. 아래 오류 세부 정보를 확인하세요."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
-msgstr "PostgreSQL 플러그인을 다운로드할 수 없습니다 —다음 실행 시 다시 시도합니다. 계속되면 연결이나 네트워크를 확인하세요."
+#~ msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
+#~ msgstr "PostgreSQL 플러그인을 다운로드할 수 없습니다 —다음 실행 시 다시 시도합니다. 계속되면 연결이나 네트워크를 확인하세요."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
-msgstr "PostgreSQL 플러그인이 시작되지 않았습니다: {error}. {name}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다."
+#~ msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "PostgreSQL 플러그인이 시작되지 않았습니다: {error}. {name}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
-msgstr "PostgreSQL 플러그인이 시작되지 않았습니다. {name}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다."
+#~ msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "PostgreSQL 플러그인이 시작되지 않았습니다. {name}에 국한된 문제가 아닙니다 —연결이 시도되지 않았습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The provider registry is unavailable. Installed providers remain available."
@@ -11684,6 +11928,10 @@ msgstr "쿼리가 승인되지 않았습니다."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The quick brown fox jumps over the lazy dog"
 msgstr "다람쥐 헌 쳇바퀴에 타고파"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The reference system (SRID) of this column could not be read, so its type cannot be changed."
+msgstr "이 열의 참조 시스템(SRID)을 읽을 수 없어 유형을 변경할 수 없습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The result has no column \"{column}\". Pick another column."
@@ -11780,6 +12028,10 @@ msgstr "대상 연결은 읽기 전용입니다."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The target table does not exist. Tables are never created by a transfer."
 msgstr "대상 테이블이 없습니다. 전송은 테이블을 만들지 않습니다."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The value \"{value}\" doesn't fit the type of column(s) {columns}"
+msgstr "\"{value}\" 값은 {columns} 열의 형식과 일치하지 않습니다"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The value is copied unchanged."
@@ -11954,6 +12206,14 @@ msgid "This independent snapshot controls SQL colors instead of the legacy named
 msgstr "이 독립 스냅샷이 기존 별칭 대신 SQL 색상을 제어합니다. 변경 사항을 미리 보고 원래 리비전을 확인한 후 저장합니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is a production connection. Writes still ask for confirmation."
+msgstr "프로덕션 연결입니다. 쓰기는 계속 확인을 요청합니다."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is Tabularis's own session. Interrupting it may disrupt the current connection."
+msgstr "Tabularis 자체 세션입니다. 중단하면 현재 연결에 영향을 줄 수 있습니다."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This JSON viewer session expired. Return to the source and open it again."
 msgstr "이 JSON 뷰어 세션이 만료되었습니다. 원본으로 돌아가 다시 여세요."
 
@@ -12030,6 +12290,10 @@ msgid "This release is incompatible or does not have exactly one universal asset
 msgstr "호환되지 않는 릴리스이거나 단일 범용 아카이브가 없습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This result can't be edited ({reason})"
+msgstr "이 결과는 편집할 수 없습니다 ({reason})"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This routine takes no parameters. The invocation script will open in the editor."
 msgstr "이 루틴은 매개변수를 받지 않습니다. 호출 스크립트가 에디터에서 열립니다."
 
@@ -12056,6 +12320,10 @@ msgstr "이 구문은 WHERE 절이 없어 테이블의 모든 행에 영향을 �
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This step accounts for a large share of the total execution time."
 msgstr "이 단계가 전체 실행 시간의 큰 비중을 차지합니다."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This table has unsaved edits. Loading new rows will discard them."
+msgstr "이 테이블에 저장하지 않은 변경 사항이 있습니다. 새 행을 불러오면 변경 사항이 사라집니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This table was not found in the database. Its notes are kept."
@@ -12391,12 +12659,12 @@ msgid "Try again"
 msgstr "다시 시도"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
-msgstr "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다({date} 잠정). 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다."
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
+#~ msgstr "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다({date} 잠정). 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
-msgstr "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다. 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다."
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
+#~ msgstr "새 PostgreSQL 플러그인을 사용해 보세요 —내장 PostgreSQL 드라이버가 폐지 예정입니다. 플러그인은 동일한 기능을 가지며 더 빠르게 업데이트됩니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Turn on the global proxy. Individual scopes below must also be checked for traffic to use it."
@@ -12729,6 +12997,10 @@ msgid "Used when an MCP tool call does not specify output_format. JSON preserves
 msgstr "MCP 도구 호출에서 output_format을 지정하지 않을 때 사용합니다. JSON은 호환성을 유지하며 TOON은 토큰 사용량을 줄일 수 있습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "User"
+msgstr "사용자"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "username"
 msgstr "사용자 이름"
 
@@ -12749,12 +13021,12 @@ msgid "Users & Privileges"
 msgstr "사용자 및 권한"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses a connection string, not yet supported by the plugin"
-msgstr "연결 문자열을 사용하며, 플러그인에서 아직 지원되지 않음"
+#~ msgid "Uses a connection string, not yet supported by the plugin"
+#~ msgstr "연결 문자열을 사용하며, 플러그인에서 아직 지원되지 않음"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses SSL/TLS, not yet supported by the plugin"
-msgstr "SSL/TLS를 사용하며, 플러그인에서 아직 지원되지 않음"
+#~ msgid "Uses SSL/TLS, not yet supported by the plugin"
+#~ msgstr "SSL/TLS를 사용하며, 플러그인에서 아직 지원되지 않음"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Uses your OS default font"
@@ -12801,6 +13073,14 @@ msgstr "값"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Value (e.g. 'text' or 123)"
 msgstr "값 (예: 'text' 또는 123)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for {count} selected cells in column(s) {columns}"
+msgstr "선택한 {count}개 셀의 값(열: {columns})"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for column {column}"
+msgstr "{column} 열의 값"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Values"
@@ -13059,6 +13339,10 @@ msgstr "여기에 마크다운을 작성하세요..."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Writes only"
 msgstr "쓰기만"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open."
+msgstr "쓰기는 이 창에서만 허용됩니다. 저장된 연결은 읽기 전용으로 남습니다. 시간이 끝나면 추가 세션이 닫히지만, 쿼리나 트랜잭션이 열려 있으면 닫히지 않습니다."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "X axis"

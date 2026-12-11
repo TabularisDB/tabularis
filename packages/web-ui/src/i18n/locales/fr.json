@@ -133,7 +133,22 @@
     "description": "Bloque les écritures sur cette connexion. Les scripts de démarrage sont ignorés dans ce mode.",
     "unsupported": "Ce pilote ne prend pas en charge les requêtes protégées en lecture seule.",
     "writeBlocked": "Cette connexion est en lecture seule. Désactivez ce mode dans ses paramètres pour autoriser les écritures.",
-    "banner": "{{name}} — mode lecture seule"
+    "banner": "{{name}} — mode lecture seule",
+    "allowWrites": "Autoriser les écritures",
+    "durationLabel": "Durée",
+    "duration1": "1 minute",
+    "duration5": "5 minutes",
+    "duration15": "15 minutes",
+    "confirmTitle": "Autoriser les écritures temporairement",
+    "confirmBody": "Les écritures restent limitées à cette fenêtre. La connexion enregistrée reste en lecture seule. La session supplémentaire se ferme à la fin du délai, sauf si une requête ou une transaction est encore ouverte.",
+    "confirmProduction": "Ceci est une connexion de production. Les écritures demandent toujours une confirmation.",
+    "confirmAction": "Autoriser les écritures",
+    "lockNow": "Verrouiller maintenant",
+    "unlockedBanner": "{{name}} — écritures autorisées ({{time}})",
+    "heldBanner": "{{name}} — requête ou transaction encore ouverte, le verrouillage attend",
+    "rollbackAndLock": "Annuler et verrouiller",
+    "heldHint": "Une requête en cours ou une transaction ouverte maintient les écritures. Arrêtez la requête ou annulez la transaction pour verrouiller.",
+    "closeDialog": "Fermer"
   },
   "textStats": {
     "characters": "Caractères : {{count}}",
@@ -557,6 +572,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copier comme URL de connexion",
+    "connectionUrlCopied": "URL de connexion copiée (sans le mot de passe)",
+    "connectionUrlCopiedTunnel": "URL de connexion copiée (sans le mot de passe). Le tunnel {{tunnel}} ne fait pas partie de l’URL : elle désigne la base de données telle que le tunnel l’atteint.",
+    "connectionUrlCopyFailed": "Impossible de copier l’URL de connexion",
     "title": "Connexions",
     "addConnection": "Ajouter une connexion",
     "deprecated": "Obsolète",
@@ -892,6 +911,8 @@
       "rowDensityCompact": "Compacte",
       "defaultSortDirection": "Direction de tri par défaut",
       "defaultSortDirectionDesc": "Ordre de tri initial lors du premier clic sur l'en-tête d'une colonne.",
+      "rememberTableLayout": "Mémoriser la disposition des tables",
+      "rememberTableLayoutDesc": "Restaurer les colonnes masquées, les largeurs de colonnes, le tri et les filtres structurés à la réouverture d'une table.",
       "sortAscending": "Croissant",
       "sortDescending": "Décroissant"
     },
@@ -1250,12 +1271,6 @@
               "label": "Fuseau horaire",
               "description": "Fuseau horaire de session envoyé à MySQL après connexion."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Taille maximale du pool",
-              "description": "Nombre maximal de connexions PostgreSQL conservées dans le pool."
-            }
           }
         }
       },
@@ -1279,6 +1294,7 @@
       "runQueryEditor": "Exécuter la requête (dans l’éditeur)",
       "runAll": "Exécuter toutes les instructions",
       "runAllEditor": "Exécuter toutes les instructions (dans l’éditeur)",
+      "runStatementAndAdvance": "Exécuter l’instruction et passer à la suivante (dans l’éditeur)",
       "tabSwitcher": "Changer d’onglet",
       "copySelection": "Copier la sélection",
       "toggleSidebar": "Afficher/masquer la barre latérale",
@@ -1847,6 +1863,13 @@
     "unfreezeColumns": "Libérer les colonnes",
     "freezeThroughRow": "Figer jusqu’à cette ligne",
     "unfreezeRows": "Libérer les lignes",
+    "columnOrder": {
+      "moveLeft": "Déplacer la colonne vers la gauche",
+      "moveRight": "Déplacer la colonne vers la droite",
+      "moveUp": "Déplacer le champ vers le haut",
+      "moveDown": "Déplacer le champ vers le bas",
+      "reset": "Réinitialiser l'ordre des colonnes"
+    },
     "columnVisibility": {
       "hideColumn": "Masquer la colonne",
       "hideColumns_one": "Masquer {{count}} colonne",
@@ -1864,6 +1887,7 @@
       "hiddenLabel_other": "{{count}} colonnes masquées"
     },
     "resetColumnWidths": "Réinitialiser la largeur des colonnes",
+    "resetLayout": "Réinitialiser la disposition",
     "copySelectedColumns": "Copier les colonnes sélectionnées ({{count}})",
     "copyRangeN": "Copier la plage ({{rows}}×{{cols}})",
     "copyAllRows": "Tout Copier ({{count}})",
@@ -1882,6 +1906,14 @@
     "editSelectionNoKey": "aucune clé primaire",
     "editSelectionNoChange": "Rien à modifier dans la sélection",
     "editedCells": "{{count}} cellule(s) modifiée(s)",
+    "typedEditTypeMismatch": "La valeur « {{value}} » ne correspond pas au type de la ou des colonnes {{columns}}",
+    "typeEditValue": "Valeur de la colonne {{column}}",
+    "typeEditValueSelected": "Valeur pour {{count}} cellules sélectionnées dans la ou les colonnes {{columns}}",
+    "typedEditNotEditable": "Ce résultat ne peut pas être modifié ({{reason}})",
+    "typedEditPrimaryKey": "La ou les colonnes de clé primaire {{columns}} ne peuvent pas être modifiées par saisie",
+    "typedEditMaskedColumn": "La ou les colonnes masquées {{columns}} ne peuvent pas être modifiées par saisie — affichez-les d'abord",
+    "typedEditUnsupportedColumn": "La ou les colonnes {{columns}} acceptent une valeur propre et ne peuvent pas être modifiées par saisie",
+    "typedEditSridColumn": "La ou les colonnes {{columns}} utilisent un système de coordonnées (SRID) et ne peuvent pas être modifiées par saisie",
     "fillDown": "Recopier vers le bas",
     "setToValue": "Définir une valeur…",
     "setToValueTitle": "Définir une valeur pour les cellules sélectionnées",
@@ -2052,6 +2084,7 @@
     "copyWithoutComments": "Copier le SQL sans commentaires",
     "runStatement": "Exécuter l'instruction",
     "runAll": "Tout exécuter",
+    "runStatementAndAdvance": "Exécuter l'instruction et passer à la suivante",
     "export": "Exporter",
     "connected": "Connecté",
     "disconnected": "Déconnecté",
@@ -2206,6 +2239,9 @@
     "unsavedSqlFileTitle": "Ignorer les modifications non enregistrées ?",
     "unsavedSqlFileMessage": "Un ou plusieurs fichiers SQL ont des modifications non enregistrées. La fermeture de ces onglets les supprimera.",
     "discardSqlFileChanges": "Ignorer les modifications",
+    "discardTableEditsTitle": "Ignorer les modifications non enregistrées ?",
+    "discardTableEditsMessage": "Cette table contient des modifications non enregistrées. Elles seront perdues au chargement de nouvelles lignes.",
+    "discardTableEdits": "Ignorer les modifications",
     "saveFile": "Enregistrer",
     "saveFileAs": "Enregistrer sous…",
     "saveOptions": "Options d'enregistrement",
@@ -2783,7 +2819,8 @@
     "noChanges": "Aucun changement détecté",
     "unsupported": "Pilote non pris en charge",
     "pkNotSupported": "Ce pilote ne prend en charge les clés primaires qu’à la création de la table",
-    "requiresExtension": "Extension requise : {{ext}}"
+    "requiresExtension": "Extension requise : {{ext}}",
+    "unknownSrid": "Le système de référence (SRID) de cette colonne n'a pas pu être lu, son type ne peut donc pas être modifié."
   },
   "createIndex": {
     "title": "Créer un index",
@@ -3569,7 +3606,20 @@
     "addScope": "Ajouter une base / table",
     "databasePlaceholder": "base de données",
     "tablePlaceholder": "table (optionnel)",
-    "initialPrivilegesHint": "Optionnel : privilèges initiaux accordés juste après la création. Choisissez une base, ou laissez vide pour accorder globalement."
+    "initialPrivilegesHint": "Optionnel : privilèges initiaux accordés juste après la création. Choisissez une base, ou laissez vide pour accorder globalement.",
+    "roleAttributesScope": "Attributs de rôle (Global)",
+    "roleAttributesLabel": "attributs de rôle",
+    "databaseScope": "BASE {{database}}",
+    "schemaScope": "SCHÉMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Peut se connecter (LOGIN)",
+    "scopePlaceholderRole": "Vide = attributs de rôle",
+    "initialPrivilegesHintRole": "Optionnel : privilèges initiaux accordés après la création. Choisissez une base ou laissez vide pour les attributs de rôle.",
+    "scopeType": "Type de portée",
+    "scopeDatabaseOption": "Base de données",
+    "scopeSchemaOption": "Schéma",
+    "schemaPlaceholder": "schéma"
   },
   "deepLink": {
     "installTitle": "Installer un plugin depuis le registre",
@@ -3586,55 +3636,6 @@
     "mismatchBody": "Votre registre configuré est {{configured}}. Le lien pointe ailleurs — vérifiez avant de continuer.",
     "updateConfirm": "Mettre à jour vers v{{version}}",
     "alreadyInstalled": "La version {{version}} est déjà installée."
-  },
-  "migration": {
-    "banner": {
-      "nudge": "Essayez le nouveau plugin PostgreSQL — le pilote intégré PostgreSQL est en cours de retrait. Le plugin a les mêmes fonctionnalités et se met à jour plus rapidement.",
-      "nudgeWithDate": "Essayez le nouveau plugin PostgreSQL — le pilote intégré PostgreSQL est en cours de retrait (provisoirement le {{date}}). Le plugin a les mêmes fonctionnalités et se met à jour plus rapidement.",
-      "offline": "Le plugin PostgreSQL n'a pas pu être téléchargé — une nouvelle tentative aura lieu au prochain lancement. Vérifiez votre connexion ou votre réseau si cela persiste.",
-      "reviewConnections": "Examiner les connexions"
-    },
-    "switchToPlugin": "Passer au plugin",
-    "switchToBuiltin": "Revenir au pilote intégré",
-    "confirm": {
-      "title": "Passer au plugin ?",
-      "message": "Faire passer {{name}} au plugin PostgreSQL ? Si la connexion est active, elle sera fermée et rouverte avec le plugin.",
-      "uriMessage": "Faire passer {{name}} au plugin PostgreSQL ? Sa chaîne de connexion stockée dans le trousseau ne sera pas transférée — vous devrez la ressaisir pour vous reconnecter.",
-      "confirmLabel": "Basculer",
-      "confirmLabelUri": "Basculer et ressaisir plus tard",
-      "undoTitle": "Revenir au pilote intégré ?",
-      "undoMessage": "Faire revenir {{name}} au pilote PostgreSQL intégré ? Si la connexion est active, elle sera fermée et rouverte avec le pilote intégré.",
-      "undoConfirmLabel": "Revenir"
-    },
-    "toast": {
-      "success": "{{name}} a été basculé vers le plugin PostgreSQL.",
-      "connectionFailure": "Impossible de se connecter à {{name}} avec le plugin : {{error}}",
-      "connectionFailurePreexisting": "Impossible de se connecter à {{name}} avec l'un ou l'autre pilote : {{error}}. Ce n'est pas un problème du plugin — le passage au plugin a été conservé.",
-      "processFailureWithError": "Le plugin PostgreSQL n'a pas démarré : {{error}}. Cela ne concerne pas spécifiquement {{name}} — aucune connexion n'a été tentée.",
-      "processFailure": "Le plugin PostgreSQL n'a pas démarré. Cela ne concerne pas spécifiquement {{name}} — aucune connexion n'a été tentée.",
-      "failed": "Impossible de basculer {{name}} vers le plugin : {{error}}",
-      "undo": "Annuler",
-      "undoFailed": "Impossible de rebasculer {{name}} vers le pilote intégré : {{error}}",
-      "reportIssue": "Signaler un problème"
-    },
-    "checklist": {
-      "title": "Examiner les connexions",
-      "subtitle_one": "{{count}} connexion encore sur le pilote intégré",
-      "subtitle_other": "{{count}} connexions encore sur le pilote intégré",
-      "migrateSelected_one": "Migrer {{count}} sélectionnée",
-      "migrateSelected_other": "Migrer {{count}} sélectionnées",
-      "reportThisGap": "Signaler ce problème",
-      "alreadyReported": "Signalé",
-      "testing": "Test de connexion…",
-      "uriWarning": "La chaîne de connexion stockée dans le trousseau ne sera pas transférée — vous devrez la ressaisir après la migration.",
-      "noGaps": "Aucune connexion à examiner.",
-      "close": "Fermer",
-      "migratingNotice": "La migration se poursuit même si vous fermez cette fenêtre.",
-      "gap": {
-        "ssl": "Utilise SSL/TLS, pas encore prise en charge par le plugin",
-        "connection_uri": "Utilise une chaîne de connexion, pas encore prise en charge par le plugin"
-      }
-    }
   },
   "connectionCatalogue": {
     "searchPlaceholder": "Rechercher des bases de données…",
@@ -4024,5 +4025,42 @@
     "searchActions": "Rechercher des actions",
     "toggleSidebar": "Afficher/masquer la barre latérale",
     "toggleRightSidebar": "Basculer la barre latérale droite"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessions",
+    "title": "Sessions serveur",
+    "searchPlaceholder": "Filtrer par utilisateur, hôte, base ou requête…",
+    "activeOnly": "Actives uniquement",
+    "refresh": "Actualiser",
+    "loading": "Chargement des sessions serveur…",
+    "empty": "Aucune session active trouvée.",
+    "currentBadge": "Actuelle",
+    "viewFullQuery": "SQL complet",
+    "cancelQuery": "Annuler la requête",
+    "terminateSession": "Terminer",
+    "readOnlyNotice": "Connexion en lecture seule",
+    "readOnlyBlocked": "Bloqué sur les connexions en lecture seule",
+    "currentSessionWarning": "Il s'agit de la session de Tabularis. L'interrompre peut perturber la connexion actuelle.",
+    "columns": {
+      "id": "ID",
+      "user": "Utilisateur",
+      "host": "Hôte client",
+      "database": "Base de données",
+      "state": "État",
+      "duration": "Durée",
+      "statement": "Instruction actuelle",
+      "actions": "Actions"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Instruction actuelle"
+    },
+    "confirmCancel": {
+      "title": "Annuler la requête en cours ?",
+      "message": "Annuler la requête active sur la session #{{id}} (utilisateur : {{user}}) ? La session restera ouverte."
+    },
+    "confirmTerminate": {
+      "title": "Terminer la session serveur ?",
+      "message": "Terminer la session #{{id}} (utilisateur : {{user}}) ? Sa requête en cours et sa connexion seront fermées de force."
+    }
   }
 }

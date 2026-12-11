@@ -14,7 +14,7 @@ const {database, connection, call} = vi.hoisted(() => ({
 vi.mock('@/hooks/useDatabase', () => ({useDatabase: () => database}));
 vi.mock('@/hooks/usePluginApi', () => ({usePluginConnection: () => connection}));
 vi.mock('@/hooks/useTabularisClient', () => {
-    const client = {call};
+    const client = {call, subscribe: () => Promise.resolve(() => undefined)};
     return {useTabularisClient: () => client};
 });
 

@@ -411,8 +411,16 @@ msgid "{migrated} of {total} migrated"
 msgstr "{migrated} из {total} перенесено"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — a query or transaction is still open, lock is waiting"
+msgstr "{name} — запрос или транзакция ещё открыты, блокировка ждёт"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} — read-only mode"
 msgstr "{name} — только чтение"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — writes allowed ({time})"
+msgstr "{name} — запись разрешена ({time})"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} (unsaved changes)"
@@ -528,8 +536,20 @@ msgstr "⚠️ AI-провайдер не настроен. Перейдите �
 #~ msgstr "1 элемент"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "1 minute"
+msgstr "1 минута"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "12 h"
 msgstr "12 ч"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "15 minutes"
+msgstr "15 минут"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "5 minutes"
+msgstr "5 минут"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "6 h"
@@ -604,6 +624,10 @@ msgid "A restart is required to apply changes."
 msgstr "Изменения вступят в силу после перезапуска."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock."
+msgstr "Выполняемый запрос или открытая транзакция удерживает запись. Остановите запрос или откатите транзакцию, чтобы заблокировать."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "A scatter plot needs a numeric X axis"
 msgstr "Для точечной диаграммы нужна числовая ось X"
 
@@ -655,9 +679,9 @@ msgstr "Учётная запись для аутентификации на с�
 msgid "Action for all:"
 msgstr "Действие для всех:"
 
-#: src/components/layout/ExplorerSidebar.tsx
-#~ msgid "Actions"
-#~ msgstr ""
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Actions"
+msgstr "Действия"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgctxt "aiActivity"
@@ -680,6 +704,10 @@ msgstr "Активный baseline"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active database"
 msgstr "Активная база данных"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Active only"
+msgstr "Только активные"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active queries and connections through this plugin will be interrupted."
@@ -974,8 +1002,16 @@ msgid "Allow SSH password/PIN prompt"
 msgstr "Разрешить запрос пароля/PIN-кода SSH"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes"
+msgstr "Разрешить запись"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Allow writes from MCP"
 msgstr "Разрешить запись из MCP"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes temporarily"
+msgstr "Временно разрешить запись"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Already exists"
@@ -1157,18 +1193,22 @@ msgstr "Вы уверены, что хотите удалить {count} выбр
 
 #. placeholder {0}: column.name
 #: src/components/layout/sidebar/SidebarColumnItem.tsx
-#~ msgid "Are you sure you want to delete column \"{0}\" from table \"{tableName}\"?\n"
+#~ msgid ""
+#~ "Are you sure you want to delete column \"{0}\" from table \"{tableName}\"?\n"
 #~ "\n"
 #~ "WARNING: This will permanently delete all data in this column. This action cannot be undone."
-#~ msgstr "Удалить столбец \"{0}\" из таблицы \"{tableName}\"?\n"
+#~ msgstr ""
+#~ "Удалить столбец \"{0}\" из таблицы \"{tableName}\"?\n"
 #~ "\n"
 #~ "ВНИМАНИЕ: Все данные в этом столбце будут безвозвратно удалены. Действие необратимо."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
+msgid ""
+"Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
 "\n"
 "WARNING: This will permanently delete all data in this column. This action cannot be undone."
-msgstr "Удалить столбец \"{column}\" из таблицы \"{table}\"?\n"
+msgstr ""
+"Удалить столбец \"{column}\" из таблицы \"{table}\"?\n"
 "\n"
 "ВНИМАНИЕ: Все данные в этом столбце будут безвозвратно удалены. Действие необратимо."
 
@@ -1239,15 +1279,19 @@ msgstr "Удалить представление \"{view}\"?"
 
 #. placeholder {0}: file.split(/[\\/]/).pop()
 #: src/components/layout/ExplorerSidebar.tsx
-#~ msgid "Are you sure you want to import \"{0}\"?\n"
+#~ msgid ""
+#~ "Are you sure you want to import \"{0}\"?\n"
 #~ "This may overwrite existing data."
-#~ msgstr "Импортировать \"{0}\"?\n"
+#~ msgstr ""
+#~ "Импортировать \"{0}\"?\n"
 #~ "Существующие данные могут быть перезаписаны."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to import \"{file}\"?\n"
+msgid ""
+"Are you sure you want to import \"{file}\"?\n"
 "This may overwrite existing data."
-msgstr "Импортировать \"{file}\"?\n"
+msgstr ""
+"Импортировать \"{file}\"?\n"
 "Существующие данные могут быть перезаписаны."
 
 #: src/components/modals/ViewEditorModal.tsx
@@ -1496,6 +1540,10 @@ msgid "Blocked by a disabled cell"
 msgstr "Заблокирована отключённой ячейкой"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Blocked on read-only connections"
+msgstr "Заблокировано для подключений только для чтения"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Boolean"
 msgstr "Логический"
 
@@ -1612,6 +1660,10 @@ msgid "Call timeout"
 msgstr "Тайм-аут вызова"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Can log in (LOGIN)"
+msgstr "Разрешён вход (LOGIN)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "cancel"
 msgstr "отменить"
 
@@ -1624,8 +1676,20 @@ msgid "Cancel in-progress backup"
 msgstr "Отменить текущее копирование"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel query"
+msgstr "Отменить запрос"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel running query?"
+msgstr "Отменить выполняющийся запрос?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancel save as profile"
 msgstr "Отменить сохранение как профиль"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel the active query on session #{id} (user: {user})? The session itself will remain open."
+msgstr "Отменить активный запрос в сессии #{id} (пользователь: {user})? Сама сессия останется открытой."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancelled"
@@ -2027,6 +2091,10 @@ msgstr "Клиент"
 #~ msgid "Client Certificate"
 #~ msgstr ""
 
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Client Host"
+msgstr "Хост клиента"
+
 #: src/components/modals/NewConnectionModal.tsx
 #~ msgid "Client Key"
 #~ msgstr ""
@@ -2222,6 +2290,14 @@ msgstr "Статистика столбца"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Column usage"
 msgstr "Использование столбца"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} take a value of their own and can't be edited by typing"
+msgstr "Столбец (столбцы) {columns} принимает собственное значение, его нельзя изменить вводом"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} use a coordinate system (SRID) and can't be edited by typing"
+msgstr "Столбцы {columns} используют систему координат (SRID) и не могут быть изменены вводом"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "columns"
@@ -2522,8 +2598,8 @@ msgid "Connection string example"
 msgstr "?????? ?????? ???????????"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
-msgstr "Строка подключения, сохранённая в keychain, не будет перенесена — потребуется ввести её заново после переноса."
+#~ msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
+#~ msgstr "Строка подключения, сохранённая в keychain, не будет перенесена — потребуется ввести её заново после переноса."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection test failed"
@@ -2544,6 +2620,14 @@ msgstr "Требуется URI подключения"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection URIs must be saved in the OS keychain. Enable “Save passwords in Keychain” to continue."
 msgstr "URI подключения должны храниться в системном хранилище ключей. Включите «Сохранять пароли в Keychain», чтобы продолжить."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password)"
+msgstr "URL подключения скопирован (без пароля)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password). The {tunnel} tunnel is not part of the URL: it points at the database as the tunnel reaches it."
+msgstr "URL подключения скопирован (без пароля). Туннель {tunnel} не входит в URL: он указывает на базу данных так, как её видит туннель."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "connections"
@@ -2677,6 +2761,10 @@ msgstr ""
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as `column`"
 msgstr "Копировать как `column`"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Copy as Connection URL"
+msgstr "Копировать как URL подключения"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as HTML table"
@@ -2827,6 +2915,10 @@ msgid "Could not be read"
 msgstr "Не удалось прочитать"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Could not copy the connection URL"
+msgstr "Не удалось скопировать URL подключения"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Could not copy the summary."
 msgstr "Не удалось скопировать сводку."
 
@@ -2883,12 +2975,12 @@ msgid "Couldn't check which connections use this profile. Try again."
 msgstr "Не удалось определить, какие подключения используют этот профиль. Повторите попытку."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} using the plugin: {error}"
-msgstr "Не удалось подключиться к {name} через плагин: {error}"
+#~ msgid "Couldn't connect to {name} using the plugin: {error}"
+#~ msgstr "Не удалось подключиться к {name} через плагин: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
-msgstr "Не удалось подключиться к {name} ни через один из драйверов: {error}. Проблема не в плагине — переключение на плагин сохранено."
+#~ msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
+#~ msgstr "Не удалось подключиться к {name} ни через один из драйверов: {error}. Проблема не в плагине — переключение на плагин сохранено."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Couldn't copy the cell source to the clipboard"
@@ -2923,12 +3015,12 @@ msgid "Couldn't submit the decision: {error}"
 msgstr "Не удалось отправить решение: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} back to the built-in driver: {error}"
-msgstr "Не удалось переключить {name} обратно на встроенный драйвер: {error}"
+#~ msgid "Couldn't switch {name} back to the built-in driver: {error}"
+#~ msgstr "Не удалось переключить {name} обратно на встроенный драйвер: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} to the plugin: {error}"
-msgstr "Не удалось переключить {name} на плагин: {error}"
+#~ msgid "Couldn't switch {name} to the plugin: {error}"
+#~ msgstr "Не удалось переключить {name} на плагин: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Count"
@@ -3130,6 +3222,10 @@ msgid "Current results"
 msgstr "Текущие результаты"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Current Statement"
+msgstr "Текущий запрос"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Current version"
 msgstr "Текущая версия"
 
@@ -3256,6 +3352,10 @@ msgstr "база данных"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database"
 msgstr "База данных"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "DATABASE {database}"
+msgstr "БД {database}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database / schema"
@@ -3753,6 +3853,14 @@ msgid "Discard Changes"
 msgstr "Отменить изменения"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard Edits"
+msgstr "Отменить изменения"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard unsaved edits?"
+msgstr "Отменить несохранённые изменения?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Discard unsaved file changes?"
 msgstr "Отменить несохранённые изменения?"
 
@@ -4245,6 +4353,10 @@ msgstr "Пусто"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty = global (*.*)"
 msgstr "Пусто = глобально (*.*)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Empty = role attributes"
+msgstr "Пусто = атрибуты роли"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty cell"
@@ -5341,6 +5453,10 @@ msgid "Filter by type"
 msgstr "Фильтр по типу"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Filter by user, host, database, or query…"
+msgstr "Фильтр по пользователю, хосту, БД или запросу…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Filter conditions"
 msgstr "Условия фильтрации"
 
@@ -5539,6 +5655,10 @@ msgstr "Зависимости фронтенда"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Frontend Dev Dependencies"
 msgstr "Dev-зависимости фронтенда"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Full SQL"
+msgstr "Полный SQL"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Fullscreen"
@@ -5884,6 +6004,10 @@ msgstr "Часовой пояс IANA для вычисления времени 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Icon"
 msgstr ""
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "ID"
+msgstr "ID"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "If exists"
@@ -6714,6 +6838,10 @@ msgid "Loading schemas..."
 msgstr "Загрузка схем..."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Loading server sessions…"
+msgstr "Загрузка сессий сервера…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Loading trigger definition..."
 msgstr "Загрузка определения триггера..."
 
@@ -6769,6 +6897,10 @@ msgstr "Расположения"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock node positions"
 msgstr "Зафиксировать позиции узлов"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Lock now"
+msgstr "Заблокировать сейчас"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock query"
@@ -6899,6 +7031,10 @@ msgid "Mask sensitive columns"
 msgstr "Маскировать конфиденциальные столбцы"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Masked column(s) {columns} can't be edited by typing — reveal them first"
+msgstr "Замаскированный столбец (столбцы) {columns} нельзя изменить вводом — сначала покажите его"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Match {current} of {total}"
 msgstr "Совпадение {current} из {total}"
 
@@ -6967,8 +7103,8 @@ msgid "Maximum"
 msgstr "Максимум"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Maximum number of PostgreSQL connections kept in the pool."
-msgstr "Максимальное количество подключений PostgreSQL, сохраняемых в пуле."
+#~ msgid "Maximum number of PostgreSQL connections kept in the pool."
+#~ msgstr "Максимальное количество подключений PostgreSQL, сохраняемых в пуле."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Maximum number of query history entries stored per connection."
@@ -7015,8 +7151,8 @@ msgid "Metric"
 msgstr "Метрика"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Migration continues even after you close this window."
-msgstr "Миграция продолжается, даже если вы закроете это окно."
+#~ msgid "Migration continues even after you close this window."
+#~ msgstr "Миграция продолжается, даже если вы закроете это окно."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Min"
@@ -7119,12 +7255,28 @@ msgid "Move \"{name}\""
 msgstr "Переместить «{name}»"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column left"
+msgstr "Переместить столбец влево"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column right"
+msgstr "Переместить столбец вправо"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move down"
 msgstr "Вниз"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move Down"
 msgstr "Переместить вниз"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field down"
+msgstr "Переместить поле вниз"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field up"
+msgstr "Переместить поле вверх"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move panel"
@@ -7411,6 +7563,10 @@ msgid "No active session. Please select a connection."
 msgstr "Нет активной сессии. Выберите подключение."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "No active sessions found."
+msgstr "Активные сессии не найдены."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No backup yet."
 msgstr "Резервных копий пока нет."
 
@@ -7467,8 +7623,8 @@ msgstr "Подключения по запросу \"{query}\" не найден
 #~ msgstr "Подключения по запросу \"{search}\" не найдены"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "No connections to review."
-msgstr "Нет подключений для просмотра."
+#~ msgid "No connections to review."
+#~ msgstr "Нет подключений для просмотра."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No contexts available"
@@ -7881,6 +8037,10 @@ msgstr "Сведения об узле скопированы в буфер об
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Nodes"
 msgstr "Узлы"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "NOLOGIN"
+msgstr "NOLOGIN"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "None"
@@ -8406,6 +8566,10 @@ msgid "Optional proxy password. Stored in the OS keychain, never in config.json.
 msgstr "Optional proxy password. Stored in the OS keychain, never in config.json."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes."
+msgstr "Необязательно: начальные привилегии сразу после создания. Укажите базу данных или оставьте пустым для атрибутов роли."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
 msgstr "Необязательно: начальные привилегии, выдаваемые сразу после создания. Выберите базу данных или оставьте поле пустым, чтобы выдать их глобально."
 
@@ -8836,8 +9000,8 @@ msgid "POINT(30 40)"
 msgstr "POINT(30 40)"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Pool Max Size"
-msgstr "Максимальный размер пула"
+#~ msgid "Pool Max Size"
+#~ msgstr "Максимальный размер пула"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Pooler mode"
@@ -8985,6 +9149,10 @@ msgstr "Предыдущая страница"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Primary Key"
 msgstr "Первичный ключ"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Primary key column(s) {columns} can't be edited by typing"
+msgstr "Столбец (столбцы) первичного ключа {columns} нельзя изменить вводом"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "primary key not in the result"
@@ -9227,6 +9395,10 @@ msgid "Read through a subquery or CTE."
 msgstr "Читается через подзапрос или CTE."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Read-only connection"
+msgstr "Подключение только для чтения"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Read-only connections"
 msgstr "Подключения только для чтения"
 
@@ -9427,6 +9599,10 @@ msgid "Reload plugins"
 msgstr "Перезагрузить плагины"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Remember table layout"
+msgstr "Запоминать макет таблицы"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Remind Me Later"
 msgstr "Напомнить позже"
 
@@ -9537,8 +9713,8 @@ msgid "Report a plugin issue"
 msgstr "Сообщить о проблеме плагина"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report an issue"
-msgstr "Сообщить о проблеме"
+#~ msgid "Report an issue"
+#~ msgstr "Сообщить о проблеме"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Report an Issue…"
@@ -9553,12 +9729,12 @@ msgid "report it on GitHub."
 msgstr "сообщите о ней на GitHub."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report this gap"
-msgstr "Сообщить об этой проблеме"
+#~ msgid "Report this gap"
+#~ msgstr "Сообщить об этой проблеме"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Reported"
-msgstr "Сообщено"
+#~ msgid "Reported"
+#~ msgstr "Сообщено"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Requests to configured AI providers. Per-provider overrides can still customize or disable."
@@ -9610,6 +9786,10 @@ msgstr "Сбросить порядок столбцов"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset column widths"
 msgstr "Сбросить ширину столбцов"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Reset layout"
+msgstr "Сбросить макет"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset to default"
@@ -9702,6 +9882,10 @@ msgstr "Восстановить базу данных"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore editor"
 msgstr "Восстановить редактор"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Restore hidden columns, column widths, sort order, and structured filters when reopening a table."
+msgstr "Восстанавливать скрытые колонки, ширину колонок, сортировку и структурированные фильтры при повторном открытии таблицы."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore into a new or empty database. Existing databases are never overwritten."
@@ -9808,8 +9992,8 @@ msgid "Review & adjust"
 msgstr "Проверить и настроить"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Review connections"
-msgstr "Просмотреть подключения"
+#~ msgid "Review connections"
+#~ msgstr "Просмотреть подключения"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Review connections from {source}"
@@ -9834,6 +10018,18 @@ msgstr "Отозвать {privileges} у {account} на {scope}?"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Revoke privileges"
 msgstr "Отозвать привилегии"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "role attributes"
+msgstr "атрибуты роли"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Role attributes (Global)"
+msgstr "Атрибуты роли (Глобально)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Roll back and lock"
+msgstr "Откатить и заблокировать"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Rollback"
@@ -10130,6 +10326,14 @@ msgid "Run Statement"
 msgstr "Выполнить инструкцию"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run Statement and Move to Next"
+msgstr "Выполнить инструкцию и перейти к следующей"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run statement and move to next (in editor)"
+msgstr "Выполнить инструкцию и перейти к следующей (в редакторе)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Run statement on line {line}"
 msgstr "Выполнить запрос в строке {line}"
 
@@ -10358,8 +10562,16 @@ msgid "Scheduled database content backups run while Tabularis is open. (A superv
 msgstr "Расписание резервного копирования базы данных выполняется, пока Tabularis запущен. (Фоновая системная служба запланирована на следующий этап)."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "schema"
+msgstr "схема"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema"
 msgstr "Схема"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SCHEMA {schema}"
+msgstr "СХЕМА {schema}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema name"
@@ -10392,6 +10604,10 @@ msgstr "Схемы"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Scope dump to a specific schema (optional for PostgreSQL)."
 msgstr "Ограничить дамп указанной схемой (необязательно для PostgreSQL)."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Scope type"
+msgstr "Тип области"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Screenshots (open externally)"
@@ -10815,6 +11031,10 @@ msgid "Server folder path. Backups are written on the Tabularis host; the manual
 msgstr "Путь к папке на сервере. Резервные копии сохраняются на хосте Tabularis; при ручном запуске копия также загружается в браузер."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Server Sessions"
+msgstr "Сессии сервера"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Server version"
 msgstr "Версия сервера"
 
@@ -10825,6 +11045,10 @@ msgstr "Обновления под управлением сервера"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Service"
 msgstr "Service"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Session #{id} — Current Statement"
+msgstr "Сессия #{id} — Текущий запрос"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Session timezone sent to MySQL after connect."
@@ -11516,6 +11740,10 @@ msgid "Startup Script"
 msgstr "Сценарий запуска"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "State"
+msgstr "Состояние"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Static"
 msgstr "Статичная"
 
@@ -11675,6 +11903,10 @@ msgid "Summary copied, with literal values hidden."
 msgstr "Сводка скопирована, литеральные значения скрыты."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SUPERUSER"
+msgstr "SUPERUSER"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Support on GitHub Sponsors"
 msgstr "Поддержать на GitHub Sponsors"
 
@@ -11683,36 +11915,36 @@ msgid "Support the Development"
 msgstr "Поддержать разработку"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch"
-msgstr "Переключить"
+#~ msgid "Switch"
+#~ msgstr "Переключить"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
-msgstr "Вернуть {name} к встроенному драйверу PostgreSQL? Если подключение активно, оно будет закрыто и переоткрыто через встроенный драйвер."
+#~ msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
+#~ msgstr "Вернуть {name} к встроенному драйверу PostgreSQL? Если подключение активно, оно будет закрыто и переоткрыто через встроенный драйвер."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
-msgstr "Переключить {name} на плагин PostgreSQL? Если подключение активно, оно будет закрыто и переоткрыто через плагин."
+#~ msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
+#~ msgstr "Переключить {name} на плагин PostgreSQL? Если подключение активно, оно будет закрыто и переоткрыто через плагин."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
-msgstr "Переключить {name} на плагин PostgreSQL? Строка подключения, сохранённая в keychain, не будет перенесена — потребуется ввести её заново для повторного подключения."
+#~ msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
+#~ msgstr "Переключить {name} на плагин PostgreSQL? Строка подключения, сохранённая в keychain, не будет перенесена — потребуется ввести её заново для повторного подключения."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch & re-enter later"
-msgstr "Переключить и ввести позже"
+#~ msgid "Switch & re-enter later"
+#~ msgstr "Переключить и ввести позже"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back"
-msgstr "Вернуть"
+#~ msgid "Switch back"
+#~ msgstr "Вернуть"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in"
-msgstr "Вернуться к встроенному"
+#~ msgid "Switch back to built-in"
+#~ msgstr "Вернуться к встроенному"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in?"
-msgstr "Вернуться к встроенному драйверу?"
+#~ msgid "Switch back to built-in?"
+#~ msgstr "Вернуться к встроенному драйверу?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch Connection"
@@ -11731,12 +11963,12 @@ msgid "Switch to Horizontal Layout"
 msgstr "Переключить на горизонтальное расположение"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin"
-msgstr "Перейти на плагин"
+#~ msgid "Switch to plugin"
+#~ msgstr "Перейти на плагин"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin?"
-msgstr "Переключиться на плагин?"
+#~ msgid "Switch to plugin?"
+#~ msgstr "Переключиться на плагин?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch to SQL WHERE input"
@@ -11747,8 +11979,8 @@ msgid "Switch to Vertical Layout"
 msgstr "Переключить на вертикальное расположение"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switched {name} to the PostgreSQL plugin."
-msgstr "{name} переключено на плагин PostgreSQL."
+#~ msgid "Switched {name} to the PostgreSQL plugin."
+#~ msgstr "{name} переключено на плагин PostgreSQL."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "System"
@@ -11937,6 +12169,18 @@ msgid "Temp or Sort Ops"
 msgstr "Временные операции или сортировка"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate"
+msgstr "Завершить"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate server session?"
+msgstr "Завершить сессию сервера?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate session #{id} (user: {user})? Its current query and connection will be forcefully closed."
+msgstr "Завершить сессию #{id} (пользователь: {user})? Текущий запрос и соединение будут принудительно закрыты."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Test"
 msgstr "Проверить"
 
@@ -11961,8 +12205,8 @@ msgid "Test stopped by user"
 msgstr "Тест остановлен пользователем"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Testing connection…"
-msgstr "Проверка подключения…"
+#~ msgid "Testing connection…"
+#~ msgstr "Проверка подключения…"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Testing..."
@@ -12129,16 +12373,16 @@ msgid "The plugin process could not be launched. Check the error details below."
 msgstr "Процесс плагина не удалось запустить. Подробности ниже."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
-msgstr "Не удалось загрузить плагин PostgreSQL — повторим при следующем запуске. Проверьте подключение или сеть, если это повторяется."
+#~ msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
+#~ msgstr "Не удалось загрузить плагин PostgreSQL — повторим при следующем запуске. Проверьте подключение или сеть, если это повторяется."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
-msgstr "Плагин PostgreSQL не запустился: {error}. Это не связано конкретно с {name} — подключение не выполнялось."
+#~ msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "Плагин PostgreSQL не запустился: {error}. Это не связано конкретно с {name} — подключение не выполнялось."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
-msgstr "Плагин PostgreSQL не запустился. Это не связано конкретно с {name} — подключение не выполнялось."
+#~ msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "Плагин PostgreSQL не запустился. Это не связано конкретно с {name} — подключение не выполнялось."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The provider registry is unavailable. Installed providers remain available."
@@ -12171,6 +12415,10 @@ msgstr "Выполнение запроса не было разрешено."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The quick brown fox jumps over the lazy dog"
 msgstr "Съешь же ещё этих мягких французских булок, да выпей чаю"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The reference system (SRID) of this column could not be read, so its type cannot be changed."
+msgstr "Система отсчёта (SRID) этого столбца не была прочитана, поэтому его тип нельзя изменить."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The result has no column \"{column}\". Pick another column."
@@ -12267,6 +12515,10 @@ msgstr "Целевое подключение доступно только дл
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The target table does not exist. Tables are never created by a transfer."
 msgstr "Целевая таблица не существует. Перенос никогда не создаёт таблицы."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The value \"{value}\" doesn't fit the type of column(s) {columns}"
+msgstr "Значение \"{value}\" не соответствует типу столбца (столбцов) {columns}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The value is copied unchanged."
@@ -12441,6 +12693,14 @@ msgid "This independent snapshot controls SQL colors instead of the legacy named
 msgstr "Этот независимый снимок управляет цветами SQL вместо старого псевдонима. Изменения показываются в предпросмотре и сохраняются с проверкой исходной ревизии."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is a production connection. Writes still ask for confirmation."
+msgstr "Это рабочее подключение. Запись по-прежнему требует подтверждения."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is Tabularis's own session. Interrupting it may disrupt the current connection."
+msgstr "Это собственная сессия Tabularis. Её прерывание может нарушить текущее подключение."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This JSON viewer session expired. Return to the source and open it again."
 msgstr "Сеанс просмотра JSON истёк. Вернитесь к источнику и откройте его снова."
 
@@ -12517,6 +12777,10 @@ msgid "This release is incompatible or does not have exactly one universal asset
 msgstr "Версия несовместима или не содержит ровно один универсальный архив."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This result can't be edited ({reason})"
+msgstr "Этот результат нельзя изменить ({reason})"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This routine takes no parameters. The invocation script will open in the editor."
 msgstr "У этой процедуры нет параметров. Скрипт вызова откроется в редакторе."
 
@@ -12543,6 +12807,10 @@ msgstr "Этот запрос затронет все строки таблиц�
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This step accounts for a large share of the total execution time."
 msgstr "На этот шаг приходится значительная доля общего времени выполнения."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This table has unsaved edits. Loading new rows will discard them."
+msgstr "В этой таблице есть несохранённые изменения. Они будут потеряны при загрузке новых строк."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This table was not found in the database. Its notes are kept."
@@ -12887,12 +13155,12 @@ msgid "Try again"
 msgstr "Повторить"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
-msgstr "Попробуйте новый плагин PostgreSQL — встроенный драйвер PostgreSQL выводится из эксплуатации (предварительно {date}). Плагин имеет те же функции и обновляется быстрее."
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
+#~ msgstr "Попробуйте новый плагин PostgreSQL — встроенный драйвер PostgreSQL выводится из эксплуатации (предварительно {date}). Плагин имеет те же функции и обновляется быстрее."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
-msgstr "Попробуйте новый плагин PostgreSQL — встроенный драйвер PostgreSQL выводится из эксплуатации. Плагин имеет те же функции и обновляется быстрее."
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
+#~ msgstr "Попробуйте новый плагин PostgreSQL — встроенный драйвер PostgreSQL выводится из эксплуатации. Плагин имеет те же функции и обновляется быстрее."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Turn on the global proxy. Individual scopes below must also be checked for traffic to use it."
@@ -13234,6 +13502,10 @@ msgid "Used when an MCP tool call does not specify output_format. JSON preserves
 msgstr "Используется, когда вызов инструмента MCP не задаёт output_format. JSON сохраняет совместимость; TOON может сократить расход токенов."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "User"
+msgstr "Пользователь"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "username"
 msgstr "имя пользователя"
 
@@ -13254,12 +13526,12 @@ msgid "Users & Privileges"
 msgstr "Пользователи и привилегии"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses a connection string, not yet supported by the plugin"
-msgstr "Использует строку подключения, пока не поддерживается плагином"
+#~ msgid "Uses a connection string, not yet supported by the plugin"
+#~ msgstr "Использует строку подключения, пока не поддерживается плагином"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses SSL/TLS, not yet supported by the plugin"
-msgstr "Использует SSL/TLS, пока не поддерживается плагином"
+#~ msgid "Uses SSL/TLS, not yet supported by the plugin"
+#~ msgstr "Использует SSL/TLS, пока не поддерживается плагином"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Uses your OS default font"
@@ -13306,6 +13578,14 @@ msgstr "Значение"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Value (e.g. 'text' or 123)"
 msgstr "Значение (например, 'текст' или 123)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for {count} selected cells in column(s) {columns}"
+msgstr "Значение для {count} выбранных ячеек в столбце (столбцах) {columns}"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for column {column}"
+msgstr "Значение для столбца {column}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Values"
@@ -13578,6 +13858,10 @@ msgstr "Введите Markdown..."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Writes only"
 msgstr "Только запись"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open."
+msgstr "Запись действует только в этом окне. Сохранённое подключение остаётся только для чтения. По окончании времени дополнительный сеанс закрывается. Он остаётся, пока выполняется запрос или открыта транзакция."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "X axis"

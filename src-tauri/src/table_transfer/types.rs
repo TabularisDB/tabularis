@@ -1,24 +1,44 @@
 use super::model::*;
+use crate::drivers::driver_trait::PluginManifest;
 use crate::models::TableColumn;
 
-const POSTGRES: &str = "postgres";
 const SQLITE: &str = "sqlite";
 
-pub fn dialect_for_driver(driver: &str) -> Option<TransferDialect> {
-    match driver {
-        POSTGRES => Some(TransferDialect::Postgres),
-        SQLITE => Some(TransferDialect::Sqlite),
-        _ => None,
+/// The transfer dialect a driver speaks, read from what it declares rather than
+/// from its id: the built-in SQLite driver, and any plugin that implements the
+/// table-copy RPCs for a PostgreSQL-dialect database.
+pub fn dialect_for_manifest(manifest: &PluginManifest) -> Option<TransferDialect> {
+    if manifest.id == SQLITE {
+        return Some(TransferDialect::Sqlite);
     }
+    let caps = &manifest.capabilities;
+    (caps.table_copy
+        && caps.sql_dialect == Some(crate::drivers::driver_trait::SqlDialect::Postgres))
+    .then_some(TransferDialect::Postgres)
 }
 
-pub fn capabilities() -> TableTransferCapabilities {
-    let pair = |target: &str| TransferPair {
-        source: POSTGRES.to_string(),
+/// Driver pairs a transfer can run between: PostgreSQL-dialect drivers that
+/// declare `table_copy` copy to each other and to SQLite, and SQLite copies to
+/// SQLite.
+pub fn capabilities(manifests: &[PluginManifest]) -> TableTransferCapabilities {
+    let postgres: Vec<&str> = manifests
+        .iter()
+        .filter(|m| dialect_for_manifest(m) == Some(TransferDialect::Postgres))
+        .map(|m| m.id.as_str())
+        .collect();
+    let pair = |source: &str, target: &str| TransferPair {
+        source: source.to_string(),
         target: target.to_string(),
     };
+    let mut pairs = vec![pair(SQLITE, SQLITE)];
+    for source in &postgres {
+        for target in &postgres {
+            pairs.push(pair(source, target));
+        }
+        pairs.push(pair(source, SQLITE));
+    }
     TableTransferCapabilities {
-        pairs: vec![pair(POSTGRES), pair(SQLITE)],
+        pairs,
         write_modes: vec!["append".to_string()],
         conflict_modes: vec!["fail".to_string(), "skip".to_string()],
         max_batch_rows: MAX_BATCH_ROWS,
@@ -26,8 +46,12 @@ pub fn capabilities() -> TableTransferCapabilities {
     }
 }
 
-pub fn ensure_supported_pair(source: &str, target: &str) -> Result<(), String> {
-    let supported = capabilities()
+pub fn ensure_supported_pair(
+    manifests: &[PluginManifest],
+    source: &str,
+    target: &str,
+) -> Result<(), String> {
+    let supported = capabilities(manifests)
         .pairs
         .iter()
         .any(|pair| pair.source == source && pair.target == target);
@@ -41,19 +65,30 @@ pub fn ensure_supported_pair(source: &str, target: &str) -> Result<(), String> {
 }
 
 pub fn classify_source(column: &TableColumn) -> Option<SourceKind> {
-    Some(match column.data_type.to_ascii_lowercase().as_str() {
+    // Strip a length/precision suffix (e.g. "varchar(20)" → "varchar") so
+    // SQLite's type-with-length declarations match the arms below.
+    let base = column
+        .data_type
+        .split_once('(')
+        .map(|(base, _)| base)
+        .unwrap_or(&column.data_type)
+        .trim()
+        .to_ascii_lowercase();
+    Some(match base.as_str() {
         "boolean" => SourceKind::Bool,
-        "smallint" | "integer" | "bigint" => SourceKind::Int,
-        "real" | "double precision" => SourceKind::Float,
+        "smallint" | "integer" | "bigint" | "int" | "int2" | "int8" => SourceKind::Int,
+        "real" | "double precision" | "double" | "float" => SourceKind::Float,
         "numeric" => SourceKind::Decimal,
-        "text" | "character varying" | "character" => SourceKind::Text,
+        "text" | "character varying" | "character" | "varchar" | "char" | "clob" => {
+            SourceKind::Text
+        }
         "uuid" => SourceKind::Uuid,
         "json" | "jsonb" => SourceKind::Json,
         "date" => SourceKind::Date,
         "time without time zone" => SourceKind::Time,
-        "timestamp without time zone" => SourceKind::Timestamp,
+        "timestamp without time zone" | "datetime" => SourceKind::Timestamp,
         "timestamp with time zone" => SourceKind::TimestampTz,
-        "bytea" => SourceKind::Bytes,
+        "bytea" | "blob" => SourceKind::Bytes,
         _ => return None,
     })
 }
@@ -160,7 +195,10 @@ const INCOMPATIBLE: &str = "incompatibleTypes";
 
 /// Decides whether `source` may be written into `target`, and how. Anything
 /// that would need an implicit, information-losing coercion is refused.
-pub fn plan_conversion(source: SourceKind, target: &TargetType) -> Result<Conversion, &'static str> {
+pub fn plan_conversion(
+    source: SourceKind,
+    target: &TargetType,
+) -> Result<Conversion, &'static str> {
     use ConversionRule::{Checked, Exact};
     use SourceKind as S;
     match target {
@@ -176,26 +214,46 @@ pub fn plan_conversion(source: SourceKind, target: &TargetType) -> Result<Conver
                 conv(Op::IntToFloat { max_exact }, OutKind::Float, Checked)
             }
             (S::Int, PgTarget::Decimal { precision, scale }) => conv(
-                Op::IntToDecimal { precision: *precision, scale: *scale },
+                Op::IntToDecimal {
+                    precision: *precision,
+                    scale: *scale,
+                },
                 OutKind::Text,
                 Checked,
             ),
             (S::Float, PgTarget::Float(bits)) => conv(
-                Op::FloatCheck { bits: *bits, allow_non_finite: true },
+                Op::FloatCheck {
+                    bits: *bits,
+                    allow_non_finite: true,
+                },
                 OutKind::Float,
                 if *bits == 64 { Exact } else { Checked },
             ),
             (S::Decimal, PgTarget::Decimal { precision, scale }) => conv(
-                Op::DecimalFit { precision: *precision, scale: *scale },
+                Op::DecimalFit {
+                    precision: *precision,
+                    scale: *scale,
+                },
                 OutKind::Text,
                 if precision.is_none() { Exact } else { Checked },
             ),
             (S::Decimal, PgTarget::Int(bits)) => {
-                let max = if *bits == 64 { i64::MAX } else { (1i64 << (bits - 1)) - 1 };
-                conv(Op::DecimalToInt { min: -max - 1, max }, OutKind::Int, Checked)
+                let max = if *bits == 64 {
+                    i64::MAX
+                } else {
+                    (1i64 << (bits - 1)) - 1
+                };
+                conv(
+                    Op::DecimalToInt { min: -max - 1, max },
+                    OutKind::Int,
+                    Checked,
+                )
             }
             (S::Decimal, PgTarget::Float(bits)) => conv(
-                Op::DecimalToFloat { bits: *bits, allow_non_finite: true },
+                Op::DecimalToFloat {
+                    bits: *bits,
+                    allow_non_finite: true,
+                },
                 OutKind::Float,
                 Checked,
             ),
@@ -232,18 +290,27 @@ pub fn plan_conversion(source: SourceKind, target: &TargetType) -> Result<Conver
                     Checked,
                 ),
                 (S::Float, T::Real | T::Numeric | T::Untyped) => conv(
-                    Op::FloatCheck { bits: 64, allow_non_finite: false },
+                    Op::FloatCheck {
+                        bits: 64,
+                        allow_non_finite: false,
+                    },
                     OutKind::Float,
                     Checked,
                 ),
                 (S::Decimal, T::Text | T::Untyped) => conv(Op::Copy, OutKind::Text, Exact),
                 (S::Decimal, T::Integer) => conv(
-                    Op::DecimalToInt { min: i64::MIN, max: i64::MAX },
+                    Op::DecimalToInt {
+                        min: i64::MIN,
+                        max: i64::MAX,
+                    },
                     OutKind::Int,
                     Checked,
                 ),
                 (S::Decimal, T::Real) => conv(
-                    Op::DecimalToFloat { bits: 64, allow_non_finite: false },
+                    Op::DecimalToFloat {
+                        bits: 64,
+                        allow_non_finite: false,
+                    },
                     OutKind::Float,
                     Checked,
                 ),
@@ -253,7 +320,9 @@ pub fn plan_conversion(source: SourceKind, target: &TargetType) -> Result<Conver
                     conv(Op::Copy, OutKind::Text, Exact)
                 }
                 (S::Bytes, T::Blob | T::Untyped) => conv(Op::Copy, OutKind::Bytes, Exact),
-                (_, T::Text) if text && source != S::Decimal => conv(Op::Copy, OutKind::Text, Exact),
+                (_, T::Text) if text && source != S::Decimal => {
+                    conv(Op::Copy, OutKind::Text, Exact)
+                }
                 (_, _) if any && text => conv(Op::Copy, OutKind::Text, Exact),
                 _ => Err(INCOMPATIBLE),
             }

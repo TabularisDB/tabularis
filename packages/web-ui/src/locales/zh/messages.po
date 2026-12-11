@@ -411,8 +411,16 @@ msgid "{migrated} of {total} migrated"
 msgstr "已迁移 {migrated} / {total}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — a query or transaction is still open, lock is waiting"
+msgstr "{name} — 查询或事务尚未结束，锁定正在等待"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} — read-only mode"
 msgstr "{name} — 只读模式"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — writes allowed ({time})"
+msgstr "{name} — 允许写入 ({time})"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} (unsaved changes)"
@@ -528,8 +536,20 @@ msgstr "⚠️ 未配置 AI 提供商。请前往设置 > AI。"
 #~ msgstr "1 个元素"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "1 minute"
+msgstr "1 分钟"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "12 h"
 msgstr "12 小时"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "15 minutes"
+msgstr "15 分钟"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "5 minutes"
+msgstr "5 分钟"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "6 h"
@@ -604,6 +624,10 @@ msgid "A restart is required to apply changes."
 msgstr ""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock."
+msgstr "正在运行的查询或未完成的事务使写入保持可用。停止查询或回滚事务后即可锁定。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "A scatter plot needs a numeric X axis"
 msgstr "散点图需要数值 X 轴"
 
@@ -655,9 +679,9 @@ msgstr "用于向 WebDAV 服务器进行身份验证的帐户。"
 msgid "Action for all:"
 msgstr "全部操作:"
 
-#: src/components/layout/ExplorerSidebar.tsx
-#~ msgid "Actions"
-#~ msgstr ""
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Actions"
+msgstr "操作"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgctxt "aiActivity"
@@ -680,6 +704,10 @@ msgstr "当前基线"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active database"
 msgstr "当前数据库"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Active only"
+msgstr "仅活动会话"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active queries and connections through this plugin will be interrupted."
@@ -974,8 +1002,16 @@ msgid "Allow SSH password/PIN prompt"
 msgstr "允许 SSH 密码/PIN 提示"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes"
+msgstr "允许写入"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Allow writes from MCP"
 msgstr "允许 MCP 写入"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes temporarily"
+msgstr "临时允许写入"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Already exists"
@@ -1157,18 +1193,22 @@ msgstr "确定要删除选中的 {count} 个连接吗？"
 
 #. placeholder {0}: column.name
 #: src/components/layout/sidebar/SidebarColumnItem.tsx
-#~ msgid "Are you sure you want to delete column \"{0}\" from table \"{tableName}\"?\n"
+#~ msgid ""
+#~ "Are you sure you want to delete column \"{0}\" from table \"{tableName}\"?\n"
 #~ "\n"
 #~ "WARNING: This will permanently delete all data in this column. This action cannot be undone."
-#~ msgstr "确定要从表 \"{tableName}\" 中删除列 \"{0}\" 吗？\n"
+#~ msgstr ""
+#~ "确定要从表 \"{tableName}\" 中删除列 \"{0}\" 吗？\n"
 #~ "\n"
 #~ "警告：这将永久删除此列中的所有数据。此操作无法撤销。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
+msgid ""
+"Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
 "\n"
 "WARNING: This will permanently delete all data in this column. This action cannot be undone."
-msgstr "确定要从表 \"{table}\" 中删除列 \"{column}\" 吗？\n"
+msgstr ""
+"确定要从表 \"{table}\" 中删除列 \"{column}\" 吗？\n"
 "\n"
 "警告：这将永久删除此列中的所有数据。此操作无法撤销。"
 
@@ -1239,15 +1279,19 @@ msgstr "确定要删除视图 \"{view}\" 吗？"
 
 #. placeholder {0}: file.split(/[\\/]/).pop()
 #: src/components/layout/ExplorerSidebar.tsx
-#~ msgid "Are you sure you want to import \"{0}\"?\n"
+#~ msgid ""
+#~ "Are you sure you want to import \"{0}\"?\n"
 #~ "This may overwrite existing data."
-#~ msgstr "确定要导入 \"{0}\" 吗？\n"
+#~ msgstr ""
+#~ "确定要导入 \"{0}\" 吗？\n"
 #~ "这可能会覆盖现有数据。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to import \"{file}\"?\n"
+msgid ""
+"Are you sure you want to import \"{file}\"?\n"
 "This may overwrite existing data."
-msgstr "确定要导入 \"{file}\" 吗？\n"
+msgstr ""
+"确定要导入 \"{file}\" 吗？\n"
 "这可能会覆盖现有数据。"
 
 #: src/components/modals/ViewEditorModal.tsx
@@ -1496,6 +1540,10 @@ msgid "Blocked by a disabled cell"
 msgstr "被已禁用的单元格阻止"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Blocked on read-only connections"
+msgstr "只读连接上已禁用"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Boolean"
 msgstr "布尔值"
 
@@ -1612,6 +1660,10 @@ msgid "Call timeout"
 msgstr "调用超时"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Can log in (LOGIN)"
+msgstr "允许登录 (LOGIN)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "cancel"
 msgstr ""
 
@@ -1624,8 +1676,20 @@ msgid "Cancel in-progress backup"
 msgstr "取消正在进行的备份"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel query"
+msgstr "取消查询"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel running query?"
+msgstr "取消正在运行的查询？"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancel save as profile"
 msgstr "取消另存为配置文件"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel the active query on session #{id} (user: {user})? The session itself will remain open."
+msgstr "取消会话 #{id}（用户：{user}）上的活动查询？会话本身将保持打开。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancelled"
@@ -2027,6 +2091,10 @@ msgstr "客户端"
 #~ msgid "Client Certificate"
 #~ msgstr ""
 
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Client Host"
+msgstr "客户端主机"
+
 #: src/components/modals/NewConnectionModal.tsx
 #~ msgid "Client Key"
 #~ msgstr ""
@@ -2222,6 +2290,14 @@ msgstr "列统计"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Column usage"
 msgstr "列的用途"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} take a value of their own and can't be edited by typing"
+msgstr "列 {columns} 接受自己的值，不能通过输入编辑"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} use a coordinate system (SRID) and can't be edited by typing"
+msgstr "列 {columns} 使用坐标系 (SRID)，不能通过输入编辑"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "columns"
@@ -2522,8 +2598,8 @@ msgid "Connection string example"
 msgstr "???????"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
-msgstr "存储在密钥链中的连接字符串不会被带过来 —迁移后需要重新输入。"
+#~ msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
+#~ msgstr "存储在密钥链中的连接字符串不会被带过来 —迁移后需要重新输入。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection test failed"
@@ -2544,6 +2620,14 @@ msgstr "连接 URI 是必需的"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection URIs must be saved in the OS keychain. Enable “Save passwords in Keychain” to continue."
 msgstr "连接 URI 必须保存在操作系统密钥链中。请启用“在密钥链中保存密码”后继续。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password)"
+msgstr "已复制连接 URL（不含密码）"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password). The {tunnel} tunnel is not part of the URL: it points at the database as the tunnel reaches it."
+msgstr "已复制连接 URL（不含密码）。{tunnel} 隧道不包含在 URL 中：URL 指向隧道所到达的数据库。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "connections"
@@ -2677,6 +2761,10 @@ msgstr ""
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as `column`"
 msgstr "复制为 `列`"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Copy as Connection URL"
+msgstr "复制为连接 URL"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as HTML table"
@@ -2827,6 +2915,10 @@ msgid "Could not be read"
 msgstr "无法读取"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Could not copy the connection URL"
+msgstr "无法复制连接 URL"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Could not copy the summary."
 msgstr "无法复制摘要。"
 
@@ -2883,12 +2975,12 @@ msgid "Couldn't check which connections use this profile. Try again."
 msgstr "无法检查哪些连接使用了此配置文件。请重试。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} using the plugin: {error}"
-msgstr "无法使用插件连接到 {name}：{error}"
+#~ msgid "Couldn't connect to {name} using the plugin: {error}"
+#~ msgstr "无法使用插件连接到 {name}：{error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
-msgstr "无法使用任一驱动程序连接到 {name}：{error}。这不是插件的问题——切换到插件的操作已保留。"
+#~ msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
+#~ msgstr "无法使用任一驱动程序连接到 {name}：{error}。这不是插件的问题——切换到插件的操作已保留。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Couldn't copy the cell source to the clipboard"
@@ -2923,12 +3015,12 @@ msgid "Couldn't submit the decision: {error}"
 msgstr "无法提交决定：{error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} back to the built-in driver: {error}"
-msgstr "无法将 {name} 切换回内置驱动程序：{error}"
+#~ msgid "Couldn't switch {name} back to the built-in driver: {error}"
+#~ msgstr "无法将 {name} 切换回内置驱动程序：{error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} to the plugin: {error}"
-msgstr "无法将 {name} 切换到插件：{error}"
+#~ msgid "Couldn't switch {name} to the plugin: {error}"
+#~ msgstr "无法将 {name} 切换到插件：{error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Count"
@@ -3130,6 +3222,10 @@ msgid "Current results"
 msgstr "当前结果"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Current Statement"
+msgstr "当前语句"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Current version"
 msgstr "当前版本"
 
@@ -3256,6 +3352,10 @@ msgstr "数据库"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database"
 msgstr "数据库"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "DATABASE {database}"
+msgstr "数据库 {database}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database / schema"
@@ -3753,6 +3853,14 @@ msgid "Discard Changes"
 msgstr "放弃更改"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard Edits"
+msgstr "放弃更改"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard unsaved edits?"
+msgstr "要放弃未保存的更改吗？"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Discard unsaved file changes?"
 msgstr "放弃未保存的更改？"
 
@@ -4245,6 +4353,10 @@ msgstr "空"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty = global (*.*)"
 msgstr "留空 = 全局 (*.*)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Empty = role attributes"
+msgstr "留空 = 角色属性"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty cell"
@@ -5341,6 +5453,10 @@ msgid "Filter by type"
 msgstr "按类型筛选"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Filter by user, host, database, or query…"
+msgstr "按用户、主机、数据库或查询筛选…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Filter conditions"
 msgstr "筛选条件"
 
@@ -5539,6 +5655,10 @@ msgstr "前端依赖"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Frontend Dev Dependencies"
 msgstr "前端开发依赖"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Full SQL"
+msgstr "完整 SQL"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Fullscreen"
@@ -5884,6 +6004,10 @@ msgstr "用于计算每日计划的 IANA 时区。"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Icon"
 msgstr "图标"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "ID"
+msgstr "ID"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "If exists"
@@ -6714,6 +6838,10 @@ msgid "Loading schemas..."
 msgstr "加载模式中..."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Loading server sessions…"
+msgstr "正在加载服务器会话…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Loading trigger definition..."
 msgstr ""
 
@@ -6769,6 +6897,10 @@ msgstr "位置"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock node positions"
 msgstr "锁定节点位置"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Lock now"
+msgstr "立即锁定"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock query"
@@ -6899,6 +7031,10 @@ msgid "Mask sensitive columns"
 msgstr "掩码敏感列"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Masked column(s) {columns} can't be edited by typing — reveal them first"
+msgstr "已遮蔽的列 {columns} 不能通过输入编辑 — 请先显示"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Match {current} of {total}"
 msgstr "第 {current} 个匹配项，共 {total} 个"
 
@@ -6967,8 +7103,8 @@ msgid "Maximum"
 msgstr "最大值"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Maximum number of PostgreSQL connections kept in the pool."
-msgstr "连接池中保留的 PostgreSQL 连接最大数量。"
+#~ msgid "Maximum number of PostgreSQL connections kept in the pool."
+#~ msgstr "连接池中保留的 PostgreSQL 连接最大数量。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Maximum number of query history entries stored per connection."
@@ -7015,8 +7151,8 @@ msgid "Metric"
 msgstr "指标"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Migration continues even after you close this window."
-msgstr "即使关闭此窗口，迁移仍会继续。"
+#~ msgid "Migration continues even after you close this window."
+#~ msgstr "即使关闭此窗口，迁移仍会继续。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Min"
@@ -7119,12 +7255,28 @@ msgid "Move \"{name}\""
 msgstr "移动“{name}”"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column left"
+msgstr "将列左移"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column right"
+msgstr "将列右移"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move down"
 msgstr "下移"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move Down"
 msgstr "下移"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field down"
+msgstr "将字段下移"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field up"
+msgstr "将字段上移"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move panel"
@@ -7411,6 +7563,10 @@ msgid "No active session. Please select a connection."
 msgstr "无活动会话。请选择一个连接。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "No active sessions found."
+msgstr "未找到活动会话。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No backup yet."
 msgstr "尚无备份。"
 
@@ -7467,8 +7623,8 @@ msgstr "无匹配 \"{query}\" 的连接"
 #~ msgstr "无匹配 \"{search}\" 的连接"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "No connections to review."
-msgstr "没有需要查看的连接。"
+#~ msgid "No connections to review."
+#~ msgstr "没有需要查看的连接。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No contexts available"
@@ -7881,6 +8037,10 @@ msgstr "节点详情已复制到剪贴板"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Nodes"
 msgstr "节点数"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "NOLOGIN"
+msgstr "NOLOGIN"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "None"
@@ -8406,6 +8566,10 @@ msgid "Optional proxy password. Stored in the OS keychain, never in config.json.
 msgstr "可选的代理密码。保存在系统钥匙串中，不会写入 config.json。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes."
+msgstr "可选：创建后立即授予的初始权限。选择数据库，或留空以配置角色属性。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
 msgstr "可选：创建后立即授予的初始权限。选择一个数据库，或留空以全局授予。"
 
@@ -8836,8 +9000,8 @@ msgid "POINT(30 40)"
 msgstr "POINT(30 40)"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Pool Max Size"
-msgstr "连接池最大大小"
+#~ msgid "Pool Max Size"
+#~ msgstr "连接池最大大小"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Pooler mode"
@@ -8985,6 +9149,10 @@ msgstr "上一页"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Primary Key"
 msgstr "主键"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Primary key column(s) {columns} can't be edited by typing"
+msgstr "主键列 {columns} 不能通过输入编辑"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "primary key not in the result"
@@ -9227,6 +9395,10 @@ msgid "Read through a subquery or CTE."
 msgstr "通过子查询或 CTE 读取。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Read-only connection"
+msgstr "只读连接"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Read-only connections"
 msgstr "只读连接"
 
@@ -9427,6 +9599,10 @@ msgid "Reload plugins"
 msgstr "重新加载插件"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Remember table layout"
+msgstr "记住表格布局"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Remind Me Later"
 msgstr "稍后提醒我"
 
@@ -9537,8 +9713,8 @@ msgid "Report a plugin issue"
 msgstr "报告插件问题"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report an issue"
-msgstr "报告问题"
+#~ msgid "Report an issue"
+#~ msgstr "报告问题"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Report an Issue…"
@@ -9553,12 +9729,12 @@ msgid "report it on GitHub."
 msgstr "请在 GitHub 上反馈。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report this gap"
-msgstr "报告此问题"
+#~ msgid "Report this gap"
+#~ msgstr "报告此问题"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Reported"
-msgstr "已报告"
+#~ msgid "Reported"
+#~ msgstr "已报告"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Requests to configured AI providers. Per-provider overrides can still customize or disable."
@@ -9610,6 +9786,10 @@ msgstr "重置列顺序"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset column widths"
 msgstr "重置列宽"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Reset layout"
+msgstr "重置布局"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset to default"
@@ -9702,6 +9882,10 @@ msgstr "恢复数据库"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore editor"
 msgstr "恢复编辑器"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Restore hidden columns, column widths, sort order, and structured filters when reopening a table."
+msgstr "重新打开表格时恢复隐藏列、列宽、排序和结构化筛选条件。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore into a new or empty database. Existing databases are never overwritten."
@@ -9808,8 +9992,8 @@ msgid "Review & adjust"
 msgstr "查看并调整"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Review connections"
-msgstr "查看连接"
+#~ msgid "Review connections"
+#~ msgstr "查看连接"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Review connections from {source}"
@@ -9834,6 +10018,18 @@ msgstr "撤销 {account} 在 {scope} 上的 {privileges} 权限？"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Revoke privileges"
 msgstr "撤销权限"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "role attributes"
+msgstr "角色属性"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Role attributes (Global)"
+msgstr "角色属性 (全局)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Roll back and lock"
+msgstr "回滚并锁定"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Rollback"
@@ -10130,6 +10326,14 @@ msgid "Run Statement"
 msgstr "运行当前语句"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run Statement and Move to Next"
+msgstr "运行当前语句并移到下一句"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run statement and move to next (in editor)"
+msgstr "运行当前语句并移到下一句（编辑器中）"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Run statement on line {line}"
 msgstr "运行第 {line} 行的语句"
 
@@ -10358,8 +10562,16 @@ msgid "Scheduled database content backups run while Tabularis is open. (A superv
 msgstr "数据库内容定时备份仅在 Tabularis 打开时运行。（受监管的系统服务计划在下一个里程碑提供。）"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "schema"
+msgstr "模式"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema"
 msgstr "模式"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SCHEMA {schema}"
+msgstr "模式 {schema}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema name"
@@ -10392,6 +10604,10 @@ msgstr "模式"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Scope dump to a specific schema (optional for PostgreSQL)."
 msgstr "将转储限定在指定模式（PostgreSQL 可不填）。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Scope type"
+msgstr "作用域类型"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Screenshots (open externally)"
@@ -10815,6 +11031,10 @@ msgid "Server folder path. Backups are written on the Tabularis host; the manual
 msgstr "服务器文件夹路径。备份会写入 Tabularis 主机；手动执行时还会在浏览器中下载一份副本。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Server Sessions"
+msgstr "服务器会话"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Server version"
 msgstr "服务器版本"
 
@@ -10825,6 +11045,10 @@ msgstr "服务器管理的更新"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Service"
 msgstr "Service"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Session #{id} — Current Statement"
+msgstr "会话 #{id} — 当前语句"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Session timezone sent to MySQL after connect."
@@ -11516,6 +11740,10 @@ msgid "Startup Script"
 msgstr "启动脚本"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "State"
+msgstr "状态"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Static"
 msgstr "固定"
 
@@ -11675,6 +11903,10 @@ msgid "Summary copied, with literal values hidden."
 msgstr "已复制摘要，字面值已隐藏。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SUPERUSER"
+msgstr "SUPERUSER"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Support on GitHub Sponsors"
 msgstr "在 GitHub Sponsors 上支持我们"
 
@@ -11683,36 +11915,36 @@ msgid "Support the Development"
 msgstr "支持开发"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch"
-msgstr "切换"
+#~ msgid "Switch"
+#~ msgstr "切换"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
-msgstr "将 {name} 切回内置 PostgreSQL 驱动？如果当前已连接，将断开连接并使用内置驱动重新打开。"
+#~ msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
+#~ msgstr "将 {name} 切回内置 PostgreSQL 驱动？如果当前已连接，将断开连接并使用内置驱动重新打开。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
-msgstr "将 {name} 切换到 PostgreSQL 插件？如果当前已连接，将断开连接并使用插件重新打开。"
+#~ msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
+#~ msgstr "将 {name} 切换到 PostgreSQL 插件？如果当前已连接，将断开连接并使用插件重新打开。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
-msgstr "将 {name} 切换到 PostgreSQL 插件？存储在密钥链中的连接字符串不会被带过来 —您需要重新输入才能重新连接。"
+#~ msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
+#~ msgstr "将 {name} 切换到 PostgreSQL 插件？存储在密钥链中的连接字符串不会被带过来 —您需要重新输入才能重新连接。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch & re-enter later"
-msgstr "切换并稍后重新输入"
+#~ msgid "Switch & re-enter later"
+#~ msgstr "切换并稍后重新输入"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back"
-msgstr "切回"
+#~ msgid "Switch back"
+#~ msgstr "切回"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in"
-msgstr "切回内置驱动"
+#~ msgid "Switch back to built-in"
+#~ msgstr "切回内置驱动"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in?"
-msgstr "切回内置驱动？"
+#~ msgid "Switch back to built-in?"
+#~ msgstr "切回内置驱动？"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch Connection"
@@ -11731,12 +11963,12 @@ msgid "Switch to Horizontal Layout"
 msgstr "切换到水平布局"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin"
-msgstr "切换到插件"
+#~ msgid "Switch to plugin"
+#~ msgstr "切换到插件"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin?"
-msgstr "切换到插件？"
+#~ msgid "Switch to plugin?"
+#~ msgstr "切换到插件？"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch to SQL WHERE input"
@@ -11747,8 +11979,8 @@ msgid "Switch to Vertical Layout"
 msgstr "切换到垂直布局"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switched {name} to the PostgreSQL plugin."
-msgstr "已将 {name} 切换到 PostgreSQL 插件。"
+#~ msgid "Switched {name} to the PostgreSQL plugin."
+#~ msgstr "已将 {name} 切换到 PostgreSQL 插件。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "System"
@@ -11937,6 +12169,18 @@ msgid "Temp or Sort Ops"
 msgstr "临时或排序操作"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate"
+msgstr "终止"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate server session?"
+msgstr "终止服务器会话？"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate session #{id} (user: {user})? Its current query and connection will be forcefully closed."
+msgstr "终止会话 #{id}（用户：{user}）？其当前查询和连接将被强制关闭。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Test"
 msgstr "测试"
 
@@ -11961,8 +12205,8 @@ msgid "Test stopped by user"
 msgstr "测试已被用户停止"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Testing connection…"
-msgstr "正在测试连接…"
+#~ msgid "Testing connection…"
+#~ msgstr "正在测试连接…"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Testing..."
@@ -12129,16 +12373,16 @@ msgid "The plugin process could not be launched. Check the error details below."
 msgstr "无法启动插件进程。请参阅下面的错误详细信息。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
-msgstr "PostgreSQL 插件无法下载 —下次启动时会重试。如果持续出现，请检查您的连接或网络。"
+#~ msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
+#~ msgstr "PostgreSQL 插件无法下载 —下次启动时会重试。如果持续出现，请检查您的连接或网络。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
-msgstr "PostgreSQL 插件未启动：{error}。这与 {name} 无关 —未尝试连接。"
+#~ msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "PostgreSQL 插件未启动：{error}。这与 {name} 无关 —未尝试连接。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
-msgstr "PostgreSQL 插件未启动。这与 {name} 无关 —未尝试连接。"
+#~ msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "PostgreSQL 插件未启动。这与 {name} 无关 —未尝试连接。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The provider registry is unavailable. Installed providers remain available."
@@ -12171,6 +12415,10 @@ msgstr "查询未获准执行。"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The quick brown fox jumps over the lazy dog"
 msgstr "The quick brown fox jumps over the lazy dog"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The reference system (SRID) of this column could not be read, so its type cannot be changed."
+msgstr "无法读取此列的参考系 (SRID)，因此无法更改其类型。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The result has no column \"{column}\". Pick another column."
@@ -12267,6 +12515,10 @@ msgstr "目标连接为只读。"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The target table does not exist. Tables are never created by a transfer."
 msgstr "目标表不存在。传输不会创建表。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The value \"{value}\" doesn't fit the type of column(s) {columns}"
+msgstr "值“{value}”与列 {columns} 的类型不匹配"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The value is copied unchanged."
@@ -12441,6 +12693,14 @@ msgid "This independent snapshot controls SQL colors instead of the legacy named
 msgstr "此独立快照代替旧版别名控制 SQL 颜色。更改会先预览，保存时会检查原始修订版本。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is a production connection. Writes still ask for confirmation."
+msgstr "这是生产连接。写入仍会要求确认。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is Tabularis's own session. Interrupting it may disrupt the current connection."
+msgstr "这是 Tabularis 自身的会话。中断它可能会影响当前连接。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This JSON viewer session expired. Return to the source and open it again."
 msgstr "此 JSON 查看器会话已过期。请返回来源并重新打开。"
 
@@ -12517,6 +12777,10 @@ msgid "This release is incompatible or does not have exactly one universal asset
 msgstr "此版本不兼容，或未提供唯一的通用资源包。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This result can't be edited ({reason})"
+msgstr "此结果无法编辑（{reason}）"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This routine takes no parameters. The invocation script will open in the editor."
 msgstr "此例程没有参数。调用脚本将在编辑器中打开。"
 
@@ -12543,6 +12807,10 @@ msgstr "此语句没有 WHERE 子句，将影响表中的所有行。此操作�
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This step accounts for a large share of the total execution time."
 msgstr "该步骤占用了总执行时间的很大一部分。"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This table has unsaved edits. Loading new rows will discard them."
+msgstr "此表有未保存的更改。加载新行会将其放弃。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This table was not found in the database. Its notes are kept."
@@ -12887,12 +13155,12 @@ msgid "Try again"
 msgstr "重试"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
-msgstr "试试新的 PostgreSQL 插件 —内置 PostgreSQL 驱动正在退役（暂定 {date}）。插件功能相同且更新更快。"
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
+#~ msgstr "试试新的 PostgreSQL 插件 —内置 PostgreSQL 驱动正在退役（暂定 {date}）。插件功能相同且更新更快。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
-msgstr "试试新的 PostgreSQL 插件 —内置 PostgreSQL 驱动正在退役。插件功能相同且更新更快。"
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
+#~ msgstr "试试新的 PostgreSQL 插件 —内置 PostgreSQL 驱动正在退役。插件功能相同且更新更快。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Turn on the global proxy. Individual scopes below must also be checked for traffic to use it."
@@ -13234,6 +13502,10 @@ msgid "Used when an MCP tool call does not specify output_format. JSON preserves
 msgstr "当 MCP 工具调用未指定 output_format 时使用。JSON 保持兼容性；TOON 可以减少令牌用量。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "User"
+msgstr "用户"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "username"
 msgstr "用户名"
 
@@ -13254,12 +13526,12 @@ msgid "Users & Privileges"
 msgstr "用户与权限"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses a connection string, not yet supported by the plugin"
-msgstr "使用连接字符串，插件尚不支持"
+#~ msgid "Uses a connection string, not yet supported by the plugin"
+#~ msgstr "使用连接字符串，插件尚不支持"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses SSL/TLS, not yet supported by the plugin"
-msgstr "使用 SSL/TLS，插件尚不支持"
+#~ msgid "Uses SSL/TLS, not yet supported by the plugin"
+#~ msgstr "使用 SSL/TLS，插件尚不支持"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Uses your OS default font"
@@ -13306,6 +13578,14 @@ msgstr "值"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Value (e.g. 'text' or 123)"
 msgstr "值（例如 'text' 或 123）"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for {count} selected cells in column(s) {columns}"
+msgstr "所选 {count} 个单元格的值（列：{columns}）"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for column {column}"
+msgstr "列 {column} 的值"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Values"
@@ -13578,6 +13858,10 @@ msgstr "在此编写 Markdown..."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Writes only"
 msgstr "仅写入"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open."
+msgstr "写入仅在此窗口有效。已保存的连接仍为只读。时间结束后会关闭额外的会话，除非仍有查询或事务未结束。"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "X axis"

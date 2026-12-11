@@ -96,7 +96,7 @@ export function LocalizationTab() {
                     translationUrl && (
                         <a
                             href={translationUrl.href}
-                            className="text-sm text-accent-primary hover:underline"
+                            className="text-sm text-accent hover:underline"
                         >
                             {inContext ? t`Exit translation mode` : t`Translate in context`}
                         </a>

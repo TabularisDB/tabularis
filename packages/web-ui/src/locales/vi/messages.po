@@ -283,8 +283,16 @@ msgid "{migrated} of {total} migrated"
 msgstr "Đã chuyển {migrated}/{total}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — a query or transaction is still open, lock is waiting"
+msgstr "{name} — truy vấn hoặc giao dịch vẫn đang mở, khóa đang chờ"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} — read-only mode"
 msgstr "{name} — chỉ đọc"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "{name} — writes allowed ({time})"
+msgstr "{name} — được phép ghi ({time})"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "{name} (unsaved changes)"
@@ -375,8 +383,20 @@ msgid "⚠️ AI Provider not configured. Please go to Settings > AI."
 msgstr "⚠️ Chưa cấu hình nhà cung cấp AI. Hãy vào Cài đặt > AI."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "1 minute"
+msgstr "1 phút"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "12 h"
 msgstr "12 giờ"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "15 minutes"
+msgstr "15 phút"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "5 minutes"
+msgstr "5 phút"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "6 h"
@@ -451,6 +471,10 @@ msgid "A restart is required to apply changes."
 msgstr "Cần khởi động lại để áp dụng thay đổi."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock."
+msgstr "Một truy vấn đang chạy hoặc giao dịch đang mở giữ quyền ghi. Hãy dừng truy vấn hoặc hoàn tác giao dịch để khóa."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "A scatter plot needs a numeric X axis"
 msgstr "Biểu đồ phân tán cần trục X là số"
 
@@ -503,6 +527,10 @@ msgid "Action for all:"
 msgstr "Áp dụng cho tất cả:"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Actions"
+msgstr "Thao tác"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgctxt "aiActivity"
 msgid "Actions"
 msgstr "Thao tác"
@@ -523,6 +551,10 @@ msgstr "Đường cơ sở đang chọn"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active database"
 msgstr "Cơ sở dữ liệu đang dùng"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Active only"
+msgstr "Chỉ đang hoạt động"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Active queries and connections through this plugin will be interrupted."
@@ -817,8 +849,16 @@ msgid "Allow SSH password/PIN prompt"
 msgstr "Cho phép hỏi mật khẩu/PIN SSH"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes"
+msgstr "Cho phép ghi"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Allow writes from MCP"
 msgstr "Cho phép ghi từ MCP"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Allow writes temporarily"
+msgstr "Cho phép ghi tạm thời"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Already exists"
@@ -995,10 +1035,12 @@ msgid "Are you sure you want to delete {count} selected connection(s)?"
 msgstr "Bạn có chắc muốn xóa {count} kết nối đã chọn?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
+msgid ""
+"Are you sure you want to delete column \"{column}\" from table \"{table}\"?\n"
 "\n"
 "WARNING: This will permanently delete all data in this column. This action cannot be undone."
-msgstr "Bạn có chắc muốn xóa cột \"{column}\" khỏi bảng \"{table}\"?\n"
+msgstr ""
+"Bạn có chắc muốn xóa cột \"{column}\" khỏi bảng \"{table}\"?\n"
 "\n"
 "CẢNH BÁO: Toàn bộ dữ liệu trong cột này sẽ bị xóa vĩnh viễn. Không thể hoàn tác thao tác này."
 
@@ -1043,9 +1085,11 @@ msgid "Are you sure you want to drop view \"{view}\"?"
 msgstr "Bạn có chắc muốn xóa view \"{view}\"?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Are you sure you want to import \"{file}\"?\n"
+msgid ""
+"Are you sure you want to import \"{file}\"?\n"
 "This may overwrite existing data."
-msgstr "Bạn có chắc muốn nhập \"{file}\"?\n"
+msgstr ""
+"Bạn có chắc muốn nhập \"{file}\"?\n"
 "Thao tác này có thể ghi đè dữ liệu hiện có."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
@@ -1286,6 +1330,10 @@ msgid "Blocked by a disabled cell"
 msgstr "Bị chặn bởi một ô đã tắt"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Blocked on read-only connections"
+msgstr "Bị chặn trên kết nối chỉ đọc"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Boolean"
 msgstr "Boolean"
 
@@ -1398,6 +1446,10 @@ msgid "Call timeout"
 msgstr "Thời gian chờ mỗi lời gọi"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Can log in (LOGIN)"
+msgstr "Cho phép đăng nhập (LOGIN)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "cancel"
 msgstr "hủy"
 
@@ -1410,8 +1462,20 @@ msgid "Cancel in-progress backup"
 msgstr "Hủy bản sao lưu đang chạy"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel query"
+msgstr "Hủy truy vấn"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel running query?"
+msgstr "Hủy truy vấn đang chạy?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancel save as profile"
 msgstr "Hủy lưu thành hồ sơ"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Cancel the active query on session #{id} (user: {user})? The session itself will remain open."
+msgstr "Hủy truy vấn đang hoạt động trên phiên #{id} (người dùng: {user})? Bản thân phiên vẫn được giữ mở."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Cancelled"
@@ -1802,6 +1866,10 @@ msgid "Client"
 msgstr "Client"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Client Host"
+msgstr "Máy khách"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Client-observed timings from queries executed in Tabularis ({executions} in window, {stored}/{maxStored} retained)."
 msgstr "Thời gian quan sát phía client từ các truy vấn chạy trong Tabularis ({executions} trong khung, lưu {stored}/{maxStored})."
 
@@ -1992,6 +2060,14 @@ msgstr "Thống kê cột"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Column usage"
 msgstr "Nơi sử dụng cột"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} take a value of their own and can't be edited by typing"
+msgstr "Cột {columns} có giá trị riêng nên không thể chỉnh sửa bằng cách gõ"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Column(s) {columns} use a coordinate system (SRID) and can't be edited by typing"
+msgstr "Các cột {columns} dùng hệ tọa độ (SRID) và không thể chỉnh sửa bằng cách nhập"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "columns"
@@ -2283,8 +2359,8 @@ msgid "Connection string example"
 msgstr "Ví dụ connection string"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
-msgstr "Connection string đang lưu trong keychain và sẽ không được chuyển theo — bạn sẽ phải nhập lại sau khi chuyển."
+#~ msgid "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating."
+#~ msgstr "Connection string đang lưu trong keychain và sẽ không được chuyển theo — bạn sẽ phải nhập lại sau khi chuyển."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection test failed"
@@ -2305,6 +2381,14 @@ msgstr "Cần nhập connection URI"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Connection URIs must be saved in the OS keychain. Enable “Save passwords in Keychain” to continue."
 msgstr "Connection URI phải được lưu trong keychain của hệ điều hành. Bật “Lưu mật khẩu vào Keychain” để tiếp tục."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password)"
+msgstr "Đã sao chép URL kết nối (không có mật khẩu)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Connection URL copied (without the password). The {tunnel} tunnel is not part of the URL: it points at the database as the tunnel reaches it."
+msgstr "Đã sao chép URL kết nối (không có mật khẩu). Đường hầm {tunnel} không nằm trong URL: URL trỏ tới cơ sở dữ liệu như đường hầm truy cập."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "connections"
@@ -2438,6 +2522,10 @@ msgstr ""
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as `column`"
 msgstr "Sao chép dạng `column`"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Copy as Connection URL"
+msgstr "Sao chép dưới dạng URL kết nối"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Copy as HTML table"
@@ -2584,6 +2672,10 @@ msgid "Could not be read"
 msgstr "Không đọc được"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Could not copy the connection URL"
+msgstr "Không thể sao chép URL kết nối"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Could not copy the summary."
 msgstr "Không sao chép được tóm tắt."
 
@@ -2640,12 +2732,12 @@ msgid "Couldn't check which connections use this profile. Try again."
 msgstr "Không kiểm tra được kết nối nào đang dùng hồ sơ này. Hãy thử lại."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} using the plugin: {error}"
-msgstr "Không kết nối được tới {name} bằng plugin: {error}"
+#~ msgid "Couldn't connect to {name} using the plugin: {error}"
+#~ msgstr "Không kết nối được tới {name} bằng plugin: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
-msgstr "Không kết nối được tới {name} bằng cả hai driver: {error}. Đây không phải lỗi của plugin — kết nối vẫn được giữ ở plugin."
+#~ msgid "Couldn't connect to {name} with either driver: {error}. Not a plugin problem — the switch to the plugin was kept."
+#~ msgstr "Không kết nối được tới {name} bằng cả hai driver: {error}. Đây không phải lỗi của plugin — kết nối vẫn được giữ ở plugin."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Couldn't copy the cell source to the clipboard"
@@ -2680,12 +2772,12 @@ msgid "Couldn't submit the decision: {error}"
 msgstr "Không thể gửi quyết định: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} back to the built-in driver: {error}"
-msgstr "Không chuyển được {name} về driver tích hợp sẵn: {error}"
+#~ msgid "Couldn't switch {name} back to the built-in driver: {error}"
+#~ msgstr "Không chuyển được {name} về driver tích hợp sẵn: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Couldn't switch {name} to the plugin: {error}"
-msgstr "Không chuyển được {name} sang plugin: {error}"
+#~ msgid "Couldn't switch {name} to the plugin: {error}"
+#~ msgstr "Không chuyển được {name} sang plugin: {error}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Count"
@@ -2887,6 +2979,10 @@ msgid "Current results"
 msgstr ""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Current Statement"
+msgstr "Câu lệnh hiện tại"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Current version"
 msgstr "Phiên bản hiện tại"
 
@@ -3009,6 +3105,10 @@ msgstr "cơ sở dữ liệu"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database"
 msgstr "Cơ sở dữ liệu"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "DATABASE {database}"
+msgstr "CƠ SỞ DỮ LIỆU {database}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Database / schema"
@@ -3501,6 +3601,14 @@ msgid "Discard Changes"
 msgstr "Bỏ thay đổi"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard Edits"
+msgstr "Bỏ thay đổi"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Discard unsaved edits?"
+msgstr "Bỏ các thay đổi chưa lưu?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Discard unsaved file changes?"
 msgstr "Bỏ các thay đổi chưa lưu?"
 
@@ -3989,6 +4097,10 @@ msgstr ""
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty = global (*.*)"
 msgstr "Để trống = toàn cục (*.*)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Empty = role attributes"
+msgstr "Trống = thuộc tính vai trò"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Empty cell"
@@ -5040,6 +5152,10 @@ msgid "Filter by type"
 msgstr "Lọc theo loại"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Filter by user, host, database, or query…"
+msgstr "Lọc theo người dùng, máy chủ, cơ sở dữ liệu hoặc truy vấn…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Filter conditions"
 msgstr "Điều kiện lọc"
 
@@ -5238,6 +5354,10 @@ msgstr "Dependency frontend"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Frontend Dev Dependencies"
 msgstr "Dev dependency frontend"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Full SQL"
+msgstr "SQL đầy đủ"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Fullscreen"
@@ -5574,6 +5694,10 @@ msgstr "Múi giờ IANA dùng để tính lịch chạy hằng ngày."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Icon"
 msgstr "Biểu tượng"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "ID"
+msgstr "ID"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "If exists"
@@ -6379,6 +6503,10 @@ msgid "Loading schemas..."
 msgstr "Đang tải schema..."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Loading server sessions…"
+msgstr "Đang tải các phiên máy chủ…"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Loading trigger definition..."
 msgstr "Đang tải định nghĩa trigger..."
 
@@ -6434,6 +6562,10 @@ msgstr "Vị trí"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock node positions"
 msgstr "Khóa vị trí các node"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Lock now"
+msgstr "Khóa ngay"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Lock query"
@@ -6560,6 +6692,10 @@ msgid "Mask sensitive columns"
 msgstr "Che các cột nhạy cảm"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Masked column(s) {columns} can't be edited by typing — reveal them first"
+msgstr "Không thể chỉnh sửa cột được che {columns} bằng cách gõ — hãy hiển thị trước"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Match {current} of {total}"
 msgstr "Kết quả khớp {current}/{total}"
 
@@ -6628,8 +6764,8 @@ msgid "Maximum"
 msgstr "Tối đa"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Maximum number of PostgreSQL connections kept in the pool."
-msgstr "Số kết nối PostgreSQL tối đa được giữ trong pool."
+#~ msgid "Maximum number of PostgreSQL connections kept in the pool."
+#~ msgstr "Số kết nối PostgreSQL tối đa được giữ trong pool."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Maximum number of query history entries stored per connection."
@@ -6676,8 +6812,8 @@ msgid "Metric"
 msgstr "Chỉ số"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Migration continues even after you close this window."
-msgstr "Quá trình chuyển vẫn tiếp tục kể cả khi bạn đóng cửa sổ này."
+#~ msgid "Migration continues even after you close this window."
+#~ msgstr "Quá trình chuyển vẫn tiếp tục kể cả khi bạn đóng cửa sổ này."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Min"
@@ -6774,12 +6910,28 @@ msgid "Move \"{name}\""
 msgstr "Chuyển \"{name}\""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column left"
+msgstr "Di chuyển cột sang trái"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move column right"
+msgstr "Di chuyển cột sang phải"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move down"
 msgstr "Di chuyển xuống"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move Down"
 msgstr "Chuyển xuống"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field down"
+msgstr "Di chuyển trường xuống dưới"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Move field up"
+msgstr "Di chuyển trường lên trên"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Move panel"
@@ -7062,6 +7214,10 @@ msgid "No active session. Please select a connection."
 msgstr "Không có phiên nào đang hoạt động. Hãy chọn một kết nối."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "No active sessions found."
+msgstr "Không tìm thấy phiên nào đang hoạt động."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No backup yet."
 msgstr "Chưa có bản sao lưu nào."
 
@@ -7114,8 +7270,8 @@ msgid "No connections match \"{query}\""
 msgstr "Không có kết nối nào khớp với \"{query}\""
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "No connections to review."
-msgstr "Không có kết nối nào cần xem lại."
+#~ msgid "No connections to review."
+#~ msgstr "Không có kết nối nào cần xem lại."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "No contexts available"
@@ -7512,6 +7668,10 @@ msgstr "Đã sao chép chi tiết nút vào khay nhớ tạm"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Nodes"
 msgstr "Số node"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "NOLOGIN"
+msgstr "NOLOGIN"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "None"
@@ -8007,6 +8167,10 @@ msgid "Optional proxy password. Stored in the OS keychain, never in config.json.
 msgstr "Mật khẩu proxy (không bắt buộc). Được lưu trong keychain của hệ điều hành, không bao giờ lưu trong config.json."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes."
+msgstr "Tùy chọn: quyền ban đầu được cấp ngay sau khi tạo. Chọn cơ sở dữ liệu hoặc để trống cho thuộc tính vai trò."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
 msgstr "Không bắt buộc: các quyền được cấp ngay sau khi tạo. Chọn một cơ sở dữ liệu, hoặc để trống để cấp quyền toàn cục."
 
@@ -8411,8 +8575,8 @@ msgid "POINT(30 40)"
 msgstr "POINT(30 40)"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Pool Max Size"
-msgstr "Kích thước pool tối đa"
+#~ msgid "Pool Max Size"
+#~ msgstr "Kích thước pool tối đa"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Pooler mode"
@@ -8556,6 +8720,10 @@ msgstr "Trang trước"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Primary Key"
 msgstr "Khóa chính"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Primary key column(s) {columns} can't be edited by typing"
+msgstr "Không thể chỉnh sửa cột khóa chính {columns} bằng cách gõ"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "primary key not in the result"
@@ -8798,6 +8966,10 @@ msgid "Read through a subquery or CTE."
 msgstr "Được đọc qua truy vấn con hoặc CTE."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Read-only connection"
+msgstr "Kết nối chỉ đọc"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Read-only connections"
 msgstr "Kết nối chỉ đọc"
 
@@ -8998,6 +9170,10 @@ msgid "Reload plugins"
 msgstr "Tải lại plugin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Remember table layout"
+msgstr "Ghi nhớ bố cục bảng"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Remind Me Later"
 msgstr "Nhắc tôi sau"
 
@@ -9108,8 +9284,8 @@ msgid "Report a plugin issue"
 msgstr "Báo lỗi plugin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report an issue"
-msgstr "Báo lỗi"
+#~ msgid "Report an issue"
+#~ msgstr "Báo lỗi"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Report an Issue…"
@@ -9124,12 +9300,12 @@ msgid "report it on GitHub."
 msgstr "hãy báo trên GitHub."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Report this gap"
-msgstr "Báo thiếu sót này"
+#~ msgid "Report this gap"
+#~ msgstr "Báo thiếu sót này"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Reported"
-msgstr "Đã báo"
+#~ msgid "Reported"
+#~ msgstr "Đã báo"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Requests to configured AI providers. Per-provider overrides can still customize or disable."
@@ -9170,6 +9346,10 @@ msgstr "Đặt lại thứ tự cột"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset column widths"
 msgstr ""
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Reset layout"
+msgstr "Đặt lại bố cục"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Reset to default"
@@ -9262,6 +9442,10 @@ msgstr "Khôi phục cơ sở dữ liệu"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore editor"
 msgstr "Hiện lại trình soạn thảo"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Restore hidden columns, column widths, sort order, and structured filters when reopening a table."
+msgstr "Khôi phục các cột đã ẩn, độ rộng cột, thứ tự sắp xếp và bộ lọc có cấu trúc khi mở lại bảng."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Restore into a new or empty database. Existing databases are never overwritten."
@@ -9368,8 +9552,8 @@ msgid "Review & adjust"
 msgstr "Xem lại và điều chỉnh"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Review connections"
-msgstr "Xem lại các kết nối"
+#~ msgid "Review connections"
+#~ msgstr "Xem lại các kết nối"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Review connections from {source}"
@@ -9394,6 +9578,18 @@ msgstr "Thu hồi {privileges} của {account} trên {scope}?"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Revoke privileges"
 msgstr "Thu hồi quyền"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "role attributes"
+msgstr "thuộc tính vai trò"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Role attributes (Global)"
+msgstr "Thuộc tính vai trò (Toàn cục)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Roll back and lock"
+msgstr "Hoàn tác và khóa"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Rollback"
@@ -9680,6 +9876,14 @@ msgid "Run Statement"
 msgstr "Chạy câu lệnh"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run Statement and Move to Next"
+msgstr "Chạy câu lệnh và chuyển đến câu tiếp theo"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Run statement and move to next (in editor)"
+msgstr "Chạy câu lệnh và chuyển đến câu tiếp theo (trong trình soạn thảo)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Run statement on line {line}"
 msgstr "Chạy câu lệnh ở dòng {line}"
 
@@ -9908,8 +10112,16 @@ msgid "Scheduled database content backups run while Tabularis is open. (A superv
 msgstr "Sao lưu dữ liệu theo lịch chỉ chạy khi Tabularis đang mở. (Dịch vụ hệ thống chạy nền dự kiến có ở mốc phát triển tiếp theo)."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "schema"
+msgstr "lược đồ"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema"
 msgstr "Schema"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SCHEMA {schema}"
+msgstr "LƯỢC ĐỒ {schema}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Schema name"
@@ -9938,6 +10150,10 @@ msgstr "Schema"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Scope dump to a specific schema (optional for PostgreSQL)."
 msgstr "Chỉ dump một schema cụ thể (không bắt buộc, dành cho PostgreSQL)."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Scope type"
+msgstr "Loại phạm vi"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Screenshots (open externally)"
@@ -10353,6 +10569,10 @@ msgid "Server folder path. Backups are written on the Tabularis host; the manual
 msgstr "Đường dẫn thư mục trên máy chủ. Bản sao lưu được ghi trên máy chủ Tabularis; thao tác thủ công còn tải một bản về trình duyệt."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Server Sessions"
+msgstr "Phiên máy chủ"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Server version"
 msgstr "Phiên bản máy chủ"
 
@@ -10363,6 +10583,10 @@ msgstr "Cập nhật do máy chủ quản lý"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Service"
 msgstr "Service"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Session #{id} — Current Statement"
+msgstr "Phiên #{id} — Câu lệnh hiện tại"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Session timezone sent to MySQL after connect."
@@ -11033,6 +11257,10 @@ msgid "Startup Script"
 msgstr "Script khởi động"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "State"
+msgstr "Trạng thái"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Static"
 msgstr "Cố định"
 
@@ -11188,6 +11416,10 @@ msgid "Summary copied, with literal values hidden."
 msgstr "Đã sao chép tóm tắt, các giá trị literal được ẩn."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "SUPERUSER"
+msgstr "SUPERUSER"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Support on GitHub Sponsors"
 msgstr "Ủng hộ trên GitHub Sponsors"
 
@@ -11196,36 +11428,36 @@ msgid "Support the Development"
 msgstr "Ủng hộ phát triển"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch"
-msgstr "Chuyển"
+#~ msgid "Switch"
+#~ msgstr "Chuyển"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
-msgstr "Chuyển {name} về driver PostgreSQL tích hợp sẵn? Nếu kết nối đang mở, nó sẽ bị ngắt và mở lại bằng driver tích hợp sẵn."
+#~ msgid "Switch {name} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver."
+#~ msgstr "Chuyển {name} về driver PostgreSQL tích hợp sẵn? Nếu kết nối đang mở, nó sẽ bị ngắt và mở lại bằng driver tích hợp sẵn."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
-msgstr "Chuyển {name} sang plugin PostgreSQL? Nếu kết nối đang mở, nó sẽ bị ngắt và mở lại bằng plugin."
+#~ msgid "Switch {name} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin."
+#~ msgstr "Chuyển {name} sang plugin PostgreSQL? Nếu kết nối đang mở, nó sẽ bị ngắt và mở lại bằng plugin."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
-msgstr "Chuyển {name} sang plugin PostgreSQL? Connection string của kết nối này đang lưu trong keychain và sẽ không được chuyển sang plugin — bạn sẽ phải nhập lại để kết nối."
+#~ msgid "Switch {name} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect."
+#~ msgstr "Chuyển {name} sang plugin PostgreSQL? Connection string của kết nối này đang lưu trong keychain và sẽ không được chuyển sang plugin — bạn sẽ phải nhập lại để kết nối."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch & re-enter later"
-msgstr "Chuyển và nhập lại sau"
+#~ msgid "Switch & re-enter later"
+#~ msgstr "Chuyển và nhập lại sau"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back"
-msgstr "Quay lại"
+#~ msgid "Switch back"
+#~ msgstr "Quay lại"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in"
-msgstr "Quay lại driver tích hợp sẵn"
+#~ msgid "Switch back to built-in"
+#~ msgstr "Quay lại driver tích hợp sẵn"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch back to built-in?"
-msgstr "Quay lại driver tích hợp sẵn?"
+#~ msgid "Switch back to built-in?"
+#~ msgstr "Quay lại driver tích hợp sẵn?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch Connection"
@@ -11244,12 +11476,12 @@ msgid "Switch to Horizontal Layout"
 msgstr "Chuyển sang bố cục ngang"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin"
-msgstr "Chuyển sang plugin"
+#~ msgid "Switch to plugin"
+#~ msgstr "Chuyển sang plugin"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switch to plugin?"
-msgstr "Chuyển sang plugin?"
+#~ msgid "Switch to plugin?"
+#~ msgstr "Chuyển sang plugin?"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Switch to SQL WHERE input"
@@ -11260,8 +11492,8 @@ msgid "Switch to Vertical Layout"
 msgstr "Chuyển sang bố cục dọc"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Switched {name} to the PostgreSQL plugin."
-msgstr "Đã chuyển {name} sang plugin PostgreSQL."
+#~ msgid "Switched {name} to the PostgreSQL plugin."
+#~ msgstr "Đã chuyển {name} sang plugin PostgreSQL."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "System"
@@ -11450,6 +11682,18 @@ msgid "Temp or Sort Ops"
 msgstr "Thao tác tạm hoặc sắp xếp"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate"
+msgstr "Ngắt phiên"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate server session?"
+msgstr "Ngắt phiên máy chủ?"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Terminate session #{id} (user: {user})? Its current query and connection will be forcefully closed."
+msgstr "Ngắt phiên #{id} (người dùng: {user})? Truy vấn hiện tại và kết nối của nó sẽ bị đóng cưỡng bức."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Test"
 msgstr "Kiểm tra"
 
@@ -11474,8 +11718,8 @@ msgid "Test stopped by user"
 msgstr "Người dùng đã dừng kiểm tra"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Testing connection…"
-msgstr "Đang kiểm tra kết nối…"
+#~ msgid "Testing connection…"
+#~ msgstr "Đang kiểm tra kết nối…"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Testing..."
@@ -11642,16 +11886,16 @@ msgid "The plugin process could not be launched. Check the error details below."
 msgstr "Không chạy được tiến trình plugin. Xem chi tiết lỗi bên dưới."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
-msgstr "Không tải được plugin PostgreSQL — sẽ thử lại ở lần khởi động sau. Nếu lỗi này cứ lặp lại, hãy kiểm tra kết nối mạng."
+#~ msgid "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening."
+#~ msgstr "Không tải được plugin PostgreSQL — sẽ thử lại ở lần khởi động sau. Nếu lỗi này cứ lặp lại, hãy kiểm tra kết nối mạng."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
-msgstr "Plugin PostgreSQL không khởi động được: {error}. Lỗi này không riêng gì {name} — chưa có kết nối nào được thử."
+#~ msgid "The PostgreSQL plugin didn't start: {error}. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "Plugin PostgreSQL không khởi động được: {error}. Lỗi này không riêng gì {name} — chưa có kết nối nào được thử."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
-msgstr "Plugin PostgreSQL không khởi động được. Lỗi này không riêng gì {name} — chưa có kết nối nào được thử."
+#~ msgid "The PostgreSQL plugin didn't start. This isn't specific to {name} — no connection was attempted."
+#~ msgstr "Plugin PostgreSQL không khởi động được. Lỗi này không riêng gì {name} — chưa có kết nối nào được thử."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The provider registry is unavailable. Installed providers remain available."
@@ -11684,6 +11928,10 @@ msgstr "Truy vấn không được chấp thuận."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The quick brown fox jumps over the lazy dog"
 msgstr "Đường dài mới biết ngựa hay, ở lâu mới biết con người có nhân"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The reference system (SRID) of this column could not be read, so its type cannot be changed."
+msgstr "Không thể đọc hệ thống tham chiếu (SRID) của cột này, nên không thể thay đổi kiểu của nó."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The result has no column \"{column}\". Pick another column."
@@ -11780,6 +12028,10 @@ msgstr "Kết nối đích ở chế độ chỉ đọc."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The target table does not exist. Tables are never created by a transfer."
 msgstr "Bảng đích không tồn tại. Việc chuyển không bao giờ tạo bảng."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "The value \"{value}\" doesn't fit the type of column(s) {columns}"
+msgstr "Giá trị \"{value}\" không khớp với kiểu của cột {columns}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "The value is copied unchanged."
@@ -11954,6 +12206,14 @@ msgid "This independent snapshot controls SQL colors instead of the legacy named
 msgstr "Bản snapshot độc lập này quyết định màu SQL thay cho alias tên cũ. Các thay đổi được xem trước và lưu dựa trên bản gốc."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is a production connection. Writes still ask for confirmation."
+msgstr "Đây là kết nối production. Thao tác ghi vẫn yêu cầu xác nhận."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This is Tabularis's own session. Interrupting it may disrupt the current connection."
+msgstr "Đây là phiên của chính Tabularis. Việc ngắt phiên này có thể ảnh hưởng đến kết nối hiện tại."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This JSON viewer session expired. Return to the source and open it again."
 msgstr "Phiên xem JSON này đã hết hạn. Hãy quay lại nguồn và mở lại."
 
@@ -12030,6 +12290,10 @@ msgid "This release is incompatible or does not have exactly one universal asset
 msgstr "Bản phát hành này không tương thích hoặc không có đúng một tệp dùng chung cho mọi nền tảng."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This result can't be edited ({reason})"
+msgstr "Kết quả này không thể chỉnh sửa ({reason})"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This routine takes no parameters. The invocation script will open in the editor."
 msgstr "Routine này không có tham số. Script gọi routine sẽ được mở trong trình soạn thảo."
 
@@ -12056,6 +12320,10 @@ msgstr "Câu lệnh này sẽ tác động tới mọi dòng trong bảng vì kh
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This step accounts for a large share of the total execution time."
 msgstr "Bước này chiếm phần lớn tổng thời gian thực thi."
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "This table has unsaved edits. Loading new rows will discard them."
+msgstr "Bảng này có thay đổi chưa lưu. Chúng sẽ bị mất khi tải các hàng mới."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "This table was not found in the database. Its notes are kept."
@@ -12391,12 +12659,12 @@ msgid "Try again"
 msgstr "Thử lại"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
-msgstr "Hãy thử plugin PostgreSQL mới — driver PostgreSQL tích hợp sẵn sắp bị ngừng (dự kiến {date}). Plugin có đầy đủ tính năng tương tự và được cập nhật nhanh hơn."
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {date}). The plugin has the same features and gets updates faster."
+#~ msgstr "Hãy thử plugin PostgreSQL mới — driver PostgreSQL tích hợp sẵn sắp bị ngừng (dự kiến {date}). Plugin có đầy đủ tính năng tương tự và được cập nhật nhanh hơn."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
-msgstr "Hãy thử plugin PostgreSQL mới — driver PostgreSQL tích hợp sẵn sắp bị ngừng. Plugin có đầy đủ tính năng tương tự và được cập nhật nhanh hơn."
+#~ msgid "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster."
+#~ msgstr "Hãy thử plugin PostgreSQL mới — driver PostgreSQL tích hợp sẵn sắp bị ngừng. Plugin có đầy đủ tính năng tương tự và được cập nhật nhanh hơn."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Turn on the global proxy. Individual scopes below must also be checked for traffic to use it."
@@ -12729,6 +12997,10 @@ msgid "Used when an MCP tool call does not specify output_format. JSON preserves
 msgstr "Dùng khi lời gọi tool MCP không chỉ định output_format. JSON giữ tương thích; TOON có thể giảm số token sử dụng."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "User"
+msgstr "Người dùng"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "username"
 msgstr "tên đăng nhập"
 
@@ -12749,12 +13021,12 @@ msgid "Users & Privileges"
 msgstr "Người dùng và quyền"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses a connection string, not yet supported by the plugin"
-msgstr "Dùng connection string, plugin chưa hỗ trợ"
+#~ msgid "Uses a connection string, not yet supported by the plugin"
+#~ msgstr "Dùng connection string, plugin chưa hỗ trợ"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
-msgid "Uses SSL/TLS, not yet supported by the plugin"
-msgstr "Dùng SSL/TLS, plugin chưa hỗ trợ"
+#~ msgid "Uses SSL/TLS, not yet supported by the plugin"
+#~ msgstr "Dùng SSL/TLS, plugin chưa hỗ trợ"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Uses your OS default font"
@@ -12801,6 +13073,14 @@ msgstr "Giá trị"
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Value (e.g. 'text' or 123)"
 msgstr "Giá trị (ví dụ 'text' hoặc 123)"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for {count} selected cells in column(s) {columns}"
+msgstr "Giá trị cho {count} ô đã chọn trong cột {columns}"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Value for column {column}"
+msgstr "Giá trị cho cột {column}"
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Values"
@@ -13059,6 +13339,10 @@ msgstr "Viết Markdown ở đây..."
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "Writes only"
 msgstr "Chỉ thao tác ghi"
+
+#: packages/web-ui/src/i18n/legacy-messages.generated.ts
+msgid "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open."
+msgstr "Việc ghi chỉ ở cửa sổ này. Kết nối đã lưu vẫn chỉ đọc. Phiên bổ sung đóng khi hết thời gian, trừ khi một truy vấn hoặc giao dịch vẫn đang mở."
 
 #: packages/web-ui/src/i18n/legacy-messages.generated.ts
 msgid "X axis"
