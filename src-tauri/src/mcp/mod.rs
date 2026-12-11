@@ -1398,10 +1398,13 @@ async fn tool_run_query(
                 data: None,
             }
         })?;
-    let run_read_only =
-        crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
+    let skip_read_only_transaction = conn.params.driver == "mysql"
+        && conn.params.mcp_skip_read_only_transaction.unwrap_or(false)
+        && effective_kind == "select";
+    let run_read_only = !skip_read_only_transaction
+        && (crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
             || config::is_connection_readonly(config, &conn.id)
-            || approval == QueryApproval::ProtectedRead;
+            || approval == QueryApproval::ProtectedRead);
     let result = if run_read_only {
         driver
             .execute_read_only_query(&db_params, &effective_query, Some(max_rows), 1, None)

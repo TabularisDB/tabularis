@@ -4,6 +4,7 @@ import {
     X,
     Check,
     AlertCircle,
+    CircleHelp,
     ArrowLeft,
     Loader2,
     Database,
@@ -34,6 +35,7 @@ import {
 import {TagSelector} from './NewConnectionModal/TagSelector';
 import {EnvironmentSelect} from './NewConnectionModal/EnvironmentSelect';
 import {McpApprovalSelect} from './NewConnectionModal/McpApprovalSelect';
+import {UpdateTooltip} from '@/components/ui/UpdateTooltip';
 import type {McpApprovalMode} from '@/types/ai';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useLocalAdminAccess} from '@/hooks/useLocalAdminAccess';
@@ -154,6 +156,7 @@ interface ConnectionParams {
     driver: string;
     read_only?: boolean;
     mcp_approval_mode?: McpApprovalMode | null;
+    mcp_skip_read_only_transaction?: boolean;
     host?: string;
     port?: number;
     username?: string;
@@ -343,6 +346,7 @@ export const NewConnectionModal = ({
         choosePlatformSavePath(platform, options);
     const {t} = useTranslation();
     const {showAlert} = useAlert();
+    const mcpReadOnlyTransactionWarningId = useId();
     const sslModeSelectId = useId();
     const sslModeHintId = useId();
     const defaultDatabaseInputId = useId();
@@ -2360,6 +2364,7 @@ export const NewConnectionModal = ({
                 if (!socketMode) {
                     delete testParamsBase.unix_socket_path;
                 }
+                delete testParamsBase.mcp_skip_read_only_transaction;
                 const testParams = stripInlineSecretsForCredentialProfile(
                     withoutBlankSslMode(
                         withInlineK8sPaths(testParamsBase, inlinePaths.options),
@@ -2622,7 +2627,10 @@ export const NewConnectionModal = ({
                     : withoutBlankSslMode(withInlineK8sPaths(paramsBase, inlinePaths.options))
             ) as ConnectionParams;
 
-            if (!localAdmin) delete params.mcp_approval_mode;
+            if (!localAdmin) {
+                delete params.mcp_approval_mode;
+                delete params.mcp_skip_read_only_transaction;
+            }
 
             const saveAsRollbackState: SaveAsCredentialProfileRollbackState = {
                 createdProfileId: undefined,
@@ -3605,11 +3613,13 @@ export const NewConnectionModal = ({
         </div>
     ) : null;
 
+    const isReadOnlyConnection =
+        formData.read_only === true || activeDriver?.capabilities.readonly === true;
     const mcpApprovalField = localAdmin && (
         <McpApprovalSelect
             value={formData.mcp_approval_mode}
             globalMode={settings.mcpApprovalMode}
-            readOnly={formData.read_only === true || activeDriver?.capabilities.readonly === true}
+            readOnly={isReadOnlyConnection}
             onChange={(mode) => updateField('mcp_approval_mode', mode)}
         />
     );
@@ -3644,6 +3654,39 @@ export const NewConnectionModal = ({
                 </p>
             </div>
             {mcpApprovalField}
+            {localAdmin && driver === 'mysql' && (
+                <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-2.5 text-sm text-secondary">
+                            <input
+                                type="checkbox"
+                                checked={formData.mcp_skip_read_only_transaction === true}
+                                onChange={(event) =>
+                                    updateField(
+                                        'mcp_skip_read_only_transaction',
+                                        event.target.checked,
+                                    )
+                                }
+                                aria-describedby={mcpReadOnlyTransactionWarningId}
+                                className="accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            />
+                            {t('newConnection.mcpSkipReadOnlyTransaction')}
+                        </label>
+                        <UpdateTooltip label={t('newConnection.mcpSkipReadOnlyTransactionHelp')}>
+                            <button
+                                type="button"
+                                aria-label={t('newConnection.mcpSkipReadOnlyTransactionHelpLabel')}
+                                className="inline-flex rounded text-muted hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            >
+                                <CircleHelp size={14} aria-hidden="true" />
+                            </button>
+                        </UpdateTooltip>
+                    </div>
+                    <p id={mcpReadOnlyTransactionWarningId} className="text-xs text-accent-warning">
+                        {t('newConnection.mcpSkipReadOnlyTransactionWarning')}
+                    </p>
+                </div>
+            )}
             {/* MySQL: PIPES_AS_CONCAT compatibility (Vitess/PlanetScale) */}
             {driver === 'mysql' && (
                 <div className="flex flex-col gap-1">
