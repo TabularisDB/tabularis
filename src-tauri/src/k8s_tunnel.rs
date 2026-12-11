@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 const K8S_TUNNEL_TIMEOUT_SECS: u64 = 15;
 const K8S_CONNECT_RETRY_MS: u64 = 200;
 const LOG_BUFFER_INITIAL_CAPACITY: usize = 64;
+const PORT_REUSE_GRACE: Duration = Duration::from_secs(1);
+const PORT_REUSE_POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone)]
 pub struct K8sTunnel {
@@ -63,7 +65,7 @@ pub fn stop_all_tunnels() {
 /// [`insert_tunnel`] succeeds (see [`reuse_or_discard_dead`]).
 pub(crate) fn allocate_local_port(preferred: Option<u16>) -> Result<u16, String> {
     if let Some(port) = preferred {
-        let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+        let listener = bind_preferred_port(port, PORT_REUSE_GRACE).map_err(|e| {
             format!(
                 "Failed to reuse local port {} for Kubernetes tunnel: {}",
                 port, e
@@ -78,6 +80,26 @@ pub(crate) fn allocate_local_port(preferred: Option<u16>) -> Result<u16, String>
         err
     })?;
     Ok(listener.local_addr().unwrap().port())
+}
+
+/// Bind `port` on loopback, retrying while it is in use until `grace` ends.
+///
+/// A child process started by another thread can hold a just-closed socket for
+/// a moment: it owns copies of the parent's descriptors until it execs, and on
+/// macOS close-on-exec is set only after the socket is created, so a child
+/// spawned in between keeps it until it exits.
+fn bind_preferred_port(port: u16, grace: Duration) -> std::io::Result<TcpListener> {
+    let deadline = Instant::now() + grace;
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline =>
+            {
+                thread::sleep(PORT_REUSE_POLL)
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Look up a cached tunnel for `key`.
@@ -173,22 +195,30 @@ impl K8sTunnel {
             args
         );
 
-        let mut child = command::kubectl_command(options)
+        let mut kubectl = command::kubectl_command(options);
+        kubectl
             .args(args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                let err = command::kubectl_spawn_error(options, &error);
-                eprintln!("[K8s Tunnel Error] {}", err);
-                err
-            })?;
+            .stderr(Stdio::piped());
+        // Tracked from spawn: the tunnel is only cached once it is ready.
+        let spawned =
+            crate::tunnel_processes::Starting::spawn(&mut kubectl, crate::tunnel_processes::kill);
+        let (starting, child_arc) = spawned.map_err(|error| {
+            let err = command::kubectl_spawn_error(options, &error);
+            eprintln!("[K8s Tunnel Error] {}", err);
+            err
+        })?;
+
+        let (stdout, stderr) = {
+            let mut child = child_arc.lock().unwrap();
+            (child.stdout.take(), child.stderr.take())
+        };
 
         // Capture stdout/stderr in background threads
         let stdout_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
 
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             let log = stdout_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stdout);
@@ -204,7 +234,7 @@ impl K8sTunnel {
             });
         }
 
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             let log = stderr_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stderr);
@@ -219,8 +249,6 @@ impl K8sTunnel {
                 }
             });
         }
-
-        let child_arc = Arc::new(Mutex::new(child));
 
         // Wait for the tunnel to become ready
         let start = Instant::now();
@@ -271,6 +299,7 @@ impl K8sTunnel {
             return Err(err);
         }
 
+        starting.started();
         Ok(Self {
             local_port,
             child: child_arc,
@@ -283,6 +312,7 @@ impl K8sTunnel {
             let _ = c.kill();
             eprintln!("[K8s Tunnel] Stopped tunnel on port {}", self.local_port);
         }
+        crate::tunnel_processes::untrack(&self.child);
     }
 
     /// A kubectl port-forward dies when the pod restarts, the network drops, or

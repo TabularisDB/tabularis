@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {Monitor, Code2} from 'lucide-react';
 import clsx from 'clsx';
@@ -11,6 +12,7 @@ import {
     EDITOR_FONT_SIZE_MIN,
 } from '@/utils/editorFontSize';
 import {useTheme} from '@/hooks/useTheme';
+import {resolveTabLayout} from '@/utils/tabLayout';
 import {DEFAULT_RESULT_FONT_FAMILY, RESULT_FONT_INHERIT, getFontCSS} from '@/utils/settings';
 import {
     SettingSection,
@@ -31,6 +33,9 @@ export function AppearanceTab() {
     const platform = usePlatformCapabilities();
     const {allThemes} = useTheme();
     const [subTab, setSubTab] = useState<'general' | 'editor'>('general');
+    // Font size is applied app-wide on release; while dragging we only preview it,
+    // so the layout (and the slider under the cursor) stays put.
+    const [fontSizeDraft, setFontSizeDraft] = useState<number | null>(null);
 
     return (
         <div>
@@ -71,23 +76,22 @@ export function AppearanceTab() {
                             description={t('settings.interfaceScaleDesc')}
                         >
                             {platform.setInterfaceScale ? (
-                                <select
-                                    aria-label={t('settings.interfaceScale')}
-                                    className="rounded-lg border border-default bg-base px-3 py-2 text-sm text-primary focus:border-focus focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                                    value={normalizeInterfaceScale(settings.interfaceScale)}
-                                    onChange={(event) =>
-                                        void updateSetting(
-                                            'interfaceScale',
-                                            Number(event.target.value),
-                                        )
+                                <Select
+                                    ariaLabel={t('settings.interfaceScale')}
+                                    variant="form"
+                                    className="min-w-[6rem]"
+                                    value={String(normalizeInterfaceScale(settings.interfaceScale))}
+                                    options={INTERFACE_SCALE_OPTIONS.map(String)}
+                                    labels={Object.fromEntries(
+                                        INTERFACE_SCALE_OPTIONS.map((value) => [
+                                            String(value),
+                                            `${value}%`,
+                                        ]),
+                                    )}
+                                    onChange={(value) =>
+                                        void updateSetting('interfaceScale', Number(value))
                                     }
-                                >
-                                    {INTERFACE_SCALE_OPTIONS.map((value) => (
-                                        <option key={value} value={value}>
-                                            {value}%
-                                        </option>
-                                    ))}
-                                </select>
+                                />
                             ) : (
                                 <p className="text-sm text-secondary">
                                     {t('settings.interfaceScaleBrowser')}
@@ -119,6 +123,7 @@ export function AppearanceTab() {
                             <SettingSlider
                                 value={settings.fontSize || 14}
                                 onChange={(v) => updateSetting('fontSize', v)}
+                                onDraftChange={setFontSizeDraft}
                                 min={10}
                                 max={20}
                                 step={1}
@@ -129,11 +134,44 @@ export function AppearanceTab() {
                             <p className="text-xs text-muted mb-2">{t('settings.preview')}:</p>
                             <p
                                 className="text-primary"
-                                style={{fontSize: `${settings.fontSize || 14}px`}}
+                                style={{
+                                    fontSize: `${fontSizeDraft ?? (settings.fontSize || 14)}px`,
+                                }}
                             >
                                 Aa Bb Cc 123 - {t('settings.fontPreviewText')}
                             </p>
                         </div>
+                    </SettingSection>
+
+                    <SettingSection title={t('settings.tabLayout.title')}>
+                        <SettingRow
+                            label={t('settings.tabLayout.label')}
+                            description={t('settings.tabLayout.description')}
+                        >
+                            <SettingButtonGroup
+                                value={resolveTabLayout(settings.tabLayout)}
+                                onChange={(v) => updateSetting('tabLayout', v)}
+                                options={[
+                                    {
+                                        value: 'horizontal',
+                                        label: t('settings.tabLayout.horizontal'),
+                                    },
+                                    {value: 'vertical', label: t('settings.tabLayout.vertical')},
+                                ]}
+                            />
+                        </SettingRow>
+                    </SettingSection>
+
+                    <SettingSection title={t('settings.connectionColor.title')}>
+                        <SettingRow
+                            label={t('settings.connectionColor.bottomBar')}
+                            description={t('settings.connectionColor.bottomBarDesc')}
+                        >
+                            <SettingToggle
+                                checked={settings.connectionColorBar ?? false}
+                                onChange={(v) => updateSetting('connectionColorBar', v)}
+                            />
+                        </SettingRow>
                     </SettingSection>
 
                     <SettingSection title={t('settings.dataGrid.title')}>
@@ -156,6 +194,29 @@ export function AppearanceTab() {
                             />
                         </SettingRow>
                         <SettingRow
+                            label={t('settings.dataGrid.rowDensity')}
+                            description={t('settings.dataGrid.rowDensityDesc')}
+                        >
+                            <SettingButtonGroup
+                                value={
+                                    settings.resultGridDensity === 'compact'
+                                        ? 'compact'
+                                        : 'comfortable'
+                                }
+                                onChange={(v) => updateSetting('resultGridDensity', v)}
+                                options={[
+                                    {
+                                        value: 'comfortable',
+                                        label: t('settings.dataGrid.rowDensityComfortable'),
+                                    },
+                                    {
+                                        value: 'compact',
+                                        label: t('settings.dataGrid.rowDensityCompact'),
+                                    },
+                                ]}
+                            />
+                        </SettingRow>
+                        <SettingRow
                             label={t('settings.dataGrid.defaultSortDirection')}
                             description={t('settings.dataGrid.defaultSortDirectionDesc')}
                         >
@@ -172,6 +233,15 @@ export function AppearanceTab() {
                                         label: t('settings.dataGrid.sortDescending'),
                                     },
                                 ]}
+                            />
+                        </SettingRow>
+                        <SettingRow
+                            label={t('settings.dataGrid.rememberTableLayout')}
+                            description={t('settings.dataGrid.rememberTableLayoutDesc')}
+                        >
+                            <SettingToggle
+                                checked={settings.rememberTableLayout ?? true}
+                                onChange={(v) => updateSetting('rememberTableLayout', v)}
                             />
                         </SettingRow>
                         <div className="py-3">

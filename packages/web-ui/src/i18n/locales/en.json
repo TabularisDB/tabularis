@@ -133,7 +133,22 @@
     "description": "Block writes on this connection. Startup scripts are skipped while enabled.",
     "unsupported": "This driver does not support protected read-only queries.",
     "writeBlocked": "This connection is read-only. Disable read-only mode in its settings to allow writes.",
-    "banner": "{{name}} — read-only mode"
+    "banner": "{{name}} — read-only mode",
+    "allowWrites": "Allow writes",
+    "durationLabel": "Duration",
+    "duration1": "1 minute",
+    "duration5": "5 minutes",
+    "duration15": "15 minutes",
+    "confirmTitle": "Allow writes temporarily",
+    "confirmBody": "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open.",
+    "confirmProduction": "This is a production connection. Writes still ask for confirmation.",
+    "confirmAction": "Allow writes",
+    "lockNow": "Lock now",
+    "unlockedBanner": "{{name}} — writes allowed ({{time}})",
+    "heldBanner": "{{name}} — a query or transaction is still open, lock is waiting",
+    "rollbackAndLock": "Roll back and lock",
+    "heldHint": "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock.",
+    "closeDialog": "Close"
   },
   "textStats": {
     "characters": "Characters: {{count}}",
@@ -142,6 +157,7 @@
     "charactersHint": "Unicode code points, not grapheme clusters"
   },
   "common": {
+    "clear": "Clear",
     "save": "Save",
     "close": "Close",
     "resizeColumn": "Resize column",
@@ -163,6 +179,8 @@
     "copied": "Copied!",
     "showDetails": "Show details",
     "hideDetails": "Hide details",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
     "beta": "Beta",
     "dismiss": "Dismiss"
   },
@@ -554,6 +572,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copy as Connection URL",
+    "connectionUrlCopied": "Connection URL copied (without the password)",
+    "connectionUrlCopiedTunnel": "Connection URL copied (without the password). The {{tunnel}} tunnel is not part of the URL: it points at the database as the tunnel reaches it.",
+    "connectionUrlCopyFailed": "Could not copy the connection URL",
     "title": "Connections",
     "addConnection": "Add Connection",
     "deprecated": "Deprecated",
@@ -634,7 +656,15 @@
       "title": "Import from App",
       "subtitle": "Import connections from another installed SQL client",
       "previewSubtitle": "Review connections from {{source}}",
-      "notInstalled": "Not installed",
+      "searchLabel": "Search import sources",
+      "searchPlaceholder": "Search apps…",
+      "noSourcesMatch": "No source matches your search.",
+      "viewAllSources": "View all supported import sources",
+      "groupSourceCount_one": "{{count}} app",
+      "groupSourceCount_other": "{{count}} apps",
+      "groups": {
+        "jetbrains": "JetBrains IDEs"
+      },
       "chooseFile": "Choose an export file to import",
       "chooseConfigPath": "Choose the app config folder to import",
       "connectionsFound_one": "1 connection found",
@@ -860,14 +890,32 @@
       "confirm": "Confirm",
       "cancel": "Cancel"
     },
+    "tabLayout": {
+      "title": "Editor tabs",
+      "label": "Tab layout",
+      "description": "Show open tabs along the top of the editor, or as a list down the left side.",
+      "horizontal": "Horizontal",
+      "vertical": "Vertical"
+    },
+    "connectionColor": {
+      "title": "Connection color",
+      "bottomBar": "Color bar at the bottom",
+      "bottomBarDesc": "Show a thick bar in the connection's color along the bottom of the window, so connections are easier to tell apart."
+    },
     "dataGrid": {
       "title": "Data Grid",
       "stickyHeaders": "Sticky column headers",
       "stickyHeadersDesc": "Keep the column headers visible at the top while scrolling through results.",
       "zebraStripes": "Alternating row background",
       "zebraStripesDesc": "Shade every other row so it is easier to follow a row across wide tables.",
+      "rowDensity": "Row density",
+      "rowDensityDesc": "Compact uses shorter rows with less padding, so more rows fit on screen.",
+      "rowDensityComfortable": "Comfortable",
+      "rowDensityCompact": "Compact",
       "defaultSortDirection": "Default sort direction",
       "defaultSortDirectionDesc": "Initial sort order when clicking a column header for the first time.",
+      "rememberTableLayout": "Remember table layout",
+      "rememberTableLayoutDesc": "Restore hidden columns, column widths, sort order, and structured filters when reopening a table.",
       "sortAscending": "Ascending",
       "sortDescending": "Descending",
       "fontFamily": "Result font",
@@ -903,6 +951,8 @@
     "queryExecution": "Query Execution",
     "runStatementUnderCursor": "Run statement under cursor",
     "runStatementUnderCursorDesc": "When a script has multiple statements, run the one under the cursor instead of showing the query picker. Select text to run a specific range.",
+    "editorStatementRunButtons": "Run buttons beside statements",
+    "editorStatementRunButtonsDesc": "Show a run button in the SQL editor's gutter on the first line of each statement. Clicking it runs that statement.",
     "safetyConfirmationDelay": "Delay safety confirmations",
     "safetyConfirmationDelayDesc": "Disable confirmation buttons for five seconds for destructive queries and production writes.",
     "notifyLongQueries": "Notify when long queries finish",
@@ -1190,6 +1240,9 @@
       "openFolder": "Open plugins folder",
       "legacyGoogleSheetsOAuthHint": "Update the Google Sheets plugin to restore Google sign-in in this Tabularis version.",
       "closePluginOverlay": "Close plugin window",
+      "saveFileTitle": "Save a file from a plugin",
+      "saveFileMessage": "“{{plugin}}” wants to download “{{fileName}}” ({{size}}).",
+      "saveFileConfirm": "Download",
       "installError": {
         "title": "Installation Failed",
         "subtitle": "An error occurred while installing the plugin. See the details below.",
@@ -1250,12 +1303,6 @@
               "label": "Timezone",
               "description": "Session timezone sent to MySQL after connect."
             }
-          },
-          "postgres": {
-            "poolMaxSize": {
-              "label": "Pool Max Size",
-              "description": "Maximum number of PostgreSQL connections kept in the pool."
-            }
           }
         }
       },
@@ -1268,6 +1315,7 @@
       "title": "Keyboard Shortcuts",
       "searchPlaceholder": "Search actions or shortcuts",
       "noMatches": "No shortcuts match your search.",
+      "customized": "customized",
       "categories": {
         "editor": "Editor",
         "navigation": "Navigation",
@@ -1278,6 +1326,7 @@
       "runQueryEditor": "Run query (in editor)",
       "runAll": "Run all statements",
       "runAllEditor": "Run all statements (in editor)",
+      "runStatementAndAdvance": "Run statement and move to next (in editor)",
       "tabSwitcher": "Switch tab",
       "copySelection": "Copy selection",
       "toggleSidebar": "Toggle sidebar",
@@ -1316,7 +1365,10 @@
       "findInGrid": "Find in results",
       "extendCellRangeToEdge": "Extend cell range to edge",
       "selectRow": "Select row",
-      "selectColumn": "Select column"
+      "selectColumn": "Select column",
+      "showShortcuts": "Show keyboard shortcuts",
+      "overlaySubtitle": "Press ? outside a text field to open this list",
+      "editInSettings": "Edit in Settings"
     },
     "aiActivity": "AI Activity",
     "storage": {
@@ -1511,6 +1563,9 @@
     "configError": "Please configure AI provider in Settings and enter a prompt."
   },
   "newConnection": {
+    "mcpApprovalMode": "MCP query approval",
+    "mcpApprovalInherit": "Inherit global ({{mode}})",
+    "mcpApprovalReadOnly": "This read-only connection blocks writes in every approval mode.",
     "ssmForwardHint": "Resolves to {{document}} - forwards to {{host}}:{{port}} through the managed node. Change the target address on the General tab; a loopback host means the node itself.",
     "ssmIamHint": "Requires ssm:StartSession on the target and on the resolved document.",
     "ssmNotAvailable": "AWS SSM is not available for this driver.",
@@ -1544,6 +1599,20 @@
     "passwordMissing": "Password missing or not set. Please re-enter.",
     "passwordPlaceholder": "Enter password",
     "usernamePlaceholder": "Enter username",
+    "credentialProfile": "Credential profile",
+    "selectCredentialProfile": "Select credential profile",
+    "inlineCredentials": "Use connection credentials",
+    "credentialProfilePasswordHint": "The database password is stored in the shared profile and is not shown here.",
+    "manageCredentialProfiles": "Manage credential profiles",
+    "saveAsCredentialProfile": "Save as profile…",
+    "saveAsCredentialProfileConfirm": "Create profile",
+    "saveAsCredentialProfileCancel": "Cancel save as profile",
+    "saveAsCredentialProfileNameLabel": "Profile name",
+    "saveAsCredentialProfilePending": "Profile \"{{name}}\" will be created when you save this connection.",
+    "saveAsProfileFailed": "Failed to create credential profile: {{error}}",
+    "saveAsProfileIamUnsupported": "Saving AWS IAM tokens as a shared profile is not supported.",
+    "missingCredentialProfile": "Missing profile ({{id}})",
+    "missingCredentialProfileHint": "The selected profile no longer exists. Choose another profile or switch to connection credentials.",
     "filePath": "File Path",
     "folderPath": "Folder Path",
     "dbName": "Database Name",
@@ -1590,6 +1659,8 @@
     "save": "Save",
     "failSave": "Failed to save connection",
     "selectSshConnection": "Select SSH Connection",
+    "sshUserOverride": "SSH User Override (optional)",
+    "sshUserOverrideHint": "Leave blank to use the selected SSH connection default user.",
     "useSshConnection": "Use Existing SSH Connection",
     "createInlineSsh": "Configure SSH Inline",
     "manageSshConnections": "Manage SSH Connections",
@@ -1633,7 +1704,7 @@
     "useK8s": "Use Kubernetes Port-Forward",
     "useK8sConnection": "Saved Connection",
     "queryTimeout": "Query timeout (seconds)",
-    "queryTimeoutHint": "Stops a query on the server once it runs this long. Leave empty for no limit.",
+    "queryTimeoutHint": "Stops a running query after this many seconds. Leave empty for no limit.",
     "startupScript": "Startup Script",
     "startupScriptDescription": "SQL run on every new connection to this data source. Use it for session settings such as SET / set_config (e.g. bypassing RLS). Separate statements with semicolons.",
     "startupScriptPlaceholder": "SELECT set_config('app.bypass_rls', 'on', false);",
@@ -1698,6 +1769,41 @@
       "portInvalid": "SSH port must be between 1 and 65535"
     }
   },
+  "credentialProfiles": {
+    "title": "Credential Profiles",
+    "createNew": "Create New Profile",
+    "noProfiles": "No shared credential profiles yet",
+    "name": "Profile name",
+    "namePlaceholder": "Production database login",
+    "username": "Database username",
+    "usernamePlaceholder": "app_user",
+    "usernameLabel": "Username: {{username}}",
+    "password": "Password",
+    "passwordPlaceholder": "Enter a password",
+    "rotatePassword": "New password",
+    "rotatePasswordPlaceholder": "Enter a new password",
+    "rotatePasswordHint": "Leave empty to keep the current password stored in the system keychain.",
+    "rotateReconnect": "Password updated. Reconnect these open connections to use it.",
+    "edit": "Edit",
+    "delete": "Delete",
+    "save": "Save",
+    "update": "Update",
+    "cancel": "Cancel",
+    "confirmDelete": "Are you sure you want to delete this credential profile?",
+    "failSave": "Failed to save credential profile: {{error}}",
+    "failDelete": "Failed to delete credential profile: {{error}}",
+    "deleteBlocked": "This profile is still used by {{count}} connection(s): {{names}}",
+    "deleteBlockedCount": "This profile is still used by {{count}} connection(s):",
+    "deleteBlockedHint": "Unlink these connections before deleting the profile.",
+    "deleteDependentsError": "Couldn't check which connections use this profile. Try again.",
+    "manageDesc": "Reusable database logins for your connections. Passwords are stored in the system keychain and never shown here.",
+    "errors": {
+      "nameRequired": "Profile name is required",
+      "usernameRequired": "Username is required",
+      "passwordRequired": "Password is required",
+      "nameExists": "A credential profile with this name already exists"
+    }
+  },
   "sshAskpass": {
     "title": "SSH Authentication",
     "subtitle": "The SSH connection needs your input",
@@ -1705,7 +1811,9 @@
     "waiting": "Waiting for your security key — touch it to confirm."
   },
   "dateInput": {
-    "useShownValue": "Use this value"
+    "useShownValue": "Use this value",
+    "day": "Day",
+    "month": "Month"
   },
   "dataGrid": {
     "jumpToColumn": "Jump to column",
@@ -1722,7 +1830,19 @@
       "noResults": "No results",
       "loadedRowsOnly": "Loaded rows only ({{loaded}})",
       "loadedRowsOfTotal": "Loaded rows only ({{loaded}} of {{total}})",
-      "loadedRowsHint": "Find searches the rows already loaded in the grid. Filter the table or refine the query to search every row."
+      "loadedRowsHint": "Find searches the rows already loaded in the grid. Filter the table or refine the query to search every row.",
+      "wholeCell": "Match whole cell",
+      "regex": "Use regular expression",
+      "invalidRegex": "Invalid regular expression",
+      "scope": "Search in",
+      "allColumns": "All columns",
+      "selectedColumns": "Selected columns",
+      "replaceOptions": "Replace…",
+      "replacement": "Replace with",
+      "replaceCurrent": "Replace",
+      "replaceAll": "Replace all",
+      "replaceSummary": "Cells replaced: {{replaced}} · Skipped: {{skipped}}",
+      "replaceLoadedRowsHint": "Only loaded rows can be replaced. Changes are pending until saved."
     },
     "noRowIdentity": "Rows can't be edited: \"{{table}}\" has no primary key, so editing requires the result to include all table columns. Select all columns (e.g. SELECT *) or add a primary key.",
     "resizeRelatedPanel": "Drag to resize panel",
@@ -1730,6 +1850,13 @@
     "keylessDeleteNotFound": "No row matched the original values while deleting. The table has no primary key and its data may have changed — refresh and retry.",
     "newRow": "NEW",
     "noData": "No data to display",
+    "selectionSummary": "Selection summary",
+    "selectionCount": "Count",
+    "selectionSum": "Sum",
+    "selectionAverage": "Average",
+    "selectionMinimum": "Minimum",
+    "selectionMaximum": "Maximum",
+    "selectionCopy": "Copy {{label}}: {{value}}",
     "editRow": "Edit Row",
     "deleteRow": "Delete Row",
     "deleteRows": "Delete {{count}} rows",
@@ -1765,8 +1892,17 @@
     "exportedRows": "Exported {{count}} row(s)",
     "selectColumn": "Select Column",
     "deselectColumn": "Deselect Column",
-    "freezeFirstColumn": "Freeze first column",
-    "unfreezeFirstColumn": "Unfreeze first column",
+    "freezeThroughColumn": "Freeze up to this column",
+    "unfreezeColumns": "Unfreeze columns",
+    "freezeThroughRow": "Freeze up to this row",
+    "unfreezeRows": "Unfreeze rows",
+    "columnOrder": {
+      "moveLeft": "Move column left",
+      "moveRight": "Move column right",
+      "moveUp": "Move field up",
+      "moveDown": "Move field down",
+      "reset": "Reset column order"
+    },
     "columnVisibility": {
       "hideColumn": "Hide column",
       "hideColumns_one": "Hide {{count}} column",
@@ -1783,9 +1919,8 @@
       "hiddenLabel_one": "{{count}} hidden column",
       "hiddenLabel_other": "{{count}} hidden columns"
     },
-    "freezeFirstRow": "Freeze first row",
-    "unfreezeFirstRow": "Unfreeze first row",
     "resetColumnWidths": "Reset column widths",
+    "resetLayout": "Reset layout",
     "copySelectedColumns": "Copy Selected Columns ({{count}})",
     "copyRangeN": "Copy Range ({{rows}}×{{cols}})",
     "copyAllRows": "Copy All ({{count}})",
@@ -1804,6 +1939,14 @@
     "editSelectionNoKey": "no primary key",
     "editSelectionNoChange": "Nothing to change in the selection",
     "editedCells": "Edited {{count}} cell(s)",
+    "typedEditTypeMismatch": "The value \"{{value}}\" doesn't fit the type of column(s) {{columns}}",
+    "typeEditValue": "Value for column {{column}}",
+    "typeEditValueSelected": "Value for {{count}} selected cells in column(s) {{columns}}",
+    "typedEditNotEditable": "This result can't be edited ({{reason}})",
+    "typedEditPrimaryKey": "Primary key column(s) {{columns}} can't be edited by typing",
+    "typedEditMaskedColumn": "Masked column(s) {{columns}} can't be edited by typing — reveal them first",
+    "typedEditUnsupportedColumn": "Column(s) {{columns}} take a value of their own and can't be edited by typing",
+    "typedEditSridColumn": "Column(s) {{columns}} use a coordinate system (SRID) and can't be edited by typing",
     "fillDown": "Fill down",
     "setToValue": "Set to value…",
     "setToValueTitle": "Set selected cells to a value",
@@ -1974,6 +2117,7 @@
     "copyWithoutComments": "Copy SQL Without Comments",
     "runStatement": "Run Statement",
     "runAll": "Run All",
+    "runStatementAndAdvance": "Run Statement and Move to Next",
     "export": "Export",
     "connected": "Connected",
     "disconnected": "Disconnected",
@@ -2103,6 +2247,8 @@
     "queryParameters": "Query Parameters",
     "formatSql": "Format SQL",
     "selectCurrentStatement": "Select current statement",
+    "runStatementOnLine": "Run statement on line {{line}}",
+    "runStatementGutterTooltip": "Run this statement",
     "convertSelectionToSqlList": "Convert Selection to SQL List",
     "transformToUppercase": "Transform to Uppercase",
     "transformToLowercase": "Transform to Lowercase",
@@ -2130,6 +2276,9 @@
     "unsavedSqlFileTitle": "Discard unsaved file changes?",
     "unsavedSqlFileMessage": "One or more SQL files have unsaved changes. Closing these tabs will discard those changes.",
     "discardSqlFileChanges": "Discard Changes",
+    "discardTableEditsTitle": "Discard unsaved edits?",
+    "discardTableEditsMessage": "This table has unsaved edits. Loading new rows will discard them.",
+    "discardTableEdits": "Discard Edits",
     "saveFile": "Save",
     "saveFileAs": "Save As…",
     "saveOptions": "Save options",
@@ -2319,8 +2468,23 @@
       "addCell": "Add",
       "resizeResult": "Resize result",
       "runAll": "Run All",
-      "runAllTooltip": "Execute all SQL cells top to bottom",
+      "runAllTooltip": "Run all enabled SQL cells in dependency order",
       "runCell": "Run Cell",
+      "execution": {
+        "runAffected": "Run affected cells",
+        "busy": "A notebook run is already in progress.",
+        "complete": "Notebook run complete",
+        "preflightFailed": "Notebook run stopped before executing SQL",
+        "cell": "Cell #{{number}}",
+        "self": "{{cell}} references itself.",
+        "cycle": "Circular dependency: {{path}}.",
+        "missing": "{{cell}} references {{reference}}, which must point to a non-empty SQL cell.",
+        "disabled": "{{cell}} needs {{reference}}, which is disabled. Enable it and try again.",
+        "guardDenied": "The query was not approved.",
+        "unconfirmedWrite": "The write outcome could not be confirmed. Check the database before running this cell again.",
+        "blockedBy": "was blocked by",
+        "changed": "was skipped because it was edited, disabled, or removed."
+      },
       "deleteCell": "Delete Cell",
       "copySource": "Copy source",
       "copiedSource": "Source copied to clipboard",
@@ -2343,7 +2507,7 @@
       "runningAll": "Running all cells...",
       "cellResult": "{{count}} rows · {{time}}ms",
       "stopOnError": "Stop on Error",
-      "stopOnErrorTooltip": "Stop execution when a cell fails",
+      "stopOnErrorTooltip": "After a failure, skip the remaining cells in that database",
       "runAllComplete": "Run All Complete",
       "succeeded": "succeeded",
       "failed": "failed",
@@ -2363,7 +2527,44 @@
       "paramName": "name",
       "paramValue": "value",
       "invalidParamName": "Invalid parameter name",
-      "parallelExecution": "Parallel Execution (Run All)",
+      "params": {
+        "type": "Type",
+        "value": "Value",
+        "null": "NULL",
+        "required": "Required",
+        "options": "Options, one per line",
+        "remove": "Remove parameter",
+        "apply": "Apply",
+        "discard": "Discard",
+        "unapplied": "Unapplied changes",
+        "rawHint": "A raw value is pasted into the SQL as typed. Pick a type to send it as a SQL value; typed values take effect when you click Apply.",
+        "unsupportedDriver": "Typed parameters are not available on this connection: its driver does not declare a PostgreSQL, MySQL or SQLite dialect. Values are pasted into the SQL as typed.",
+        "types": {
+          "raw": "Raw",
+          "text": "Text",
+          "number": "Number",
+          "boolean": "Boolean",
+          "date": "Date",
+          "select": "List",
+          "unknown": "Unknown"
+        },
+        "issues": {
+          "invalidNumber": "Enter a number such as 42 or -0.5",
+          "invalidDate": "Not a valid date",
+          "invalidBoolean": "Must be true or false",
+          "invalidOption": "Pick one of the options",
+          "noOptions": "Add at least one option",
+          "required": "A value is required",
+          "emptyNeedsNull": "Enter a value or tick NULL",
+          "unknownType": "This version of Tabularis does not know this type"
+        },
+        "errors": {
+          "invalid": "Parameter @{{name}} cannot be sent: {{reason}}",
+          "quoted": "Parameter @{{name}} has a type, so {{reference}} cannot sit inside quotes: a typed value is inserted as a whole SQL value. Remove the quotes, or set the parameter back to Raw.",
+          "unsupported": "Parameter @{{name}} has a type, and typed parameters are not available on this connection. Set it back to Raw to use it here."
+        }
+      },
+      "parallelExecution": "Allow parallel reads on different databases",
       "disableCell": "Disable cell",
       "enableCell": "Enable cell",
       "cellDisabled": "Disabled",
@@ -2467,8 +2668,41 @@
           "collapse": "Collapsed/expanded cells",
           "params": "Changed parameters",
           "stopOnError": "Toggled stop on error",
-          "other": "Edited notebook"
+          "other": "Edited notebook",
+          "reportInclusion": "Toggled report inclusion (cell {{n}})"
         }
+      },
+      "viewMode": "View mode",
+      "editMode": "Edit",
+      "reportMode": "Report",
+      "includeInReport": "Include in Report",
+      "excludeFromReport": "Exclude from Report",
+      "includedInReport": "Included in Report",
+      "excludedFromReport": "Excluded from Report",
+      "reportOutdated": "Outdated",
+      "reportNoOutput": "No output yet. Run the notebook to load results.",
+      "reportEmpty": "No cells are included in this report.",
+      "scalarRef": {
+          "syntaxHint": "Type {{ to insert a SQL scalar: {{value:cell_1.column}} or {{value:alias.column}}",
+          "helpLabel": "Help",
+          "helpToggle": "Toggle scalar reference syntax help",
+          "helpDescription": "Reference a single-row SQL cell value in Markdown. Use cell_N.column or a unique cell alias.",
+          "helpExample": "Example: {{value:cell_1.total}} or {{value:revenue_summary.\"total revenue\"}}",
+          "suggestionsLabel": "Scalar reference suggestions",
+          "outdatedShort": "outdated",
+          "outdatedTooltip": "Referenced SQL cell query changed since its last run",
+          "notRun": "[{{target}}: not run]",
+          "loading": "[{{target}}: running…]",
+          "error": "[{{target}}: error]",
+          "noRows": "[{{target}}: no rows]",
+          "multipleRows": "[{{target}}: {{count}} rows (expected 1)]",
+          "missingColumn": "[{{target}}: missing column \"{{column}}\"]",
+          "ambiguousColumn": "[{{target}}: ambiguous column \"{{column}}\"]",
+          "missingCell": "[{{target}}: not found]",
+          "ambiguousCell": "[{{target}}: ambiguous cell name]",
+          "notSqlCell": "[{{target}}: not a SQL cell]",
+          "invalid": "[invalid reference: {{raw}}]",
+          "cellLabel": "Cell {{number}}"
       }
     },
     "querySelection": {
@@ -2497,6 +2731,9 @@
       "chartType": "Chart type",
       "typeBar": "Bar",
       "typeLine": "Line",
+      "typeArea": "Area",
+      "typeScatter": "Scatter",
+      "typePie": "Pie",
       "xAxis": "X axis",
       "yAxis": "Y axis",
       "rowNumber": "Row number",
@@ -2509,6 +2746,16 @@
       "emptyNoNumericHint": "A chart needs at least one numeric column. The grid still shows every value.",
       "emptySingleValueTitle": "Only one value to chart",
       "emptySingleValueHint": "Add a second column for the X axis, or return more rows to plot them in order. The grid shows the value.",
+      "emptyScatterNoNumericXTitle": "A scatter plot needs a numeric X axis",
+      "emptyScatterNoNumericXHint": "Pick a numeric column for the X axis. A scatter plot compares two numeric columns, so the result needs at least two.",
+      "emptyScatterNoPairsTitle": "No row has values on both axes",
+      "emptyScatterNoPairsHint": "Every row has a NULL on the X axis or on the Y axis. Pick other columns, or filter out the NULLs.",
+      "emptyPieSeveralValuesTitle": "A pie chart shows one value column",
+      "emptyPieSeveralValuesHint": "Pick a single column on the Y axis.",
+      "emptyPieNotPositiveTitle": "A pie chart needs positive values",
+      "emptyPieNotPositiveHint": "Each slice is a share of the total, so values can't be negative and at least one must be above zero. A bar chart can show these values.",
+      "emptyPieTooManySlicesTitle": "Too many slices for a pie chart",
+      "emptyPieTooManySlicesHint": "A pie chart shows up to {{max}} slices. Filter or group the rows, or use a bar chart.",
       "showGrid": "Show grid",
       "loadFailed": "Couldn't load the chart",
       "retry": "Try again",
@@ -2627,7 +2874,8 @@
     "noChanges": "No changes detected",
     "unsupported": "Unsupported driver",
     "pkNotSupported": "This driver only supports primary keys at table creation time",
-    "requiresExtension": "Requires extension: {{ext}}"
+    "requiresExtension": "Requires extension: {{ext}}",
+    "unknownSrid": "The reference system (SRID) of this column could not be read, so its type cannot be changed."
   },
   "createIndex": {
     "title": "Create Index",
@@ -2682,6 +2930,8 @@
     "exportSuccess": "Diagram exported",
     "exportDbml": "Export as DBML",
     "exportMarkdown": "Export as Markdown",
+    "exportDot": "Export as Graphviz (DOT)",
+    "exportHtml": "Export as HTML",
     "export": "Export",
     "legend": "Legend",
     "primaryKey": "Primary Key",
@@ -3411,7 +3661,20 @@
     "addScope": "Add database / table",
     "databasePlaceholder": "database",
     "tablePlaceholder": "table (optional)",
-    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
+    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally.",
+    "roleAttributesScope": "Role attributes (Global)",
+    "roleAttributesLabel": "role attributes",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Can log in (LOGIN)",
+    "scopePlaceholderRole": "Empty = role attributes",
+    "initialPrivilegesHintRole": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes.",
+    "scopeType": "Scope type",
+    "scopeDatabaseOption": "Database",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "schema"
   },
   "deepLink": {
     "installTitle": "Install plugin from registry",
@@ -3428,55 +3691,6 @@
     "mismatchBody": "Your configured registry is {{configured}}. The link points elsewhere; review before continuing.",
     "updateConfirm": "Update to v{{version}}",
     "alreadyInstalled": "Version {{version}} is already installed."
-  },
-  "migration": {
-    "banner": {
-      "nudge": "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired. The plugin has the same features and gets updates faster.",
-      "nudgeWithDate": "Try the new PostgreSQL plugin — the built-in PostgreSQL driver is being retired (tentatively {{date}}). The plugin has the same features and gets updates faster.",
-      "offline": "The PostgreSQL plugin couldn't be downloaded — we'll retry on the next launch. Check your connection or network if this keeps happening.",
-      "reviewConnections": "Review connections"
-    },
-    "switchToPlugin": "Switch to plugin",
-    "switchToBuiltin": "Switch back to built-in",
-    "confirm": {
-      "title": "Switch to plugin?",
-      "message": "Switch {{name}} to the PostgreSQL plugin? If it's currently connected, it'll be disconnected and reopened using the plugin.",
-      "uriMessage": "Switch {{name}} to the PostgreSQL plugin? Its connection string is stored in the keychain and won't carry over to the plugin — you'll need to re-enter it to reconnect.",
-      "confirmLabel": "Switch",
-      "confirmLabelUri": "Switch & re-enter later",
-      "undoTitle": "Switch back to built-in?",
-      "undoMessage": "Switch {{name}} back to the built-in PostgreSQL driver? If it's currently connected, it'll be disconnected and reopened using the built-in driver.",
-      "undoConfirmLabel": "Switch back"
-    },
-    "toast": {
-      "success": "Switched {{name}} to the PostgreSQL plugin.",
-      "connectionFailure": "Couldn't connect to {{name}} using the plugin: {{error}}",
-      "connectionFailurePreexisting": "Couldn't connect to {{name}} with either driver: {{error}}. Not a plugin problem — the switch to the plugin was kept.",
-      "processFailureWithError": "The PostgreSQL plugin didn't start: {{error}}. This isn't specific to {{name}} — no connection was attempted.",
-      "processFailure": "The PostgreSQL plugin didn't start. This isn't specific to {{name}} — no connection was attempted.",
-      "failed": "Couldn't switch {{name}} to the plugin: {{error}}",
-      "undo": "Undo",
-      "undoFailed": "Couldn't switch {{name}} back to the built-in driver: {{error}}",
-      "reportIssue": "Report an issue"
-    },
-    "checklist": {
-      "title": "Review connections",
-      "subtitle_one": "{{count}} connection still on the built-in driver",
-      "subtitle_other": "{{count}} connections still on the built-in driver",
-      "migrateSelected_one": "Migrate {{count}} selected",
-      "migrateSelected_other": "Migrate {{count}} selected",
-      "reportThisGap": "Report this gap",
-      "alreadyReported": "Reported",
-      "testing": "Testing connection…",
-      "uriWarning": "Connection string is stored in the keychain and won't carry over — you'll need to re-enter it after migrating.",
-      "noGaps": "No connections to review.",
-      "close": "Close",
-      "migratingNotice": "Migration continues even after you close this window.",
-      "gap": {
-        "ssl": "Uses SSL/TLS, not yet supported by the plugin",
-        "connection_uri": "Uses a connection string, not yet supported by the plugin"
-      }
-    }
   },
   "connectionCatalogue": {
     "searchPlaceholder": "Search databases…",
@@ -3731,6 +3945,28 @@
     "choose": "Select a script to review its diff before including it.",
     "message": "Commit message"
   },
+  "linkedFolderSearch": {
+    "title": "Search in {{name}}",
+    "buttonLabel": "Search folder",
+    "inputPlaceholder": "Search SQL files…",
+    "clearInput": "Clear search",
+    "matchCase": "Match case",
+    "matchesSummary": "{{matches}} in {{files}}",
+    "matchesCount_one": "{{count}} match",
+    "matchesCount_other": "{{count}} matches",
+    "filesCount_one": "{{count}} file",
+    "filesCount_other": "{{count}} files",
+    "skippedFiles": "{{count}} skipped",
+    "truncatedWarning": "Results truncated (limit reached)",
+    "typeToSearch": "Type to search across SQL files in this folder",
+    "noMatchesTitle": "No matches found",
+    "noMatchesMessage": "No occurrences of \"{{query}}\" found in this folder.",
+    "resultsListLabel": "Search results",
+    "openInEditor": "Open in Editor",
+    "selectToPreview": "Select a match from the list to preview",
+
+    "linesOmitted": "... {{count}} lines omitted ..."
+  },
   "aiInline": {
     "title": "AI inline completion",
     "enable": "Suggest SQL while typing",
@@ -3800,6 +4036,7 @@
     "fkIncoming": "Referenced by {{object}}.{{column}}",
     "viewTitle": "View {{view}}",
     "historyTitle": "Query run {{date}}",
+    "failedRun": "Failed run",
     "matchCount": "References in this SQL: {{count}}",
     "open": "Open",
     "openHistory": "Open in editor",
@@ -3854,5 +4091,56 @@
     "saveBeforeExport": "Save your changes before exporting.",
     "discardTitle": "Discard unsaved notes?",
     "discardMessage": "Your changes to the notes have not been saved. Closing now discards them."
+  },
+  "appMenu": {
+    "checkForUpdates": "Check for Updates…",
+    "settings": "Settings…",
+    "website": "Tabularis Website",
+    "reportIssue": "Report an Issue…",
+    "discord": "Discord Community",
+    "newConnection": "New Connection…",
+    "openConnections": "Show Connections",
+    "commandPalette": "Command Palette",
+    "quickNavigator": "Quick Navigator",
+    "searchActions": "Search Actions",
+    "toggleSidebar": "Toggle Sidebar",
+    "toggleRightSidebar": "Toggle Right Sidebar"
+  },
+  "serverSessions": {
+    "tabTitle": "Sessions",
+    "title": "Server Sessions",
+    "searchPlaceholder": "Filter by user, host, database, or query…",
+    "activeOnly": "Active only",
+    "refresh": "Refresh",
+    "loading": "Loading server sessions…",
+    "empty": "No active sessions found.",
+    "currentBadge": "Current",
+    "viewFullQuery": "Full SQL",
+    "cancelQuery": "Cancel query",
+    "terminateSession": "Terminate",
+    "readOnlyNotice": "Read-only connection",
+    "readOnlyBlocked": "Blocked on read-only connections",
+    "currentSessionWarning": "This is Tabularis's own session. Interrupting it may disrupt the current connection.",
+    "columns": {
+      "id": "ID",
+      "user": "User",
+      "host": "Client Host",
+      "database": "Database",
+      "state": "State",
+      "duration": "Duration",
+      "statement": "Current Statement",
+      "actions": "Actions"
+    },
+    "queryModal": {
+      "title": "Session #{{id}} — Current Statement"
+    },
+    "confirmCancel": {
+      "title": "Cancel running query?",
+      "message": "Cancel the active query on session #{{id}} (user: {{user}})? The session itself will remain open."
+    },
+    "confirmTerminate": {
+      "title": "Terminate server session?",
+      "message": "Terminate session #{{id}} (user: {{user}})? Its current query and connection will be forcefully closed."
+    }
   }
 }

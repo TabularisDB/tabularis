@@ -608,7 +608,7 @@ async fn read_only_query_does_not_leak_into_the_pool() {
 }
 
 #[tokio::test]
-async fn bundled_sqlite_is_at_least_3_49() {
+async fn bundled_sqlite_is_at_least_3_54() {
     let (params, _file) = setup_test_db().await;
     let result = super::execute_query(&params, "SELECT sqlite_version()", None, 1)
         .await
@@ -622,9 +622,29 @@ async fn bundled_sqlite_is_at_least_3_49() {
         .map(|part| part.parse().expect("numeric version part"))
         .collect();
     assert!(
-        parts[..] >= [3, 49, 0][..],
-        "bundled SQLite {version} predates if() and multi-argument iif() (3.49.0)"
+        parts[..] >= [3, 54, 0][..],
+        "bundled SQLite {version} predates the date \"end of\" modifier (3.54.0)"
     );
+}
+
+#[tokio::test]
+async fn date_end_of_modifier() {
+    let (params, _file) = setup_test_db().await;
+    for (sql, expected) in [
+        (
+            "SELECT date('2026-06-15', 'end of year')",
+            serde_json::json!("2026-12-31"),
+        ),
+        (
+            "SELECT date('2026-06-15', 'end of month')",
+            serde_json::json!("2026-06-30"),
+        ),
+    ] {
+        let result = super::execute_query(&params, sql, None, 1)
+            .await
+            .unwrap_or_else(|e| panic!("{sql} failed: {e}"));
+        assert_eq!(result.rows[0][0], expected, "{sql}");
+    }
 }
 
 #[tokio::test]
@@ -640,5 +660,352 @@ async fn if_function_accepts_multiple_branches() {
             .await
             .unwrap_or_else(|e| panic!("{sql} failed: {e}"));
         assert_eq!(result.rows[0][0], expected, "{sql}");
+    }
+}
+
+#[tokio::test]
+async fn pages_a_query_whose_limit_or_offset_is_an_expression() {
+    // SQLite takes any scalar expression as the LIMIT count or the OFFSET. The
+    // page clause used to be appended after such a clause, and two LIMITs are
+    // a syntax error.
+    let (params, _file) = setup_test_db().await;
+    const NUMBERS: &str = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n";
+    for (clause, rows) in [
+        // A plain number, which the page clause replaces.
+        ("LIMIT 5", &[1, 2, 3, 4, 5][..]),
+        ("LIMIT 2+3", &[1, 2, 3, 4, 5]),
+        ("LIMIT 5 OFFSET 1+1", &[3, 4, 5, 6, 7]),
+        ("LIMIT (SELECT count(*) + 1 FROM users)", &[1, 2, 3]),
+        // The offset is a number and the count is not.
+        ("LIMIT 2*2 OFFSET 1", &[2, 3, 4, 5]),
+        // The offset, count form.
+        ("LIMIT 1+1, 2+3", &[3, 4, 5, 6, 7]),
+        // A sign against the keyword: no limit, from the sixth row.
+        ("LIMIT-1 OFFSET 5", &[6, 7]),
+        // A statement terminator and a comment after the clause.
+        ("LIMIT 2+3;\n-- five", &[1, 2, 3, 4, 5]),
+    ] {
+        let sql = format!("{NUMBERS} {clause}");
+        for page in 1..=3u32 {
+            let result = super::execute_query(&params, &sql, Some(2), page)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}, page {page}: {e}"));
+            let start = ((page - 1) * 2) as usize;
+            let expected: Vec<_> = rows
+                .iter()
+                .skip(start)
+                .take(2)
+                .map(|n| serde_json::json!(n))
+                .collect();
+            let got: Vec<_> = result.rows.iter().map(|row| row[0].clone()).collect();
+            assert_eq!(got, expected, "{sql}, page {page}");
+            let pagination = result.pagination.expect("a paged result");
+            assert_eq!(
+                pagination.has_more,
+                rows.len() > start + 2,
+                "{sql}, page {page}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_expression_limit_keeps_the_column_names_of_the_query() {
+    // The query runs as written: SQLite names `ID` and `u.Name` after the
+    // table's columns and leaves the repeated one alone.
+    let (params, _file) = setup_test_db().await;
+    let plain = "SELECT ID, u.Name, id FROM users u ORDER BY id LIMIT 2";
+    let computed = "SELECT ID, u.Name, id FROM users u ORDER BY id LIMIT 1+1";
+    let expected = super::execute_query(&params, plain, Some(5), 1)
+        .await
+        .expect("a plain LIMIT");
+    let result = super::execute_query(&params, computed, Some(5), 1)
+        .await
+        .unwrap_or_else(|e| panic!("{computed} failed: {e}"));
+    assert_eq!(result.columns, ["id", "name", "id"]);
+    assert_eq!(result.columns, expected.columns);
+    assert_eq!(result.rows, expected.rows);
+}
+
+#[tokio::test]
+async fn an_expression_limit_keeps_the_error_sqlite_gives_it() {
+    let (params, _file) = setup_test_db().await;
+    let err = super::execute_query(&params, "SELECT id FROM users LIMIT 'two'", Some(5), 1)
+        .await
+        .expect_err("a LIMIT that is not an integer");
+    assert!(err.contains("datatype mismatch"), "{err}");
+}
+
+/// Pages `sql` two rows at a time and checks that the pages, and `has_more`
+/// on each, walk exactly `rows`.
+async fn assert_pages_of_two(params: &ConnectionParams, sql: &str, rows: &[i64]) {
+    for page in 1..=rows.len().div_ceil(2) as u32 {
+        let result = super::execute_query(params, sql, Some(2), page)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}, page {page}: {e}"));
+        let start = (page as usize - 1) * 2;
+        let expected: Vec<_> = rows
+            .iter()
+            .skip(start)
+            .take(2)
+            .map(|n| serde_json::json!(n))
+            .collect();
+        let got: Vec<_> = result.rows.iter().map(|row| row[0].clone()).collect();
+        assert_eq!(got, expected, "{sql}, page {page}");
+        assert_eq!(
+            result.pagination.expect("a paged result").has_more,
+            rows.len() > start + 2,
+            "{sql}, page {page}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn pages_a_union_whose_limit_is_an_expression() {
+    let (params, _file) = setup_test_db().await;
+    let sql = "SELECT value AS n FROM json_each('[1,2,3]') \
+               UNION SELECT value FROM json_each('[4,5,6,7]') ORDER BY n LIMIT 2+3";
+    assert_pages_of_two(&params, sql, &[1, 2, 3, 4, 5]).await;
+}
+
+#[tokio::test]
+async fn pages_a_limit_glued_to_a_leading_dot_number() {
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name: `LIMIT.5*10` is a limit of five rows.
+    let (params, _file) = setup_test_db().await;
+    let sql = "SELECT value AS n FROM json_each('[1,2,3,4,5,6,7]') ORDER BY n LIMIT.5*10";
+    assert_pages_of_two(&params, sql, &[1, 2, 3, 4, 5]).await;
+}
+
+#[tokio::test]
+async fn a_limit_glued_to_a_bind_parameter_keeps_the_error_sqlite_gives_it() {
+    // Nothing is bound, so `?1` is NULL and SQLite rejects the count.
+    let (params, _file) = setup_test_db().await;
+    let err = super::execute_query(&params, "SELECT id FROM users LIMIT?1", Some(5), 1)
+        .await
+        .expect_err("an unbound LIMIT");
+    assert!(err.contains("datatype mismatch"), "{err}");
+}
+
+mod query_timeout {
+    use super::setup_test_db;
+    use std::time::{Duration, Instant};
+
+    /// Counts to a few hundred million: tens of seconds of pure VM work, so a
+    /// stop that never lands shows as a timeout here rather than a hang.
+    const SLOW_COUNT: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 300000000) SELECT count(*) FROM c";
+
+    /// The same count inside an INSERT, which holds the write lock while it runs.
+    const SLOW_WRITE: &str = "INSERT INTO users (name) SELECT 'Zed' WHERE (WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 300000000) SELECT count(*) FROM c) > 0";
+
+    const STOPPED: &str = "Query stopped after 1 s by the connection's query timeout";
+    const NOT_RUN: &str = "Not run: an earlier statement was stopped by the query timeout";
+
+    #[test]
+    fn the_driver_offers_the_query_timeout_field() {
+        use crate::drivers::driver_trait::DatabaseDriver as _;
+        let driver = super::super::SqliteDriver::new();
+        assert!(driver.manifest().capabilities.query_timeout);
+    }
+
+    #[tokio::test]
+    async fn stops_a_statement_that_runs_past_the_timeout() {
+        let (mut params, _file) = setup_test_db().await;
+        params.query_timeout_secs = Some(1);
+
+        let started = Instant::now();
+        let err = super::super::execute_query(&params, SLOW_COUNT, None, 1)
+            .await
+            .expect_err("the count runs past the timeout");
+
+        assert_eq!(err, STOPPED);
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stopped_write_leaves_nothing_behind() {
+        let (mut params, _file) = setup_test_db().await;
+        params.query_timeout_secs = Some(1);
+
+        let err = super::super::execute_query(&params, SLOW_WRITE, None, 1)
+            .await
+            .expect_err("the insert runs past the timeout");
+        assert_eq!(err, STOPPED);
+
+        let users = super::super::execute_query(&params, "SELECT COUNT(*) FROM users", None, 1)
+            .await
+            .expect("count users");
+        assert_eq!(users.rows[0][0], serde_json::json!(2));
+    }
+
+    #[tokio::test]
+    async fn a_batch_stops_after_a_statement_is_stopped() {
+        let (mut params, _file) = setup_test_db().await;
+        params.query_timeout_secs = Some(1);
+        let queries = [
+            SLOW_COUNT.to_string(),
+            "SELECT COUNT(*) FROM users".to_string(),
+        ];
+
+        let results = super::super::execute_batch(&params, &queries, None, 1, None)
+            .await
+            .expect("batch runs");
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].error.as_deref(), Some(STOPPED));
+        assert_eq!(results[1].error.as_deref(), Some(NOT_RUN));
+        assert!(results[1].result.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_stopped_write_in_a_transaction_does_not_leave_later_writes_committed() {
+        let (mut params, _file) = setup_test_db().await;
+        params.query_timeout_secs = Some(1);
+        let queries = [
+            "BEGIN".to_string(),
+            "INSERT INTO users (name) VALUES ('A')".to_string(),
+            SLOW_WRITE.to_string(),
+            "INSERT INTO users (name) VALUES ('B')".to_string(),
+            "COMMIT".to_string(),
+        ];
+
+        let results = super::super::execute_batch(&params, &queries, None, 1, None)
+            .await
+            .expect("batch runs");
+
+        assert_eq!(results.len(), 5);
+        assert_eq!(results[2].error.as_deref(), Some(STOPPED));
+        assert_eq!(results[3].error.as_deref(), Some(NOT_RUN));
+        assert_eq!(results[4].error.as_deref(), Some(NOT_RUN));
+
+        let names = super::super::execute_query(
+            &params,
+            "SELECT COUNT(*) FROM users WHERE name IN ('A', 'B')",
+            None,
+            1,
+        )
+        .await
+        .expect("count");
+        assert_eq!(names.rows[0][0], serde_json::json!(0));
+    }
+
+    /// A read stopped after a write inside the batch's transaction leaves
+    /// the transaction open, and the batch never reaches its COMMIT. The
+    /// connection must not go back to the pool holding the write lock.
+    #[tokio::test]
+    async fn a_stopped_read_after_a_write_rolls_back_the_open_transaction() {
+        use sqlx::Connection as _;
+        let (mut params, _file) = setup_test_db().await;
+        params.query_timeout_secs = Some(1);
+        let queries = [
+            "BEGIN".to_string(),
+            "INSERT INTO users (name) VALUES ('A')".to_string(),
+            SLOW_COUNT.to_string(),
+            "COMMIT".to_string(),
+        ];
+
+        let results = super::super::execute_batch(&params, &queries, None, 1, None)
+            .await
+            .expect("batch runs");
+        assert_eq!(results[2].error.as_deref(), Some(STOPPED));
+        assert_eq!(results[3].error.as_deref(), Some(NOT_RUN));
+
+        let path = match &params.database {
+            super::DatabaseSelection::Single(path) => path.clone(),
+            other => panic!("unexpected database selection: {other:?}"),
+        };
+        let mut fresh = sqlx::SqliteConnection::connect_with(
+            &super::SqliteConnectOptions::new()
+                .filename(&path)
+                .busy_timeout(Duration::from_secs(1)),
+        )
+        .await
+        .expect("open a fresh connection");
+        sqlx::query("INSERT INTO users (name) VALUES ('Carol')")
+            .execute(&mut fresh)
+            .await
+            .expect("a fresh connection can write");
+        fresh.close().await.expect("close the fresh connection");
+
+        let rows = super::super::execute_query(
+            &params,
+            "SELECT COUNT(*) FROM users WHERE name = 'A'",
+            None,
+            1,
+        )
+        .await
+        .expect("count");
+        assert_eq!(rows.rows[0][0], serde_json::json!(0));
+    }
+
+    #[tokio::test]
+    async fn stops_a_read_only_query_and_keeps_the_pool_writable() {
+        let (mut params, _file) = setup_test_db().await;
+        params.query_timeout_secs = Some(1);
+
+        let err = super::super::execute_read_only_query(&params, SLOW_COUNT, None, 1)
+            .await
+            .expect_err("the count runs past the timeout");
+        assert_eq!(err, STOPPED);
+
+        for _ in 0..6 {
+            super::super::execute_query(
+                &params,
+                "INSERT INTO users (name) VALUES ('Carol')",
+                None,
+                1,
+            )
+            .await
+            .expect("writes still work after a stopped read-only query");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fast_statement_is_not_touched_by_the_timeout() {
+        let (mut params, _file) = setup_test_db().await;
+        params.query_timeout_secs = Some(1);
+
+        for _ in 0..8 {
+            let users =
+                super::super::execute_query(&params, "SELECT name FROM users ORDER BY id", None, 1)
+                    .await
+                    .expect("a fast query runs");
+            assert_eq!(users.rows.len(), 2);
+        }
+    }
+
+    /// Stop drops the run's future. The statement behind it must end too:
+    /// otherwise the INSERT keeps the write lock and the next write waits
+    /// out the busy timeout and fails with "database is locked".
+    #[tokio::test]
+    async fn stop_ends_the_statement_and_frees_the_write_lock() {
+        let (params, _file) = setup_test_db().await;
+
+        let running = {
+            let params = params.clone();
+            tokio::spawn(
+                async move { super::super::execute_query(&params, SLOW_WRITE, None, 1).await },
+            )
+        };
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        running.abort();
+        let _ = running.await;
+
+        let write = tokio::time::timeout(
+            Duration::from_secs(3),
+            super::super::execute_query(
+                &params,
+                "INSERT INTO users (name) VALUES ('Carol')",
+                None,
+                1,
+            ),
+        )
+        .await
+        .expect("the write does not wait on the stopped statement");
+        write.expect("the write succeeds");
     }
 }

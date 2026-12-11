@@ -8,46 +8,6 @@ import {useTabularisClient} from './useTabularisClient';
 
 const FALLBACK_DRIVERS: PluginManifest[] = [
     {
-        id: 'postgres',
-        name: 'PostgreSQL',
-        version: '1.0.0',
-        description: 'PostgreSQL databases',
-        default_port: 5432,
-        is_builtin: true,
-        default_username: 'postgres',
-        color: '#3b82f6',
-        icon: 'postgres',
-        settings: [
-            {
-                key: 'poolMaxSize',
-                label: 'Pool Max Size',
-                type: 'number',
-                default: 10,
-                description: 'Maximum number of PostgreSQL connections kept in the pool.',
-            },
-        ],
-        capabilities: {
-            schemas: true,
-            views: true,
-            routines: true,
-            file_based: false,
-            folder_based: false,
-            connection_string: true,
-            connection_string_example: 'postgres://user:pass@localhost:5432/db',
-            identifier_quote: '"',
-            alter_primary_key: true,
-            auto_increment_keyword: '',
-            serial_type: 'SERIAL',
-            inline_pk: false,
-            alter_column: true,
-            create_foreign_keys: true,
-            supports_ssl: true,
-            query_timeout: true,
-            sql_dialect: 'postgres',
-            read_only_queries: true,
-        },
-    },
-    {
         id: 'mysql',
         name: 'MySQL',
         version: '1.0.0',
@@ -83,8 +43,8 @@ const FALLBACK_DRIVERS: PluginManifest[] = [
                 key: 'timezone',
                 label: 'Timezone',
                 type: 'string',
-                default: 'SYSTEM',
-                description: 'Session timezone sent to MySQL after connect.',
+                description:
+                    "Session timezone sent to MySQL after connect. Leave empty to use the server's default.",
             },
         ],
         capabilities: {
@@ -208,7 +168,7 @@ export function useDrivers(): {
     installedPlugins: InstalledPluginInfo[];
     loading: boolean;
     error: string | null;
-    refresh: () => void;
+    refresh: () => Promise<void>;
 } {
     const client = useTabularisClient();
     const driverStore = getDriverStore(client);

@@ -47,10 +47,10 @@ describe('NotebookDependencies', () => {
         render(<NotebookDependencies cells={cells} params={[]} onRevealCell={vi.fn()} />);
         const toggle = screen.getByRole('button', {name: /title/});
         expect(toggle).toHaveAttribute('aria-expanded', 'false');
-        expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', {name: 'selectCell'})).not.toBeInTheDocument();
         fireEvent.click(toggle);
         expect(toggle).toHaveAttribute('aria-expanded', 'true');
-        expect(screen.getByRole('combobox', {name: 'selectCell'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'selectCell'})).toBeInTheDocument();
     });
 
     it('shows uses, parameters and used-by for the selected cell', () => {
@@ -61,7 +61,8 @@ describe('NotebookDependencies', () => {
                 onRevealCell={vi.fn()}
             />,
         );
-        fireEvent.change(screen.getByRole('combobox'), {target: {value: 'summary'}});
+        fireEvent.click(screen.getByRole('button', {name: 'selectCell'}));
+        fireEvent.click(screen.getByRole('option', {name: '#2 Revenue summary'}));
 
         const uses = screen.getByRole('region', {name: 'uses'});
         expect(within(uses).getByRole('button', {name: '#1 Sales'})).toBeInTheDocument();
@@ -75,7 +76,8 @@ describe('NotebookDependencies', () => {
     it('reveals a referenced cell without running it', () => {
         const onRevealCell = vi.fn();
         open(<NotebookDependencies cells={cells} params={[]} onRevealCell={onRevealCell} />);
-        fireEvent.change(screen.getByRole('combobox'), {target: {value: 'summary'}});
+        fireEvent.click(screen.getByRole('button', {name: 'selectCell'}));
+        fireEvent.click(screen.getByRole('option', {name: '#2 Revenue summary'}));
         fireEvent.click(screen.getByRole('button', {name: '#1 Sales'}));
         expect(onRevealCell).toHaveBeenCalledWith('sales');
     });
@@ -112,11 +114,14 @@ describe('NotebookDependencies', () => {
         const {rerender} = open(
             <NotebookDependencies cells={cells} params={[]} onRevealCell={vi.fn()} />,
         );
-        fireEvent.change(screen.getByRole('combobox'), {target: {value: 'chart'}});
-        expect(screen.getByRole('combobox')).toHaveValue('chart');
+        fireEvent.click(screen.getByRole('button', {name: 'selectCell'}));
+        fireEvent.click(screen.getByRole('option', {name: '#3 Monthly chart'}));
+        expect(screen.getByRole('button', {name: 'selectCell'})).toHaveTextContent(
+            '#3 Monthly chart',
+        );
         rerender(
             <NotebookDependencies cells={cells.slice(0, 2)} params={[]} onRevealCell={vi.fn()} />,
         );
-        expect(screen.getByRole('combobox')).toHaveValue('sales');
+        expect(screen.getByRole('button', {name: 'selectCell'})).toHaveTextContent('#1 Sales');
     });
 });

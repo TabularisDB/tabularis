@@ -157,21 +157,6 @@ async fn list_databases_unknown_connection_errors() {
 /// driver types — not a mock — so a manifest change on any of them would
 /// actually be caught here.
 #[test]
-fn resolve_default_schema_defaults_postgres_to_public() {
-    let driver: Arc<dyn DatabaseDriver> = Arc::new(postgres::PostgresDriver::new());
-    assert_eq!(resolve_default_schema(&driver, None), Some("public"));
-}
-
-#[test]
-fn resolve_default_schema_prefers_a_caller_supplied_schema_on_postgres() {
-    let driver: Arc<dyn DatabaseDriver> = Arc::new(postgres::PostgresDriver::new());
-    assert_eq!(
-        resolve_default_schema(&driver, Some("analytics")),
-        Some("analytics"),
-    );
-}
-
-#[test]
 fn resolve_default_schema_passes_through_unchanged_on_non_postgres_drivers() {
     let mysql: Arc<dyn DatabaseDriver> = Arc::new(mysql::MysqlDriver::new());
     assert_eq!(resolve_default_schema(&mysql, None), None);
@@ -210,11 +195,11 @@ async fn resolve_driver_for_params_does_not_retry_on_a_registered_drivers_own_fa
     );
     driver_registry::register_driver(driver).await;
 
-    let db_params = ConnectionParams {
+    let mut db_params = ConnectionParams {
         driver: driver_id.to_string(),
         ..Default::default()
     };
-    let err = match resolve_driver_for_params(&db_params, None).await {
+    let err = match resolve_driver_for_params(&mut db_params, None, None).await {
         Ok(_) => panic!("expected the for_connection failure to surface"),
         Err(err) => err,
     };
@@ -277,17 +262,17 @@ fn database_arg_ignores_a_missing_blank_or_non_string_value() {
 #[test]
 fn database_override_replaces_a_multi_database_selection() {
     let mut params = ConnectionParams {
-        driver: "postgres".to_string(),
+        driver: "postgresql".to_string(),
         database: DatabaseSelection::Multiple(vec!["main".to_string(), "analytics".to_string()]),
         ..Default::default()
     };
 
-    apply_database_override(
-        &mut params,
-        Some("analytics"),
-        &postgres::PostgresDriver::new().manifest().capabilities,
-    )
-    .unwrap();
+    let pg_caps = crate::drivers::driver_trait::DriverCapabilities {
+        sql_dialect: Some(SqlDialect::Postgres),
+        schemas: true,
+        ..Default::default()
+    };
+    apply_database_override(&mut params, Some("analytics"), &pg_caps).unwrap();
 
     assert!(matches!(params.database, DatabaseSelection::Single(ref db) if db == "analytics"));
 }
@@ -295,17 +280,17 @@ fn database_override_replaces_a_multi_database_selection() {
 #[test]
 fn database_override_keeps_the_saved_selection_without_a_database() {
     let mut params = ConnectionParams {
-        driver: "postgres".to_string(),
+        driver: "postgresql".to_string(),
         database: DatabaseSelection::Multiple(vec!["main".to_string(), "analytics".to_string()]),
         ..Default::default()
     };
 
-    apply_database_override(
-        &mut params,
-        None,
-        &postgres::PostgresDriver::new().manifest().capabilities,
-    )
-    .unwrap();
+    let pg_caps = crate::drivers::driver_trait::DriverCapabilities {
+        sql_dialect: Some(SqlDialect::Postgres),
+        schemas: true,
+        ..Default::default()
+    };
+    apply_database_override(&mut params, None, &pg_caps).unwrap();
 
     assert_eq!(params.database.as_vec(), vec!["main", "analytics"]);
 }
@@ -354,7 +339,7 @@ async fn database_scope_is_enforced_before_driver_access() {
             ),
             (
                 "saved-single",
-                "postgres",
+                "mysql",
                 DatabaseSelection::Single("sandbox".to_string()),
             ),
             (
@@ -362,7 +347,7 @@ async fn database_scope_is_enforced_before_driver_access() {
                 "mysql",
                 DatabaseSelection::Multiple(vec!["sandbox".to_string(), "analytics".to_string()]),
             ),
-            ("saved-empty", "postgres", DatabaseSelection::default()),
+            ("saved-empty", "mysql", DatabaseSelection::default()),
         ] {
             connections.push(json!({
                 "id": id,
@@ -413,7 +398,6 @@ async fn database_scope_is_enforced_before_driver_access() {
     }
 
     driver_registry::register_driver(sqlite::SqliteDriver::new()).await;
-    driver_registry::register_driver(postgres::PostgresDriver::new()).await;
     driver_registry::register_driver(mysql::MysqlDriver::new()).await;
     let private_path = paths::get_app_config_dir()
         .parent()
@@ -471,4 +455,83 @@ async fn database_scope_is_enforced_before_driver_access() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn expand_ssh_params_for_mcp_honors_ssh_user_override() {
+    const CHILD_ENV: &str = "TABULARIS_MCP_SSH_OVERRIDE_TEST_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let fixture = tempfile::tempdir().unwrap();
+        let config_dir = fixture.path().join("config");
+        std::fs::create_dir(&config_dir).unwrap();
+        let ssh_connections = json!([{
+            "id": "ssh-1",
+            "name": "Bastion",
+            "host": "bastion.example.com",
+            "port": 2222,
+            "user": "profile-user",
+            "auth_type": "key",
+            "key_file": "/tmp/id_ed25519",
+            "save_in_keychain": false
+        }]);
+        std::fs::write(
+            config_dir.join("ssh_connections.json"),
+            serde_json::to_vec(&ssh_connections).unwrap(),
+        )
+        .unwrap();
+
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "mcp::tests::expand_ssh_params_for_mcp_honors_ssh_user_override",
+                    "--nocapture",
+                ])
+                .env(CHILD_ENV, "1")
+                .env(crate::storage_location::ENV_VAR, &config_dir)
+                .current_dir(&config_dir)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("isolated MCP SSH override test must finish promptly")
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated MCP SSH override failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let with_override = ConnectionParams {
+        driver: "postgres".to_string(),
+        ssh_enabled: Some(true),
+        ssh_connection_id: Some("ssh-1".to_string()),
+        ssh_user: Some("  override-user  ".to_string()),
+        ..Default::default()
+    };
+    let expanded_override = expand_ssh_params_for_mcp(&with_override).await.unwrap();
+    assert_eq!(expanded_override.ssh_user.as_deref(), Some("override-user"));
+    assert_eq!(
+        expanded_override.ssh_host.as_deref(),
+        Some("bastion.example.com")
+    );
+    assert_eq!(expanded_override.ssh_port, Some(2222));
+
+    let with_blank = ConnectionParams {
+        ssh_user: Some("   ".to_string()),
+        ..with_override.clone()
+    };
+    let expanded_blank = expand_ssh_params_for_mcp(&with_blank).await.unwrap();
+    assert_eq!(expanded_blank.ssh_user.as_deref(), Some("profile-user"));
+
+    let without_override = ConnectionParams {
+        ssh_user: None,
+        ..with_override
+    };
+    let expanded_default = expand_ssh_params_for_mcp(&without_override).await.unwrap();
+    assert_eq!(expanded_default.ssh_user.as_deref(), Some("profile-user"));
 }

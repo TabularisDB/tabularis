@@ -62,18 +62,18 @@ function identity(cells: NotebookCell[], index: number): CellIdentity {
 }
 
 /** Distinct referenced positions of a SQL cell, with their counts, in order of first appearance. */
-function referencedPositions(cell: NotebookCell): Map<number, number> {
+function referencedPositions(cell: NotebookCell, dialect?: DialectInput): Map<number, number> {
     const positions = new Map<number, number>();
     if (cell.type !== 'sql') return positions;
-    for (const ref of extractCellReferences(cell.content)) {
+    for (const ref of extractCellReferences(cell.content, dialect)) {
         positions.set(ref.cellIndex, (positions.get(ref.cellIndex) ?? 0) + 1);
     }
     return positions;
 }
 
 /** Positions of valid SQL targets a cell depends on (graph edges). */
-function validEdges(cells: NotebookCell[], index: number): number[] {
-    return [...referencedPositions(cells[index]).keys()].filter(
+function validEdges(cells: NotebookCell[], index: number, dialect?: DialectInput): number[] {
+    return [...referencedPositions(cells[index], dialect).keys()].filter(
         (target) => target !== index && cells[target]?.type === 'sql',
     );
 }
@@ -83,14 +83,14 @@ function validEdges(cells: NotebookCell[], index: number): number[] {
  * depth-first in reference order. Self-references are reported as invalid
  * targets instead, so they are not treated as cycles here.
  */
-function findCycle(cells: NotebookCell[], start: number): number[] | null {
+function findCycle(cells: NotebookCell[], start: number, dialect?: DialectInput): number[] | null {
     const state = new Map<number, 'active' | 'done'>();
     const path: number[] = [];
 
     const visit = (index: number): number[] | null => {
         state.set(index, 'active');
         path.push(index);
-        for (const next of validEdges(cells, index)) {
+        for (const next of validEdges(cells, index, dialect)) {
             const seen = state.get(next);
             if (seen === 'active') {
                 return [...path.slice(path.indexOf(next)), next];
@@ -123,7 +123,7 @@ export function inspectCellDependencies(
     const cell = cells[index];
 
     const uses: CellDependency[] = [];
-    for (const [position, occurrences] of referencedPositions(cell)) {
+    for (const [position, occurrences] of referencedPositions(cell, dialect)) {
         const target = cells[position];
         if (!target) {
             uses.push({kind: 'missing', position: position + 1, occurrences});
@@ -164,12 +164,12 @@ export function inspectCellDependencies(
 
     const usedBy: CellIdentity[] = [];
     cells.forEach((other, otherIndex) => {
-        if (otherIndex !== index && referencedPositions(other).has(index)) {
+        if (otherIndex !== index && referencedPositions(other, dialect).has(index)) {
             usedBy.push(identity(cells, otherIndex));
         }
     });
 
-    const cycle = findCycle(cells, index);
+    const cycle = findCycle(cells, index, dialect);
 
     return {
         cell: identity(cells, index),

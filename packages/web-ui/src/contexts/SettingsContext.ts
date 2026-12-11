@@ -10,6 +10,8 @@ export type {AppLanguage, CopyFormat};
 /** How NULL is written when rows are copied as CSV or Markdown ("" writes an empty field). */
 export type CopyNullLabel = 'null' | 'NULL' | '';
 export type DefaultSortDirection = 'asc' | 'desc';
+/** Row density of the result grid: today's rows, or shorter rows with less padding. */
+export type ResultGridDensity = 'comfortable' | 'compact';
 export type AiProvider =
     | 'chatgpt'
     | 'openai'
@@ -69,8 +71,15 @@ export interface Settings {
     stickyColumnHeaders?: boolean;
     /** Shade every other result grid row for easier scanning. Default: false. */
     resultZebraStripes?: boolean;
+    /** Result grid row density: "comfortable" (default, 35 px rows) or "compact" (shorter rows that follow the font size). */
+    resultGridDensity?: ResultGridDensity;
+    /** Where the editor's open tabs sit: along the top ("horizontal") or down the left ("vertical"). Default: "horizontal". */
+    tabLayout?: 'horizontal' | 'vertical';
+    /** Show a thick bar in the active connection's color along the bottom of the window. Default: false. */
+    connectionColorBar?: boolean;
     /** Default sort direction on the first column header click in the data grid: "asc" (default) or "desc". */
     defaultSortDirection?: DefaultSortDirection;
+    rememberTableLayout?: boolean;
     /** Font used for query result cells. A font name from AVAILABLE_FONTS, a custom family, or RESULT_FONT_INHERIT to follow the interface font. Default: "JetBrains Mono". */
     resultFontFamily?: string;
     aiEnabled: boolean;
@@ -125,6 +134,8 @@ export interface Settings {
     /** Enable Vim keybindings in SQL editors. Default: false. */
     editorVimMode?: boolean;
     runStatementUnderCursor?: boolean;
+    /** Show a run button in the SQL editor's gutter beside each statement. Default: true. */
+    editorStatementRunButtons?: boolean;
     /** Case of SQL keywords inserted by autocomplete. Default: "match". */
     autocompleteKeywordCase?: AutocompleteKeywordCase;
     /** Mark unresolved tables, columns and aliases in PostgreSQL SELECT statements. Default: false. */
@@ -190,18 +201,6 @@ export interface Settings {
     columnMaskingPatterns?: string[];
     /** Per-connection `table.column` include/exclude overrides, keyed by connection id. */
     columnMaskingOverrides?: Record<string, {include?: string[]; exclude?: string[]}>;
-    // Built-in driver migration
-    /** Whether the user has dismissed the PostgreSQL-plugin migration banner.
-     * Absent/undefined → banner is eligible to show. Resurfaces automatically
-     * if a builtin-postgres connection appears that wasn't in
-     * `postgresPluginMigrationBannerDismissedFor` at dismissal time — the same
-     * "did-the-condition-change" gating `WhatsNewModal` uses for its own
-     * version comparison. */
-    postgresPluginMigrationBannerDismissed?: boolean;
-    /** Connection ids that existed (on the builtin driver) at the moment the
-     * banner was dismissed. A builtin connection id not in this list means the
-     * trigger condition changed since the dismissal, so the banner shows again. */
-    postgresPluginMigrationBannerDismissedFor?: string[];
     /** Append-only record of every connection migrated between built-in and
      * plugin drivers. Kept even after an undo. */
     driverMigrationHistory?: DriverMigrationRecord[];
@@ -255,7 +254,11 @@ export const DEFAULT_SETTINGS: Settings = {
     resultTypeColors: {},
     stickyColumnHeaders: true,
     resultZebraStripes: false,
+    resultGridDensity: 'comfortable',
+    tabLayout: 'horizontal',
+    connectionColorBar: false,
     defaultSortDirection: 'asc',
+    rememberTableLayout: true,
     resultFontFamily: 'JetBrains Mono',
     aiEnabled: false,
     aiInlineCompletionEnabled: false,
@@ -285,6 +288,7 @@ export const DEFAULT_SETTINGS: Settings = {
     editorAcceptSuggestionOnEnter: true,
     editorVimMode: false,
     runStatementUnderCursor: true,
+    editorStatementRunButtons: true,
     autocompleteKeywordCase: 'match',
     sqlDiagnosticsEnabled: false,
     safetyConfirmationDelayEnabled: false,

@@ -622,7 +622,7 @@ describe('DataGrid hidden columns (#1299)', () => {
             const {container} = render(<HostedGrid transposed initialHidden={new Set([0])} />);
 
             fireEvent.contextMenu(headerOf(container, 1));
-            fireEvent.click(screen.getByText('dataGrid.freezeFirstRow'));
+            fireEvent.click(screen.getByText('dataGrid.freezeThroughRow'));
 
             expect(headerOf(container, 1)).toHaveClass('sticky');
             expect(transposedCell(container, 0, 1)).toHaveClass('sticky');
@@ -634,7 +634,7 @@ describe('DataGrid hidden columns (#1299)', () => {
         const {container} = render(<HostedGrid initialHidden={new Set([0])} />);
 
         fireEvent.contextMenu(headerOf(container, 1));
-        fireEvent.click(screen.getByText('dataGrid.freezeFirstColumn'));
+        fireEvent.click(screen.getByText('dataGrid.freezeThroughColumn'));
 
         expect(headerOf(container, 1)).toHaveClass('sticky');
         expect(cellAt(container, 0, 1)).toHaveClass('sticky');
@@ -644,7 +644,7 @@ describe('DataGrid hidden columns (#1299)', () => {
     it('keeps the scroll when the frozen first visible column gets focus', async () => {
         const {container} = render(<HostedGrid initialHidden={new Set([0])} />);
         fireEvent.contextMenu(headerOf(container, 1));
-        fireEvent.click(screen.getByText('dataGrid.freezeFirstColumn'));
+        fireEvent.click(screen.getByText('dataGrid.freezeThroughColumn'));
         const grid = gridOf(container) as HTMLElement;
         grid.scrollLeft = 300;
         // Scroll padding makes the browser scroll a sticky cell back to the start (#1152).
@@ -677,7 +677,7 @@ describe('DataGrid hidden columns (#1299)', () => {
             />,
         );
         fireEvent.contextMenu(headerOf(container, 1));
-        fireEvent.click(screen.getByText('dataGrid.freezeFirstColumn'));
+        fireEvent.click(screen.getByText('dataGrid.freezeThroughColumn'));
         const focus = vi.spyOn(HTMLTextAreaElement.prototype, 'focus');
 
         fireEvent.doubleClick(cellAt(container, 0, 1));
@@ -685,7 +685,7 @@ describe('DataGrid hidden columns (#1299)', () => {
 
         fireEvent.keyDown(container.querySelector('textarea')!, {key: 'Escape'});
         fireEvent.doubleClick(cellAt(container, 0, 2));
-        expect(focus).toHaveBeenLastCalledWith({preventScroll: false});
+        expect(cellAt(container, 0, 2).querySelector('textarea')).toHaveFocus();
         focus.mockRestore();
     });
 

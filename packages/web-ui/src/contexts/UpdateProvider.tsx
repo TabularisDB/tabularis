@@ -1,9 +1,10 @@
-import {useCallback, useState, useEffect, type ReactNode} from 'react';
+import {useCallback, useState, useEffect, useRef, type ReactNode} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import {UpdateContext, type UpdateCheckResult} from './UpdateContext';
 import {toErrorMessage} from '@/utils/errors';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import type {SessionNegotiation} from '@/api/session';
 
 interface UpdateProviderProps {
@@ -13,6 +14,7 @@ interface UpdateProviderProps {
 
 export const UpdateProvider = ({children, session = null}: UpdateProviderProps) => {
     const client = useTabularisClient();
+    const platform = usePlatformCapabilities();
     const nativeUpdater = session?.capabilities.nativeUpdater ?? true;
     const updaterMode = nativeUpdater ? 'native' : 'server-managed';
     const serverInfo = session
@@ -26,6 +28,12 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
     const [error, setError] = useState<string | null>(null);
     const [isUpToDate, setIsUpToDate] = useState(false);
     const [installationSource, setInstallationSource] = useState<string | null>(null);
+    // Checks can overlap (the startup check and a manual one). Only the latest
+    // check may write its result and clear isChecking. A manual check replaces a
+    // running background check, while a background check never starts while
+    // another check runs, so it cannot replace a manual result.
+    const latestCheckRef = useRef(0);
+    const runningCheckRef = useRef<'background' | 'manual' | null>(null);
 
     // Native updater events do not exist in browser-hosted sessions.
     useEffect(() => {
@@ -48,7 +56,12 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
     const checkForUpdates = useCallback(
         async (force = false) => {
             if (!nativeUpdater) return;
+            const running = runningCheckRef.current;
+            if (running === 'manual' || (running && !force)) return;
 
+            const check = ++latestCheckRef.current;
+            const isLatest = () => check === latestCheckRef.current;
+            runningCheckRef.current = force ? 'manual' : 'background';
             setIsChecking(true);
             setError(null);
             setIsUpToDate(false);
@@ -56,6 +69,7 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                 const result = await invoke<UpdateCheckResult>('check_for_updates', {
                     force,
                 });
+                if (!isLatest()) return;
                 setAvailableUpdate(result.hasUpdate ? result : null);
                 if (result.hasUpdate) {
                     // A manual check (force) always surfaces an available update. Only a
@@ -65,6 +79,7 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                     let dismissed = false;
                     if (!force) {
                         const config = await client.call('get_config', undefined);
+                        if (!isLatest()) return;
                         dismissed = config.lastDismissedVersion === result.latestVersion;
                     }
 
@@ -82,10 +97,14 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                 }
             } catch (err) {
                 console.error('Failed to check for updates:', err);
+                if (!isLatest()) return;
                 setError(toErrorMessage(err));
                 setIsUpToDate(false);
             } finally {
-                setIsChecking(false);
+                if (isLatest()) {
+                    runningCheckRef.current = null;
+                    setIsChecking(false);
+                }
             }
         },
         [client, nativeUpdater],
@@ -125,7 +144,7 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                 // Detect installation source first; managed packages skip built-in updates
                 const source = await client.call('get_installation_source', undefined);
                 setInstallationSource(source ?? null);
-                if (source) return;
+                if (source || platform.currentWindowLabel() !== 'main') return;
 
                 const config = await client.call('get_config', undefined);
                 if (config.autoCheckUpdatesOnStartup !== false) {
@@ -140,7 +159,7 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
         // Delay startup checks so they do not block application initialization.
         const timer = setTimeout(performStartupCheck, 2000);
         return () => clearTimeout(timer);
-    }, [checkForUpdates, client, nativeUpdater]);
+    }, [checkForUpdates, client, nativeUpdater, platform]);
 
     return (
         <UpdateContext.Provider
@@ -152,6 +171,7 @@ export const UpdateProvider = ({children, session = null}: UpdateProviderProps) 
                 downloadProgress,
                 checkForUpdates,
                 downloadAndInstall,
+                showAvailableUpdate: () => setUpdateInfo(availableUpdate),
                 dismissUpdate,
                 error,
                 isUpToDate,

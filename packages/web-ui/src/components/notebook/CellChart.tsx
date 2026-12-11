@@ -70,15 +70,11 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
                     {t('editor.notebook.chartLabel')}
                 </span>
                 <CompactSelect
+                    ariaLabel={t('editor.notebook.chartLabel')}
                     value={config.labelColumn}
-                    onChange={(e) => onConfigChange({...config, labelColumn: e.target.value})}
-                >
-                    {labelCols.map((col) => (
-                        <option key={col} value={col}>
-                            {col}
-                        </option>
-                    ))}
-                </CompactSelect>
+                    options={labelCols.map((col) => ({value: col, label: col}))}
+                    onChange={(labelColumn) => onConfigChange({...config, labelColumn})}
+                />
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -119,7 +115,8 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
 interface CellChartProps {
     result: QueryResult;
     config: CellChartConfig;
-    onConfigChange: (config: CellChartConfig) => void;
+    onConfigChange?: (config: CellChartConfig) => void;
+    readOnly?: boolean;
 }
 
 interface ChartViewProps {
@@ -203,7 +200,7 @@ function PieChartView({data, valueColumns, palette}: ChartViewProps) {
     );
 }
 
-export function CellChart({result, config, onConfigChange}: CellChartProps) {
+export function CellChart({result, config, onConfigChange, readOnly = false}: CellChartProps) {
     const palette = useChartPalette();
     if (!canRenderChart(result)) return null;
 
@@ -212,7 +209,13 @@ export function CellChart({result, config, onConfigChange}: CellChartProps) {
 
     return (
         <div className="border-t border-default">
-            <ChartTypeSelector config={config} result={result} onConfigChange={onConfigChange} />
+            {!readOnly && onConfigChange && (
+                <ChartTypeSelector
+                    config={config}
+                    result={result}
+                    onConfigChange={onConfigChange}
+                />
+            )}
             <div className="h-[250px] p-2">
                 {config.type === 'bar' && (
                     <BarChartView

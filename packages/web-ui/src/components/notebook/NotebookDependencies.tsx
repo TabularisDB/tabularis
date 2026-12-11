@@ -2,6 +2,7 @@ import {useMemo, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {AlertTriangle, ChevronDown, GitBranch, PowerOff, RefreshCw} from 'lucide-react';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
+import {Select} from '@/components/ui/Select';
 import type {DialectInput} from '@/utils/sqlSplitter';
 import {
     inspectCellDependencies,
@@ -180,18 +181,16 @@ export function NotebookDependencies({
             </button>
             {!isCollapsed && inspection && (
                 <div className="px-3 py-2 space-y-3">
-                    <select
-                        value={currentId ?? ''}
-                        onChange={(e) => setSelectedId(e.target.value)}
-                        aria-label={t('editor.notebook.dependencies.selectCell')}
-                        className="w-full bg-surface-secondary text-xs text-secondary rounded px-2 py-1 border border-default focus:outline-none focus:border-focus/50"
-                    >
-                        {sqlCells.map((cell) => (
-                            <option key={cell.cellId} value={cell.cellId}>
-                                {label(cell)}
-                            </option>
-                        ))}
-                    </select>
+                    <Select
+                        value={currentId}
+                        options={sqlCells.map((cell) => cell.cellId)}
+                        labels={Object.fromEntries(
+                            sqlCells.map((cell) => [cell.cellId, label(cell)]),
+                        )}
+                        onChange={setSelectedId}
+                        ariaLabel={t('editor.notebook.dependencies.selectCell')}
+                        variant="compact"
+                    />
 
                     {inspection.cycle && (
                         <div

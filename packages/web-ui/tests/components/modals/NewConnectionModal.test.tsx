@@ -16,7 +16,13 @@ vi.mock('@/hooks/usePlatformCapabilities', () => ({
             return reference ? {reference} : null;
         },
         chooseServerPath: vi.fn(),
+        chooseConnectionIcon: async () => 'connection-icons/draft.png',
+        resolveAppAsset: async () => null,
     }),
+}));
+const localAdmin = vi.hoisted(() => vi.fn(() => true));
+vi.mock('@/hooks/useLocalAdminAccess', () => ({
+    useLocalAdminAccess: localAdmin,
 }));
 import {NewConnectionModal} from '@/components/modals/NewConnectionModal';
 import {PluginSlotContext} from '@/contexts/PluginSlotContext';
@@ -57,6 +63,12 @@ const sshMocks = vi.hoisted(() => ({
     testSshConnection: vi.fn(),
 }));
 
+const credentialProfileMocks = vi.hoisted(() => ({
+    loadCredentialProfiles: vi.fn().mockResolvedValue([]),
+    createCredentialProfile: vi.fn(),
+    deleteCredentialProfile: vi.fn(),
+}));
+
 const eventMocks = vi.hoisted(() => ({
     listen: vi.fn(),
     unlisten: vi.fn(),
@@ -75,13 +87,7 @@ vi.mock('@tauri-apps/api/event', () => ({
     listen: eventMocks.listen,
 }));
 
-vi.mock('@/hooks/useTabularisClient', () => ({
-    useTabularisClient: () => ({
-        call: (command: string, request: unknown) => invoke(command, request),
-        subscribe: (event: string, handler: (payload: unknown) => void) =>
-            eventMocks.listen(event, ({payload}: {payload: unknown}) => handler(payload)),
-    }),
-}));
+vi.mock('@/hooks/useTabularisClient', () => import('../../support/tauriBackedHooks'));
 
 vi.mock('@/hooks/useAlert', () => ({
     useAlert: () => ({showAlert: alertMocks.showAlert}),
@@ -332,6 +338,36 @@ vi.mock('@/utils/ssh', () => ({
     testSshConnection: (ssh: unknown, options: unknown) => sshMocks.testSshConnection(ssh, options),
 }));
 
+vi.mock('@/utils/credentialProfiles', () => ({
+    loadCredentialProfiles: async () => {
+        const result = await credentialProfileMocks.loadCredentialProfiles();
+        return Array.isArray(result) ? result : [];
+    },
+    createCredentialProfile: (name: string, username: string, password: string, client?: unknown) =>
+        credentialProfileMocks.createCredentialProfile(name, username, password, client),
+    deleteCredentialProfile: (id: string, client?: unknown) =>
+        credentialProfileMocks.deleteCredentialProfile(id, client),
+    validateCredentialProfileForm: (
+        data: {name?: string; username?: string; password?: string},
+        options: {requirePassword: boolean},
+    ) => {
+        if (!data.name?.trim()) {
+            return {isValid: false, errorKey: 'credentialProfiles.errors.nameRequired'};
+        }
+        if (!data.username?.trim()) {
+            return {isValid: false, errorKey: 'credentialProfiles.errors.usernameRequired'};
+        }
+        if (options.requirePassword && !data.password?.trim()) {
+            return {isValid: false, errorKey: 'credentialProfiles.errors.passwordRequired'};
+        }
+        return {isValid: true};
+    },
+}));
+
+vi.mock('@/components/modals/CredentialProfilesModal', () => ({
+    CredentialProfilesModal: () => null,
+}));
+
 vi.mock('@/utils/k8s', () => ({
     loadK8sConnections: () => k8sMocks.loadK8sConnections(),
     getK8sContexts: (options?: unknown) =>
@@ -360,10 +396,6 @@ vi.mock('@/utils/k8s', () => ({
             ? k8sMocks.getK8sResourcePorts(context, namespace, resourceType, resourceName)
             : k8sMocks.getK8sResourcePorts(context, namespace, resourceType, resourceName, options),
     validateK8sPath: (path: string, kind: string) => k8sMocks.validateK8sPath(path, kind),
-}));
-
-vi.mock('@/components/modals/NewConnectionModal/AppearanceSection', () => ({
-    AppearanceSection: () => null,
 }));
 
 vi.mock('@/components/modals/SshConnectionsModal', () => ({
@@ -2546,6 +2578,428 @@ describe('NewConnectionModal extra_fields slot plugin secrets', () => {
     });
 });
 
+describe('NewConnectionModal credential profiles', () => {
+    const profiles = [
+        {id: 'profile-1', name: 'Shared login', username: 'profile_user'},
+        {id: 'profile-2', name: 'Other login', username: 'other_user'},
+    ];
+
+    function profileSelect() {
+        return screen.getByRole('combobox', {name: 'newConnection.selectCredentialProfile'});
+    }
+
+    async function fillNewMysqlConnection() {
+        renderModal();
+        pickEngineFromCatalogue();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.namePlaceholder'), {
+            target: {value: 'Profile DB'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('localhost'), {
+            target: {value: 'localhost'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.dbNamePlaceholder'), {
+            target: {value: 'app'},
+        });
+        await waitFor(() => expect(profileSelect()).toBeInTheDocument());
+    }
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        driverState.defaultPort = 3306;
+        credentialProfileMocks.loadCredentialProfiles.mockResolvedValue(profiles);
+        sshMocks.loadSshConnections.mockResolvedValue([]);
+        k8sMocks.loadK8sConnections.mockResolvedValue([]);
+        eventMocks.listen.mockResolvedValue(eventMocks.unlisten);
+        vi.mocked(invoke).mockImplementation(async (command) => {
+            if (command === 'save_connection') {
+                return {id: 'new-connection', params: {save_in_keychain: true}};
+            }
+            if (command === 'update_connection') {
+                return {id: 'connection-1', params: {save_in_keychain: true}};
+            }
+            if (command === 'get_connection_by_id') {
+                return {
+                    id: 'connection-1',
+                    name: 'Existing',
+                    params: {
+                        driver: 'mysql',
+                        database: 'app',
+                        host: 'localhost',
+                        username: 'profile_user',
+                        credential_profile_id: 'profile-1',
+                        save_in_keychain: true,
+                    },
+                };
+            }
+            return 'ok';
+        });
+    });
+
+    it('renders credential fields while profiles load and updates the picker when they arrive', async () => {
+        let resolveProfiles!: (value: typeof profiles) => void;
+        const pendingProfiles = new Promise<typeof profiles>((resolve) => {
+            resolveProfiles = resolve;
+        });
+        credentialProfileMocks.loadCredentialProfiles.mockReturnValue(pendingProfiles);
+
+        renderModal();
+        pickEngineFromCatalogue();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.namePlaceholder'), {
+            target: {value: 'Profile DB'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('localhost'), {
+            target: {value: 'localhost'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.dbNamePlaceholder'), {
+            target: {value: 'app'},
+        });
+        await waitFor(() => expect(profileSelect()).toBeInTheDocument());
+
+        resolveProfiles(profiles);
+        await waitFor(() =>
+            expect(profileSelect().querySelectorAll('option').length).toBeGreaterThan(1),
+        );
+        fireEvent.change(profileSelect(), {target: {value: 'profile-1'}});
+        expect(screen.getByPlaceholderText('newConnection.usernamePlaceholder')).toHaveValue(
+            'profile_user',
+        );
+    });
+
+    it('saves a new connection with a selected credential profile and no inline password', async () => {
+        await fillNewMysqlConnection();
+        fireEvent.change(profileSelect(), {target: {value: 'profile-1'}});
+        expect(screen.getByPlaceholderText('newConnection.usernamePlaceholder')).toHaveValue(
+            'profile_user',
+        );
+        expect(
+            screen.queryByPlaceholderText('newConnection.passwordPlaceholder'),
+        ).not.toBeInTheDocument();
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('save_connection', expect.anything()),
+        );
+        const payload = invokeArgs('save_connection');
+        expect(payload?.params).toMatchObject({
+            credential_profile_id: 'profile-1',
+            username: 'profile_user',
+        });
+        expect(payload?.params).not.toHaveProperty('password');
+    });
+
+    it('reopens an existing profile-linked connection without showing a password field', async () => {
+        renderModal(
+            createInitialConnection({
+                host: 'localhost',
+                username: 'profile_user',
+                credential_profile_id: 'profile-1',
+                save_in_keychain: true,
+            }),
+        );
+        await waitFor(() => expect(profileSelect()).toHaveValue('profile-1'));
+        expect(
+            screen.queryByPlaceholderText('newConnection.passwordPlaceholder'),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByPlaceholderText('••••••••')).not.toBeInTheDocument();
+    });
+
+    it('switches between profiles and updates the username', async () => {
+        await fillNewMysqlConnection();
+        fireEvent.change(profileSelect(), {target: {value: 'profile-1'}});
+        expect(screen.getByPlaceholderText('newConnection.usernamePlaceholder')).toHaveValue(
+            'profile_user',
+        );
+        fireEvent.change(profileSelect(), {target: {value: 'profile-2'}});
+        expect(screen.getByPlaceholderText('newConnection.usernamePlaceholder')).toHaveValue(
+            'other_user',
+        );
+    });
+
+    it('unlinks a profile and restores inline credential fields on save', async () => {
+        renderModal(
+            createInitialConnection({
+                host: 'localhost',
+                username: 'profile_user',
+                credential_profile_id: 'profile-1',
+                save_in_keychain: true,
+            }),
+        );
+        await waitFor(() => expect(profileSelect()).toHaveValue('profile-1'));
+        fireEvent.change(profileSelect(), {target: {value: ''}});
+        const passwordInput = screen.getByPlaceholderText('••••••••');
+        expect(passwordInput).toBeInTheDocument();
+        fireEvent.change(passwordInput, {
+            target: {value: 'inline-secret'},
+        });
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('update_connection', expect.anything()),
+        );
+        const payload = updateConnectionPayload();
+        expect(payload).toMatchObject({password: 'inline-secret'});
+        expect(payload).not.toHaveProperty('credential_profile_id');
+    });
+
+    it('sends the IAM token on Test Connection when a profile is selected', async () => {
+        await fillNewMysqlConnection();
+        fireEvent.change(profileSelect(), {target: {value: 'profile-1'}});
+        await waitFor(() => expect(profileSelect()).toHaveValue('profile-1'));
+
+        fireEvent.click(screen.getByText('SSL'));
+        const iam = screen.getByRole('checkbox', {name: /newConnection\.useIamAuth/});
+        fireEvent.click(iam);
+        expect(iam).toBeChecked();
+
+        fireEvent.click(screen.getByText('newConnection.general'));
+        fireEvent.change(screen.getByPlaceholderText('newConnection.passwordPlaceholder'), {
+            target: {value: 'rds-token'},
+        });
+        fireEvent.click(screen.getByText('newConnection.testConnection'));
+
+        await waitFor(() => {
+            expect(invokeArgs('test_connection')).toBeDefined();
+        });
+        const request = invokeArgs('test_connection')?.request as {
+            params: Record<string, unknown>;
+        };
+        expect(request.params).toMatchObject({
+            credential_profile_id: 'profile-1',
+            use_iam_auth: true,
+            password: 'rds-token',
+            username: 'profile_user',
+        });
+    });
+
+    it('creates a profile from inline credentials and links the connection on save', async () => {
+        credentialProfileMocks.createCredentialProfile.mockResolvedValue({
+            id: 'profile-new',
+            name: 'From connection',
+            username: 'inline_user',
+        });
+        await fillNewMysqlConnection();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.usernamePlaceholder'), {
+            target: {value: 'inline_user'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.passwordPlaceholder'), {
+            target: {value: 'inline-secret'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfile'));
+        fireEvent.change(screen.getByPlaceholderText('credentialProfiles.namePlaceholder'), {
+            target: {value: 'From connection'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfileConfirm'));
+        expect(credentialProfileMocks.createCredentialProfile).not.toHaveBeenCalled();
+        expect(profileSelect()).toHaveValue('');
+        expect(
+            screen.getByText('newConnection.saveAsCredentialProfilePending'),
+        ).toBeInTheDocument();
+        fireEvent.click(screen.getByText('newConnection.save'));
+        await waitFor(() =>
+            expect(credentialProfileMocks.createCredentialProfile).toHaveBeenCalledWith(
+                'From connection',
+                'inline_user',
+                'inline-secret',
+                expect.anything(),
+            ),
+        );
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('save_connection', expect.anything()),
+        );
+        const payload = invokeArgs('save_connection');
+        expect(payload?.params).toMatchObject({
+            credential_profile_id: 'profile-new',
+            username: 'inline_user',
+        });
+        expect(payload?.params).not.toHaveProperty('password');
+    });
+
+    it('cancels save-as-profile without creating a profile or changing the selection', async () => {
+        await fillNewMysqlConnection();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.usernamePlaceholder'), {
+            target: {value: 'inline_user'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.passwordPlaceholder'), {
+            target: {value: 'inline-secret'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfile'));
+        fireEvent.click(
+            screen.getByRole('button', {name: 'newConnection.saveAsCredentialProfileCancel'}),
+        );
+        expect(credentialProfileMocks.createCredentialProfile).not.toHaveBeenCalled();
+        expect(profileSelect()).toHaveValue('');
+    });
+
+    it('does not create a profile when save-as is confirmed but the connection modal is closed', async () => {
+        await fillNewMysqlConnection();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.usernamePlaceholder'), {
+            target: {value: 'inline_user'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.passwordPlaceholder'), {
+            target: {value: 'inline-secret'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfile'));
+        fireEvent.change(screen.getByPlaceholderText('credentialProfiles.namePlaceholder'), {
+            target: {value: 'Orphan test'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfileConfirm'));
+        fireEvent.click(screen.getByRole('button', {name: 'modal-close'}));
+        expect(credentialProfileMocks.createCredentialProfile).not.toHaveBeenCalled();
+    });
+
+    it('rolls back a created profile when connection save fails before persistence commits', async () => {
+        credentialProfileMocks.createCredentialProfile.mockResolvedValue({
+            id: 'profile-new',
+            name: 'From connection',
+            username: 'inline_user',
+        });
+        credentialProfileMocks.deleteCredentialProfile.mockResolvedValue(undefined);
+        vi.mocked(invoke).mockImplementation(async (command: string) => {
+            if (command === 'save_connection') {
+                throw new Error("Credential profile 'profile-new' not found");
+            }
+            return 'ok';
+        });
+
+        await fillNewMysqlConnection();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.usernamePlaceholder'), {
+            target: {value: 'inline_user'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.passwordPlaceholder'), {
+            target: {value: 'inline-secret'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfile'));
+        fireEvent.change(screen.getByPlaceholderText('credentialProfiles.namePlaceholder'), {
+            target: {value: 'From connection'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfileConfirm'));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() =>
+            expect(credentialProfileMocks.createCredentialProfile).toHaveBeenCalledTimes(1),
+        );
+        await waitFor(() =>
+            expect(credentialProfileMocks.deleteCredentialProfile).toHaveBeenCalledWith(
+                'profile-new',
+                expect.anything(),
+            ),
+        );
+        expect(invoke).toHaveBeenCalledWith('save_connection', expect.anything());
+    });
+
+    it('keeps a save-as profile when the save RPC rejects after server-side persistence', async () => {
+        credentialProfileMocks.createCredentialProfile.mockResolvedValue({
+            id: 'profile-new',
+            name: 'From connection',
+            username: 'inline_user',
+        });
+        credentialProfileMocks.deleteCredentialProfile.mockResolvedValue(undefined);
+        vi.mocked(invoke).mockImplementation(async (command: string) => {
+            if (command === 'save_connection') {
+                throw new Error('save failed');
+            }
+            return 'ok';
+        });
+
+        await fillNewMysqlConnection();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.usernamePlaceholder'), {
+            target: {value: 'inline_user'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.passwordPlaceholder'), {
+            target: {value: 'inline-secret'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfile'));
+        fireEvent.change(screen.getByPlaceholderText('credentialProfiles.namePlaceholder'), {
+            target: {value: 'From connection'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfileConfirm'));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() =>
+            expect(credentialProfileMocks.createCredentialProfile).toHaveBeenCalledTimes(1),
+        );
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('save_connection', expect.anything()),
+        );
+        expect(credentialProfileMocks.deleteCredentialProfile).not.toHaveBeenCalled();
+    });
+
+    it('keeps a save-as profile when connection save succeeds but tags persistence fails', async () => {
+        credentialProfileMocks.createCredentialProfile.mockResolvedValue({
+            id: 'profile-new',
+            name: 'From connection',
+            username: 'inline_user',
+        });
+        credentialProfileMocks.deleteCredentialProfile.mockResolvedValue(undefined);
+        vi.mocked(invoke).mockImplementation(async (command: string) => {
+            if (command === 'save_connection') {
+                return {id: 'new-connection', params: {save_in_keychain: true}};
+            }
+            if (command === 'set_connection_tags') {
+                throw new Error('tags failed');
+            }
+            return 'ok';
+        });
+
+        await fillNewMysqlConnection();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.usernamePlaceholder'), {
+            target: {value: 'inline_user'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.passwordPlaceholder'), {
+            target: {value: 'inline-secret'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfile'));
+        fireEvent.change(screen.getByPlaceholderText('credentialProfiles.namePlaceholder'), {
+            target: {value: 'From connection'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfileConfirm'));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() =>
+            expect(credentialProfileMocks.createCredentialProfile).toHaveBeenCalledTimes(1),
+        );
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('save_connection', expect.anything()),
+        );
+        expect(credentialProfileMocks.deleteCredentialProfile).not.toHaveBeenCalled();
+    });
+
+    it('does not delete a save-as profile when connection save returns an ambiguous response', async () => {
+        credentialProfileMocks.createCredentialProfile.mockResolvedValue({
+            id: 'profile-new',
+            name: 'From connection',
+            username: 'inline_user',
+        });
+        credentialProfileMocks.deleteCredentialProfile.mockResolvedValue(undefined);
+        vi.mocked(invoke).mockImplementation(async (command: string) => {
+            if (command === 'save_connection') {
+                return {params: {save_in_keychain: true}};
+            }
+            return 'ok';
+        });
+
+        await fillNewMysqlConnection();
+        fireEvent.change(screen.getByPlaceholderText('newConnection.usernamePlaceholder'), {
+            target: {value: 'inline_user'},
+        });
+        fireEvent.change(screen.getByPlaceholderText('newConnection.passwordPlaceholder'), {
+            target: {value: 'inline-secret'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfile'));
+        fireEvent.change(screen.getByPlaceholderText('credentialProfiles.namePlaceholder'), {
+            target: {value: 'From connection'},
+        });
+        fireEvent.click(screen.getByText('newConnection.saveAsCredentialProfileConfirm'));
+        fireEvent.click(screen.getByText('newConnection.save'));
+
+        await waitFor(() =>
+            expect(credentialProfileMocks.createCredentialProfile).toHaveBeenCalledTimes(1),
+        );
+        await waitFor(() =>
+            expect(invoke).toHaveBeenCalledWith('save_connection', expect.anything()),
+        );
+        expect(credentialProfileMocks.deleteCredentialProfile).not.toHaveBeenCalled();
+    });
+});
+
 describe('NewConnectionModal plugin-owned setup', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -2599,6 +3053,46 @@ describe('NewConnectionModal plugin-owned setup', () => {
         );
         return {onSave, onClose, contexts};
     }
+
+    it('mounts an optional driver action inside the standard creation wizard and closes after import', async () => {
+        driverState.setupDeclared = false;
+        const onSave = vi.fn();
+        const onClose = vi.fn();
+        const registry = registryWith({
+            pluginId: 'cloud-provider',
+            slot: 'connection-modal.actions',
+            component: ({context}) => (
+                <button onClick={() => void (context.onConnectionCreated as () => void)()}>
+                    Import {String(context.connectionName)}
+                </button>
+            ),
+        });
+        const {unmount} = render(
+            <PluginSlotContext.Provider value={registry}>
+                <NewConnectionModal isOpen onClose={onClose} onSave={onSave} />
+            </PluginSlotContext.Provider>,
+        );
+        expect(screen.queryByRole('button', {name: /^Import /})).not.toBeInTheDocument();
+        pickEngineFromCatalogue();
+        const input = await screen.findByPlaceholderText('newConnection.namePlaceholder');
+        fireEvent.change(input, {target: {value: 'Analytics'}});
+        expect(
+            screen.getByRole('button', {name: 'newConnection.testConnection'}),
+        ).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: /appearance/i}));
+        fireEvent.click(screen.getByRole('tab', {name: /image/i}));
+        fireEvent.click(screen.getByRole('button', {name: 'choose image'}));
+        fireEvent.click(await screen.findByRole('button', {name: 'remove image'}));
+        fireEvent.click(screen.getByRole('button', {name: 'newConnection.general'}));
+        fireEvent.click(screen.getByRole('button', {name: 'Import Analytics'}));
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        unmount();
+        expect(invoke).toHaveBeenCalledWith('delete_connection_icon', {
+            relativePath: 'connection-icons/draft.png',
+        });
+        expect(onSave).toHaveBeenCalledOnce();
+        expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'save_connection')).toBe(false);
+    });
 
     it('replaces the new connection form and actions with owner setup and refreshes before closing', async () => {
         const {onSave, onClose, contexts} = renderSetup();
@@ -2711,19 +3205,83 @@ describe('NewConnectionModal plugin-owned setup', () => {
         expect(screen.queryByRole('button', {name: 'SSL'})).not.toBeInTheDocument();
         expect(screen.queryByRole('button', {name: 'SSH'})).not.toBeInTheDocument();
         expect(
-            screen.queryByRole('button', {name: 'newConnection.advanced'}),
-        ).not.toBeInTheDocument();
-        expect(
             screen.queryByRole('button', {name: 'newConnection.testConnection'}),
         ).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', {name: 'newConnection.advanced'}));
+        expect(screen.queryByText('newConnection.connectTimeout')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByRole('combobox', {name: 'newConnection.mcpApprovalMode'}), {
+            target: {value: 'off'},
+        });
         fireEvent.click(screen.getByRole('button', {name: 'newConnection.appearance'}));
         expect(screen.getByRole('button', {name: 'settings.privacy'})).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', {name: 'newConnection.save'}));
         await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
-        expect(updateConnectionPayload()).toMatchObject(initial.params);
+        expect(updateConnectionPayload()).toMatchObject({
+            ...initial.params,
+            mcp_approval_mode: 'off',
+        });
         expect(updateConnectionPayload()).not.toHaveProperty('password');
         expect(vi.mocked(invoke).mock.calls.some(([c]) => c === 'save_connection')).toBe(false);
     });
+});
+
+describe('NewConnectionModal MCP approval', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        driverState.defaultPort = 15432;
+        driverState.multiDatabase = false;
+        vi.mocked(invoke).mockResolvedValue('ok');
+        sshMocks.loadSshConnections.mockResolvedValue([]);
+        eventMocks.listen.mockResolvedValue(eventMocks.unlisten);
+        k8sMocks.loadK8sConnections.mockResolvedValue([]);
+    });
+
+    it('omits host policy from the editor and update for a database-only session', async () => {
+        localAdmin.mockReturnValue(false);
+        try {
+            renderModal(createInitialConnection({host: 'localhost', mcp_approval_mode: 'off'}));
+            fireEvent.click(await screen.findByText('newConnection.advanced'));
+            expect(
+                screen.queryByRole('combobox', {name: 'newConnection.mcpApprovalMode'}),
+            ).toBeNull();
+            fireEvent.click(screen.getByText('newConnection.save'));
+            await waitFor(() =>
+                expect(invoke).toHaveBeenCalledWith('update_connection', expect.anything()),
+            );
+            expect(updateConnectionPayload()).not.toHaveProperty('mcp_approval_mode');
+        } finally {
+            localAdmin.mockReturnValue(true);
+        }
+    });
+
+    it.each([
+        [undefined, 'all', 'all'],
+        ['off', '', null],
+        ['writes_only', 'writes_only', 'writes_only'],
+    ] as const)(
+        'passes the chosen override when the saved value is %s',
+        async (before, after, saved) => {
+            renderModal(createInitialConnection({host: 'localhost', mcp_approval_mode: before}));
+            fireEvent.click(await screen.findByText('newConnection.advanced'));
+            const picker = screen.getByRole('combobox', {name: 'newConnection.mcpApprovalMode'});
+            expect(picker).toHaveValue(before ?? '');
+            expect(
+                screen.getByRole('option', {name: 'newConnection.mcpApprovalInherit'}),
+            ).toHaveValue('');
+            if (after !== before) {
+                fireEvent.change(picker, {target: {value: after}});
+            }
+            fireEvent.click(screen.getByText('newConnection.save'));
+            await waitFor(() =>
+                expect(invoke).toHaveBeenCalledWith(
+                    'update_connection',
+                    expect.objectContaining({
+                        params: expect.objectContaining({mcp_approval_mode: saved}),
+                    }),
+                ),
+            );
+        },
+    );
 });
 
 describe('NewConnectionModal connect timeout', () => {

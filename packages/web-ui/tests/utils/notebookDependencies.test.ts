@@ -12,6 +12,12 @@ function markdown(id: string, content = '# Notes'): NotebookCell {
 }
 
 describe('inspectCellDependencies', () => {
+    it('ignores a reference inside a SQLite bracketed identifier in both directions', () => {
+        const cells = [sql('source', 'SELECT 1'), sql('other', 'SELECT 2 AS [{{cell_1}}]')];
+        expect(inspectCellDependencies(cells, 'other', [], 'sqlite')?.uses).toEqual([]);
+        expect(inspectCellDependencies(cells, 'source', [], 'sqlite')?.usedBy).toEqual([]);
+    });
+
     it('returns null for an unknown or Markdown cell', () => {
         const cells = [markdown('m'), sql('a', 'SELECT 1')];
         expect(inspectCellDependencies(cells, 'nope')).toBeNull();

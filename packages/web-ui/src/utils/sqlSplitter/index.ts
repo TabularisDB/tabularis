@@ -417,4 +417,4 @@ export function scanNonCodeSpans(sql: string, dialect?: DialectInput): NonCodeSp
 
 export {isSelect, returnsResultSet, isExplainable, stripLeadingComments} from './classify';
 
-export {findStatementAtOffset} from './statementAt';
+export {findStatementAtOffset, findNextStatementStart} from './statementAt';

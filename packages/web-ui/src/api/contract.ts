@@ -68,6 +68,7 @@ import type {
     LinkedFileContent,
     LinkedFileSaved,
     LinkedFolder,
+    LinkedFolderSearchResult,
     LinkedFolderStatus,
 } from '@/types/linkedFolders';
 import type {RequestId} from './errors';
@@ -85,6 +86,7 @@ import type {
     TabularisChildProcess,
 } from '@/types/operations';
 import type {McpClientStatus} from '@/types/mcp';
+import type {McpApprovalMode} from '@/types/ai';
 import type {
     LocalThemePreview,
     NativeThemeCatalog,
@@ -171,6 +173,8 @@ export type UiStateEntries = Readonly<Record<string, unknown>>;
 
 export interface ConnectionParameters {
     read_only?: boolean;
+    /** Omit to preserve the current override on edit; send null to inherit. */
+    mcp_approval_mode?: McpApprovalMode | null;
     driver: string;
     database: string | string[];
     default_database?: string;
@@ -187,6 +191,7 @@ export interface ConnectionParameters {
     enable_cleartext_plugin?: boolean;
     pipes_as_concat?: boolean;
     use_iam_auth?: boolean;
+    credential_profile_id?: string;
     ssh_enabled?: boolean;
     ssh_connection_id?: string;
     ssh_host?: string;
@@ -236,6 +241,12 @@ export interface SshConnection {
 }
 
 export type SshConnectionInput = Partial<Omit<SshConnection, 'id' | 'name'>>;
+
+export interface CredentialProfile {
+    id: string;
+    name: string;
+    username: string;
+}
 
 export interface SshTestRequest extends Partial<SshConnection> {
     connection_id?: string;
@@ -290,6 +301,12 @@ export interface UpdateConnectionRequest extends SaveConnectionRequest {
 
 interface ConnectionIdRequest {
     connectionId: string;
+}
+
+export interface WriteUnlockStatus {
+    active: boolean;
+    held_for_transaction: boolean;
+    remaining_seconds: number;
 }
 
 interface NotebookTargetRequest extends ConnectionIdRequest {
@@ -403,16 +420,33 @@ export interface DbUserInfo {
     user: string;
     host: string;
     locked: boolean;
+    can_login?: boolean;
+    is_superuser?: boolean;
+}
+
+export interface ServerSession {
+    id: string;
+    user: string;
+    host: string | null;
+    database: string | null;
+    command: string | null;
+    state: string | null;
+    duration_ms: number | null;
+    query: string | null;
+    is_current: boolean;
 }
 
 export interface DbPrivilegeCatalog {
     database: string[];
     global: string[];
     table: string[];
+    schema?: string[];
+    supports_host?: boolean;
 }
 
 export interface DbUserGrantSet {
     database: string | null;
+    schema?: string | null;
     table: string | null;
     privileges: string[];
 }
@@ -669,9 +703,17 @@ export interface TableImportResult {
 export interface QueryExportRequest extends ConnectionIdRequest {
     sessionId?: string;
     query: string;
-    format: 'csv' | 'json' | 'ndjson' | 'markdown' | 'html';
+    format: 'csv' | 'json' | 'ndjson' | 'markdown' | 'html' | 'xlsx';
     csvDelimiter?: string;
     database?: string;
+    /** Desktop-only save path. Browser requests omit this and receive a download. */
+    filePath?: string;
+}
+
+/** Rows the client already holds (the grid's loaded rows), written as an Excel workbook. */
+export interface RowsXlsxExportRequest {
+    columns: string[];
+    rows: unknown[][];
     /** Desktop-only save path. Browser requests omit this and receive a download. */
     filePath?: string;
 }
@@ -849,6 +891,19 @@ export interface CommandMap {
         void,
         'database'
     >;
+
+    list_credential_profiles: CommandDefinition<undefined, CredentialProfile[], 'local-admin'>;
+    create_credential_profile: CommandDefinition<
+        {name: string; username: string; password: string},
+        CredentialProfile,
+        'local-admin'
+    >;
+    update_credential_profile: CommandDefinition<
+        {id: string; name: string; username: string; password?: string},
+        void,
+        'local-admin'
+    >;
+    delete_credential_profile: CommandDefinition<{id: string}, void, 'local-admin'>;
 
     get_registered_drivers: CommandDefinition<undefined, PluginManifest[], 'database'>;
     get_driver_manifest: CommandDefinition<{driverId: string}, PluginManifest | null, 'database'>;
@@ -1197,7 +1252,11 @@ export interface CommandMap {
     get_db_users: CommandDefinition<ConnectionIdRequest, DbUserInfo[], 'sensitive'>;
     get_db_user_grants: CommandDefinition<DbUserTargetRequest, string[], 'sensitive'>;
     get_db_user_privileges: CommandDefinition<DbUserTargetRequest, DbUserGrantSet[], 'sensitive'>;
-    create_db_user: CommandDefinition<DbUserTargetRequest & {password: string}, void, 'sensitive'>;
+    create_db_user: CommandDefinition<
+        DbUserTargetRequest & {password: string; login?: boolean},
+        void,
+        'sensitive'
+    >;
     drop_db_user: CommandDefinition<DbUserTargetRequest, void, 'sensitive'>;
     set_db_user_password: CommandDefinition<
         DbUserTargetRequest & {password: string},
@@ -1207,10 +1266,22 @@ export interface CommandMap {
     apply_db_user_privileges: CommandDefinition<
         DbUserTargetRequest & {
             database: string | null;
+            schema?: string | null;
             table: string | null;
             privileges: string[];
             grant: boolean;
         },
+        void,
+        'sensitive'
+    >;
+    list_server_sessions: CommandDefinition<ConnectionIdRequest, ServerSession[], 'session'>;
+    cancel_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
+        void,
+        'sensitive'
+    >;
+    terminate_server_session: CommandDefinition<
+        ConnectionIdRequest & {sessionId: string},
         void,
         'sensitive'
     >;
@@ -1231,6 +1302,17 @@ export interface CommandMap {
         number,
         'database'
     >;
+    grant_temporary_writes: CommandDefinition<
+        ConnectionIdRequest & {minutes: number},
+        WriteUnlockStatus,
+        'database'
+    >;
+    lock_temporary_writes: CommandDefinition<
+        ConnectionIdRequest & {rollback: boolean},
+        WriteUnlockStatus,
+        'database'
+    >;
+    temporary_write_status: CommandDefinition<ConnectionIdRequest, WriteUnlockStatus, 'database'>;
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
@@ -1361,6 +1443,7 @@ export interface CommandMap {
 
     cancel_export: CommandDefinition<ConnectionIdRequest, void, 'database'>;
     export_query_to_file: CommandDefinition<QueryExportRequest, GeneratedFile | null, 'database'>;
+    export_rows_to_xlsx: CommandDefinition<RowsXlsxExportRequest, GeneratedFile | null, 'database'>;
     export_ai_activity_json: CommandDefinition<undefined, string, 'sensitive'>;
     export_ai_activity_csv: CommandDefinition<undefined, string, 'sensitive'>;
     export_ai_session_as_notebook: CommandDefinition<
@@ -1591,6 +1674,16 @@ export interface CommandMap {
         LinkedFileSaved,
         'local-admin'
     >;
+    search_linked_folder: CommandDefinition<
+        {
+            id: string;
+            query: string;
+            caseSensitive: boolean;
+        },
+        LinkedFolderSearchResult,
+        'local-admin'
+    >;
+    cancel_linked_folder_search: CommandDefinition<undefined, void, 'local-admin'>;
 
     get_connection_metadata: CommandDefinition<
         ConnectionIdRequest,

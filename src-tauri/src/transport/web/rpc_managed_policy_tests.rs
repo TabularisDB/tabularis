@@ -85,6 +85,10 @@ const MATRIX: &[(&str, &str, ManagedAccess)] = &[
         "connection",
         Action(A::EditOrganization),
     ),
+    ("list_credential_profiles", "connection", Unrestricted),
+    ("create_credential_profile", "connection", Action(A::Create)),
+    ("update_credential_profile", "connection", Action(A::Update)),
+    ("delete_credential_profile", "connection", Action(A::Delete)),
     ("get_registered_drivers", "connection", Unrestricted),
     ("get_driver_manifest", "connection", Unrestricted),
     ("get_active_connections", "connection", Unrestricted),
@@ -169,6 +173,18 @@ fn every_matrix_command_resolves_to_its_expected_treatment() {
     for (name, _, expected) in MATRIX {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("{name} is not a command"));
         assert_eq!(access(command), *expected, "{name}");
+    }
+}
+
+#[test]
+fn temporary_write_unlock_follows_connection_update() {
+    for name in [
+        "grant_temporary_writes",
+        "lock_temporary_writes",
+        "temporary_write_status",
+    ] {
+        let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("{name} is not a command"));
+        assert_eq!(access(command), Action(A::Update), "{name}");
     }
 }
 

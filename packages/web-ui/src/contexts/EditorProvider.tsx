@@ -6,6 +6,7 @@ import {useDatabase} from '@/hooks/useDatabase';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {forgetResultChartStates} from '@/hooks/useResultChartState';
 import {forgetHiddenColumns} from '@/hooks/useHiddenColumns';
+import {forgetColumnOrders} from '@/hooks/useColumnOrder';
 import {
     generateTabId,
     loadEditorPreferences,
@@ -24,6 +25,7 @@ import {
     updateTabInList,
     shouldUseCachedSchema,
     createSchemaCacheEntry,
+    dropSchemaCacheForConnection,
 } from '@/utils/editor';
 import {moveTab} from '@/utils/tabDnd';
 import {getBulkClosedTabIds, keepPinnedTabsFirst, setTabPinned} from '@/utils/tabPins';
@@ -36,6 +38,7 @@ import {
     type ClosedTabsByConnection,
 } from '@/utils/closedTabs';
 import {createNotebookFromState, evictFromCache, flushAllPendingSaves} from '@/utils/notebookStore';
+import {flushPendingEditorChanges} from '@/utils/pendingEditorChanges';
 
 export const EditorProvider = ({children}: {children: ReactNode}) => {
     const client = useTabularisClient();
@@ -98,6 +101,27 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     const closedTabsRef = useRef<ClosedTabsByConnection>({});
 
     const schemaCacheRef = useRef<Record<string, SchemaCache>>({});
+    // Counts the schema changes seen per connection. A snapshot read that began
+    // before one finishes with old data, and must not be cached over the drop.
+    const schemaGenerationRef = useRef<Record<string, number>>({});
+    // The diagram reads this cache for up to five minutes. DDL from a console
+    // outdates it at once (#1787). If the subscription cannot be made, the cache
+    // simply keeps its five-minute expiry.
+    useEffect(() => {
+        const unlisten = client
+            .subscribe('schema-changed', ({connectionId}) => {
+                schemaGenerationRef.current[connectionId] =
+                    (schemaGenerationRef.current[connectionId] ?? 0) + 1;
+                schemaCacheRef.current = dropSchemaCacheForConnection(
+                    schemaCacheRef.current,
+                    connectionId,
+                );
+            })
+            .catch(() => undefined);
+        return () => {
+            void unlisten.then((stop) => stop?.());
+        };
+    }, [client]);
     const tabsRef = useRef<Tab[]>([]);
     const refreshSchedules = useRef(new Map<string, AutoRefreshSchedule>());
     const getAutoRefreshSchedule = useCallback((tabId: string) => {
@@ -135,14 +159,17 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     // connection, rolling back any transaction it left open, and drops its result
     // chart views and hidden columns. The list cleared with no active connection
     // is skipped: disconnect and a failed health check release in the backend,
-    // and a detached window reopens the same tabs and continues them.
+    // and a detached window reopens the same tabs and continues them. Column
+    // orders go with the tabs in that case too: they belong to this window's
+    // results, which the saved tabs do not keep, and nothing else would drop them.
     const releasedFromTabsRef = useRef<Tab[]>([]);
     useEffect(() => {
         const previous = releasedFromTabsRef.current;
         releasedFromTabsRef.current = tabs;
-        if (!activeConnectionId) return;
         const open = new Set(tabs.map((t) => t.id));
         const closed = previous.filter((tab) => !open.has(tab.id));
+        forgetColumnOrders(closed.map((tab) => tab.id));
+        if (!activeConnectionId) return;
         forgetResultChartStates(closed.map((tab) => tab.id));
         forgetHiddenColumns(closed.map((tab) => tab.id));
         for (const tab of closed) {
@@ -430,6 +457,12 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
     // reopen stack. Runs outside the setTabs updater so React strict mode's
     // double invocation cannot push an entry twice.
     const rememberClosedTabs = useCallback((closedIds: string[]) => {
+        // A notebook editor discards its debounce on unmount. Hand the last
+        // keystroke to the document before either a single or a bulk close.
+        const closing = new Set(closedIds);
+        if (tabsRef.current.some((tab) => tab.notebookId && closing.has(tab.id))) {
+            flushPendingEditorChanges();
+        }
         const next = pushClosedTabs(closedTabsRef.current, tabsRef.current, closedIds);
         closedTabsRef.current = next;
         setClosedTabs(next);
@@ -437,13 +470,12 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
 
     const closeTab = useCallback(
         (id: string) => {
+            rememberClosedTabs([id]);
             // Flush and evict notebook cache for the closed tab
             const closedTab = tabsRef.current.find((t) => t.id === id);
             if (closedTab?.notebookId) {
                 evictFromCache(closedTab.notebookId);
             }
-
-            rememberClosedTabs([id]);
 
             setTabs((prev) => {
                 const {newTabs, newActiveTabId: nextActiveId} = closeTabWithState(
@@ -625,17 +657,22 @@ export const EditorProvider = ({children}: {children: ReactNode}) => {
                 return cached!.data;
             }
 
+            const generation = schemaGenerationRef.current[connectionId] ?? 0;
             const data = await client.call('get_schema_snapshot', {
                 connectionId,
                 ...(schema ? {schema} : {}),
                 ...(database ? {database} : {}),
             });
 
-            // Update cache in ref (no state update = no re-render)
-            schemaCacheRef.current = {
-                ...schemaCacheRef.current,
-                [cacheKey]: createSchemaCacheEntry(data, schemaVersion || 0),
-            };
+            // Update cache in ref (no state update = no re-render). A schema change
+            // during the read means the data may predate it: hand it to the caller
+            // but leave the cache empty so the next read starts fresh.
+            if ((schemaGenerationRef.current[connectionId] ?? 0) === generation) {
+                schemaCacheRef.current = {
+                    ...schemaCacheRef.current,
+                    [cacheKey]: createSchemaCacheEntry(data, schemaVersion || 0),
+                };
+            }
 
             return data;
         },
