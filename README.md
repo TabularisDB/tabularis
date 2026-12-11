@@ -48,14 +48,19 @@ Tabularis is an open-source desktop SQL workspace with 3 built-in database drive
     <a href="./docs/translations/README.ru.md">Русский</a> ·
     <a href="./docs/translations/README.tl.md">Tagalog</a> ·
     <a href="./docs/translations/README.ko.md">한국어</a> ·
-    <a href="./docs/translations/README.pt-BR.md">Português (Brasil)</a>
+    <a href="./docs/translations/README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./docs/translations/README.ar.md" lang="ar">العربية</a>
+    <br />
+    The app also supports Traditional Chinese, Vietnamese and Indonesian.
   </sub>
 </p>
 
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, a desktop SQL workspace, showing its query editor and data grid" />
+  <a href="https://tabularis.dev/overview" title="Watch the Tabularis overview video">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, a desktop SQL workspace, showing its query editor and data grid" />
+  </a>
 </div>
 
 ## Download

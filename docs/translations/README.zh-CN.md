@@ -48,7 +48,10 @@ Tabularis 是一款开源的桌面 SQL 工作台，内置 3 种数据库驱动�
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    应用还支持繁体中文、越南语和印度尼西亚语。
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis 是一款开源的桌面 SQL 工作台，内置 3 种数据库驱动�
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis 桌面 SQL 工作台，展示查询编辑器和数据表格" />
+  <a href="https://tabularis.dev/overview" title="观看 Tabularis 演示视频">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis 桌面 SQL 工作台，展示查询编辑器和数据表格" />
+  </a>
 </div>
 
 ## 下载
