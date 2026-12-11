@@ -12,6 +12,7 @@ use super::heidisql::HeidiSqlImporter;
 use super::jetbrains::{self, JetBrainsImporter};
 use super::mysql_workbench::MySqlWorkbenchImporter;
 use super::navicat::NavicatImporter;
+use super::pgadmin::PgAdminImporter;
 use super::sequelace::SequelAceImporter;
 use super::tableplus::TablePlusImporter;
 use super::{
@@ -1116,6 +1117,331 @@ async fn navicat_rejects_files_without_usable_connections() {
         .await,
         Err(ForeignImportError::NoConnectionsFound)
     ));
+}
+
+// ── pgAdmin 4 Importer Tests ───────────────────────────────────────────────
+
+const PGADMIN_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/connection_import/pgadmin_servers.json"
+);
+
+async fn import_pgadmin_fixture(include_passwords: bool) -> ImportEnvelope {
+    PgAdminImporter::default()
+        .import(include_passwords, Some(Path::new(PGADMIN_FIXTURE)))
+        .await
+        .unwrap()
+}
+
+async fn import_pgadmin_json(json: &str) -> Result<ImportEnvelope, ForeignImportError> {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("servers.json");
+    write(&path, json);
+    PgAdminImporter::default().import(false, Some(&path)).await
+}
+
+#[tokio::test]
+async fn pgadmin_asks_for_a_json_file() {
+    let importer = importer_by_id("pgadmin4").expect("pgadmin4 is registered");
+    assert_eq!(importer.display_name(), "pgAdmin 4");
+    assert_eq!(importer.import_file_types(), Some(vec!["json"]));
+    assert!(!importer.is_available().await);
+    assert_eq!(importer.connection_count().await, 0);
+    assert!(!importer.reads_passwords_from_keychain());
+    assert!(!importer.supports_manual_path());
+    assert!(importer.group().is_none());
+}
+
+#[tokio::test]
+async fn pgadmin_maps_a_full_server() {
+    let env = import_pgadmin_fixture(false).await;
+    assert_eq!(env.source_name, "pgAdmin 4");
+
+    let c = by_name(&env, "Orders Prod");
+    assert_eq!(c.driver_label, "PostgreSQL");
+    assert_eq!(c.host, "db.example.com");
+    assert_eq!(c.port, 5433);
+    assert_eq!(c.database, "orders");
+    assert_eq!(c.username, "orders_app");
+    assert_eq!(c.group_name.as_deref(), Some("Production"));
+    assert!(c.unix_socket_path.is_none());
+    assert!(c.warnings.is_empty());
+
+    let ssl = c.ssl.as_ref().expect("SSL settings");
+    assert_eq!(ssl.mode, "verify-full");
+    assert_eq!(
+        ssl.ca_certificate_path.as_deref(),
+        Some("/home/dev/certs/root.crt")
+    );
+    assert_eq!(
+        ssl.client_certificate_path.as_deref(),
+        Some("/home/dev/certs/client.crt")
+    );
+    assert_eq!(
+        ssl.client_key_path.as_deref(),
+        Some("/home/dev/certs/client.key")
+    );
+
+    let ssh = c.ssh.as_ref().expect("SSH tunnel");
+    assert_eq!(ssh.host, "bastion.example.com");
+    assert_eq!(ssh.port, Some(2222));
+    assert_eq!(ssh.username, "deploy");
+    assert_eq!(ssh.auth_type, "ssh_key");
+    assert_eq!(
+        ssh.private_key_path.as_deref(),
+        Some("/home/dev/.ssh/id_ed25519")
+    );
+}
+
+#[tokio::test]
+async fn pgadmin_keeps_server_order_and_skips_unusable_entries() {
+    let env = import_pgadmin_fixture(false).await;
+    let names: Vec<&str> = env.connections.iter().map(|c| c.name.as_str()).collect();
+    // "4" has only a pg_service.conf service and "5" is not an object.
+    assert_eq!(
+        names,
+        ["Orders Prod", "Legacy Reporting", "Local Socket", "Staging"]
+    );
+}
+
+#[tokio::test]
+async fn pgadmin_maps_groups() {
+    let env = import_pgadmin_fixture(false).await;
+    assert_eq!(env.group_names, ["Production", "Servers", "Staging"]);
+    assert_eq!(
+        by_name(&env, "Legacy Reporting").group_name.as_deref(),
+        Some("Production")
+    );
+    assert_eq!(
+        by_name(&env, "Staging").group_name.as_deref(),
+        Some("Staging")
+    );
+
+    let env =
+        import_pgadmin_json(r#"{"Servers": {"1": {"Name": "A", "Host": "h", "Group": "  "}}}"#)
+            .await
+            .unwrap();
+    assert!(env.connections[0].group_name.is_none());
+    assert!(env.group_names.is_empty());
+}
+
+#[tokio::test]
+async fn pgadmin_reads_the_legacy_top_level_keys() {
+    let env = import_pgadmin_fixture(false).await;
+    let c = by_name(&env, "Legacy Reporting");
+    // `Host` is empty, so `HostAddr` gives the address.
+    assert_eq!(c.host, "10.0.0.7");
+    assert_eq!(c.port, 5432);
+    assert_eq!(c.database, "reporting");
+    let ssl = c.ssl.as_ref().expect("SSL settings");
+    assert_eq!(ssl.mode, "require");
+    assert!(ssl.ca_certificate_path.is_none());
+
+    let ssh = c.ssh.as_ref().expect("SSH tunnel");
+    assert_eq!(ssh.host, "jump.example.com");
+    assert_eq!(ssh.port, Some(22));
+    assert_eq!(ssh.username, "ops");
+    assert_eq!(ssh.auth_type, "password");
+    assert!(ssh.private_key_path.is_none());
+}
+
+#[tokio::test]
+async fn pgadmin_maps_a_unix_socket_host() {
+    let env = import_pgadmin_fixture(false).await;
+    let c = by_name(&env, "Local Socket");
+    assert_eq!(c.host, "localhost");
+    assert_eq!(
+        c.unix_socket_path.as_deref(),
+        Some("/var/run/postgresql/.s.PGSQL.5432")
+    );
+
+    let env = import_pgadmin_json(
+        r#"{"Servers": {
+            "1": {"Name": "Custom port", "Host": "/tmp/", "Port": 6543},
+            "2": {"Name": "Socket and address", "Host": "/tmp", "HostAddr": "127.0.0.1"}
+        }}"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        by_name(&env, "Custom port").unix_socket_path.as_deref(),
+        Some("/tmp/.s.PGSQL.6543")
+    );
+    // libpq dials `hostaddr` over TCP when it is set.
+    let c = by_name(&env, "Socket and address");
+    assert_eq!(c.host, "127.0.0.1");
+    assert!(c.unix_socket_path.is_none());
+}
+
+#[tokio::test]
+async fn pgadmin_prefers_host_over_hostaddr_and_ignores_disabled_tunnels() {
+    let env = import_pgadmin_fixture(false).await;
+    let c = by_name(&env, "Staging");
+    assert_eq!(c.host, "staging.example.com");
+    assert!(c.ssh.is_none());
+    assert_eq!(c.ssl.as_ref().map(|s| s.mode.as_str()), Some("disable"));
+}
+
+#[tokio::test]
+async fn pgadmin_maps_every_ssl_mode() {
+    for mode in [
+        "disable",
+        "allow",
+        "prefer",
+        "require",
+        "verify-ca",
+        "verify-full",
+    ] {
+        let json = format!(
+            r#"{{"Servers": {{"1": {{"Name": "A", "Host": "h", "ConnectionParameters": {{"sslmode": "{}"}}}}}}}}"#,
+            mode.to_ascii_uppercase()
+        );
+        let env = import_pgadmin_json(&json).await.unwrap();
+        assert_eq!(
+            env.connections[0].ssl.as_ref().map(|s| s.mode.as_str()),
+            Some(mode),
+            "sslmode {mode}"
+        );
+    }
+
+    let env = import_pgadmin_json(
+        r#"{"Servers": {
+            "1": {"Name": "Unknown", "Host": "h", "SSLMode": "sometimes"},
+            "2": {"Name": "Cert only", "Host": "h", "SSLCert": "/c.crt", "SSLKey": "/c.key"},
+            "3": {"Name": "None", "Host": "h"}
+        }}"#,
+    )
+    .await
+    .unwrap();
+    assert!(by_name(&env, "Unknown").ssl.is_none());
+    let ssl = by_name(&env, "Cert only").ssl.as_ref().unwrap();
+    assert_eq!(ssl.mode, "prefer");
+    assert_eq!(ssl.client_certificate_path.as_deref(), Some("/c.crt"));
+    assert_eq!(ssl.client_key_path.as_deref(), Some("/c.key"));
+    assert!(by_name(&env, "None").ssl.is_none());
+}
+
+#[tokio::test]
+async fn pgadmin_tolerates_minimal_servers() {
+    let env = import_pgadmin_json(
+        r#"{"Servers": {"1": {"Host": "db.local", "Port": "oops", "UseSSHTunnel": true}}}"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(env.connections.len(), 1);
+    let c = &env.connections[0];
+    assert_eq!(c.name, "Untitled");
+    assert_eq!(c.driver_label, "PostgreSQL");
+    assert_eq!(c.host, "db.local");
+    assert_eq!(c.port, 5432);
+    assert_eq!(c.database, "postgres");
+    assert_eq!(c.username, "");
+    assert!(c.group_name.is_none());
+    assert!(c.ssl.is_none());
+    // The tunnel is on but has no host, so it is not imported.
+    assert!(c.ssh.is_none());
+    assert_eq!(
+        c.warnings,
+        ["The pgAdmin SSH tunnel has no tunnel host. The tunnel was not imported."]
+    );
+}
+
+#[tokio::test]
+async fn pgadmin_warns_about_other_authentication_methods() {
+    let env = import_pgadmin_json(
+        r#"{"Servers": {
+            "1": {"Name": "Kerberos", "Host": "h", "KerberosAuthentication": true},
+            "2": {"Name": "Entra", "Host": "h", "AuthMethod": "entra", "SharedUsername": "shared"}
+        }}"#,
+    )
+    .await
+    .unwrap();
+    assert!(by_name(&env, "Kerberos").warnings[0].contains("Kerberos"));
+    let entra = by_name(&env, "Entra");
+    assert!(entra.warnings[0].contains("\"entra\""));
+    assert_eq!(entra.username, "shared");
+}
+
+#[tokio::test]
+async fn pgadmin_never_imports_passwords() {
+    let env = import_pgadmin_fixture(true).await;
+    assert!(env.credentials_by_index.is_empty());
+    assert!(!env.credentials_aborted);
+}
+
+#[tokio::test]
+async fn pgadmin_rejects_files_without_usable_servers() {
+    let importer = PgAdminImporter::default();
+    assert!(matches!(
+        importer.import(false, None).await,
+        Err(ForeignImportError::FileNotFound(_))
+    ));
+    assert!(matches!(
+        importer
+            .import(false, Some(Path::new("/nonexistent/servers.json")))
+            .await,
+        Err(ForeignImportError::FileNotFound(_))
+    ));
+    assert!(matches!(
+        import_pgadmin_json(r#"{"Servers": {"#).await,
+        Err(ForeignImportError::ParseError(_))
+    ));
+    assert!(matches!(
+        import_pgadmin_json(r#"{"connections": {}}"#).await,
+        Err(ForeignImportError::UnsupportedFormat(_))
+    ));
+    assert!(matches!(
+        import_pgadmin_json(r#"{"Servers": []}"#).await,
+        Err(ForeignImportError::UnsupportedFormat(_))
+    ));
+    assert!(matches!(
+        import_pgadmin_json(r#"{"Servers": {}}"#).await,
+        Err(ForeignImportError::NoConnectionsFound)
+    ));
+    assert!(matches!(
+        import_pgadmin_json(r#"{"Servers": {"1": {"Name": "No host", "Service": "svc"}}}"#).await,
+        Err(ForeignImportError::NoConnectionsFound)
+    ));
+}
+
+#[tokio::test]
+async fn pgadmin_servers_convert_to_postgres_connections() {
+    let env = import_pgadmin_fixture(false).await;
+    let resolutions: Vec<_> = (0..env.connections.len())
+        .map(|index| super::convert::ImportResolution {
+            index,
+            action: "import".to_string(),
+            replace_existing_id: None,
+            group_id: None,
+            new_group_name: None,
+            new_group_parent_id: None,
+        })
+        .collect();
+    let payload = super::convert::build_payload(&env, &resolutions, &["postgres".into()], &[]);
+    assert_eq!(payload.connections.len(), 4);
+    assert!(payload
+        .connections
+        .iter()
+        .all(|c| c.params.driver == "postgres"
+            && c.params.password.is_none()
+            && c.params.save_in_keychain == Some(false)));
+    let socket = payload
+        .connections
+        .iter()
+        .find(|c| c.name == "Local Socket")
+        .unwrap();
+    assert_eq!(
+        socket.params.unix_socket_path.as_deref(),
+        Some("/var/run/postgresql/.s.PGSQL.5432")
+    );
+    let orders = payload
+        .connections
+        .iter()
+        .find(|c| c.name == "Orders Prod")
+        .unwrap();
+    assert_eq!(orders.params.ssl_mode.as_deref(), Some("verify-full"));
+    assert_eq!(orders.params.ssh_enabled, Some(true));
+    assert_eq!(payload.ssh_connections.len(), 2);
 }
 
 // ── Project Configuration Importer Tests ───────────────────────────────────

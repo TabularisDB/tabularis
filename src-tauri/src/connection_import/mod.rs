@@ -21,6 +21,7 @@ mod heidisql;
 mod jetbrains;
 mod mysql_workbench;
 mod navicat;
+mod pgadmin;
 pub mod project_config;
 mod sequelace;
 mod tableplus;
@@ -115,6 +116,7 @@ pub fn all_importers() -> Vec<Box<dyn ForeignAppImporter>> {
         Box::new(heidisql::HeidiSqlImporter::default()),
         Box::new(mysql_workbench::MySqlWorkbenchImporter::default()),
         Box::new(navicat::NavicatImporter::default()),
+        Box::new(pgadmin::PgAdminImporter::default()),
         Box::new(project_config::ProjectConfigImporter::default()),
         Box::new(sequelace::SequelAceImporter::default()),
         Box::new(tableplus::TablePlusImporter::default()),

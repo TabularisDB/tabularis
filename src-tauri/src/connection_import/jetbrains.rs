@@ -547,6 +547,7 @@ fn make_connection(
         ssl: ds.ssl.clone(),
         group_name: ds.group_name.clone(),
         warnings: Vec::new(),
+        unix_socket_path: None,
     })
 }
 

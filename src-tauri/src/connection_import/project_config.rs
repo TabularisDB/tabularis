@@ -1097,6 +1097,7 @@ fn extract_env_candidates(
                 ssl: None,
                 group_name: Some(group_name.to_string()),
                 warnings,
+                unix_socket_path: None,
             };
 
             candidates.push((conn, pass));
@@ -1133,6 +1134,7 @@ fn parse_connection_url(
             ssl: None,
             group_name: Some(group_name.to_string()),
             warnings,
+            unix_socket_path: None,
         };
         return Some((conn, None));
     }
@@ -1206,6 +1208,7 @@ fn parse_connection_url(
         ssl,
         group_name: Some(group_name.to_string()),
         warnings,
+        unix_socket_path: None,
     };
 
     Some((conn, password))
@@ -1385,6 +1388,7 @@ fn extract_compose_candidates(
             ssl: None,
             group_name: Some(group_name.to_string()),
             warnings,
+            unix_socket_path: None,
         };
 
         candidates.push((conn, password));

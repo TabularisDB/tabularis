@@ -1,0 +1,78 @@
+{
+    "Servers": {
+        "1": {
+            "Name": "Orders Prod",
+            "Group": "Production",
+            "Host": "db.example.com",
+            "Port": 5433,
+            "MaintenanceDB": "orders",
+            "Username": "orders_app",
+            "Role": "orders_rw",
+            "Comment": "Main orders database",
+            "BGColor": "#ff9900",
+            "UseSSHTunnel": 1,
+            "TunnelHost": "bastion.example.com",
+            "TunnelPort": "2222",
+            "TunnelUsername": "deploy",
+            "TunnelAuthentication": 1,
+            "TunnelIdentityFile": "/home/dev/.ssh/id_ed25519",
+            "TunnelKeepAlive": 30,
+            "KerberosAuthentication": false,
+            "AuthMethod": "password",
+            "ConnectionParameters": {
+                "sslmode": "verify-full",
+                "connect_timeout": 10,
+                "sslrootcert": "/home/dev/certs/root.crt",
+                "sslcert": "/home/dev/certs/client.crt",
+                "sslkey": "/home/dev/certs/client.key"
+            },
+            "Tags": []
+        },
+        "2": {
+            "Name": "Legacy Reporting",
+            "Group": "Production",
+            "Host": "",
+            "HostAddr": "10.0.0.7",
+            "Port": 5432,
+            "MaintenanceDB": "reporting",
+            "Username": "report",
+            "SSLMode": "require",
+            "UseSSHTunnel": 1,
+            "TunnelHost": "jump.example.com",
+            "TunnelUsername": "ops",
+            "TunnelAuthentication": 0
+        },
+        "3": {
+            "Name": "Local Socket",
+            "Group": "Servers",
+            "Host": "/var/run/postgresql",
+            "Port": 5432,
+            "MaintenanceDB": "postgres",
+            "Username": "postgres",
+            "ConnectionParameters": {
+                "sslmode": "prefer"
+            }
+        },
+        "4": {
+            "Name": "Service Only",
+            "Group": "Servers",
+            "MaintenanceDB": "postgres",
+            "Service": "analytics"
+        },
+        "5": "not a server",
+        "10": {
+            "Name": "Staging",
+            "Group": "Staging",
+            "Host": "staging.example.com",
+            "Port": 5432,
+            "MaintenanceDB": "postgres",
+            "Username": "dev",
+            "UseSSHTunnel": 0,
+            "TunnelHost": "unused.example.com",
+            "ConnectionParameters": {
+                "sslmode": "disable",
+                "hostaddr": "192.168.1.20"
+            }
+        }
+    }
+}
