@@ -210,6 +210,7 @@ fn build_connection(
             key_passphrase: creds.and_then(|c| c.ssh_key_passphrase.clone()),
             allow_passphrase_prompt: None,
             save_in_keychain: Some(has_ssh_secret),
+            jump_host_id: None,
         }
     });
 

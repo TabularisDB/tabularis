@@ -1774,6 +1774,12 @@
     "manageDesc": "Các SSH tunnel dùng lại được cho kết nối cơ sở dữ liệu. Mật khẩu và passphrase được lưu trong keychain của hệ thống.",
     "deleteInUse_one": "Tunnel này đang được {{count}} kết nối cơ sở dữ liệu đã lưu sử dụng; kết nối đó sẽ không còn đi qua tunnel này nữa.",
     "deleteInUse_other": "Tunnel này đang được {{count}} kết nối cơ sở dữ liệu đã lưu sử dụng; các kết nối đó sẽ không còn đi qua tunnel này nữa.",
+    "jumpHost": "Jump Host (Bastion)",
+    "jumpHostNone": "Không (Kết nối trực tiếp)",
+    "jumpHostHint": "Tùy chọn. Định tuyến kết nối SSH này qua một hồ sơ SSH đã lưu khác.",
+    "viaJumpHost": "Qua {{chain}}",
+    "deleteBlockedByJumpHost": "Không thể xóa khi đang được dùng làm jump host bởi: {{names}}",
+    "jumpHostUnavailable": "Không khả dụng",
     "errors": {
       "connectionRequired": "Chọn một kết nối SSH hoặc cấu hình trực tiếp tại đây",
       "connectionMissing": "Kết nối SSH đã chọn không còn tồn tại",

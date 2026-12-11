@@ -1772,6 +1772,12 @@
     "manageDesc": "Túneis SSH reutilizáveis para suas conexões de banco de dados. Senhas e frases-senha são armazenadas no chaveiro do sistema.",
     "deleteInUse_one": "É usada por {{count}} conexão de banco de dados salva, que não se conectará mais através deste túnel.",
     "deleteInUse_other": "É usada por {{count}} conexões de banco de dados salvas, que não se conectarão mais através deste túnel.",
+    "jumpHost": "Jump Host (Bastion)",
+    "jumpHostNone": "Nenhum (Conexão direta)",
+    "jumpHostHint": "Opcional. Encaminhe esta conexão SSH por meio de outro perfil SSH salvo.",
+    "viaJumpHost": "Via {{chain}}",
+    "deleteBlockedByJumpHost": "Não é possível excluir enquanto usado como jump host por: {{names}}",
+    "jumpHostUnavailable": "Indisponível",
     "errors": {
       "connectionRequired": "Selecione uma conexão SSH ou configure uma inline",
       "connectionMissing": "A conexão SSH selecionada não existe mais",

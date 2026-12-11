@@ -1724,6 +1724,12 @@
     "manageDesc": "Wiederverwendbare SSH-Tunnel für deine Datenbankverbindungen. Passwörter und Passphrasen werden im System-Schlüsselbund gespeichert.",
     "deleteInUse_one": "Sie wird von {{count}} gespeicherten Verbindung verwendet, die sich nicht mehr über diesen Tunnel verbinden wird.",
     "deleteInUse_other": "Sie wird von {{count}} gespeicherten Verbindungen verwendet, die sich nicht mehr über diesen Tunnel verbinden werden.",
+    "jumpHost": "Jump-Host (Bastion)",
+    "jumpHostNone": "Keiner (Direkte Verbindung)",
+    "jumpHostHint": "Optional. Diese SSH-Verbindung über ein anderes gespeichertes SSH-Profil leiten.",
+    "viaJumpHost": "Über {{chain}}",
+    "deleteBlockedByJumpHost": "Löschen nicht möglich, solange verwendet als Jump-Host von: {{names}}",
+    "jumpHostUnavailable": "Nicht verfügbar",
     "errors": {
       "connectionRequired": "SSH-Verbindung auswählen oder inline konfigurieren",
       "connectionMissing": "Die ausgewählte SSH-Verbindung existiert nicht mehr",

@@ -1017,6 +1017,7 @@ async fn migrate_ssh_connections<R: Runtime>(app: &AppHandle<R>) -> Result<(), S
                             key_passphrase: None,
                             allow_passphrase_prompt: None,
                             save_in_keychain: conn.params.save_in_keychain,
+                            jump_host_id: None,
                         };
 
                         ssh_connections.push(new_ssh_conn);

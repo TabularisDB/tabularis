@@ -1750,6 +1750,12 @@
     "manageDesc": "Maaaring gamitin ulit na SSH tunnel para sa iyong mga database connection. Ang mga password at passphrase ay naka-store sa system keychain.",
     "deleteInUse_one": "Ginagamit ito ng {{count}} naka-save na database connection, na hindi na makakakonekta sa tunnel na ito.",
     "deleteInUse_other": "Ginagamit ito ng {{count}} naka-save na database connection, na hindi na makakakonekta sa tunnel na ito.",
+    "jumpHost": "Jump Host (Bastion)",
+    "jumpHostNone": "Wala (Direktang koneksyon)",
+    "jumpHostHint": "Opsyonal. Idirekta ang koneksyong SSH na ito sa pamamagitan ng isa pang naka-save na SSH profile.",
+    "viaJumpHost": "Sa pamamagitan ng {{chain}}",
+    "deleteBlockedByJumpHost": "Hindi mabura habang ginagamit bilang jump host ng: {{names}}",
+    "jumpHostUnavailable": "Hindi magagamit",
     "errors": {
       "connectionRequired": "Pumili ng koneksyong SSH o mag-configure ng inline",
       "connectionMissing": "Wala na ang napiling koneksyong SSH",

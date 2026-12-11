@@ -1829,6 +1829,12 @@
     "deleteInUse_few": "تستخدمه {{count}} اتصالات محفوظة لقواعد البيانات، ولن تتصل بعد الآن عبر هذا النفق.",
     "deleteInUse_many": "يستخدمه {{count}} اتصالًا محفوظًا لقواعد البيانات، ولن تتصل بعد الآن عبر هذا النفق.",
     "deleteInUse_other": "يستخدمه {{count}} اتصال محفوظ لقواعد البيانات، ولن تتصل بعد الآن عبر هذا النفق.",
+    "jumpHost": "مضيف القفز (Bastion)",
+    "jumpHostNone": "بلا (اتصال مباشر)",
+    "jumpHostHint": "اختياري. وجّه اتصال SSH هذا عبر ملف تعريف SSH محفوظ آخر.",
+    "viaJumpHost": "عبر {{chain}}",
+    "deleteBlockedByJumpHost": "لا يمكن الحذف ما دام يُستخدم كمضيف قفز بواسطة: {{names}}",
+    "jumpHostUnavailable": "غير متاح",
     "errors": {
       "connectionRequired": "اختر اتصال SSH أو كوِّن واحدًا مباشرةً",
       "connectionMissing": "اتصال SSH المحدد لم يعد موجودًا",

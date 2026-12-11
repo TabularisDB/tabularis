@@ -2971,6 +2971,7 @@ mod tests {
             ssh_key_file: None,
             ssh_key_passphrase: None,
             ssh_allow_passphrase_prompt: None,
+            ssh_jump_chain: Vec::new(),
             unix_socket_path: None,
             save_in_keychain: None,
             credential_profile_id: None,

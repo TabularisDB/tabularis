@@ -54,6 +54,7 @@ fn ssh_input() -> SshConnectionInput {
         key_passphrase: Some("stored-passphrase".to_string()),
         allow_passphrase_prompt: Some(true),
         save_in_keychain: Some(true),
+        jump_host_id: None,
     }
 }
 
@@ -218,6 +219,7 @@ fn ssh_tests_restore_inline_plaintext_secrets_from_saved_database_connections() 
         key_passphrase: None,
         allow_passphrase_prompt: None,
         connection_id: None,
+        jump_host_id: None,
         db_connection_id: Some("database-1".to_string()),
         progress_id: None,
     };
@@ -812,7 +814,14 @@ fn ssh_tunnel_lease_names_the_cached_generation() {
     let lease = ssh_tunnel_lease(&params);
     forget(&key);
 
-    assert_eq!(lease, Some(TunnelLease { key, generation }));
+    assert_eq!(
+        lease,
+        Some(TunnelLease {
+            key,
+            generation,
+            parent_hops: Vec::new(),
+        })
+    );
     let direct = ConnectionParams {
         ssh_enabled: Some(false),
         ..params
@@ -827,6 +836,7 @@ fn discard_stops_only_the_leased_generation() {
     let stale = TunnelLease {
         key: key.to_string(),
         generation: old.generation,
+        parent_hops: Vec::new(),
     };
     cache(key, old.clone());
 
@@ -844,4 +854,478 @@ fn discard_stops_only_the_leased_generation() {
     assert!(!replaced);
     assert!(fresh.is_alive());
     assert_eq!(cached, Some(41012));
+}
+
+#[test]
+fn save_and_expand_multi_hop_jump_chain_orders_outermost_first_with_secrets() {
+    let (_temp, runtime) = fixture();
+
+    let mut hop1_in = ssh_input();
+    hop1_in.host = "outer.bastion.internal".to_string();
+    hop1_in.user = "outer-user".to_string();
+    hop1_in.password = Some("outer-secret".to_string());
+    let hop1 = save_ssh_connection(&runtime, "Outer Bastion".to_string(), hop1_in, false).unwrap();
+
+    let mut hop2_in = ssh_input();
+    hop2_in.host = "mid.bastion.internal".to_string();
+    hop2_in.user = "mid-user".to_string();
+    hop2_in.password = Some("mid-secret".to_string());
+    hop2_in.jump_host_id = Some(hop1.id.clone());
+    let hop2 = save_ssh_connection(&runtime, "Mid Bastion".to_string(), hop2_in, false).unwrap();
+
+    let mut target_in = ssh_input();
+    target_in.host = "db-gate.internal".to_string();
+    target_in.user = "db-user".to_string();
+    target_in.password = Some("target-secret".to_string());
+    target_in.jump_host_id = Some(hop2.id.clone());
+    let target = save_ssh_connection(&runtime, "DB Gate".to_string(), target_in, false).unwrap();
+
+    let params = ConnectionParams {
+        driver: "postgres".to_string(),
+        host: Some("db.internal".to_string()),
+        port: Some(5432),
+        ssh_enabled: Some(true),
+        ssh_connection_id: Some(target.id.clone()),
+        ..ConnectionParams::default()
+    };
+
+    let expanded = expand_connection_params(&runtime, &params).unwrap();
+    assert_eq!(expanded.ssh_host.as_deref(), Some("db-gate.internal"));
+    assert_eq!(expanded.ssh_password.as_deref(), Some("target-secret"));
+    assert_eq!(expanded.ssh_jump_chain.len(), 2);
+    assert_eq!(expanded.ssh_jump_chain[0].id, hop1.id);
+    assert_eq!(expanded.ssh_jump_chain[0].host, "outer.bastion.internal");
+    assert_eq!(
+        expanded.ssh_jump_chain[0].password.as_deref(),
+        Some("outer-secret")
+    );
+    assert_eq!(expanded.ssh_jump_chain[1].id, hop2.id);
+    assert_eq!(expanded.ssh_jump_chain[1].host, "mid.bastion.internal");
+    assert_eq!(
+        expanded.ssh_jump_chain[1].password.as_deref(),
+        Some("mid-secret")
+    );
+}
+
+#[test]
+fn rejects_missing_jump_host_on_save() {
+    let (_temp, runtime) = fixture();
+    let mut input = ssh_input();
+    input.jump_host_id = Some("nonexistent-id".to_string());
+    let err = save_ssh_connection(&runtime, "Broken".to_string(), input, false).unwrap_err();
+    assert!(err.contains("not found"), "unexpected error: {err}");
+}
+
+#[test]
+fn rejects_self_reference_and_cycles_on_update() {
+    let (_temp, runtime) = fixture();
+    let a = save_ssh_connection(&runtime, "A".to_string(), ssh_input(), false).unwrap();
+    let mut b_in = ssh_input();
+    b_in.jump_host_id = Some(a.id.clone());
+    let b = save_ssh_connection(&runtime, "B".to_string(), b_in, false).unwrap();
+    let mut c_in = ssh_input();
+    c_in.jump_host_id = Some(b.id.clone());
+    let c = save_ssh_connection(&runtime, "C".to_string(), c_in, false).unwrap();
+
+    // Self-reference A -> A
+    let mut self_in = ssh_input();
+    self_in.jump_host_id = Some(a.id.clone());
+    let err =
+        update_ssh_connection(&runtime, a.id.clone(), "A".to_string(), self_in, false).unwrap_err();
+    assert!(err.contains("cycle"), "unexpected error: {err}");
+
+    // 3-node cycle A -> C -> B -> A
+    let mut cycle_in = ssh_input();
+    cycle_in.jump_host_id = Some(c.id.clone());
+    let err = update_ssh_connection(&runtime, a.id.clone(), "A".to_string(), cycle_in, false)
+        .unwrap_err();
+    assert!(err.contains("cycle"), "unexpected error: {err}");
+}
+
+#[test]
+fn rejects_jump_chain_exceeding_max_hops_including_indirect_upstream() {
+    let (_temp, runtime) = fixture();
+    // Build a chain of 5 hops: h0 <- h1 <- h2 <- h3 <- h4 <- h5 (h5 has 5 jump hops)
+    let mut ids = Vec::new();
+    for idx in 0..=MAX_SSH_JUMP_HOPS {
+        let mut input = ssh_input();
+        input.host = format!("hop-{idx}.internal");
+        input.jump_host_id = ids.last().cloned();
+        let saved = save_ssh_connection(&runtime, format!("Hop {idx}"), input, false).unwrap();
+        ids.push(saved.id);
+    }
+
+    // Adding a 6th hop directly should fail
+    let mut too_deep = ssh_input();
+    too_deep.jump_host_id = ids.last().cloned();
+    let err = save_ssh_connection(&runtime, "Too Deep".to_string(), too_deep, false).unwrap_err();
+    assert!(err.contains("cannot exceed"), "unexpected error: {err}");
+
+    // Updating the root hop h0 to point at a new bastion should also fail because h5 would have 6 hops
+    let extra =
+        save_ssh_connection(&runtime, "Extra Root".to_string(), ssh_input(), false).unwrap();
+    let mut root_update = ssh_input();
+    root_update.jump_host_id = Some(extra.id);
+    let err = update_ssh_connection(
+        &runtime,
+        ids[0].clone(),
+        "Hop 0".to_string(),
+        root_update,
+        false,
+    )
+    .unwrap_err();
+    assert!(err.contains("cannot exceed"), "unexpected error: {err}");
+}
+
+#[test]
+fn blocks_deleting_profile_used_as_jump_host() {
+    let (_temp, runtime) = fixture();
+    let bastion =
+        save_ssh_connection(&runtime, "Corp Bastion".to_string(), ssh_input(), false).unwrap();
+    let mut target_in = ssh_input();
+    target_in.jump_host_id = Some(bastion.id.clone());
+    let target =
+        save_ssh_connection(&runtime, "Prod DB Tunnel".to_string(), target_in, false).unwrap();
+
+    let err = delete_ssh_connection(&runtime, &bastion.id).unwrap_err();
+    assert!(
+        err.contains("Prod DB Tunnel"),
+        "expected dependent profile name in error, got: {err}"
+    );
+
+    // Deleting the dependent first unblocks deleting the bastion
+    delete_ssh_connection(&runtime, &target.id).unwrap();
+    delete_ssh_connection(&runtime, &bastion.id).unwrap();
+}
+
+#[test]
+fn ssh_tunnel_route_keys_differ_for_same_target_via_different_jump_hosts() {
+    let (_temp, runtime) = fixture();
+
+    let mut j1_in = ssh_input();
+    j1_in.host = "bastion-a.internal".to_string();
+    let j1 = save_ssh_connection(&runtime, "Bastion A".to_string(), j1_in, false).unwrap();
+
+    let mut j2_in = ssh_input();
+    j2_in.host = "bastion-b.internal".to_string();
+    let j2 = save_ssh_connection(&runtime, "Bastion B".to_string(), j2_in, false).unwrap();
+
+    let mut t1_in = ssh_input();
+    t1_in.host = "db-gate.internal".to_string();
+    t1_in.jump_host_id = Some(j1.id);
+    let t1 = save_ssh_connection(&runtime, "Target via A".to_string(), t1_in, false).unwrap();
+
+    let mut t2_in = ssh_input();
+    t2_in.host = "db-gate.internal".to_string();
+    t2_in.jump_host_id = Some(j2.id);
+    let t2 = save_ssh_connection(&runtime, "Target via B".to_string(), t2_in, false).unwrap();
+
+    let base_params = |ssh_id: String| ConnectionParams {
+        driver: "postgres".to_string(),
+        host: Some("db.internal".to_string()),
+        port: Some(5432),
+        ssh_enabled: Some(true),
+        ssh_connection_id: Some(ssh_id),
+        ..ConnectionParams::default()
+    };
+
+    let exp1 = expand_connection_params(&runtime, &base_params(t1.id)).unwrap();
+    let exp2 = expand_connection_params(&runtime, &base_params(t2.id)).unwrap();
+
+    let (_, _, key1) = ssh_tunnel_route(&exp1).unwrap();
+    let (_, _, key2) = ssh_tunnel_route(&exp2).unwrap();
+    assert_ne!(key1, key2);
+    assert!(key1.contains("bastion-a.internal"));
+    assert!(key2.contains("bastion-b.internal"));
+}
+
+#[test]
+fn ssh_tunnel_lease_tracks_and_discards_parent_jump_hops() {
+    let (_temp, runtime) = fixture();
+
+    let mut hop_in = ssh_input();
+    hop_in.host = "lease-jump.internal".to_string();
+    let hop = save_ssh_connection(&runtime, "Lease Jump".to_string(), hop_in, false).unwrap();
+
+    let mut target_in = ssh_input();
+    target_in.host = "lease-target.internal".to_string();
+    target_in.jump_host_id = Some(hop.id);
+    let target =
+        save_ssh_connection(&runtime, "Lease Target".to_string(), target_in, false).unwrap();
+
+    let params = ConnectionParams {
+        driver: "postgres".to_string(),
+        host: Some("lease-db.internal".to_string()),
+        port: Some(5432),
+        ssh_enabled: Some(true),
+        ssh_connection_id: Some(target.id),
+        ..ConnectionParams::default()
+    };
+    let expanded = expand_connection_params(&runtime, &params).unwrap();
+    let (_, proxy, leaf_key) = ssh_tunnel_route(&expanded).unwrap();
+    let hop_keys = jump_chain_hop_keys(
+        &expanded.ssh_jump_chain,
+        expanded.ssh_host.as_deref().unwrap(),
+        expanded.ssh_port.unwrap(),
+        proxy.as_ref(),
+    );
+    assert_eq!(hop_keys.len(), 1);
+    let hop_key = &hop_keys[0];
+
+    let hop_tunnel = crate::ssh_tunnel::SshTunnel::russh_for_test(41020, true, None);
+    let mut leaf_tunnel = crate::ssh_tunnel::SshTunnel::russh_for_test(41021, true, None);
+    leaf_tunnel.parent_hops = vec![(hop_key.clone(), hop_tunnel.generation)];
+    cache(hop_key, hop_tunnel.clone());
+    cache(&leaf_key, leaf_tunnel.clone());
+
+    let lease = ssh_tunnel_lease(&expanded).expect("expected lease for cached chain");
+    assert_eq!(lease.key, leaf_key);
+    assert_eq!(
+        lease.parent_hops,
+        vec![(hop_key.clone(), hop_tunnel.generation)]
+    );
+
+    assert!(discard_ssh_tunnel(&lease));
+    assert!(!leaf_tunnel.is_alive());
+    assert!(!hop_tunnel.is_alive());
+    assert_eq!(cached_port(&leaf_key), None);
+    assert_eq!(cached_port(hop_key), None);
+}
+
+#[test]
+fn discard_ssh_tunnel_preserves_shared_and_replaced_parent_hops() {
+    let shared_hop_key = "test-shared-hop-key";
+    let leaf_a_key = "test-shared-leaf-a";
+    let leaf_b_key = "test-shared-leaf-b";
+
+    let hop_gen1 = crate::ssh_tunnel::SshTunnel::russh_for_test(41030, true, None);
+    let mut leaf_a = crate::ssh_tunnel::SshTunnel::russh_for_test(41031, true, None);
+    leaf_a.parent_hops = vec![(shared_hop_key.to_string(), hop_gen1.generation)];
+    let mut leaf_b = crate::ssh_tunnel::SshTunnel::russh_for_test(41032, true, None);
+    leaf_b.parent_hops = vec![(shared_hop_key.to_string(), hop_gen1.generation)];
+
+    cache(shared_hop_key, hop_gen1.clone());
+    cache(leaf_a_key, leaf_a.clone());
+    cache(leaf_b_key, leaf_b.clone());
+
+    // Discarding leaf A must not stop the shared parent hop while leaf B is still live.
+    let lease_a = TunnelLease {
+        key: leaf_a_key.to_string(),
+        generation: leaf_a.generation,
+        parent_hops: leaf_a.parent_hops.clone(),
+    };
+    assert!(discard_ssh_tunnel(&lease_a));
+    assert!(!leaf_a.is_alive());
+    assert!(hop_gen1.is_alive());
+    assert_eq!(cached_port(shared_hop_key), Some(41030));
+
+    // If the parent hop was replaced by a newer generation, discarding leaf B
+    // (which recorded hop_gen1) must not stop hop_gen2.
+    let hop_gen2 = crate::ssh_tunnel::SshTunnel::russh_for_test(41033, true, None);
+    hop_gen1.stop();
+    cache(shared_hop_key, hop_gen2.clone());
+
+    let lease_b = TunnelLease {
+        key: leaf_b_key.to_string(),
+        generation: leaf_b.generation,
+        parent_hops: leaf_b.parent_hops.clone(),
+    };
+    assert!(discard_ssh_tunnel(&lease_b));
+    assert!(!leaf_b.is_alive());
+    assert!(hop_gen2.is_alive());
+    assert_eq!(cached_port(shared_hop_key), Some(41033));
+    forget(shared_hop_key);
+}
+
+#[test]
+fn jump_chain_hop_keys_include_profile_id_for_same_endpoint() {
+    let hop_a = SshJumpHop {
+        id: "profile-a".to_string(),
+        host: "bastion.internal".to_string(),
+        port: 22,
+        user: "deploy".to_string(),
+        password: None,
+        key_file: Some("/tmp/key_a".to_string()),
+        key_passphrase: None,
+        allow_passphrase_prompt: None,
+    };
+    let hop_b = SshJumpHop {
+        id: "profile-b".to_string(),
+        key_file: Some("/tmp/key_b".to_string()),
+        ..hop_a.clone()
+    };
+    let keys_a = jump_chain_hop_keys(&[hop_a], "target.internal", 22, None);
+    let keys_b = jump_chain_hop_keys(&[hop_b], "target.internal", 22, None);
+    assert_ne!(keys_a, keys_b);
+}
+
+#[test]
+fn padded_stored_jump_host_ids_still_block_delete_and_validate_descendants() {
+    let (_temp, runtime) = fixture();
+    let root = save_ssh_connection(&runtime, "Root".to_string(), ssh_input(), false).unwrap();
+    let child = save_ssh_connection(&runtime, "Child".to_string(), ssh_input(), false).unwrap();
+
+    let path = ssh_path(&runtime);
+    let mut stored: Vec<SshConnection> = load_json(&path).unwrap();
+    stored
+        .iter_mut()
+        .find(|c| c.id == child.id)
+        .unwrap()
+        .jump_host_id = Some(format!("  {}  ", root.id));
+    save_json(&path, &stored).unwrap();
+
+    let err = delete_ssh_connection(&runtime, &root.id).unwrap_err();
+    assert!(err.contains("Child"), "expected delete block, got: {err}");
+
+    let mut cycle_update = ssh_input();
+    cycle_update.jump_host_id = Some(child.id.clone());
+    let err = update_ssh_connection(
+        &runtime,
+        root.id.clone(),
+        "Root".to_string(),
+        cycle_update,
+        false,
+    )
+    .unwrap_err();
+    assert!(err.contains("cycle"), "expected cycle error, got: {err}");
+}
+
+#[test]
+fn update_ssh_connection_ignores_unrelated_broken_jump_host() {
+    let (_temp, runtime) = fixture();
+
+    let a = save_ssh_connection(&runtime, "Alpha".to_string(), ssh_input(), false).unwrap();
+    let b = save_ssh_connection(&runtime, "Beta".to_string(), ssh_input(), false).unwrap();
+
+    // Simulate a pre-existing broken profile unrelated to Alpha/Beta (e.g., manual JSON edit).
+    let path = ssh_path(&runtime);
+    let mut stored: Vec<SshConnection> = load_json(&path).unwrap();
+    stored.push(SshConnection {
+        id: "corrupt-profile".to_string(),
+        name: "Corrupt".to_string(),
+        host: "corrupt.internal".to_string(),
+        port: 22,
+        user: "admin".to_string(),
+        auth_type: Some("password".to_string()),
+        password: None,
+        key_file: None,
+        key_passphrase: None,
+        allow_passphrase_prompt: None,
+        save_in_keychain: Some(false),
+        jump_host_id: Some("missing-jump-id".to_string()),
+    });
+    save_json(&path, &stored).unwrap();
+
+    let mut update_b = ssh_input();
+    update_b.jump_host_id = Some(a.id.clone());
+    let updated =
+        update_ssh_connection(&runtime, b.id.clone(), "Beta".to_string(), update_b, false).unwrap();
+    assert_eq!(updated.jump_host_id.as_deref(), Some(a.id.as_str()));
+}
+
+fn jump_hop(id: &str, host: &str) -> SshJumpHop {
+    SshJumpHop {
+        id: id.to_string(),
+        host: host.to_string(),
+        port: 22,
+        user: "jump".to_string(),
+        password: Some("jump-password".to_string()),
+        key_file: None,
+        key_passphrase: None,
+        allow_passphrase_prompt: None,
+    }
+}
+
+/// Opens a fake tunnel for every host except `failing_host`, and records
+/// each one it opens.
+fn fake_dial<'a>(
+    failing_host: &'a str,
+    opened: &'a std::cell::RefCell<Vec<crate::ssh_tunnel::SshTunnel>>,
+) -> impl Fn(SshDial<'_>) -> Result<crate::ssh_tunnel::SshTunnel, String> + 'a {
+    move |dial| {
+        if dial.host == failing_host {
+            return Err(format!("connection to {} refused", dial.host));
+        }
+        let tunnel = crate::ssh_tunnel::SshTunnel::russh_for_test(0, true, None);
+        opened.borrow_mut().push(tunnel.clone());
+        Ok(tunnel)
+    }
+}
+
+#[test]
+fn a_failed_second_jump_hop_releases_the_first_hop_it_opened() {
+    let hops = [
+        jump_hop("release-a", "release-outer.internal"),
+        jump_hop("release-b", "release-inner.internal"),
+    ];
+    let hop_keys = jump_chain_hop_keys(&hops, "release-target.internal", 22, None);
+    let opened = std::cell::RefCell::new(Vec::new());
+    let dial = fake_dial("release-inner.internal", &opened);
+
+    let result = open_ssh_jump_chain(&hops, "release-target.internal", 22, None, None, &dial);
+
+    assert_eq!(
+        result.err().as_deref(),
+        Some("connection to release-inner.internal refused")
+    );
+    let opened = opened.take();
+    assert_eq!(opened.len(), 1);
+    assert!(!opened[0].is_alive());
+    assert_eq!(cached_port(&hop_keys[0]), None);
+}
+
+#[test]
+fn a_failed_final_host_releases_the_jump_hops_it_opened() {
+    let params = ConnectionParams {
+        driver: "postgres".to_string(),
+        host: Some("final-db.internal".to_string()),
+        port: Some(5432),
+        ssh_enabled: Some(true),
+        ssh_host: Some("final-bastion.internal".to_string()),
+        ssh_port: Some(22),
+        ssh_user: Some("deploy".to_string()),
+        ssh_password: Some("deploy-password".to_string()),
+        ssh_jump_chain: vec![jump_hop("final-a", "final-outer.internal")],
+        ..ConnectionParams::default()
+    };
+    let target = ssh_forward_target(&params);
+    let hop_keys = jump_chain_hop_keys(&params.ssh_jump_chain, "final-bastion.internal", 22, None);
+    let opened = std::cell::RefCell::new(Vec::new());
+    let dial = fake_dial("final-bastion.internal", &opened);
+
+    let result = open_ssh_tunnel(&params, &target, None, None, None, &dial);
+
+    assert_eq!(
+        result.err().as_deref(),
+        Some("connection to final-bastion.internal refused")
+    );
+    let opened = opened.take();
+    assert_eq!(opened.len(), 1);
+    assert!(!opened[0].is_alive());
+    assert_eq!(cached_port(&hop_keys[0]), None);
+}
+
+#[test]
+fn a_failed_route_keeps_a_hop_another_route_uses() {
+    let hops = [
+        jump_hop("shared-a", "shared-outer.internal"),
+        jump_hop("shared-b", "shared-inner.internal"),
+    ];
+    let hop_keys = jump_chain_hop_keys(&hops, "shared-target.internal", 22, None);
+    let shared_hop = crate::ssh_tunnel::SshTunnel::russh_for_test(41040, true, None);
+    let mut other_route = crate::ssh_tunnel::SshTunnel::russh_for_test(41041, true, None);
+    other_route.parent_hops = vec![(hop_keys[0].clone(), shared_hop.generation)];
+    cache(&hop_keys[0], shared_hop.clone());
+    cache("shared-other-route", other_route);
+    let opened = std::cell::RefCell::new(Vec::new());
+    let dial = fake_dial("shared-inner.internal", &opened);
+
+    let result = open_ssh_jump_chain(&hops, "shared-target.internal", 22, None, None, &dial);
+
+    assert!(result.is_err());
+    assert!(opened.borrow().is_empty(), "the shared hop is reused");
+    assert!(shared_hop.is_alive());
+    assert_eq!(cached_port(&hop_keys[0]), Some(41040));
+    forget(&hop_keys[0]);
+    forget("shared-other-route");
 }
