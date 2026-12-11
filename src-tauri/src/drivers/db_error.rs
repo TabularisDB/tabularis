@@ -38,10 +38,10 @@ fn driver_family(driver: &str) -> DriverFamily {
 /// error fields.
 ///
 /// MySQL/MariaDB: errno `1049` or `1046` in the leading code field
-/// (`1049 (42000): …`). Postgres: SQLSTATE `3D000` or `invalid_catalog_name`,
-/// or `database "…" does not exist`. SQLite: `unable to open database file`.
-/// A table name that happens to contain another driver's condition name is
-/// not a missing database.
+/// (`1049 (42000): …`). Postgres: `database "…" does not exist`, or SQLSTATE
+/// `3D000` as a labeled field. SQLite: result code 14 (`SQLITE_CANTOPEN`), or
+/// a payload that is exactly `unable to open database file`. A table or
+/// relation name that happens to contain that text is not a missing database.
 pub fn classify_message(driver: &str, message: &str) -> DbErrorClass {
     match driver_family(driver) {
         DriverFamily::Mysql => classify_mysql(message),
@@ -87,7 +87,7 @@ fn classify_postgres(message: &str) -> DbErrorClass {
 }
 
 fn classify_sqlite(message: &str) -> DbErrorClass {
-    if contains_ignore_ascii_case(message, "unable to open database file") {
+    if sqlite_cantopen(message) {
         DbErrorClass::DatabaseNotFound { database: None }
     } else {
         DbErrorClass::Other
@@ -138,12 +138,90 @@ fn mysql_errno_is_code_field(message: &str, start: usize, after: &str) -> bool {
 }
 
 /// Postgres SQLSTATE `3D000` (`invalid_catalog_name`), only when it is labeled
-/// as a SQLSTATE. A bare `3D000` inside an identifier is not that field.
+/// as a SQLSTATE outside an identifier. `invalid_catalog_name` or `3D000`
+/// appearing only as a relation or table name is not that field.
 fn postgres_invalid_catalog(message: &str) -> bool {
+    labeled_sqlstate_3d000(message)
+}
+
+fn labeled_sqlstate_3d000(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
-    lower.contains("sqlstate 3d000")
-        || lower.contains("sqlstate: 3d000")
-        || lower.contains("invalid_catalog_name")
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut prev_alphanumeric = false;
+    let mut rest = lower.as_str();
+    while !rest.is_empty() {
+        let ch = rest.chars().next().unwrap();
+        let len = ch.len_utf8();
+        if !in_double && ch == '\'' {
+            in_single = !in_single;
+            prev_alphanumeric = false;
+            rest = &rest[len..];
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+            prev_alphanumeric = false;
+            rest = &rest[len..];
+            continue;
+        }
+        if !in_single && !in_double && !prev_alphanumeric && rest.starts_with("sqlstate") {
+            if after_sqlstate_is_3d000(&rest["sqlstate".len()..]) {
+                return true;
+            }
+        }
+        prev_alphanumeric = ch.is_ascii_alphanumeric();
+        rest = &rest[len..];
+    }
+    false
+}
+
+fn after_sqlstate_is_3d000(after: &str) -> bool {
+    let Some(first) = after.chars().next() else {
+        return false;
+    };
+    if first != ' ' && first != ':' && first != '=' {
+        return false;
+    }
+    let after = after.trim_start_matches([' ', ':', '=']);
+    let Some(code) = after.strip_prefix("3d000") else {
+        return false;
+    };
+    code.chars()
+        .next()
+        .is_none_or(|ch| !ch.is_ascii_alphanumeric())
+}
+
+/// SQLite `SQLITE_CANTOPEN` (primary code 14, including extended codes).
+///
+/// sqlx reports that as `(code: 14)`. The ping has no code and its whole
+/// payload is `unable to open database file`. A missing table whose name is
+/// that sentence uses code 1, so the sentence inside the identifier is ignored.
+fn sqlite_cantopen(message: &str) -> bool {
+    if let Some(code) = sqlite_code_field(message) {
+        return code & 0xff == 14;
+    }
+    let lower = message.trim().to_ascii_lowercase();
+    let payload = lower
+        .strip_prefix("error returned from database:")
+        .map(str::trim)
+        .unwrap_or(lower.as_str());
+    payload == "unable to open database file"
+}
+
+fn sqlite_code_field(message: &str) -> Option<i64> {
+    let lower = message.to_ascii_lowercase();
+    let idx = lower.find("(code:")?;
+    let rest = message[idx + "(code:".len()..].trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    let after = rest[digits.len()..].trim_start();
+    if !after.starts_with(')') {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// The database a classified error refers to. A name inside the message wins

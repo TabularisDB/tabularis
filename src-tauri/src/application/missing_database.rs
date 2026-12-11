@@ -6,11 +6,82 @@
 //! at that database, so recreating it later connects again unchanged.
 //! "Disconnected" is the live session.
 
-use super::connections::{disconnect_connection, saved_connection, set_selected_databases};
+use super::connections::{
+    disconnect_connection, remove_selected_database, saved_connection, RemovedDatabase,
+};
 use crate::models::DatabaseSelection;
 use crate::runtime::{state::ApplicationState, RuntimeContext};
-use std::sync::Arc;
+use once_cell::sync::Lazy;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+
+/// Reduced selection kept for the live session when pruning could not be
+/// written. Keyed by the connections file plus the connection id, so one
+/// process can hold several files. A later user selection, or disconnect,
+/// drops the entry and the saved record is used again.
+static LIVE_SELECTIONS: Lazy<Mutex<HashMap<String, DatabaseSelection>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn live_selections() -> std::sync::MutexGuard<'static, HashMap<String, DatabaseSelection>> {
+    LIVE_SELECTIONS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
+fn live_selection_key(runtime: &RuntimeContext, connection_id: &str) -> String {
+    let mut key = runtime
+        .paths
+        .connections_file()
+        .to_string_lossy()
+        .into_owned();
+    key.push('\n');
+    key.push_str(connection_id);
+    key
+}
+
+pub(crate) fn remember_live_selection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    selection: DatabaseSelection,
+) {
+    live_selections().insert(live_selection_key(runtime, connection_id), selection);
+}
+
+pub(crate) fn clear_live_selection(runtime: &RuntimeContext, connection_id: &str) {
+    live_selections().remove(&live_selection_key(runtime, connection_id));
+}
+
+pub(crate) fn take_live_selection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+) -> Option<DatabaseSelection> {
+    live_selections().remove(&live_selection_key(runtime, connection_id))
+}
+
+/// Put a selection back when the write that displaced it did not land, unless
+/// a newer prune already recorded one.
+pub(crate) fn restore_live_selection_if_absent(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    selection: DatabaseSelection,
+) {
+    live_selections()
+        .entry(live_selection_key(runtime, connection_id))
+        .or_insert(selection);
+}
+
+/// Replace `database` with the reduced selection from a prune whose write
+/// failed. No entry means the saved record is what the session should use.
+pub(crate) fn apply_live_selection(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    database: &mut DatabaseSelection,
+) {
+    if let Some(selection) = live_selections().get(&live_selection_key(runtime, connection_id)) {
+        *database = selection.clone();
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MissingDatabaseAction {
@@ -58,13 +129,45 @@ pub async fn note_driver_failure(
     explicit_database: Option<&str>,
     error: &str,
 ) {
-    let Some(database) = named_database(runtime, connection_id, explicit_database, error) else {
+    let Some(database) = named_database(runtime, connection_id, explicit_database, error).await
+    else {
         return;
     };
     note_missing_database(runtime, state, session_id, connection_id, &database).await;
 }
 
-fn named_database(
+/// The saved driver is read from `connections.json` under a blocking mutex.
+/// That lookup runs off the async worker, then classification uses it.
+async fn named_database(
+    runtime: &RuntimeContext,
+    connection_id: &str,
+    explicit_database: Option<&str>,
+    error: &str,
+) -> Option<String> {
+    let runtime = runtime.clone();
+    let connection_label = connection_id.to_string();
+    let connection_id = connection_label.clone();
+    let explicit_database = explicit_database.map(str::to_string);
+    let error = error.to_string();
+    match tokio::task::spawn_blocking(move || {
+        named_database_blocking(
+            &runtime,
+            &connection_id,
+            explicit_database.as_deref(),
+            &error,
+        )
+    })
+    .await
+    {
+        Ok(database) => database,
+        Err(error) => {
+            log::warn!("Could not classify a driver error for {connection_label}: {error}");
+            None
+        }
+    }
+}
+
+fn named_database_blocking(
     runtime: &RuntimeContext,
     connection_id: &str,
     explicit_database: Option<&str>,
@@ -117,30 +220,58 @@ pub async fn note_missing_database(
         }
     };
     let action = missing_database_action(&saved.params.database, database);
+    // Tests park here so two prunes can both snapshot the selection before
+    // either one writes it.
+    #[cfg(test)]
+    tests::wait_for_concurrent_snapshots(connection_id).await;
     match &action {
         MissingDatabaseAction::Ignore => {}
-        MissingDatabaseAction::Prune { remaining } => {
-            let was_primary = saved.params.database.primary() == database.trim();
+        MissingDatabaseAction::Prune { .. } => {
             let mut params = saved.params.clone();
             params.connection_id = Some(connection_id.to_string());
             let had_pool = pool_open(&params, database).await;
             crate::pool_manager::close_database_pool(&params, database.trim()).await;
-            if let Err(error) =
-                set_selected_databases(runtime, state, connection_id, remaining.clone()).await
-            {
-                log::warn!(
-                    "Failed to persist pruned selection for {connection_id} after {database} disappeared: {error}"
-                );
-            }
-            if was_primary && had_pool {
-                // The query or ping that noticed the drop should not wait on a
-                // fresh handshake. The next health check needs a pool for the
-                // database that is still selected.
-                let runtime = runtime.clone();
-                let connection_id = connection_id.to_string();
-                crate::async_rt::spawn(async move {
-                    reopen_primary_pool(&runtime, &connection_id).await;
-                });
+            match remove_selected_database(runtime, state, connection_id, database).await {
+                Ok(RemovedDatabase::Applied {
+                    removed_was_primary,
+                    persisted: false,
+                    error,
+                }) => {
+                    let detail = error.unwrap_or_else(|| "unknown error".to_string());
+                    log::warn!(
+                        "Failed to persist pruned selection for {connection_id} after {database} disappeared: {detail}"
+                    );
+                    if removed_was_primary && had_pool {
+                        spawn_reopen(runtime, connection_id);
+                    }
+                }
+                Ok(RemovedDatabase::Applied {
+                    removed_was_primary,
+                    persisted: true,
+                    ..
+                }) => {
+                    if removed_was_primary && had_pool {
+                        spawn_reopen(runtime, connection_id);
+                    }
+                }
+                Ok(RemovedDatabase::Emptied) => {
+                    // A concurrent prune already removed every other database.
+                    // The session's last name is gone; close it without
+                    // rewriting the saved connection.
+                    if let Err(error) =
+                        disconnect_connection(runtime, Some(state), session_id, connection_id).await
+                    {
+                        log::warn!(
+                            "Failed to tear down session {connection_id} after {database} disappeared: {error}"
+                        );
+                    }
+                }
+                Ok(RemovedDatabase::AlreadyAbsent) => {}
+                Err(error) => {
+                    log::warn!(
+                        "Failed to persist pruned selection for {connection_id} after {database} disappeared: {error}"
+                    );
+                }
             }
         }
         MissingDatabaseAction::TearDownSession => {
@@ -167,11 +298,23 @@ async fn pool_open(params: &crate::models::ConnectionParams, database: &str) -> 
         || crate::pool_manager::has_pool_for_database(params, Some(database), id).await
 }
 
+fn spawn_reopen(runtime: &RuntimeContext, connection_id: &str) {
+    // The query or ping that noticed the drop should not wait on a fresh
+    // handshake. Recovery opens the selection committed under the file lock,
+    // including the reduced one kept in memory when that write failed.
+    let runtime = runtime.clone();
+    let connection_id = connection_id.to_string();
+    crate::async_rt::spawn(async move {
+        reopen_primary_pool(&runtime, &connection_id).await;
+    });
+}
+
 async fn reopen_primary_pool(runtime: &RuntimeContext, connection_id: &str) {
     let Ok(saved) = saved_connection(runtime, connection_id) else {
         return;
     };
     let mut params = saved.params;
+    apply_live_selection(runtime, connection_id, &mut params.database);
     params.connection_id = Some(connection_id.to_string());
     let opened = match params.driver.as_str() {
         "mysql" => crate::pool_manager::get_mysql_pool_with_id(&params, Some(connection_id))

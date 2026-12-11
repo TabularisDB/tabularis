@@ -253,8 +253,14 @@ async fn resolve_params(
     app: &tauri::AppHandle,
     connection_id: &str,
 ) -> Result<(Option<TunnelLease>, crate::models::ConnectionParams), String> {
-    let saved_conn =
+    let mut saved_conn =
         crate::transport::desktop::commands::find_connection_by_id(app, connection_id)?;
+    let runtime = app.state::<crate::runtime::RuntimeContext>();
+    crate::application::missing_database::apply_live_selection(
+        &runtime,
+        connection_id,
+        &mut saved_conn.params.database,
+    );
 
     let expanded_params =
         crate::transport::desktop::commands::expand_ssh_connection_params(app, &saved_conn.params)
