@@ -275,15 +275,17 @@ describe('useFilterPresets', () => {
         },
     );
 
-    it('builds on the stored presets even after a late notification replaced them in memory', async () => {
+    it('keeps the stored presets when a late notification carries an older value', async () => {
         const backend = sharedUiStateBackend();
         const store = await newStore(backend);
         const {result} = renderPresets(store);
         await run(() => result.current.savePreset('Pending', [pending], 'AND'));
 
-        // A notification for a value older than the save arrives late.
+        // A notification for a value older than the save arrives late: the store
+        // reads the key again instead of showing it.
         act(() => backend.announce(KEY, {}));
-        expect(result.current.presets).toEqual([]);
+        await act(settle);
+        expect(result.current.presets.map((p) => p.name)).toEqual(['Pending']);
 
         expect(await run(() => result.current.savePreset('Big', [big], 'AND'))).toBeNull();
         expect(storedPresets(backend)).toEqual(['Pending', 'Big']);

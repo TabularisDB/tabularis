@@ -30,6 +30,8 @@ const canonical = (value: unknown): string =>
  *   in flight. The comparison happens when the write lands.
  * - `holdEvents`: change notifications queue up until `deliverEvents()`, so a
  *   test can deliver them late.
+ * - `holdReads(true)`: from then on every read takes its snapshot at once but
+ *   answers only on `releaseRead()`, so a test can keep several in flight.
  */
 export function sharedUiStateBackend({
     holdWrites = false,
@@ -41,6 +43,9 @@ export function sharedUiStateBackend({
     const heldWrites: (() => void)[] = [];
     const heldEvents: {key: string; value: unknown}[] = [];
     const outcomes: UiStateSetOutcome[] = [];
+    const heldReads: (() => void)[] = [];
+    let readsHeld = false;
+    let afterLanding: (() => void) | undefined;
 
     const announce = (key: string, value: unknown) => {
         if (holdEvents) heldEvents.push({key, value});
@@ -70,13 +75,19 @@ export function sharedUiStateBackend({
             if (command === 'get_ui_state') {
                 if (failReads) throw new Error('offline');
                 const {keys} = (request ?? {}) as {keys?: string[]};
-                return Object.fromEntries(
+                const snapshot = Object.fromEntries(
                     Object.entries(data).filter(([key]) => !keys || keys.includes(key)),
                 );
+                if (readsHeld) await new Promise<void>((resolve) => heldReads.push(resolve));
+                return snapshot;
             }
             if (command === 'set_ui_state') {
                 if (holdWrites) await new Promise<void>((resolve) => heldWrites.push(resolve));
-                return write(request as SetRequest);
+                const outcome = write(request as SetRequest);
+                const landed = afterLanding;
+                afterLanding = undefined;
+                landed?.();
+                return outcome;
             }
             if (command === 'delete_ui_state') {
                 const {key} = request as {key: string};
@@ -102,6 +113,14 @@ export function sharedUiStateBackend({
         outcomes,
         /** Lets the oldest held write land. */
         release: () => heldWrites.shift()?.(),
+        /**
+         * Lets the oldest held write land, then runs `next` at once, before the
+         * writer sees its result (e.g. another window writing on top).
+         */
+        releaseThen: (next: () => void) => {
+            afterLanding = next;
+            heldWrites.shift()?.();
+        },
         /** Delivers the queued change notifications, oldest first, or in `order`. */
         deliverEvents: (order?: number[]) => {
             const queued = heldEvents.splice(0);
@@ -111,6 +130,12 @@ export function sharedUiStateBackend({
             }
         },
         heldEvents,
+        heldReads,
+        holdReads: (on: boolean) => {
+            readsHeld = on;
+        },
+        /** Lets the oldest held read answer with the snapshot it took. */
+        releaseRead: () => heldReads.shift()?.(),
         /** Sends a change notification no write caused, e.g. a late one for an old value. */
         announce: (key: string, value: unknown) => {
             for (const handler of [...handlers]) handler({key, value});

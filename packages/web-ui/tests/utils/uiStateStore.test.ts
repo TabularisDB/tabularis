@@ -376,4 +376,72 @@ describe('UiStateStore.update', () => {
         await settle();
         expect(store.get(KEY, null)).toEqual({a: 1});
     });
+
+    describe('reconciles notifications with a fresh read', () => {
+        it('shows a newer write whose notification came before an older write result', async () => {
+            const backend = sharedUiStateBackend({holdWrites: true});
+            const store = await connected(backend);
+
+            const mine = store.update(KEY, () => ({mine: 1}));
+            await vi.waitFor(() => expect(backend.heldWrites).toHaveLength(1));
+            // Mine lands and is announced, then another window writes on top and
+            // its notification arrives before this window sees its own result.
+            backend.releaseThen(() => {
+                backend.data[KEY] = {theirs: 2};
+                backend.announce(KEY, {theirs: 2});
+            });
+
+            await expect(mine).resolves.toBe('applied');
+            await settle();
+            expect(store.get(KEY, null)).toEqual({theirs: 2});
+        });
+
+        it('shows the newest read when an older overlapping read answers first', async () => {
+            const backend = sharedUiStateBackend();
+            const store = await connected(backend);
+            await store.update(KEY, () => ({preset: 1}));
+            await settle();
+
+            backend.holdReads(true);
+            // Another window deletes the preset. Two notifications each send the
+            // store back to the backend, the first one before the delete landed.
+            backend.announce(KEY, null);
+            await settle();
+            delete backend.data[KEY];
+            backend.announce(KEY, null);
+            await settle();
+
+            // Answer every read, oldest first, including any the store starts later.
+            for (let i = 0; i < 10 && backend.heldReads.length > 0; i += 1) {
+                backend.releaseRead();
+                await settle();
+            }
+            expect(store.get(KEY, null)).toBeNull();
+        });
+
+        it('shows the latest value when notifications arrive out of commit order', async () => {
+            const backend = sharedUiStateBackend({holdEvents: true});
+            const observer = await connected(backend);
+            const writer = await connected(backend);
+
+            await writer.update(KEY, () => ({v: 1}));
+            await writer.update(KEY, () => ({v: 2}));
+            backend.deliverEvents([1, 0]);
+            await settle();
+
+            expect(observer.get(KEY, null)).toEqual({v: 2});
+        });
+
+        it('keeps applying notifications directly for keys without the flag', async () => {
+            const store = new UiStateStore();
+            const mock = mockClient();
+            store.attach(mock.client);
+            await settle();
+            const reads = mock.call.mock.calls.length;
+
+            mock.emit(LAST_SEEN, '9.9.9');
+            expect(store.get(LAST_SEEN, null)).toBe('9.9.9');
+            expect(mock.call.mock.calls.length).toBe(reads);
+        });
+    });
 });

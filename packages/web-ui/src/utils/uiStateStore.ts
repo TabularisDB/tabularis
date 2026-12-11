@@ -18,6 +18,15 @@ export interface UiStateKeyDefinition<T> {
      * the default width and then snaps to the saved one is a visible jump.
      */
     firstPaintCache?: boolean;
+    /**
+     * For keys written with `update`. A change notification or a write result
+     * is only a sign that the key changed: the store reads the key again and
+     * shows what the backend holds. Notifications from several writers can
+     * arrive out of commit order, and a write result can arrive after a newer
+     * notification, so neither is safe to show as is. Other keys apply a
+     * notification's value directly.
+     */
+    reconcileOnChange?: boolean;
 }
 
 const parseWidth = (raw: string): number | undefined => {
@@ -86,6 +95,7 @@ export const UI_STATE_KEYS = {
     filterPresets: {
         key: 'tabularis:filter-presets',
         parseLegacy: (): undefined => undefined,
+        reconcileOnChange: true,
     },
 } satisfies Record<string, UiStateKeyDefinition<unknown>>;
 
@@ -154,6 +164,14 @@ export class UiStateStore {
     private readonly superseded = new Map<string, Set<string>>();
     /** Per key, how often the in-memory value changed; guards late re-reads. */
     private readonly revisions = new Map<string, number>();
+    /** Keys whose definition sets `reconcileOnChange`. */
+    private readonly reconciled: Set<string>;
+    /** Per reconciled key, the read now running, if any. */
+    private readonly runningReads = new Map<string, Promise<void>>();
+    /** Per reconciled key, the read queued behind it; a later request joins it. */
+    private readonly queuedReads = new Map<string, Promise<void>>();
+    /** Per key, how often `set` or `commit` changed it locally; guards reads. */
+    private readonly localEdits = new Map<string, number>();
     private readonly definitions: UiStateKeyDefinition<unknown>[];
     private client: TabularisClient | null = null;
     private ready = false;
@@ -162,6 +180,9 @@ export class UiStateStore {
 
     constructor(definitions: UiStateKeyDefinition<unknown>[] = DEFINITIONS) {
         this.definitions = definitions;
+        this.reconciled = new Set(
+            definitions.filter((definition) => definition.reconcileOnChange).map(({key}) => key),
+        );
         this.readFirstPaintCache();
     }
 
@@ -193,6 +214,7 @@ export class UiStateStore {
     set(key: string, value: unknown, options: SetOptions = {}): void {
         if (Object.is(this.values.get(key), value)) return;
         this.dirty.add(key);
+        this.countLocalEdit(key);
         this.applyLocal(key, value);
         const existing = this.timers.get(key);
         if (existing) clearTimeout(existing);
@@ -217,6 +239,7 @@ export class UiStateStore {
     async commit(key: string, value: unknown): Promise<void> {
         await this.write(key, value);
         this.dirty.add(key);
+        this.countLocalEdit(key);
         this.applyLocal(key, value);
     }
 
@@ -248,15 +271,26 @@ export class UiStateStore {
             });
             if (!outcome) throw new Error('The backend ignored the expected UI state value');
             const live = generation === this.generation;
+            const reconciled = this.reconciled.has(key);
             if (outcome.applied) {
                 if (live) {
-                    this.superseded.set(key, bases);
+                    if (!reconciled) this.superseded.set(key, bases);
                     this.dirty.add(key);
                     this.applyLocal(key, next);
+                    // A newer write may already have been announced; show what is stored.
+                    if (reconciled) await this.reconcile(key);
                 }
                 return 'applied';
             }
             current = outcome.current ?? null;
+            if (reconciled) {
+                // `current` may already be older than a notification shown meanwhile.
+                if (attempt >= UI_STATE_UPDATE_ATTEMPTS) {
+                    if (live) await this.reconcile(key);
+                    return 'conflict';
+                }
+                continue;
+            }
             // Show what the other writer stored, whatever happens next.
             if (live && !this.timers.has(key)) this.applyLocal(key, current);
             if (attempt >= UI_STATE_UPDATE_ATTEMPTS) return 'conflict';
@@ -305,6 +339,10 @@ export class UiStateStore {
             .subscribe('ui-state://changed', ({key, value}) => {
                 if (generation !== this.generation) return;
                 if (this.timers.has(key)) return; // a newer local write is on its way
+                if (this.reconciled.has(key)) {
+                    void this.reconcile(key);
+                    return;
+                }
                 if (this.superseded.get(key)?.has(canonicalJson(value))) {
                     void this.reread(client, key, generation);
                     return;
@@ -382,6 +420,50 @@ export class UiStateStore {
         } catch (error) {
             console.warn(`Failed to re-read UI state "${key}":`, error);
         }
+    }
+
+    /**
+     * Reads `key` again and shows the stored value. At most one read runs per key
+     * and at most one waits behind it: a request made while one waits joins it,
+     * since that read has not started and will see every change so far. A read
+     * that finishes while another waits is dropped, so the newest read always
+     * wins. A read that overlapped a local edit is dropped too: the edit's own
+     * notification asks for a fresh one. Resolves once the queued read is done.
+     */
+    private reconcile(key: string): Promise<void> {
+        const queued = this.queuedReads.get(key);
+        if (queued) return queued;
+        const running = this.runningReads.get(key) ?? Promise.resolve();
+        const next: Promise<void> = running.then(() => {
+            if (this.queuedReads.get(key) === next) this.queuedReads.delete(key);
+            const read = this.readAndShow(key);
+            this.runningReads.set(key, read);
+            return read.finally(() => {
+                if (this.runningReads.get(key) === read) this.runningReads.delete(key);
+            });
+        });
+        this.queuedReads.set(key, next);
+        return next;
+    }
+
+    private async readAndShow(key: string): Promise<void> {
+        const client = this.client;
+        if (!client) return;
+        const generation = this.generation;
+        const edits = this.localEdits.get(key) ?? 0;
+        try {
+            const entries = await client.call('get_ui_state', {keys: [key]});
+            if (generation !== this.generation) return;
+            if (this.queuedReads.has(key)) return; // a newer read follows
+            if (this.timers.has(key) || (this.localEdits.get(key) ?? 0) !== edits) return;
+            this.applyLocal(key, entries[key] ?? null);
+        } catch (error) {
+            console.warn(`Failed to re-read UI state "${key}":`, error);
+        }
+    }
+
+    private countLocalEdit(key: string): void {
+        this.localEdits.set(key, (this.localEdits.get(key) ?? 0) + 1);
     }
 
     private async write(key: string, value: unknown): Promise<void> {
