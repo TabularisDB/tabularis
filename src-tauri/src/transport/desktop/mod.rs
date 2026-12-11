@@ -598,6 +598,8 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             chatgpt::open_chatgpt_usage,
             // Clipboard Import
             clipboard_import::execute_clipboard_import,
+            clipboard_import::preview_xlsx_import,
+            clipboard_import::execute_xlsx_import,
             ai_commands::get_ai_schema_context,
             commands::get_schema_snapshot,
             // DDL generation

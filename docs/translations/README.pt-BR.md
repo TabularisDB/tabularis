@@ -48,7 +48,10 @@ Tabularis é um workspace SQL de desktop, de código aberto, com 3 drivers de ba
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    O aplicativo também está disponível em chinês tradicional, vietnamita e indonésio.
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis é um workspace SQL de desktop, de código aberto, com 3 drivers de ba
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, um workspace SQL de desktop, com editor de consultas e grade de dados" />
+  <a href="https://tabularis.dev/overview" title="Assistir ao vídeo de apresentação do Tabularis">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, um workspace SQL de desktop, com editor de consultas e grade de dados" />
+  </a>
 </div>
 
 ## Download

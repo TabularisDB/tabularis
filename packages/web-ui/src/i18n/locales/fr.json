@@ -1872,6 +1872,7 @@
     "sortByAsc": "Trier par {{col}} ASC",
     "sortByDesc": "Trier par {{col}} DESC",
     "clearSort": "Effacer le tri",
+    "sortPriority": "Priorité de tri {{priority}}",
     "copyCell": "Copier la cellule",
     "copyRow": "Copier la ligne",
     "selectAll": "Tout sélectionner",
@@ -2925,6 +2926,8 @@
     "focusedOn": "Focalisé sur",
     "focusOnTable": "Focaliser sur la table",
     "exportMermaid": "Exporter en diagramme Mermaid",
+    "exportSvg": "Exporter en SVG",
+    "exportPng": "Exporter en PNG",
     "exportSuccess": "Diagramme exporté",
     "exportDbml": "Exporter en DBML",
     "exportMarkdown": "Exporter en Markdown",
@@ -3380,9 +3383,9 @@
   "clipboardImport": {
     "fileReadError": "Impossible de lire le fichier",
     "fileNotFile": "Choisissez un fichier ordinaire.",
-    "fileUnsupported": "Choisissez un fichier CSV, TSV, JSON ou Markdown.",
+    "fileUnsupported": "Choisissez un fichier CSV, TSV, JSON, Markdown ou Excel (.xlsx).",
     "fileTooLarge": "Le fichier dépasse 20 MiB. Choisissez un fichier plus petit.",
-    "fileHint": "CSV, TSV, tableau JSON ou tableau Markdown. Taille maximale : 20 MiB.",
+    "fileHint": "CSV, TSV, tableau JSON, tableau Markdown ou Excel (.xlsx). Taille maximale : 20 MiB.",
     "fileSource": "Choisir un fichier...",
     "clipboardSource": "Presse-papiers",
     "title": "Importer des données",
@@ -3431,7 +3434,8 @@
     "targetColumnPlaceholder": "Choisir la cible...",
     "skipColumn": "Ignorer (ne pas importer)",
     "createNewColumn": "Créer une nouvelle colonne",
-    "typePlaceholder": "Type"
+    "typePlaceholder": "Type",
+    "sheetLabel": "Feuille"
   },
   "aiActivity": {
     "title": "Activité IA",

@@ -230,21 +230,30 @@ const TableToolbarInternal = ({
         [onUpdate],
     );
 
+    const sortForUpdate = useCallback(
+        (sort: string) =>
+            sort === (initialSort ?? '')
+                ? (initialSort ?? '')
+                : formatSortClause(sort, quotingDriver),
+        [initialSort, quotingDriver],
+    );
+
     const commitSql = useCallback(
         (filter: string, sort: string, limit: string, deduplicate = false) => {
             const limitVal = getLimitVal(limit);
-            const sortClause = formatSortClause(sort, quotingDriver);
+            const sortClause = sortForUpdate(sort);
             const last = deduplicate ? lastSubmittedSql.current : null;
             const filterChanged = filter !== (last?.[0] ?? initialFilter ?? '');
             const sortChanged = last ? sortClause !== last[1] : sort !== (initialSort || '');
             const limitChanged = !Object.is(limitVal, last ? last[2] : initialLimit);
             if (filterChanged || sortChanged || limitChanged) {
-                if (filterChanged) {
-                    // A typed WHERE clause replaces the structured filters.
-                    handOver(filter, sortClause, limitVal, {filters: [], combinator});
-                } else {
-                    handOver(filter, sortClause, limitVal);
-                }
+                // A typed WHERE clause replaces the structured filters.
+                handOver(
+                    filter,
+                    sortClause,
+                    limitVal,
+                    filterChanged ? {filters: [], combinator} : undefined,
+                );
             }
         },
         [
@@ -253,8 +262,8 @@ const TableToolbarInternal = ({
             initialSort,
             initialLimit,
             handOver,
-            quotingDriver,
             combinator,
+            sortForUpdate,
         ],
     );
 
@@ -278,7 +287,7 @@ const TableToolbarInternal = ({
         );
         setFilterInput(clause);
         onPanelOpenChange(false);
-        handOver(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+        handOver(clause, sortForUpdate(sortInput), getLimitVal(limitInput), {
             filters: structuredFilters,
             combinator,
         });
@@ -291,6 +300,7 @@ const TableToolbarInternal = ({
         handOver,
         onPanelOpenChange,
         quotingDriver,
+        sortForUpdate,
         columnMetadata,
     ]);
 
@@ -319,7 +329,7 @@ const TableToolbarInternal = ({
             'auto',
             columnMetadata,
         );
-        handOver(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+        handOver(clause, sortForUpdate(sortInput), getLimitVal(limitInput), {
             filters: structuredFilters,
             combinator,
         });
@@ -340,6 +350,7 @@ const TableToolbarInternal = ({
         onTriggerApplied,
         onResetApplied,
         quotingDriver,
+        sortForUpdate,
         columnMetadata,
     ]);
 
@@ -466,7 +477,7 @@ const TableToolbarInternal = ({
                           columnMetadata?.find((c) => c.name === filter.column)?.data_type,
                       )
                     : '',
-                formatSortClause(sortInput, quotingDriver),
+                sortForUpdate(sortInput),
                 getLimitVal(limitInput),
                 {
                     filters: structuredFilters.map((f) => ({
@@ -489,13 +500,14 @@ const TableToolbarInternal = ({
             onResetAllApplied,
             onTriggerApplied,
             quotingDriver,
+            sortForUpdate,
             columnMetadata,
         ],
     );
 
     const handleUnset = () => {
         onStructuredFiltersChange([]);
-        handOver('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput), {
+        handOver('', sortForUpdate(sortInput), getLimitVal(limitInput), {
             filters: [],
             combinator,
         });
@@ -714,7 +726,7 @@ const TableToolbarInternal = ({
             'auto',
             columnMetadata,
         );
-        const sortClause = formatSortClause(sortInput, quotingDriver);
+        const sortClause = sortForUpdate(sortInput);
         const limitVal = getLimitVal(limitInput);
         const unchanged =
             filter === (initialFilter || '') &&

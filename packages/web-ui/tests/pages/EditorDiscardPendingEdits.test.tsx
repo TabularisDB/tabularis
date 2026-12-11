@@ -1,4 +1,12 @@
-import {useCallback, useLayoutEffect, useRef, useState, useImperativeHandle, type Ref} from 'react';
+import {
+    useCallback,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useImperativeHandle,
+    type ComponentProps,
+    type Ref,
+} from 'react';
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {invoke} from '@tauri-apps/api/core';
@@ -6,7 +14,7 @@ import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
 import type {Tab, QueryResult} from '@/types/editor';
-import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
+import type {DataGrid as DataGridType, DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
 import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 
@@ -221,7 +229,7 @@ vi.mock('@/components/ui/DataGrid', () => ({
         data: unknown[][];
         onEditingChange?: (editing: boolean) => void;
         onCopyAllRows?: () => void;
-        onSort?: (column: string) => void;
+        onSort?: ComponentProps<typeof DataGridType>['onSort'];
         onFilterByValue?: (column: string, operator: '=', value: unknown) => void;
     }) {
         const [editing, setEditing] = useState(false);
@@ -467,6 +475,8 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
             fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
         });
         expect(queries()).toHaveLength(1);
+        expect(queries()[0][1]).toMatchObject({page: 1});
+        expect(tab().sortClause).toBe('');
         expect(tab().pendingChanges).toBeUndefined();
     });
 

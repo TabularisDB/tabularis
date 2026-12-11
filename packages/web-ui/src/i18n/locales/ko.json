@@ -1782,6 +1782,7 @@
     "sortByAsc": "{{col}} 오름차순 정렬",
     "sortByDesc": "{{col}} 내림차순 정렬",
     "clearSort": "정렬 해제",
+    "sortPriority": "정렬 우선순위 {{priority}}",
     "copyCell": "셀 복사",
     "copyRow": "행 복사",
     "selectAll": "전체 선택",
@@ -2832,6 +2833,8 @@
     "focusedOn": "포커스 대상",
     "focusOnTable": "테이블에 포커스",
     "exportMermaid": "Mermaid 다이어그램으로 내보내기",
+    "exportSvg": "SVG로 내보내기",
+    "exportPng": "PNG로 내보내기",
     "exportSuccess": "다이어그램 내보내기 완료",
     "exportDbml": "DBML로 내보내기",
     "exportMarkdown": "Markdown으로 내보내기",
@@ -3287,9 +3290,9 @@
   "clipboardImport": {
     "fileReadError": "파일을 읽을 수 없습니다",
     "fileNotFile": "일반 파일을 선택하세요.",
-    "fileUnsupported": "CSV, TSV, JSON 또는 Markdown 파일을 선택하세요.",
+    "fileUnsupported": "CSV, TSV, JSON, Markdown 또는 Excel (.xlsx) 파일을 선택하세요.",
     "fileTooLarge": "파일이 20 MiB를 초과합니다. 더 작은 파일을 선택하세요.",
-    "fileHint": "CSV, TSV, JSON 배열 또는 Markdown 표. 최대 파일 크기: 20 MiB.",
+    "fileHint": "CSV, TSV, JSON 배열, Markdown 표 또는 Excel (.xlsx). 최대 파일 크기: 20 MiB.",
     "fileSource": "파일 선택...",
     "clipboardSource": "클립보드",
     "title": "데이터 가져오기",
@@ -3338,7 +3341,8 @@
     "targetColumnPlaceholder": "대상 선택...",
     "skipColumn": "건너뛰기 (가져오지 않음)",
     "createNewColumn": "새 컬럼 생성",
-    "typePlaceholder": "타입"
+    "typePlaceholder": "타입",
+    "sheetLabel": "시트"
   },
   "aiActivity": {
     "title": "AI 활동",

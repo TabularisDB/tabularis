@@ -18,6 +18,24 @@ import {
     type OrderByClause,
 } from '@/utils/visualQuery';
 import type {PluginManifest} from '@/types/plugins';
+import type {DriverCapabilities} from '@/types/plugins';
+
+const identifierDriverCases: {
+    name: string;
+    driver: string | DriverCapabilities;
+    quote: string;
+    closingQuote: string;
+}[] = [
+    {name: 'MySQL', driver: 'mysql', quote: '`', closingQuote: '`'},
+    {name: 'MariaDB', driver: 'mariadb', quote: '`', closingQuote: '`'},
+    {name: 'SQLite', driver: 'sqlite', quote: '"', closingQuote: '"'},
+    {
+        name: 'SQL Server capabilities',
+        driver: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        quote: '[',
+        closingQuote: ']',
+    },
+];
 
 describe('visualQuery utils', () => {
     describe('collectTableAliases', () => {
@@ -1032,6 +1050,31 @@ describe('visualQuery utils', () => {
             expect(result).toContain('t1."order"');
             expect(result).toContain('FROM\n  "user" t1');
         });
+
+        it.each(identifierDriverCases)(
+            'generates driver-quoted SELECT and FROM identifiers for $name',
+            ({driver, quote, closingQuote}) => {
+                const nodes: QueryNode[] = [
+                    {
+                        id: 'n1',
+                        data: {
+                            label: 'order',
+                            columns: [
+                                {name: 'order', type: 'INT'},
+                                {name: 'First Name', type: 'VARCHAR'},
+                            ],
+                            selectedColumns: {order: true, 'First Name': true},
+                        },
+                    },
+                ];
+
+                const result = generateVisualQuerySQL(nodes, [], [], [], [], '', driver);
+
+                expect(result).toContain(`t1.${quote}order${closingQuote}`);
+                expect(result).toContain(`t1.${quote}First Name${closingQuote}`);
+                expect(result).toContain(`FROM\n  ${quote}order${closingQuote} t1`);
+            },
+        );
 
         it('should generate the same postgres SQL for a postgres-dialect plugin manifest as for the bare "postgres" string (issue #614)', () => {
             const nodes: QueryNode[] = [

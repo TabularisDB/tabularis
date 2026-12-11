@@ -1886,6 +1886,7 @@
     "sortByAsc": "Ordenar por {{col}} ASC",
     "sortByDesc": "Ordenar por {{col}} DESC",
     "clearSort": "Limpar ordenação",
+    "sortPriority": "Prioridade de ordenação {{priority}}",
     "copyCell": "Copiar Célula",
     "copyRow": "Copiar Linha",
     "selectAll": "Selecionar Tudo",
@@ -2943,6 +2944,8 @@
     "focusedOn": "Focado em",
     "focusOnTable": "Focar na Tabela",
     "exportMermaid": "Exportar como diagrama Mermaid",
+    "exportSvg": "Exportar como SVG",
+    "exportPng": "Exportar como PNG",
     "exportSuccess": "Diagrama exportado",
     "exportDbml": "Exportar como DBML",
     "exportMarkdown": "Exportar como Markdown",
@@ -3398,9 +3401,9 @@
   "clipboardImport": {
     "fileReadError": "Não foi possível ler o arquivo",
     "fileNotFile": "Escolha um arquivo comum.",
-    "fileUnsupported": "Escolha um arquivo CSV, TSV, JSON ou Markdown.",
+    "fileUnsupported": "Escolha um arquivo CSV, TSV, JSON, Markdown ou Excel (.xlsx).",
     "fileTooLarge": "O arquivo excede 20 MiB. Escolha um arquivo menor.",
-    "fileHint": "CSV, TSV, matriz JSON ou tabela Markdown. Tamanho máximo: 20 MiB.",
+    "fileHint": "CSV, TSV, matriz JSON, tabela Markdown ou Excel (.xlsx). Tamanho máximo: 20 MiB.",
     "fileSource": "Escolher arquivo...",
     "clipboardSource": "Área de transferência",
     "title": "Importar dados",
@@ -3449,7 +3452,8 @@
     "targetColumnPlaceholder": "Escolha o destino...",
     "skipColumn": "Ignorar (não importar)",
     "createNewColumn": "Criar nova coluna",
-    "typePlaceholder": "Tipo"
+    "typePlaceholder": "Tipo",
+    "sheetLabel": "Planilha"
   },
   "aiActivity": {
     "title": "Atividade de IA",

@@ -10,6 +10,7 @@ import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
 import {serializePkKey} from '@/utils/dataGrid';
 import {resetResultChartStates} from '@/hooks/useResultChartState';
 import type {Tab, QueryResult} from '@/types/editor';
+import {preloadChartOnPointerEnter} from '../helpers/resultChart';
 
 const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
@@ -241,6 +242,15 @@ beforeAll(async () => {
     await loadResultChart();
 });
 const gridButton = () => screen.getByRole('button', {name: 'editor.resultChart.viewGrid'});
+
+beforeAll(async () => {
+    const {unmount} = render(<Harness initialTabs={[consoleTab()]} />);
+    try {
+        await preloadChartOnPointerEnter(chartButton());
+    } finally {
+        unmount();
+    }
+}, 30_000);
 
 describe('Editor result grid/chart toggle', () => {
     beforeEach(() => {

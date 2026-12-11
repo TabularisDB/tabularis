@@ -1836,6 +1836,7 @@
     "sortByAsc": "Сортировать по {{col}} ASC",
     "sortByDesc": "Сортировать по {{col}} DESC",
     "clearSort": "Сбросить сортировку",
+    "sortPriority": "Приоритет сортировки {{priority}}",
     "copyCell": "Копировать ячейку",
     "copyRow": "Копировать строку",
     "selectAll": "Выбрать все",
@@ -2911,6 +2912,8 @@
     "focusedOn": "Фокус на",
     "focusOnTable": "Фокус на таблице",
     "exportMermaid": "Экспортировать как диаграмму Mermaid",
+    "exportSvg": "Экспорт в SVG",
+    "exportPng": "Экспорт в PNG",
     "exportSuccess": "Диаграмма экспортирована",
     "exportDbml": "Экспортировать как DBML",
     "exportMarkdown": "Экспортировать как Markdown",
@@ -3372,9 +3375,9 @@
   "clipboardImport": {
     "fileReadError": "Не удалось прочитать файл",
     "fileNotFile": "Выберите обычный файл.",
-    "fileUnsupported": "Выберите файл CSV, TSV, JSON или Markdown.",
+    "fileUnsupported": "Выберите файл CSV, TSV, JSON, Markdown или Excel (.xlsx).",
     "fileTooLarge": "Файл превышает 20 MiB. Выберите файл меньшего размера.",
-    "fileHint": "CSV, TSV, массив JSON или таблица Markdown. Максимальный размер: 20 MiB.",
+    "fileHint": "CSV, TSV, массив JSON, таблица Markdown или Excel (.xlsx). Максимальный размер: 20 MiB.",
     "fileSource": "Выбрать файл...",
     "clipboardSource": "Буфер обмена",
     "title": "Импорт данных",
@@ -3435,7 +3438,8 @@
     "targetColumnPlaceholder": "Выберите цель...",
     "skipColumn": "Пропустить (не импортировать)",
     "createNewColumn": "Создать новый столбец",
-    "typePlaceholder": "Тип"
+    "typePlaceholder": "Тип",
+    "sheetLabel": "Лист"
   },
   "aiActivity": {
     "title": "Активность AI",

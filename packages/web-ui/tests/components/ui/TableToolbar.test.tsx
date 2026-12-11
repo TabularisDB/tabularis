@@ -5,6 +5,7 @@ import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
 import {TableToolbar} from '@/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
+import type {DriverCapabilities} from '../../../src/types/plugins';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
 import {chooseOption, openSelect, selectTriggers} from '../../support/select';
 import {AUTO_REFRESH_INTERVALS} from '../../../src/utils/autoRefresh';
@@ -34,6 +35,67 @@ registerActivePlatformCapabilities({
 vi.mock('../../../src/hooks/useDatabase', () => ({
     useDatabase: vi.fn(),
 }));
+
+const identifierAutocompleteCases: {
+    name: string;
+    activeDriver: string;
+    activeCapabilities?: DriverCapabilities;
+    columnName: string;
+    prefix: string;
+    quote: string;
+    closingQuote: string;
+}[] = [
+    {
+        name: 'MySQL reserved word',
+        activeDriver: 'mysql',
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '`',
+        closingQuote: '`',
+    },
+    {
+        name: 'MySQL whitespace identifier',
+        activeDriver: 'mysql',
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '`',
+        closingQuote: '`',
+    },
+    {
+        name: 'SQLite reserved word',
+        activeDriver: 'sqlite',
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '"',
+        closingQuote: '"',
+    },
+    {
+        name: 'SQLite whitespace identifier',
+        activeDriver: 'sqlite',
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '"',
+        closingQuote: '"',
+    },
+    {
+        name: 'SQL Server reserved word',
+        activeDriver: 'mssql-plugin',
+        activeCapabilities: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '[',
+        closingQuote: ']',
+    },
+    {
+        name: 'SQL Server whitespace identifier',
+        activeDriver: 'mssql-plugin',
+        activeCapabilities: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '[',
+        closingQuote: ']',
+    },
+];
 
 describe('TableToolbar', () => {
     const mockOnUpdate = vi.fn();
@@ -393,6 +455,47 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate).toHaveBeenCalledWith('', '"Status" DESC', undefined);
     });
 
+    it.each(identifierAutocompleteCases)(
+        'generates driver-quoted ORDER BY SQL for $name',
+        ({activeDriver, activeCapabilities, columnName, prefix, quote, closingQuote}) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver,
+                activeCapabilities,
+            } as ReturnType<typeof useDatabase>);
+
+            render(
+                <TableToolbar
+                    {...defaultProps}
+                    columnMetadata={[
+                        {
+                            name: columnName,
+                            data_type: 'varchar',
+                            is_pk: false,
+                            is_nullable: true,
+                            is_auto_increment: false,
+                        },
+                    ]}
+                />,
+            );
+
+            const sortInput = screen.getByPlaceholderText('created_at DESC');
+            fireEvent.change(sortInput, {
+                target: {
+                    value: `${prefix} DESC`,
+                    selectionStart: prefix.length,
+                    selectionEnd: prefix.length,
+                },
+            });
+            fireEvent.mouseDown(screen.getByRole('option'));
+
+            const expectedSort = `${quote}${columnName}${closingQuote} DESC`;
+            expect(sortInput).toHaveValue(expectedSort);
+
+            fireEvent.keyDown(sortInput, {key: 'Enter'});
+            expect(mockOnUpdate).toHaveBeenCalledWith('', expectedSort, undefined);
+        },
+    );
+
     it('calls onUpdate when pressing Enter in limit input', () => {
         render(<TableToolbar {...defaultProps} />);
 
@@ -419,6 +522,48 @@ describe('TableToolbar', () => {
             expect(fireEvent.keyDown(input, {key: 'Enter'})).toBe(false);
         },
     );
+
+    it.each(['Enter', 'blur'])(
+        'preserves an untouched multiline ORDER BY when LIMIT commits by %s',
+        (action) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: 'postgres',
+            } as ReturnType<typeof useDatabase>);
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...defaultProps} initialSort={initialSort} initialLimit={100} />);
+            const limitInput = screen.getByDisplayValue('100');
+            fireEvent.change(limitInput, {target: {value: '25'}});
+            if (action === 'Enter') fireEvent.keyDown(limitInput, {key: 'Enter'});
+            else fireEvent.blur(limitInput);
+            expect(mockOnUpdate).toHaveBeenCalledWith('', initialSort, 25);
+        },
+    );
+
+    it('preserves an untouched multiline ORDER BY when WHERE commits', () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            activeDriver: 'postgres',
+        } as ReturnType<typeof useDatabase>);
+        const initialSort = '"name" ASC -- keep\n, id ASC';
+        render(<TableToolbar {...defaultProps} initialSort={initialSort} />);
+        const filterInput = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+        fireEvent.change(filterInput, {target: {value: 'id > 5'}});
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 5', initialSort, undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it('still formats ORDER BY after its input actually changes', () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            activeDriver: 'postgres',
+        } as ReturnType<typeof useDatabase>);
+        render(<TableToolbar {...defaultProps} initialSort='"name" ASC -- keep\n, id ASC' />);
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        fireEvent.change(sortInput, {target: {value: 'Status DESC'}});
+        fireEvent.keyDown(sortInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledWith('', '"Status" DESC', undefined);
+    });
 
     it('calls onUpdate on blur', () => {
         render(<TableToolbar {...defaultProps} />);
@@ -589,6 +734,47 @@ describe('TableToolbar', () => {
             // the WHERE input is hidden while the panel is open
             expect(screen.queryByText('WHERE')).not.toBeInTheDocument();
         };
+
+        it.each([
+            ['Apply All', 'toolbar.applyAll'],
+            ['Apply row', 'toolbar.apply'],
+        ])('preserves untouched ORDER BY during structured-filter %s', (_, action) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: 'postgres',
+            } as ReturnType<typeof useDatabase>);
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...panelProps} initialSort={initialSort} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            fireEvent.click(screen.getByText(action));
+            expect(mockOnUpdate).toHaveBeenCalledWith('id = 5', initialSort, undefined, {
+                filters: [
+                    {
+                        id: expect.any(String),
+                        column: 'id',
+                        operator: '=',
+                        value: '5',
+                        enabled: true,
+                    },
+                ],
+                combinator: 'AND',
+            });
+        });
+
+        it('preserves untouched ORDER BY when closing the panel', () => {
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...panelProps} initialSort={initialSort} />);
+            openPanel();
+            fireEvent.click(screen.getByTitle('toolbar.toggleFilterPanel'));
+            expect(mockOnUpdate).toHaveBeenCalledWith('', initialSort, undefined, {
+                filters: [
+                    {id: expect.any(String), column: 'id', operator: '=', value: '', enabled: true},
+                ],
+                combinator: 'AND',
+            });
+        });
 
         it('stays open when clicking outside of it', () => {
             render(

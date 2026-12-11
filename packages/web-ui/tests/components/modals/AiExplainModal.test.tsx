@@ -29,6 +29,10 @@ vi.mock('@/hooks/useSettings', () => ({
     useSettings: () => ({settings: settingsMock}),
 }));
 
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({openExternalUrl: vi.fn()}),
+}));
+
 vi.mock('@/hooks/useEditorTheme', () => ({
     useEditorTheme: () => ({id: 'test-theme'}),
 }));
@@ -106,4 +110,39 @@ describe('AiExplainModal', () => {
 vi.mock('@/hooks/useTabularisClient', () => {
     const client = {call: (...args: unknown[]) => invokeMock(...args)};
     return {useTabularisClient: () => client};
+});
+
+describe('AiExplainModal markdown', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        settingsMock.language = 'auto';
+    });
+
+    it('renders the explanation as Markdown', async () => {
+        invokeMock.mockResolvedValue(
+            '## Overview\n\nReads **all** rows from `users`.\n\n- filter\n- sort',
+        );
+
+        const {container} = render(
+            <AiExplainModal isOpen onClose={vi.fn()} query="SELECT * FROM users" />,
+        );
+
+        expect(await screen.findByText('Overview')).toBeInTheDocument();
+        expect(container.querySelector('strong')?.textContent).toBe('all');
+        expect(container.querySelector('code')?.textContent).toBe('users');
+        expect(container.querySelectorAll('li')).toHaveLength(2);
+        expect(container.textContent).not.toContain('**');
+    });
+
+    it('drops raw HTML and remote images from the response', async () => {
+        invokeMock.mockResolvedValue(
+            'before <script>window.__pwned = 1</script> ![diagram](https://example.com/x.png) after',
+        );
+
+        const {container} = render(<AiExplainModal isOpen onClose={vi.fn()} query="SELECT 1" />);
+
+        expect(await screen.findByText(/before/)).toBeInTheDocument();
+        expect(container.querySelector('script, img')).toBeNull();
+        expect(container.textContent).toContain('[diagram]');
+    });
 });

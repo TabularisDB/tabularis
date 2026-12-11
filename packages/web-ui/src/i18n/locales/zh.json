@@ -1808,6 +1808,7 @@
     "sortByAsc": "按 {{col}} 升序排序",
     "sortByDesc": "按 {{col}} 降序排序",
     "clearSort": "清除排序",
+    "sortPriority": "排序优先级 {{priority}}",
     "copyCell": "复制单元格",
     "copyRow": "复制行",
     "selectAll": "全选",
@@ -2834,6 +2835,8 @@
     "focusedOn": "聚焦于",
     "focusOnTable": "聚焦于表",
     "exportMermaid": "导出为 Mermaid 图表",
+    "exportSvg": "导出为 SVG",
+    "exportPng": "导出为 PNG",
     "exportSuccess": "图表已导出",
     "exportDbml": "导出为 DBML",
     "exportMarkdown": "导出为 Markdown",
@@ -3245,9 +3248,9 @@
   "clipboardImport": {
     "fileReadError": "无法读取文件",
     "fileNotFile": "请选择普通文件。",
-    "fileUnsupported": "请选择 CSV、TSV、JSON 或 Markdown 文件。",
+    "fileUnsupported": "请选择 CSV、TSV、JSON、Markdown 或 Excel (.xlsx) 文件。",
     "fileTooLarge": "文件超过 20 MiB。请选择更小的文件。",
-    "fileHint": "CSV、TSV、JSON 数组或 Markdown 表格。最大文件大小：20 MiB。",
+    "fileHint": "CSV、TSV、JSON 数组、Markdown 表格或 Excel (.xlsx)。最大文件大小：20 MiB。",
     "fileSource": "选择文件...",
     "clipboardSource": "剪贴板",
     "title": "导入数据",
@@ -3296,7 +3299,8 @@
     "targetColumnPlaceholder": "选择目标...",
     "skipColumn": "跳过（不导入）",
     "createNewColumn": "创建新列",
-    "typePlaceholder": "类型"
+    "typePlaceholder": "类型",
+    "sheetLabel": "工作表"
   },
   "aiActivity": {
     "title": "AI 活动",

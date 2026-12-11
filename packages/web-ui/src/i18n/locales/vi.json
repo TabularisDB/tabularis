@@ -1888,6 +1888,7 @@
     "sortByAsc": "Sắp xếp theo {{col}} tăng dần",
     "sortByDesc": "Sắp xếp theo {{col}} giảm dần",
     "clearSort": "Bỏ sắp xếp",
+    "sortPriority": "Ưu tiên sắp xếp {{priority}}",
     "copyCell": "Sao chép ô",
     "copyRow": "Sao chép dòng",
     "selectAll": "Chọn tất cả",
@@ -2920,6 +2921,8 @@
     "focusedOn": "Đang tập trung vào",
     "focusOnTable": "Tập trung vào bảng",
     "exportMermaid": "Xuất ra sơ đồ Mermaid",
+    "exportSvg": "Xuất dạng SVG",
+    "exportPng": "Xuất dạng PNG",
     "exportSuccess": "Đã xuất sơ đồ",
     "exportDbml": "Xuất ra DBML",
     "exportMarkdown": "Xuất ra Markdown",
@@ -3375,9 +3378,9 @@
   "clipboardImport": {
     "fileReadError": "Không đọc được tệp",
     "fileNotFile": "Hãy chọn một tệp thông thường.",
-    "fileUnsupported": "Hãy chọn tệp CSV, TSV, JSON hoặc Markdown.",
+    "fileUnsupported": "Hãy chọn tệp CSV, TSV, JSON, Markdown hoặc Excel (.xlsx).",
     "fileTooLarge": "Tệp vượt quá 20 MiB. Hãy chọn tệp nhỏ hơn.",
-    "fileHint": "CSV, TSV, mảng JSON hoặc bảng Markdown. Kích thước tệp tối đa: 20 MiB.",
+    "fileHint": "CSV, TSV, mảng JSON, bảng Markdown hoặc Excel (.xlsx). Kích thước tệp tối đa: 20 MiB.",
     "fileSource": "Chọn tệp...",
     "clipboardSource": "Clipboard",
     "title": "Nhập dữ liệu",
@@ -3426,7 +3429,8 @@
     "targetColumnPlaceholder": "Chọn cột đích...",
     "skipColumn": "Bỏ qua (không nhập)",
     "createNewColumn": "Tạo cột mới",
-    "typePlaceholder": "Kiểu"
+    "typePlaceholder": "Kiểu",
+    "sheetLabel": "Trang tính"
   },
   "aiActivity": {
     "title": "Hoạt động AI",

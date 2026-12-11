@@ -1845,6 +1845,7 @@
     "sortByAsc": "{{col}} を昇順で並べ替え",
     "sortByDesc": "{{col}} を降順で並べ替え",
     "clearSort": "並べ替えを解除",
+    "sortPriority": "並べ替え優先順位 {{priority}}",
     "copyCell": "セルをコピー",
     "copyRow": "行をコピー",
     "selectAll": "すべて選択",
@@ -2895,6 +2896,8 @@
     "focusedOn": "フォーカス中",
     "focusOnTable": "テーブルにフォーカス",
     "exportMermaid": "Mermaid 図としてエクスポート",
+    "exportSvg": "SVGとしてエクスポート",
+    "exportPng": "PNGとしてエクスポート",
     "exportSuccess": "図をエクスポートしました",
     "exportDbml": "DBML としてエクスポート",
     "exportMarkdown": "Markdown としてエクスポート",
@@ -3324,9 +3327,9 @@
   "clipboardImport": {
     "fileReadError": "ファイルを読み込めませんでした",
     "fileNotFile": "通常のファイルを選択してください。",
-    "fileUnsupported": "CSV、TSV、JSON、Markdown ファイルを選択してください。",
+    "fileUnsupported": "CSV、TSV、JSON、Markdown、または Excel (.xlsx) ファイルを選択してください。",
     "fileTooLarge": "ファイルが 20 MiB を超えています。小さいファイルを選択してください。",
-    "fileHint": "CSV、TSV、JSON 配列、Markdown テーブル。最大ファイルサイズ: 20 MiB。",
+    "fileHint": "CSV、TSV、JSON 配列、Markdown テーブル、または Excel (.xlsx)。最大ファイルサイズ: 20 MiB。",
     "fileSource": "ファイルを選択...",
     "clipboardSource": "クリップボード",
     "title": "データのインポート",
@@ -3375,7 +3378,8 @@
     "targetColumnPlaceholder": "対象を選択...",
     "skipColumn": "スキップ (インポートしない)",
     "createNewColumn": "新規カラムを作成",
-    "typePlaceholder": "型"
+    "typePlaceholder": "型",
+    "sheetLabel": "シート"
   },
   "aiActivity": {
     "title": "AI アクティビティ",
