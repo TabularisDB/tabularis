@@ -4,14 +4,19 @@ import type {ExplainPlan} from '@tabularis/explain';
 
 import {ExplainAiAnalysis} from '@/components/modals/visual-explain/ExplainAiAnalysis';
 
-const {callMock} = vi.hoisted(() => ({callMock: vi.fn()}));
+const {callMock, i18nMock} = vi.hoisted(() => ({
+    callMock: vi.fn(),
+    // One stable translation object, so handleAnalyze keeps its identity
+    // across renders and the analysis effect runs once.
+    i18nMock: {
+        t: (key: string) => key,
+        i18n: {language: 'en', resolvedLanguage: 'en'},
+    },
+}));
 
 vi.mock('react-i18next', async (importOriginal) => ({
     ...(await importOriginal<typeof import('react-i18next')>()),
-    useTranslation: () => ({
-        t: (key: string) => key,
-        i18n: {language: 'en', resolvedLanguage: 'en'},
-    }),
+    useTranslation: () => i18nMock,
 }));
 
 vi.mock('@/hooks/useSettings', () => ({
@@ -51,6 +56,16 @@ describe('ExplainAiAnalysis', () => {
         expect(container.querySelector('code')?.textContent).toBe('users');
         expect(container.querySelectorAll('ol > li')).toHaveLength(2);
         expect(container.textContent).not.toContain('**');
+        expect(callMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the starting number of an ordered list', async () => {
+        callMock.mockResolvedValue('3. continue\n4. finish');
+
+        const {container} = render(<ExplainAiAnalysis plan={plan} />);
+
+        expect(await screen.findByText('continue')).toBeInTheDocument();
+        expect(container.querySelector('ol')?.getAttribute('start')).toBe('3');
     });
 
     it('drops raw HTML and remote images from the analysis', async () => {

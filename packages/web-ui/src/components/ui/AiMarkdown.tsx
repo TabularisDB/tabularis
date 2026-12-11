@@ -36,7 +36,11 @@ export function AiMarkdown({text}: {text: string}) {
             <h4 className="mt-3 mb-1 text-sm font-semibold text-primary">{children}</h4>
         ),
         ul: ({children}) => <ul className="my-1.5 list-disc pl-5 space-y-1">{children}</ul>,
-        ol: ({children}) => <ol className="my-1.5 list-decimal pl-5 space-y-1">{children}</ol>,
+        ol: ({start, children}) => (
+            <ol start={start} className="my-1.5 list-decimal pl-5 space-y-1">
+                {children}
+            </ol>
+        ),
         strong: ({children}) => <strong className="font-semibold text-primary">{children}</strong>,
         em: ({children}) => <em className="italic">{children}</em>,
         blockquote: ({children}) => (
@@ -66,7 +70,7 @@ export function AiMarkdown({text}: {text: string}) {
                         e.preventDefault();
                         void platform.openExternalUrl(href);
                     }}
-                    className="text-accent underline underline-offset-2 cursor-pointer"
+                    className="text-accent underline underline-offset-2 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 >
                     {children}
                 </a>
