@@ -300,7 +300,7 @@ async fn ping_single_connection(
 
     let outcome = match tokio::time::timeout(PING_TIMEOUT, driver.ping(&params)).await {
         Ok(Ok(())) => PingOutcome::Ok,
-        Ok(Err(err)) => outcome_from_ping_error(params.database.primary(), &err),
+        Ok(Err(err)) => outcome_from_ping_error(&params.driver, params.database.primary(), &err),
         Err(_) => PingOutcome::TimedOut,
     };
     (lease, outcome)

@@ -15,15 +15,43 @@ pub enum DbErrorClass {
     Other,
 }
 
-/// Classify the string a driver already produced.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DriverFamily {
+    Mysql,
+    Postgres,
+    Sqlite,
+    Other,
+}
+
+/// `mysql` / `mariadb`, `postgres` / `postgresql`, and `sqlite`. Anything else
+/// is not classified: another driver's text must not be read with these rules.
+fn driver_family(driver: &str) -> DriverFamily {
+    match driver.trim().to_ascii_lowercase().as_str() {
+        "mysql" | "mariadb" => DriverFamily::Mysql,
+        "postgres" | "postgresql" => DriverFamily::Postgres,
+        "sqlite" => DriverFamily::Sqlite,
+        _ => DriverFamily::Other,
+    }
+}
+
+/// Classify the string a driver already produced, using only that driver's
+/// error fields.
 ///
-/// Built-in MySQL errors from sqlx put the errno in a leading code field,
-/// `1049 (42000): …` or `1049: …`, optionally after `error returned from
-/// database: `. Digits later in the text (a table name, a duplicate key) are
-/// not that field. Postgres plugins report SQLSTATE `3D000` next to the
-/// `SQLSTATE` label, or `database "…" does not exist`. SQLite reports
-/// `unable to open database file`.
-pub fn classify_message(message: &str) -> DbErrorClass {
+/// MySQL/MariaDB: errno `1049` or `1046` in the leading code field
+/// (`1049 (42000): …`). Postgres: SQLSTATE `3D000` or `invalid_catalog_name`,
+/// or `database "…" does not exist`. SQLite: `unable to open database file`.
+/// A table name that happens to contain another driver's condition name is
+/// not a missing database.
+pub fn classify_message(driver: &str, message: &str) -> DbErrorClass {
+    match driver_family(driver) {
+        DriverFamily::Mysql => classify_mysql(message),
+        DriverFamily::Postgres => classify_postgres(message),
+        DriverFamily::Sqlite => classify_sqlite(message),
+        DriverFamily::Other => DbErrorClass::Other,
+    }
+}
+
+fn classify_mysql(message: &str) -> DbErrorClass {
     match mysql_errno_field(message) {
         Some(1049) => {
             return DbErrorClass::DatabaseNotFound {
@@ -39,20 +67,31 @@ pub fn classify_message(message: &str) -> DbErrorClass {
         };
     }
     if contains_ignore_ascii_case(message, "no database selected") {
-        return DbErrorClass::DatabaseNotFound { database: None };
+        DbErrorClass::DatabaseNotFound { database: None }
+    } else {
+        DbErrorClass::Other
     }
+}
+
+fn classify_postgres(message: &str) -> DbErrorClass {
     if let Some(database) = database_does_not_exist(message) {
         return DbErrorClass::DatabaseNotFound {
             database: Some(database),
         };
     }
     if postgres_invalid_catalog(message) {
-        return DbErrorClass::DatabaseNotFound { database: None };
+        DbErrorClass::DatabaseNotFound { database: None }
+    } else {
+        DbErrorClass::Other
     }
+}
+
+fn classify_sqlite(message: &str) -> DbErrorClass {
     if contains_ignore_ascii_case(message, "unable to open database file") {
-        return DbErrorClass::DatabaseNotFound { database: None };
+        DbErrorClass::DatabaseNotFound { database: None }
+    } else {
+        DbErrorClass::Other
     }
-    DbErrorClass::Other
 }
 
 /// The MySQL/MariaDB errno when it occupies the error-code field.
@@ -111,8 +150,12 @@ fn postgres_invalid_catalog(message: &str) -> bool {
 /// over `fallback`, so a query that mentions a database the session did not
 /// select stays a typo. `fallback` is the operation's current database, used
 /// when the server did not include a name.
-pub fn database_from_message(message: &str, fallback: Option<&str>) -> Option<String> {
-    match classify_message(message) {
+pub fn database_from_message(
+    driver: &str,
+    message: &str,
+    fallback: Option<&str>,
+) -> Option<String> {
+    match classify_message(driver, message) {
         DbErrorClass::Other => None,
         DbErrorClass::DatabaseNotFound { database } => database
             .filter(|name| !name.trim().is_empty())

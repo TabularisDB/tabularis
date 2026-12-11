@@ -493,6 +493,7 @@ pub async fn execute_query_batch(
     let database_hint = database.clone();
     let (driver, params) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
+    let driver_id = params.driver.clone();
 
     // Validate the entire batch before sending its first statement.
     for query in &sanitized_queries {
@@ -598,6 +599,7 @@ pub async fn execute_query_batch(
                 }
                 if let Some(error) = &statement.error {
                     let Some(name) = crate::drivers::db_error::database_from_message(
+                        &driver_id,
                         error,
                         database_hint.as_deref(),
                     ) else {
