@@ -1222,3 +1222,110 @@ fn update_ssh_connection_ignores_unrelated_broken_jump_host() {
         update_ssh_connection(&runtime, b.id.clone(), "Beta".to_string(), update_b, false).unwrap();
     assert_eq!(updated.jump_host_id.as_deref(), Some(a.id.as_str()));
 }
+
+fn jump_hop(id: &str, host: &str) -> SshJumpHop {
+    SshJumpHop {
+        id: id.to_string(),
+        host: host.to_string(),
+        port: 22,
+        user: "jump".to_string(),
+        password: Some("jump-password".to_string()),
+        key_file: None,
+        key_passphrase: None,
+        allow_passphrase_prompt: None,
+    }
+}
+
+/// Opens a fake tunnel for every host except `failing_host`, and records
+/// each one it opens.
+fn fake_dial<'a>(
+    failing_host: &'a str,
+    opened: &'a std::cell::RefCell<Vec<crate::ssh_tunnel::SshTunnel>>,
+) -> impl Fn(SshDial<'_>) -> Result<crate::ssh_tunnel::SshTunnel, String> + 'a {
+    move |dial| {
+        if dial.host == failing_host {
+            return Err(format!("connection to {} refused", dial.host));
+        }
+        let tunnel = crate::ssh_tunnel::SshTunnel::russh_for_test(0, true, None);
+        opened.borrow_mut().push(tunnel.clone());
+        Ok(tunnel)
+    }
+}
+
+#[test]
+fn a_failed_second_jump_hop_releases_the_first_hop_it_opened() {
+    let hops = [
+        jump_hop("release-a", "release-outer.internal"),
+        jump_hop("release-b", "release-inner.internal"),
+    ];
+    let hop_keys = jump_chain_hop_keys(&hops, "release-target.internal", 22, None);
+    let opened = std::cell::RefCell::new(Vec::new());
+    let dial = fake_dial("release-inner.internal", &opened);
+
+    let result = open_ssh_jump_chain(&hops, "release-target.internal", 22, None, None, &dial);
+
+    assert_eq!(
+        result.err().as_deref(),
+        Some("connection to release-inner.internal refused")
+    );
+    let opened = opened.take();
+    assert_eq!(opened.len(), 1);
+    assert!(!opened[0].is_alive());
+    assert_eq!(cached_port(&hop_keys[0]), None);
+}
+
+#[test]
+fn a_failed_final_host_releases_the_jump_hops_it_opened() {
+    let params = ConnectionParams {
+        driver: "postgres".to_string(),
+        host: Some("final-db.internal".to_string()),
+        port: Some(5432),
+        ssh_enabled: Some(true),
+        ssh_host: Some("final-bastion.internal".to_string()),
+        ssh_port: Some(22),
+        ssh_user: Some("deploy".to_string()),
+        ssh_password: Some("deploy-password".to_string()),
+        ssh_jump_chain: vec![jump_hop("final-a", "final-outer.internal")],
+        ..ConnectionParams::default()
+    };
+    let target = ssh_forward_target(&params);
+    let hop_keys = jump_chain_hop_keys(&params.ssh_jump_chain, "final-bastion.internal", 22, None);
+    let opened = std::cell::RefCell::new(Vec::new());
+    let dial = fake_dial("final-bastion.internal", &opened);
+
+    let result = open_ssh_tunnel(&params, &target, None, None, None, &dial);
+
+    assert_eq!(
+        result.err().as_deref(),
+        Some("connection to final-bastion.internal refused")
+    );
+    let opened = opened.take();
+    assert_eq!(opened.len(), 1);
+    assert!(!opened[0].is_alive());
+    assert_eq!(cached_port(&hop_keys[0]), None);
+}
+
+#[test]
+fn a_failed_route_keeps_a_hop_another_route_uses() {
+    let hops = [
+        jump_hop("shared-a", "shared-outer.internal"),
+        jump_hop("shared-b", "shared-inner.internal"),
+    ];
+    let hop_keys = jump_chain_hop_keys(&hops, "shared-target.internal", 22, None);
+    let shared_hop = crate::ssh_tunnel::SshTunnel::russh_for_test(41040, true, None);
+    let mut other_route = crate::ssh_tunnel::SshTunnel::russh_for_test(41041, true, None);
+    other_route.parent_hops = vec![(hop_keys[0].clone(), shared_hop.generation)];
+    cache(&hop_keys[0], shared_hop.clone());
+    cache("shared-other-route", other_route);
+    let opened = std::cell::RefCell::new(Vec::new());
+    let dial = fake_dial("shared-inner.internal", &opened);
+
+    let result = open_ssh_jump_chain(&hops, "shared-target.internal", 22, None, None, &dial);
+
+    assert!(result.is_err());
+    assert!(opened.borrow().is_empty(), "the shared hop is reused");
+    assert!(shared_hop.is_alive());
+    assert_eq!(cached_port(&hop_keys[0]), Some(41040));
+    forget(&hop_keys[0]);
+    forget("shared-other-route");
+}

@@ -696,6 +696,43 @@ type HopAskpassFactory<'a> = &'a (dyn Fn(&SshJumpHop) -> Result<Option<crate::as
          + Send
          + Sync);
 
+/// One SSH login, as `SshTunnel::new_with_target` takes it. `tcp_host` and
+/// `tcp_port` are the local forward to dial through when the host sits
+/// behind a jump hop or proxy.
+struct SshDial<'a> {
+    host: &'a str,
+    port: u16,
+    user: &'a str,
+    password: Option<&'a str>,
+    key_file: Option<&'a str>,
+    key_passphrase: Option<&'a str>,
+    allow_passphrase_prompt: bool,
+    target: crate::ssh_tunnel::ForwardTarget,
+    askpass: Option<crate::askpass::AskpassServer>,
+    tcp_host: Option<&'a str>,
+    tcp_port: Option<u16>,
+}
+
+/// Opens each SSH session of a cached route. Tests pass a fake to make one
+/// login fail.
+type DialSsh<'a> = &'a dyn Fn(SshDial<'_>) -> Result<crate::ssh_tunnel::SshTunnel, String>;
+
+fn dial_ssh(dial: SshDial<'_>) -> Result<crate::ssh_tunnel::SshTunnel, String> {
+    crate::ssh_tunnel::SshTunnel::new_with_target(
+        dial.host,
+        dial.port,
+        dial.user,
+        dial.password,
+        dial.key_file,
+        dial.key_passphrase,
+        dial.allow_passphrase_prompt,
+        dial.target,
+        dial.askpass,
+        dial.tcp_host,
+        dial.tcp_port,
+    )
+}
+
 fn resolve_expanded_connection_params_with_hops(
     params: &ConnectionParams,
     askpass_server: Option<crate::askpass::AskpassServer>,
@@ -830,7 +867,14 @@ fn resolve_ssh_params_with_hops(
 ) -> Result<ConnectionParams, String> {
     let (target, proxy, key) = ssh_tunnel_route(params)?;
     let tunnel = open_shared_tunnel(&key, || {
-        open_ssh_tunnel(params, &target, proxy, askpass_server, hop_askpass)
+        open_ssh_tunnel(
+            params,
+            &target,
+            proxy,
+            askpass_server,
+            hop_askpass,
+            &dial_ssh,
+        )
     })?;
     Ok(point_at_tunnel(params, &tunnel, &target))
 }
@@ -1004,16 +1048,27 @@ fn open_ephemeral_ssh_jump_chain(
     Ok((endpoint, opened))
 }
 
+/// The cached jump hops a route goes through, outermost first, and the local
+/// endpoint of the last one. `new_hops` are the hops this call opened rather
+/// than reused, which a failed route must release.
+struct OpenedJumpChain {
+    endpoint: (String, u16),
+    hops: Vec<(String, u64)>,
+    new_hops: Vec<(String, u64)>,
+}
+
 fn open_ssh_jump_chain(
     hops: &[SshJumpHop],
     final_host: &str,
     final_port: u16,
     proxy: Option<&crate::proxy::ProxyEndpoint>,
     hop_askpass: Option<HopAskpassFactory<'_>>,
-) -> Result<((String, u16), Vec<(String, u64)>), String> {
+    dial: DialSsh<'_>,
+) -> Result<OpenedJumpChain, String> {
     let hop_keys = jump_chain_hop_keys(hops, final_host, final_port, proxy);
     let mut upstream: Option<(String, u16)> = None;
     let mut opened_hops: Vec<(String, u64)> = Vec::with_capacity(hops.len());
+    let mut new_hops: Vec<(String, u64)> = Vec::new();
 
     for (idx, (hop, hop_key)) in hops.iter().zip(hop_keys).enumerate() {
         let (next_host, next_port) = hops
@@ -1025,8 +1080,9 @@ fn open_ssh_jump_chain(
             port: next_port,
         };
         let hop_parents = opened_hops.clone();
+        let mut new_generation = None;
 
-        let tunnel = open_shared_tunnel(&hop_key, || {
+        let opened = open_shared_tunnel(&hop_key, || {
             let (tcp_host, tcp_port) = if idx == 0 {
                 if let Some(proxy) = proxy {
                     let fwd_port = crate::proxy::ensure_forward(proxy, &hop.host, hop.port)?;
@@ -1060,29 +1116,48 @@ fn open_ssh_jump_chain(
                 next_host,
                 next_port
             );
-            let mut hop_tunnel = crate::ssh_tunnel::SshTunnel::new_with_target(
-                &hop.host,
-                hop.port,
-                &hop.user,
-                hop.password.as_deref(),
-                hop.key_file.as_deref(),
-                hop.key_passphrase.as_deref(),
-                hop.allow_passphrase_prompt.unwrap_or(false),
-                hop_target.clone(),
+            let mut hop_tunnel = dial(SshDial {
+                host: &hop.host,
+                port: hop.port,
+                user: &hop.user,
+                password: hop.password.as_deref(),
+                key_file: hop.key_file.as_deref(),
+                key_passphrase: hop.key_passphrase.as_deref(),
+                allow_passphrase_prompt: hop.allow_passphrase_prompt.unwrap_or(false),
+                target: hop_target.clone(),
                 askpass,
-                tcp_host.as_deref(),
+                tcp_host: tcp_host.as_deref(),
                 tcp_port,
-            )?;
+            })?;
             hop_tunnel.parent_hops = hop_parents;
+            new_generation = Some(hop_tunnel.generation);
             Ok(hop_tunnel)
-        })?;
+        });
+        let tunnel = match opened {
+            Ok(tunnel) => tunnel,
+            Err(error) => {
+                release_unshared_hops(
+                    &mut crate::ssh_tunnel::get_tunnels().lock().unwrap(),
+                    &new_hops,
+                );
+                return Err(error);
+            }
+        };
 
+        // A different generation means the cache handed back another caller's tunnel.
+        if new_generation == Some(tunnel.generation) {
+            new_hops.push((hop_key.clone(), tunnel.generation));
+        }
         opened_hops.push((hop_key, tunnel.generation));
         upstream = Some(("127.0.0.1".to_string(), tunnel.local_port));
     }
 
     let endpoint = upstream.ok_or_else(|| "Empty SSH jump-host chain".to_string())?;
-    Ok((endpoint, opened_hops))
+    Ok(OpenedJumpChain {
+        endpoint,
+        hops: opened_hops,
+        new_hops,
+    })
 }
 
 fn open_ssh_tunnel(
@@ -1091,19 +1166,22 @@ fn open_ssh_tunnel(
     proxy: Option<crate::proxy::ProxyEndpoint>,
     askpass_server: Option<crate::askpass::AskpassServer>,
     hop_askpass: Option<HopAskpassFactory<'_>>,
+    dial: DialSsh<'_>,
 ) -> Result<crate::ssh_tunnel::SshTunnel, String> {
     let ssh_host = params.ssh_host.as_deref().ok_or("Missing SSH Host")?;
     let ssh_port = params.ssh_port.unwrap_or(22);
     let ssh_user = params.ssh_user.as_deref().ok_or("Missing SSH User")?;
-    let ((tcp_host, tcp_port), parent_hops) = if !params.ssh_jump_chain.is_empty() {
-        let ((host, port), hops) = open_ssh_jump_chain(
+    let ((tcp_host, tcp_port), parent_hops, new_hops) = if !params.ssh_jump_chain.is_empty() {
+        let chain = open_ssh_jump_chain(
             &params.ssh_jump_chain,
             ssh_host,
             ssh_port,
             proxy.as_ref(),
             hop_askpass,
+            dial,
         )?;
-        ((Some(host), Some(port)), hops)
+        let (host, port) = chain.endpoint;
+        ((Some(host), Some(port)), chain.hops, chain.new_hops)
     } else if let Some(proxy) = proxy {
         let fwd_port = crate::proxy::ensure_forward(&proxy, ssh_host, ssh_port)?;
         log::info!(
@@ -1112,9 +1190,13 @@ fn open_ssh_tunnel(
             ssh_port,
             fwd_port
         );
-        ((Some("127.0.0.1".to_string()), Some(fwd_port)), Vec::new())
+        (
+            (Some("127.0.0.1".to_string()), Some(fwd_port)),
+            Vec::new(),
+            Vec::new(),
+        )
     } else {
-        ((None, None), Vec::new())
+        ((None, None), Vec::new(), Vec::new())
     };
 
     log::info!(
@@ -1124,21 +1206,26 @@ fn open_ssh_tunnel(
         ssh_port
     );
     let allow_prompt = params.ssh_allow_passphrase_prompt.unwrap_or(false);
-    let mut tunnel = crate::ssh_tunnel::SshTunnel::new_with_target(
-        ssh_host,
-        ssh_port,
-        ssh_user,
-        params.ssh_password.as_deref(),
-        params.ssh_key_file.as_deref(),
-        params.ssh_key_passphrase.as_deref(),
-        allow_prompt,
-        target.clone(),
-        askpass_server,
-        tcp_host.as_deref(),
+    let mut tunnel = dial(SshDial {
+        host: ssh_host,
+        port: ssh_port,
+        user: ssh_user,
+        password: params.ssh_password.as_deref(),
+        key_file: params.ssh_key_file.as_deref(),
+        key_passphrase: params.ssh_key_passphrase.as_deref(),
+        allow_passphrase_prompt: allow_prompt,
+        target: target.clone(),
+        askpass: askpass_server,
+        tcp_host: tcp_host.as_deref(),
         tcp_port,
-    )
+    })
     .map_err(|e| {
         eprintln!("[Connection Error] SSH Tunnel setup failed: {}", e);
+        // No cached tunnel will hold these hops, so nothing else would release them.
+        release_unshared_hops(
+            &mut crate::ssh_tunnel::get_tunnels().lock().unwrap(),
+            &new_hops,
+        );
         e
     })?;
     tunnel.parent_hops = parent_hops;
@@ -1217,7 +1304,18 @@ pub(crate) fn discard_ssh_tunnel(lease: &TunnelLease) -> bool {
     if let Some(tunnel) = tunnels.remove(&lease.key) {
         tunnel.stop();
     }
-    for (hop_key, hop_generation) in lease.parent_hops.iter().rev() {
+    release_unshared_hops(&mut tunnels, &lease.parent_hops);
+    true
+}
+
+/// Stops and uncaches `hops`, innermost first. A hop stays when another live
+/// cached tunnel still dials through it, or when its key now holds a newer
+/// generation.
+fn release_unshared_hops(
+    tunnels: &mut HashMap<String, crate::ssh_tunnel::SshTunnel>,
+    hops: &[(String, u64)],
+) {
+    for (hop_key, hop_generation) in hops.iter().rev() {
         let still_shared = tunnels.values().any(|other| {
             other.is_alive()
                 && other
@@ -1234,7 +1332,6 @@ pub(crate) fn discard_ssh_tunnel(lease: &TunnelLease) -> bool {
             }
         }
     }
-    true
 }
 
 /// The cached SSH tunnel for `key`, if its session is still up. A dead one
