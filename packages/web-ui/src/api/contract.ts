@@ -171,6 +171,22 @@ export interface ThemePackageRequest {
 /** Values stored in the shared UI state database, keyed by UI state key. */
 export type UiStateEntries = Readonly<Record<string, unknown>>;
 
+/**
+ * The value a conditional `set_ui_state` expects to replace, compared as JSON;
+ * `null` expects the key to have no value. Wrapped so that "expect no value"
+ * differs from leaving the expectation out.
+ */
+export interface UiStateExpectation {
+    readonly value: unknown;
+}
+
+/**
+ * Answer to a conditional `set_ui_state`. On a conflict nothing was written and
+ * `current` is the stored value (`null` when there is none).
+ */
+export type UiStateSetOutcome =
+    {readonly applied: true} | {readonly applied: false; readonly current: unknown};
+
 export interface ConnectionParameters {
     read_only?: boolean;
     /** Omit to preserve the current override on edit; send null to inherit. */
@@ -1709,7 +1725,16 @@ export interface CommandMap {
 
     /** Shared UI state (SQLite in the host config folder); omit keys to read all. */
     get_ui_state: CommandDefinition<{keys?: string[]} | undefined, UiStateEntries, 'session'>;
-    set_ui_state: CommandDefinition<{key: string; value: unknown}, void, 'session'>;
+    /**
+     * Without `expected`, replaces the value and answers `null`. With it, the
+     * backend writes only if the stored value still matches, atomically across
+     * windows and processes, and answers with the outcome.
+     */
+    set_ui_state: CommandDefinition<
+        {key: string; value: unknown; expected?: UiStateExpectation},
+        UiStateSetOutcome | null,
+        'session'
+    >;
     delete_ui_state: CommandDefinition<{key: string}, void, 'session'>;
 }
 
