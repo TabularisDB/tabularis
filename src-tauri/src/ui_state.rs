@@ -11,6 +11,11 @@
 //! custom storage location feature. It is opened in WAL mode with a busy
 //! timeout because the desktop app and a `tabularis web` server may use it at
 //! the same time.
+//!
+//! Plain writes replace a value unconditionally. A caller that rebuilds a value
+//! from what it read (a read-modify-write) uses [`compare_and_set_entry`]
+//! instead, so a change another window or process wrote in between is detected
+//! rather than overwritten.
 
 use once_cell::sync::Lazy;
 use serde_json::{Map, Value};
@@ -198,6 +203,88 @@ pub async fn delete_entry(database: &Path, key: &str) -> Result<bool, String> {
         .await
         .map_err(|error| error.to_string())?;
     Ok(result.rows_affected() > 0)
+}
+
+/// Outcome of [`compare_and_set_entry`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum CompareAndSetOutcome {
+    /// The stored value matched and was replaced.
+    Applied,
+    /// The stored value did not match; nothing was written. `current` is the
+    /// stored value (`Null` when the key has none), so the caller can redo its
+    /// change without reading again.
+    Conflict { current: Value },
+}
+
+/// Message returned when another writer kept the database locked for longer
+/// than the busy timeout.
+pub const BUSY_MESSAGE: &str = "The UI state database is busy. Try again.";
+
+/// `SQLITE_BUSY` and `SQLITE_LOCKED`, including their extended codes.
+pub(crate) fn is_busy_code(code: &str) -> bool {
+    code.parse::<i32>()
+        .is_ok_and(|code| matches!(code & 0xff, 5 | 6))
+}
+
+fn describe_write_error(error: sqlx::Error) -> String {
+    let busy = error
+        .as_database_error()
+        .and_then(|error| error.code())
+        .is_some_and(|code| is_busy_code(&code));
+    if busy {
+        BUSY_MESSAGE.to_string()
+    } else {
+        error.to_string()
+    }
+}
+
+/// Replaces one entry only if its stored value equals `expected`, compared as
+/// parsed JSON (so key order and whitespace do not matter). `Null` expects the
+/// key to have no value; a stored row that no longer parses counts as none,
+/// as it does for [`get_entries`].
+///
+/// The read and the write run in one `BEGIN IMMEDIATE` transaction, which
+/// takes SQLite's write lock up front: no other connection, in this process or
+/// another one, can write between the comparison and the update. A competing
+/// writer waits up to the busy timeout; past it the call fails with
+/// [`BUSY_MESSAGE`].
+pub async fn compare_and_set_entry(
+    database: &Path,
+    key: &str,
+    value: &Value,
+    expected: &Value,
+) -> Result<CompareAndSetOutcome, String> {
+    validate_key(key)?;
+    let encoded = encode_value(value)?;
+    let pool = pool(database).await?;
+    let mut transaction = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(describe_write_error)?;
+    let stored: Option<String> = sqlx::query_scalar("SELECT value FROM ui_state WHERE key = ?1")
+        .bind(key)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(describe_write_error)?;
+    let current = stored
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .unwrap_or(Value::Null);
+    if current != *expected {
+        transaction.rollback().await.map_err(describe_write_error)?;
+        return Ok(CompareAndSetOutcome::Conflict { current });
+    }
+    sqlx::query(
+        "INSERT INTO ui_state (key, value, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(key)
+    .bind(encoded)
+    .bind(now_millis())
+    .execute(&mut *transaction)
+    .await
+    .map_err(describe_write_error)?;
+    transaction.commit().await.map_err(describe_write_error)?;
+    Ok(CompareAndSetOutcome::Applied)
 }
 
 /// Closes and forgets a cached pool, so tests can remove temporary folders.
