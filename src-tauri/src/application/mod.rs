@@ -39,6 +39,7 @@ pub mod table_transfers;
 pub mod themes;
 pub mod tunnels;
 pub mod ui_state;
+pub mod xlsx_import;
 
 pub use api::{
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,

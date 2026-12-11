@@ -124,9 +124,10 @@ pub(super) async fn authorize_saved_access(
         RpcCommand::Connection(
             ConnectionRpcCommand::TestConnection | ConnectionRpcCommand::ListDatabases,
         ) => &payload["request"]["connection_id"],
-        RpcCommand::DatabaseObject(DatabaseObjectRpcCommand::ExecuteClipboardImport) => {
-            &payload["req"]["connection_id"]
-        }
+        RpcCommand::DatabaseObject(
+            DatabaseObjectRpcCommand::ExecuteClipboardImport
+            | DatabaseObjectRpcCommand::ExecuteXlsxImport,
+        ) => &payload["req"]["connection_id"],
         _ => &payload["connectionId"],
     };
     if let Some(id) = reference.as_str() {

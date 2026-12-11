@@ -171,6 +171,22 @@ export interface ThemePackageRequest {
 /** Values stored in the shared UI state database, keyed by UI state key. */
 export type UiStateEntries = Readonly<Record<string, unknown>>;
 
+/**
+ * The value a conditional `set_ui_state` expects to replace, compared as JSON;
+ * `null` expects the key to have no value. Wrapped so that "expect no value"
+ * differs from leaving the expectation out.
+ */
+export interface UiStateExpectation {
+    readonly value: unknown;
+}
+
+/**
+ * Answer to a conditional `set_ui_state`. On a conflict nothing was written and
+ * `current` is the stored value (`null` when there is none).
+ */
+export type UiStateSetOutcome =
+    {readonly applied: true} | {readonly applied: false; readonly current: unknown};
+
 export interface ConnectionParameters {
     read_only?: boolean;
     /** Omit to preserve the current override on edit; send null to inherit. */
@@ -301,6 +317,12 @@ export interface UpdateConnectionRequest extends SaveConnectionRequest {
 
 interface ConnectionIdRequest {
     connectionId: string;
+}
+
+export interface WriteUnlockStatus {
+    active: boolean;
+    held_for_transaction: boolean;
+    remaining_seconds: number;
 }
 
 interface NotebookTargetRequest extends ConnectionIdRequest {
@@ -663,6 +685,48 @@ export interface TableSqlHeader {
     exported: string;
 }
 
+export interface XlsxInferredColumn {
+    name: string;
+    sqlType: 'INTEGER' | 'REAL' | 'BOOLEAN' | 'DATE' | 'DATETIME' | 'TEXT' | 'JSON';
+    nullable: boolean;
+    sampleValues: string[];
+    confidence: 'high' | 'low';
+}
+
+export interface XlsxPreviewResult {
+    sheets: string[];
+    selectedSheet: string;
+    headers: string[];
+    rows: string[][];
+    inferredColumns: XlsxInferredColumn[];
+    rowCount: number;
+    hasHeaderRow: boolean;
+    warnings: string[];
+}
+
+export type XlsxImportSourceRequest =
+    {filePath: string; uploadToken?: never} | {uploadToken: string; filePath?: never};
+
+export type PreviewXlsxImportRequest = XlsxImportSourceRequest & {
+    sheetName?: string;
+    hasHeaderRow?: boolean;
+};
+
+export type ExecuteXlsxImportRequest = XlsxImportSourceRequest & {
+    req: {
+        connection_id: string;
+        table_name: string;
+        schema: string | null;
+        sheet_name: string;
+        has_header_row: boolean;
+        column_indices: number[];
+        columns: ColumnDefinition[];
+        create_table: boolean;
+        if_exists: 'fail' | 'append' | 'replace';
+        add_columns?: ColumnDefinition[];
+    };
+};
+
 export interface TableImportFileRequest extends ConnectionIdRequest {
     /** Desktop-only source path. */
     filePath?: string;
@@ -769,6 +833,12 @@ export interface CommandMap {
                 add_columns: ColumnDefinition[];
             };
         },
+        {rows_inserted: number; table_created: boolean},
+        'database'
+    >;
+    preview_xlsx_import: CommandDefinition<PreviewXlsxImportRequest, XlsxPreviewResult, 'database'>;
+    execute_xlsx_import: CommandDefinition<
+        ExecuteXlsxImportRequest,
         {rows_inserted: number; table_created: boolean},
         'database'
     >;
@@ -1296,6 +1366,17 @@ export interface CommandMap {
         number,
         'database'
     >;
+    grant_temporary_writes: CommandDefinition<
+        ConnectionIdRequest & {minutes: number},
+        WriteUnlockStatus,
+        'database'
+    >;
+    lock_temporary_writes: CommandDefinition<
+        ConnectionIdRequest & {rollback: boolean},
+        WriteUnlockStatus,
+        'database'
+    >;
+    temporary_write_status: CommandDefinition<ConnectionIdRequest, WriteUnlockStatus, 'database'>;
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
@@ -1692,7 +1773,16 @@ export interface CommandMap {
 
     /** Shared UI state (SQLite in the host config folder); omit keys to read all. */
     get_ui_state: CommandDefinition<{keys?: string[]} | undefined, UiStateEntries, 'session'>;
-    set_ui_state: CommandDefinition<{key: string; value: unknown}, void, 'session'>;
+    /**
+     * Without `expected`, replaces the value and answers `null`. With it, the
+     * backend writes only if the stored value still matches, atomically across
+     * windows and processes, and answers with the outcome.
+     */
+    set_ui_state: CommandDefinition<
+        {key: string; value: unknown; expected?: UiStateExpectation},
+        UiStateSetOutcome | null,
+        'session'
+    >;
     delete_ui_state: CommandDefinition<{key: string}, void, 'session'>;
 }
 
