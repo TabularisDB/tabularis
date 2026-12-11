@@ -241,18 +241,29 @@ describe('formatSqlIdentifier', () => {
         expect(formatSqlIdentifier('table-name', 'postgres')).toBe('"table-name"');
     });
 
-    it('should leave identifiers unchanged for mysql', () => {
+    it('should leave safe identifiers unchanged and quote unsafe MySQL identifiers', () => {
         expect(formatSqlIdentifier('Status', 'mysql')).toBe('Status');
         expect(formatSqlIdentifier('user_status', 'mariadb')).toBe('user_status');
         expect(formatSqlIdentifier('AccountEventLog', 'mysql')).toBe('AccountEventLog');
-        expect(formatSqlIdentifier('select', 'mysql')).toBe('select');
+        expect(formatSqlIdentifier('select', 'mysql')).toBe('`select`');
+        expect(formatSqlIdentifier('First Name', 'mysql')).toBe('`First Name`');
+        expect(formatSqlIdentifier('First Name', 'mariadb')).toBe('`First Name`');
     });
 
-    it('should leave identifiers unchanged for sqlite and unknown drivers', () => {
+    it('should preserve safe SQLite identifiers and quote names that require it', () => {
         expect(formatSqlIdentifier('Status', 'sqlite')).toBe('Status');
         expect(formatSqlIdentifier('Status', null)).toBe('Status');
         expect(formatSqlIdentifier('users', 'sqlite')).toBe('users');
         expect(formatSqlIdentifier('AccountEventLog', 'sqlite')).toBe('AccountEventLog');
+        expect(formatSqlIdentifier('First Name', 'sqlite')).toBe('"First Name"');
+        expect(formatSqlIdentifier('First Name', null)).toBe('"First Name"');
+    });
+
+    it('uses configured SQL Server brackets and escapes closing brackets', () => {
+        const sqlServer = pluginManifest({identifier_quote: '[', sql_dialect: 'mssql'});
+
+        expect(formatSqlIdentifier('First Name', sqlServer)).toBe('[First Name]');
+        expect(formatSqlIdentifier('First]Name', sqlServer)).toBe('[First]]Name]');
     });
     it('quotes mixed-case identifiers identically for a "postgresql" plugin manifest and the bare "postgres" string', () => {
         expect(formatSqlIdentifier('AccountEventLog', pluginManifest())).toBe(
@@ -391,6 +402,16 @@ describe('quoteIdentifierIfNeeded', () => {
     it("should use a plugin's identifier_quote", () => {
         expect(quoteIdentifierIfNeeded('my table', pluginManifest({identifier_quote: '`'}))).toBe(
             '`my table`',
+        );
+    });
+
+    it('uses the canonical formatter for configured SQL Server quoting', () => {
+        const sqlServer = pluginManifest({identifier_quote: '[', sql_dialect: 'mssql'});
+
+        expect(quoteIdentifierIfNeeded('order', sqlServer)).toBe('[order]');
+        expect(quoteIdentifierIfNeeded('First Name', sqlServer)).toBe('[First Name]');
+        expect(quoteIdentifierIfNeeded('First Name', sqlServer)).toBe(
+            formatSqlIdentifier('First Name', sqlServer),
         );
     });
 });

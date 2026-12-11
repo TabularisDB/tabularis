@@ -36,6 +36,23 @@ const makeColumn = (name: string, data_type: string): TableColumn => ({
     is_auto_increment: false,
 });
 
+const identifierDriverCases: {
+    name: string;
+    driver: string | DriverCapabilities;
+    quote: string;
+    closingQuote: string;
+}[] = [
+    {name: 'MySQL', driver: 'mysql', quote: '`', closingQuote: '`'},
+    {name: 'MariaDB', driver: 'mariadb', quote: '`', closingQuote: '`'},
+    {name: 'SQLite', driver: 'sqlite', quote: '"', closingQuote: '"'},
+    {
+        name: 'SQL Server capabilities',
+        driver: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        quote: '[',
+        closingQuote: ']',
+    },
+];
+
 describe('filter string literals with backslashes', () => {
     const filter = (value: string): StructuredFilter => ({
         id: 'path',
@@ -655,6 +672,20 @@ describe('filterBar utils', () => {
             };
             expect(buildSingleFilterClause(filter, 'mysql')).toBe("user_status = 'active'");
         });
+
+        it.each(identifierDriverCases)(
+            'generates driver-quoted SQL identifiers for $name filters',
+            ({driver, quote, closingQuote}) => {
+                for (const column of ['order', 'First Name']) {
+                    expect(
+                        buildSingleFilterClause(
+                            {id: '1', column, operator: '=', value: '7'},
+                            driver,
+                        ),
+                    ).toBe(`${quote}${column}${closingQuote} = 7`);
+                }
+            },
+        );
 
         it('should build contains as LIKE with surrounding wildcards and ESCAPE', () => {
             const filter: StructuredFilter = {

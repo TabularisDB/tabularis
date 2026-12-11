@@ -144,3 +144,31 @@ export function collectNonCodeSpans(source: string, options: DialectOptions): No
     spans.sort((a, b) => a.start - b.start);
     return spans;
 }
+
+/** Treat conditional comments as opaque while editing ORDER BY terms. */
+export function collectSortProtectedSpans(source: string, options: DialectOptions): NonCodeSpan[] {
+    const spans: NonCodeSpan[] = [];
+    const state: TokenizerState = {delimiter: ';', lineLeading: true};
+    let position = 0;
+    while (position < source.length) {
+        const token = scanToken(source, position, options, state);
+        if (!token) break;
+        const executableComment =
+            options.executableComments &&
+            ((token.kind === 'data' && source.startsWith('/*!', position)) ||
+                (token.kind === 'blockComment' && source.startsWith('/*M!', position)));
+        if (
+            // Quoted identifiers and literals both have the tokenizer's `string` kind.
+            token.kind === 'string' ||
+            token.kind === 'lineComment' ||
+            token.kind === 'blockComment' ||
+            executableComment
+        ) {
+            spans.push({start: position, end: position + token.length});
+        }
+        if (token.kind === 'eoln') state.lineLeading = true;
+        else if (token.kind !== 'whitespace') state.lineLeading = false;
+        position += token.length;
+    }
+    return spans;
+}

@@ -78,7 +78,7 @@ import {
     DATA_GRID_MIN_COLUMN_WIDTH,
     DATA_GRID_MAX_COLUMN_WIDTH,
     formatCellValue,
-    getColumnSortState,
+    getColumnSortInfo,
     calculateSelectionRange,
     toggleSetValue,
     getResultValueType,
@@ -117,7 +117,7 @@ import {
     estimateIdentityValueLength,
     MAX_SELECTION_SUMMARY_IDENTITY_VALUE_LENGTH,
 } from '@/utils/dataGrid';
-import {isTypingTarget, isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
+import {isTypingTarget, isTextCompositionKeyEvent, onActivationKey} from '@/utils/keyboardEvents';
 import {getSortButtonAction} from '@/utils/tableToolbar';
 import {useSettings} from '@/hooks/useSettings';
 import {getNullDisplayLabel} from '@/utils/nullDisplay';
@@ -255,6 +255,7 @@ export interface DataGridCommandTarget {
     isEditing: () => boolean;
     /** Moves focus to the grid (its keyboard focus host). */
     focus: () => void;
+    focusSortButton: (columnIndex: number, columnName: string) => boolean;
 }
 
 interface DataGridProps {
@@ -319,7 +320,7 @@ interface DataGridProps {
     csvDelimiter?: string;
     csvIncludeHeaders?: boolean;
     sortClause?: string;
-    onSort?: (colName: string) => void;
+    onSort?: (colName: string, options?: {additive: boolean; keyboardColumnIndex?: number}) => void;
     readonly?: boolean;
     /**
      * Total rows in the full result set when known (server-side pagination).
@@ -1134,7 +1135,7 @@ export const DataGrid = React.memo(function DataGrid({
     // column, Cmd/Ctrl+click toggles it, Shift+click range-selects from the
     // anchor. Sorting lives on the header's sort button.
     const handleColumnHeaderSelect = useCallback(
-        (index: number, event: React.MouseEvent) => {
+        (index: number, event: React.MouseEvent | React.KeyboardEvent) => {
             setFocusedCell(null);
             setCellRange(null);
             onForeignKeyHidePanel?.();
@@ -2119,6 +2120,11 @@ export const DataGrid = React.memo(function DataGrid({
 
     const coreRowModel = useMemo(() => getCoreRowModel(), []);
 
+    const sortClauseInfo = useMemo(
+        () => getColumnSortInfo(columns, sortClause, copyDriver),
+        [columns, sortClause, copyDriver],
+    );
+
     const tableColumns = React.useMemo(
         () =>
             columns.map((colName, index) =>
@@ -2128,7 +2134,8 @@ export const DataGrid = React.memo(function DataGrid({
                     // return columns with an empty name, which would otherwise crash the grid.
                     id: colName !== '' ? colName : `__unnamed_${index}__`,
                     header: () => {
-                        const sortState = getColumnSortState(colName, sortClause);
+                        const columnSortInfo = sortClauseInfo.byColumn.get(colName);
+                        const sortState = columnSortInfo?.direction ?? null;
                         const displaySortState: 'none' | 'asc' | 'desc' = sortState ?? 'none';
                         const sortAction = getSortButtonAction(
                             displaySortState,
@@ -2140,6 +2147,14 @@ export const DataGrid = React.memo(function DataGrid({
                                 : sortAction === 'desc'
                                   ? t('dataGrid.sortByDesc', {col: colName})
                                   : t('dataGrid.clearSort');
+                        const sortPriority = columnSortInfo?.priority ?? null;
+                        const priorityLabel =
+                            sortPriority !== null && sortClauseInfo.termCount >= 2
+                                ? t('dataGrid.sortPriority', {priority: sortPriority})
+                                : null;
+                        const accessibleSortButtonLabel = priorityLabel
+                            ? `${sortButtonLabel}, ${priorityLabel}`
+                            : sortButtonLabel;
                         // Column data type for the DataGrip-style header hover tooltip.
                         // Only populated when column metadata is present (i.e. table
                         // browse), not for arbitrary query results.
@@ -2164,32 +2179,40 @@ export const DataGrid = React.memo(function DataGrid({
                                     e.stopPropagation();
                                     handleColumnHeaderSelectRef.current(index, e);
                                 }}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        handleColumnHeaderSelectRef.current(
-                                            index,
-                                            e as unknown as React.MouseEvent,
-                                        );
-                                    }
-                                }}
+                                onKeyDown={onActivationKey(
+                                    (e: React.KeyboardEvent<HTMLDivElement>) =>
+                                        handleColumnHeaderSelectRef.current(index, e),
+                                )}
                                 title={hasMetadataTooltip ? undefined : t('dataGrid.selectColumn')}
                             >
                                 <span className="truncate">{colName}</span>
                                 {onSort && (
                                     <button
                                         type="button"
+                                        data-sort-column-index={index}
+                                        data-sort-column-name={colName}
                                         className="flex shrink-0 flex-col items-center justify-center cursor-pointer"
-                                        aria-label={sortButtonLabel}
+                                        aria-label={accessibleSortButtonLabel}
                                         title={
                                             // Suppress the native sort-hint title while the type
                                             // tooltip is shown, to avoid two overlapping tooltips.
-                                            hasMetadataTooltip ? undefined : sortButtonLabel
+                                            hasMetadataTooltip
+                                                ? undefined
+                                                : accessibleSortButtonLabel
                                         }
                                         onClick={(e) => {
                                             e.preventDefault();
                                             e.stopPropagation();
-                                            onSort(colName);
+                                            onSort(colName, {additive: e.shiftKey});
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if (e.key !== 'Enter' && e.key !== ' ') return;
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            onSort(colName, {
+                                                additive: e.shiftKey,
+                                                ...(e.shiftKey ? {keyboardColumnIndex: index} : {}),
+                                            });
                                         }}
                                     >
                                         {displaySortState === 'asc' && (
@@ -2203,6 +2226,14 @@ export const DataGrid = React.memo(function DataGrid({
                                                 size={14}
                                                 className="text-secondary/60 opacity-50 group-hover/header:opacity-100 transition-opacity"
                                             />
+                                        )}
+                                        {priorityLabel && (
+                                            <span
+                                                aria-hidden="true"
+                                                className="text-xs leading-none text-muted"
+                                            >
+                                                {sortPriority}
+                                            </span>
                                         )}
                                     </button>
                                 )}
@@ -2233,7 +2264,7 @@ export const DataGrid = React.memo(function DataGrid({
             columns,
             columnHelper,
             t,
-            sortClause,
+            sortClauseInfo,
             defaultSortDirection,
             onSort,
             columnTypeMap,
@@ -3530,6 +3561,14 @@ export const DataGrid = React.memo(function DataGrid({
             getResultCommands,
             isEditing: () => isGridEditing || !!editingCellRef.current || isJsonEditing(),
             focus: () => parentRef.current?.focus({preventScroll: true}),
+            focusSortButton: (columnIndex, columnName) => {
+                const button = parentRef.current?.querySelector<HTMLButtonElement>(
+                    `button[data-sort-column-index="${columnIndex}"]`,
+                );
+                if (!button || button.dataset.sortColumnName !== columnName) return false;
+                button.focus({preventScroll: true});
+                return true;
+            },
         }),
         [getResultCommands, isGridEditing, isJsonEditing],
     );
