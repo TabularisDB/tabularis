@@ -33,6 +33,7 @@ export interface EditorCommands {
     closeTab?: EditorCommand;
     aiGenerate?: EditorCommand;
     aiExplain?: EditorCommand;
+    compactSql?: EditorCommand;
 }
 
 interface CountedResultCommand extends ResultCommand {

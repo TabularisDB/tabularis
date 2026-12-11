@@ -2178,6 +2178,7 @@
     "transformToUppercase": "Преобразовать в верхний регистр",
     "transformToLowercase": "Преобразовать в нижний регистр",
     "removeInvisibleCharacters": "Очистить вставленные символы",
+    "compactSql": "Сжать SQL в одну строку",
     "cursorPosition": "Стр {{line}}, Стлб {{column}}",
     "cursorSelection": "выбрано: {{length}}",
     "cursorSelections": "выделений: {{selections}}, выбрано: {{length}}",

@@ -2193,6 +2193,7 @@
     "transformToUppercase": "Gawing malalaking titik",
     "transformToLowercase": "Gawing maliliit na titik",
     "removeInvisibleCharacters": "Linisin ang mga na-paste na character",
+    "compactSql": "I-compact ang SQL",
     "cursorPosition": "Ln {{line}}, Col {{column}}",
     "cursorSelection": "{{length}} ang napili",
     "cursorSelections": "{{selections}} seleksyon, {{length}} ang napili",

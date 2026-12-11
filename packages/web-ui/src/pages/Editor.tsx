@@ -257,6 +257,7 @@ import {CommandPaletteScopeBridge} from '@/components/layout/CommandPaletteScope
 import type {CommandScope} from '@/types/commands';
 import {ROOT_COMMAND_SCOPE_ID} from '@/utils/commandScopeStore';
 import {createActiveEditorCommands} from '@/utils/editorCommands';
+import {COMPACT_SQL_ACTION_ID} from '@/utils/sqlCompact';
 import {buildForeignKeyFilterClause, getReferencedSchema} from '@/utils/foreignKeys';
 import {
     buildCellValueFilterClause,
@@ -3468,6 +3469,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 closeTab: t('editor.closeTab'),
                 aiGenerate: `${t('ai.assist')}: ${t('ai.generateSql')}`,
                 aiExplain: t('ai.explainQuery'),
+                compactSql: t('editor.compactSql'),
             },
             actions: {
                 run: handleRunButton,
@@ -3480,6 +3482,12 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     setIsAiModalOpen(true);
                 },
                 aiExplain: () => setIsAiExplainModalOpen(true),
+                compactSql: () => {
+                    const editor = editorsRef.current[activeTab.id];
+                    if (!editor) return;
+                    editor.focus();
+                    return editor.getAction(COMPACT_SQL_ACTION_ID)?.run();
+                },
             },
         });
     }, [
