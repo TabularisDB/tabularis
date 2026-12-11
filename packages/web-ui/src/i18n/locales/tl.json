@@ -2409,6 +2409,12 @@
       "runAll": "Patakbuhin Lahat",
       "runAllTooltip": "Patakbuhin ang lahat ng naka-enable na SQL cell ayon sa pagkakasunod-sunod ng mga dependency",
       "runCell": "Patakbuhin ang Cell",
+      "connection": {
+        "label": "Koneksyon ng cell",
+        "notebook": "Koneksyon ng notebook",
+        "closed": "{{name}} (hindi bukas)",
+        "missing": "Nawawalang koneksyon"
+      },
       "execution": {
         "runAffected": "Patakbuhin ang mga apektadong cell",
         "busy": "May kasalukuyang tumatakbong notebook run.",
@@ -2420,6 +2426,8 @@
         "missing": "Tumutukoy ang {{cell}} sa {{reference}}, na dapat ay isang SQL cell na may laman.",
         "disabled": "Kailangan ng {{cell}} ang {{reference}}, na naka-disable. I-enable ito at subukang muli.",
         "guardDenied": "Hindi inaprubahan ang query.",
+        "connectionMissing": "Wala na ang koneksyon ng cell na ito. Pumili ng ibang koneksyon para sa cell.",
+        "connectionClosed": "Buksan ang koneksyon na {{name}} para patakbuhin ang cell na ito.",
         "unconfirmedWrite": "Hindi nakumpirma ang resulta ng pagsusulat. Suriin ang database bago muling patakbuhin ang cell na ito.",
         "blockedBy": "ay naharang dahil sa",
         "changed": "ay nilaktawan dahil inedit, na-disable, o inalis ito."
@@ -2580,6 +2588,7 @@
           "reorder": "Inayos ang mga cell",
           "renameCell": "Pinalitan ang pangalan ng cell {{n}}",
           "schemaCell": "Binago ang database (cell {{n}})",
+          "connectionCell": "Binago ang koneksyon (cell {{n}})",
           "chartCell": "Binago ang chart (cell {{n}})",
           "kpiCell": "Binago ang KPI (cell {{n}})",
           "parallelCell": "Tina-toggle ang parallel (cell {{n}})",

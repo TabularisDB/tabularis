@@ -2342,6 +2342,12 @@
       "runAll": "모두 실행",
       "runAllTooltip": "활성화된 모든 SQL 셀을 의존성 순서대로 실행",
       "runCell": "셀 실행",
+      "connection": {
+        "label": "셀 연결",
+        "notebook": "노트북 연결",
+        "closed": "{{name}} (열리지 않음)",
+        "missing": "없는 연결"
+      },
       "execution": {
         "runAffected": "영향받는 셀 실행",
         "busy": "노트북이 이미 실행 중입니다.",
@@ -2353,6 +2359,8 @@
         "missing": "{{cell}}의 참조 {{reference}}은(는) 비어 있지 않은 SQL 셀을 가리켜야 합니다.",
         "disabled": "{{cell}}에 필요한 {{reference}}이(가) 비활성화되어 있습니다. 활성화한 후 다시 시도하세요.",
         "guardDenied": "쿼리가 승인되지 않았습니다.",
+        "connectionMissing": "이 셀의 연결이 더 이상 존재하지 않습니다. 셀에 사용할 다른 연결을 선택하세요.",
+        "connectionClosed": "이 셀을 실행하려면 {{name}} 연결을 여세요.",
         "unconfirmedWrite": "쓰기 결과를 확인할 수 없습니다. 이 셀을 다시 실행하기 전에 데이터베이스를 확인하세요.",
         "blockedBy": "을(를) 차단한 선행 셀:",
         "changed": "이(가) 수정되거나 비활성화 또는 삭제되어 건너뛰었습니다."
@@ -2513,6 +2521,7 @@
           "reorder": "셀 순서 변경",
           "renameCell": "{{n}}번 셀 이름 변경",
           "schemaCell": "데이터베이스 변경 ({{n}}번 셀)",
+          "connectionCell": "연결 변경 ({{n}}번 셀)",
           "chartCell": "차트 변경 ({{n}}번 셀)",
           "kpiCell": "KPI 변경 (셀 {{n}})",
           "parallelCell": "병렬 실행 토글 ({{n}}번 셀)",

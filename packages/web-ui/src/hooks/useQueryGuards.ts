@@ -8,7 +8,15 @@ import {passQueryGuards} from '@/utils/queryGuard';
 interface QueryGuards {
     pending: PendingDangerousQuery | null;
     isPending: boolean;
-    guardQuery: (sqlOrQueries: string | string[], signal?: AbortSignal) => Promise<boolean>;
+    /**
+     * `targetConnectionId` checks a connection other than the hook's own, such
+     * as a notebook cell that runs on its own connection.
+     */
+    guardQuery: (
+        sqlOrQueries: string | string[],
+        signal?: AbortSignal,
+        targetConnectionId?: string | null,
+    ) => Promise<boolean>;
     resolve: (confirmed: boolean) => void;
 }
 
@@ -19,17 +27,16 @@ interface QueryGuards {
  */
 export function useQueryGuards(connectionId: string | null | undefined): QueryGuards {
     const {connections} = useDatabase();
-    const isProduction = isProductionConnection(connections, connectionId);
-    const {
-        pending,
-        isPending,
-        guardQuery: guardDangerousQuery,
-        resolve,
-    } = useDangerousQueryGuard(!isProduction);
+    const {pending, isPending, guardQuery: guardDangerousQuery, resolve} = useDangerousQueryGuard();
     const guardProductionWrite = useProductionGuard();
 
     const guardQuery = useCallback(
-        (sqlOrQueries: string | string[], signal?: AbortSignal) => {
+        (
+            sqlOrQueries: string | string[],
+            signal?: AbortSignal,
+            targetConnectionId?: string | null,
+        ) => {
+            const target = targetConnectionId ?? connectionId;
             const productionSql = Array.isArray(sqlOrQueries)
                 ? sqlOrQueries.join(';\n')
                 : sqlOrQueries;
@@ -37,12 +44,16 @@ export function useQueryGuards(connectionId: string | null | undefined): QueryGu
             return passQueryGuards({
                 guardProduction: () =>
                     signal
-                        ? guardProductionWrite(connectionId, productionSql, signal)
-                        : guardProductionWrite(connectionId, productionSql),
-                guardDangerousQuery: () => guardDangerousQuery(sqlOrQueries, signal),
+                        ? guardProductionWrite(target, productionSql, signal)
+                        : guardProductionWrite(target, productionSql),
+                // On production, the production prompt replaces this one.
+                guardDangerousQuery: () =>
+                    isProductionConnection(connections, target)
+                        ? Promise.resolve(!signal?.aborted)
+                        : guardDangerousQuery(sqlOrQueries, signal),
             });
         },
-        [connectionId, guardDangerousQuery, guardProductionWrite],
+        [connectionId, connections, guardDangerousQuery, guardProductionWrite],
     );
 
     return {pending, isPending, guardQuery, resolve};

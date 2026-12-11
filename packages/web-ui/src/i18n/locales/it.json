@@ -2445,6 +2445,12 @@
       "runAll": "Esegui Tutto",
       "runAllTooltip": "Esegui tutte le celle SQL attive in ordine di dipendenza",
       "runCell": "Esegui Cella",
+      "connection": {
+        "label": "Connessione della cella",
+        "notebook": "Connessione del notebook",
+        "closed": "{{name}} (non aperta)",
+        "missing": "Connessione mancante"
+      },
       "execution": {
         "runAffected": "Esegui le celle interessate",
         "busy": "È già in corso un’esecuzione del notebook.",
@@ -2456,6 +2462,8 @@
         "missing": "{{cell}} fa riferimento a {{reference}}, che deve indicare una cella SQL non vuota.",
         "disabled": "{{cell}} richiede {{reference}}, che è disattivata. Attivala e riprova.",
         "guardDenied": "La query non è stata approvata.",
+        "connectionMissing": "La connessione di questa cella non esiste più. Scegli un’altra connessione per la cella.",
+        "connectionClosed": "Apri la connessione {{name}} per eseguire questa cella.",
         "unconfirmedWrite": "Impossibile confermare l’esito della scrittura. Controlla il database prima di rieseguire questa cella.",
         "blockedBy": "è stata bloccata da",
         "changed": "è stata saltata perché è stata modificata, disattivata o rimossa."
@@ -2617,6 +2625,7 @@
           "reorder": "Celle riordinate",
           "renameCell": "Rinominata cella {{n}}",
           "schemaCell": "Database cambiato (cella {{n}})",
+          "connectionCell": "Connessione cambiata (cella {{n}})",
           "chartCell": "Grafico cambiato (cella {{n}})",
           "kpiCell": "KPI modificato (cella {{n}})",
           "parallelCell": "Parallelo commutato (cella {{n}})",

@@ -2427,6 +2427,12 @@
             "runAll": "全部執行",
             "runAllTooltip": "依相依順序執行所有已啟用的 SQL 儲存格",
             "runCell": "執行儲存格",
+            "connection": {
+              "label": "儲存格連線",
+              "notebook": "筆記本連線",
+              "closed": "{{name}}（未開啟）",
+              "missing": "連線不存在"
+            },
             "execution": {
               "runAffected": "執行受影響的儲存格",
               "busy": "已有筆記本執行作業正在進行。",
@@ -2438,6 +2444,8 @@
               "missing": "{{cell}} 參照了 {{reference}}，但目標必須是非空白的 SQL 儲存格。",
               "disabled": "{{cell}} 需要已停用的 {{reference}}。請啟用該儲存格後再試。",
               "guardDenied": "查詢未獲准執行。",
+              "connectionMissing": "此儲存格的連線已不存在。請為儲存格選擇其他連線。",
+              "connectionClosed": "請開啟連線 {{name}} 以執行此儲存格。",
               "unconfirmedWrite": "無法確認寫入結果。請先檢查資料庫，再重新執行此儲存格。",
               "blockedBy": "受此儲存格阻擋：",
               "changed": "已被略過，因為它已編輯、停用或移除。"
@@ -2598,6 +2606,7 @@
                     "reorder": "重新排序儲存格",
                     "renameCell": "重新命名了儲存格 {{n}}",
                     "schemaCell": "更改了資料庫（儲存格 {{n}}）",
+                    "connectionCell": "更改了連線（儲存格 {{n}}）",
                     "chartCell": "更改了圖表（儲存格 {{n}}）",
                     "kpiCell": "變更了 KPI（儲存格 {{n}}）",
                     "parallelCell": "切換了並行（儲存格 {{n}}）",

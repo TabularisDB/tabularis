@@ -11,6 +11,8 @@ export interface PlannedCell {
     sql: string;
     paramErrors: ParamError[];
     schema: string | null | undefined;
+    /** The connection this cell runs on. */
+    connectionId: string;
     databaseLane: string;
     canRunInParallel: boolean;
     references: CellReferenceToken[];
@@ -61,6 +63,14 @@ export function isEffectFreeNotebookQuery(sql: string, syntax?: SqlSyntax): bool
 
 const MAX_CYCLE_DIAGNOSTICS = 20;
 
+/** Where and how one SQL cell runs. */
+export interface NotebookCellTarget {
+    connectionId: string;
+    fallbackSchema?: string | null;
+    schemaIsDatabase?: boolean;
+    syntax?: SqlSyntax;
+}
+
 /** Validate the requested subgraph, even through prerequisites with usable output. */
 export function buildNotebookExecutionPlan({
     cells,
@@ -70,48 +80,74 @@ export function buildNotebookExecutionPlan({
     connectionId = '',
     schemaIsDatabase = false,
     syntax,
+    targetFor,
     canReuse = () => false,
 }: {
     cells: NotebookCell[];
     request: NotebookRunRequest;
-    prepare: (sql: string) => Pick<ReturnType<typeof resolveParams>, 'sql' | 'errors'>;
+    prepare: (
+        sql: string,
+        cell: NotebookCell,
+    ) => Pick<ReturnType<typeof resolveParams>, 'sql' | 'errors'>;
     fallbackSchema?: string | null;
     connectionId?: string;
     schemaIsDatabase?: boolean;
     syntax?: SqlSyntax;
+    /**
+     * The connection, default schema and syntax of one cell. Omitted, every
+     * cell uses `connectionId`, `fallbackSchema`, `schemaIsDatabase` and `syntax`.
+     */
+    targetFor?: (cell: NotebookCell) => NotebookCellTarget;
     canReuse?: (node: PlannedCell, cells: NotebookCell[]) => boolean;
 }): PlanResult {
     const snapshot = cells.map((cell) => ({...cell}));
     const nodes = new Map<number, PlannedCell>();
+    const notebookTarget: NotebookCellTarget = {
+        connectionId,
+        fallbackSchema,
+        schemaIsDatabase,
+        syntax,
+    };
+    const cellTargets = snapshot.map((cell) =>
+        isSqlCell(cell) ? (targetFor?.(cell) ?? notebookTarget) : undefined,
+    );
     // With an unresolved default database, an unqualified query could share
     // any explicit target. Keep the whole connection in one lane in that case.
-    const useDatabaseLanes =
-        schemaIsDatabase &&
-        (!!fallbackSchema || snapshot.every((cell) => !isSqlCell(cell) || !!cell.schema));
+    const unresolvedConnections = new Set<string>();
+    cellTargets.forEach((target, index) => {
+        if (target && !target.fallbackSchema && !snapshot[index].schema) {
+            unresolvedConnections.add(target.connectionId);
+        }
+    });
     const consumers = new Map<number, number[]>();
 
     snapshot.forEach((cell, index) => {
-        if (!isSqlCell(cell)) return;
-        const {sql, errors} = prepare(cell.content.trim());
-        const references = extractCellReferences(sql, syntax);
+        const target = cellTargets[index];
+        if (!target) return;
+        const {sql, errors} = prepare(cell.content.trim(), cell);
+        const references = extractCellReferences(sql, target.syntax);
         const referencedIndices = [...new Set(references.map((ref) => ref.cellIndex))];
         // A parameter error is reported without resolving this cell's inputs.
         // Keep its reverse edges so Run affected still reports the failed consumer.
         const prerequisites = errors.length ? [] : referencedIndices;
-        const schema = cell.schema || fallbackSchema || undefined;
+        const schema = cell.schema || target.fallbackSchema || undefined;
+        const useDatabaseLanes =
+            !!target.schemaIsDatabase && !unresolvedConnections.has(target.connectionId);
         nodes.set(index, {
             cell,
             index,
             sql,
             paramErrors: errors,
             schema,
+            connectionId: target.connectionId,
             // Some servers fold database names. Case variants never grant
             // permission to overlap when the server's case rules are unknown.
+            // Two connections never share a lane.
             databaseLane: JSON.stringify([
-                connectionId,
+                target.connectionId,
                 useDatabaseLanes ? schema?.toLowerCase() : null,
             ]),
-            canRunInParallel: !!cell.isParallel && isEffectFreeNotebookQuery(sql, syntax),
+            canRunInParallel: !!cell.isParallel && isEffectFreeNotebookQuery(sql, target.syntax),
             references,
             prerequisites,
         });
@@ -263,5 +299,11 @@ export function buildNotebookExecutionPlan({
 
 /** Compare executable inputs, not presentation settings or runtime output. */
 export function sameNotebookCellInput(a: NotebookCell, b: NotebookCell): boolean {
-    return a.id === b.id && a.type === b.type && a.content === b.content && a.schema === b.schema;
+    return (
+        a.id === b.id &&
+        a.type === b.type &&
+        a.content === b.content &&
+        a.schema === b.schema &&
+        a.connectionId === b.connectionId
+    );
 }

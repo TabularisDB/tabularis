@@ -23,7 +23,8 @@ import {
     setNotebookState,
 } from '@/utils/notebookStore';
 import type {DriverCapabilities} from '@/types/plugins';
-import type {SavedConnection} from '@/contexts/DatabaseContext';
+import type {ConnectionData, SavedConnection} from '@/contexts/DatabaseContext';
+import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {tauriBackedClient} from '../../support/tauriBackedHooks';
 import {ProductionGuardProvider} from '@/contexts/ProductionGuardContext';
 import {ProductionGuardContext, snoozedConnectionIds} from '@/hooks/useProductionGuard';
@@ -37,6 +38,8 @@ const fixtures = vi.hoisted(() => ({
         activeCapabilities: null as Partial<DriverCapabilities> | null,
         selectedDatabases: [] as string[],
         connections: [] as SavedConnection[],
+        connectionDataMap: {} as Record<string, Partial<ConnectionData>>,
+        openConnectionIds: [] as string[],
     },
     settings: {resultPageSize: 37, safetyConfirmationDelayEnabled: false},
     guardQuery: vi.fn(),
@@ -198,6 +201,9 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
             onMoveDown,
             onDuplicate,
             canDuplicate,
+            connectionOptions,
+            connectionProblem,
+            onConnectionChange,
         }: ComponentProps<typeof NotebookCellWrapper>) => {
             // A remount discards per-cell plan state, so mounts are observable here.
             useEffect(() => {
@@ -208,6 +214,8 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
                     data-testid={`cell-${cell.id}`}
                     data-schema={activeSchema}
                     data-connection={connectionId}
+                    data-connection-options={JSON.stringify(connectionOptions ?? [])}
+                    data-connection-problem={connectionProblem ?? ''}
                     data-loading={!!cell.isLoading}
                     data-disabled={!!cell.isDisabled}
                 >
@@ -235,6 +243,12 @@ vi.mock('@/components/notebook/NotebookCellWrapper', async () => {
                     <button onClick={onMoveDown}>Move down {cell.id}</button>
                     <button onClick={onDuplicate} disabled={!canDuplicate}>
                         Duplicate {cell.id}
+                    </button>
+                    <button onClick={() => onConnectionChange?.('warehouse')}>
+                        Use warehouse {cell.id}
+                    </button>
+                    <button onClick={() => onConnectionChange?.('')}>
+                        Use notebook connection {cell.id}
                     </button>
                 </section>
             );
@@ -361,6 +375,8 @@ describe('NotebookView', () => {
         fixtures.database.activeSchema = 'active_schema';
         fixtures.database.selectedDatabases = [];
         fixtures.database.connections = [];
+        fixtures.database.connectionDataMap = {};
+        fixtures.database.openConnectionIds = [];
         snoozedConnectionIds.clear();
         fixtures.settings.resultPageSize = 37;
         fixtures.guardQuery.mockReset().mockResolvedValue(true);
@@ -646,8 +662,8 @@ describe('NotebookView', () => {
                     requestSql(expectedSql, 'cell_schema'),
                 ]);
                 expect(fixtures.guardQuery.mock.calls).toEqual([
-                    ['SELECT id, label FROM people', expect.any(AbortSignal)],
-                    [expectedSql, expect.any(AbortSignal)],
+                    ['SELECT id, label FROM people', expect.any(AbortSignal), connectionId],
+                    [expectedSql, expect.any(AbortSignal), connectionId],
                 ]);
                 const target = savedCell('target');
                 expect(target).toMatchObject({
@@ -812,8 +828,8 @@ describe('NotebookView', () => {
                 await click('Run affected source');
                 expect(mockInvoke.mock.calls).toEqual([requestSql(source), requestSql(consumer)]);
                 expect(fixtures.guardQuery.mock.calls).toEqual([
-                    [source, expect.any(AbortSignal)],
-                    [consumer, expect.any(AbortSignal)],
+                    [source, expect.any(AbortSignal), connectionId],
+                    [consumer, expect.any(AbortSignal), connectionId],
                 ]);
             },
         );
@@ -881,7 +897,7 @@ describe('NotebookView', () => {
                 requestSql(block, 'other_schema'),
             ]);
             expect(fixtures.guardQuery.mock.calls).toEqual(
-                [literal, line, block].map((sql) => [sql, expect.any(AbortSignal)]),
+                [literal, line, block].map((sql) => [sql, expect.any(AbortSignal), connectionId]),
             );
         });
 
@@ -1011,7 +1027,11 @@ describe('NotebookView', () => {
             const pending = Promise.withResolvers<boolean>();
             fixtures.guardQuery.mockReturnValueOnce(pending.promise);
             await click('Run use');
-            expect(fixtures.guardQuery).toHaveBeenLastCalledWith(consume, expect.any(AbortSignal));
+            expect(fixtures.guardQuery).toHaveBeenLastCalledWith(
+                consume,
+                expect.any(AbortSignal),
+                connectionId,
+            );
             await click('Move down source');
             await act(async () => pending.resolve(true));
             expect(mockInvoke.mock.calls).toEqual([requestSql(source)]);
@@ -1109,6 +1129,7 @@ describe('NotebookView', () => {
             expect(fixtures.guardQuery).toHaveBeenCalledExactlyOnceWith(
                 'DELETE FROM t',
                 expect.any(AbortSignal),
+                connectionId,
             );
             expect(mockInvoke).not.toHaveBeenCalled();
             expect(savedCell('source').result).toEqual(sourceResult);
@@ -1215,6 +1236,7 @@ describe('NotebookView', () => {
             expect(fixtures.guardQuery).toHaveBeenCalledExactlyOnceWith(
                 insert,
                 expect.any(AbortSignal),
+                connectionId,
             );
             expect(summary()).toMatchObject({
                 executed: 0,
@@ -1311,6 +1333,7 @@ describe('NotebookView', () => {
                     expect(fixtures.guardQuery).toHaveBeenCalledExactlyOnceWith(
                         insert,
                         expect.any(AbortSignal),
+                        connectionId,
                     );
 
                     await click(`Run ${reloadedWrite.id}`);
@@ -2250,6 +2273,7 @@ describe('NotebookView', () => {
                 expect(fixtures.guardQuery).toHaveBeenCalledWith(
                     'SELECT 1',
                     expect.any(AbortSignal),
+                    connectionId,
                 ),
             );
             await waitFor(() =>
@@ -2572,6 +2596,7 @@ describe('NotebookView', () => {
             expect(fixtures.guardQuery).toHaveBeenCalledExactlyOnceWith(
                 'SELECT 1',
                 expect.any(AbortSignal),
+                connectionId,
             );
             expect(savedCell('dep').result).toEqual(sourceResult);
             expect(savedCell('use').isDisabled).toBe(true);
@@ -2858,6 +2883,7 @@ describe('NotebookView', () => {
             expect(fixtures.guardQuery).toHaveBeenCalledExactlyOnceWith(
                 'DELETE FROM a',
                 expect.any(AbortSignal),
+                connectionId,
             );
             expect(confirmations.has('DELETE FROM b')).toBe(false);
             expect(mockInvoke).not.toHaveBeenCalled();
@@ -2873,6 +2899,7 @@ describe('NotebookView', () => {
             expect(fixtures.guardQuery).toHaveBeenLastCalledWith(
                 'DELETE FROM b',
                 expect.any(AbortSignal),
+                connectionId,
             );
             await act(async () => {
                 confirmations.get('DELETE FROM b')?.(true);
@@ -3034,6 +3061,192 @@ describe('NotebookView', () => {
             });
             expect(explainFor('off')).toBeNull();
             expect(mockInvoke).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('per-cell connections', () => {
+        const warehouse = 'warehouse';
+        const people = 'SELECT id, label FROM people';
+        const consumer = 'SELECT * FROM {{cell_1}} WHERE id >= 7';
+
+        function openWarehouse(partial: Partial<SavedConnection['params']> = {}) {
+            fixtures.database.connections = [
+                {
+                    id: warehouse,
+                    name: 'Warehouse',
+                    params: {driver: 'mysql', database: 'w', ...partial},
+                },
+            ];
+            fixtures.database.connectionDataMap = {
+                [warehouse]: {
+                    driver: 'mysql',
+                    capabilities: mysqlLayout as DriverCapabilities,
+                    isConnected: true,
+                    selectedDatabases: [],
+                    activeSchema: null,
+                },
+            };
+            fixtures.database.openConnectionIds = [connectionId, warehouse];
+        }
+
+        it('runs a cell on its own connection with a result from the notebook connection', async () => {
+            openWarehouse();
+            renderNotebook({
+                cells: [
+                    sqlCell('source', people),
+                    sqlCell('use', consumer, {connectionId: warehouse}),
+                ],
+            });
+            expect(screen.getByTestId('cell-source')).toHaveAttribute(
+                'data-connection',
+                connectionId,
+            );
+            expect(screen.getByTestId('cell-use')).toHaveAttribute('data-connection', warehouse);
+            expect(
+                JSON.parse(
+                    screen.getByTestId('cell-use').getAttribute('data-connection-options') ?? '',
+                ),
+            ).toEqual([{id: warehouse, name: 'Warehouse'}]);
+
+            mockInvoke.mockResolvedValueOnce(sourceResult);
+            await click('Run use');
+
+            // The PostgreSQL result reaches the MySQL cell as literal rows in MySQL syntax.
+            expect(mockInvoke.mock.calls).toEqual([
+                requestSql(people),
+                ['execute_query', {connectionId: warehouse, query: mysqlSql, limit: 37, page: 1}],
+            ]);
+            expect(fixtures.guardQuery.mock.calls).toEqual([
+                [people, expect.any(AbortSignal), connectionId],
+                [mysqlSql, expect.any(AbortSignal), warehouse],
+            ]);
+            expect(savedCell('use').result).toEqual(queryResult);
+            expect(savedCell('use').error).toBeUndefined();
+        });
+
+        it.each([
+            ['missing', [] as SavedConnection[], 'editor.notebook.execution.connectionMissing'],
+            [
+                'closed',
+                [{id: 'warehouse', name: 'Warehouse', params: {driver: 'mysql', database: 'w'}}],
+                'editor.notebook.execution.connectionClosed',
+            ],
+        ])(
+            'fails a cell whose connection is %s and never falls back to the notebook connection',
+            async (problem, connections, error) => {
+                fixtures.database.connections = connections;
+                renderNotebook({
+                    cells: [
+                        sqlCell('lost', 'SELECT 1', {connectionId: warehouse}),
+                        sqlCell('use', 'SELECT * FROM {{cell_1}}'),
+                    ],
+                });
+                expect(screen.getByTestId('cell-lost')).toHaveAttribute(
+                    'data-connection-problem',
+                    problem,
+                );
+                await click('Run All');
+                expect(mockInvoke).not.toHaveBeenCalled();
+                expect(fixtures.guardQuery).not.toHaveBeenCalled();
+                expect(savedCell('lost').error).toBe(error);
+                expect(summary()).toMatchObject({
+                    executed: 0,
+                    failed: 1,
+                    blocked: 1,
+                    errors: [{cellId: 'lost', error}],
+                });
+            },
+        );
+
+        it('fails a cell whose connection closes while it waits for confirmation', async () => {
+            openWarehouse();
+            const guard = Promise.withResolvers<boolean>();
+            fixtures.guardQuery.mockReturnValueOnce(guard.promise);
+            const view = renderNotebook({
+                cells: [sqlCell('remote', 'SELECT 1', {connectionId: warehouse})],
+            });
+            await click('Run remote');
+            expect(fixtures.guardQuery).toHaveBeenCalledTimes(1);
+
+            fixtures.database.connectionDataMap = {
+                [warehouse]: {
+                    ...fixtures.database.connectionDataMap[warehouse],
+                    isConnected: false,
+                },
+            };
+            fixtures.database.openConnectionIds = [connectionId];
+            view.rerender(notebookView());
+            await act(async () => guard.resolve(true));
+
+            expect(mockInvoke).not.toHaveBeenCalled();
+            expect(savedCell('remote').error).toBe('editor.notebook.execution.connectionClosed');
+        });
+
+        it('applies the read-only policy of the cell connection, not the notebook one', async () => {
+            openWarehouse({read_only: true});
+            fixtures.database.connections.push({
+                id: connectionId,
+                name: 'Notebook',
+                params: {driver: 'postgres', database: 'n'},
+            });
+            const write = 'DELETE FROM t WHERE id = 1';
+            const real =
+                await vi.importActual<typeof import('@/hooks/useQueryGuards')>(
+                    '@/hooks/useQueryGuards',
+                );
+            const mocked = vi.mocked(useQueryGuards);
+            mocked.mockImplementation(real.useQueryGuards);
+            try {
+                renderNotebook({
+                    cells: [
+                        sqlCell('home', write),
+                        sqlCell('remote', write, {connectionId: warehouse}),
+                    ],
+                });
+                await click('Run home');
+                expect(mockInvoke.mock.calls).toEqual([requestSql(write)]);
+                await click('Run remote');
+                expect(mockInvoke.mock.calls).toEqual([requestSql(write)]);
+                expect(fixtures.showAlert).toHaveBeenCalledWith('readOnly.writeBlocked', {
+                    kind: 'warning',
+                });
+                expect(summary()).toMatchObject({
+                    executed: 0,
+                    errors: [{cellId: 'remote', error: 'editor.notebook.execution.guardDenied'}],
+                });
+            } finally {
+                mocked.mockReset();
+            }
+        });
+
+        it('stores the picked connection and drops the database of the old one', async () => {
+            openWarehouse();
+            renderNotebook({cells: [sqlCell('use', 'SELECT 1', {schema: 'old_db'})]});
+            await click('Use warehouse use');
+            expect(savedCell('use')).toMatchObject({connectionId: warehouse, schema: undefined});
+            await click('Use notebook connection use');
+            expect(savedCell('use').connectionId).toBeUndefined();
+        });
+
+        it('registers autocomplete for the connection of the focused cell', () => {
+            openWarehouse();
+            renderNotebook({
+                cells: [
+                    sqlCell('home', 'SELECT 1'),
+                    sqlCell('remote', 'SELECT 2', {connectionId: warehouse}),
+                ],
+            });
+            const register = vi.mocked(useSqlAutocompleteRegistration);
+            const home = {schema: 'tab_schema', database: undefined, enabled: true};
+            expect(register).toHaveBeenLastCalledWith(connectionId, home);
+            act(() => screen.getByRole('textbox', {name: 'SQL remote'}).focus());
+            expect(register).toHaveBeenLastCalledWith(warehouse, {
+                schema: null,
+                database: null,
+                enabled: true,
+            });
+            act(() => screen.getByRole('textbox', {name: 'SQL home'}).focus());
+            expect(register).toHaveBeenLastCalledWith(connectionId, home);
         });
     });
 });

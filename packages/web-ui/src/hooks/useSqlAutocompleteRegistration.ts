@@ -1,10 +1,11 @@
-import {useContext, useEffect} from 'react';
+import {useContext, useEffect, useMemo} from 'react';
 import type {Monaco} from '@monaco-editor/react';
 import {ensureMonaco} from '@/utils/monaco';
 import {useDatabase} from './useDatabase';
 import {SettingsContext} from '@/contexts/SettingsContext';
 import {usesMultiDatabaseLayout, isSchemaBasedMultiDb} from '@/utils/database';
 import {registerSqlAutocomplete, disposeSqlAutocomplete} from '@/utils/autocomplete';
+import {effectiveConnectionCapabilities} from '@/utils/connectionPolicy';
 import {useTabularisClient} from './useTabularisClient';
 
 type Options = {
@@ -23,6 +24,19 @@ type Options = {
  */
 export function useSqlAutocompleteRegistration(connectionId: string | null, options?: Options) {
     const client = useTabularisClient();
+    const database = useDatabase();
+    const {loadNestedSchemaData} = database;
+    // A notebook cell can run on an open connection that is not the active one.
+    const other =
+        connectionId && connectionId !== database.activeConnectionId
+            ? database.connectionDataMap?.[connectionId]
+            : undefined;
+    const otherReadOnly = database.connections?.find((c) => c.id === connectionId)?.params
+        .read_only;
+    const otherCapabilities = useMemo(
+        () => (other ? effectiveConnectionCapabilities(other.capabilities, otherReadOnly) : null),
+        [other, otherReadOnly],
+    );
     const {
         tables,
         activeDriver,
@@ -33,8 +47,19 @@ export function useSqlAutocompleteRegistration(connectionId: string | null, opti
         databaseDataMap,
         nestedDatabaseDataMap,
         selectedDatabases,
-        loadNestedSchemaData,
-    } = useDatabase();
+    } = other
+        ? {
+              tables: other.tables,
+              activeDriver: other.driver,
+              activeSchema: other.activeSchema,
+              activeDatabaseName: other.databaseName,
+              activeCapabilities: otherCapabilities,
+              schemaDataMap: other.schemaDataMap,
+              databaseDataMap: other.databaseDataMap,
+              nestedDatabaseDataMap: other.nestedDatabaseDataMap,
+              selectedDatabases: other.selectedDatabases,
+          }
+        : database;
     const settingsContext = useContext(SettingsContext);
     const keywordCase = settingsContext?.settings.autocompleteKeywordCase ?? 'match';
 

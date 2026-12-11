@@ -2420,6 +2420,12 @@
       "runAll": "Chạy tất cả",
       "runAllTooltip": "Chạy tất cả ô SQL đang bật theo thứ tự phụ thuộc",
       "runCell": "Chạy ô",
+      "connection": {
+        "label": "Kết nối của ô",
+        "notebook": "Kết nối của notebook",
+        "closed": "{{name}} (chưa mở)",
+        "missing": "Kết nối không tồn tại"
+      },
       "execution": {
         "runAffected": "Chạy các ô bị ảnh hưởng",
         "busy": "Notebook đang chạy.",
@@ -2431,6 +2437,8 @@
         "missing": "{{cell}} tham chiếu đến {{reference}}, nhưng đích phải là một ô SQL không trống.",
         "disabled": "{{cell}} cần {{reference}}, nhưng ô này đang bị tắt. Hãy bật ô đó rồi thử lại.",
         "guardDenied": "Truy vấn không được chấp thuận.",
+        "connectionMissing": "Kết nối của ô này không còn tồn tại. Hãy chọn kết nối khác cho ô.",
+        "connectionClosed": "Mở kết nối {{name}} để chạy ô này.",
         "unconfirmedWrite": "Không thể xác nhận kết quả ghi. Hãy kiểm tra cơ sở dữ liệu trước khi chạy lại ô này.",
         "blockedBy": "bị chặn bởi",
         "changed": "đã bị bỏ qua vì được sửa, tắt hoặc xóa."
@@ -2591,6 +2599,7 @@
           "reorder": "Đã sắp xếp lại các ô",
           "renameCell": "Đã đổi tên ô {{n}}",
           "schemaCell": "Đã đổi cơ sở dữ liệu (ô {{n}})",
+          "connectionCell": "Đã đổi kết nối (ô {{n}})",
           "chartCell": "Đã đổi biểu đồ (ô {{n}})",
           "kpiCell": "Đã thay đổi KPI (ô {{n}})",
           "parallelCell": "Đã bật/tắt chạy song song (ô {{n}})",

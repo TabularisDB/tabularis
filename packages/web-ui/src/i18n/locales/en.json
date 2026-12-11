@@ -2455,6 +2455,12 @@
       "runAll": "Run All",
       "runAllTooltip": "Run all enabled SQL cells in dependency order",
       "runCell": "Run Cell",
+      "connection": {
+        "label": "Cell connection",
+        "notebook": "Notebook connection",
+        "closed": "{{name}} (not open)",
+        "missing": "Missing connection"
+      },
       "execution": {
         "runAffected": "Run affected cells",
         "busy": "A notebook run is already in progress.",
@@ -2466,6 +2472,8 @@
         "missing": "{{cell}} references {{reference}}, which must point to a non-empty SQL cell.",
         "disabled": "{{cell}} needs {{reference}}, which is disabled. Enable it and try again.",
         "guardDenied": "The query was not approved.",
+        "connectionMissing": "The connection of this cell no longer exists. Pick another connection for the cell.",
+        "connectionClosed": "Open the connection {{name}} to run this cell.",
         "unconfirmedWrite": "The write outcome could not be confirmed. Check the database before running this cell again.",
         "blockedBy": "was blocked by",
         "changed": "was skipped because it was edited, disabled, or removed."
@@ -2626,6 +2634,7 @@
           "reorder": "Reordered cells",
           "renameCell": "Renamed cell {{n}}",
           "schemaCell": "Changed database (cell {{n}})",
+          "connectionCell": "Changed connection (cell {{n}})",
           "chartCell": "Changed chart (cell {{n}})",
           "kpiCell": "Changed KPI (cell {{n}})",
           "parallelCell": "Toggled parallel (cell {{n}})",

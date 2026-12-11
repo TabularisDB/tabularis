@@ -2358,6 +2358,12 @@
       "runAll": "Ejecutar Todo",
       "runAllTooltip": "Ejecutar todas las celdas SQL activadas en orden de dependencia",
       "runCell": "Ejecutar Celda",
+      "connection": {
+        "label": "Conexión de la celda",
+        "notebook": "Conexión del notebook",
+        "closed": "{{name}} (no abierta)",
+        "missing": "Conexión inexistente"
+      },
       "execution": {
         "runAffected": "Ejecutar celdas afectadas",
         "busy": "El cuaderno ya se está ejecutando.",
@@ -2369,6 +2375,8 @@
         "missing": "{{cell}} hace referencia a {{reference}}, que debe apuntar a una celda SQL no vacía.",
         "disabled": "{{cell}} necesita {{reference}}, que está desactivada. Actívala y vuelve a intentarlo.",
         "guardDenied": "La consulta no se aprobó.",
+        "connectionMissing": "La conexión de esta celda ya no existe. Elige otra conexión para la celda.",
+        "connectionClosed": "Abre la conexión {{name}} para ejecutar esta celda.",
         "unconfirmedWrite": "No se pudo confirmar el resultado de la escritura. Revisa la base de datos antes de volver a ejecutar esta celda.",
         "blockedBy": "se bloqueó por",
         "changed": "se omitió porque se editó, desactivó o eliminó."
@@ -2530,6 +2538,7 @@
           "reorder": "Celdas reordenadas",
           "renameCell": "Celda {{n}} renombrada",
           "schemaCell": "Base de datos cambiada (celda {{n}})",
+          "connectionCell": "Conexión cambiada (celda {{n}})",
           "chartCell": "Gráfico cambiado (celda {{n}})",
           "kpiCell": "KPI cambiado (celda {{n}})",
           "parallelCell": "Paralelo alternado (celda {{n}})",

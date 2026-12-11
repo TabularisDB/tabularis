@@ -45,6 +45,14 @@ describe('notebookUndo', () => {
             );
         });
 
+        it('changes when a cell connection changes', () => {
+            expect(documentSignature(state('SELECT 1'))).not.toBe(
+                documentSignature({
+                    cells: [{id: 'c1', type: 'sql', content: 'SELECT 1', connectionId: 'other'}],
+                }),
+            );
+        });
+
         it('changes when params or stopOnError change', () => {
             expect(documentSignature(state('X'))).not.toBe(
                 documentSignature(state('X', {stopOnError: true})),
@@ -332,6 +340,9 @@ describe('notebookUndo', () => {
             expect(
                 describeChange(ns([cell('a')]), ns([cell('a', {schema: 'public'})])),
             ).toMatchObject({kind: 'schemaCell', n: 1});
+            expect(
+                describeChange(ns([cell('a')]), ns([cell('a', {connectionId: 'warehouse'})])),
+            ).toMatchObject({kind: 'connectionCell', n: 1});
             expect(
                 describeChange(
                     ns([cell('a')]),

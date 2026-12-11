@@ -2351,6 +2351,12 @@
       "runAll": "全部运行",
       "runAllTooltip": "按依赖顺序运行所有已启用的 SQL 单元格",
       "runCell": "运行单元格",
+      "connection": {
+        "label": "单元格连接",
+        "notebook": "笔记本连接",
+        "closed": "{{name}}（未打开）",
+        "missing": "连接不存在"
+      },
       "execution": {
         "runAffected": "运行受影响的单元格",
         "busy": "已有笔记本运行正在进行。",
@@ -2362,6 +2368,8 @@
         "missing": "{{cell}} 引用了 {{reference}}，但目标必须是非空的 SQL 单元格。",
         "disabled": "{{cell}} 依赖的 {{reference}} 已禁用。请启用该单元格后重试。",
         "guardDenied": "查询未获准执行。",
+        "connectionMissing": "此单元格的连接已不存在。请为单元格选择其他连接。",
+        "connectionClosed": "请打开连接 {{name}} 以运行此单元格。",
         "unconfirmedWrite": "无法确认写入结果。请先检查数据库，再重新运行此单元格。",
         "blockedBy": "被以下单元格阻止：",
         "changed": "因被编辑、禁用或移除而跳过。"
@@ -2522,6 +2530,7 @@
           "reorder": "重新排序单元格",
           "renameCell": "重命名了单元格 {{n}}",
           "schemaCell": "更改了数据库（单元格 {{n}}）",
+          "connectionCell": "更改了连接（单元格 {{n}}）",
           "chartCell": "更改了图表（单元格 {{n}}）",
           "kpiCell": "更改了 KPI（单元格 {{n}}）",
           "parallelCell": "切换了并行（单元格 {{n}}）",

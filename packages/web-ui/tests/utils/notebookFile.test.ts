@@ -683,6 +683,73 @@ describe('notebookFile disabled SQL cells', () => {
     });
 });
 
+describe('notebookFile cell connections', () => {
+    it('keeps a SQL cell connection through serialize and deserialize, without a version bump', () => {
+        const file = serializeNotebook(
+            'Cross',
+            [
+                {id: 'a', type: 'sql', content: 'SELECT 1', connectionId: 'warehouse'},
+                {id: 'b', type: 'sql', content: 'SELECT 2'},
+            ],
+            undefined,
+            undefined,
+            'home',
+        );
+        expect(file.version).toBe(2);
+        expect(file.connectionId).toBe('home');
+        expect(file.cells[0].connectionId).toBe('warehouse');
+        expect(file.cells[1]).not.toHaveProperty('connectionId');
+        const restored = deserializeNotebook(JSON.stringify(file));
+        expect(restored.cells[0].connectionId).toBe('warehouse');
+        expect(restored.cells[1].connectionId).toBeUndefined();
+    });
+
+    it('loads files without the field on the notebook connection', () => {
+        const restored = deserializeNotebook(
+            JSON.stringify({
+                version: 2,
+                title: 'Old',
+                createdAt: '2024-01-01',
+                connectionId: 'home',
+                cells: [{type: 'sql', content: 'SELECT 1', schema: 'sales'}],
+            }),
+        );
+        expect(restored.cells[0]).toMatchObject({content: 'SELECT 1', schema: 'sales'});
+        expect(restored.cells[0].connectionId).toBeUndefined();
+    });
+
+    it.each([[''], ['  '], [1], [null], [{}]])(
+        'ignores a malformed connection %j from an untrusted file',
+        (value) => {
+            const restored = deserializeNotebook(
+                JSON.stringify({
+                    version: 2,
+                    title: 'x',
+                    createdAt: '2024-01-01',
+                    cells: [{type: 'sql', content: 'SELECT 1', connectionId: value}],
+                }),
+            );
+            expect(restored.cells[0].connectionId).toBeUndefined();
+        },
+    );
+
+    it('never gives a Markdown cell a connection', () => {
+        const file = serializeNotebook('x', [
+            {id: 'a', type: 'markdown', content: '# x', connectionId: 'warehouse'},
+        ]);
+        expect(file.cells[0]).not.toHaveProperty('connectionId');
+        const restored = deserializeNotebook(
+            JSON.stringify({
+                version: 2,
+                title: 'x',
+                createdAt: '2024-01-01',
+                cells: [{type: 'markdown', content: '# x', connectionId: 'warehouse'}],
+            }),
+        );
+        expect(restored.cells[0].connectionId).toBeUndefined();
+    });
+});
+
 describe('notebookFile typed parameters', () => {
     const typedParams: NotebookParam[] = [
         {name: 'start', value: '2026-01-01', type: 'date', required: true},

@@ -23,7 +23,9 @@ import {
     PowerOff,
 } from 'lucide-react';
 import type {NotebookCellType} from '@/types/notebook';
+import type {CellConnectionProblem} from '@/utils/notebookCellConnection';
 import {CellNameAiButton} from './CellNameAiButton';
+import {CellConnectionPicker} from './CellConnectionPicker';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
 import {useToast} from '@/hooks/useToast';
@@ -46,6 +48,11 @@ interface NotebookCellHeaderProps {
     activeSchema?: string;
     selectedDatabases?: string[];
     onSchemaChange?: (schema: string) => void;
+    /** SQL only: the cell's own connection, absent for the notebook connection. */
+    cellConnectionId?: string;
+    connectionOptions?: ReadonlyArray<{id: string; name: string}>;
+    connectionProblem?: CellConnectionProblem;
+    onConnectionChange?: (connectionId: string) => void;
     dragHandleProps?: {
         onDragStart: (e: React.DragEvent) => void;
         onDragEnd: (e: React.DragEvent) => void;
@@ -131,6 +138,10 @@ export function NotebookCellHeader({
     activeSchema,
     selectedDatabases,
     onSchemaChange,
+    cellConnectionId,
+    connectionOptions,
+    connectionProblem,
+    onConnectionChange,
     dragHandleProps,
     isParallel,
     onToggleParallel,
@@ -286,6 +297,16 @@ export function NotebookCellHeader({
                 {cellContent && (
                     <CellNameAiButton content={cellContent} onNameGenerated={onNameChange} />
                 )}
+                {cellType === 'sql' &&
+                    onConnectionChange &&
+                    (cellConnectionId || !!connectionOptions?.length) && (
+                        <CellConnectionPicker
+                            connectionId={cellConnectionId}
+                            options={connectionOptions ?? []}
+                            problem={connectionProblem}
+                            onChange={onConnectionChange}
+                        />
+                    )}
                 {showDbSelector && (
                     <div className="relative">
                         <button

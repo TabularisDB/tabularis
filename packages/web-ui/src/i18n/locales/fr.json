@@ -2418,6 +2418,12 @@
       "runAll": "Tout exécuter",
       "runAllTooltip": "Exécuter les cellules SQL activées dans l’ordre des dépendances",
       "runCell": "Exécuter la cellule",
+      "connection": {
+        "label": "Connexion de la cellule",
+        "notebook": "Connexion du notebook",
+        "closed": "{{name}} (non ouverte)",
+        "missing": "Connexion introuvable"
+      },
       "execution": {
         "runAffected": "Exécuter les cellules affectées",
         "busy": "Une exécution du notebook est déjà en cours.",
@@ -2429,6 +2435,8 @@
         "missing": "{{cell}} référence {{reference}}, qui doit pointer vers une cellule SQL non vide.",
         "disabled": "{{cell}} dépend de {{reference}}, qui est désactivée. Activez-la et réessayez.",
         "guardDenied": "La requête n’a pas été approuvée.",
+        "connectionMissing": "La connexion de cette cellule n’existe plus. Choisissez une autre connexion pour la cellule.",
+        "connectionClosed": "Ouvrez la connexion {{name}} pour exécuter cette cellule.",
         "unconfirmedWrite": "Le résultat de l’écriture n’a pas pu être confirmé. Vérifiez la base de données avant de relancer cette cellule.",
         "blockedBy": "est bloquée par",
         "changed": "a été ignorée car elle a été modifiée, désactivée ou supprimée."
@@ -2590,6 +2598,7 @@
           "reorder": "Cellules réordonnées",
           "renameCell": "Cellule {{n}} renommée",
           "schemaCell": "Base de données modifiée (cellule {{n}})",
+          "connectionCell": "Connexion modifiée (cellule {{n}})",
           "chartCell": "Graphique modifié (cellule {{n}})",
           "kpiCell": "KPI modifié (cellule {{n}})",
           "parallelCell": "Parallèle basculé (cellule {{n}})",
