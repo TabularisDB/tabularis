@@ -958,7 +958,10 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     const revealCell = useCallback(
         (cellId: string) => {
             if (readNotebook()?.cells.find((c) => c.id === cellId)?.isCollapsed) {
-                flushSync(() => updateCell(cellId, {isCollapsed: false}));
+                // A visible plan runs EXPLAIN on mount. Leave it for the user to open.
+                flushSync(() =>
+                    updateCell(cellId, {isCollapsed: false, isQueryPlanVisible: false}),
+                );
             }
             scrollToCell(cellId);
         },

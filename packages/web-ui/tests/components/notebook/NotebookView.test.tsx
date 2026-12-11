@@ -3041,7 +3041,10 @@ describe('NotebookView', () => {
         it('reveals a collapsed referenced cell without executing anything', async () => {
             renderNotebook({
                 cells: [
-                    sqlCell('source', 'SELECT id FROM people', {isCollapsed: true}),
+                    sqlCell('source', 'SELECT id FROM people', {
+                        isCollapsed: true,
+                        isQueryPlanVisible: true,
+                    }),
                     sqlCell('consumer', 'SELECT * FROM {{cell_1}}'),
                 ],
             });
@@ -3058,10 +3061,17 @@ describe('NotebookView', () => {
             fireEvent.click(within(uses).getByRole('button'));
             await settle();
 
-            expect(savedCell('source').isCollapsed).toBe(false);
+            expect(savedCell('source')).toMatchObject({
+                isCollapsed: false,
+                isQueryPlanVisible: false,
+            });
+            expect(explainFor('source')).toBeNull();
             expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
             expect(mockInvoke).not.toHaveBeenCalled();
             expect(fixtures.guardQuery).not.toHaveBeenCalled();
+
+            fireEvent.click(screen.getByRole('button', {name: 'Toggle plan source'}));
+            expect(savedCell('source').isQueryPlanVisible).toBe(true);
         });
     });
 });

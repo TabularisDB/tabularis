@@ -19,7 +19,7 @@ interface NotebookDependenciesProps {
 }
 
 const LINK_CLASS =
-    'text-left text-xs text-secondary hover:text-primary underline-offset-2 hover:underline rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+    'text-left text-xs text-accent hover:text-primary underline-offset-2 hover:underline rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
 function useCellLabel() {
     const {t} = useTranslation();
