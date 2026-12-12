@@ -1147,6 +1147,24 @@ describe('dataGrid utils', () => {
             });
         });
 
+        it('appends outside a bare trailing MySQL -- instead of inside its new comment', () => {
+            // `name ASC --` is subtraction alone (MySQL needs whitespace after
+            // `--`), but the appended `, id ASC` starts with the space that
+            // would turn it into a comment and hide the new key. Break the line.
+            const caps = {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities;
+            const updated = updateSortClause('name ASC --', 'id', true, 'asc', caps, [
+                'name',
+                'id',
+            ]);
+
+            expect(updated).toBe('name ASC --\n, id ASC');
+            // Both keys survive: the newline ends any comment the bare `--`
+            // would otherwise start, so the appended key is not swallowed.
+            const byColumn = getColumnSortInfo(['name', 'id'], updated, caps).byColumn;
+            expect(byColumn.get('name')).toEqual({direction: 'asc', priority: 1});
+            expect(byColumn.get('id')).toEqual({direction: 'asc', priority: 2});
+        });
+
         it('appends after an existing line-comment newline', () => {
             const clause = '"name" ASC -- preserve this comment\n';
             const updated = updateSortClause(clause, 'id', true, 'asc');

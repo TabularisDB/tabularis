@@ -15,7 +15,11 @@ import {formatSqlIdentifier} from './identifiers';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {optionsFor, type DialectOptions} from './sqlSplitter';
 import {collectSortProtectedSpans} from './sqlSplitter/nonCodeSpans';
-import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
+import {
+    endsInsideLineComment,
+    maskSqlComments,
+    trimSqlPreservingTrailingLineComment,
+} from './sqlSplitter/comments';
 import {resolveSqlSyntax} from './sqlSyntax';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
@@ -1086,17 +1090,16 @@ export function updateSortClause(
         const source = currentSortClause ?? '';
         if (!source.trim()) return newTerm;
 
-        const commentMask = maskSqlComments(source, dialectOptions);
+        // A bare `--` at EOF becomes a comment as soon as the new term's
+        // separating space follows it (MySQL), so treat it like a real
+        // trailing comment and break the line first.
+        const endsInLineComment = endsInsideLineComment(source, dialectOptions);
         if (!terms.some((term) => term.active)) {
-            const separator = commentMask.trailingLineCommentAtEnd
-                ? '\n'
-                : /\s$/.test(source)
-                  ? ''
-                  : ' ';
+            const separator = endsInLineComment ? '\n' : /\s$/.test(source) ? '' : ' ';
             return `${source}${separator}${newTerm}`;
         }
 
-        return `${source}${commentMask.trailingLineCommentAtEnd ? '\n, ' : ', '}${newTerm}`;
+        return `${source}${endsInLineComment ? '\n, ' : ', '}${newTerm}`;
     }
 
     if (nextDirection === null) {
