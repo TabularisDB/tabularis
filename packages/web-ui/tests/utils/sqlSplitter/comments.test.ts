@@ -23,10 +23,18 @@ describe('trailing MySQL line comments', () => {
         );
     });
 
-    it('keeps bare -- at EOF and --1 as data', () => {
-        for (const source of ['name ASC --', 'name ASC --1']) {
-            expect(getTrailingLineCommentEnding(source, mysql)).toBeNull();
-            expect(trimSqlPreservingTrailingLineComment(source, mysql)).toBe(source);
-        }
+    it('keeps --1 as subtraction and breaks the line after a bare trailing --', () => {
+        // `--1` is subtraction in MySQL, so nothing follows a comment boundary.
+        const subtraction = 'name ASC --1';
+        expect(getTrailingLineCommentEnding(subtraction, mysql)).toBeNull();
+        expect(trimSqlPreservingTrailingLineComment(subtraction, mysql)).toBe(subtraction);
+
+        // A bare `--` at EOF is subtraction on its own, but SQL appended
+        // directly after it supplies the whitespace that turns it into a
+        // comment (e.g. ` LIMIT 100`). It must get a line break, exactly like a
+        // genuine trailing comment, so the appended SQL stays executable.
+        const bareMarker = 'name ASC --';
+        expect(getTrailingLineCommentEnding(bareMarker, mysql)).toBeNull();
+        expect(trimSqlPreservingTrailingLineComment(bareMarker, mysql)).toBe('name ASC --\n');
     });
 });
