@@ -38,76 +38,98 @@ function detectFormat(text: string): ClipboardFormat {
     return detectDelimitedFormat(text);
 }
 
-/** Score separators by the number of records with the same nonzero field count. */
-function detectDelimitedFormat(text: string): ClipboardFormat {
-    // Keep TSV precedence when the visible separators are genuinely ambiguous.
-    const delimiters = ['\t', ',', ';'];
-    const counts = [0, 0, 0];
-    const frequencies = delimiters.map(() => new Map<number, number>());
-    const scores = [0, 0, 0];
-    const finishRecord = () => {
-        for (let i = 0; i < counts.length; i++) {
-            const count = counts[i];
-            if (count === 0) continue;
-            const frequency = (frequencies[i].get(count) ?? 0) + 1;
-            frequencies[i].set(count, frequency);
-            scores[i] = Math.max(scores[i], frequency);
-            counts[i] = 0;
+type ClipboardDelimiter = '\t' | ',' | ';';
+
+/** Find a closing quote that actually ends a field for this candidate delimiter. */
+function quotedFieldEnd(
+    input: string,
+    start: number,
+    delimiter: ClipboardDelimiter,
+): number | null {
+    for (let i = start + 1; i < input.length; i++) {
+        if (input[i] !== '"') continue;
+        if (input[i + 1] === '"') {
+            i++;
+            continue;
         }
+        let after = i + 1;
+        if (delimiter !== '\t') {
+            while (input[after] === ' ') after++;
+        }
+        const next = input[after];
+        return next === undefined || next === delimiter || next === '\n' || next === '\r'
+            ? i + 1
+            : null;
+    }
+    return null;
+}
+
+function scanDelimiterEvidence(text: string, delimiter: ClipboardDelimiter) {
+    const frequencies = new Map<number, number>();
+    let firstCount: number | undefined;
+    let outsideTabs = 0;
+    let count = 0;
+    let score = 0;
+    let hasContent = false;
+    const finishRecord = () => {
+        if (hasContent || count > 0) firstCount ??= count;
+        if (count > 0) {
+            const frequency = (frequencies.get(count) ?? 0) + 1;
+            frequencies.set(count, frequency);
+            score = Math.max(score, frequency);
+        }
+        count = 0;
+        hasContent = false;
     };
 
-    let inQuotes = false;
     let atFieldStart = true;
     for (let i = 0; i < text.length; i++) {
         const ch = text[i];
-        if (ch === '"' && (inQuotes || atFieldStart)) {
-            if (inQuotes && text[i + 1] === '"') i++;
-            else inQuotes = !inQuotes;
+        const end = ch === '"' && atFieldStart ? quotedFieldEnd(text, i, delimiter) : null;
+        if (end !== null) {
+            i = end - 1;
             atFieldStart = false;
-        } else if (!inQuotes) {
-            const index = delimiters.indexOf(ch);
-            if (index !== -1) {
-                counts[index]++;
-                atFieldStart = true;
-            } else if (ch === '\r' || ch === '\n') {
-                if (ch === '\r' && text[i + 1] === '\n') i++;
-                finishRecord();
-                atFieldStart = true;
-            } else if (ch !== ' ' && ch !== '\uFEFF') {
-                atFieldStart = false;
-            }
+            hasContent = true;
+            continue;
+        }
+        if (ch === '\t') outsideTabs++;
+        if (ch === delimiter) {
+            count++;
+            atFieldStart = true;
+        } else if (ch === '\r' || ch === '\n') {
+            if (ch === '\r' && text[i + 1] === '\n') i++;
+            finishRecord();
+            atFieldStart = true;
+        } else if (delimiter === '\t' || (ch !== ' ' && ch !== '\uFEFF')) {
+            hasContent = true;
+            atFieldStart = false;
         }
     }
     finishRecord();
-
-    const csvScore = Math.max(scores[1], scores[2]);
-    if (scores[0] > 0 && scores[0] >= csvScore) return 'tsv';
-    return csvScore > 0 ? 'csv' : 'unknown';
+    return {firstCount: firstCount ?? 0, outsideTabs, score};
 }
 
-/**
- * Where a quoted TSV field that starts at `start` (on its opening quote) ends, and its
- * text. Spreadsheets quote a copied cell that holds a tab, a line break or a quote and
- * double the quotes inside, so a field is quoted only when its closing quote is
- * followed by a tab, a line break or the end. Returns null otherwise, and the quote is
- * then plain text (`5"`, `"quoted" text`).
- */
+function detectDelimitedFormat(text: string): ClipboardFormat {
+    const hasCsvSeparator = text.includes(',') || text.includes(';');
+    if (!text.includes('\t')) return hasCsvSeparator ? 'csv' : 'unknown';
+    if (!hasCsvSeparator) return 'tsv';
+
+    const comma = scanDelimiterEvidence(text, ',');
+    const semicolon = scanDelimiterEvidence(text, ';');
+    const csv = semicolon.firstCount > comma.firstCount ? semicolon : comma;
+    if (csv.score > 0 && csv.outsideTabs === 0) return 'csv';
+
+    // A TSV header remains evidence even when later records omit trailing cells.
+    const tsv = scanDelimiterEvidence(text, '\t');
+    if (tsv.firstCount > 0) return 'tsv';
+    if (csv.firstCount > 0 && csv.score > Math.max(1, tsv.score)) return 'csv';
+    // Preserve quoted single-column spreadsheet copies and literal unmatched quotes.
+    return 'tsv';
+}
+
 function readQuotedTsvField(input: string, start: number): {end: number; text: string} | null {
-    let text = '';
-    for (let i = start + 1; i < input.length; i++) {
-        if (input[i] !== '"') {
-            text += input[i];
-        } else if (input[i + 1] === '"') {
-            text += '"';
-            i++;
-        } else {
-            const next = input[i + 1];
-            const closesField =
-                next === undefined || next === '\t' || next === '\n' || next === '\r';
-            return closesField ? {end: i + 1, text} : null;
-        }
-    }
-    return null;
+    const end = quotedFieldEnd(input, start, '\t');
+    return end === null ? null : {end, text: input.slice(start + 1, end - 1).replace(/""/g, '"')};
 }
 
 function parseTsv(text: string): string[][] {
