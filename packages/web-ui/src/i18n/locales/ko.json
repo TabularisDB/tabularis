@@ -1601,8 +1601,6 @@
     "k8sPort": "컨테이너 포트",
     "k8sResourceName": "리소스 이름",
     "k8sResourceType": "리소스 종류",
-    "k8sResourceTypePod": "Pod",
-    "k8sResourceTypeService": "Service",
     "k8sSelectType": "종류 선택...",
     "manageK8s": "관리",
     "noK8sConnections": "저장된 연결이 없습니다 — 아래에서 새로 만드세요",
@@ -3458,6 +3456,9 @@
     "resourceType": "리소스 종류",
     "resourceTypeService": "Service",
     "resourceTypePod": "Pod",
+    "resourceTypeDeployment": "Deployment",
+    "resourceTypeReplicaSet": "ReplicaSet",
+    "resourceTypeStatefulSet": "StatefulSet",
     "resourceName": "리소스 이름",
     "chooseResource": "리소스 선택...",
     "port": "컨테이너 포트",
@@ -3468,7 +3469,7 @@
       "nameRequired": "연결 이름은 필수입니다",
       "contextRequired": "Kubernetes 컨텍스트는 필수입니다",
       "namespaceRequired": "네임스페이스는 필수입니다",
-      "resourceTypeInvalid": "리소스 종류는 \"service\" 또는 \"pod\"여야 합니다",
+      "resourceTypeInvalid": "지원되는 리소스 종류가 필요합니다",
       "resourceNameRequired": "리소스 이름은 필수입니다",
       "portInvalid": "포트는 1에서 65535 사이여야 합니다"
     }

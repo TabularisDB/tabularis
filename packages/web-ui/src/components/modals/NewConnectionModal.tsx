@@ -62,6 +62,7 @@ import {
     type K8sCommandOptions,
     type K8sConnection,
 } from '@/utils/k8s';
+import {isK8sResourceType, K8S_RESOURCE_TYPES} from '@/utils/k8sResourceTypes';
 import {resolveSsmDocument, testSsmConnection} from '@/utils/ssm';
 import {useK8sPathOverrides} from '@/hooks/useK8sPathOverrides';
 import {useLatestAsync} from '@/hooks/useLatestAsync';
@@ -1290,10 +1291,7 @@ export const NewConnectionModal = ({
             errorKey = 'k8sConnections.errors.contextRequired';
         } else if (!formData.k8s_namespace) {
             errorKey = 'k8sConnections.errors.namespaceRequired';
-        } else if (
-            formData.k8s_resource_type !== 'service' &&
-            formData.k8s_resource_type !== 'pod'
-        ) {
+        } else if (!isK8sResourceType(formData.k8s_resource_type)) {
             errorKey = 'k8sConnections.errors.resourceTypeInvalid';
         } else if (!formData.k8s_resource_name) {
             errorKey = 'k8sConnections.errors.resourceNameRequired';
@@ -4964,14 +4962,15 @@ export const NewConnectionModal = ({
                                     </label>
                                     <Select
                                         value={formData.k8s_resource_type || null}
-                                        options={['service', 'pod']}
+                                        options={[...K8S_RESOURCE_TYPES]}
                                         labels={{
-                                            service: t('newConnection.k8sResourceTypeService', {
-                                                defaultValue: 'Service',
-                                            }),
-                                            pod: t('newConnection.k8sResourceTypePod', {
-                                                defaultValue: 'Pod',
-                                            }),
+                                            service: t('k8sConnections.resourceTypeService'),
+                                            pod: t('k8sConnections.resourceTypePod'),
+                                            deployment: t('k8sConnections.resourceTypeDeployment'),
+                                            replicaset: t('k8sConnections.resourceTypeReplicaSet'),
+                                            statefulset: t(
+                                                'k8sConnections.resourceTypeStatefulSet',
+                                            ),
                                         }}
                                         onChange={handleInlineResourceTypeChange}
                                         placeholder={t('newConnection.k8sSelectType', {
