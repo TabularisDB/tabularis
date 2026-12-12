@@ -44,6 +44,38 @@ describe('detectFormat', () => {
         ]);
     });
 
+    it('keeps an unmatched leading quote as text in pasted TSV', () => {
+        const text = '"Bob\t30\nAlice\t25';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('tsv');
+        expect(result.rows).toEqual([
+            ['"Bob', '30'],
+            ['Alice', '25'],
+        ]);
+    });
+
+    it('preserves a single quoted TSV column with tabs and line breaks', () => {
+        // A comma in a quoted value must not make a single-column paste into CSV.
+        const text = 'note\n"a, b\tc\nd"\n"e\tf"';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('tsv');
+        expect(result.rows).toEqual([['a, b\tc\nd'], ['e\tf']]);
+        expect(reParseWithHeaderOption(text, false, result).rows).toEqual([
+            ['note'],
+            ...result.rows,
+        ]);
+    });
+
+    it('keeps ragged TSV records with more commas than matching tab counts', () => {
+        const result = parseClipboardText('id\tnote\tcountry\n1\tx,a\n2\ty,b\n3\tz,c\tFR');
+        expect(result.format).toBe('tsv');
+        expect(result.rows).toEqual([
+            ['1', 'x,a', ''],
+            ['2', 'y,b', ''],
+            ['3', 'z,c', 'FR'],
+        ]);
+    });
+
     it('prefers consistent record widths over a stray unquoted tab', () => {
         const result = parseClipboardText('id,note\n1,a\tb\n2,plain');
         expect(result.format).toBe('csv');
