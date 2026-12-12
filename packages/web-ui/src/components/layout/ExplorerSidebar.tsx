@@ -417,8 +417,15 @@ export const ExplorerSidebar = ({
     const [historyQueryTarget, setHistoryQueryTarget] = useState<SavedQuery | null>(null);
     const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
 
+    const canExportSavedQueries = (toExport: readonly SavedQuery[]) =>
+        Boolean(
+            activeConnectionId &&
+            toExport.length > 0 &&
+            toExport.every((query) => query.connection_id === activeConnectionId),
+        );
     const exportSavedQueries = async (toExport: SavedQuery[], title: string) => {
-        if (toExport.length === 0) return;
+        // Loading or a failed refresh can leave the previous connection's rows visible.
+        if (!canExportSavedQueries(toExport)) return;
         try {
             const syntax = resolveSqlSyntax(
                 activeCapabilities ?? allDrivers.find((driver) => driver.id === activeDriver),
@@ -1862,7 +1869,9 @@ export const ExplorerSidebar = ({
                                                     type="button"
                                                     title={t('sidebar.exportFolder')}
                                                     aria-label={`${t('sidebar.exportFolder')}: ${folder.name}`}
-                                                    disabled={allFolderQueries.length === 0}
+                                                    disabled={
+                                                        !canExportSavedQueries(allFolderQueries)
+                                                    }
                                                     onClick={() =>
                                                         void exportSavedQueries(
                                                             allFolderQueries,
@@ -1952,7 +1961,7 @@ export const ExplorerSidebar = ({
                                                 type="button"
                                                 title={t('sidebar.exportAllQueries')}
                                                 aria-label={t('sidebar.exportAllQueries')}
-                                                disabled={queries.length === 0}
+                                                disabled={!canExportSavedQueries(sorted)}
                                                 onClick={() =>
                                                     void exportSavedQueries(
                                                         sorted,

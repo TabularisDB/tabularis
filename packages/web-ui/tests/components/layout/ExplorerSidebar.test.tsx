@@ -1315,6 +1315,26 @@ describe('ExplorerSidebar — saved query actions', () => {
             expect(screen.getByText('Cleanup')).toBeTruthy();
         });
 
+        it('allows exporting only queries owned by the active connection', () => {
+            renderWithFolders();
+            expect(screen.getByLabelText('sidebar.exportAllQueries')).toBeEnabled();
+            expect(screen.getByLabelText('sidebar.exportFolder: Reports')).toBeEnabled();
+        });
+
+        it('blocks both export actions while the previous connection’s queries are still visible', () => {
+            const database = useDatabase();
+            vi.mocked(useDatabase).mockReturnValue({
+                ...database,
+                activeConnectionId: 'other',
+                activeCapabilities: {...database.activeCapabilities, sql_dialect: 'mysql'},
+                connectionDataMap: {...database.connectionDataMap, other: {}},
+            } as ReturnType<typeof useDatabase>);
+            renderWithFolders();
+            expect(screen.getByText('Monthly')).toBeInTheDocument();
+            expect(screen.getByLabelText('sidebar.exportAllQueries')).toBeDisabled();
+            expect(screen.getByLabelText('sidebar.exportFolder: Reports')).toBeDisabled();
+        });
+
         it('collapses and expands a folder', () => {
             renderWithFolders();
             fireEvent.click(screen.getByRole('button', {name: /^Reports/, expanded: true}));

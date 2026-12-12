@@ -75,6 +75,9 @@ describe('savedQueryExport', () => {
             ['SELECT 1 # note', 'SELECT 1 # note\n;'],
             ['SELECT 1 # note;', 'SELECT 1 # note;\n;'],
             ['SELECT 1; # note', 'SELECT 1; # note'],
+            ['SELECT 1 -- \r\n', 'SELECT 1 --\n;'],
+            ['SELECT 1; -- ', 'SELECT 1; --'],
+            ['SELECT 1--1', 'SELECT 1--1;'],
         ])('preserves MySQL statement boundaries for %s', (sql, expected) => {
             const out = formatSavedQueriesAsSql(
                 [makeQuery({name: 'One', sql}), makeQuery({name: 'Two', sql: 'SELECT 2'})],

@@ -10,9 +10,12 @@ function toCommentValue(value: string): string {
 }
 
 function formatStatement(sql: string, options: DialectOptions): string {
-    const trimmed = sql.trim();
-    const comments = maskSqlComments(trimmed, options);
-    if (comments.trailingLineCommentAtEnd) {
+    const source = sql.trimStart();
+    const trimmed = source.trimEnd();
+    // MySQL recognizes `--` as a comment only when followed by whitespace.
+    const comments = maskSqlComments(source, options);
+    const lastLineComment = comments.lineCommentSpans.at(-1);
+    if (lastLineComment && lastLineComment.end >= trimmed.length) {
         // A semicolon inside the comment is not a terminator; preserve the comment text.
         return comments.text.trimEnd().endsWith(';') ? trimmed : `${trimmed}\n;`;
     }
