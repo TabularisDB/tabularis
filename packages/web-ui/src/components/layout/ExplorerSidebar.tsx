@@ -64,6 +64,7 @@ import {useToast} from '@/hooks/useToast';
 import {getSavedQueryCopyName} from '@/utils/savedQueryNames';
 import {getSavedQueryExportFileName} from '@/utils/sqlFile';
 import {formatSavedQueriesAsSql} from '@/utils/savedQueryExport';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useSettings} from '@/hooks/useSettings';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -416,11 +417,21 @@ export const ExplorerSidebar = ({
     const [historyQueryTarget, setHistoryQueryTarget] = useState<SavedQuery | null>(null);
     const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
 
+    const canExportSavedQueries = (toExport: readonly SavedQuery[]) =>
+        Boolean(
+            activeConnectionId &&
+            toExport.length > 0 &&
+            toExport.every((query) => query.connection_id === activeConnectionId),
+        );
     const exportSavedQueries = async (toExport: SavedQuery[], title: string) => {
-        if (toExport.length === 0) return;
+        // Loading or a failed refresh can leave the previous connection's rows visible.
+        if (!canExportSavedQueries(toExport)) return;
         try {
+            const syntax = resolveSqlSyntax(
+                activeCapabilities ?? allDrivers.find((driver) => driver.id === activeDriver),
+            );
             const saved = await saveSqlFile(platform, client, {
-                query: formatSavedQueriesAsSql(toExport, folders),
+                query: formatSavedQueriesAsSql(toExport, folders, syntax),
                 title,
                 saveAs: true,
                 filters: [{name: t('editor.sqlFileFilter'), extensions: ['sql', 'psql', 'pgsql']}],
@@ -1858,7 +1869,9 @@ export const ExplorerSidebar = ({
                                                     type="button"
                                                     title={t('sidebar.exportFolder')}
                                                     aria-label={`${t('sidebar.exportFolder')}: ${folder.name}`}
-                                                    disabled={allFolderQueries.length === 0}
+                                                    disabled={
+                                                        !canExportSavedQueries(allFolderQueries)
+                                                    }
                                                     onClick={() =>
                                                         void exportSavedQueries(
                                                             allFolderQueries,
@@ -1948,7 +1961,7 @@ export const ExplorerSidebar = ({
                                                 type="button"
                                                 title={t('sidebar.exportAllQueries')}
                                                 aria-label={t('sidebar.exportAllQueries')}
-                                                disabled={queries.length === 0}
+                                                disabled={!canExportSavedQueries(sorted)}
                                                 onClick={() =>
                                                     void exportSavedQueries(
                                                         sorted,

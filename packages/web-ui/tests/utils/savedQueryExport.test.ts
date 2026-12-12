@@ -1,5 +1,7 @@
 import {describe, it, expect} from 'vitest';
 import {formatSavedQueriesAsSql} from '@/utils/savedQueryExport';
+import {splitQueries} from '@/utils/sqlSplitter';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import type {SavedQuery, SavedQueryFolder} from '@/contexts/SavedQueriesContext';
 
 const makeQuery = (overrides: Partial<SavedQuery>): SavedQuery => ({
@@ -67,6 +69,45 @@ describe('savedQueryExport', () => {
         it('puts the terminator on its own line after a trailing line comment', () => {
             const out = formatSavedQueriesAsSql([makeQuery({sql: 'SELECT 1 -- note'})], folders);
             expect(out).toBe('-- Name: Query\nSELECT 1 -- note\n;\n');
+        });
+
+        it.each([
+            ['SELECT 1 # note', 'SELECT 1 # note\n;'],
+            ['SELECT 1 # note;', 'SELECT 1 # note;\n;'],
+            ['SELECT 1; # note', 'SELECT 1; # note'],
+            ['SELECT 1 -- \r\n', 'SELECT 1 --\n;'],
+            ['SELECT 1; -- ', 'SELECT 1; --'],
+            ['SELECT 1--1', 'SELECT 1--1;'],
+        ])('preserves MySQL statement boundaries for %s', (sql, expected) => {
+            const out = formatSavedQueriesAsSql(
+                [makeQuery({name: 'One', sql}), makeQuery({name: 'Two', sql: 'SELECT 2'})],
+                folders,
+                'mysql',
+            );
+            expect(out).toBe(`-- Name: One\n${expected}\n\n-- Name: Two\nSELECT 2;\n`);
+            expect(splitQueries(out, 'mysql')).toHaveLength(2);
+        });
+
+        it('does not mistake a quoted hash or a Postgres operator for a comment', () => {
+            expect(
+                formatSavedQueriesAsSql([makeQuery({sql: "SELECT '#'"})], folders, 'mysql'),
+            ).toBe("-- Name: Query\nSELECT '#';\n");
+            expect(
+                formatSavedQueriesAsSql([makeQuery({sql: 'SELECT 5 # 3'})], folders, 'postgres'),
+            ).toBe('-- Name: Query\nSELECT 5 # 3;\n');
+        });
+
+        it('uses the hash comment capability of a plugin driver', () => {
+            const syntax = resolveSqlSyntax({
+                sql_dialect: 'generic',
+                sql_syntax: {hash_comments: true},
+            });
+            const out = formatSavedQueriesAsSql(
+                [makeQuery({sql: 'SELECT 1 # note'})],
+                folders,
+                syntax,
+            );
+            expect(out).toBe('-- Name: Query\nSELECT 1 # note\n;\n');
         });
 
         it('puts the terminator on its own line after an unterminated block comment', () => {
