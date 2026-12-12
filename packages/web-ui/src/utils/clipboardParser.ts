@@ -1,3 +1,5 @@
+import {parseTree, type Node, type ParseError} from 'jsonc-parser';
+
 export type ClipboardFormat = 'tsv' | 'csv' | 'json-array' | 'markdown-table' | 'xlsx' | 'unknown';
 
 export type InferredSqlType =
@@ -155,32 +157,42 @@ function parseCsv(text: string): string[][] {
     return rows;
 }
 
+function jsonRowFields(row: Node): Record<string, Node> {
+    const children = row.children ?? [];
+    if (row.type === 'array') {
+        return Object.fromEntries(children.map((cell, index) => [String(index), cell]));
+    }
+    const entries: [string, Node][] = [];
+    for (const property of children) {
+        const [name, value] = property.children ?? [];
+        if (typeof name?.value === 'string' && value) entries.push([name.value, value]);
+    }
+    return Object.fromEntries(entries);
+}
+
 function parseJsonArray(text: string): {headers: string[]; rows: string[][]} | null {
     try {
-        const parsed = JSON.parse(text.trim());
-        const arr = Array.isArray(parsed) ? parsed : [parsed];
-        if (arr.length === 0 || typeof arr[0] !== 'object') return null;
-        // Every key of every object, in order of first appearance: exports
-        // often leave out a key whose value is null, so the first object alone
-        // can miss columns that later objects have.
-        const headers = [
-            ...new Set(
-                arr.flatMap((obj: unknown) =>
-                    obj !== null && typeof obj === 'object' ? Object.keys(obj) : [],
-                ),
-            ),
-        ];
-        const rows = arr.map((obj: Record<string, unknown> | null) =>
-            headers.map((h) => {
-                // Only the object's own keys: a missing `constructor` or
-                // `toString` must not read the inherited Object.prototype value.
-                const v =
-                    obj !== null && typeof obj === 'object' && Object.hasOwn(obj, h)
-                        ? obj[h]
-                        : undefined;
-                if (v === null || v === undefined) return '';
-                if (typeof v === 'object') return JSON.stringify(v);
-                return String(v);
+        const source = text.trim();
+        const errors: ParseError[] = [];
+        const root = parseTree(source, errors, {disallowComments: true});
+        if (!root || errors.length > 0) return null;
+
+        const nodes = root.type === 'array' ? (root.children ?? []) : [root];
+        const first = nodes[0]?.type;
+        if (first !== 'array' && first !== 'object' && first !== 'null') return null;
+
+        // Include keys from every row: some JSON exports omit null fields.
+        const fields = nodes.map(jsonRowFields);
+        const headers = [...new Set(fields.flatMap((row) => Object.keys(row)))];
+        const rows = fields.map((row) =>
+            headers.map((header) => {
+                if (!Object.hasOwn(row, header)) return '';
+                const cell = row[header];
+                if (cell.type === 'null') return '';
+                if (cell.type === 'string') return String(cell.value);
+                // Preserve the original numeric tokens, including those nested
+                // inside JSON cells. A JS Number can already have lost digits.
+                return source.slice(cell.offset, cell.offset + cell.length);
             }),
         );
         return {headers, rows};

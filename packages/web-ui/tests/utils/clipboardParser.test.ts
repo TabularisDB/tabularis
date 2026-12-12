@@ -83,6 +83,36 @@ describe('JSON parsing', () => {
         ]);
     });
 
+    it('keeps numeric cell text exact across the safe-integer boundary', () => {
+        const text = `[
+            {"id":9007199254740991,"amount":1.25},
+            {"id":9007199254740993,"amount":1.0000000000000001},
+            {"id":-9223372036854775808,"amount":null},
+            {"id":"9007199254740993","amount":0.5}
+        ]`;
+        const result = parseClipboardText(text);
+        expect(result.rows).toEqual([
+            ['9007199254740991', '1.25'],
+            ['9007199254740993', '1.0000000000000001'],
+            ['-9223372036854775808', ''],
+            ['9007199254740993', '0.5'],
+        ]);
+        expect(result.inferredColumns[0].sqlType).toBe('INTEGER');
+        expect(reParseWithHeaderOption(text, true, result).rows).toEqual(result.rows);
+    });
+
+    it('does not round numbers nested inside object and array cells', () => {
+        const text = `{"meta":{"id":9007199254740993}, "ids":[-9007199254740993, true]}`;
+        expect(parseClipboardText(text, 'json-array').rows).toEqual([
+            ['{"id":9007199254740993}', '[-9007199254740993, true]'],
+        ]);
+    });
+
+    it('does not accept comments or trailing commas in a JSON file', () => {
+        expect(parseClipboardText('[{"id":1,}]', 'json-array').rows).toEqual([]);
+        expect(parseClipboardText('[/* comment */{"id":1}]', 'json-array').rows).toEqual([]);
+    });
+
     it('handles single JSON object', () => {
         const result = parseClipboardText('{"name":"Alice","age":30}');
         expect(result.headers).toEqual(['name', 'age']);
