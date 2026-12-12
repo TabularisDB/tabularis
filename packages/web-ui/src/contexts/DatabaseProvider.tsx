@@ -38,6 +38,9 @@ import type {TypedCommandCaller} from '@/api/contract';
 /** Label of the main window; Tauri defaults to this when none is configured. */
 const MAIN_WINDOW_LABEL = 'main';
 
+const defaultChoiceKey = (connectionId: string, database?: string) =>
+    database ? `${connectionId}::${database}` : connectionId;
+
 /**
  * Routine metadata is optional for the object explorer. A server-side metadata
  * failure must not prevent tables and views from loading or trigger an endless
@@ -140,6 +143,9 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
     openConnectionIdsRef.current = openConnectionIds;
     const connectionDataMapRef = useRef(connectionDataMap);
     connectionDataMapRef.current = connectionDataMap;
+    // Bumped when the user sets or clears a default, so a schema-selection
+    // save that started earlier cannot persist over that choice.
+    const defaultChoiceRevisionRef = useRef<Record<string, number>>({});
     const connectionAttemptsRef = useRef(new Map<string, symbol>());
     const prevActiveExtRef = useRef<string[] | undefined>(undefined);
 
@@ -229,6 +235,19 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             }));
         },
         [],
+    );
+
+    const persistSchemaPreference = useCallback(
+        (connectionId: string, schema: string | null, database?: string) => {
+            client
+                .call('set_schema_preference', {
+                    connectionId,
+                    schema: schema ?? '',
+                    ...(database ? {database} : {}),
+                })
+                .catch((e) => console.error('Failed to persist default schema:', e));
+        },
+        [client],
     );
 
     /**
@@ -885,6 +904,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 selectedSchemas: newSchemas,
                 needsSchemaSelection: false,
             });
+            const seenDefault = defaultChoiceRevisionRef.current[defaultChoiceKey(connId)] ?? 0;
 
             try {
                 await client.call('set_selected_schemas', {
@@ -905,14 +925,22 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             if (!currentData.activeSchema || !newSchemas.includes(currentData.activeSchema)) {
                 const nextSchema = newSchemas[0] || null;
                 updateConnectionData(connId, {activeSchema: nextSchema});
-                if (nextSchema) {
-                    client
-                        .call('set_schema_preference', {connectionId: connId, schema: nextSchema})
-                        .catch(() => {});
+                if (
+                    (defaultChoiceRevisionRef.current[defaultChoiceKey(connId)] ?? 0) ===
+                    seenDefault
+                ) {
+                    persistSchemaPreference(connId, nextSchema);
                 }
             }
         },
-        [client, activeConnectionId, connectionDataMap, updateConnectionData, loadSchemaData],
+        [
+            client,
+            activeConnectionId,
+            connectionDataMap,
+            updateConnectionData,
+            loadSchemaData,
+            persistSchemaPreference,
+        ],
     );
 
     const refreshSchemas = useCallback(
@@ -1173,6 +1201,8 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 needsSchemaSelection: false,
                 activeSchema: nextSchema,
             });
+            const seenDefault =
+                defaultChoiceRevisionRef.current[defaultChoiceKey(connId, database)] ?? 0;
 
             try {
                 await client.call('set_selected_schemas', {
@@ -1191,14 +1221,12 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 }
             }
 
-            if (activeSchemaNeedsChange && nextSchema) {
-                client
-                    .call('set_schema_preference', {
-                        connectionId: connId,
-                        schema: nextSchema,
-                        database,
-                    })
-                    .catch(() => {});
+            if (
+                activeSchemaNeedsChange &&
+                (defaultChoiceRevisionRef.current[defaultChoiceKey(connId, database)] ?? 0) ===
+                    seenDefault
+            ) {
+                persistSchemaPreference(connId, nextSchema, database);
             }
         },
         [
@@ -1207,6 +1235,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             connectionDataMap,
             updateNestedDatabaseData,
             loadNestedSchemaData,
+            persistSchemaPreference,
         ],
     );
 
@@ -1360,13 +1389,21 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 ),
             );
 
+            const activeStillListed =
+                !!currentData.activeSchema && newDatabases.includes(currentData.activeSchema);
             updateConnectionData(connId, {
                 selectedDatabases: newDatabases,
                 databaseDataMap: prunedDataMap,
                 // Picking an explicit subset persists it and leaves "all databases"
                 // mode; the connection modal is the way back.
                 allDatabasesMode: false,
+                // A default database that left Manage Databases must not stay the
+                // database unqualified queries run against.
+                activeSchema: activeStillListed ? currentData.activeSchema : null,
             });
+            if (currentData.activeSchema && !activeStillListed) {
+                persistSchemaPreference(connId, null);
+            }
 
             if (newDatabases.length > 0) {
                 client
@@ -1391,6 +1428,33 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             updateConnectionData,
             loadDatabaseData,
             loadNestedSchemas,
+            persistSchemaPreference,
+        ],
+    );
+
+    const setDefaultDatabase = useCallback(
+        (name: string | null, database?: string, targetConnectionId?: string) => {
+            const connId = targetConnectionId ?? activeConnectionId;
+            if (!connId) return;
+            if (!connectionDataMap[connId]) return;
+
+            const choiceKey = defaultChoiceKey(connId, database);
+            defaultChoiceRevisionRef.current[choiceKey] =
+                (defaultChoiceRevisionRef.current[choiceKey] ?? 0) + 1;
+
+            if (database) {
+                updateNestedDatabaseData(connId, database, {activeSchema: name});
+            } else {
+                updateConnectionData(connId, {activeSchema: name});
+            }
+            persistSchemaPreference(connId, name, database);
+        },
+        [
+            activeConnectionId,
+            connectionDataMap,
+            persistSchemaPreference,
+            updateConnectionData,
+            updateNestedDatabaseData,
         ],
     );
 
@@ -1633,16 +1697,31 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                     }
                 }
 
+                // A lone database is the default: the tree expands it, and leaving it
+                // collapsed would put its tables one click further away than the flat
+                // single-database layout this replaces. A saved preference wins when
+                // it is still in the sidebar. A preference for a database that was
+                // deselected is dropped, so reconnecting does not keep resolving
+                // unqualified names there.
+                let defaultDatabase: string | null =
+                    dbList.length === 1 && firstDb ? firstDb : null;
+                try {
+                    const saved = await client.call('get_schema_preference', {connectionId});
+                    if (saved && dbList.includes(saved)) {
+                        defaultDatabase = saved;
+                    } else if (saved) {
+                        persistSchemaPreference(connectionId, defaultDatabase);
+                    }
+                } catch {
+                    // No saved default database yet.
+                }
+
                 updateCurrentConnection(connectionId, {
                     selectedDatabases: dbList,
                     databaseDataMap: initialDbMap,
                     allDatabasesMode,
                     ...(allDatabasesMode ? {databaseName: firstDb} : {}),
-                    // A lone database has nothing to choose between, so mark it active:
-                    // the tree expands the active database, and leaving it collapsed
-                    // would put its tables one click further away than the flat
-                    // single-database layout this replaces.
-                    ...(dbList.length === 1 ? {activeSchema: firstDb} : {}),
+                    activeSchema: defaultDatabase,
                     isLoadingTables: false,
                     isLoadingViews: false,
                     isLoadingRoutines: false,
@@ -2601,6 +2680,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 loadDatabaseData,
                 refreshDatabaseData,
                 setSelectedDatabases,
+                setDefaultDatabase,
                 loadNestedSchemas,
                 setSelectedSchemasForDatabase,
                 loadNestedSchemaData,

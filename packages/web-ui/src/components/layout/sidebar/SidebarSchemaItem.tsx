@@ -12,6 +12,8 @@ import {
     X,
 } from 'lucide-react';
 import {Accordion} from './Accordion';
+import {DefaultDatabaseButton} from './DefaultDatabaseButton';
+import {defaultDatabaseNameClass} from './defaultDatabaseName';
 import {MetadataErrorIndicator} from './MetadataErrorIndicator';
 import {SidebarTableItem} from './SidebarTableItem';
 import {TableFilterInput} from './TableFilterInput';
@@ -80,6 +82,8 @@ interface SidebarSchemaItemProps {
     onCreateTrigger: (schema: string) => void;
     /** Omitted when the driver cannot manage routines. */
     onCreateRoutine?: (e: React.MouseEvent, schema: string) => void;
+    /** Sets or clears this schema as the default for its database. */
+    onSetDefaultSchema?: (schema: string | null) => void;
     showTriggers?: boolean;
     refreshingMatView?: string | null;
 }
@@ -113,6 +117,7 @@ export const SidebarSchemaItem = ({
     onCreateView,
     onCreateTrigger,
     onCreateRoutine,
+    onSetDefaultSchema,
     showTriggers = false,
     refreshingMatView = null,
 }: SidebarSchemaItemProps) => {
@@ -187,6 +192,7 @@ export const SidebarSchemaItem = ({
     const itemCount = isLoaded
         ? formatObjectCount(tables.length, views.length, routines.length, triggers.length)
         : '';
+    const isDefaultSchema = activeSchema === schemaName;
 
     // Pinned objects that still exist, filtered like the table list (#1306). The same
     // items render in the Pinned group and in their regular lists.
@@ -260,6 +266,14 @@ export const SidebarSchemaItem = ({
                 className="flex items-center justify-between px-2 py-1.5 group/schema cursor-pointer hover:bg-surface-secondary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
                 onClick={handleToggle}
                 onKeyDown={(event) => onActivationKey(handleToggle)(event)}
+                onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onContextMenu(event, 'schema', schemaName, schemaName, {
+                        schema: schemaName,
+                        ...(database ? {database} : {}),
+                    });
+                }}
             >
                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
                     {isExpanded ? (
@@ -275,39 +289,50 @@ export const SidebarSchemaItem = ({
                                 : 'text-muted group-hover/schema:text-accent shrink-0'
                         }
                     />
-                    <span className="text-sm font-medium text-secondary truncate">
-                        {schemaName}
-                    </span>
+                    <span className={defaultDatabaseNameClass(isDefaultSchema)}>{schemaName}</span>
                     {isLoaded && (
                         <span className="ml-auto text-[10px] text-muted opacity-60 shrink-0">
                             {itemCount}
                         </span>
                     )}
                 </div>
-                {isExpanded && (
-                    <div className="flex items-center opacity-0 group-hover/schema:opacity-100 ml-1 mr-3">
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onNewConsole(schemaName, database);
-                            }}
-                            className="p-0.5 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors mr-0.5"
-                            title={t('sidebar.newConsole')}
-                            aria-label={t('sidebar.newConsole')}
-                        >
-                            <FileCode size={12} />
-                        </button>
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                onRefreshSchema(schemaName);
-                            }}
-                            className="p-0.5 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors"
-                            title={t('sidebar.refreshTables') || 'Refresh'}
-                            aria-label={t('sidebar.refreshTables') || 'Refresh'}
-                        >
-                            <RefreshCw size={12} />
-                        </button>
+                {(onSetDefaultSchema || isExpanded) && (
+                    <div className="flex items-center ml-1 mr-3">
+                        {onSetDefaultSchema && (
+                            <DefaultDatabaseButton
+                                isDefault={isDefaultSchema}
+                                target="schema"
+                                onToggle={() =>
+                                    onSetDefaultSchema(isDefaultSchema ? null : schemaName)
+                                }
+                            />
+                        )}
+                        {isExpanded && (
+                            <div className="flex items-center opacity-0 group-hover/schema:opacity-100">
+                                <button
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onNewConsole(schemaName, database);
+                                    }}
+                                    className="p-0.5 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors mr-0.5"
+                                    title={t('sidebar.newConsole')}
+                                    aria-label={t('sidebar.newConsole')}
+                                >
+                                    <FileCode size={12} />
+                                </button>
+                                <button
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onRefreshSchema(schemaName);
+                                    }}
+                                    className="p-0.5 rounded hover:bg-surface-secondary text-muted hover:text-primary transition-colors"
+                                    title={t('sidebar.refreshTables') || 'Refresh'}
+                                    aria-label={t('sidebar.refreshTables') || 'Refresh'}
+                                >
+                                    <RefreshCw size={12} />
+                                </button>
+                            </div>
+                        )}
                     </div>
                 )}
             </div>

@@ -162,6 +162,7 @@ import {
     isSchemaBasedMultiDb,
     usesMultiDatabaseLayout,
     reconcileDatabaseSelection,
+    selectFlatMultiDbTabDatabase,
 } from '@/utils/database';
 import {
     supportsManageTables,
@@ -243,6 +244,7 @@ export const ExplorerSidebar = ({
         needsSchemaSelection,
         selectedDatabases,
         setSelectedDatabases,
+        setDefaultDatabase,
         refreshDatabaseSelection,
         databaseDataMap,
         loadDatabaseData,
@@ -257,7 +259,8 @@ export const ExplorerSidebar = ({
         connect,
     } = useDatabase();
     const {allDrivers} = useDrivers();
-    const {tabs, openNotebook, updateTab, closeTab, addTab, setActiveTabId} = useEditor();
+    const {tabs, activeTab, openNotebook, updateTab, closeTab, addTab, setActiveTabId} =
+        useEditor();
 
     // Opens (or focuses) the users & privileges tab of the active connection.
     const openUserManagement = () => {
@@ -1021,6 +1024,48 @@ export const ExplorerSidebar = ({
 
     const handleTriggerDoubleClick = (trigger: TriggerInfo, schema?: string) => {
         objectNavigation?.openTriggerDefinition(trigger, schema);
+    };
+
+    const schemaMenuDatabase = (data: ContextMenuData | undefined): string | undefined => {
+        if (!data || !('database' in data) || typeof data.database !== 'string') return undefined;
+        return data.database;
+    };
+
+    const currentDefaultSchema = (database?: string) =>
+        database ? nestedDatabaseDataMap[database]?.activeSchema : activeSchema;
+
+    const retargetActiveTab = (name: string, database?: string) => {
+        // Split view can show another connection beside the active tab.
+        if (!activeTab || activeTab.connectionId !== activeConnectionId) return;
+        const adoptsDefault =
+            activeTab.type === 'console' ||
+            activeTab.type === 'notebook' ||
+            activeTab.type === 'query_builder';
+        if (!adoptsDefault) return;
+        // The rows on the tab were read under its previous target. Drop them
+        // with the pending edits so a later submit cannot write them there.
+        const droppedGrid = {
+            pendingChanges: undefined,
+            pendingDeletions: undefined,
+            pendingInsertions: undefined,
+            result: undefined,
+        };
+        if (usesMultiDatabaseLayout(activeCapabilities, selectedDatabases)) {
+            if (!selectedDatabases.includes(name)) return;
+            updateTab(activeTab.id, {...selectFlatMultiDbTabDatabase(name), ...droppedGrid});
+            return;
+        }
+        if (activeCapabilities?.schemas === true) {
+            updateTab(activeTab.id, {
+                ...(database ? {schema: name, database} : {schema: name}),
+                ...droppedGrid,
+            });
+        }
+    };
+
+    const handleSetDefaultDatabase = (name: string | null, database?: string) => {
+        setDefaultDatabase(name, database);
+        if (name) retargetActiveTab(name, database);
     };
 
     const handleContextMenu = (
@@ -2641,6 +2686,9 @@ export const ExplorerSidebar = ({
                                                             })
                                                         }
                                                         onCreateRoutine={openNewRoutineMenu}
+                                                        onSetDefaultSchema={(schema) =>
+                                                            handleSetDefaultDatabase(schema)
+                                                        }
                                                         showTriggers={
                                                             activeCapabilities?.triggers === true
                                                         }
@@ -3096,6 +3144,9 @@ export const ExplorerSidebar = ({
                                                     })
                                                 }
                                                 onCreateRoutine={openNewRoutineMenu}
+                                                onSetDefaultDatabase={(database) =>
+                                                    handleSetDefaultDatabase(database)
+                                                }
                                                 onDump={
                                                     activeCapabilities?.no_connection_required !==
                                                     true
@@ -3383,6 +3434,9 @@ export const ExplorerSidebar = ({
                                                                           ?.selectedSchemas ?? [],
                                                               })
                                                         : undefined
+                                                }
+                                                onSetDefaultSchema={(schema) =>
+                                                    handleSetDefaultDatabase(schema, dbName)
                                                 }
                                                 showTriggers={activeCapabilities?.triggers === true}
                                             />
@@ -4888,8 +4942,49 @@ export const ExplorerSidebar = ({
                                                         },
                                                     ];
                                                 })()
-                                              : contextMenu.type === 'database'
+                                              : contextMenu.type === 'schema'
                                                 ? [
+                                                      {
+                                                          label: t(
+                                                              currentDefaultSchema(
+                                                                  schemaMenuDatabase(
+                                                                      contextMenu.data,
+                                                                  ),
+                                                              ) === contextMenu.id
+                                                                  ? 'sidebar.clearDefaultSchema'
+                                                                  : 'sidebar.setDefaultSchema',
+                                                          ),
+                                                          icon: Star,
+                                                          action: () => {
+                                                              const database = schemaMenuDatabase(
+                                                                  contextMenu.data,
+                                                              );
+                                                              handleSetDefaultDatabase(
+                                                                  currentDefaultSchema(database) ===
+                                                                      contextMenu.id
+                                                                      ? null
+                                                                      : contextMenu.id,
+                                                                  database,
+                                                              );
+                                                          },
+                                                      },
+                                                  ]
+                                                : contextMenu.type === 'database'
+                                                  ? [
+                                                      {
+                                                          label: t(
+                                                              activeSchema === contextMenu.id
+                                                                  ? 'sidebar.clearDefaultDatabase'
+                                                                  : 'sidebar.setDefaultDatabase',
+                                                          ),
+                                                          icon: Star,
+                                                          action: () =>
+                                                              handleSetDefaultDatabase(
+                                                                  activeSchema === contextMenu.id
+                                                                      ? null
+                                                                      : contextMenu.id,
+                                                              ),
+                                                      },
                                                       {
                                                           label: t('sidebar.newConsole'),
                                                           icon: FileCode,

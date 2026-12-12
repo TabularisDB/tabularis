@@ -488,6 +488,11 @@ pub(crate) fn resolve_schema_preference(
 ) -> Option<String> {
     let key = schema_storage_key(connection_id, database);
     if let Some(value) = prefs.get(&key) {
+        // A blank scoped value is an explicit clear. It must not fall through
+        // to the legacy flat preference.
+        if value.trim().is_empty() {
+            return None;
+        }
         return Some(value.clone());
     }
     if key != connection_id {
@@ -633,6 +638,22 @@ mod tests {
 
         assert_eq!(
             resolve_schema_preference(&prefs, "conn-1", Some("analytics")),
+            Some("legacy_public".to_string())
+        );
+    }
+
+    #[test]
+    pub(crate) fn resolve_schema_preference_ignores_legacy_after_a_scoped_clear() {
+        let mut prefs = HashMap::new();
+        prefs.insert("conn-1".to_string(), "legacy_public".to_string());
+        prefs.insert("conn-1::analytics".to_string(), String::new());
+
+        assert_eq!(
+            resolve_schema_preference(&prefs, "conn-1", Some("analytics")),
+            None
+        );
+        assert_eq!(
+            resolve_schema_preference(&prefs, "conn-1", Some("other")),
             Some("legacy_public".to_string())
         );
     }

@@ -37,6 +37,7 @@ export const PanelDatabaseProvider = ({connectionId, children}: Props) => {
                 needsSchemaSelection: data?.needsSchemaSelection ?? false,
                 selectedDatabases: data?.selectedDatabases ?? [],
                 databaseDataMap: data?.databaseDataMap ?? {},
+                nestedDatabaseDataMap: data?.nestedDatabaseDataMap ?? {},
                 // Mutation functions — bound to this panel's connectionId
                 refreshTables: () => sharedContext.refreshTables(connectionId),
                 refreshViews: () => sharedContext.refreshViews(connectionId),
@@ -54,6 +55,8 @@ export const PanelDatabaseProvider = ({connectionId, children}: Props) => {
                     sharedContext.refreshDatabaseData(database, connectionId),
                 setSelectedDatabases: (databases: string[]) =>
                     sharedContext.setSelectedDatabases(databases, connectionId),
+                setDefaultDatabase: (name: string | null, database?: string) =>
+                    sharedContext.setDefaultDatabase(name, database, connectionId),
             }}
         >
             {children}
