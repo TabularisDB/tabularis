@@ -64,6 +64,7 @@ import {useToast} from '@/hooks/useToast';
 import {getSavedQueryCopyName} from '@/utils/savedQueryNames';
 import {getSavedQueryExportFileName} from '@/utils/sqlFile';
 import {formatSavedQueriesAsSql} from '@/utils/savedQueryExport';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useSettings} from '@/hooks/useSettings';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -419,8 +420,11 @@ export const ExplorerSidebar = ({
     const exportSavedQueries = async (toExport: SavedQuery[], title: string) => {
         if (toExport.length === 0) return;
         try {
+            const syntax = resolveSqlSyntax(
+                activeCapabilities ?? allDrivers.find((driver) => driver.id === activeDriver),
+            );
             const saved = await saveSqlFile(platform, client, {
-                query: formatSavedQueriesAsSql(toExport, folders),
+                query: formatSavedQueriesAsSql(toExport, folders, syntax),
                 title,
                 saveAs: true,
                 filters: [{name: t('editor.sqlFileFilter'), extensions: ['sql', 'psql', 'pgsql']}],
