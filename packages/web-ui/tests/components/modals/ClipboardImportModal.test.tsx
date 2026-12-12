@@ -137,7 +137,7 @@ describe('ClipboardImportModal target schema', () => {
     it.each(['file', 'clipboard'])(
         'sends exact JSON integers from %s to the import RPC',
         async (source) => {
-            const json = '[{"id":9007199254740993}]';
+            const json = '[{"id":9007199254740993},{"id":1.0},{"id":1e3}]';
             if (source === 'file') {
                 vi.mocked(open).mockResolvedValue('/tmp/ids.json');
                 vi.mocked(readTextFile).mockResolvedValue(json);
@@ -156,7 +156,7 @@ describe('ClipboardImportModal target schema', () => {
             fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
             await waitFor(() =>
                 expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
-                    req: expect.objectContaining({rows: [['9007199254740993']]}),
+                    req: expect.objectContaining({rows: [['9007199254740993'], ['1'], ['1000']]}),
                 }),
             );
         },

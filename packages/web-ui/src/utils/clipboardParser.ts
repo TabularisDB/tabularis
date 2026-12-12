@@ -1,4 +1,5 @@
 import {parseTree, type Node, type ParseError} from 'jsonc-parser';
+import {jsonNumberFitsInferredType, normalizeJsonImportNumber} from './jsonImportNumbers';
 
 export type ClipboardFormat = 'tsv' | 'csv' | 'json-array' | 'markdown-table' | 'xlsx' | 'unknown';
 
@@ -190,9 +191,10 @@ function parseJsonArray(text: string): {headers: string[]; rows: string[][]} | n
                 const cell = row[header];
                 if (cell.type === 'null') return '';
                 if (cell.type === 'string') return String(cell.value);
-                // Preserve the original numeric tokens, including those nested
-                // inside JSON cells. A JS Number can already have lost digits.
-                return source.slice(cell.offset, cell.offset + cell.length);
+                // Read numbers from source, not from the rounded AST value. Normalize
+                // integral top-level numbers for SQL integer input; nested JSON stays verbatim.
+                const token = source.slice(cell.offset, cell.offset + cell.length);
+                return cell.type === 'number' ? normalizeJsonImportNumber(token) : token;
             }),
         );
         return {headers, rows};
@@ -257,7 +259,7 @@ const INTEGER_RE = /^-?\d+$/;
 // `007`, `01234` or `00.5`: codes (ZIP codes, phone numbers, ids) whose leading zeros
 // a numeric column would drop.
 const LEADING_ZERO_RE = /^-?0\d/;
-const REAL_RE = /^-?\d*[.,]\d+$|^-?\d+[eE][+-]?\d+$/;
+const REAL_RE = /^-?(?:\d*[.,]\d+|\d+(?:[.,]\d+)?[eE][+-]?\d+)$/;
 const BOOL_VALUES = new Set(['true', 'false', 'yes', 'no', '1', '0']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$|^\d{2}\/\d{2}\/\d{4}$|^\d{2}-\d{2}-\d{4}$/;
 const DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
@@ -299,6 +301,25 @@ function inferType(values: string[]): {type: InferredSqlType; confidence: 'high'
         return {type: 'REAL', confidence: 'high'};
 
     return {type: 'TEXT', confidence: 'low'};
+}
+
+function inferClipboardColumnType(
+    sample: string[],
+    format: ClipboardFormat,
+    rows: string[][],
+    column: number,
+): ReturnType<typeof inferType> {
+    const inferred = inferType(sample);
+    const type = inferred.type;
+    if (
+        format === 'json-array' &&
+        (type === 'INTEGER' || type === 'REAL') &&
+        rows.some((row) => !jsonNumberFitsInferredType(row[column] ?? '', type))
+    ) {
+        // Preserve the exact text rather than silently rounding or overflowing in SQL.
+        return {type: 'TEXT', confidence: 'high'};
+    }
+    return inferred;
 }
 
 function isLikelyHeader(firstRow: string[], dataRows: string[][]): boolean {
@@ -405,7 +426,7 @@ export function parseClipboardText(
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
         const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
-        const {type, confidence} = inferType(nonEmpty);
+        const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         if (confidence === 'low') {
             warnings.push(`Column "${name}" has mixed types, defaulted to TEXT`);
         }
@@ -472,7 +493,7 @@ export function reParseWithHeaderOption(
         const values = sample.map((r) => r[i] ?? '');
         const nonEmpty = values.filter((v) => v !== '');
         const nullable = values.length > 0 && nonEmpty.length < values.length * 0.8;
-        const {type, confidence} = inferType(nonEmpty);
+        const {type, confidence} = inferClipboardColumnType(nonEmpty, format, dataRows, i);
         return {name, sqlType: type, nullable, sampleValues: nonEmpty.slice(0, 5), confidence};
     });
 
