@@ -46,6 +46,16 @@
     "select": "Sélectionner"
   },
   "toolbar": {
+    "history": {
+      "where": "Historique WHERE",
+      "sort": "Historique ORDER BY",
+      "search": "Rechercher dans l’historique",
+      "whereEmpty": "Aucun filtre dans l’historique",
+      "whereNoMatches": "Aucun filtre correspondant",
+      "sortEmpty": "Aucun tri dans l’historique",
+      "sortNoMatches": "Aucun tri correspondant",
+      "clear": "Effacer l’historique"
+    },
     "filterPresets": {
       "menu": "Préréglages de filtres",
       "empty": "Aucun préréglage enregistré",

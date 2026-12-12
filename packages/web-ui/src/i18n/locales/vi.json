@@ -46,6 +46,16 @@
     "select": "Chọn"
   },
   "toolbar": {
+    "history": {
+      "where": "Lịch sử WHERE",
+      "sort": "Lịch sử ORDER BY",
+      "search": "Tìm trong lịch sử",
+      "whereEmpty": "Chưa có bộ lọc trong lịch sử",
+      "whereNoMatches": "Không tìm thấy bộ lọc phù hợp",
+      "sortEmpty": "Chưa có cách sắp xếp nào trong lịch sử",
+      "sortNoMatches": "Không tìm thấy cách sắp xếp phù hợp",
+      "clear": "Xóa lịch sử"
+    },
     "filterPresets": {
       "menu": "Bộ lọc đã lưu",
       "empty": "Chưa có bộ lọc nào được lưu",

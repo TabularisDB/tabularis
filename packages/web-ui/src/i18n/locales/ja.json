@@ -46,6 +46,16 @@
     "select": "選択"
   },
   "toolbar": {
+    "history": {
+      "where": "WHERE の履歴",
+      "sort": "ORDER BY の履歴",
+      "search": "履歴を検索",
+      "whereEmpty": "フィルターの履歴はありません",
+      "whereNoMatches": "一致するフィルターはありません",
+      "sortEmpty": "並べ替えの履歴はありません",
+      "sortNoMatches": "一致する並べ替えはありません",
+      "clear": "履歴を削除"
+    },
     "filterPresets": {
       "menu": "フィルタープリセット",
       "empty": "保存済みのプリセットはありません",

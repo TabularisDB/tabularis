@@ -1,4 +1,5 @@
 import {useEffect, useRef} from 'react';
+import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
 
 const modalStack: symbol[] = [];
 
@@ -19,7 +20,11 @@ export const useEscapeKey = (isOpen: boolean, onClose: () => void) => {
         modalStack.push(modalId);
 
         const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && modalStack[modalStack.length - 1] === modalId) {
+            if (
+                e.key === 'Escape' &&
+                !isTextCompositionKeyEvent(e) &&
+                modalStack[modalStack.length - 1] === modalId
+            ) {
                 e.preventDefault();
                 onCloseRef.current();
             }

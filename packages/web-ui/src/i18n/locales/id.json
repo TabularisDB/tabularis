@@ -46,6 +46,16 @@
     "select": "Pilih"
   },
   "toolbar": {
+    "history": {
+      "where": "Riwayat WHERE",
+      "sort": "Riwayat ORDER BY",
+      "search": "Cari riwayat",
+      "whereEmpty": "Belum ada filter dalam riwayat",
+      "whereNoMatches": "Tidak ada filter yang cocok",
+      "sortEmpty": "Belum ada urutan dalam riwayat",
+      "sortNoMatches": "Tidak ada urutan yang cocok",
+      "clear": "Hapus riwayat"
+    },
     "filterPresets": {
       "menu": "Preset filter",
       "empty": "Belum ada preset tersimpan",

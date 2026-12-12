@@ -13,6 +13,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
+import {clearFilterHistory, filterHistoryKey, readFilterHistory} from '@/utils/filterHistory';
 import type {Tab, QueryResult} from '@/types/editor';
 import type {DataGrid as DataGridType, DataGridCommandTarget} from '@/components/ui/DataGrid';
 import type {ComponentProps} from 'react';
@@ -562,6 +563,24 @@ describe('focus after filtering by a grid value (#1138)', () => {
 
         expect(screen.getByTestId('grid')).toHaveTextContent('[[7]]');
         expect(screen.getByTestId('grid')).toHaveFocus();
+    });
+
+    it('records the grid filter in WHERE history without recording the unchanged sort', async () => {
+        const scope = filterHistoryKey('connection-1', 'test', 'private', 'jobs');
+        clearFilterHistory(scope, 'where');
+        clearFilterHistory(scope, 'sort');
+        try {
+            await filterFromGrid();
+            expect(readFilterHistory(scope, 'where')).toEqual([
+                expect.stringMatching(/"?id"? = 7/),
+            ]);
+            expect(readFilterHistory(scope, 'sort')).toEqual([]);
+            await act(async () => {
+                finish({...initialResult, rows: [[7]]});
+            });
+        } finally {
+            clearFilterHistory(scope, 'where');
+        }
     });
 
     it('leaves focus where the user moved it while the query ran', async () => {
