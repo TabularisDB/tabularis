@@ -1,7 +1,7 @@
 {
   "name": "tabularis",
   "private": true,
-  "version": "0.35.0",
+  "version": "0.36.0",
   "type": "module",
   "links": {
     "website": "https://tabularis.dev",
@@ -72,6 +72,7 @@
     "dompurify": "^3.4.13",
     "emoji-picker-react": "^4.19.1",
     "fuse.js": "^7.4.2",
+    "html-to-image": "^1.11.13",
     "i18next": "^25.10.10",
     "i18next-browser-languagedetector": "^8.2.1",
     "json-edit-react": "^1.29.1",

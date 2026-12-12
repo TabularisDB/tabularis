@@ -7,11 +7,16 @@ import {formatGeometricValue, isGeometricType} from './geometry';
 import {formatBlobValue, isBlobColumn, isBlobWireFormat} from './blob';
 import {isJsonColumn} from './json';
 import type {ResultCommands} from '@/types/commands';
-import {escapeRegExp} from './escape';
 import type {FormatTone} from './conditionalFormatting';
 import {DEFAULT_FONT_SIZE} from './settings';
-import type {ResultGridDensity} from '@/contexts/SettingsContext';
+import type {DefaultSortDirection, ResultGridDensity} from '@/contexts/SettingsContext';
 import {isTextColumn} from './text';
+import {formatSqlIdentifier} from './identifiers';
+import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
+import {optionsFor, type DialectOptions} from './sqlSplitter';
+import {collectSortProtectedSpans} from './sqlSplitter/nonCodeSpans';
+import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
+import {resolveSqlSyntax} from './sqlSyntax';
 
 /** Sentinel value indicating that the database DEFAULT value should be used */
 export const USE_DEFAULT_SENTINEL = '__USE_DEFAULT__';
@@ -279,17 +284,18 @@ export function isZebraStripedRow(rowIndex: number, enabled: boolean): boolean {
     return enabled && rowIndex % 2 === 1;
 }
 
+export function rowToRecord(columns: string[], row: unknown[]): Record<string, unknown> {
+    return Object.fromEntries(columns.map((name, i) => [name, row[i]]));
+}
+
 /** Build an object mapping PK column names to their values from a data row. */
 export function buildPkMap(
     pkColumns: string[],
     row: unknown[],
     pkIndices: number[],
 ): Record<string, unknown> {
-    const map: Record<string, unknown> = {};
-    for (let i = 0; i < pkColumns.length; i++) {
-        map[pkColumns[i]] = row[pkIndices[i]];
-    }
-    return map;
+    // SQL column names, including "__proto__", must be own data properties.
+    return Object.fromEntries(pkColumns.map((name, i) => [name, row[pkIndices[i]]]));
 }
 
 /**
@@ -538,6 +544,395 @@ export function getResultValueType(value: unknown, columnType?: string): ResultV
     return 'string';
 }
 
+interface ParsedSortTerm {
+    identifierParts: string[];
+    direction: Exclude<SortDirection, null>;
+    directionStart: number | null;
+    directionEnd: number | null;
+    directionInsertionIndex: number;
+}
+
+interface SortClauseTerm {
+    raw: string;
+    start: number;
+    end: number;
+    active: boolean;
+    hasExecutableComment: boolean;
+    parsed: ParsedSortTerm | null;
+}
+
+interface SortColumnLookup {
+    exact: Map<string, string>;
+    caseInsensitive: Map<string, {columnName: string; ambiguous: boolean}>;
+}
+
+interface ResolvedSortClause {
+    terms: SortClauseTerm[];
+    columnByTerm: (string | null)[];
+    byColumn: Map<string, {direction: SortDirection; priority: number}>;
+}
+
+interface ParsedIdentifierPath {
+    parts: string[];
+    end: number;
+}
+
+function getSortDialectOptions(
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): DialectOptions {
+    return typeof driver === 'string' ? optionsFor(driver) : resolveSqlSyntax(driver).options;
+}
+
+function splitSortTermRanges(
+    sortClause: string,
+    dialectOptions: DialectOptions,
+): Array<{start: number; end: number}> {
+    const terms: Array<{start: number; end: number}> = [];
+    const nonCodeSpans = collectSortProtectedSpans(sortClause, dialectOptions);
+    let nonCodeIndex = 0;
+    let start = 0;
+    let parenthesisDepth = 0;
+    let bracketDepth = 0;
+
+    for (let index = 0; index < sortClause.length; index += 1) {
+        let nonCodeSpan = nonCodeSpans[nonCodeIndex];
+        while (nonCodeSpan && nonCodeSpan.end <= index) {
+            nonCodeIndex += 1;
+            nonCodeSpan = nonCodeSpans[nonCodeIndex];
+        }
+        if (nonCodeSpan && nonCodeSpan.start <= index) {
+            index = nonCodeSpan.end - 1;
+            nonCodeIndex += 1;
+            continue;
+        }
+
+        const char = sortClause[index];
+        if (char === '(') {
+            parenthesisDepth += 1;
+        } else if (char === ')' && parenthesisDepth > 0) {
+            parenthesisDepth -= 1;
+        } else if (char === '[') {
+            bracketDepth += 1;
+        } else if (char === ']' && bracketDepth > 0) {
+            bracketDepth -= 1;
+        } else if (char === ',' && parenthesisDepth === 0 && bracketDepth === 0) {
+            terms.push({start, end: index});
+            start = index + 1;
+        }
+    }
+
+    terms.push({start, end: sortClause.length});
+    return terms;
+}
+
+function parseIdentifierPath(
+    term: string,
+    startIndex: number,
+    dialectOptions: DialectOptions,
+): ParsedIdentifierPath | null {
+    const parts: string[] = [];
+    let index = startIndex;
+
+    while (index < term.length) {
+        while (/\s/.test(term[index] ?? '')) index += 1;
+        if (index >= term.length) return null;
+
+        let part = '';
+        const identifierQuote = dialectOptions.quotes.find(
+            (quote) => quote.kind === 'identifier' && term.startsWith(quote.open, index),
+        );
+
+        if (identifierQuote) {
+            index += identifierQuote.open.length;
+            let closed = false;
+            while (index < term.length) {
+                if (
+                    identifierQuote.escape !== undefined &&
+                    term[index] === identifierQuote.escape &&
+                    index + 1 < term.length
+                ) {
+                    part += term[index + 1];
+                    index += 2;
+                } else if (term.startsWith(identifierQuote.close, index)) {
+                    if (
+                        identifierQuote.doubleClose &&
+                        term.startsWith(identifierQuote.close, index + identifierQuote.close.length)
+                    ) {
+                        part += identifierQuote.close;
+                        index += identifierQuote.close.length * 2;
+                    } else {
+                        index += identifierQuote.close.length;
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    part += term[index];
+                    index += 1;
+                }
+            }
+            if (!closed) return null;
+        } else {
+            const start = index;
+            while (index < term.length && !/[\s.]/.test(term[index])) index += 1;
+            if (start === index) return null;
+            part = term.slice(start, index);
+            if (
+                /[(),'"`=<>!+*/%|&:;]/.test(part) ||
+                part.includes('-') ||
+                part.includes('[') ||
+                part.includes(']')
+            ) {
+                return null;
+            }
+        }
+
+        parts.push(part);
+        while (/\s/.test(term[index] ?? '')) index += 1;
+        if (term[index] !== '.') break;
+        index += 1;
+    }
+
+    return parts.length === 0 ? null : {parts, end: index};
+}
+
+function isSortKeywordAt(term: string, index: number, keyword: string): boolean {
+    const end = index + keyword.length;
+    return term.slice(index, end).toLowerCase() === keyword && !/[a-z0-9_$]/i.test(term[end] ?? '');
+}
+
+function skipWhitespace(term: string, index: number): number {
+    while (/\s/.test(term[index] ?? '')) index += 1;
+    return index;
+}
+
+function parseSortTerm(
+    raw: string,
+    maskedRaw: string,
+    dialectOptions: DialectOptions,
+): ParsedSortTerm | null {
+    const rawStart = raw.length - raw.trimStart().length;
+    const rawEnd = raw.trimEnd().length;
+    const maskedBody = maskedRaw.slice(rawStart, rawEnd);
+    const leadingCodeOffset = maskedBody.search(/\S/);
+    if (leadingCodeOffset === -1) return null;
+
+    const term = maskedBody.slice(leadingCodeOffset).trimEnd();
+    const positionOffset = leadingCodeOffset;
+    const identifier = parseIdentifierPath(term, 0, dialectOptions);
+    if (!identifier) return null;
+
+    let cursor = identifier.end;
+    let direction: Exclude<SortDirection, null> = 'asc';
+    let directionStart: number | null = null;
+    let directionEnd: number | null = null;
+    let directionInsertionIndex = term.length;
+    let hasCollation = false;
+    let hasNullOrdering = false;
+
+    while ((cursor = skipWhitespace(term, cursor)) < term.length) {
+        const tokenStart = cursor;
+
+        if (isSortKeywordAt(term, tokenStart, 'collate')) {
+            if (hasCollation || directionStart !== null || hasNullOrdering) return null;
+            const collationStart = skipWhitespace(term, tokenStart + 'collate'.length);
+            if (collationStart === tokenStart + 'collate'.length) return null;
+            const collation = parseIdentifierPath(term, collationStart, dialectOptions);
+            if (!collation) return null;
+            cursor = collation.end;
+            hasCollation = true;
+            continue;
+        }
+
+        const directionToken = (['asc', 'desc'] as const).find((keyword) =>
+            isSortKeywordAt(term, tokenStart, keyword),
+        );
+        if (directionToken) {
+            if (directionStart !== null || hasNullOrdering) return null;
+            direction = directionToken;
+            directionStart = tokenStart;
+            directionEnd = tokenStart + directionToken.length;
+            cursor = directionEnd;
+            continue;
+        }
+
+        if (isSortKeywordAt(term, tokenStart, 'nulls')) {
+            if (hasNullOrdering) return null;
+            const orderingStart = skipWhitespace(term, tokenStart + 'nulls'.length);
+            if (orderingStart === tokenStart + 'nulls'.length) return null;
+            const ordering = ['first', 'last'].find((keyword) =>
+                isSortKeywordAt(term, orderingStart, keyword),
+            );
+            if (!ordering) return null;
+            if (directionStart === null) directionInsertionIndex = tokenStart;
+            cursor = orderingStart + ordering.length;
+            hasNullOrdering = true;
+            continue;
+        }
+
+        return null;
+    }
+
+    return {
+        identifierParts: identifier.parts,
+        direction,
+        directionStart: directionStart === null ? null : directionStart + positionOffset,
+        directionEnd: directionEnd === null ? null : directionEnd + positionOffset,
+        directionInsertionIndex: directionInsertionIndex + positionOffset,
+    };
+}
+
+function parseSortClause(
+    sortClause: string | undefined,
+    dialectOptions: DialectOptions,
+): SortClauseTerm[] {
+    if (!sortClause) return [];
+    const maskedClause = maskSqlComments(sortClause, dialectOptions).text.split('');
+    for (const span of collectSortProtectedSpans(sortClause, dialectOptions)) {
+        if (sortClause.startsWith('/*!', span.start) || sortClause.startsWith('/*M!', span.start)) {
+            for (let index = span.start; index < span.end; index += 1) {
+                if (sortClause[index] !== '\n' && sortClause[index] !== '\r')
+                    maskedClause[index] = ' ';
+            }
+        }
+    }
+
+    return splitSortTermRanges(sortClause, dialectOptions)
+        .map(({start, end}) => {
+            const raw = sortClause.slice(start, end);
+            const maskedRaw = maskedClause.slice(start, end).join('');
+            const hasExecutableComment =
+                dialectOptions.executableComments &&
+                collectSortProtectedSpans(raw, dialectOptions).some(
+                    (span) =>
+                        raw.startsWith('/*!', span.start) || raw.startsWith('/*M!', span.start),
+                );
+            return {
+                raw,
+                start,
+                end,
+                active: maskedRaw.trim().length > 0,
+                hasExecutableComment,
+                parsed: parseSortTerm(raw, maskedRaw, dialectOptions),
+            };
+        })
+        .filter((term) => term.raw.trim().length > 0);
+}
+
+function prepareSortColumnLookup(
+    columnNames: readonly string[],
+    additionalColumnName?: string,
+): SortColumnLookup {
+    const exact = new Map<string, string>();
+    const caseInsensitive = new Map<string, {columnName: string; ambiguous: boolean}>();
+
+    const addColumn = (columnName: string): void => {
+        exact.set(columnName, columnName);
+        const normalized = columnName.toLowerCase();
+        const existing = caseInsensitive.get(normalized);
+        if (!existing) {
+            caseInsensitive.set(normalized, {columnName, ambiguous: false});
+        } else if (existing.columnName !== columnName) {
+            existing.ambiguous = true;
+        }
+    };
+
+    for (const columnName of columnNames) {
+        addColumn(columnName);
+    }
+    if (additionalColumnName !== undefined && !exact.has(additionalColumnName)) {
+        addColumn(additionalColumnName);
+    }
+
+    return {exact, caseInsensitive};
+}
+
+function resolveSortTermColumn(term: ParsedSortTerm, lookup: SortColumnLookup): string | null {
+    const sortColumn = term.identifierParts[term.identifierParts.length - 1];
+    if (sortColumn === undefined) return null;
+
+    const exactMatch = lookup.exact.get(sortColumn);
+    if (exactMatch !== undefined) return exactMatch;
+
+    const fallbackMatch = lookup.caseInsensitive.get(sortColumn.toLowerCase());
+    return fallbackMatch && !fallbackMatch.ambiguous ? fallbackMatch.columnName : null;
+}
+
+function resolveSortClause(
+    columnNames: readonly string[],
+    sortClause: string | undefined,
+    dialectOptions: DialectOptions,
+    additionalColumnName?: string,
+): ResolvedSortClause {
+    const lookup = prepareSortColumnLookup(columnNames, additionalColumnName);
+    const terms = parseSortClause(sortClause, dialectOptions);
+    const columnByTerm: (string | null)[] = [];
+    const byColumn = new Map<string, {direction: SortDirection; priority: number}>();
+    let priority = 0;
+
+    for (const term of terms) {
+        if (!term.active) {
+            columnByTerm.push(null);
+            continue;
+        }
+
+        priority += 1;
+        const columnName = term.parsed ? resolveSortTermColumn(term.parsed, lookup) : null;
+        columnByTerm.push(columnName);
+        if (columnName !== null && !byColumn.has(columnName)) {
+            byColumn.set(columnName, {
+                direction: term.hasExecutableComment ? null : (term.parsed?.direction ?? null),
+                priority,
+            });
+        }
+    }
+
+    return {terms, columnByTerm, byColumn};
+}
+
+function updateSortTermDirection(
+    term: SortClauseTerm,
+    direction: Exclude<SortDirection, null>,
+): string {
+    const parsed = term.parsed;
+    if (!parsed) return term.raw;
+
+    const leadingWhitespace = term.raw.length - term.raw.trimStart().length;
+    const trailingWhitespace = term.raw.length - term.raw.trimEnd().length;
+    const rawEnd = term.raw.length - trailingWhitespace;
+    const raw = term.raw.slice(leadingWhitespace, rawEnd);
+    const formattedDirection = direction.toUpperCase();
+    let updated: string;
+    if (parsed.directionStart !== null && parsed.directionEnd !== null) {
+        updated =
+            raw.slice(0, parsed.directionStart) +
+            formattedDirection +
+            raw.slice(parsed.directionEnd);
+    } else {
+        const before = raw.slice(0, parsed.directionInsertionIndex);
+        const after = raw.slice(parsed.directionInsertionIndex);
+        const spaceBefore = before && !/\s$/.test(before) ? ' ' : '';
+        const spaceAfter = after && !/^\s/.test(after) ? ' ' : '';
+        updated = `${before}${spaceBefore}${formattedDirection}${spaceAfter}${after}`;
+    }
+
+    return `${term.raw.slice(0, leadingWhitespace)}${updated}${term.raw.slice(rawEnd)}`;
+}
+
+function joinSortTerms(terms: readonly SortClauseTerm[], dialectOptions: DialectOptions): string {
+    const joined = terms.map((term) => term.raw).join(',');
+    return trimSqlPreservingTrailingLineComment(joined, dialectOptions);
+}
+
+/** Recognize only a complete, versioned conditional comment with one bare sort key. */
+function simpleExecutableSortColumn(raw: string): string | null {
+    const match = raw
+        .trim()
+        .match(
+            /^\/\*(?:!|M!)\d{5,6}[ \t\r\n]+([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]+(?:ASC|DESC)[ \t\r\n]*\*\/$/i,
+        );
+    return match?.[1] ?? null;
+}
+
 /**
  * Determines the sort state for a column based on the current sort clause
  * @param columnName - The column to check
@@ -547,30 +942,182 @@ export function getResultValueType(value: unknown, columnType?: string): ResultV
 export function getColumnSortState(
     columnName: string,
     sortClause: string | undefined,
+    columnNames: readonly string[] = [columnName],
+    driver?: string | PluginManifest | DriverCapabilities | null,
 ): SortDirection {
-    if (!sortClause) return null;
+    return (
+        resolveSortClause(
+            columnNames,
+            sortClause,
+            getSortDialectOptions(driver),
+            columnName,
+        ).byColumn.get(columnName)?.direction ?? null
+    );
+}
 
-    // Strip identifier quotes so postgres clauses like "Status" DESC match column names
-    const clauseForMatch = sortClause.replace(/"([^"]*)"/g, '$1').replace(/`([^`]*)`/g, '$1');
-    const normalizedClause = clauseForMatch.toLowerCase();
-    const normalizedCol = columnName.toLowerCase();
+/** Returns the 1-based position of a column in the sort clause, or null when absent. */
+export function getColumnSortPriority(
+    columnName: string,
+    sortClause: string | undefined,
+    columnNames: readonly string[] = [columnName],
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): number | null {
+    return (
+        resolveSortClause(
+            columnNames,
+            sortClause,
+            getSortDialectOptions(driver),
+            columnName,
+        ).byColumn.get(columnName)?.priority ?? null
+    );
+}
 
-    const patterns = [
-        new RegExp(`\\b${escapeRegExp(normalizedCol)}\\s+(asc|desc)\\b`),
-        new RegExp(`\\b${escapeRegExp(normalizedCol)}\\b`),
-    ];
+/** Parses the clause once and returns sort state and priority for the requested columns. */
+export function getColumnSortInfo(
+    columnNames: readonly string[],
+    sortClause: string | undefined,
+    driver?: string | PluginManifest | DriverCapabilities | null,
+): {
+    byColumn: Map<string, {direction: SortDirection; priority: number}>;
+    termCount: number;
+} {
+    const resolved = resolveSortClause(columnNames, sortClause, getSortDialectOptions(driver));
+    return {
+        byColumn: resolved.byColumn,
+        termCount: resolved.terms.filter((term) => term.active).length,
+    };
+}
 
-    for (const pattern of patterns) {
-        const match = normalizedClause.match(pattern);
-        if (match) {
-            if (match[1]) {
-                return match[1] === 'asc' ? 'asc' : 'desc';
-            }
-            return 'asc';
+/**
+ * Updates a grid sort clause for a normal or additive (Shift) column-header click.
+ * A normal click replaces the clause; additive clicks preserve all other terms.
+ */
+export function updateSortClause(
+    currentSortClause: string | undefined,
+    columnName: string,
+    additive: boolean,
+    defaultSortDirection: DefaultSortDirection = 'asc',
+    driver?: string | PluginManifest | DriverCapabilities | null,
+    columnNames: readonly string[] = [columnName],
+): string {
+    const dialectOptions = getSortDialectOptions(driver);
+    const terms = parseSortClause(currentSortClause, dialectOptions);
+    const lookup = prepareSortColumnLookup(columnNames, columnName);
+    const columnByTerm = terms.map((term) =>
+        term.active && term.parsed ? resolveSortTermColumn(term.parsed, lookup) : null,
+    );
+    const activeIndex = columnByTerm.findIndex((resolvedColumn) => resolvedColumn === columnName);
+    const matchingTerms = terms.filter((_, index) => columnByTerm[index] === columnName);
+    const activeTermHasExecutableComment =
+        activeIndex !== -1 && terms[activeIndex].hasExecutableComment;
+    // A normal click replaces the entire clause. Do not discard executable SQL
+    // belonging to another term, including a later duplicate of this column.
+    if (!additive && terms.some((term) => term.hasExecutableComment)) {
+        return currentSortClause ?? '';
+    }
+    // An executable comment attached to visible SQL hides the rest of that
+    // term's effective sort expression: it may add another key, a comma or a
+    // direction the visible parse cannot see. Such a term is opaque, so no key
+    // can be added, cycled or removed anywhere in the clause.
+    if (terms.some((term) => term.active && term.parsed !== null && term.hasExecutableComment)) {
+        return currentSortClause ?? '';
+    }
+    const standaloneExecutableTerms = terms.filter(
+        (term) => !term.active && term.hasExecutableComment,
+    );
+    // Only a complete, simple executable key known to be a different result
+    // column can be left in place while editing the selected visible key.
+    const unsafeStandaloneExecutableTerm = standaloneExecutableTerms.some((term) => {
+        const identifier = simpleExecutableSortColumn(term.raw);
+        if (identifier === null) return true;
+        const exactColumn = lookup.exact.get(identifier);
+        const caseMatch = lookup.caseInsensitive.get(identifier.toLowerCase());
+        const resolvedColumn =
+            exactColumn ?? (!caseMatch?.ambiguous ? caseMatch?.columnName : null);
+        return (
+            resolvedColumn === null || resolvedColumn === undefined || resolvedColumn === columnName
+        );
+    });
+    if (unsafeStandaloneExecutableTerm) {
+        return currentSortClause ?? '';
+    }
+    // A duplicate may contain executable SQL even when the first match does not.
+    // Removing duplicates or editing the first term would leave its meaning unclear.
+    if (matchingTerms.length > 1 && matchingTerms.some((term) => term.hasExecutableComment)) {
+        return currentSortClause ?? '';
+    }
+    // An implicit direction may actually be supplied by executable SQL. Inserting
+    // a visible direction here could produce two direction tokens.
+    if (activeTermHasExecutableComment && terms[activeIndex].parsed?.directionStart === null) {
+        return currentSortClause ?? '';
+    }
+    const currentDirection =
+        activeIndex === -1 ? null : (terms[activeIndex].parsed?.direction ?? null);
+    const nextDirection =
+        currentDirection === null
+            ? defaultSortDirection
+            : currentDirection === defaultSortDirection
+              ? defaultSortDirection === 'asc'
+                  ? 'desc'
+                  : 'asc'
+              : null;
+
+    if (!additive) {
+        if (nextDirection === null)
+            return activeTermHasExecutableComment ? (currentSortClause ?? '') : '';
+        if (activeIndex !== -1) {
+            return trimSqlPreservingTrailingLineComment(
+                updateSortTermDirection(terms[activeIndex], nextDirection),
+                dialectOptions,
+            );
         }
+        return `${formatSqlIdentifier(columnName, driver)} ${nextDirection.toUpperCase()}`;
     }
 
-    return null;
+    if (activeIndex === -1) {
+        if (
+            dialectOptions.executableComments &&
+            terms.some((term) => term.active && !term.parsed && term.hasExecutableComment)
+        ) {
+            return currentSortClause ?? '';
+        }
+        const identifierSql = formatSqlIdentifier(columnName, driver);
+        const newTerm = `${identifierSql} ${defaultSortDirection.toUpperCase()}`;
+        const source = currentSortClause ?? '';
+        if (!source.trim()) return newTerm;
+
+        const commentMask = maskSqlComments(source, dialectOptions);
+        if (!terms.some((term) => term.active)) {
+            const separator = commentMask.trailingLineCommentAtEnd
+                ? '\n'
+                : /\s$/.test(source)
+                  ? ''
+                  : ' ';
+            return `${source}${separator}${newTerm}`;
+        }
+
+        return `${source}${commentMask.trailingLineCommentAtEnd ? '\n, ' : ', '}${newTerm}`;
+    }
+
+    if (nextDirection === null) {
+        // Rejoining after removal could trim whitespace belonging to a
+        // standalone executable term, so keep that operation unchanged.
+        if (standaloneExecutableTerms.length > 0) return currentSortClause ?? '';
+        // Removing this term would also remove an executable conditional comment.
+        // Leave the clause untouched when the comment belongs to the clicked term.
+        if (activeTermHasExecutableComment) {
+            return currentSortClause ?? '';
+        }
+        return joinSortTerms(
+            terms.filter((_, index) => columnByTerm[index] !== columnName),
+            dialectOptions,
+        );
+    }
+
+    const activeTerm = terms[activeIndex];
+    const updatedTerm = updateSortTermDirection(activeTerm, nextDirection);
+    const source = currentSortClause ?? '';
+    return `${source.slice(0, activeTerm.start)}${updatedTerm}${source.slice(activeTerm.end)}`;
 }
 
 /**

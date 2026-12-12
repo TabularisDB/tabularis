@@ -33,7 +33,7 @@ import {
     type EditorExportFormat,
     type ResultExportFormat,
 } from '@/utils/resultExport';
-import {serializePkKey, buildPkMap} from '@/utils/dataGrid';
+import {serializePkKey, buildPkMap, updateSortClause} from '@/utils/dataGrid';
 import {
     createGridHistory,
     recordGridEdit,
@@ -271,7 +271,6 @@ import {
     type ColumnStatsSupport,
     type PluginColumnStatsFetcher,
 } from '@/utils/columnStats';
-import {getNextSortClause} from '@/utils/tableToolbar';
 import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
 import {clampTabGap, getAdjacentTabGap} from '@/utils/tabDnd';
 import {getBulkClosedTabIds} from '@/utils/tabPins';
@@ -304,6 +303,7 @@ import {
     tableLayoutScope,
     updateTableLayout,
 } from '@/utils/tableLayout';
+import {filterPresetsLocation} from '@/utils/filterPresets';
 import {NO_HIDDEN_COLUMNS} from '@/utils/hiddenColumns';
 import {buildStructuredFilterClause, type FilterCombinator} from '@/utils/filterBar';
 
@@ -663,10 +663,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const scrollTopByTabIdRef = useRef<Map<string, number>>(new Map());
     // Same, for each MultiResultPanel grid, keyed `${tabId}:${entryId}`.
     const scrollTopByEntryKeyRef = useRef<Map<string, number>>(new Map());
-    // Insertion count last seen per tab's DataGrid mount (#823 follow-up).
-    // DataGrid remounts on every pendingInsertions size change, so it can't
-    // detect the transition itself; tracked here so a real new insertion
-    // still auto-scrolls without firing just from switching tabs.
+    // Track insertion counts across tab switches so the grid only scrolls to
+    // an insertion when the count on that tab actually grows (#823 follow-up).
     const prevInsertionCountByTabIdRef = useRef<Map<string, number>>(new Map());
     const [monacoInstance, setMonacoInstance] = useState<Monaco | null>(null);
 
@@ -713,6 +711,14 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     const exportMenuRef = useRef<HTMLDivElement>(null);
     const dbDropdownRef = useRef<HTMLDivElement>(null);
     const dataGridCommandTargetRef = useRef<DataGridCommandTarget>(null);
+    const pendingSortFocusRef = useRef<{
+        tabId: string;
+        sortClause: string;
+        columnIndex: number;
+        columnName: string;
+        staleResult: QueryResult | null | undefined;
+        sawLoading: boolean;
+    } | null>(null);
     const getResultCommands = useCallback(
         () => dataGridCommandTargetRef.current?.getResultCommands() ?? null,
         [],
@@ -978,6 +984,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                   activeTab.activeTable,
               )
             : undefined;
+    const activePresetsLocation = filterPresetsLocation(
+        isMultiDb,
+        activeTableLayoutDatabase,
+        activeTabQuerySchema ?? null,
+    );
     const activeTableLayout = useTableLayout(
         activeConnectionId,
         activeTableLayoutDatabase,
@@ -3781,9 +3792,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             sort: string,
             limit: number | undefined,
             structured?: ToolbarStructuredFilters,
-            // For callers other than the toolbar, which have set something up for the
-            // change that a declined one must take down again.
+            // For callers that have set something up for the change that a declined
+            // one must take down again, or that follow up once it is settled (the
+            // toolbar puts the focus back on its presets button after a preset).
             onDeclined?: () => void,
+            onAccepted?: () => void,
         ) => {
             const tabId = activeTabIdRef.current;
             if (!tabId) return;
@@ -3830,6 +3843,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             }),
                         });
                     }
+                    onAccepted?.();
                 };
 
                 // Pass values directly to runQuery to avoid race conditions with ref updates
@@ -4229,17 +4243,38 @@ export const Editor = ({commandScopeId}: EditorProps) => {
     );
 
     const handleSort = useCallback(
-        (colName: string) => {
+        (
+            colName: string,
+            {additive, keyboardColumnIndex}: {additive: boolean; keyboardColumnIndex?: number} = {
+                additive: false,
+            },
+        ) => {
             if (!activeTab) return;
 
             const currentSort = activeTab.sortClause || '';
             const defaultDir = settings.defaultSortDirection ?? 'asc';
-            const newSort = getNextSortClause(
+            const newSort = updateSortClause(
                 currentSort,
                 colName,
+                additive,
                 defaultDir,
                 activeCapabilities ?? activeDriver,
+                activeTab.result?.columns ?? [],
             );
+            if (newSort === currentSort) return;
+
+            if (additive && keyboardColumnIndex !== undefined) {
+                pendingSortFocusRef.current = {
+                    tabId: activeTab.id,
+                    sortClause: newSort,
+                    columnIndex: keyboardColumnIndex,
+                    columnName: colName,
+                    staleResult: activeTab.result,
+                    sawLoading: false,
+                };
+            } else {
+                pendingSortFocusRef.current = null;
+            }
 
             handleToolbarUpdate(activeTab.filterClause || '', newSort, activeTab.limitClause);
         },
@@ -4251,6 +4286,30 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             handleToolbarUpdate,
         ],
     );
+
+    useLayoutEffect(() => {
+        const pending = pendingSortFocusRef.current;
+        if (!pending) return;
+        if (pending.tabId !== activeTab?.id || pending.sortClause !== activeTab.sortClause) {
+            pendingSortFocusRef.current = null;
+            return;
+        }
+        if (activeTab.isLoading) {
+            pending.sawLoading = true;
+            return;
+        }
+        if (!activeTab.result || activeTab.result === pending.staleResult) {
+            if (pending.sawLoading) pendingSortFocusRef.current = null;
+            return;
+        }
+        pendingSortFocusRef.current = null;
+        if (document.activeElement === document.body) {
+            dataGridCommandTargetRef.current?.focusSortButton(
+                pending.columnIndex,
+                pending.columnName,
+            );
+        }
+    }, [activeTab?.id, activeTab?.sortClause, activeTab?.result, activeTab?.isLoading]);
 
     const isBatchingGridEditRef = useRef(false);
     const batchBeforeSnapshotRef = useRef<GridPendingSnapshot | null>(null);
@@ -4312,16 +4371,9 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                     changes: {},
                 };
 
-                // Create new changes object
-                const newChanges = {...rowEntry.changes};
-
-                if (value === undefined) {
-                    // Remove change
-                    delete newChanges[colName];
-                } else {
-                    // Update change
-                    newChanges[colName] = value;
-                }
+                // Computed properties preserve column names such as __proto__.
+                const newChanges = {...rowEntry.changes, [colName]: value};
+                if (value === undefined) delete newChanges[colName];
 
                 const newPending = {...currentPending};
 
@@ -4517,12 +4569,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 const insertion = currentPendingInsertions[tempId];
                 if (!insertion) return {};
 
-                const newData = {...insertion.data};
-                if (value === undefined) {
-                    delete newData[colName];
-                } else {
-                    newData[colName] = value;
-                }
+                const newData = {...insertion.data, [colName]: value};
+                if (value === undefined) delete newData[colName];
 
                 const nextPendingInsertions = {
                     ...currentPendingInsertions,
@@ -7224,6 +7272,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             initialCombinator={activeTab.filterCombinator}
                             onDraftEdit={handleToolbarDraftEdit}
                             onResetLayout={handleResetTableLayout}
+                            presetDatabase={activePresetsLocation.database}
+                            presetSchema={activePresetsLocation.schema}
                             hasCustomLayout={
                                 activeTableLayout.hasLayout ||
                                 activeHiddenColumns.size > 0 ||
@@ -7473,7 +7523,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                     </div>
                                 )}
                                 {activeTab.result && (
-                                    <div className="@container p-2 bg-elevated text-xs text-secondary border-b border-default flex justify-between items-center gap-2 shrink-0">
+                                    <div className="@container min-w-0 p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
                                         <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                                             <span className="truncate whitespace-nowrap">
                                                 {t('editor.rowsRetrieved', {
@@ -7545,7 +7595,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                         ? t('dataGrid.untranspose')
                                                         : t('dataGrid.transpose')
                                                 }
-                                                className={`ml-auto flex items-center justify-center w-6 h-6 rounded shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                                                className={`ml-auto flex items-center justify-center w-6 h-6 @max-[480px]:size-9 pointer-coarse:size-10 rounded shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                                                     activeTab.transposed
                                                         ? 'text-accent bg-accent-primary/15'
                                                         : 'text-secondary hover:text-primary hover:bg-surface-secondary'
@@ -7566,7 +7616,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         {/* Pagination Controls */}
                                         {(activeTab.result.pagination ||
                                             activeTab.pageSize === 0) && (
-                                            <div className="flex items-center gap-1 bg-surface-secondary rounded border border-strong shrink-0">
+                                            <div className="flex max-w-full flex-wrap items-center gap-1 bg-surface-secondary rounded border border-strong shrink-0 @max-[480px]:[&_button]:min-h-9 @max-[480px]:[&_button]:min-w-8 pointer-coarse:[&_button]:min-h-10 pointer-coarse:[&_button]:min-w-9">
                                                 <PageSizeSelector
                                                     value={
                                                         activeTab.result.pagination?.page_size ?? 0
@@ -7588,7 +7638,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     1 || activeTab.isLoading
                                                             }
                                                             onClick={() => runQuery(undefined, 1)}
-                                                            className="hidden @[420px]:block p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.firstPage')}
                                                             aria-label={t('pagination.firstPage')}
                                                         >
@@ -7694,7 +7744,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                     ),
                                                                 )
                                                             }
-                                                            className="hidden @[420px]:block p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
+                                                            className="p-1 hover:bg-surface-tertiary text-secondary hover:text-primary disabled:opacity-30 disabled:cursor-not-allowed border-l border-strong"
                                                             title={t('pagination.lastPage')}
                                                             aria-label={t('pagination.lastPage')}
                                                         >
@@ -7803,7 +7853,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         )}
 
                                         {showPendingChangesBar && (
-                                            <div className="ml-auto flex items-center my-1 bg-surface-secondary/30 border border-default rounded-xl overflow-hidden cursor-pointer">
+                                            <div className="ml-auto flex max-w-full flex-wrap items-center my-1 bg-surface-secondary/30 border border-default rounded-xl @max-[480px]:[&_button]:min-h-10 pointer-coarse:[&_button]:min-h-11">
                                                 {hasPendingChanges && (
                                                     <>
                                                         <label className="flex items-center gap-2 px-2.5 @[560px]:px-4 py-2 cursor-pointer select-none group hover:bg-surface-secondary transition-colors">
@@ -7826,6 +7876,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                 !applyToAll && !selectionHasPending
                                                             }
                                                             className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-accent-success hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                                                            aria-label={t('editor.submitChanges')}
                                                             title={t('editor.submitChanges')}
                                                         >
                                                             <Check size={15} />
@@ -7840,6 +7891,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                                                 !applyToAll && !selectionHasPending
                                                             }
                                                             className="flex items-center gap-1.5 px-2.5 @[560px]:px-4 py-2 text-secondary hover:text-primary hover:bg-surface-secondary transition-colors text-sm font-medium disabled:opacity-40 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer"
+                                                            aria-label={t('editor.rollbackChanges')}
                                                             title={t('editor.rollbackChanges')}
                                                         >
                                                             <ArrowLeftToLine size={15} />
@@ -7913,7 +7965,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                         <div className="flex-1 min-h-0 overflow-hidden">
                                             <OrderedDataGrid
                                                 ref={dataGridCommandTargetRef}
-                                                key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}-${Object.keys(activeTab.pendingInsertions || {}).length}`}
+                                                key={`${activeTab.id}-${activeTab.sortClause || 'none'}-${activeTab.filterClause || 'none'}-${activeTab.type === 'table' ? 'table' : activeTab.result?.rows.length || 0}`}
                                                 columns={activeTab.result?.columns || []}
                                                 data={activeTab.result?.rows || []}
                                                 tableName={activeTab.activeTable}

@@ -1,4 +1,12 @@
-import {useCallback, useLayoutEffect, useRef, useState, useImperativeHandle, type Ref} from 'react';
+import {
+    useCallback,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useImperativeHandle,
+    type ComponentProps,
+    type Ref,
+} from 'react';
 import {act, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {invoke} from '@tauri-apps/api/core';
@@ -6,7 +14,7 @@ import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
 import type {Tab, QueryResult} from '@/types/editor';
-import type {DataGridCommandTarget} from '@/components/ui/DataGrid';
+import type {DataGrid as DataGridType, DataGridCommandTarget} from '@/components/ui/DataGrid';
 import {UI_STATE_KEYS, uiStateStore} from '@/utils/uiStateStore';
 import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import {clearFilterHistory, filterHistoryKey, readFilterHistory} from '@/utils/filterHistory';
@@ -129,6 +137,8 @@ let toolbarUpdate:
           sort: string,
           limit: number | undefined,
           structured?: {filters: StructuredFilter[]; combinator: FilterCombinator},
+          onDeclined?: () => void,
+          onAccepted?: () => void,
       ) => void)
     | undefined;
 let toolbarResetToken: number | undefined;
@@ -222,7 +232,7 @@ vi.mock('@/components/ui/DataGrid', () => ({
         data: unknown[][];
         onEditingChange?: (editing: boolean) => void;
         onCopyAllRows?: () => void;
-        onSort?: (column: string) => void;
+        onSort?: ComponentProps<typeof DataGridType>['onSort'];
         onFilterByValue?: (column: string, operator: '=', value: unknown) => void;
     }) {
         const [editing, setEditing] = useState(false);
@@ -375,7 +385,11 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
     it('asks before a filter is applied over unsaved edits, and applies nothing until they agree', async () => {
         render(<Harness initialTabs={[withEdit(initialTab())]} />);
 
-        act(() => toolbarUpdate?.('id > 5', 'id ASC', 200));
+        const onAccepted = vi.fn(() => {
+            expect(readFilterHistory(historyScope, 'where')).toEqual(['id > 5']);
+            expect(readFilterHistory(historyScope, 'sort')).toEqual(['id ASC']);
+        });
+        act(() => toolbarUpdate?.('id > 5', 'id ASC', 200, undefined, undefined, onAccepted));
 
         expect(dialog()).not.toBeNull();
         expect(queries()).toHaveLength(0);
@@ -383,6 +397,7 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(tab().pendingChanges).toBeDefined();
         expect(readFilterHistory(historyScope, 'where')).toEqual([]);
         expect(readFilterHistory(historyScope, 'sort')).toEqual([]);
+        expect(onAccepted).not.toHaveBeenCalled();
 
         await act(async () => {
             fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
@@ -393,14 +408,14 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(String(queries()[0][1]?.query)).toContain('id > 5');
         expect(tab().filterClause).toBe('id > 5');
         expect(tab().pendingChanges).toBeUndefined();
-        expect(readFilterHistory(historyScope, 'where')).toEqual(['id > 5']);
-        expect(readFilterHistory(historyScope, 'sort')).toEqual(['id ASC']);
+        expect(onAccepted).toHaveBeenCalledOnce();
     });
 
     it('keeps the edits and the old filter when they decline', () => {
         render(<Harness initialTabs={[withEdit(initialTab())]} />);
 
-        act(() => toolbarUpdate?.('id > 5', 'id ASC', 200));
+        const onAccepted = vi.fn();
+        act(() => toolbarUpdate?.('id > 5', 'id ASC', 200, undefined, undefined, onAccepted));
         act(() => {
             fireEvent.click(screen.getByText('cancel editor.discardTableEditsTitle'));
         });
@@ -411,6 +426,7 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
         expect(tab().pendingChanges).toEqual({'0': {pkOriginalValue: 1, changes: {id: 7}}});
         expect(readFilterHistory(historyScope, 'where')).toEqual([]);
         expect(readFilterHistory(historyScope, 'sort')).toEqual([]);
+        expect(onAccepted).not.toHaveBeenCalled();
     });
 
     it('saves a sort into the remembered table layout only once the change goes ahead', async () => {
@@ -481,6 +497,8 @@ describe('unsaved grid edits and explicit reloads (#1793)', () => {
             fireEvent.click(screen.getByText('confirm editor.discardTableEditsTitle'));
         });
         expect(queries()).toHaveLength(1);
+        expect(queries()[0][1]).toMatchObject({page: 1});
+        expect(tab().sortClause).toBe('');
         expect(tab().pendingChanges).toBeUndefined();
     });
 

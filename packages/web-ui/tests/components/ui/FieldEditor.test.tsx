@@ -1,5 +1,6 @@
 import {describe, it, expect, vi} from 'vitest';
 import {render, screen, fireEvent} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import {FieldEditor} from '@/components/ui/FieldEditor';
 import {blobTextToWireFormat} from '@/utils/blob';
@@ -45,7 +46,73 @@ vi.mock('@/utils/geometry', () => ({
     },
 }));
 
+vi.mock('@/hooks/usePlatformCapabilities', () => ({usePlatformCapabilities: () => ({})}));
+vi.mock('@/components/ui/CellCodeEditor', () => ({
+    CellCodeEditor: ({readOnly, value}: {readOnly: boolean; value: string}) => (
+        <textarea aria-label="Code editor" readOnly={readOnly} value={value} />
+    ),
+}));
+vi.mock('@/components/ui/CellDiffEditor', () => ({
+    CellDiffEditor: ({readOnly, modified}: {readOnly: boolean; modified: string}) => (
+        <textarea aria-label="Diff editor" readOnly={readOnly} value={modified} />
+    ),
+}));
+
 describe('FieldEditor', () => {
+    it('lets a read-only JSON field switch to Tree and Raw without changing its value', async () => {
+        const user = userEvent.setup();
+        const onChange = vi.fn();
+        render(
+            <FieldEditor
+                name="payload"
+                type="json"
+                value={{count: 7}}
+                disabled
+                isNullable
+                onChange={onChange}
+            />,
+        );
+
+        expect(screen.getByRole('textbox', {name: 'Code editor'})).toHaveAttribute('readonly');
+        await user.click(screen.getByRole('tab', {name: 'jsonInput.mode.tree'}));
+        expect(screen.getByTestId('json-input-tree')).toBeVisible();
+        await user.click(screen.getByRole('tab', {name: 'jsonInput.mode.raw'}));
+        const raw = screen.getByTestId('json-input-raw') as HTMLTextAreaElement;
+        expect(raw).toHaveAttribute('readonly');
+        expect(raw).toBeEnabled();
+        await user.type(raw, 'ignored');
+        expect(JSON.parse(raw.value)).toEqual({count: 7});
+        expect(screen.queryByRole('button', {name: 'jsonInput.format'})).not.toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'dataGrid.setNull'})).toBeDisabled();
+        expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('opens the long-text diff while keeping editing and quick actions locked', async () => {
+        const user = userEvent.setup();
+        const onChange = vi.fn();
+        const value = 'first line\nnew line';
+        render(
+            <FieldEditor
+                name="notes"
+                type="text"
+                value={value}
+                originalValue="first line"
+                disabled
+                hasDefault
+                onChange={onChange}
+            />,
+        );
+
+        const toggle = screen.getByRole('button', {name: 'textInput.diff'});
+        await user.click(toggle);
+        expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        const diff = screen.getByRole('textbox', {name: 'Diff editor'});
+        expect(diff).toHaveAttribute('readonly');
+        await user.type(diff, 'ignored');
+        expect(diff).toHaveValue(value);
+        expect(screen.getByRole('button', {name: 'dataGrid.setDefault'})).toBeDisabled();
+        expect(onChange).not.toHaveBeenCalled();
+    });
     it('edits native Boolean values with a checkbox', () => {
         const onChange = vi.fn();
         render(<FieldEditor name="enabled" type="boolean" value={false} onChange={onChange} />);

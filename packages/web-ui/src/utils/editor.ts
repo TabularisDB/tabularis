@@ -1,7 +1,8 @@
 import type {Tab, SchemaCache, TableSchema} from '@/types/editor';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {quoteTableRef} from './identifiers';
-import {scanNonCodeSpans, type DialectInput} from './sqlSplitter';
+import {optionsFor, scanNonCodeSpans, type DialectInput} from './sqlSplitter';
+import {maskSqlComments, trimSqlPreservingTrailingLineComment} from './sqlSplitter/comments';
 import {resolveSqlSyntax} from './sqlSyntax';
 import type {TypedCommandCaller} from '@/api/contract';
 import {cleanTabForStorage, restoreTabFromStorage} from './tabCleaner';
@@ -467,8 +468,13 @@ export function reconstructTableQuery(
     const filter = filterClause ? `WHERE ${normalizeSmartQuotes(filterClause)}` : '';
     const sort = sortClause ? `ORDER BY ${normalizeSmartQuotes(sortClause)}` : '';
     const quotedTable = quoteTableRef(tab.activeTable, driver, tab.schema);
+    const dialect = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);
+    const dialectOptions = optionsFor(dialect);
 
-    let baseQuery = `SELECT * FROM ${quotedTable} ${filter} ${sort}`.trim();
+    let baseQuery = trimSqlPreservingTrailingLineComment(
+        `SELECT * FROM ${quotedTable} ${filter} ${sort}`,
+        dialectOptions,
+    );
 
     if (limitClause && limitClause > 0) {
         if (options?.wrapLimitSubquery) {
@@ -478,7 +484,6 @@ export function reconstructTableQuery(
         }
     }
 
-    const dialect = typeof driver === 'string' ? driver : resolveSqlSyntax(driver);
     return collapseWhitespaceOutsideLiterals(baseQuery, dialect);
 }
 
@@ -489,13 +494,40 @@ export function reconstructTableQuery(
  * every run is collapsed.
  */
 function collapseWhitespaceOutsideLiterals(sql: string, dialect: DialectInput): string {
+    const commentMask = maskSqlComments(sql, optionsFor(dialect));
+    const lineCommentStarts = new Set(commentMask.lineCommentSpans.map(({start}) => start));
+    const spansByStart = new Map<number, {start: number; end: number}>();
+    for (const span of scanNonCodeSpans(sql, dialect)) {
+        const startsLineComment = sql.startsWith('--', span.start) || sql[span.start] === '#';
+        if (!startsLineComment || lineCommentStarts.has(span.start)) {
+            spansByStart.set(span.start, span);
+        }
+    }
+    for (const span of commentMask.lineCommentSpans) {
+        spansByStart.set(span.start, span);
+    }
     let out = '';
     let cursor = 0;
-    for (const {start, end} of scanNonCodeSpans(sql, dialect)) {
+    const spans = [...spansByStart.values()].sort((left, right) => left.start - right.start);
+    for (const {start, end} of spans) {
         out += sql.slice(cursor, start).replace(/\s+/g, ' ') + sql.slice(start, end);
         cursor = end;
+        if (lineCommentStarts.has(start)) {
+            const lineEnding = sql.startsWith('\r\n', cursor)
+                ? '\r\n'
+                : sql[cursor] === '\n' || sql[cursor] === '\r'
+                  ? sql[cursor]
+                  : null;
+            if (lineEnding) {
+                out += lineEnding;
+                cursor += lineEnding.length;
+            }
+        }
     }
-    return (out + sql.slice(cursor).replace(/\s+/g, ' ')).trim();
+    return trimSqlPreservingTrailingLineComment(
+        out + sql.slice(cursor).replace(/\s+/g, ' '),
+        optionsFor(dialect),
+    );
 }
 
 /**

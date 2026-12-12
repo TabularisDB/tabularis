@@ -1,6 +1,7 @@
 import {type ReactNode, useCallback, useMemo, useRef, useState} from 'react';
 import {
     RightSidebarContext,
+    type RightSidebarContextValue,
     type RightSidebarPanel,
     type RowEditorPanelData,
 } from './RightSidebarContext';
@@ -10,12 +11,14 @@ export const RightSidebarProvider = ({children}: {children: ReactNode}) => {
     const [activePanel, setActivePanel] = useState<RightSidebarPanel>(null);
     const [rowEditorData, setRowEditorData] = useState<RowEditorPanelData | null>(null);
     const [isPinned, setIsPinned] = useState(false);
+    const [hasDraft, setHasDraft] = useState(false);
 
     // Ref for the onChange handler — set by DataGrid, called by RowEditorPanel.
     // This avoids storing closures in state (which go stale).
-    const onChangeRef = useRef<((colName: string, value: unknown) => void) | null>(null);
+    const onChangeRef = useRef<RightSidebarContextValue['onChangeRef']['current']>(null);
 
     const openRowEditor = useCallback((data: RowEditorPanelData) => {
+        setHasDraft(false);
         setRowEditorData(data);
         setActivePanel('row-editor');
         setIsOpen(true);
@@ -29,6 +32,7 @@ export const RightSidebarProvider = ({children}: {children: ReactNode}) => {
     }, []);
 
     const close = useCallback(() => {
+        setHasDraft(false);
         setIsOpen(false);
         setActivePanel(null);
         setRowEditorData(null);
@@ -49,12 +53,14 @@ export const RightSidebarProvider = ({children}: {children: ReactNode}) => {
             activePanel,
             rowEditorData,
             isPinned,
+            hasDraft,
             openRowEditor,
             updateRowEditorData,
             close,
             toggle,
             setActivePanel,
             togglePin,
+            setHasDraft,
             onChangeRef,
         }),
         [
@@ -62,6 +68,7 @@ export const RightSidebarProvider = ({children}: {children: ReactNode}) => {
             activePanel,
             rowEditorData,
             isPinned,
+            hasDraft,
             openRowEditor,
             updateRowEditorData,
             close,
