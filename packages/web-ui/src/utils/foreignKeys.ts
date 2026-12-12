@@ -1,7 +1,7 @@
 import type {ForeignKey} from '@/types/schema';
 import type {DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {isMysqlDialect, isPostgresDialect, quoteIdentifier} from './identifiers';
-import {quoteSqlString, sqlBooleanLiteral, stringEscapeStyle} from './sqlLiteral';
+import {quoteSqlStringWithStyle, sqlBooleanLiteral, stringEscapeStyle} from './sqlLiteral';
 
 const NUMERIC_TYPE_KEYWORDS = [
     'int',
@@ -133,11 +133,20 @@ export function formatSqlValueForFilter(
     if (isNumericColumnType(columnType) && /^-?\d+(\.\d+)?$/.test(str)) {
         return str;
     }
-    // A backslash-escape syntax (GoogleSQL) has no doubled-quote escape;
-    // every other driver keeps the standard form.
-    return stringEscapeStyle(driver) === 'backslash'
-        ? quoteSqlString(str, driver)
-        : `'${str.replace(/'/g, "''")}'`;
+    const style = stringEscapeStyle(driver);
+    if (
+        style === 'mysql' &&
+        (isMysqlDialect(driver) || driver === 'mariadb') &&
+        (str.includes('\\') || str.includes('\0'))
+    ) {
+        // MySQL changes the meaning of backslash escapes with sql_mode.
+        // A UTF-8 hexadecimal text literal has the same bytes in both modes.
+        const hex = Array.from(new TextEncoder().encode(str), (byte) =>
+            byte.toString(16).padStart(2, '0'),
+        ).join('');
+        return `_utf8mb4 X'${hex}'`;
+    }
+    return quoteSqlStringWithStyle(str, style === 'backslash' ? style : 'standard');
 }
 
 export function isMysqlFloatColumn(
