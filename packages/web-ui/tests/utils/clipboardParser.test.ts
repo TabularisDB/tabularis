@@ -18,6 +18,38 @@ describe('detectFormat', () => {
         expect(result.format).toBe('csv');
     });
 
+    it.each([',', ';'])('keeps tabs inside quoted fields from masking CSV with %s', (delimiter) => {
+        const text = `id${delimiter}note\r\n1${delimiter}"a\tb"\r\n2${delimiter}"c\r\n\t""d"""`;
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('csv');
+        expect(result.headers).toEqual(['id', 'note']);
+        expect(result.rows).toEqual([
+            ['1', 'a\tb'],
+            ['2', 'c\r\n\t"d"'],
+        ]);
+        expect(reParseWithHeaderOption(text, false, result).rows).toEqual([
+            ['id', 'note'],
+            ...result.rows,
+        ]);
+    });
+
+    it('keeps real TSV with a leading empty field and commas in cells', () => {
+        const text = '\tname\tnote\n1\tAlice\t"a, b\tc"\n2\tBob\tplain, text';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('tsv');
+        expect(result.headers).toEqual(['col_1', 'name', 'note']);
+        expect(result.rows).toEqual([
+            ['1', 'Alice', 'a, b\tc'],
+            ['2', 'Bob', 'plain, text'],
+        ]);
+    });
+
+    it('prefers consistent record widths over a stray unquoted tab', () => {
+        const result = parseClipboardText('id,note\n1,a\tb\n2,plain');
+        expect(result.format).toBe('csv');
+        expect(result.rows[0]).toEqual(['1', 'a\tb']);
+    });
+
     it('detects Markdown table', () => {
         const md = '| name | age |\n|------|-----|\n| Alice | 30 |\n| Bob | 25 |';
         const result = parseClipboardText(md);

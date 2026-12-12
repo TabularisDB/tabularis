@@ -35,9 +35,54 @@ function detectFormat(text: string): ClipboardFormat {
     if (lines.length >= 2 && lines[0].includes('|') && lines[1].match(/^\s*\|[\s\-:|]+\|\s*$/)) {
         return 'markdown-table';
     }
-    if (lines.some((l) => l.includes('\t'))) return 'tsv';
-    if (lines.some((l) => l.includes(',') || l.includes(';'))) return 'csv';
-    return 'unknown';
+    return detectDelimitedFormat(text);
+}
+
+/** Score separators by the number of records with the same nonzero field count. */
+function detectDelimitedFormat(text: string): ClipboardFormat {
+    // Keep TSV precedence when the visible separators are genuinely ambiguous.
+    const delimiters = ['\t', ',', ';'];
+    const counts = [0, 0, 0];
+    const frequencies = delimiters.map(() => new Map<number, number>());
+    const scores = [0, 0, 0];
+    const finishRecord = () => {
+        for (let i = 0; i < counts.length; i++) {
+            const count = counts[i];
+            if (count === 0) continue;
+            const frequency = (frequencies[i].get(count) ?? 0) + 1;
+            frequencies[i].set(count, frequency);
+            scores[i] = Math.max(scores[i], frequency);
+            counts[i] = 0;
+        }
+    };
+
+    let inQuotes = false;
+    let atFieldStart = true;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '"' && (inQuotes || atFieldStart)) {
+            if (inQuotes && text[i + 1] === '"') i++;
+            else inQuotes = !inQuotes;
+            atFieldStart = false;
+        } else if (!inQuotes) {
+            const index = delimiters.indexOf(ch);
+            if (index !== -1) {
+                counts[index]++;
+                atFieldStart = true;
+            } else if (ch === '\r' || ch === '\n') {
+                if (ch === '\r' && text[i + 1] === '\n') i++;
+                finishRecord();
+                atFieldStart = true;
+            } else if (ch !== ' ' && ch !== '\uFEFF') {
+                atFieldStart = false;
+            }
+        }
+    }
+    finishRecord();
+
+    const csvScore = Math.max(scores[1], scores[2]);
+    if (scores[0] > 0 && scores[0] >= csvScore) return 'tsv';
+    return csvScore > 0 ? 'csv' : 'unknown';
 }
 
 /**
