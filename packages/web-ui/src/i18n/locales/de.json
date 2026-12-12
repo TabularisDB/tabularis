@@ -2450,6 +2450,12 @@
         "changed": "wurde übersprungen, weil sie bearbeitet, deaktiviert oder entfernt wurde."
       },
       "deleteCell": "Zelle löschen",
+      "deleteCellConfirm": "Zelle Nr. {{number}} und ihre Ausgabe löschen?",
+      "moreActions": "Weitere Aktionen",
+      "saved": "Notebook gespeichert.",
+      "saveFailed": "Das Notebook konnte nicht gespeichert werden.",
+      "addParameter": "Parameter hinzufügen",
+      "restoreExecution": "Ausführung Nr. {{number}} wiederherstellen",
       "copySource": "Quelle kopieren",
       "copiedSource": "Quelle in die Zwischenablage kopiert",
       "copySourceFailed": "Die Zellquelle konnte nicht in die Zwischenablage kopiert werden.",

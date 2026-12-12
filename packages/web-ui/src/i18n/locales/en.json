@@ -2521,6 +2521,12 @@
         "changed": "was skipped because it was edited, disabled, or removed."
       },
       "deleteCell": "Delete Cell",
+      "deleteCellConfirm": "Delete cell #{{number}} and its output?",
+      "moreActions": "More actions",
+      "saved": "Notebook saved.",
+      "saveFailed": "Could not save the notebook.",
+      "addParameter": "Add parameter",
+      "restoreExecution": "Restore execution #{{number}}",
       "copySource": "Copy source",
       "copiedSource": "Source copied to clipboard",
       "copySourceFailed": "Couldn't copy the cell source to the clipboard",

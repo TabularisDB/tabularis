@@ -2502,6 +2502,12 @@
         "changed": "foi ignorada porque foi editada, desativada ou removida."
       },
       "deleteCell": "Excluir Célula",
+      "deleteCellConfirm": "Excluir a célula nº {{number}} e sua saída?",
+      "moreActions": "Mais ações",
+      "saved": "Notebook salvo.",
+      "saveFailed": "Não foi possível salvar o notebook.",
+      "addParameter": "Adicionar parâmetro",
+      "restoreExecution": "Restaurar execução nº {{number}}",
       "copySource": "Copiar fonte",
       "copiedSource": "Fonte copiada para a área de transferência",
       "copySourceFailed": "Não foi possível copiar a fonte da célula para a área de transferência.",

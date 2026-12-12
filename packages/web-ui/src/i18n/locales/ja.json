@@ -2455,6 +2455,12 @@
         "changed": "は編集、無効化、または削除されたためスキップされました。"
       },
       "deleteCell": "セルを削除",
+      "deleteCellConfirm": "セル #{{number}} とその出力を削除しますか？",
+      "moreActions": "その他の操作",
+      "saved": "ノートブックを保存しました。",
+      "saveFailed": "ノートブックを保存できませんでした。",
+      "addParameter": "パラメーターを追加",
+      "restoreExecution": "実行 #{{number}} を復元",
       "copySource": "ソースをコピー",
       "copiedSource": "ソースをクリップボードにコピーしました",
       "copySourceFailed": "セルのソースをクリップボードにコピーできませんでした。",

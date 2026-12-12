@@ -2424,6 +2424,12 @@
         "changed": "se omitió porque se editó, desactivó o eliminó."
       },
       "deleteCell": "Eliminar Celda",
+      "deleteCellConfirm": "¿Eliminar la celda n.º {{number}} y su salida?",
+      "moreActions": "Más acciones",
+      "saved": "Notebook guardado.",
+      "saveFailed": "No se pudo guardar el notebook.",
+      "addParameter": "Añadir parámetro",
+      "restoreExecution": "Restaurar la ejecución n.º {{number}}",
       "copySource": "Copiar código fuente",
       "copiedSource": "Código copiado al portapapeles",
       "copySourceFailed": "No se pudo copiar el código de la celda al portapapeles.",

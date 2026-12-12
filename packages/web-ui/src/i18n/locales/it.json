@@ -2511,6 +2511,12 @@
         "changed": "è stata saltata perché è stata modificata, disattivata o rimossa."
       },
       "deleteCell": "Elimina Cella",
+      "deleteCellConfirm": "Eliminare la cella n. {{number}} e il relativo risultato?",
+      "moreActions": "Altre azioni",
+      "saved": "Notebook salvato.",
+      "saveFailed": "Impossibile salvare il notebook.",
+      "addParameter": "Aggiungi parametro",
+      "restoreExecution": "Ripristina esecuzione n. {{number}}",
       "copySource": "Copia sorgente",
       "copiedSource": "Sorgente copiata negli appunti",
       "copySourceFailed": "Impossibile copiare il sorgente della cella negli appunti.",

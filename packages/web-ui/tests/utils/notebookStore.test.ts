@@ -12,6 +12,7 @@ import {
     deleteNotebook,
     evictFromCache,
     flushAllPendingSaves,
+    flushSave,
     getNotebookTitle,
     setNotebookTitle,
     NOTEBOOKS_CHANGED_EVENT,
@@ -61,6 +62,17 @@ describe('notebookStore', () => {
             setNotebookState('test-1', state);
             expect(getNotebookState('test-1')).toBe(state);
         });
+    });
+
+    it('reports skipped flushes for a missing document or an unknown connection', async () => {
+        await expect(flushSave('missing')).resolves.toBe(false);
+        setNotebookState('orphan', makeState());
+        await expect(flushSave('orphan')).resolves.toBe(false);
+        expect(call).not.toHaveBeenCalled();
+
+        await seedConnection('orphan');
+        await expect(flushSave('orphan')).resolves.toBe(true);
+        expect(call).toHaveBeenCalledExactlyOnceWith('save_notebook', expect.anything());
     });
 
     describe('debounced save', () => {

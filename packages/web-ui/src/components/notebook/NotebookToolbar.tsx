@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useContext, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {
     Plus,
@@ -20,7 +20,15 @@ import {
     Eraser,
     Pencil,
     Presentation,
+    MoreHorizontal,
+    List,
+    Variable,
+    Save,
 } from 'lucide-react';
+import {useContainerWidth} from '@/hooks/useContainerWidth';
+import {useGridTouch} from '@/hooks/useGridTouch';
+import {NotebookKeyScope} from '@/hooks/useNotebookPanelEscape';
+import {useEscapeKey} from '@/hooks/useEscapeKey';
 import type {NotebookViewMode} from '@/types/notebook';
 import {ContextMenu, type ContextMenuItem} from '@/components/ui/ContextMenu';
 
@@ -28,12 +36,20 @@ interface NotebookToolbarProps {
     onAddSqlCell: () => void;
     onAddMarkdownCell: () => void;
     onRunAll: () => void;
+    onSave?: () => void;
+    compact?: boolean;
+    panelTrigger?: React.Ref<HTMLButtonElement>;
+    panels?: {
+        active: 'params' | 'outline' | 'history' | null;
+        toggle: (name: 'params' | 'outline') => void;
+    };
     onExport: () => void;
     onExportHtml: () => void;
     onExportSql: () => void;
     onExportMarkdown: () => void;
     onImport: () => void;
     isRunning: boolean;
+    runDisabled?: boolean;
     stopOnError: boolean;
     onToggleStopOnError: () => void;
     onCollapseAll: () => void;
@@ -51,22 +67,31 @@ interface NotebookToolbarProps {
 }
 
 function ToolbarButton({
+    ref,
     onClick,
     disabled,
     title,
+    label = title,
+    expanded,
     children,
 }: {
-    onClick: (e: React.MouseEvent) => void;
+    ref?: React.Ref<HTMLButtonElement>;
+    onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
     disabled?: boolean;
+    label?: string;
+    expanded?: boolean;
     title: string;
     children: React.ReactNode;
 }) {
     return (
         <button
             type="button"
+            ref={ref}
             onClick={onClick}
             disabled={disabled}
             title={title}
+            aria-label={label}
+            aria-expanded={expanded}
             className="flex items-center gap-1.5 px-2 py-1 text-xs text-secondary hover:text-primary hover:bg-surface-secondary rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
             {children}
@@ -86,12 +111,17 @@ export function NotebookToolbar({
     onAddSqlCell,
     onAddMarkdownCell,
     onRunAll,
+    onSave,
+    compact,
+    panelTrigger,
+    panels,
     onExport,
     onExportHtml,
     onExportSql,
     onExportMarkdown,
     onImport,
     isRunning,
+    runDisabled,
     stopOnError,
     onToggleStopOnError,
     onCollapseAll,
@@ -109,15 +139,27 @@ export function NotebookToolbar({
 }: NotebookToolbarProps) {
     const {t} = useTranslation();
     const isReportMode = viewMode === 'report';
+    const {ref, width} = useContainerWidth<HTMLDivElement>();
+    const touch = useGridTouch(width);
+    const condensed = compact || touch.compact;
     const [menu, setMenu] = useState<{
         x: number;
         y: number;
-        items: ContextMenuItem[];
+        trigger: HTMLButtonElement;
+        kind: 'add' | 'export' | 'more';
     } | null>(null);
+    const ownsKey = useContext(NotebookKeyScope);
+    useEscapeKey(!!menu, () => {
+        setMenu(null);
+        if (ownsKey()) menu?.trigger.focus();
+    });
 
-    const openMenu = (e: React.MouseEvent, items: ContextMenuItem[]) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        setMenu((prev) => (prev ? null : {x: rect.left, y: rect.bottom, items}));
+    const openMenu = (e: React.MouseEvent<HTMLButtonElement>, kind: 'add' | 'export' | 'more') => {
+        const trigger = e.currentTarget;
+        const rect = trigger.getBoundingClientRect();
+        setMenu((prev) =>
+            prev?.kind === kind ? null : {x: rect.left, y: rect.bottom, trigger, kind},
+        );
     };
 
     const addItems: ContextMenuItem[] = [
@@ -148,44 +190,105 @@ export function NotebookToolbar({
         },
     ];
 
-    return (
-        <div className="@container h-10 bg-elevated border-b border-default flex items-center px-2 gap-0.5 shrink-0 overflow-x-auto">
+    const moreItems: ContextMenuItem[] = [
+        ...(onSave ? [{label: t('common.save'), icon: Save, action: onSave}] : []),
+        {label: t('editor.notebook.undo'), icon: Undo2, action: onUndo, disabled: !canUndo},
+        {label: t('editor.notebook.redo'), icon: Redo2, action: onRedo, disabled: !canRedo},
+        {label: t('editor.notebook.collapseAll'), icon: ChevronsDownUp, action: onCollapseAll},
+        {label: t('editor.notebook.expandAll'), icon: ChevronsUpDown, action: onExpandAll},
+        {
+            label: t('editor.notebook.clearOutputs'),
+            icon: Eraser,
+            action: () => {
+                // The menu item unmounts. Give the dialog a stable return target.
+                menu?.trigger.focus();
+                onClearOutputs();
+            },
+            disabled: !canClearOutputs,
+        },
+        {label: t('editor.notebook.import'), icon: Upload, action: onImport},
+        ...(onViewModeChange
+            ? [
+                  {
+                      label: t('editor.notebook.reportMode'),
+                      icon: Presentation,
+                      action: () => onViewModeChange('report'),
+                  },
+              ]
+            : []),
+    ];
+
+    const toolbar = (
+        <div
+            {...touch.handlers}
+            data-compact={condensed}
+            className="notebook-toolbar @container min-w-0 max-w-full bg-elevated border-b border-default flex items-center px-2 gap-0.5 flex-wrap"
+        >
             {!isReportMode && (
                 <>
                     <button
                         type="button"
-                        onClick={(e) => openMenu(e, addItems)}
+                        onClick={(e) => openMenu(e, 'add')}
                         title={t('editor.notebook.addCell')}
+                        aria-label={t('editor.notebook.addCell')}
+                        aria-expanded={menu?.kind === 'add'}
                         className="flex items-center gap-1 px-2 py-1 text-xs font-semibold text-primary hover:bg-surface-secondary rounded transition-colors shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     >
                         <Plus size={14} />
                         <span className="hidden @[440px]:inline">
                             {t('editor.notebook.addCell')}
                         </span>
-                        <ChevronDown size={12} className="text-muted" />
+                        {!condensed && <ChevronDown size={12} className="text-muted" />}
                     </button>
 
-                    <Separator />
+                    {!condensed && <Separator />}
 
                     <ToolbarGroup>
-                        <ToolbarButton
-                            onClick={onUndo}
-                            disabled={!canUndo}
-                            title={t('editor.notebook.undo')}
-                        >
-                            <Undo2 size={14} />
-                        </ToolbarButton>
-                        <ToolbarButton
-                            onClick={onRedo}
-                            disabled={!canRedo}
-                            title={t('editor.notebook.redo')}
-                        >
-                            <Redo2 size={14} />
-                        </ToolbarButton>
+                        {!condensed && (
+                            <>
+                                <ToolbarButton
+                                    onClick={onUndo}
+                                    disabled={!canUndo}
+                                    title={t('editor.notebook.undo')}
+                                >
+                                    <Undo2 size={14} />
+                                </ToolbarButton>
+                                <ToolbarButton
+                                    onClick={onRedo}
+                                    disabled={!canRedo}
+                                    title={t('editor.notebook.redo')}
+                                >
+                                    <Redo2 size={14} />
+                                </ToolbarButton>
+                            </>
+                        )}
+                        {panels && (
+                            <>
+                                <ToolbarButton
+                                    title={t('editor.notebook.outline')}
+                                    expanded={panels.active === 'outline'}
+                                    ref={panels.active === 'outline' ? panelTrigger : undefined}
+                                    onClick={() => panels.toggle('outline')}
+                                >
+                                    <List size={14} />
+                                </ToolbarButton>
+                                <ToolbarButton
+                                    title={t('editor.notebook.parameters')}
+                                    expanded={panels.active === 'params'}
+                                    ref={panels.active === 'params' ? panelTrigger : undefined}
+                                    onClick={() => panels.toggle('params')}
+                                >
+                                    <Variable size={14} />
+                                </ToolbarButton>
+                            </>
+                        )}
                         <button
                             type="button"
+                            ref={historyOpen ? panelTrigger : undefined}
                             onClick={onToggleHistory}
                             title={t('editor.notebook.history.title')}
+                            aria-label={t('editor.notebook.history.title')}
+                            aria-expanded={historyOpen}
                             className={`flex items-center gap-1.5 px-2 py-1 text-xs rounded transition-colors shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                                 historyOpen
                                     ? 'bg-surface-secondary text-primary'
@@ -196,15 +299,16 @@ export function NotebookToolbar({
                         </button>
                     </ToolbarGroup>
 
-                    <Separator />
+                    {!condensed && <Separator />}
                 </>
             )}
 
             <ToolbarGroup>
                 <ToolbarButton
                     onClick={onRunAll}
-                    disabled={isRunning}
+                    disabled={isRunning || runDisabled}
                     title={t('editor.notebook.runAllTooltip')}
+                    label={t('editor.notebook.runAll')}
                 >
                     {isRunning ? (
                         <Loader2 size={14} className="animate-spin" />
@@ -214,10 +318,12 @@ export function NotebookToolbar({
                     <span className="hidden @[440px]:inline">{t('editor.notebook.runAll')}</span>
                 </ToolbarButton>
 
-                {!isReportMode && (
+                {!isReportMode && !condensed && (
                     <button
                         type="button"
                         onClick={onToggleStopOnError}
+                        aria-label={t('editor.notebook.stopOnError')}
+                        aria-pressed={stopOnError}
                         title={t('editor.notebook.stopOnErrorTooltip')}
                         className={`flex items-center gap-1 px-1.5 py-1 text-[10px] rounded transition-colors shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
                             stopOnError
@@ -233,7 +339,7 @@ export function NotebookToolbar({
                 )}
             </ToolbarGroup>
 
-            {!isReportMode && (
+            {!isReportMode && !condensed && (
                 <>
                     <Separator />
 
@@ -267,9 +373,17 @@ export function NotebookToolbar({
                 </>
             )}
 
-            <div className="flex-1 min-w-2" />
+            {!condensed && <div className="flex-1 min-w-2" />}
 
-            {onViewModeChange && (
+            {onViewModeChange && condensed && isReportMode && (
+                <ToolbarButton
+                    title={t('editor.notebook.editMode')}
+                    onClick={() => onViewModeChange('edit')}
+                >
+                    <Pencil size={14} />
+                </ToolbarButton>
+            )}
+            {onViewModeChange && !condensed && (
                 <>
                     <div
                         role="group"
@@ -309,15 +423,25 @@ export function NotebookToolbar({
 
             <ToolbarGroup>
                 <ToolbarButton
-                    onClick={(e) => openMenu(e, exportItems)}
+                    onClick={(e) => openMenu(e, 'export')}
+                    expanded={menu?.kind === 'export'}
                     title={t('editor.notebook.export')}
                 >
                     <Download size={14} />
                     <span className="hidden @[560px]:inline">{t('editor.notebook.export')}</span>
-                    <ChevronDown size={12} className="text-muted" />
+                    {!condensed && <ChevronDown size={12} className="text-muted" />}
                 </ToolbarButton>
 
-                {!isReportMode && (
+                {!isReportMode && condensed && (
+                    <ToolbarButton
+                        title={t('editor.notebook.moreActions')}
+                        expanded={menu?.kind === 'more'}
+                        onClick={(e) => openMenu(e, 'more')}
+                    >
+                        <MoreHorizontal size={14} />
+                    </ToolbarButton>
+                )}
+                {!isReportMode && !condensed && (
                     <ToolbarButton onClick={onImport} title={t('editor.notebook.import')}>
                         <Upload size={14} />
                         <span className="hidden @[640px]:inline">
@@ -331,10 +455,39 @@ export function NotebookToolbar({
                 <ContextMenu
                     x={menu.x}
                     y={menu.y}
-                    items={menu.items}
+                    compact={condensed || menu.kind === 'more'}
+                    items={
+                        menu.kind === 'more'
+                            ? moreItems
+                            : menu.kind === 'add'
+                              ? addItems
+                              : exportItems
+                    }
                     onClose={() => setMenu(null)}
-                />
+                    onEscape={() => {
+                        if (ownsKey()) menu.trigger.focus();
+                    }}
+                >
+                    {menu.kind === 'more' && (
+                        <button
+                            type="button"
+                            aria-pressed={stopOnError}
+                            onClick={onToggleStopOnError}
+                            className={`flex items-center gap-2 w-full text-sm px-3 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${stopOnError ? 'text-accent-error bg-accent-error/15' : 'text-secondary hover:bg-surface-tertiary'}`}
+                        >
+                            <OctagonX size={14} />
+                            {t('editor.notebook.stopOnError')}
+                        </button>
+                    )}
+                </ContextMenu>
             )}
+        </div>
+    );
+
+    // Observe the pane, not the toolbar: compact mode changes its inline padding.
+    return (
+        <div ref={ref} className="min-w-0 max-w-full shrink-0">
+            {toolbar}
         </div>
     );
 }
