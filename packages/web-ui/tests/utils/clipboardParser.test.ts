@@ -96,6 +96,21 @@ describe('JSON parsing', () => {
 });
 
 describe('CSV parsing', () => {
+    it.each([
+        ['id,id,id_1', ['id', 'id_2', 'id_1']],
+        ['id_1,id,id', ['id_1', 'id', 'id_2']],
+        ['First Name,first-name,first_name_1', ['first_name', 'first_name_2', 'first_name_1']],
+        [',col_1,col_1_1', ['col_1', 'col_1_2', 'col_1_1']],
+    ])('makes every header unique for %s, including after a header toggle', (header, expected) => {
+        const text = `${header}\n1,2,3`;
+        const parsed = parseClipboardText(text, 'csv');
+        expect(parsed.headers).toEqual(expected);
+        expect(parsed.rows).toEqual([['1', '2', '3']]);
+
+        const noHeader = reParseWithHeaderOption(text, false, parsed);
+        expect(reParseWithHeaderOption(text, true, noHeader).headers).toEqual(expected);
+    });
+
     it.each([',', ';'])('keeps multiline quoted fields with separator %s', (separator) => {
         const text = `id${separator}note\n1${separator}"first\nsecond"\n2${separator}plain`;
         const result = parseClipboardText(text);

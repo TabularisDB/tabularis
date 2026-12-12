@@ -233,11 +233,23 @@ function sanitizeColumnName(name: string, index: number): string {
 }
 
 function deduplicateNames(names: string[]): string[] {
-    const seen = new Map<string, number>();
+    // Reserve every original name so a generated suffix cannot steal a later header.
+    const used = new Set(names);
+    const nextSuffix = new Map<string, number>();
     return names.map((name) => {
-        const count = seen.get(name) ?? 0;
-        seen.set(name, count + 1);
-        return count === 0 ? name : `${name}_${count}`;
+        let suffix = nextSuffix.get(name);
+        if (suffix === undefined) {
+            nextSuffix.set(name, 1);
+            return name;
+        }
+
+        let candidate: string;
+        do {
+            candidate = `${name}_${suffix++}`;
+        } while (used.has(candidate));
+        used.add(candidate);
+        nextSuffix.set(name, suffix);
+        return candidate;
     });
 }
 
