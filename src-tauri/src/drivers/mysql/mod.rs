@@ -35,11 +35,15 @@ use helpers::{
     mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
     mysql_default_sql, mysql_on_update, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
     mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, qualified_name, SpatialSrsLookup,
+    mysql_string_literal, mysql_supports_srs_lookup, qualified_name,
+    sql_mode_has_no_backslash_escapes, SpatialSrsLookup,
 };
 use row_identity::get_float_columns;
 use sqlx::{Column, Row};
-use stmt_classify::{is_single_statement, is_text_protocol_stmt, HASH_COMMENTS};
+use stmt_classify::{
+    extract_transactional_target_table, is_single_statement, is_text_protocol_stmt,
+    validate_transactional_mysql_statements, HASH_COMMENTS,
+};
 
 /// Whether this connection must avoid the prepared-statement protocol.
 ///
@@ -101,12 +105,6 @@ async fn resolve_text_proto(
     } else {
         Ok(TextProto::PREPARED)
     }
-}
-
-/// Returns `true` when a MySQL `@@sql_mode` string includes `NO_BACKSLASH_ESCAPES`.
-fn sql_mode_has_no_backslash_escapes(mode: &str) -> bool {
-    mode.split(',')
-        .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"))
 }
 
 /// Reads `@@sql_mode` from a pooled connection and reports `NO_BACKSLASH_ESCAPES`.
@@ -1879,140 +1877,6 @@ pub async fn execute_batch(
     Ok(results)
 }
 
-fn skip_ws_and_mysql_comments(s: &str) -> &str {
-    let mut rest = s;
-    loop {
-        rest = rest.trim_start();
-        if let Some(after) = rest.strip_prefix("--") {
-            let follows_space = after
-                .chars()
-                .next()
-                .is_none_or(|c| c.is_whitespace() || c == '-');
-            if follows_space {
-                rest = match after.find('\n') {
-                    Some(idx) => &after[idx + 1..],
-                    None => "",
-                };
-                continue;
-            }
-        }
-        if let Some(after) = rest.strip_prefix('#') {
-            rest = match after.find('\n') {
-                Some(idx) => &after[idx + 1..],
-                None => "",
-            };
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix("/*") {
-            if let Some(end) = after.find("*/") {
-                rest = &after[end + 2..];
-                continue;
-            }
-            return "";
-        }
-        return rest;
-    }
-}
-
-fn parse_mysql_ident_token(s: &str) -> Option<(String, &str)> {
-    let rest = skip_ws_and_mysql_comments(s);
-    let first = rest.chars().next()?;
-    if first == '`' || first == '"' {
-        let quote = first;
-        let mut out = String::new();
-        let mut chars = rest[quote.len_utf8()..].char_indices();
-        while let Some((idx, ch)) = chars.next() {
-            if ch == quote {
-                let next_pos = quote.len_utf8() + idx + ch.len_utf8();
-                if rest[next_pos..].starts_with(quote) {
-                    out.push(quote);
-                    let _ = chars.next();
-                } else {
-                    return Some((out, &rest[next_pos..]));
-                }
-            } else {
-                out.push(ch);
-            }
-        }
-        return None;
-    }
-    let end = rest
-        .char_indices()
-        .find(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '$'))
-        .map_or(rest.len(), |(idx, _)| idx);
-    if end == 0 {
-        None
-    } else {
-        Some((rest[..end].to_string(), &rest[end..]))
-    }
-}
-
-fn strip_keyword_ci<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
-    let rest = skip_ws_and_mysql_comments(s);
-    if rest.len() < kw.len() || !rest.is_char_boundary(kw.len()) {
-        return None;
-    }
-    let (head, tail) = rest.split_at(kw.len());
-    if !head.eq_ignore_ascii_case(kw) {
-        return None;
-    }
-    if tail
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
-    {
-        return None;
-    }
-    Some(tail)
-}
-
-pub(super) fn extract_transactional_target_table(sql: &str) -> Option<(Option<String>, String)> {
-    let mut rest = if let Some(t) = strip_keyword_ci(sql, "INSERT") {
-        let mut r = t;
-        for kw in ["LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE", "INTO"] {
-            if let Some(next) = strip_keyword_ci(r, kw) {
-                r = next;
-            }
-        }
-        r
-    } else if let Some(t) = strip_keyword_ci(sql, "REPLACE") {
-        let mut r = t;
-        for kw in ["LOW_PRIORITY", "DELAYED", "INTO"] {
-            if let Some(next) = strip_keyword_ci(r, kw) {
-                r = next;
-            }
-        }
-        r
-    } else if let Some(t) = strip_keyword_ci(sql, "UPDATE") {
-        let mut r = t;
-        for kw in ["LOW_PRIORITY", "IGNORE"] {
-            if let Some(next) = strip_keyword_ci(r, kw) {
-                r = next;
-            }
-        }
-        r
-    } else if let Some(t) = strip_keyword_ci(sql, "DELETE") {
-        let mut r = t;
-        for kw in ["LOW_PRIORITY", "QUICK", "IGNORE"] {
-            if let Some(next) = strip_keyword_ci(r, kw) {
-                r = next;
-            }
-        }
-        strip_keyword_ci(r, "FROM")?
-    } else {
-        return None;
-    };
-
-    let (first_ident, after_first) = parse_mysql_ident_token(rest)?;
-    rest = skip_ws_and_mysql_comments(after_first);
-    if let Some(after_dot) = rest.strip_prefix('.') {
-        let (table_ident, _) = parse_mysql_ident_token(after_dot)?;
-        Some((Some(first_ident), table_ident))
-    } else {
-        Some((None, first_ident))
-    }
-}
-
 async fn ensure_transactional_mysql_engines(
     conn: &mut sqlx::MySqlConnection,
     text: TextProto,
@@ -2078,67 +1942,6 @@ async fn ensure_transactional_mysql_engines(
     Ok(())
 }
 
-/// Statements that cause an implicit commit on MySQL/MariaDB (§15.3.3),
-/// breaking transactional batch atomicity if executed mid-transaction.
-const MYSQL_IMPLICIT_COMMIT_KEYWORDS: &[&str] = &[
-    "ALTER",
-    "ANALYZE",
-    "CACHE",
-    "CHECK",
-    "CLONE",
-    "FLUSH",
-    "GRANT",
-    "IMPORT",
-    "INSTALL",
-    "LOAD",
-    "LOCK",
-    "OPTIMIZE",
-    "PURGE",
-    "RENAME",
-    "REPAIR",
-    "RESET",
-    "REVOKE",
-    "TRUNCATE",
-    "UNINSTALL",
-    "UNLOCK",
-    "XA",
-];
-
-fn is_mysql_implicit_commit_statement(sql: &str) -> Option<&'static str> {
-    for &kw in MYSQL_IMPLICIT_COMMIT_KEYWORDS {
-        if strip_keyword_ci(sql, kw).is_some() {
-            return Some(kw);
-        }
-    }
-    if let Some(after_create) = strip_keyword_ci(sql, "CREATE") {
-        if strip_keyword_ci(after_create, "TEMPORARY").is_none() {
-            return Some("CREATE");
-        }
-    }
-    if let Some(after_drop) = strip_keyword_ci(sql, "DROP") {
-        if strip_keyword_ci(after_drop, "TEMPORARY").is_none() {
-            return Some("DROP");
-        }
-    }
-    if let Some(after_set) = strip_keyword_ci(sql, "SET") {
-        if strip_keyword_ci(after_set, "PASSWORD").is_some() {
-            return Some("SET PASSWORD");
-        }
-    }
-    None
-}
-
-pub(super) fn validate_transactional_mysql_statements(queries: &[String]) -> Result<(), String> {
-    for query in queries {
-        if let Some(stmt_kw) = is_mysql_implicit_commit_statement(query) {
-            return Err(format!(
-                "MySQL `{stmt_kw}` causes an implicit commit and cannot run inside a transactional batch"
-            ));
-        }
-    }
-    Ok(())
-}
-
 async fn run_cancellable_mysql_startup<T, Fut>(
     cancel: &crate::commands::TransactionalCancelSignal,
     killer: cancel::Killer,
@@ -2179,6 +1982,7 @@ pub async fn execute_transactional_batch(
             total_batches: 0,
             cancelled: false,
             rollback_error: None,
+            affected_rows: Some(0),
         });
     }
     validate_transactional_mysql_statements(queries)?;
@@ -2188,6 +1992,7 @@ pub async fn execute_transactional_batch(
             total_batches,
             cancelled: true,
             rollback_error: None,
+            affected_rows: None,
         });
     }
 
@@ -2199,6 +2004,7 @@ pub async fn execute_transactional_batch(
                 total_batches,
                 cancelled: true,
                 rollback_error: None,
+                affected_rows: None,
             });
         }
         res = acquire_mysql_conn(params, schema) => res?,
@@ -2232,6 +2038,7 @@ pub async fn execute_transactional_batch(
                     total_batches,
                     cancelled: true,
                     rollback_error,
+                    affected_rows: None,
                 });
             }
         };
@@ -2263,6 +2070,7 @@ pub async fn execute_transactional_batch(
                 total_batches,
                 cancelled: true,
                 rollback_error,
+                affected_rows: None,
             });
         }
     }
@@ -2292,6 +2100,7 @@ pub async fn execute_transactional_batch(
                 total_batches,
                 cancelled: true,
                 rollback_error,
+                affected_rows: None,
             });
         }
         Err((false, _)) => {
@@ -2308,18 +2117,20 @@ pub async fn execute_transactional_batch(
                 total_batches,
                 cancelled: true,
                 rollback_error,
+                affected_rows: None,
             });
         }
     }
 
     enum StepOutcome {
-        Ok,
+        Ok(u64),
         SqlErr(String),
         Cancelled,
         FatalDetach { cancelled: bool, err: String },
     }
 
     let mut completed_batches = 0usize;
+    let mut affected_rows = 0u64;
     let mut was_cancelled = false;
     let mut stmt_error: Option<String> = None;
 
@@ -2334,7 +2145,7 @@ pub async fn execute_transactional_batch(
             tokio::pin!(stmt);
             tokio::select! {
                 res = &mut stmt => match res {
-                    Ok(Ok(_)) => StepOutcome::Ok,
+                    Ok(Ok(qr)) => StepOutcome::Ok(qr.affected_rows),
                     Ok(Err(err)) => StepOutcome::SqlErr(err),
                     Err(outer_err) => StepOutcome::FatalDetach { cancelled: false, err: outer_err },
                 },
@@ -2353,7 +2164,8 @@ pub async fn execute_transactional_batch(
         };
 
         match step {
-            StepOutcome::Ok => {
+            StepOutcome::Ok(rows) => {
+                affected_rows = affected_rows.saturating_add(rows);
                 completed_batches = idx + 1;
                 if let Some(cb) = on_progress {
                     cb(completed_batches, total_batches);
@@ -2375,6 +2187,7 @@ pub async fn execute_transactional_batch(
                         total_batches,
                         cancelled: true,
                         rollback_error: Some(err),
+                        affected_rows: None,
                     });
                 }
                 return Err(err);
@@ -2391,6 +2204,7 @@ pub async fn execute_transactional_batch(
                     total_batches,
                     cancelled: true,
                     rollback_error: None,
+                    affected_rows: None,
                 })
             }
             Err(rb_err) => {
@@ -2400,6 +2214,7 @@ pub async fn execute_transactional_batch(
                     total_batches,
                     cancelled: true,
                     rollback_error: Some(rb_err),
+                    affected_rows: None,
                 })
             }
         };
@@ -2426,6 +2241,7 @@ pub async fn execute_transactional_batch(
                 total_batches,
                 cancelled: false,
                 rollback_error: None,
+                affected_rows: Some(affected_rows),
             })
         }
         Err(commit_err) => match exec_on_mysql_conn(run.conn(), "ROLLBACK", None, 1, text).await {

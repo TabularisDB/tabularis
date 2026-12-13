@@ -910,6 +910,7 @@ where
                 total_batches: prepared_queries.len(),
                 cancelled: true,
                 rollback_error: None,
+                affected_rows: None,
             };
             enforce_response_size(policy, &result)?;
             return Ok(result);
@@ -1173,6 +1174,7 @@ pub fn cancel_transactional_batch(
         session_id,
         connection_id,
         query_request_id,
+        false,
     );
     let signals = {
         let mut registered = cancellation
@@ -1358,10 +1360,14 @@ fn matching_cancel_slots<T>(
     session_id: Option<Uuid>,
     connection_id: &str,
     query_request_id: Option<&str>,
+    fallback_to_bare_connection: bool,
 ) -> Vec<String> {
     let Some(session_id) = session_id else {
         if let Some(request_id) = query_request_id {
             let scoped = scoped_cancellation_slot(None, connection_id, Some(request_id));
+            if !fallback_to_bare_connection {
+                return vec![scoped];
+            }
             let has_scoped = map
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
@@ -1393,7 +1399,13 @@ fn cancellation_slots_for_cancel(
     connection_id: &str,
     query_request_id: Option<&str>,
 ) -> Vec<String> {
-    matching_cancel_slots(&state.handles, session_id, connection_id, query_request_id)
+    matching_cancel_slots(
+        &state.handles,
+        session_id,
+        connection_id,
+        query_request_id,
+        true,
+    )
 }
 
 pub(super) fn sanitize_user_query(query: &str) -> String {

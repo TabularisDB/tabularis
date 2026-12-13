@@ -271,7 +271,9 @@ fn spaced_definer_view_with_routine_words_in_body_is_not_text_protocol() {
 }
 
 mod column_default_sql_tests {
-    use super::super::helpers::{mysql_default_sql, mysql_on_update, mysql_server_flags};
+    use super::super::helpers::{
+        mysql_default_sql, mysql_on_update, mysql_server_flags, sql_mode_has_no_backslash_escapes,
+    };
 
     fn mysql(raw: Option<&str>, extra: &str, data_type: &str) -> Option<String> {
         mysql_default_sql(raw, extra, data_type, false, false)
@@ -455,6 +457,24 @@ mod column_default_sql_tests {
             ),
             (true, true)
         );
+    }
+
+    #[test]
+    fn sql_mode_has_no_backslash_escapes_matches_exact_token_only() {
+        assert!(!sql_mode_has_no_backslash_escapes(""));
+        assert!(!sql_mode_has_no_backslash_escapes(
+            "NO_BACKSLASH_ESCAPES_SUFFIX"
+        ));
+        assert!(!sql_mode_has_no_backslash_escapes(
+            "STRICT_TRANS_TABLES,PREFIX_NO_BACKSLASH_ESCAPES"
+        ));
+        assert!(sql_mode_has_no_backslash_escapes("no_backslash_escapes"));
+        assert!(sql_mode_has_no_backslash_escapes(
+            "  No_Backslash_Escapes  "
+        ));
+        assert!(sql_mode_has_no_backslash_escapes(
+            "ONLY_FULL_GROUP_BY, NO_BACKSLASH_ESCAPES ,STRICT_ALL_TABLES"
+        ));
     }
 }
 
@@ -1707,7 +1727,7 @@ mod column_sources {
 }
 
 mod transactional_target_table {
-    use super::super::extract_transactional_target_table;
+    use super::super::stmt_classify::extract_transactional_target_table;
 
     #[test]
     fn extracts_unqualified_and_qualified_dml_targets() {
@@ -1743,7 +1763,7 @@ mod transactional_target_table {
 
     #[test]
     fn implicit_commit_statements_are_rejected_while_dml_and_temp_tables_pass() {
-        use super::super::validate_transactional_mysql_statements;
+        use super::super::stmt_classify::validate_transactional_mysql_statements;
 
         for bad in [
             "CREATE TABLE tmp_bad (id INT)",

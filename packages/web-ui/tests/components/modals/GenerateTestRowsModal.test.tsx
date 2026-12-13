@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
     subscribe: vi.fn().mockResolvedValue(() => {}),
     showAlert: vi.fn(),
     guard: vi.fn().mockResolvedValue(true),
+    t: vi.fn((key: string, _opts?: Record<string, unknown>) => key),
     activeDriver: 'sqlite',
     activeCapabilities: {
         schemas: true,
@@ -34,7 +35,7 @@ vi.mock('@/hooks/useDatabase', () => ({
 }));
 vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.showAlert})}));
 vi.mock('@/hooks/useProductionGuard', () => ({useProductionGuard: () => mocks.guard}));
-vi.mock('react-i18next', () => ({useTranslation: () => ({t: (key: string) => key})}));
+vi.mock('react-i18next', () => ({useTranslation: () => ({t: mocks.t})}));
 
 describe('GenerateTestRowsModal', () => {
     beforeEach(() => {
@@ -415,5 +416,56 @@ describe('GenerateTestRowsModal', () => {
 
         expect(await screen.findByText('testRows.readonlyNotice')).toBeInTheDocument();
         expect(screen.getByRole('button', {name: 'testRows.insertButton'})).toBeDisabled();
+    });
+
+    it('reports actual affectedRows from transactional batch result when lower than requested', async () => {
+        mocks.call.mockImplementation(async (cmd: string) => {
+            if (cmd === 'execute_transactional_batch') {
+                return {
+                    completedBatches: 1,
+                    totalBatches: 1,
+                    cancelled: false,
+                    rollbackError: null,
+                    affectedRows: 1,
+                };
+            }
+            if (cmd === 'get_columns') {
+                return [
+                    {
+                        name: 'email',
+                        data_type: 'varchar',
+                        is_pk: false,
+                        is_nullable: false,
+                        is_auto_increment: false,
+                    },
+                ];
+            }
+            if (cmd === 'get_foreign_keys') return [];
+            return null;
+        });
+
+        render(
+            <GenerateTestRowsModal
+                isOpen
+                onClose={vi.fn()}
+                connectionId="conn-1"
+                tableName="users"
+            />,
+        );
+
+        const insertBtn = await screen.findByRole('button', {name: 'testRows.insertButton'});
+        fireEvent.change(screen.getByLabelText('testRows.rowCount'), {target: {value: '3'}});
+        fireEvent.click(insertBtn);
+
+        await waitFor(() =>
+            expect(mocks.showAlert).toHaveBeenCalledWith(
+                'testRows.insertSuccess',
+                expect.objectContaining({kind: 'info'}),
+            ),
+        );
+        expect(mocks.t).toHaveBeenCalledWith('testRows.insertSuccess', {
+            count: 1,
+            table: 'users',
+        });
     });
 });

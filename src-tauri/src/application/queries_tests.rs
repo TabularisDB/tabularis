@@ -480,6 +480,28 @@ fn cancel_transactional_batch_on_web_cancels_without_query_request_id() {
     assert!(_sig.is_cancelled());
 }
 
+#[test]
+fn cancel_transactional_batch_with_explicit_request_id_does_not_fallback_to_bare_connection() {
+    let state = QueryCancellationState::default();
+    let bare_sig = Arc::new(TransactionalCancelSignal::new());
+    crate::commands::register_scoped_signal(
+        &state.scoped_signals,
+        "conn-desktop".to_string(),
+        bare_sig.clone(),
+    );
+
+    let err = cancel_transactional_batch(&state, None, "conn-desktop", Some("stale-req"))
+        .expect_err("explicit requestId must not fall back to bare connection slot");
+    assert!(err.contains("No running transactional batch found"));
+    assert!(!bare_sig.is_cancelled());
+
+    // Ordinary editor query cancellation still keeps legacy bare-key fallback on desktop.
+    assert_eq!(
+        cancellation_slots_for_cancel(&state, None, "conn-desktop", Some("legacy-req")),
+        vec!["conn-desktop".to_string()]
+    );
+}
+
 /// Records every event the host raises, scoped or broadcast.
 #[derive(Default)]
 struct Recorded(std::sync::Mutex<Vec<(String, serde_json::Value)>>);

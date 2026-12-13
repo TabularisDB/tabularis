@@ -441,8 +441,9 @@ export const GenerateTestRowsModal = ({
                 return;
             }
 
-            setInsertedRows(rows.length);
-            showAlert(t('testRows.insertSuccess', {count: rows.length, table: tableName}), {
+            const insertedCount = result.affectedRows ?? rows.length;
+            setInsertedRows(insertedCount);
+            showAlert(t('testRows.insertSuccess', {count: insertedCount, table: tableName}), {
                 kind: 'info',
             });
             onSuccess?.();

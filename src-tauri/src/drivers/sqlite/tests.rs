@@ -1101,4 +1101,27 @@ mod query_timeout {
             .expect("count succeeds");
         assert_eq!(count_res.rows[0][0], serde_json::json!(2));
     }
+
+    #[tokio::test]
+    async fn transactional_batch_reports_actual_affected_rows_for_on_conflict_ignore() {
+        let (params, _file) = setup_test_db().await;
+        super::super::execute_query(
+            &params,
+            "CREATE TABLE uniq_items (id INTEGER PRIMARY KEY, code TEXT UNIQUE ON CONFLICT IGNORE)",
+            None,
+            1,
+        )
+        .await
+        .expect("create uniq_items");
+
+        let signal = crate::commands::TransactionalCancelSignal::new();
+        let batches =
+            vec!["INSERT INTO uniq_items (code) VALUES ('dup'), ('dup'), ('fresh')".to_string()];
+        let result = super::super::execute_transactional_batch(&params, &batches, &signal, None)
+            .await
+            .expect("batch succeeds");
+        assert!(!result.cancelled);
+        assert_eq!(result.completed_batches, 1);
+        assert_eq!(result.affected_rows, Some(2));
+    }
 }

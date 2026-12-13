@@ -941,6 +941,7 @@ pub async fn execute_transactional_batch(
             total_batches: 0,
             cancelled: false,
             rollback_error: None,
+            affected_rows: Some(0),
         });
     }
     if cancel.is_cancelled() {
@@ -949,6 +950,7 @@ pub async fn execute_transactional_batch(
             total_batches,
             cancelled: true,
             rollback_error: None,
+            affected_rows: None,
         });
     }
 
@@ -959,13 +961,14 @@ pub async fn execute_transactional_batch(
     }
 
     enum StepOutcome {
-        Ok,
+        Ok(u64),
         SqlErr(String),
         Cancelled,
         FatalDetach { cancelled: bool, err: String },
     }
 
     let mut completed_batches = 0usize;
+    let mut affected_rows = 0u64;
     let mut was_cancelled = false;
     let mut stmt_error: Option<String> = None;
 
@@ -980,7 +983,7 @@ pub async fn execute_transactional_batch(
             tokio::pin!(stmt);
             tokio::select! {
                 res = &mut stmt => match res {
-                    Ok(Ok(_)) => StepOutcome::Ok,
+                    Ok(Ok(qr)) => StepOutcome::Ok(qr.affected_rows),
                     Ok(Err(err)) => StepOutcome::SqlErr(err),
                     Err(outer_err) => StepOutcome::FatalDetach { cancelled: false, err: outer_err },
                 },
@@ -1002,7 +1005,8 @@ pub async fn execute_transactional_batch(
         };
 
         match step {
-            StepOutcome::Ok => {
+            StepOutcome::Ok(rows) => {
+                affected_rows = affected_rows.saturating_add(rows);
                 completed_batches = idx + 1;
                 if let Some(cb) = on_progress {
                     cb(completed_batches, total_batches);
@@ -1024,6 +1028,7 @@ pub async fn execute_transactional_batch(
                         total_batches,
                         cancelled: true,
                         rollback_error: Some(err),
+                        affected_rows: None,
                     });
                 }
                 return Err(err);
@@ -1048,6 +1053,7 @@ pub async fn execute_transactional_batch(
                     total_batches,
                     cancelled: true,
                     rollback_error: None,
+                    affected_rows: None,
                 })
             }
             Err(rb_err) => {
@@ -1057,6 +1063,7 @@ pub async fn execute_transactional_batch(
                     total_batches,
                     cancelled: true,
                     rollback_error: Some(rb_err),
+                    affected_rows: None,
                 })
             }
         };
@@ -1083,6 +1090,7 @@ pub async fn execute_transactional_batch(
                 total_batches,
                 cancelled: false,
                 rollback_error: None,
+                affected_rows: Some(affected_rows),
             })
         }
         Err(commit_err) => match rollback_sqlite_conn(run.conn()).await {

@@ -376,6 +376,7 @@ export interface TransactionalBatchResult {
     totalBatches: number;
     cancelled: boolean;
     rollbackError?: string | null;
+    affectedRows?: number | null;
 }
 
 export interface ExplainQueryRequest extends MetadataRequest {

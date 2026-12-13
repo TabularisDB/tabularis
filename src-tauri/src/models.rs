@@ -766,6 +766,8 @@ pub struct TransactionalBatchResult {
     pub total_batches: usize,
     pub cancelled: bool,
     pub rollback_error: Option<String>,
+    #[serde(default)]
+    pub affected_rows: Option<u64>,
 }
 
 /// Raw EXPLAIN output produced by a built-in driver.

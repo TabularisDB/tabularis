@@ -1531,6 +1531,7 @@ impl DatabaseDriver for RpcDriver {
                 total_batches: queries.len(),
                 cancelled: true,
                 rollback_error: None,
+                affected_rows: None,
             });
         }
         let call_fut = self.process.call(
