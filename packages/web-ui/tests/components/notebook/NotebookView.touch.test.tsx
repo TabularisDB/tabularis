@@ -512,6 +512,25 @@ describe('Notebook editing on touch and narrow screens', () => {
         },
     );
 
+    it('dismisses Parameters before cell history when switching directly from Outline', async () => {
+        viewport(375, true);
+        const user = userEvent.setup();
+        await openNotebook();
+        const history = button('executionHistory');
+        const parameters = button('parameters');
+        await user.click(button('outline'));
+        await user.click(history);
+        expect(button('outline')).toHaveAttribute('aria-expanded', 'true');
+        await user.click(parameters);
+        expect(parameters).toHaveAttribute('aria-expanded', 'true');
+        expect(history).toHaveAttribute('aria-expanded', 'true');
+        await user.keyboard('{Escape}');
+        expect(parameters).toHaveAttribute('aria-expanded', 'false');
+        expect(history).toHaveAttribute('aria-expanded', 'true');
+        await user.keyboard('{Escape}');
+        expect(history).toHaveAttribute('aria-expanded', 'false');
+    });
+
     it('keeps More behind newer cell history when Stop on error changes', async () => {
         viewport(375, true);
         const user = userEvent.setup();

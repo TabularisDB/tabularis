@@ -366,7 +366,7 @@ function NotebookContent({
         if (reason !== 'outside') panelTrigger.current?.focus({preventScroll: true});
     }, []);
     useNotebookPanelEscape(
-        isActive && compact && (panel === 'outline' || panel === 'params'),
+        isActive && compact && (panel === 'outline' || panel === 'params') ? panel : false,
         closePanel,
     );
     const canUndo = history.past.length > 0;
