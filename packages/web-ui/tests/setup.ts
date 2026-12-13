@@ -293,6 +293,7 @@ vi.mock('lucide-react', () => ({
     Heart: () => null,
     Flag: () => null,
     Bookmark: () => null,
+    BookmarkPlus: () => null,
     Box: () => null,
     Archive: () => null,
     Activity: () => null,

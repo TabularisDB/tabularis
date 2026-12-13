@@ -78,6 +78,26 @@ async fn traversal_and_guessed_tokens_never_select_files() {
         .is_err());
     assert_eq!(safe_file_name("C:\\fakepath\\report.sql"), "report.sql");
     assert_eq!(safe_file_name("../.."), "download.bin");
+    let long_stem = "b".repeat(200);
+    let shortened = safe_file_name(&format!("{long_stem}.pgz"));
+    assert_eq!(shortened, format!("{}.pgz", "b".repeat(124)));
+    assert_eq!(
+        safe_file_name(&format!("{long_stem}.sql.gz")),
+        format!("{}.gz", "b".repeat(125))
+    );
+    assert_eq!(
+        safe_file_name(&format!("{}.zip", "\u{00e9}".repeat(200))),
+        format!("{}.zip", "_".repeat(124))
+    );
+    let exact = format!("{}.pgz", "b".repeat(124));
+    assert_eq!(safe_file_name(&exact), exact);
+    // No usable extension: cut at the limit as before.
+    assert_eq!(safe_file_name(&long_stem), "b".repeat(128));
+    assert_eq!(
+        safe_file_name(&format!("{long_stem}.{}", "x".repeat(17))),
+        "b".repeat(128)
+    );
+    assert_eq!(safe_file_name(&format!("{long_stem}.a b")), "b".repeat(128));
     assert_eq!(
         safe_content_type(Some("text/html\r\nx-unsafe: yes")),
         "application/octet-stream"

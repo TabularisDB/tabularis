@@ -139,7 +139,7 @@ async fn exercise_decimal_expected_values(
 ) {
     execute(
         connection,
-        "CREATE TABLE decimal_expected_demo (id INT PRIMARY KEY, amount DECIMAL(20, 2), amount_num NUMERIC(20, 2), note VARCHAR(32))",
+        "CREATE TABLE decimal_expected_demo (id INT PRIMARY KEY, amount DECIMAL(20, 2), amount_num NUMERIC(20, 2), amount_big DECIMAL(60, 0), note VARCHAR(32))",
     )
     .await;
     for text_protocol in [false, true] {
@@ -150,7 +150,7 @@ async fn exercise_decimal_expected_values(
         execute(connection, "TRUNCATE TABLE decimal_expected_demo").await;
         execute(
             connection,
-            "INSERT INTO decimal_expected_demo VALUES (1, 9007199254740992.01, 9007199254740992.01, 'orig')",
+            "INSERT INTO decimal_expected_demo VALUES (1, 9007199254740992.01, 9007199254740992.01, 1234567890123456789012345678901234567890, 'orig')",
         )
         .await;
 
@@ -191,6 +191,10 @@ async fn exercise_decimal_expected_values(
                 "amount_num".to_string(),
                 serde_json::json!("9007199254740992.01"),
             ),
+            (
+                "amount_big".to_string(),
+                serde_json::json!("1234567890123456789012345678901234567890"),
+            ),
         ]);
         assert_eq!(
             mysql::update_record_with_expected(
@@ -205,6 +209,25 @@ async fn exercise_decimal_expected_values(
             .await
             .expect("exact DECIMAL expected value update"),
             1
+        );
+
+        let stale_big = std::collections::HashMap::from([(
+            "amount_big".to_string(),
+            serde_json::json!("1234567890123456789012345678901234567891"),
+        )]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "decimal_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("stale-big"),
+                Some(&stale_big),
+                1024,
+            )
+            .await
+            .expect("stale 40-digit DECIMAL(60,0) check"),
+            0
         );
         close_pool(&params).await;
     }

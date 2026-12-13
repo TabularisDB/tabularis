@@ -195,22 +195,30 @@ impl K8sTunnel {
             args
         );
 
-        let mut child = command::kubectl_command(options)
+        let mut kubectl = command::kubectl_command(options);
+        kubectl
             .args(args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                let err = command::kubectl_spawn_error(options, &error);
-                eprintln!("[K8s Tunnel Error] {}", err);
-                err
-            })?;
+            .stderr(Stdio::piped());
+        // Tracked from spawn: the tunnel is only cached once it is ready.
+        let spawned =
+            crate::tunnel_processes::Starting::spawn(&mut kubectl, crate::tunnel_processes::kill);
+        let (starting, child_arc) = spawned.map_err(|error| {
+            let err = command::kubectl_spawn_error(options, &error);
+            eprintln!("[K8s Tunnel Error] {}", err);
+            err
+        })?;
+
+        let (stdout, stderr) = {
+            let mut child = child_arc.lock().unwrap();
+            (child.stdout.take(), child.stderr.take())
+        };
 
         // Capture stdout/stderr in background threads
         let stdout_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
 
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             let log = stdout_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stdout);
@@ -226,7 +234,7 @@ impl K8sTunnel {
             });
         }
 
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             let log = stderr_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stderr);
@@ -241,8 +249,6 @@ impl K8sTunnel {
                 }
             });
         }
-
-        let child_arc = Arc::new(Mutex::new(child));
 
         // Wait for the tunnel to become ready
         let start = Instant::now();
@@ -293,6 +299,7 @@ impl K8sTunnel {
             return Err(err);
         }
 
+        starting.started();
         Ok(Self {
             local_port,
             child: child_arc,
@@ -305,6 +312,7 @@ impl K8sTunnel {
             let _ = c.kill();
             eprintln!("[K8s Tunnel] Stopped tunnel on port {}", self.local_port);
         }
+        crate::tunnel_processes::untrack(&self.child);
     }
 
     /// A kubectl port-forward dies when the pod restarts, the network drops, or

@@ -129,6 +129,11 @@
           "default": false,
           "description": "true if the driver supports trigger metadata and trigger management RPCs. Generic dialects use a complete-SQL editor and save through create_trigger without dropping first."
         },
+        "server_sessions": {
+          "type": "boolean",
+          "default": false,
+          "description": "true if the driver supports listing active server sessions and cancelling or terminating them via list_server_sessions, cancel_server_session, and terminate_server_session."
+        },
         "file_based": {
           "type": "boolean",
           "description": "true for local file databases (e.g. SQLite, DuckDB). Replaces the host/port fields with a file path input."

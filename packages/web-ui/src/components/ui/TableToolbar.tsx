@@ -1,4 +1,4 @@
-import React, {useState, useRef, useCallback, useId} from 'react';
+import React, {useState, useRef, useCallback, useEffect, useId} from 'react';
 import {useTranslation} from 'react-i18next';
 import {
     Filter,
@@ -32,18 +32,57 @@ import {FilterRow} from './FilterRow';
 import {StyledSelect} from './StyledSelect';
 import {SlotAnchor} from './SlotAnchor';
 import {useDatabase} from '@/hooks/useDatabase';
+import {useFilterPresets} from '@/hooks/useFilterPresets';
+import {useToast} from '@/hooks/useToast';
+import {
+    canSaveFilterPreset,
+    filtersFromPreset,
+    getFilterPresetErrorMessage,
+    isFilterPresetLimitReached,
+    type FilterPreset,
+} from '@/utils/filterPresets';
+import {reconcileStructuredFilters} from '@/utils/tableLayout';
+import {toErrorMessage} from '@/utils/errors';
+import {FilterPresetsMenu} from './FilterPresetsMenu';
+import {FilterPresetNameModal} from '@/components/modals/FilterPresetNameModal';
+import {ConfirmModal} from '@/components/modals/ConfirmModal';
+
+export interface ToolbarStructuredFilters {
+    filters: StructuredFilter[];
+    combinator: FilterCombinator;
+}
 
 interface TableToolbarProps {
     initialFilter?: string;
     initialSort?: string;
     initialLimit?: number | null;
+    /**
+     * Changing this drops what was typed and shows the applied filter, sort and
+     * limit again, for a change the caller turned down. The structured filter
+     * panel goes back to `initialStructuredFilters` and `initialCombinator`.
+     */
+    resetToken?: number;
     placeholderColumn: string;
     placeholderSort: string;
     defaultLimit: number;
     columnMetadata?: TableColumn[];
     /** Active table for plugin slot context (`data-grid.toolbar.actions`). */
     tableName?: string | null;
-    onUpdate: (filter: string, sort: string, limit: number | undefined) => void;
+    /**
+     * Applies the clauses. `structured` is passed when the change also replaces the
+     * saved structured filters; the caller saves them together with the clauses, so
+     * a change it turns down leaves both as they were.
+     */
+    onUpdate: (
+        filter: string,
+        sort: string,
+        limit: number | undefined,
+        structured?: ToolbarStructuredFilters,
+        /** Called if the caller turns the change down (e.g. edits stay unsaved). */
+        onDeclined?: () => void,
+        /** Called once the caller takes the change. */
+        onAccepted?: () => void,
+    ) => void;
     onRefresh?: () => void;
     refreshDisabled?: boolean;
     autoRefreshIntervalMs?: AutoRefreshInterval;
@@ -60,13 +99,12 @@ interface TableToolbarProps {
     onRunQuery?: (sql: string) => Promise<{rows: unknown[][]}>;
     initialStructuredFilters?: StructuredFilter[];
     initialCombinator?: FilterCombinator;
-    onStructuredFiltersPersist?: (
-        filters: StructuredFilter[],
-        combinator: FilterCombinator,
-    ) => void;
     onDraftEdit?: () => void;
     onResetLayout?: () => void;
     hasCustomLayout?: boolean;
+    /** Database and schema the table's filter presets are saved under (#1708). */
+    presetDatabase?: string | null;
+    presetSchema?: string | null;
 }
 
 interface TableToolbarInternalProps extends TableToolbarProps {
@@ -80,6 +118,10 @@ interface TableToolbarInternalProps extends TableToolbarProps {
     onTriggerApplied: (filterId: string) => void;
     onResetApplied: (filterId: string) => void;
     onResetAllApplied: () => void;
+    /** Gets the presets button, so focus can return to it across remounts. */
+    presetsButtonRef: React.RefObject<HTMLButtonElement | null>;
+    /** Focuses the presets button after the next render. */
+    focusPresetsAfterRender: () => void;
 }
 
 // ─── Internal toolbar ─────────────────────────────────────────────────────────
@@ -103,6 +145,8 @@ const TableToolbarInternal = ({
     onTriggerApplied,
     onResetApplied,
     onResetAllApplied,
+    presetsButtonRef,
+    focusPresetsAfterRender,
     onUpdate,
     onRefresh,
     refreshDisabled,
@@ -112,12 +156,14 @@ const TableToolbarInternal = ({
     autoRefreshPausedReason = 'editing',
     tableSchema,
     onRunQuery,
-    onStructuredFiltersPersist,
     onDraftEdit,
     onResetLayout,
     hasCustomLayout = false,
+    presetDatabase = null,
+    presetSchema = null,
 }: TableToolbarInternalProps) => {
     const {t} = useTranslation();
+    const {showToast} = useToast();
     const {activeDriver, activeCapabilities, activeConnectionId, activeSchema} = useDatabase();
     const autoRefreshActive = autoRefreshIntervalMs > 0;
     // Capability-driven when available (issue #614): a postgres-compatible
@@ -129,6 +175,10 @@ const TableToolbarInternal = ({
     const [limitInput, setLimitInput] = useState(
         initialLimit && initialLimit > 0 ? String(initialLimit) : '',
     );
+
+    // Keep the last submitted SQL while the parent catches up. A blur may
+    // submit before the Apply click, even when the button never takes focus.
+    const lastSubmittedSql = useRef<Parameters<TableToolbarProps['onUpdate']> | null>(null);
 
     // Autocomplete state — WHERE
     const [autocompleteOpen, setAutocompleteOpen] = useState(false);
@@ -158,17 +208,52 @@ const TableToolbarInternal = ({
         [],
     );
 
+    // The change last handed to `onUpdate`. The caller can take a while to apply it
+    // (a confirmation, a parameters dialog, a query still running), and until it does
+    // the boxes differ from what is applied: blur and the compact Apply button
+    // must not hand the same SQL over twice. Enter and the structured filter
+    // actions can still submit deliberately.
+    const handOver = useCallback(
+        (
+            filter: string,
+            sort: string,
+            limit: number | undefined,
+            structured?: ToolbarStructuredFilters,
+            settled?: {onDeclined: () => void; onAccepted: () => void},
+        ) => {
+            lastSubmittedSql.current = [filter, sort, limit];
+            if (settled)
+                onUpdate(filter, sort, limit, structured, settled.onDeclined, settled.onAccepted);
+            else if (structured) onUpdate(filter, sort, limit, structured);
+            else onUpdate(filter, sort, limit);
+        },
+        [onUpdate],
+    );
+
+    const sortForUpdate = useCallback(
+        (sort: string) =>
+            sort === (initialSort ?? '')
+                ? (initialSort ?? '')
+                : formatSortClause(sort, quotingDriver),
+        [initialSort, quotingDriver],
+    );
+
     const commitSql = useCallback(
-        (filter: string, sort: string, limit: string) => {
+        (filter: string, sort: string, limit: string, deduplicate = false) => {
             const limitVal = getLimitVal(limit);
-            const filterChanged = (filter || '') !== (initialFilter || '');
-            const sortChanged = (sort || '') !== (initialSort || '');
-            const limitChanged = limitVal !== initialLimit;
+            const sortClause = sortForUpdate(sort);
+            const last = deduplicate ? lastSubmittedSql.current : null;
+            const filterChanged = filter !== (last?.[0] ?? initialFilter ?? '');
+            const sortChanged = last ? sortClause !== last[1] : sort !== (initialSort || '');
+            const limitChanged = !Object.is(limitVal, last ? last[2] : initialLimit);
             if (filterChanged || sortChanged || limitChanged) {
-                if (filterChanged) {
-                    onStructuredFiltersPersist?.([], combinator);
-                }
-                onUpdate(filter, formatSortClause(sort, quotingDriver), limitVal);
+                // A typed WHERE clause replaces the structured filters.
+                handOver(
+                    filter,
+                    sortClause,
+                    limitVal,
+                    filterChanged ? {filters: [], combinator} : undefined,
+                );
             }
         },
         [
@@ -176,10 +261,9 @@ const TableToolbarInternal = ({
             initialFilter,
             initialSort,
             initialLimit,
-            onUpdate,
-            quotingDriver,
-            onStructuredFiltersPersist,
+            handOver,
             combinator,
+            sortForUpdate,
         ],
     );
 
@@ -203,18 +287,20 @@ const TableToolbarInternal = ({
         );
         setFilterInput(clause);
         onPanelOpenChange(false);
-        onStructuredFiltersPersist?.(structuredFilters, combinator);
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        handOver(clause, sortForUpdate(sortInput), getLimitVal(limitInput), {
+            filters: structuredFilters,
+            combinator,
+        });
     }, [
         structuredFilters,
         combinator,
         sortInput,
         limitInput,
         getLimitVal,
-        onUpdate,
+        handOver,
         onPanelOpenChange,
-        onStructuredFiltersPersist,
         quotingDriver,
+        sortForUpdate,
         columnMetadata,
     ]);
 
@@ -243,8 +329,10 @@ const TableToolbarInternal = ({
             'auto',
             columnMetadata,
         );
-        onStructuredFiltersPersist?.(structuredFilters, combinator);
-        onUpdate(clause, formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        handOver(clause, sortForUpdate(sortInput), getLimitVal(limitInput), {
+            filters: structuredFilters,
+            combinator,
+        });
         structuredFilters.forEach((f) => {
             if (f.enabled !== false && isFilterComplete(f)) {
                 onTriggerApplied(f.id);
@@ -258,13 +346,94 @@ const TableToolbarInternal = ({
         sortInput,
         limitInput,
         getLimitVal,
-        onUpdate,
-        onStructuredFiltersPersist,
+        handOver,
         onTriggerApplied,
         onResetApplied,
         quotingDriver,
+        sortForUpdate,
         columnMetadata,
     ]);
+
+    // ── filter presets (#1708) ────────────────────────────────────────────────────
+
+    const filterPresets = useFilterPresets(
+        activeConnectionId,
+        presetDatabase,
+        presetSchema,
+        tableName,
+    );
+    const [presetToRename, setPresetToRename] = useState<FilterPreset | null>(null);
+    const [presetToDelete, setPresetToDelete] = useState<FilterPreset | null>(null);
+    const [savingPreset, setSavingPreset] = useState(false);
+    const [deletingPreset, setDeletingPreset] = useState(false);
+
+    // With the panel closed, a typed WHERE clause that differs from the structured
+    // filters is what runs, so those filters are not "current" and cannot be saved.
+    const structuredFiltersInUse =
+        panelOpen ||
+        filterInput ===
+            buildStructuredFilterClause(
+                structuredFilters,
+                quotingDriver,
+                combinator,
+                'auto',
+                columnMetadata,
+            );
+    const presetSourceFilters = structuredFiltersInUse ? structuredFilters : [];
+
+    // Replaces the filters with the preset's and reruns the query. Conditions on
+    // columns the table no longer has are disabled (only once columns are known).
+    const handleApplyPreset = (preset: FilterPreset) => {
+        onDraftEdit?.();
+        const fromPreset = filtersFromPreset(preset);
+        const {filters, changed} = hasColumns
+            ? reconcileStructuredFilters(
+                  fromPreset,
+                  columns.map((column) => column.name),
+              )
+            : {filters: fromPreset, changed: false};
+        const clause = buildStructuredFilterClause(
+            filters,
+            quotingDriver,
+            preset.combinator,
+            'auto',
+            columnMetadata,
+        );
+        onStructuredFiltersChange(filters);
+        onCombinatorChange(preset.combinator);
+        onResetAllApplied();
+        filters.forEach((filter) => {
+            if (filter.enabled !== false && isFilterComplete(filter)) onTriggerApplied(filter.id);
+        });
+        setFilterInput(clause);
+        // Taking or declining the change usually remounts this toolbar (see the
+        // wrapper's key), which drops the focus the menu returned to its button.
+        // Either way, once the caller has decided, the focus goes back to it.
+        handOver(
+            clause,
+            formatSortClause(sortInput, quotingDriver),
+            getLimitVal(limitInput),
+            {filters, combinator: preset.combinator},
+            {onAccepted: focusPresetsAfterRender, onDeclined: focusPresetsAfterRender},
+        );
+        if (changed) showToast(t('toolbar.filterPresets.columnsDisabled'), {kind: 'warning'});
+    };
+
+    const handleConfirmDeletePreset = async () => {
+        if (!presetToDelete) return;
+        setDeletingPreset(true);
+        try {
+            const error = await filterPresets.deletePreset(presetToDelete.id);
+            if (error) showToast(getFilterPresetErrorMessage(error, t), {kind: 'error'});
+            setPresetToDelete(null);
+        } catch (err) {
+            showToast(t('toolbar.filterPresets.errorSave', {error: toErrorMessage(err)}), {
+                kind: 'error',
+            });
+        } finally {
+            setDeletingPreset(false);
+        }
+    };
 
     const queryForValues = useCallback(
         (filter: StructuredFilter) =>
@@ -299,14 +468,7 @@ const TableToolbarInternal = ({
     const handleApplySingle = useCallback(
         (filter: StructuredFilter) => {
             const complete = isFilterComplete(filter);
-            onStructuredFiltersPersist?.(
-                structuredFilters.map((f) => ({
-                    ...f,
-                    enabled: f.id === filter.id ? complete : false,
-                })),
-                combinator,
-            );
-            onUpdate(
+            handOver(
                 complete
                     ? buildSingleFilterClause(
                           filter,
@@ -315,8 +477,15 @@ const TableToolbarInternal = ({
                           columnMetadata?.find((c) => c.name === filter.column)?.data_type,
                       )
                     : '',
-                formatSortClause(sortInput, quotingDriver),
+                sortForUpdate(sortInput),
                 getLimitVal(limitInput),
+                {
+                    filters: structuredFilters.map((f) => ({
+                        ...f,
+                        enabled: f.id === filter.id ? complete : false,
+                    })),
+                    combinator,
+                },
             );
             onResetAllApplied();
             if (complete) onTriggerApplied(filter.id);
@@ -327,19 +496,21 @@ const TableToolbarInternal = ({
             sortInput,
             limitInput,
             getLimitVal,
-            onUpdate,
-            onStructuredFiltersPersist,
+            handOver,
             onResetAllApplied,
             onTriggerApplied,
             quotingDriver,
+            sortForUpdate,
             columnMetadata,
         ],
     );
 
     const handleUnset = () => {
         onStructuredFiltersChange([]);
-        onStructuredFiltersPersist?.([], combinator);
-        onUpdate('', formatSortClause(sortInput, quotingDriver), getLimitVal(limitInput));
+        handOver('', sortForUpdate(sortInput), getLimitVal(limitInput), {
+            filters: [],
+            combinator,
+        });
     };
 
     const handleAddFilter = () => {
@@ -455,14 +626,18 @@ const TableToolbarInternal = ({
             }
         }
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             commitSql(filterInput, sortInput, limitInput);
         }
     };
 
-    const handleWhereBlur = () => {
+    const handleWhereBlur = (event: React.FocusEvent<HTMLInputElement>) => {
         if (autocompleteMouseDown.current) return;
         setAutocompleteOpen(false);
-        commitSql(filterInput, sortInput, limitInput);
+        if (!event.relatedTarget?.closest('[data-table-toolbar-apply]'))
+            commitSql(filterInput, sortInput, limitInput, true);
     };
 
     // ── ORDER BY autocomplete ────────────────────────────────────────────────────
@@ -528,6 +703,9 @@ const TableToolbarInternal = ({
             }
         }
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             if (!panelOpen) {
                 commitSql(filterInput, sortInput, limitInput);
             } else {
@@ -538,46 +716,56 @@ const TableToolbarInternal = ({
 
     // ── shared ORDER BY / LIMIT ─────────────────────────────────────────────────
 
-    const handleSortBlur = () => {
+    // Leaving ORDER BY or LIMIT with the panel open applies them with the panel's rows,
+    // unless that is what is already applied or already on its way.
+    const applyFromPanelOnBlur = () => {
+        const filter = buildStructuredFilterClause(
+            structuredFilters,
+            quotingDriver,
+            combinator,
+            'auto',
+            columnMetadata,
+        );
+        const sortClause = sortForUpdate(sortInput);
+        const limitVal = getLimitVal(limitInput);
+        const unchanged =
+            filter === (initialFilter || '') &&
+            sortInput === (initialSort || '') &&
+            limitVal === initialLimit;
+        const last = lastSubmittedSql.current;
+        if (
+            unchanged ||
+            (last && filter === last[0] && sortClause === last[1] && Object.is(limitVal, last[2]))
+        )
+            return;
+        handOver(filter, sortClause, limitVal);
+    };
+
+    const handleSortBlur = (event: React.FocusEvent<HTMLInputElement>) => {
+        if (event.relatedTarget?.closest('[data-table-toolbar-apply]')) return;
         if (sortAcMouseDown.current) return;
         setSortAcOpen(false);
         if (!panelOpen) {
-            commitSql(filterInput, sortInput, limitInput);
+            commitSql(filterInput, sortInput, limitInput, true);
         } else {
-            onUpdate(
-                buildStructuredFilterClause(
-                    structuredFilters,
-                    quotingDriver,
-                    combinator,
-                    'auto',
-                    columnMetadata,
-                ),
-                formatSortClause(sortInput, quotingDriver),
-                getLimitVal(limitInput),
-            );
+            applyFromPanelOnBlur();
         }
     };
 
-    const handleLimitBlur = () => {
+    const handleLimitBlur = (event: React.FocusEvent<HTMLInputElement>) => {
+        if (event.relatedTarget?.closest('[data-table-toolbar-apply]')) return;
         if (!panelOpen) {
-            commitSql(filterInput, sortInput, limitInput);
+            commitSql(filterInput, sortInput, limitInput, true);
         } else {
-            onUpdate(
-                buildStructuredFilterClause(
-                    structuredFilters,
-                    quotingDriver,
-                    combinator,
-                    'auto',
-                    columnMetadata,
-                ),
-                formatSortClause(sortInput, quotingDriver),
-                getLimitVal(limitInput),
-            );
+            applyFromPanelOnBlur();
         }
     };
 
     const handleSortLimitKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter') {
+            // Applying can open a confirmation that takes focus mid-keystroke; without
+            // this the same Enter then presses its default button and declines it.
+            e.preventDefault();
             if (!panelOpen) {
                 commitSql(filterInput, sortInput, limitInput);
             } else {
@@ -593,15 +781,18 @@ const TableToolbarInternal = ({
         // z-index keeps the autocomplete dropdowns above the grid below (a
         // container creates a stacking context that would otherwise paint under
         // later siblings).
-        <div className="@container relative z-30">
+        <div className="@container relative z-30 min-w-0 shrink-0">
             {/* Always-visible toolbar */}
-            <div className="h-10 bg-elevated border-y border-default flex items-center px-2 gap-2">
+            <div className="min-h-10 bg-elevated border-y border-default flex flex-wrap items-center px-2 gap-2 py-1 @[640px]:py-0">
                 {/* Filters button */}
                 {hasColumns && (
                     <button
+                        type="button"
                         onClick={togglePanel}
+                        aria-label={t('toolbar.toggleFilterPanel')}
+                        aria-expanded={panelOpen}
                         title={t('toolbar.toggleFilterPanel')}
-                        className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs border transition-all shrink-0 ${
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs border transition-all shrink-0 @max-[640px]:min-h-9 pointer-coarse:min-h-9 ${
                             panelOpen
                                 ? 'bg-accent-primary/20 border-accent-primary/50 text-accent'
                                 : 'text-muted border-default hover:text-accent hover:border-accent-primary/40'
@@ -617,9 +808,36 @@ const TableToolbarInternal = ({
                     </button>
                 )}
 
+                {/* Saved filter presets */}
+                {hasColumns && filterPresets.available && (
+                    <FilterPresetsMenu
+                        presets={filterPresets.presets}
+                        canSave={canSaveFilterPreset(presetSourceFilters)}
+                        limitReached={isFilterPresetLimitReached(filterPresets.presets)}
+                        blockedReason={
+                            filterPresets.loadStatus === 'loaded'
+                                ? undefined
+                                : {
+                                      message: getFilterPresetErrorMessage(
+                                          filterPresets.loadStatus === 'failed'
+                                              ? 'loadFailed'
+                                              : 'loading',
+                                          t,
+                                      ),
+                                      failed: filterPresets.loadStatus === 'failed',
+                                  }
+                        }
+                        onApply={handleApplyPreset}
+                        onSave={() => setSavingPreset(true)}
+                        onRename={setPresetToRename}
+                        onDelete={setPresetToDelete}
+                        triggerRef={presetsButtonRef}
+                    />
+                )}
+
                 {/* WHERE input — hidden while panel is open */}
                 {!panelOpen && (
-                    <div className="flex items-center gap-2 flex-1 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors relative">
+                    <div className="flex items-center gap-2 flex-[1_1_10rem] min-w-0 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors relative">
                         <Filter size={14} className="text-muted shrink-0" />
                         <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
                             WHERE
@@ -635,6 +853,7 @@ const TableToolbarInternal = ({
                             onChange={handleWhereChange}
                             onBlur={handleWhereBlur}
                             onKeyDown={handleWhereKeyDown}
+                            aria-label={t('toolbar.filters')}
                             role="combobox"
                             aria-autocomplete="list"
                             aria-expanded={autocompleteOpen && autocompleteItems.length > 0}
@@ -713,7 +932,7 @@ const TableToolbarInternal = ({
                 )}
 
                 {/* ORDER BY */}
-                <div className="relative flex items-center gap-1.5 flex-1 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors">
+                <div className="relative flex items-center gap-1.5 flex-[1_1_8rem] min-w-0 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors">
                     <ArrowUpDown size={14} className="text-muted shrink-0" />
                     <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
                         ORDER BY
@@ -729,6 +948,7 @@ const TableToolbarInternal = ({
                         onChange={handleSortChange}
                         onBlur={handleSortBlur}
                         onKeyDown={handleSortKeyDown}
+                        aria-label="ORDER BY"
                         role="combobox"
                         aria-autocomplete="list"
                         aria-expanded={sortAcOpen && sortAcItems.length > 0}
@@ -802,10 +1022,26 @@ const TableToolbarInternal = ({
                         }}
                         onBlur={handleLimitBlur}
                         onKeyDown={handleSortLimitKeyDown}
+                        aria-label="LIMIT"
                         className="bg-transparent border-none outline-none text-xs text-secondary w-full placeholder:text-surface-tertiary font-mono"
                         placeholder={String(defaultLimit)}
                     />
                 </div>
+
+                {!panelOpen && (
+                    <button
+                        type="button"
+                        data-table-toolbar-apply
+                        onClick={() => {
+                            setAutocompleteOpen(false);
+                            setSortAcOpen(false);
+                            commitSql(filterInput, sortInput, limitInput, true);
+                        }}
+                        className="hidden @max-[640px]:inline-flex pointer-coarse:inline-flex min-h-9 items-center rounded border border-default px-2 text-xs text-secondary hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        {t('toolbar.apply')}
+                    </button>
+                )}
 
                 {/* Manual refresh + auto-refresh interval */}
                 {onAutoRefreshChange && (
@@ -893,7 +1129,7 @@ const TableToolbarInternal = ({
                     className="w-full bg-elevated border-b border-default/80"
                 >
                     {/* Header */}
-                    <div className="flex items-center justify-between px-3 py-2 border-b border-default/60 bg-base/40">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-default/60 bg-base/40">
                         <div className="flex items-center gap-2">
                             <SlidersHorizontal size={13} className="text-muted" />
                             <span className="text-xs font-medium text-secondary">
@@ -983,7 +1219,7 @@ const TableToolbarInternal = ({
                     </div>
 
                     {/* Footer */}
-                    <div className="flex items-center gap-2 px-3 py-2 border-t border-default/60 bg-base/40">
+                    <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-t border-default/60 bg-base/40">
                         <button
                             onClick={handleUnset}
                             className="px-2.5 py-1 rounded text-xs text-muted border border-default/70 hover:text-secondary hover:border-default transition-colors"
@@ -1019,6 +1255,34 @@ const TableToolbarInternal = ({
                     </div>
                 </div>
             )}
+
+            <FilterPresetNameModal
+                isOpen={savingPreset || presetToRename !== null}
+                onClose={() => {
+                    setSavingPreset(false);
+                    setPresetToRename(null);
+                }}
+                presets={filterPresets.presets}
+                preset={presetToRename}
+                onSubmit={(name) =>
+                    presetToRename
+                        ? filterPresets.renamePreset(presetToRename.id, name)
+                        : filterPresets.savePreset(name, presetSourceFilters, combinator)
+                }
+            />
+            <ConfirmModal
+                isOpen={presetToDelete !== null}
+                onClose={() => setPresetToDelete(null)}
+                title={t('toolbar.filterPresets.deleteTitle')}
+                message={t('toolbar.filterPresets.deleteMessage', {
+                    name: presetToDelete?.name ?? '',
+                })}
+                confirmLabel={t('toolbar.filterPresets.delete')}
+                variant="danger"
+                initialFocus="cancel"
+                busy={deletingPreset}
+                onConfirm={() => void handleConfirmDeletePreset()}
+            />
         </div>
     );
 };
@@ -1034,6 +1298,18 @@ export const TableToolbar = (props: TableToolbarProps) => {
         () => props.initialCombinator ?? 'AND',
     );
     const [appliedFilters, setAppliedFilters] = useState<Record<string, boolean>>({});
+
+    // A declined change turns the toolbar back to what the caller still has: the
+    // panel rows, their match mode and their "Applied" marks are rebuilt from the
+    // saved filters, like the text boxes are, which the key below remounts.
+    const resetToken = props.resetToken ?? 0;
+    const [seenResetToken, setSeenResetToken] = useState(resetToken);
+    if (resetToken !== seenResetToken) {
+        setSeenResetToken(resetToken);
+        setStructuredFilters(props.initialStructuredFilters ?? []);
+        setCombinator(props.initialCombinator ?? 'AND');
+        setAppliedFilters({});
+    }
 
     const handleTriggerApplied = useCallback((filterId: string) => {
         setAppliedFilters((prev) => ({...prev, [filterId]: true}));
@@ -1051,7 +1327,21 @@ export const TableToolbar = (props: TableToolbarProps) => {
         setAppliedFilters({});
     }, []);
 
-    const stateKey = `${props.initialFilter}-${props.initialSort}-${props.initialLimit}`;
+    // Applying a preset remounts the internal toolbar once the caller takes the
+    // change (new clauses, new key) or declines it (new resetToken). The caller
+    // reports either outcome in the same update as the props that remount it, so
+    // the effect below runs after that render and focuses whichever presets
+    // button is then shown. A change the caller never settles focuses nothing.
+    const presetsButtonRef = useRef<HTMLButtonElement | null>(null);
+    const [presetsFocusRequest, setPresetsFocusRequest] = useState(0);
+    const focusPresetsAfterRender = useCallback(() => {
+        setPresetsFocusRequest((request) => request + 1);
+    }, []);
+    useEffect(() => {
+        if (presetsFocusRequest > 0) presetsButtonRef.current?.focus();
+    }, [presetsFocusRequest]);
+
+    const stateKey = `${props.initialFilter}-${props.initialSort}-${props.initialLimit}-${props.resetToken ?? 0}`;
     return (
         <TableToolbarInternal
             key={stateKey}
@@ -1066,6 +1356,8 @@ export const TableToolbar = (props: TableToolbarProps) => {
             onTriggerApplied={handleTriggerApplied}
             onResetApplied={handleResetApplied}
             onResetAllApplied={handleResetAllApplied}
+            presetsButtonRef={presetsButtonRef}
+            focusPresetsAfterRender={focusPresetsAfterRender}
         />
     );
 };

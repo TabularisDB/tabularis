@@ -1,11 +1,44 @@
 use std::collections::{HashMap, HashSet};
 
-use super::{fetch_all_rows, mysql_row_str, TextProto};
+use super::{fetch_all_rows, mysql_row_str, mysql_row_str_opt, TextProto};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DecimalPrecision {
+    pub precision: u8,
+    pub scale: u8,
+}
+
+impl DecimalPrecision {
+    pub const MAX: Self = Self {
+        precision: 65,
+        scale: 30,
+    };
+}
 
 #[derive(Default)]
 pub(super) struct WhereColumnTypes {
     pub float_columns: HashSet<String>,
-    pub decimal_columns: HashSet<String>,
+    pub decimal_columns: HashMap<String, DecimalPrecision>,
+}
+
+pub(super) fn parse_decimal_precision(
+    precision: Option<&str>,
+    scale: Option<&str>,
+) -> DecimalPrecision {
+    let Some(p) = precision
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .filter(|&p| (1..=65).contains(&p))
+    else {
+        return DecimalPrecision::MAX;
+    };
+    let s = scale
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .filter(|&s| s <= 30 && s <= p)
+        .unwrap_or(0);
+    DecimalPrecision {
+        precision: p,
+        scale: s,
+    }
 }
 
 fn looks_like_decimal_literal(s: &str) -> bool {
@@ -30,15 +63,15 @@ pub(super) async fn get_where_column_types(
     }
     let sql = match (needs_float, needs_decimal) {
         (true, true) => {
-            "SELECT column_name, LOWER(data_type) FROM information_schema.columns \
+            "SELECT column_name, LOWER(data_type), CAST(numeric_precision AS CHAR), CAST(numeric_scale AS CHAR) FROM information_schema.columns \
              WHERE table_schema = DATABASE() AND table_name = ? AND LOWER(data_type) IN ('float', 'decimal', 'numeric')"
         }
         (true, false) => {
-            "SELECT column_name, LOWER(data_type) FROM information_schema.columns \
+            "SELECT column_name, LOWER(data_type), NULL, NULL FROM information_schema.columns \
              WHERE table_schema = DATABASE() AND table_name = ? AND LOWER(data_type) = 'float'"
         }
         (false, true) => {
-            "SELECT column_name, LOWER(data_type) FROM information_schema.columns \
+            "SELECT column_name, LOWER(data_type), CAST(numeric_precision AS CHAR), CAST(numeric_scale AS CHAR) FROM information_schema.columns \
              WHERE table_schema = DATABASE() AND table_name = ? AND LOWER(data_type) IN ('decimal', 'numeric')"
         }
         (false, false) => return Ok(WhereColumnTypes::default()),
@@ -55,7 +88,12 @@ pub(super) async fn get_where_column_types(
         if data_type == "float" {
             result.float_columns.insert(col_name);
         } else if matches!(data_type.as_str(), "decimal" | "numeric") {
-            result.decimal_columns.insert(col_name);
+            let prec = mysql_row_str_opt(row, 2);
+            let scale = mysql_row_str_opt(row, 3);
+            result.decimal_columns.insert(
+                col_name,
+                parse_decimal_precision(prec.as_deref(), scale.as_deref()),
+            );
         }
     }
     Ok(result)
