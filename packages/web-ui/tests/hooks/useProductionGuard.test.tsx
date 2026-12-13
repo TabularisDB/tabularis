@@ -140,4 +140,21 @@ describe('read-only policy and the production guard', () => {
         expect(await result.current('connection', 'SELECT 1 # into')).toBe(false);
         expect(mocks.showAlert).toHaveBeenCalledWith('readOnly.writeBlocked', {kind: 'warning'});
     });
+
+    it('preserves statement boundaries in batches when an earlier statement ends with a # comment', async () => {
+        mocks.connection.params.driver = 'mysql';
+        mocks.connection.params.read_only = false;
+        const {result} = renderHook(useProductionGuard, {wrapper});
+        expect(
+            await result.current('connection', [
+                'SELECT 1 # trailing comment',
+                'DELETE FROM items',
+            ]),
+        ).toBe(true);
+        expect(mocks.request).toHaveBeenCalledWith(
+            'connection',
+            'Production',
+            'SELECT 1 # trailing comment\n;\nDELETE FROM items',
+        );
+    });
 });

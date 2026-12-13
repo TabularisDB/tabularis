@@ -42,7 +42,7 @@ export function useQueryGuards(connectionId: string | null | undefined): QueryGu
     const guardQuery = useCallback(
         (sqlOrQueries: string | string[], signal?: AbortSignal) => {
             const productionSql = Array.isArray(sqlOrQueries)
-                ? sqlOrQueries.join(';\n')
+                ? sqlOrQueries.join('\n;\n')
                 : sqlOrQueries;
 
             return passQueryGuards({

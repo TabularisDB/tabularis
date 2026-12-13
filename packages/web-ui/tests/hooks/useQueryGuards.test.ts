@@ -95,7 +95,7 @@ describe('useQueryGuards', () => {
 
         expect(guardState.guardProduction).toHaveBeenCalledWith(
             'dev-id',
-            'SELECT 1;\nDROP TABLE users',
+            'SELECT 1\n;\nDROP TABLE users',
         );
         expect(result.current.pending).toMatchObject({
             kind: 'drop',

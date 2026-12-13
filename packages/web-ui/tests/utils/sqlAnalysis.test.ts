@@ -795,8 +795,10 @@ describe('isReadOnlyQuery', () => {
                 expectedDanger === 'no-where',
             ]);
         }
-        // A quote inside a MySQL `#` comment ends at the newline, so a subsequent
-        // write statement in the batch stays visible.
-        expect(isReadOnlyQuery("SELECT 1 # '\n; DELETE FROM t; -- ")).toBe(false);
+        // Closed quote across lines lets `#` comment handling be distinguished from
+        // profiles without `#` comments, in both fallback and declared MySQL modes.
+        const hashCommentSql = "SELECT 1 # 'unclosed quote\n; DELETE FROM t -- '";
+        expect(isReadOnlyQuery(hashCommentSql)).toBe(false);
+        expect(isReadOnlyQuery(hashCommentSql, {sql_dialect: 'mysql'})).toBe(false);
     });
 });
