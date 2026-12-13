@@ -480,6 +480,42 @@ async fn transactional_batch_refuses_nontransactional_myisam_table_before_insert
             .expect("count MyISAM rows");
         let count: i64 = count_row.try_get(0).expect("count integer");
         assert_eq!(count, 0, "table must stay empty after MyISAM refusal");
+
+        admin_conn
+            .execute(sqlx::raw_sql(
+                "CREATE TABLE innodb_items (id INT PRIMARY KEY, label VARCHAR(32)) ENGINE=InnoDB",
+            ))
+            .await
+            .expect("create InnoDB table");
+        let ddl_err = driver
+            .execute_transactional_batch(
+                &params,
+                &[
+                    "INSERT INTO `innodb_items` (`id`, `label`) VALUES (1, 'first')".into(),
+                    "CREATE TABLE implicit_commit_side_effect (id INT)".into(),
+                ],
+                None,
+                &signal,
+                None,
+            )
+            .await
+            .expect_err("implicit-commit DDL must be rejected before earlier inserts run");
+        assert!(
+            ddl_err.contains("implicit commit"),
+            "unexpected DDL error: {ddl_err}"
+        );
+        let innodb_row = admin_conn
+            .fetch_one(sqlx::raw_sql(&format!(
+                "SELECT COUNT(*) FROM {}.`innodb_items`",
+                quoted(&schema)
+            )))
+            .await
+            .expect("count InnoDB rows");
+        let innodb_count: i64 = innodb_row.try_get(0).expect("count integer");
+        assert_eq!(
+            innodb_count, 0,
+            "earlier InnoDB insert must not run when batch contains implicit-commit DDL"
+        );
     })
     .catch_unwind()
     .await;

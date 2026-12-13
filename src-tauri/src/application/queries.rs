@@ -1168,13 +1168,21 @@ pub fn cancel_transactional_batch(
     connection_id: &str,
     query_request_id: Option<&str>,
 ) -> Result<(), String> {
-    let slot = scoped_cancellation_slot(session_id, connection_id, query_request_id);
+    let slots = matching_cancel_slots(
+        &cancellation.scoped_signals,
+        session_id,
+        connection_id,
+        query_request_id,
+    );
     let signals = {
         let mut registered = cancellation
             .scoped_signals
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        registered.remove(&slot).unwrap_or_default()
+        slots
+            .into_iter()
+            .flat_map(|slot| registered.remove(&slot).unwrap_or_default())
+            .collect::<Vec<_>>()
     };
     if signals.is_empty() {
         return Err("No running transactional batch found".to_string());
@@ -1345,13 +1353,23 @@ fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> Strin
     scoped_cancellation_slot(scope.session_id, connection_id, scope.request_id)
 }
 
-fn cancellation_slots_for_cancel(
-    state: &crate::commands::QueryCancellationState,
+fn matching_cancel_slots<T>(
+    map: &std::sync::Mutex<std::collections::HashMap<String, Vec<T>>>,
     session_id: Option<Uuid>,
     connection_id: &str,
     query_request_id: Option<&str>,
 ) -> Vec<String> {
     let Some(session_id) = session_id else {
+        if let Some(request_id) = query_request_id {
+            let scoped = scoped_cancellation_slot(None, connection_id, Some(request_id));
+            let has_scoped = map
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .contains_key(&scoped);
+            if has_scoped {
+                return vec![scoped];
+            }
+        }
         return vec![connection_id.to_string()];
     };
     let prefix = format!(
@@ -1361,14 +1379,21 @@ fn cancellation_slots_for_cancel(
     if let Some(request_id) = query_request_id {
         return vec![format!("{prefix}{request_id}")];
     }
-    state
-        .handles
-        .lock()
+    map.lock()
         .unwrap_or_else(|error| error.into_inner())
         .keys()
         .filter(|slot| slot.starts_with(&prefix))
         .cloned()
         .collect()
+}
+
+fn cancellation_slots_for_cancel(
+    state: &crate::commands::QueryCancellationState,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    query_request_id: Option<&str>,
+) -> Vec<String> {
+    matching_cancel_slots(&state.handles, session_id, connection_id, query_request_id)
 }
 
 pub(super) fn sanitize_user_query(query: &str) -> String {

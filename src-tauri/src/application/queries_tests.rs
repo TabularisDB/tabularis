@@ -185,7 +185,34 @@ async fn transactional_batch_scoped_cancel_rolls_back_and_second_tab_query_survi
         .await
         .unwrap();
 
+    struct BatchProgressEvents {
+        first_done: Arc<tokio::sync::Notify>,
+    }
+
+    impl crate::runtime::events::RuntimeEvents for BatchProgressEvents {
+        fn emit(&self, event: &str, payload: serde_json::Value) -> Result<(), String> {
+            if event == "transactional-batch-progress"
+                && payload.get("completedBatches").and_then(|v| v.as_u64()) >= Some(1)
+            {
+                self.first_done.notify_one();
+            }
+            Ok(())
+        }
+
+        fn emit_to(&self, _: Uuid, event: &str, payload: serde_json::Value) -> Result<(), String> {
+            self.emit(event, payload)
+        }
+    }
+
     let runtime = RuntimeContext::system();
+    let first_done = Arc::new(tokio::sync::Notify::new());
+    let progress_runtime = Arc::new(RuntimeContext::new(
+        runtime.paths.clone(),
+        Arc::new(BatchProgressEvents {
+            first_done: first_done.clone(),
+        }),
+        runtime.secrets.clone(),
+    ));
     let state = Arc::new(QueryCancellationState::default());
 
     // Simulate a concurrent query from Tab 2 registered on the same connection slot (Desktop)
@@ -208,7 +235,7 @@ async fn transactional_batch_scoped_cancel_rolls_back_and_second_tab_query_survi
         slow_insert.to_string(),
     ];
 
-    let tx_runtime = runtime.clone();
+    let tx_runtime = progress_runtime;
     let tx_state = state.clone();
     let tx_driver = sqlite.clone();
     let tx_params = params.clone();
@@ -223,14 +250,16 @@ async fn transactional_batch_scoped_cancel_rolls_back_and_second_tab_query_survi
             "conn-1",
             queries,
             None,
-            None,
+            Some("batch-sync".to_string()),
             Some("gen-req-1".to_string()),
         )
         .await
     });
 
-    // Wait briefly until batch 1 executes and batch 2 is in flight, then cancel ONLY `gen-req-1`.
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    // Wait until batch 1 emits progress before cancelling ONLY `gen-req-1` during batch 2.
+    tokio::time::timeout(Duration::from_secs(5), first_done.notified())
+        .await
+        .expect("batch 1 must complete before cancel");
     cancel_transactional_batch(&state, None, "conn-1", Some("gen-req-1"))
         .expect("generator cancel succeeds");
 
@@ -383,7 +412,11 @@ async fn transactional_batch_cancels_while_resolving_driver() {
     cancel_transactional_batch(&state, Some(session_id), "conn-pre", Some("req-pre"))
         .expect("signal must already be registered while resolving driver");
 
-    let result = handle.await.unwrap().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .expect("pre-cancel batch must resolve promptly")
+        .unwrap()
+        .unwrap();
     assert!(result.cancelled);
     assert_eq!(result.completed_batches, 0);
     assert_eq!(result.total_batches, 2);
@@ -431,6 +464,20 @@ fn cancel_session_queries_cancels_transactional_signals_for_that_session_only() 
     cancel_session_queries(&state, session_a);
     assert!(sig_a.is_cancelled());
     assert!(!sig_b.is_cancelled());
+}
+
+#[test]
+fn cancel_transactional_batch_on_web_cancels_without_query_request_id() {
+    let state = QueryCancellationState::default();
+    let session_id = Uuid::new_v4();
+    let scope = QueryRequestScope {
+        session_id: Some(session_id),
+        request_id: Some("env-req-1"),
+    };
+    let (_sig, _reg) = register_transactional_cancel_signal(&state, scope, "conn-web", None);
+    cancel_transactional_batch(&state, Some(session_id), "conn-web", None)
+        .expect("web batch without explicit queryRequestId should still cancel");
+    assert!(_sig.is_cancelled());
 }
 
 /// Records every event the host raises, scoped or broadcast.

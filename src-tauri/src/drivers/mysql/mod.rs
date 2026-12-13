@@ -103,18 +103,30 @@ async fn resolve_text_proto(
     }
 }
 
-/// Reads `@@sql_mode` and reports whether `NO_BACKSLASH_ESCAPES` is in effect.
-/// Issued over the text protocol because the bastion path can't prepare.
+/// Returns `true` when a MySQL `@@sql_mode` string includes `NO_BACKSLASH_ESCAPES`.
+fn sql_mode_has_no_backslash_escapes(mode: &str) -> bool {
+    mode.split(',')
+        .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES"))
+}
+
+/// Reads `@@sql_mode` from a pooled connection and reports `NO_BACKSLASH_ESCAPES`.
 async fn server_no_backslash_escapes(pool: &sqlx::MySqlPool) -> Result<bool, String> {
     use sqlx::Executor;
     let row = pool
         .fetch_one(sqlx::raw_sql("SELECT @@sql_mode"))
         .await
         .map_err(|e| e.to_string())?;
-    let mode = mysql_row_str(&row, 0);
-    Ok(mode
-        .split(',')
-        .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES")))
+    Ok(sql_mode_has_no_backslash_escapes(&mysql_row_str(&row, 0)))
+}
+
+/// Reads `@@SESSION.sql_mode` from an already-acquired connection and reports `NO_BACKSLASH_ESCAPES`.
+async fn conn_no_backslash_escapes(conn: &mut sqlx::MySqlConnection) -> Result<bool, String> {
+    use sqlx::Executor;
+    let row = conn
+        .fetch_one(sqlx::raw_sql("SELECT @@SESSION.sql_mode"))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(sql_mode_has_no_backslash_escapes(&mysql_row_str(&row, 0)))
 }
 
 /// The SRID attribute of the spatial columns of a table.
@@ -2066,6 +2078,90 @@ async fn ensure_transactional_mysql_engines(
     Ok(())
 }
 
+/// Statements that cause an implicit commit on MySQL/MariaDB (§15.3.3),
+/// breaking transactional batch atomicity if executed mid-transaction.
+const MYSQL_IMPLICIT_COMMIT_KEYWORDS: &[&str] = &[
+    "ALTER",
+    "ANALYZE",
+    "CACHE",
+    "CHECK",
+    "CLONE",
+    "FLUSH",
+    "GRANT",
+    "IMPORT",
+    "INSTALL",
+    "LOAD",
+    "LOCK",
+    "OPTIMIZE",
+    "PURGE",
+    "RENAME",
+    "REPAIR",
+    "RESET",
+    "REVOKE",
+    "TRUNCATE",
+    "UNINSTALL",
+    "UNLOCK",
+    "XA",
+];
+
+fn is_mysql_implicit_commit_statement(sql: &str) -> Option<&'static str> {
+    for &kw in MYSQL_IMPLICIT_COMMIT_KEYWORDS {
+        if strip_keyword_ci(sql, kw).is_some() {
+            return Some(kw);
+        }
+    }
+    if let Some(after_create) = strip_keyword_ci(sql, "CREATE") {
+        if strip_keyword_ci(after_create, "TEMPORARY").is_none() {
+            return Some("CREATE");
+        }
+    }
+    if let Some(after_drop) = strip_keyword_ci(sql, "DROP") {
+        if strip_keyword_ci(after_drop, "TEMPORARY").is_none() {
+            return Some("DROP");
+        }
+    }
+    if let Some(after_set) = strip_keyword_ci(sql, "SET") {
+        if strip_keyword_ci(after_set, "PASSWORD").is_some() {
+            return Some("SET PASSWORD");
+        }
+    }
+    None
+}
+
+pub(super) fn validate_transactional_mysql_statements(queries: &[String]) -> Result<(), String> {
+    for query in queries {
+        if let Some(stmt_kw) = is_mysql_implicit_commit_statement(query) {
+            return Err(format!(
+                "MySQL `{stmt_kw}` causes an implicit commit and cannot run inside a transactional batch"
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn run_cancellable_mysql_startup<T, Fut>(
+    cancel: &crate::commands::TransactionalCancelSignal,
+    killer: cancel::Killer,
+    timeout_msg: &str,
+    fut: Fut,
+) -> Result<Result<T, String>, (bool, Option<String>)>
+where
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    tokio::pin!(fut);
+    tokio::select! {
+        biased;
+        res = &mut fut => Ok(res),
+        _ = cancel.notified() => {
+            killer.kill_query().await;
+            match tokio::time::timeout(cancel::CANCEL_GRACE, &mut fut).await {
+                Ok(_) => Err((false, None)),
+                Err(_) => Err((true, Some(timeout_msg.to_string()))),
+            }
+        }
+    }
+}
+
 /// Runs `queries` sequentially inside one MySQL transaction on a single
 /// pooled connection, with cooperative `KILL QUERY` cancellation and explicit
 /// rollback error reporting.
@@ -2085,6 +2181,7 @@ pub async fn execute_transactional_batch(
             rollback_error: None,
         });
     }
+    validate_transactional_mysql_statements(queries)?;
     if cancel.is_cancelled() {
         return Ok(crate::models::TransactionalBatchResult {
             completed_batches: 0,
@@ -2094,15 +2191,125 @@ pub async fn execute_transactional_batch(
         });
     }
 
-    let mut run = acquire_mysql_conn(params, schema).await?;
-    let text = TextProto::protocol_only(force_text_protocol(params));
-    if let Err(err) = ensure_transactional_mysql_engines(run.conn(), text, schema, queries).await {
-        run.release();
-        return Err(err);
+    let mut run = tokio::select! {
+        biased;
+        _ = cancel.notified() => {
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches,
+                cancelled: true,
+                rollback_error: None,
+            });
+        }
+        res = acquire_mysql_conn(params, schema) => res?,
+    };
+    let mut text = TextProto::protocol_only(force_text_protocol(params));
+    if text.enabled {
+        let killer = run.killer();
+        let no_bs = match run_cancellable_mysql_startup(
+            cancel,
+            killer,
+            "MySQL did not confirm sql_mode preflight stop after cancel; the connection was closed.",
+            conn_no_backslash_escapes(run.conn()),
+        )
+        .await
+        {
+            Ok(res) => match res {
+                Ok(flag) => flag,
+                Err(err) => {
+                    run.release();
+                    return Err(err);
+                }
+            },
+            Err((detach, rollback_error)) => {
+                if detach {
+                    run.detach();
+                } else {
+                    run.release();
+                }
+                return Ok(crate::models::TransactionalBatchResult {
+                    completed_batches: 0,
+                    total_batches,
+                    cancelled: true,
+                    rollback_error,
+                });
+            }
+        };
+        text.no_backslash_escapes = no_bs;
     }
-    if let Err(err) = exec_on_mysql_conn(run.conn(), "START TRANSACTION", None, 1, text).await {
-        run.release();
-        return Err(format!("Failed to start transaction: {err}"));
+
+    let killer = run.killer();
+    match run_cancellable_mysql_startup(
+        cancel,
+        killer,
+        "MySQL did not confirm storage-engine preflight stop after cancel; the connection was closed.",
+        ensure_transactional_mysql_engines(run.conn(), text, schema, queries),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            run.release();
+            return Err(err);
+        }
+        Err((detach, rollback_error)) => {
+            if detach {
+                run.detach();
+            } else {
+                run.release();
+            }
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches,
+                cancelled: true,
+                rollback_error,
+            });
+        }
+    }
+
+    let killer = run.killer();
+    match run_cancellable_mysql_startup(
+        cancel,
+        killer,
+        "MySQL did not confirm transaction start stop after cancel; the connection was closed.",
+        async {
+            exec_on_mysql_conn(run.conn(), "START TRANSACTION", None, 1, text)
+                .await
+                .map_err(|err| format!("Failed to start transaction: {err}"))
+        },
+    )
+    .await
+    {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => {
+            run.release();
+            return Err(err);
+        }
+        Err((true, rollback_error)) => {
+            run.detach();
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches,
+                cancelled: true,
+                rollback_error,
+            });
+        }
+        Err((false, _)) => {
+            // `START TRANSACTION` may have succeeded before cancellation settled;
+            // roll back defensively so the pooled connection stays clean.
+            let rollback_error =
+                match exec_on_mysql_conn(run.conn(), "ROLLBACK", None, 1, text).await {
+                    Ok(_) => None,
+                    Err(err) => Some(format!("Failed to roll back after cancel: {err}")),
+                };
+            run.release();
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches,
+                cancelled: true,
+                rollback_error,
+            });
+        }
     }
 
     enum StepOutcome {

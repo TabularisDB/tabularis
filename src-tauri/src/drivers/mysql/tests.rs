@@ -1740,4 +1740,38 @@ mod transactional_target_table {
             None
         );
     }
+
+    #[test]
+    fn implicit_commit_statements_are_rejected_while_dml_and_temp_tables_pass() {
+        use super::super::validate_transactional_mysql_statements;
+
+        for bad in [
+            "CREATE TABLE tmp_bad (id INT)",
+            "-- lead\nDROP TABLE items",
+            "ALTER TABLE items ADD COLUMN x INT",
+            "TRUNCATE TABLE items",
+            "RENAME TABLE a TO b",
+            "LOCK TABLES items WRITE",
+            "SET PASSWORD FOR 'u'@'%' = 'p'",
+        ] {
+            let err = validate_transactional_mysql_statements(&[
+                "INSERT INTO items VALUES (1)".into(),
+                bad.into(),
+            ])
+            .unwrap_err();
+            assert!(
+                err.contains("implicit commit"),
+                "expected implicit commit rejection for {bad}, got: {err}"
+            );
+        }
+
+        validate_transactional_mysql_statements(&[
+            "CREATE TEMPORARY TABLE scratch (id INT)".into(),
+            "INSERT INTO items VALUES (1)".into(),
+            "UPDATE items SET name = 'ok' WHERE id = 1".into(),
+            "DELETE FROM items WHERE id = 2".into(),
+            "DROP TEMPORARY TABLE IF EXISTS scratch".into(),
+        ])
+        .unwrap();
+    }
 }
