@@ -163,6 +163,7 @@ assertHostCompat(); // throws if the running Tabularis is older than MIN_HOST_VE
 | `0.4.0`         | `0.4.0` | Secret-field slot callback and fixed Google OAuth exchange |
 | `0.4.1`         | `0.4.1` | Scoped provider accounts, service RPCs, workspaces and native component bridge |
 | `0.4.2`         | `0.4.2` | `saveFile` through the host save dialog or download |
+| `0.4.3`         | `0.4.3` | Declarative `defineDecoration` extension point (`explorer.table.decoration`) |
 
 ## Slot reference
 

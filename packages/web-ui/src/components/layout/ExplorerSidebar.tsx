@@ -125,6 +125,7 @@ import {SidebarTriggerItem} from './sidebar/SidebarTriggerItem';
 import {QueryHistorySection} from './sidebar/QueryHistorySection';
 import {SidebarPinnedGroup} from './sidebar/SidebarPinnedGroup';
 import {useExplorerPins} from '@/hooks/useExplorerPins';
+import {useTableDecorations} from '@/hooks/useTableDecorations';
 import {resolvePins, type PinnedObject} from '@/utils/explorerPins';
 import {NotebooksSection} from './sidebar/NotebooksSection';
 import {LinkedFoldersSection} from './sidebar/LinkedFoldersSection';
@@ -1176,6 +1177,14 @@ export const ExplorerSidebar = ({
         return () => cancelAnimationFrame(rafId);
     }, [activeTable, activeSchema]);
 
+    const flatTableDecorations = useTableDecorations({
+        connectionId: activeConnectionId,
+        driver: activeDriver,
+        database: activeDatabaseName,
+        schema: activeSchema,
+        tables,
+    });
+
     const renderFlatTable = (table: (typeof tables)[number]) => (
         <SidebarTableItem
             key={table.name}
@@ -1188,6 +1197,7 @@ export const ExplorerSidebar = ({
             driver={activeDriver!}
             capabilities={activeCapabilities}
             canManage={supportsManageTables(activeCapabilities)}
+            decoration={flatTableDecorations.get(table.name) ?? null}
             onAddColumn={(t_name) =>
                 setModifyColumnModal({
                     isOpen: true,

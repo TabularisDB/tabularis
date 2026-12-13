@@ -28,6 +28,7 @@ const SAVE_FILE_RPC_TIMEOUT_MS = 60 * 60_000;
 let currentContext: Record<string, unknown> = {};
 let renderPlugin: (() => void) | undefined;
 let explainModulePromise: Promise<Record<string, unknown>[]> | undefined;
+let decorationModulePromise: Promise<Record<string, unknown>[]> | undefined;
 let rpcPort: RpcPort | undefined;
 
 interface GuestModalOptions {
@@ -57,6 +58,10 @@ function defineSlot(slot: string, component: unknown) {
     return {__slot: slot, component} as const;
 }
 
+function defineDecoration(slot: string, resolve: unknown) {
+    return {__decorationSlot: slot, resolve} as const;
+}
+
 /** The UI extension API deliberately contains no Tauri or generic invoke access. */
 const guestApi = Object.freeze({
     ...providerBridge.api,
@@ -65,6 +70,7 @@ const guestApi = Object.freeze({
     // called getHost() for host APIs. Return only this restricted guest facade.
     getHost: () => guestApi,
     defineSlot,
+    defineDecoration,
     usePluginConnection: () => ({
         connectionId: currentContext.connectionId ?? null,
         driver: currentContext.driver ?? null,
@@ -302,7 +308,7 @@ Object.assign(guestWindow, {
     ReactJSXRuntime,
     __TABULARIS_EXPLAIN__: explainApi,
     __TABULARIS_API__: guestApi,
-    __TABULARIS_API_VERSION__: '0.4.2',
+    __TABULARIS_API_VERSION__: '0.4.3',
 });
 
 function loadExplainModule(): Promise<Record<string, unknown>[]> {
@@ -336,6 +342,36 @@ function loadExplainModule(): Promise<Record<string, unknown>[]> {
     return explainModulePromise;
 }
 
+function loadDecorationModule(): Promise<Record<string, unknown>[]> {
+    if (decorationModulePromise) return decorationModulePromise;
+    decorationModulePromise = new Promise((resolve, reject) => {
+        const pluginScript = document.createElement('script');
+        pluginScript.src = pluginModuleUrl();
+        pluginScript.onload = () => {
+            const raw = guestWindow.__tabularis_decoration__ ?? guestWindow.__tabularis_plugin__;
+            const exported =
+                raw &&
+                typeof raw === 'object' &&
+                Object.prototype.hasOwnProperty.call(raw, 'default')
+                    ? (raw as {default: unknown}).default
+                    : raw;
+            const candidates =
+                exported == null ? [] : Array.isArray(exported) ? exported : [exported];
+            const providers = candidates.filter(
+                (value): value is Record<string, unknown> =>
+                    !!value &&
+                    typeof value === 'object' &&
+                    typeof (value as Record<string, unknown>).__decorationSlot === 'string' &&
+                    typeof (value as Record<string, unknown>).resolve === 'function',
+            );
+            resolve(providers);
+        };
+        pluginScript.onerror = () => reject(new Error('Plugin decoration bundle failed to load'));
+        document.head.append(pluginScript);
+    });
+    return decorationModulePromise;
+}
+
 function start(port: MessagePort): void {
     const rpc = new RpcPort(port, async (method, args) => {
         if (mode === 'explain') {
@@ -364,6 +400,35 @@ function start(port: MessagePort): void {
                 }
                 if (typeof parser.sniff !== 'function') return false;
                 return (parser.sniff as (raw: string) => unknown)(payload);
+            }
+            throw new Error('method_not_allowed');
+        }
+        if (mode === 'decoration') {
+            const values = Array.isArray(args) ? args : [args];
+            if (method === 'decoration.load') {
+                if (values[0] !== modulePath) throw new Error('module_mismatch');
+                const providers = await loadDecorationModule();
+                return providers.map((provider) => ({
+                    slot: provider.__decorationSlot,
+                }));
+            }
+            if (method === 'decoration.resolve') {
+                const [slot, contexts] = values;
+                if (typeof slot !== 'string' || !Array.isArray(contexts)) {
+                    throw new Error('invalid_decoration_arguments');
+                }
+                const provider = (await loadDecorationModule()).find(
+                    (candidate) => candidate.__decorationSlot === slot,
+                );
+                if (!provider) throw new Error('decoration_not_found');
+                const resolver = provider.resolve as (context: unknown) => unknown;
+                return Promise.all(
+                    contexts.map((context) =>
+                        Promise.resolve()
+                            .then(() => resolver(context))
+                            .catch(() => null),
+                    ),
+                );
             }
             throw new Error('method_not_allowed');
         }
@@ -437,7 +502,7 @@ function start(port: MessagePort): void {
     });
     rpcPort = rpc;
 
-    if (mode === 'explain') return;
+    if (mode === 'explain' || mode === 'decoration') return;
 
     const pluginScript = document.createElement('script');
     pluginScript.src = pluginModuleUrl();
