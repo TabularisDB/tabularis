@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {exportNotebookToHtml} from '@/utils/notebookHtmlExport';
-import {serializeNotebook} from '@/utils/notebookFile';
+import {serializeNotebook, deserializeNotebook} from '@/utils/notebookFile';
 import type {NotebookCell} from '@/types/notebook';
 
 function makeCell(overrides: Partial<NotebookCell> = {}): NotebookCell {
@@ -419,6 +419,51 @@ describe('notebookHtmlExport', () => {
             ]);
             expect(withoutResult).not.toContain('<svg');
             expect(singleColumn).not.toContain('<svg');
+        });
+
+        it('should not render a chart with an unknown type kept by import sanitization', () => {
+            const cell = makeCell({
+                chartConfig: {
+                    type: 'treemap',
+                    labelColumn: 'region',
+                    valueColumns: ['total'],
+                } as NotebookCell['chartConfig'],
+                result: {columns: ['region', 'total'], rows: [['West', 7]], affected_rows: 0},
+            });
+
+            const html = exportNotebookToHtml('Test', [cell]);
+
+            expect(html).not.toContain('<svg');
+            expect(html).toContain('<table class="result-table">');
+            expect(html).toContain('<td>West</td>');
+        });
+
+        it('should export the result table of an imported cell whose chart config has no value columns', () => {
+            // The importer accepts a chart config with a label column but no
+            // value columns; exporting such a cell used to throw and abort the
+            // whole notebook export.
+            const file = JSON.stringify({
+                version: 2,
+                title: 'Imported',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                cells: [
+                    {
+                        type: 'sql',
+                        content: 'SELECT region, total FROM sales',
+                        chartConfig: {type: 'bar', labelColumn: 'region'},
+                    },
+                ],
+            });
+            const cell = deserializeNotebook(file).cells[0];
+            cell.result = {columns: ['region', 'total'], rows: [['West', 7]], affected_rows: 0};
+
+            const html = exportNotebookToHtml('Imported', [cell]);
+
+            expect(html).not.toContain('<svg');
+            expect(html).toContain('<table class="result-table">');
+            expect(html).toContain('<th>region</th>');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
         });
 
         it('should export a chart when a selected value cannot be coerced', () => {

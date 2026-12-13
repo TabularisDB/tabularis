@@ -4,6 +4,8 @@ import {
     getNumericColumns,
     getLabelColumns,
     buildDefaultChartConfig,
+    isKnownChartType,
+    sanitizeChartConfig,
     transformResultToChartData,
 } from '@/utils/notebookChart';
 import type {QueryResult} from '@/types/editor';
@@ -132,6 +134,45 @@ describe('notebookChart', () => {
         });
     });
 
+    describe('sanitizeChartConfig', () => {
+        it('should keep a complete config as found', () => {
+            const config = {type: 'bar', labelColumn: 'a', valueColumns: ['b']};
+            expect(sanitizeChartConfig(config)).toEqual(config);
+        });
+
+        it('should keep an unknown chart type written by a later build', () => {
+            const config = {type: 'treemap', labelColumn: 'a', valueColumns: ['b']};
+            expect(sanitizeChartConfig(config)).toEqual(config);
+        });
+
+        it.each([
+            ['missing type', {labelColumn: 'a', valueColumns: ['b']}],
+            ['empty type', {type: '', labelColumn: 'a', valueColumns: ['b']}],
+            ['missing label column', {type: 'bar', valueColumns: ['b']}],
+            ['empty label column', {type: 'bar', labelColumn: '', valueColumns: ['b']}],
+            ['missing value columns', {type: 'bar', labelColumn: 'a'}],
+            ['empty value columns', {type: 'bar', labelColumn: 'a', valueColumns: []}],
+            ['non-string value columns', {type: 'bar', labelColumn: 'a', valueColumns: [1]}],
+            ['not an object', 'bar'],
+            ['null', null],
+        ])('should drop a config with a %s', (_name, raw) => {
+            expect(sanitizeChartConfig(raw)).toBeNull();
+        });
+    });
+
+    describe('isKnownChartType', () => {
+        it('should accept the built-in chart types', () => {
+            expect(isKnownChartType('bar')).toBe(true);
+            expect(isKnownChartType('line')).toBe(true);
+            expect(isKnownChartType('pie')).toBe(true);
+        });
+
+        it('should reject unknown types', () => {
+            expect(isKnownChartType('treemap')).toBe(false);
+            expect(isKnownChartType('')).toBe(false);
+        });
+    });
+
     describe('transformResultToChartData', () => {
         it('should transform rows into chart data points', () => {
             const config: CellChartConfig = {
@@ -170,6 +211,13 @@ describe('notebookChart', () => {
                 labelColumn: 'name',
                 valueColumns: ['nonexistent'],
             };
+            expect(transformResultToChartData(makeResult(), config)).toEqual([]);
+        });
+
+        it('should return empty array when the config has no value columns', () => {
+            // A config imported from an older file may lack `valueColumns`
+            // entirely; it must render nothing instead of throwing.
+            const config = {type: 'bar', labelColumn: 'name'} as unknown as CellChartConfig;
             expect(transformResultToChartData(makeResult(), config)).toEqual([]);
         });
 

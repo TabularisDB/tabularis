@@ -2,7 +2,12 @@ import type {QueryResult} from '@/types/editor';
 import type {CellChartConfig, NotebookCell} from '@/types/notebook';
 import {formatCellValue} from './dataGrid';
 import {escapeHtml} from './escape';
-import {canRenderChart, transformResultToChartData, type ChartDataPoint} from './notebookChart';
+import {
+    canRenderChart,
+    isKnownChartType,
+    transformResultToChartData,
+    type ChartDataPoint,
+} from './notebookChart';
 import {
     formatScalarResolutionText,
     resolveScalarReference,
@@ -417,7 +422,10 @@ function renderCellChart(
     error?: string,
     isChartVisible?: boolean,
 ): string {
+    // An unknown chart type kept by import sanitization (written by a later
+    // build) renders nothing here, as in the app, instead of as a bar chart.
     if (!config || isChartVisible === false || error || !canRenderChart(result)) return '';
+    if (!isKnownChartType(config.type)) return '';
     const data = transformResultToChartData(result, config);
     if (data.length === 0) return '';
     const svg =

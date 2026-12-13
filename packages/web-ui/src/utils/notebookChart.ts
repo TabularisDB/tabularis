@@ -98,10 +98,42 @@ export function buildDefaultChartConfig(result: QueryResult): CellChartConfig | 
     };
 }
 
+/** A chart type this build knows how to render. */
+export function isKnownChartType(type: string): type is ChartType {
+    return type === 'bar' || type === 'line' || type === 'pie';
+}
+
+/**
+ * A chart config from an untrusted notebook file, or null. An incomplete
+ * config (no label column or value column) is dropped instead of failing the
+ * whole import: the cell keeps its result and can get a fresh default config
+ * when the chart is toggled on again. A type named by a non-empty string this
+ * build does not know (a later build may have added it) is kept as found, like
+ * `sanitizeParam` keeps unknown parameter types: the chart renders nothing
+ * today, and dropping it would let the next save strip it from the file.
+ */
+export function sanitizeChartConfig(raw: unknown): CellChartConfig | null {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.type !== 'string' || obj.type === '') return null;
+    if (typeof obj.labelColumn !== 'string' || obj.labelColumn === '') return null;
+    if (!Array.isArray(obj.valueColumns) || obj.valueColumns.length === 0) return null;
+    if (!obj.valueColumns.every((col) => typeof col === 'string' && col !== '')) return null;
+    return {
+        type: obj.type as ChartType,
+        labelColumn: obj.labelColumn,
+        valueColumns: obj.valueColumns as string[],
+    };
+}
+
 export function transformResultToChartData(
     result: QueryResult,
     config: CellChartConfig,
 ): ChartDataPoint[] {
+    // Defense in depth for configs that entered the app before import
+    // sanitization existed: a config without value columns renders nothing.
+    if (!Array.isArray(config.valueColumns)) return [];
+
     const labelIdx = result.columns.indexOf(config.labelColumn);
     if (labelIdx === -1) return [];
 

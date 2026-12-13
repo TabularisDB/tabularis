@@ -25,6 +25,7 @@ import {
     canRenderChart,
     getNumericColumns,
     getLabelColumns,
+    isKnownChartType,
     transformResultToChartData,
     type ChartDataPoint,
 } from '@/utils/notebookChart';
@@ -225,29 +226,34 @@ export function CellChart({result, config, onConfigChange, readOnly = false}: Ce
                     onConfigChange={onConfigChange}
                 />
             )}
-            <div className="h-[250px] p-2">
-                {config.type === 'bar' && (
-                    <BarChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-                {config.type === 'line' && (
-                    <LineChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-                {config.type === 'pie' && (
-                    <PieChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-            </div>
+            {/* An unknown chart type kept by import sanitization (written by a
+                later build) shows only the selector, so a known type can be
+                picked; no view matches it, so no chart body is rendered. */}
+            {isKnownChartType(config.type) && (
+                <div className="h-[250px] p-2">
+                    {config.type === 'bar' && (
+                        <BarChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                    {config.type === 'line' && (
+                        <LineChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                    {config.type === 'pie' && (
+                        <PieChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                </div>
+            )}
         </div>
     );
 }
