@@ -27,8 +27,7 @@ import {
 } from 'lucide-react';
 import {useContainerWidth} from '@/hooks/useContainerWidth';
 import {useGridTouch} from '@/hooks/useGridTouch';
-import {NotebookKeyScope} from '@/hooks/useNotebookPanelEscape';
-import {useEscapeKey} from '@/hooks/useEscapeKey';
+import {NotebookKeyScope, useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
 import type {NotebookViewMode} from '@/types/notebook';
 import {ContextMenu, type ContextMenuItem} from '@/components/ui/ContextMenu';
 
@@ -149,9 +148,9 @@ export function NotebookToolbar({
         kind: 'add' | 'export' | 'more';
     } | null>(null);
     const ownsKey = useContext(NotebookKeyScope);
-    useEscapeKey(!!menu, () => {
+    useNotebookPanelEscape(menu?.kind ?? false, () => {
         setMenu(null);
-        if (ownsKey()) menu?.trigger.focus();
+        menu?.trigger.focus();
     });
 
     const openMenu = (e: React.MouseEvent<HTMLButtonElement>, kind: 'add' | 'export' | 'more') => {
@@ -221,6 +220,12 @@ export function NotebookToolbar({
     const toolbar = (
         <div
             {...touch.handlers}
+            onClickCapture={(event) => {
+                // Ignore mouse clicks in the sheet to keep More mounted, but still
+                // suppress touch and compatibility clicks after a swipe.
+                if (event.currentTarget.contains(event.target as Node) || touch.isTouchClick(event))
+                    touch.handlers.onClickCapture(event);
+            }}
             data-compact={condensed}
             className="notebook-toolbar @container min-w-0 max-w-full bg-elevated border-b border-default flex items-center px-2 gap-0.5 flex-wrap"
         >
@@ -456,6 +461,7 @@ export function NotebookToolbar({
                     x={menu.x}
                     y={menu.y}
                     compact={condensed || menu.kind === 'more'}
+                    listenForDocumentEscape={false}
                     items={
                         menu.kind === 'more'
                             ? moreItems

@@ -41,6 +41,8 @@ interface ContextMenuProps {
     compact?: boolean;
     /** In a compact sheet, restore focus to the opener after keyboard dismissal. */
     onEscape?: () => void;
+    /** Disable when the owner already routes Escape outside the menu by pane. */
+    listenForDocumentEscape?: boolean;
 }
 
 /** Renders a single interactive/label/separator row (no submenu handling). */
@@ -345,6 +347,7 @@ export const ContextMenu = ({
     boundaryRight,
     compact = false,
     onEscape,
+    listenForDocumentEscape = true,
 }: ContextMenuProps) => {
     const menuRef = useRef<HTMLDivElement>(null);
     const [menuSize, setMenuSize] = useState<{width: number; height: number} | null>(null);
@@ -406,13 +409,13 @@ export const ContextMenu = ({
         };
 
         document.addEventListener('mousedown', handleClickOutside);
-        document.addEventListener('keydown', handleEscape);
+        if (listenForDocumentEscape) document.addEventListener('keydown', handleEscape);
 
         return () => {
             document.removeEventListener('mousedown', handleClickOutside);
             document.removeEventListener('keydown', handleEscape);
         };
-    }, [handleEscape, onClose]);
+    }, [handleEscape, listenForDocumentEscape, onClose]);
 
     // Adjust position to keep within viewport
     const style: React.CSSProperties = {

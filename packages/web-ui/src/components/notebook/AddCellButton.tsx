@@ -1,9 +1,8 @@
-import {useContext, useCallback, useRef, useState} from 'react';
+import {useCallback, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Database, FileText, Plus} from 'lucide-react';
 import {ContextMenu} from '@/components/ui/ContextMenu';
-import {NotebookKeyScope} from '@/hooks/useNotebookPanelEscape';
-import {useEscapeKey} from '@/hooks/useEscapeKey';
+import {useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
 
 interface AddCellButtonProps {
     onAddSql: () => void;
@@ -17,10 +16,9 @@ export function AddCellButton({onAddSql, onAddMarkdown, compact}: AddCellButtonP
     const [openUpward, setOpenUpward] = useState(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
     const closeMenu = useCallback(() => setIsOpen(false), []);
-    const ownsKey = useContext(NotebookKeyScope);
-    useEscapeKey(isOpen, () => {
+    useNotebookPanelEscape(isOpen, () => {
         closeMenu();
-        if (ownsKey()) buttonRef.current?.focus();
+        buttonRef.current?.focus();
     });
 
     const handleToggle = () => {
@@ -64,6 +62,8 @@ export function AddCellButton({onAddSql, onAddMarkdown, compact}: AddCellButtonP
                         },
                     ]}
                     onClose={closeMenu}
+                    listenForDocumentEscape={false}
+                    onEscape={() => buttonRef.current?.focus()}
                 />
             )}
             {isOpen && !compact && (

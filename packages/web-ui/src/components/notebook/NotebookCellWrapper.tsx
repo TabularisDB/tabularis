@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import type {NotebookCell} from '@/types/notebook';
 import {useDatabase} from '@/hooks/useDatabase';
 import {supportsExplain} from '@/utils/driverCapabilities';
@@ -65,6 +65,7 @@ function CellControls({
     compactControls,
     dragHandleProps,
 }: NotebookCellWrapperProps & {toggleQueryPlan: () => void}) {
+    const historyTrigger = useRef<HTMLButtonElement>(null);
     const [showHistory, setShowHistory] = useState(false);
     const {getConnectionData} = useDatabase();
 
@@ -88,6 +89,7 @@ function CellControls({
                 onDelete={onDelete}
                 compactControls={compactControls}
                 historyOpen={showHistory}
+                historyTrigger={historyTrigger}
                 onDuplicate={onDuplicate}
                 canDuplicate={canDuplicate}
                 onRun={cell.type === 'sql' ? onRun : undefined}
@@ -140,7 +142,10 @@ function CellControls({
                 <CellHistoryPanel
                     history={cell.history ?? []}
                     onRestore={handleRestoreHistory}
-                    onClose={() => setShowHistory(false)}
+                    onClose={(restoreFocus) => {
+                        setShowHistory(false);
+                        if (restoreFocus) historyTrigger.current?.focus({preventScroll: true});
+                    }}
                 />
             )}
         </>

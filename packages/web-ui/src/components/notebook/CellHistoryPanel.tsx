@@ -1,3 +1,4 @@
+import {useRef} from 'react';
 import {useTranslation} from 'react-i18next';
 import {RotateCcw, X} from 'lucide-react';
 import {useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
@@ -6,7 +7,7 @@ import type {CellExecutionEntry} from '@/types/notebook';
 interface CellHistoryPanelProps {
     history: CellExecutionEntry[];
     onRestore: (index: number) => void;
-    onClose: () => void;
+    onClose: (restoreFocus: boolean) => void;
 }
 
 function formatTimestamp(ts: number): string {
@@ -73,10 +74,12 @@ function HistoryEntry({
 
 export function CellHistoryPanel({history, onRestore, onClose}: CellHistoryPanelProps) {
     const {t} = useTranslation();
-    useNotebookPanelEscape(true, onClose);
+    const panel = useRef<HTMLDivElement>(null);
+    useNotebookPanelEscape(true, () => onClose(!!panel.current?.contains(document.activeElement)));
 
     return (
         <div
+            ref={panel}
             role="region"
             aria-label={t('editor.notebook.executionHistory')}
             className="notebook-cell-history border-t border-default bg-elevated"
@@ -87,7 +90,7 @@ export function CellHistoryPanel({history, onRestore, onClose}: CellHistoryPanel
                 </span>
                 <button
                     type="button"
-                    onClick={onClose}
+                    onClick={() => onClose(true)}
                     aria-label={t('common.close')}
                     className="p-0.5 text-muted hover:text-secondary rounded transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 >

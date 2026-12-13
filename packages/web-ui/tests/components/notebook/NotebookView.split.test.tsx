@@ -1,10 +1,12 @@
-import {DatabaseSync} from 'node:sqlite';
 import {StrictMode} from 'react';
 import {flushSync} from 'react-dom';
 import {MemoryRouter, useLocation} from 'react-router-dom';
-import {act, render, screen, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {afterEach, describe, expect, it, onTestFinished, vi} from 'vitest';
+import {Editor} from '@/pages/Editor';
+import {EditorProvider} from '@/contexts/EditorProvider';
+import {PanelDatabaseProvider} from '@/components/layout/PanelDatabaseProvider';
 import {SplitPaneLayout} from '@/components/layout/SplitPaneLayout';
 import {ConnectionLayoutProvider} from '@/contexts/ConnectionLayoutProvider';
 import {useConnectionLayoutContext} from '@/hooks/useConnectionLayoutContext';
@@ -28,6 +30,7 @@ import {
 } from '@/utils/notebookStore';
 import {MEDIA_QUERIES} from '@/utils/responsive';
 import type {NotebookCell} from '@/types/notebook';
+import {createScratchDatabase} from './scratchDatabase';
 
 const client = {
     call: vi.fn(),
@@ -62,7 +65,7 @@ const connection = {driver: 'sqlite', capabilities: {sql_dialect: 'sqlite', iden
 const database = {
     connections: [],
     getConnectionData: () => connection,
-    connectionDataMap: {A: connection, B: connection},
+    connectionDataMap: {A: connection, B: connection, C: connection},
     materializedViews: [],
 } as unknown as DatabaseContextType;
 
@@ -70,7 +73,7 @@ function SplitEditor() {
     const layout = useConnectionLayoutContext();
     const {pathname} = useLocation();
     const split = resolveRenderedSplitLayout({...layout, pathname});
-    if (!split) {
+    if (!split && !layout.splitView) {
         return (
             <>
                 <button
@@ -88,7 +91,18 @@ function SplitEditor() {
     return (
         <>
             <output data-testid="focused">{layout.explorerConnectionId}</output>
-            <SplitPaneLayout {...split} />
+            {split ? (
+                <>
+                    <button onClick={layout.hideSplitView}>Switch to C</button>
+                    <SplitPaneLayout {...split} />
+                </>
+            ) : (
+                <PanelDatabaseProvider connectionId="C">
+                    <EditorProvider>
+                        <Editor />
+                    </EditorProvider>
+                </PanelDatabaseProvider>
+            )}
         </>
     );
 }
@@ -137,7 +151,7 @@ async function setup(
     vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']});
     const user = userEvent.setup();
     const matches =
-        width === 1200
+        width >= 1200
             ? [MEDIA_QUERIES.wide, MEDIA_QUERIES.intermediate, MEDIA_QUERIES.hover]
             : [MEDIA_QUERIES.coarsePointer];
     vi.stubGlobal('innerWidth', width);
@@ -145,23 +159,14 @@ async function setup(
         Object.assign(new EventTarget(), {matches: matches.some((m) => m === query)}),
     );
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width / 2);
-    const db = {A: new DatabaseSync(':memory:'), B: new DatabaseSync(':memory:')};
-    for (const conn of Object.values(db)) {
-        onTestFinished(() => conn.close());
-        conn.exec('CREATE TABLE scratch(n INTEGER); INSERT INTO scratch VALUES (41)');
-    }
-    const rows = () =>
-        Object.values(db).map((conn) =>
-            conn
-                .prepare('SELECT n FROM scratch ORDER BY n')
-                .all()
-                .map((row) => row.n),
-        );
+    const db = {A: createScratchDatabase(), B: createScratchDatabase(), C: createScratchDatabase()};
+    const rows = () => [db.A.values(), db.B.values()];
     const cells = {A: leftCells, B: statements.map(sql)};
     client.call.mockReset();
     const notes = {
         A: await createNotebookFromState('Left', {cells: cells.A}, 'A', client),
         B: await createNotebookFromState('Right', {cells: cells.B}, 'B', client),
+        C: await createNotebookFromState('Standalone', {cells: [sql('SELECT 17', 0)]}, 'C', client),
     };
     const other = rightOptions.secondTab
         ? await createNotebookFromState('Other', {cells: [sql('SELECT 2', 0)]}, 'B', client)
@@ -172,7 +177,7 @@ async function setup(
     const slow = Promise.withResolvers<void>();
     const sent: string[] = [];
     client.call.mockImplementation(
-        async (command: string, args: {connectionId: 'A' | 'B'; query: string}) => {
+        async (command: string, args: {connectionId: 'A' | 'B' | 'C'; query: string}) => {
             if (command === 'load_editor_preferences') {
                 const id = args.connectionId;
                 return {
@@ -182,7 +187,7 @@ async function setup(
                             id,
                             connectionId: id,
                             type: 'notebook',
-                            title: id === 'A' ? 'Left' : 'Right',
+                            title: {A: 'Left', B: 'Right', C: 'Standalone'}[id],
                             ...notes[id],
                         },
                         ...(id === 'B' ? otherTabs : []),
@@ -192,19 +197,15 @@ async function setup(
             if (command !== 'execute_query') return;
             const {connectionId, query} = args;
             sent.push(`${connectionId}:${query}`);
-            const stmt = db[connectionId].prepare(query);
-            const columns = stmt.columns().map((col) => col.name);
-            if (!columns.length)
-                return {columns, rows: [], affected_rows: Number(stmt.run().changes)};
-            const rows = stmt.all().map((row) => Object.values(row));
+            const result = db[connectionId].execute(query);
             if (query === read) await slow.promise;
-            return {columns, rows, affected_rows: 0};
+            return result;
         },
     );
     const settings = {...DEFAULT_SETTINGS, safetyConfirmationDelayEnabled: delay};
     const context: DatabaseContextType = {
         ...database,
-        connections: ['A', 'B'].map((id) => ({
+        connections: ['A', 'B', 'C'].map((id) => ({
             id,
             name: id,
             params: {driver: 'sqlite', database: ':memory:'},
@@ -246,7 +247,7 @@ async function setup(
     await act(() => flushAllPendingSaves());
     client.call.mockClear();
     const peak = trackDialogs();
-    const busy = () => Object.values(notes).map(({notebookId}) => isNotebookRunActive(notebookId));
+    const busy = () => [notes.A, notes.B].map(({notebookId}) => isNotebookRunActive(notebookId));
     async function unchanged(expectedB = [41]) {
         await act(() => flushAllPendingSaves());
         expect(client.call.mock.calls.filter(([cmd]) => cmd === 'save_notebook')).toEqual([]);
@@ -564,6 +565,130 @@ describe('split notebook confirmations', () => {
             },
         );
     }
+
+    it('runs the standalone notebook after hiding a split with a retained explorer selection', async () => {
+        const {user, sent, b, notes} = await setup(375, false, [read]);
+        await user.click(b);
+        await user.click(screen.getByText('Switch to C'));
+        const editor = await screen.findByDisplayValue('SELECT 17');
+        expect(editor.closest('[data-split-pane]')).toBeNull();
+        expect(screen.getByTestId('focused')).toHaveTextContent('B');
+        await user.click(editor);
+        await user.keyboard(shortcut);
+        expect(sent).toEqual(['C:SELECT 17']);
+        expect(getNotebookState(notes.C.notebookId)?.cells[0].result?.rows).toEqual([[17]]);
+    });
+
+    it('dismisses history without returning focus while dragging the split divider', async () => {
+        const {user, a} = await setup(1200, false, [read]);
+        const history = within(a.closest<HTMLElement>('.notebook')!).getByTitle(
+            'editor.notebook.history.title',
+        );
+        await user.click(history);
+        expect(history).toHaveAttribute('aria-expanded', 'true');
+        const divider = screen.getByRole('separator', {name: 'sidebar.resizePanels'});
+        vi.spyOn(divider.parentElement!, 'getBoundingClientRect').mockReturnValue(
+            new DOMRect(0, 0, 1200, 600),
+        );
+        fireEvent.mouseDown(divider, {clientX: 600});
+        fireEvent.mouseMove(document, {clientX: 720});
+        fireEvent.mouseUp(document);
+        expect(divider).toHaveAttribute('aria-valuenow', '60');
+        expect(history).toHaveAttribute('aria-expanded', 'false');
+        expect(history).not.toHaveFocus();
+    });
+
+    it.each([375, 1660])(
+        'dismisses Export in A without consuming Escape for an older gap menu in B (%i px)',
+        async (width) => {
+            const {user, a, b, unchanged} = await setup(width, false, [read]);
+            const gap = within(b.closest<HTMLElement>('.notebook')!)
+                .getAllByLabelText('editor.notebook.addCell')
+                .at(-1)!;
+            const trigger = within(a.closest<HTMLElement>('.notebook')!).getByTitle(
+                'editor.notebook.export',
+            );
+            await user.click(gap);
+            for (let i = 0; i < 100 && document.activeElement !== trigger; i++)
+                await user.tab({shift: true});
+            expect(trigger).toHaveFocus();
+            await user.keyboard('{Enter}');
+            const html = screen.getByRole('button', {name: 'editor.notebook.exportHtml'});
+            for (let i = 0; i < 5 && document.activeElement !== html; i++) await user.tab();
+            expect(html).toHaveFocus();
+            expect(screen.getByTestId('focused')).toHaveTextContent('A');
+            expect(gap).toHaveAttribute('aria-expanded', 'true');
+            await user.keyboard('{Escape}');
+            expect(trigger).toHaveAttribute('aria-expanded', 'false');
+            expect(trigger).toHaveFocus();
+            expect(fireEvent.keyDown(trigger, {key: 'Escape'})).toBe(true);
+            expect(gap).toHaveAttribute('aria-expanded', 'true');
+            act(() => b.focus());
+            await user.keyboard('{Escape}');
+            expect(gap).toHaveAttribute('aria-expanded', 'false');
+            expect(gap).toHaveFocus();
+            await unchanged();
+        },
+    );
+
+    it.each([375, 1660])(
+        'dismisses the replacement Export menu before notebook history in A (%i px)',
+        async (width) => {
+            const {user, a, unchanged} = await setup(width, false, [read]);
+            const left = within(a.closest<HTMLElement>('.notebook')!);
+            const add = left.getByTitle('editor.notebook.addCell');
+            const history = left.getByTitle('editor.notebook.history.title');
+            const trigger = left.getByTitle('editor.notebook.export');
+            await user.click(add);
+            for (let i = 0; i < 100 && document.activeElement !== history; i++)
+                await user.tab({shift: width === 375});
+            expect(history).toHaveFocus();
+            await user.keyboard('{Enter}');
+            for (let i = 0; i < 20 && document.activeElement !== trigger; i++)
+                await user.tab({shift: true});
+            expect(trigger).toHaveFocus();
+            expect(add).toHaveAttribute('aria-expanded', 'true');
+            await user.keyboard('{Enter}');
+            expect(add).toHaveAttribute('aria-expanded', 'false');
+            expect(trigger).toHaveAttribute('aria-expanded', 'true');
+            expect(history).toHaveAttribute('aria-expanded', 'true');
+            await user.keyboard('{Escape}');
+            expect(trigger).toHaveAttribute('aria-expanded', 'false');
+            expect(trigger).toHaveFocus();
+            expect(history).toHaveAttribute('aria-expanded', 'true');
+            expect(screen.getByTestId('focused')).toHaveTextContent('A');
+            await user.keyboard('{Escape}');
+            expect(history).toHaveAttribute('aria-expanded', 'false');
+            expect(history).toHaveFocus();
+            await unchanged();
+        },
+    );
+
+    it.each([375, 1600])(
+        'routes Escape past a foreign toolbar menu to cell history (%i px)',
+        async (width) => {
+            const {user, a, b} = await setup(width, false, [read]);
+            const history = within(b.closest<HTMLElement>('.notebook')!).getByTitle(
+                'editor.notebook.executionHistory',
+            );
+            const trigger = within(a.closest<HTMLElement>('.notebook')!).getByTitle(
+                'editor.notebook.export',
+            );
+            await user.click(history);
+            await user.click(trigger);
+            act(() => b.focus());
+            expect(history).toHaveAttribute('aria-expanded', 'true');
+            expect(trigger).toHaveAttribute('aria-expanded', 'true');
+            await user.keyboard('{Escape}');
+            expect(history).toHaveAttribute('aria-expanded', 'false');
+            expect(b).toHaveFocus();
+            expect(trigger).toHaveAttribute('aria-expanded', 'true');
+            act(() => a.focus());
+            await user.keyboard('{Escape}');
+            expect(trigger).toHaveAttribute('aria-expanded', 'false');
+            expect(trigger).toHaveFocus();
+        },
+    );
 
     it('does not move focus from Markdown to the only open panel in a different pane', async () => {
         const {user, sent, notes, rows} = await setup(375, false, [insert]);

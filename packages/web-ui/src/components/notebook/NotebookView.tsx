@@ -361,9 +361,9 @@ function NotebookContent({
     useEffect(() => {
         if (panel === 'params' || panel === 'outline') panelClose.current?.focus();
     }, [panel]);
-    const closePanel = useCallback(() => {
+    const closePanel = useCallback((reason?: 'outside') => {
         setPanel(null);
-        panelTrigger.current?.focus({preventScroll: true});
+        if (reason !== 'outside') panelTrigger.current?.focus({preventScroll: true});
     }, []);
     useNotebookPanelEscape(
         isActive && compact && (panel === 'outline' || panel === 'params'),

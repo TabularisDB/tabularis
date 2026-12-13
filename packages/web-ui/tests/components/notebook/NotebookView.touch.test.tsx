@@ -1,10 +1,9 @@
 import {readFileSync} from 'node:fs';
-import {DatabaseSync} from 'node:sqlite';
 import {useCallback, useState} from 'react';
 import {flushSync} from 'react-dom';
 import userEvent from '@testing-library/user-event';
 import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
-import {afterEach, beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotebookView} from '@/components/notebook/NotebookView';
 import {TabSwitcherModal} from '@/components/modals/TabSwitcherModal';
 import {useTabSwitcher} from '@/hooks/useTabSwitcher';
@@ -22,6 +21,7 @@ import {
     flushAllPendingSaves,
     getNotebookState,
 } from '@/utils/notebookStore';
+import {createScratchDatabase} from './scratchDatabase';
 
 const client = vi.hoisted(() => ({call: vi.fn(), callUnmigrated: vi.fn()}));
 vi.mock('lucide-react', () => vi.importActual('lucide-react'));
@@ -230,6 +230,11 @@ function tap(element: Element) {
 }
 const escape = () => fireEvent.keyDown(document.activeElement ?? document, {key: 'Escape'});
 
+async function tabTo(user: ReturnType<typeof userEvent.setup>, target: HTMLElement, shift = false) {
+    for (let i = 0; i < 50 && document.activeElement !== target; i++) await user.tab({shift});
+    expect(target).toHaveFocus();
+}
+
 async function saveFromToolbar() {
     tap(screen.getAllByRole('button', {name: 'editor.notebook.moreActions'})[0]);
     await act(async () => tap(screen.getByRole('button', {name: 'common.save'})));
@@ -240,21 +245,11 @@ const queries = () =>
 
 // Execute writes at the RPC boundary so skipping one cell cannot hide a later write.
 function scratchTable() {
-    const db = new DatabaseSync(':memory:');
-    onTestFinished(() => db.close());
-    db.exec('CREATE TABLE scratch(n INTEGER); INSERT INTO scratch VALUES (41)');
+    const db = createScratchDatabase();
     client.call.mockImplementation(async (command: string, args: {query: string}) => {
-        if (command !== 'execute_query') return;
-        const {changes} = db.prepare(args.query).run();
-        return {columns: [], rows: [], affected_rows: Number(changes)};
+        if (command === 'execute_query') return db.execute(args.query);
     });
-    return () => ({
-        queries: queries(),
-        rows: db
-            .prepare('SELECT n FROM scratch ORDER BY n')
-            .all()
-            .map((row) => row.n),
-    });
+    return () => ({queries: queries(), rows: db.values()});
 }
 
 const saves = () => client.call.mock.calls.filter(([cmd]) => cmd === 'save_notebook');
@@ -429,6 +424,264 @@ describe('Notebook editing on touch and narrow screens', () => {
             }
         },
     );
+
+    it('retries an unsaved edit on shutdown without acknowledging a rejected Save', async () => {
+        viewport(320, true);
+        vi.useFakeTimers();
+        await openNotebook();
+        fireEvent.change(sql(), {target: {value: 'SELECT 987'}});
+        client.call.mockRejectedValueOnce(new Error('disk full'));
+        await saveFromToolbar();
+        expect(showAlert).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining('editor.notebook.saveFailed'),
+            {kind: 'error'},
+        );
+        await flushAllPendingSaves();
+        expect(saves()).toHaveLength(2);
+        expect(JSON.parse(saves()[1][1].content).cells[0].content).toBe('SELECT 987');
+        expect(showAlert).toHaveBeenCalledOnce();
+    });
+
+    it.each([375, 1200])(
+        'closes only the focused toolbar menu before cell history (%i px)',
+        async (width) => {
+            viewport(width, width === 375);
+            const user = userEvent.setup();
+            await openNotebook();
+            const history = button('executionHistory');
+            const trigger = button('export');
+            await user.click(history);
+            await user.click(trigger);
+            const item = button('exportHtml');
+            expect(item.closest('.notebook') === null).toBe(width === 375);
+            item.focus();
+            await user.keyboard('{Escape}');
+            expect(trigger).toHaveFocus();
+            expect(trigger).toHaveAttribute('aria-expanded', 'false');
+            expect(history).toHaveAttribute('aria-expanded', 'true');
+            await user.keyboard('{Escape}');
+            expect(history).toHaveAttribute('aria-expanded', 'false');
+            expect(trigger).toHaveFocus();
+        },
+    );
+
+    it.each(
+        [375, 1440].flatMap((width) =>
+            ['addCell', 'export'].flatMap((menu) =>
+                ['trigger', 'item'].map((focus) => ({width, menu, focus})),
+            ),
+        ),
+    )(
+        'dismisses the replacement $menu menu before cell history ($width px, $focus)',
+        async ({width, menu, focus}) => {
+            viewport(width, width === 375);
+            const user = userEvent.setup();
+            const {cells} = await openNotebook(undefined, [readCell]);
+            await flushAllPendingSaves();
+            client.call.mockClear();
+            const first = screen.getByTitle(
+                `editor.notebook.${menu === 'export' ? 'addCell' : 'export'}`,
+            );
+            const trigger = screen.getByTitle(`editor.notebook.${menu}`);
+            const history = button('executionHistory');
+            await user.click(first);
+            // Keyboard activation leaves the old menu open until the new one replaces it.
+            await tabTo(user, history, width === 375);
+            await user.keyboard('{Enter}');
+            await tabTo(user, trigger, true);
+            expect(first).toHaveAttribute('aria-expanded', 'true');
+            await user.keyboard('{Enter}');
+            expect(first).toHaveAttribute('aria-expanded', 'false');
+            expect(trigger).toHaveAttribute('aria-expanded', 'true');
+            expect(history).toHaveAttribute('aria-expanded', 'true');
+            if (focus === 'item')
+                await tabTo(user, button(menu === 'export' ? 'exportHtml' : 'sqlCell'));
+            else expect(trigger).toHaveFocus();
+
+            await user.keyboard('{Escape}');
+            expect.soft(trigger).toHaveAttribute('aria-expanded', 'false');
+            expect.soft(trigger).toHaveFocus();
+            expect.soft(history).toHaveAttribute('aria-expanded', 'true');
+            // Enter must reopen the menu, not add a cell or start an export.
+            await user.keyboard('{Enter}');
+            await flushAllPendingSaves();
+            expect.soft(cells()).toEqual([readCell]);
+            expect.soft(saves()).toEqual([]);
+            expect.soft(downloadFile).not.toHaveBeenCalled();
+            expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        },
+    );
+
+    it('keeps More behind newer cell history when Stop on error changes', async () => {
+        viewport(375, true);
+        const user = userEvent.setup();
+        await openNotebook(undefined, [readCell]);
+        const more = screen.getAllByTitle('editor.notebook.moreActions')[0];
+        const history = button('executionHistory');
+        await user.click(more);
+        await tabTo(user, history, true);
+        await user.keyboard('{Enter}');
+        const stop = button('stopOnError');
+        await user.click(stop);
+        expect(stop).toHaveAttribute('aria-pressed', 'true');
+        expect(history).toHaveAttribute('aria-expanded', 'true');
+        await tabTo(user, more, true);
+        await user.keyboard('{Escape}');
+        expect(history).toHaveAttribute('aria-expanded', 'false');
+        expect(more).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it.each([375, 1440])('dismisses Export before an older gap menu (%i px)', async (width) => {
+        viewport(width, width === 375);
+        const user = userEvent.setup();
+        await openNotebook();
+        const gap = screen.getAllByLabelText('editor.notebook.addCell').at(-1)!;
+        const trigger = button('export');
+        await user.click(gap);
+        // Keyboard activation does not send an outside mousedown to the older menu.
+        for (let i = 0; i < 50 && document.activeElement !== trigger; i++)
+            await user.tab({shift: true});
+        expect(trigger).toHaveFocus();
+        await user.keyboard('{Enter}');
+        const html = button('exportHtml');
+        for (let i = 0; i < 5 && document.activeElement !== html; i++) await user.tab();
+        expect(html).toHaveFocus();
+        expect(gap).toHaveAttribute('aria-expanded', 'true');
+        await user.keyboard('{Escape}');
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+        expect(trigger).toHaveFocus();
+        expect(gap).toHaveAttribute('aria-expanded', 'true');
+        await user.keyboard('{Escape}');
+        expect(gap).toHaveAttribute('aria-expanded', 'false');
+        expect(gap).toHaveFocus();
+    });
+
+    it.each(
+        [375, 1440].flatMap((width) => ['touch', 'compatibility'].map((click) => ({width, click}))),
+    )(
+        'preserves Stop on error and skips the tail write after a menu swipe ($width px, $click click)',
+        async ({width, click}) => {
+            viewport(width, width === 375);
+            const missing = 'SELECT n FROM missing';
+            const {cells} = await openNotebook(undefined, [
+                {...readCell, content: missing},
+                insertCell,
+            ]);
+            const table = scratchTable();
+            if (width > 375) tap(button('history.title'));
+            const trigger = screen.getAllByTitle('editor.notebook.moreActions')[0];
+            tap(trigger);
+            const stop = button('stopOnError');
+            const drift = (distance: number) => {
+                const start = {pointerType: 'touch', pointerId: 12, clientX: 101, clientY: 220};
+                const end = {...start, clientX: start.clientX + distance};
+                fireEvent.pointerDown(stop, start);
+                fireEvent.pointerMove(stop, end);
+                fireEvent.pointerUp(stop, end);
+                if (click === 'compatibility') return fireEvent.click(stop, {detail: 1});
+                return fireEvent(
+                    stop,
+                    new PointerEvent('click', {...end, bubbles: true, cancelable: true, detail: 1}),
+                );
+            };
+            await flushAllPendingSaves();
+            client.call.mockClear();
+            expect(drift(8)).toBe(true);
+            expect(stop).toHaveAttribute('aria-pressed', 'true');
+            await flushAllPendingSaves();
+            expect(saves()).toHaveLength(1);
+            expect(JSON.parse(saves()[0][1].content).stopOnError).toBe(true);
+            const activated = drift(9);
+            await flushAllPendingSaves();
+            const pressed = stop.getAttribute('aria-pressed');
+            escape();
+            expect(trigger).toHaveFocus();
+            await act(async () => tap(button('runAll')));
+            expect(cells()[0].error).toContain(missing);
+            expect(table()).toEqual({queries: [missing], rows: [41]});
+            expect(activated).toBe(false);
+            expect(pressed).toBe('true');
+            expect(saves()).toHaveLength(1);
+        },
+    );
+
+    it.each([
+        ['addCell', 'sqlCell'],
+        ['export', 'exportHtml'],
+    ])('suppresses a compatibility click after moving away and back in %s', async (menu, item) => {
+        viewport(375, true);
+        const {cells} = await openNotebook();
+        const trigger = screen.getAllByLabelText(`editor.notebook.${menu}`)[0];
+        tap(trigger);
+        const action = button(item);
+        await flushAllPendingSaves();
+        client.call.mockClear();
+        const start = {pointerType: 'touch', pointerId: 3, clientY: 50};
+        fireEvent.pointerDown(action, start);
+        fireEvent.pointerMove(action, {...start, clientY: 62});
+        fireEvent.pointerUp(action, start);
+        fireEvent.click(action, {detail: 1});
+        await flushAllPendingSaves();
+        expect(cells()).toHaveLength(2);
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        expect(saves()).toEqual([]);
+        expect(downloadFile).not.toHaveBeenCalled();
+    });
+
+    it('keeps a touch-opened More trigger mounted during mouse interaction on a wide screen', async () => {
+        viewport(1200, false);
+        const user = userEvent.setup();
+        await openNotebook();
+        tap(button('history.title'));
+        const trigger = screen.getAllByTitle('editor.notebook.moreActions')[0];
+        tap(trigger);
+        const stop = button('stopOnError');
+        await user.click(stop);
+        expect(stop).toHaveAttribute('aria-pressed', 'true');
+        expect(trigger).toBeVisible();
+        expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        await user.keyboard('{Escape}');
+        expect(trigger).toHaveFocus();
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('restores the history trigger for explicit dismissal and timeline jumps only', async () => {
+        viewport(375, true);
+        const user = userEvent.setup();
+        await openNotebook();
+        fireEvent.change(notes(), {target: {value: '# Changed'}});
+        const history = button('history.title');
+        await user.click(history);
+        await user.click(screen.getByLabelText('common.close'));
+        expect(history).toHaveFocus();
+        await user.click(history);
+        await user.click(screen.getByText('editor.notebook.history.change.initial'));
+        expect(history).toHaveFocus();
+        expect(notes()).toHaveValue('# Notes');
+        await user.click(history);
+        fireEvent.mouseDown(sql());
+        expect(history).toHaveAttribute('aria-expanded', 'false');
+        expect(history).not.toHaveFocus();
+    });
+
+    it('restores only the owning cell history trigger on Escape inside the panel', async () => {
+        viewport(375, true);
+        const user = userEvent.setup();
+        await openNotebook(undefined, [readCell, {...readCell, id: 'second'}]);
+        const trigger = screen.getAllByTitle('editor.notebook.executionHistory')[1];
+        await user.click(trigger);
+        const close = screen.getByLabelText('common.close');
+        close.focus();
+        await user.keyboard('{Escape}');
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+        expect(trigger).toHaveFocus();
+        await user.click(trigger);
+        const editor = screen.getAllByLabelText('SQL buffer')[1];
+        await user.click(editor);
+        await user.keyboard('{Escape}');
+        expect(trigger).toHaveAttribute('aria-expanded', 'false');
+        expect(editor).toHaveFocus();
+    });
 
     it('acknowledges only a completed write, including a retry after rejection', async () => {
         viewport(320, true);

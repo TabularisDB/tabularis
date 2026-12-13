@@ -11,7 +11,7 @@ interface NotebookHistoryPanelProps {
     currentIndex: number;
     onJump: (index: number) => void;
     trigger: RefObject<HTMLButtonElement | null>;
-    onClose: () => void;
+    onClose: (reason?: 'outside') => void;
 }
 
 export function NotebookHistoryPanel({
@@ -29,7 +29,7 @@ export function NotebookHistoryPanel({
         const handleClickOutside = (e: MouseEvent) => {
             const target = e.target as Node;
             if (!panelRef.current?.contains(target) && !trigger.current?.contains(target))
-                onClose();
+                onClose('outside');
         };
         document.addEventListener('mousedown', handleClickOutside);
         return () => document.removeEventListener('mousedown', handleClickOutside);
@@ -56,7 +56,7 @@ export function NotebookHistoryPanel({
                 <button
                     type="button"
                     autoFocus
-                    onClick={onClose}
+                    onClick={() => onClose()}
                     aria-label={t('common.close')}
                     className="text-secondary hover:text-primary transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 >

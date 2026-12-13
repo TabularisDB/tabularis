@@ -14,7 +14,9 @@ function dismissPanel(event: KeyboardEvent) {
     }
 }
 
-export function useNotebookPanelEscape(open: boolean, onClose: () => void) {
+// Pass a stable panel name instead of true when one open panel can replace
+// another without closing first. A new name moves it to the top of the stack.
+export function useNotebookPanelEscape(open: boolean | string, onClose: () => void) {
     const ownsKey = useContext(NotebookKeyScope);
     const close = useEffectEvent((event: KeyboardEvent) => {
         if (!ownsKey(event)) return false;

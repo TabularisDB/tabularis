@@ -60,6 +60,7 @@ interface NotebookCellHeaderProps {
     onToggleDisabled?: () => void;
     historyCount?: number;
     historyOpen?: boolean;
+    historyTrigger?: React.Ref<HTMLButtonElement>;
     compactControls?: boolean;
     onToggleHistory?: () => void;
     isQueryPlanVisible?: boolean;
@@ -147,6 +148,7 @@ export function NotebookCellHeader({
     onToggleDisabled,
     historyCount,
     historyOpen,
+    historyTrigger,
     compactControls,
     onToggleHistory,
     isQueryPlanVisible,
@@ -457,6 +459,7 @@ export function NotebookCellHeader({
                 {cellType === 'sql' && onToggleHistory && (
                     <button
                         type="button"
+                        ref={historyTrigger}
                         onClick={onToggleHistory}
                         aria-expanded={historyOpen}
                         aria-label={t('editor.notebook.executionHistory')}
