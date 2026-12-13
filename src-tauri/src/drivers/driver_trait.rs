@@ -9,7 +9,7 @@ use std::str::FromStr;
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DbUserInfo, ExplainQueryOutput, ForeignKey, Index, QueryResult, RoutineCallArg, RoutineInfo,
-    RoutineParameter, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    RoutineParameter, ServerSession, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
 
 /// One column of a [`CopyRows`] page: its name and the driver's own type name
@@ -290,6 +290,8 @@ pub struct DriverCapabilities {
     /// Plugins opt in via their manifest. Defaults to `false`.
     #[serde(default, alias = "userManagement")]
     pub user_management: bool,
+    #[serde(default, alias = "serverSessions")]
+    pub server_sessions: bool,
     /// Supports managing stored routines (run with parameters, create from
     /// template, edit definition, drop). Requires `routines` to be useful;
     /// plugins opt in via their manifest. Defaults to `false`.
@@ -1457,6 +1459,29 @@ pub trait DatabaseDriver: Send + Sync {
         Err("User management is not supported by this driver".into())
     }
 
+    async fn list_server_sessions(
+        &self,
+        _params: &ConnectionParams,
+    ) -> Result<Vec<ServerSession>, String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn cancel_server_session(
+        &self,
+        _params: &ConnectionParams,
+        _session_id: &str,
+    ) -> Result<(), String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
+    async fn terminate_server_session(
+        &self,
+        _params: &ConnectionParams,
+        _session_id: &str,
+    ) -> Result<(), String> {
+        Err("Server sessions are not supported by this driver".into())
+    }
+
     /// Returns the grants of one account as raw SQL statements
     /// (e.g. the output of MySQL's `SHOW GRANTS FOR`).
     async fn get_db_user_grants(
@@ -1481,13 +1506,14 @@ pub trait DatabaseDriver: Send + Sync {
         Err("User management is not supported by this driver".into())
     }
 
-    /// Creates an account with the given password.
+    /// Creates an account with the given password and optional login capability.
     async fn create_db_user(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _password: &str,
+        _login: Option<bool>,
     ) -> Result<(), String> {
         Err("User management is not supported by this driver".into())
     }
@@ -1514,15 +1540,18 @@ pub trait DatabaseDriver: Send + Sync {
     }
 
     /// Grants (`grant == true`) or revokes a set of privileges for an
-    /// account. Scope: global (`database == None`), one database
-    /// (`db.*`), or one table (`db.table` when `table` is `Some`).
+    /// account. Scope: global (`database == None && schema == None`), one
+    /// database (`db.*`), one schema (`SCHEMA "s"`), or one table
+    /// (`db.table` / `schema.table` when `table` is `Some`).
     /// Drivers must validate `privileges` against their own allowlist.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_db_user_privileges(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _database: Option<&str>,
+        _schema: Option<&str>,
         _table: Option<&str>,
         _privileges: &[String],
         _grant: bool,

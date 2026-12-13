@@ -766,6 +766,35 @@ describe('isReadOnlyQuery', () => {
                 sql_dialect: undefined,
             }),
         ).toBeNull();
+        // Undeclared `generic` capabilities must match passing `'generic'` as a string.
+        const genericInputs = [
+            'generic',
+            {sql_dialect: 'generic'},
+            {sql_dialect: 'Generic'},
+        ] as const;
+        for (const [sql, expectedReadOnly, expectedDanger] of [
+            ['SELECT 1 # into', false, null],
+            ['SELECT $$ insert into $$', false, null],
+            ['SELECT [into] FROM t', false, null],
+            ["UPDATE t SET s = 'foo\\' WHERE id = 1 AND note = 'done'", false, 'no-where'],
+            ['UPDATE t SET flags = flags # 1 WHERE id = 7', false, null],
+        ] as const) {
+            expect(genericInputs.map((d) => isReadOnlyQuery(sql, d))).toEqual([
+                expectedReadOnly,
+                expectedReadOnly,
+                expectedReadOnly,
+            ]);
+            expect(genericInputs.map((d) => classifyDangerousQuery(sql, d))).toEqual([
+                expectedDanger,
+                expectedDanger,
+                expectedDanger,
+            ]);
+            expect(genericInputs.map((d) => isDestructiveWithoutWhere(sql, d))).toEqual([
+                expectedDanger === 'no-where',
+                expectedDanger === 'no-where',
+                expectedDanger === 'no-where',
+            ]);
+        }
         // A quote inside a MySQL `#` comment ends at the newline, so a subsequent
         // write statement in the batch stays visible.
         expect(isReadOnlyQuery("SELECT 1 # '\n; DELETE FROM t; -- ")).toBe(false);

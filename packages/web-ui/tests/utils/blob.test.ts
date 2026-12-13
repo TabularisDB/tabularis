@@ -1,6 +1,7 @@
 import {describe, it, expect} from 'vitest';
 import {
     isBlobType,
+    isBlobFieldValue,
     extractBlobMetadata,
     extractImageDataUrl,
     isSvgText,
@@ -53,6 +54,26 @@ describe('blob utilities', () => {
         it('should handle undefined and empty strings', () => {
             expect(isBlobType('')).toBe(false);
             expect(isBlobType(undefined as any)).toBe(false);
+        });
+    });
+
+    describe('isBlobFieldValue', () => {
+        it('recognizes typed BLOB fields and preserves the small VARBINARY text path', () => {
+            expect(isBlobFieldValue(null, 'bytea')).toBe(true);
+            expect(isBlobFieldValue('uuid', 'varbinary', 36)).toBe(false);
+            expect(isBlobFieldValue('BLOB:2:application/octet-stream:AP8=', 'varbinary', 36)).toBe(
+                true,
+            );
+            expect(isBlobFieldValue('BLOB_UPLOAD_REF:2:image/png:test', 'blob')).toBe(true);
+        });
+
+        it('only infers BLOB fields from inline wire values without column metadata', () => {
+            expect(isBlobFieldValue('BLOB:2:application/octet-stream:AP8=')).toBe(true);
+            expect(isBlobFieldValue('BLOB:0:application/octet-stream:')).toBe(true);
+            expect(isBlobFieldValue('BLOB: description')).toBe(false);
+            expect(isBlobFieldValue('BLOB_UPLOAD_REF:2:image/png:test')).toBe(false);
+            expect(isBlobFieldValue('BLOB_FILE_REF:2:image/png:example.png')).toBe(false);
+            expect(isBlobFieldValue(null)).toBe(false);
         });
     });
 

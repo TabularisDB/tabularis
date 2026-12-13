@@ -326,22 +326,30 @@ impl SsmTunnel {
         );
         eprintln!("[SSM Tunnel] Executing: aws {:?}", args);
 
-        let mut child = aws_command()
-            .args(&args)
+        let mut aws = aws_command();
+        aws.args(&args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                let err = aws_spawn_error(&error);
-                eprintln!("[SSM Tunnel Error] {}", err);
-                err
-            })?;
+            .stderr(Stdio::piped());
+        // Tracked from spawn: the tunnel is only cached once it is ready.
+        let (starting, child_arc) =
+            crate::tunnel_processes::Starting::spawn(&mut aws, stop_process_tree).map_err(
+                |error| {
+                    let err = aws_spawn_error(&error);
+                    eprintln!("[SSM Tunnel Error] {}", err);
+                    err
+                },
+            )?;
+
+        let (stdout, stderr) = {
+            let mut child = child_arc.lock().unwrap();
+            (child.stdout.take(), child.stderr.take())
+        };
 
         let stdout_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let stderr_log = Arc::new(Mutex::new(Vec::with_capacity(LOG_BUFFER_INITIAL_CAPACITY)));
         let port_open = Arc::new(AtomicBool::new(false));
 
-        if let Some(stdout) = child.stdout.take() {
+        if let Some(stdout) = stdout {
             let log = stdout_log.clone();
             let port_open = port_open.clone();
             thread::spawn(move || {
@@ -359,7 +367,7 @@ impl SsmTunnel {
             });
         }
 
-        if let Some(stderr) = child.stderr.take() {
+        if let Some(stderr) = stderr {
             let log = stderr_log.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stderr);
@@ -372,8 +380,6 @@ impl SsmTunnel {
                 }
             });
         }
-
-        let child_arc = Arc::new(Mutex::new(child));
 
         let collected_output = || {
             let stdout_content = stdout_log.lock().unwrap().join("\n");
@@ -428,6 +434,7 @@ impl SsmTunnel {
             return Err(err);
         }
 
+        starting.started();
         Ok(Self {
             local_port,
             child: child_arc,
@@ -449,6 +456,16 @@ impl SsmTunnel {
         if let Ok(mut c) = self.child.lock() {
             stop_process_tree(&mut c);
             eprintln!("[SSM Tunnel] Stopped tunnel on port {}", self.local_port);
+        }
+        crate::tunnel_processes::untrack(&self.child);
+    }
+
+    /// Forgets the session's process once it has ended on its own, for a
+    /// tunnel dropped from the cache without [`Self::stop`]. A live one stays
+    /// tracked, so shutdown still stops it.
+    pub fn forget_if_ended(&self) {
+        if !self.is_alive() {
+            crate::tunnel_processes::untrack(&self.child);
         }
     }
 }

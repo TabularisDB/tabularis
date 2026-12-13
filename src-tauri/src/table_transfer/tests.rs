@@ -448,6 +448,30 @@ fn generated_and_unsupported_target_columns_block() {
 }
 
 #[test]
+fn the_unknown_srid_marker_never_reaches_the_transferred_type() {
+    // The marker that says the reference system could not be read is not a
+    // declaration: it must never reach a statement.
+    let mut point = column("p", "point");
+    point.full_type = Some("point SRID unknown".into());
+    assert_eq!(super::mapping::display_type(&point), "point");
+    // A marker behind trailing whitespace is stripped the same way.
+    point.full_type = Some("point SRID unknown ".into());
+    assert_eq!(super::mapping::display_type(&point), "point");
+    // A reference system that could be read is a declaration and stays: an
+    // explicit `SRID 0` restricts the column to values of SRID 0, so dropping
+    // it would widen what the column accepts.
+    point.full_type = Some("point SRID 0".into());
+    assert_eq!(super::mapping::display_type(&point), "point SRID 0");
+    point.full_type = Some("point SRID 4326".into());
+    assert_eq!(super::mapping::display_type(&point), "point SRID 4326");
+    // A plain full type and a column without one are shown as they are.
+    point.full_type = Some("point".into());
+    assert_eq!(super::mapping::display_type(&point), "point");
+    point.full_type = None;
+    assert_eq!(super::mapping::display_type(&point), "point");
+}
+
+#[test]
 fn pg_target_reads_precision_from_declared_type() {
     let mut ts = column("at", "timestamp without time zone");
     ts.full_type = Some("timestamp(3) without time zone".into());

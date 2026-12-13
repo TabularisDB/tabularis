@@ -1,4 +1,4 @@
-export type ClipboardFormat = 'tsv' | 'csv' | 'json-array' | 'markdown-table' | 'unknown';
+export type ClipboardFormat = 'tsv' | 'csv' | 'json-array' | 'markdown-table' | 'xlsx' | 'unknown';
 
 export type InferredSqlType =
     'INTEGER' | 'REAL' | 'BOOLEAN' | 'DATE' | 'DATETIME' | 'TEXT' | 'JSON';

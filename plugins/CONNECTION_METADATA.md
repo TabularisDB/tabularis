@@ -122,7 +122,7 @@ read-only restriction.
 The allowed capability overrides are:
 
 - `schemas`, `views`, `materialized_views`, `routines`, `triggers`
-- `user_management`, `routine_management`, `explain`
+- `user_management`, `server_sessions`, `routine_management`, `explain`
 - `identifier_quote`, `sql_dialect`
 - `alter_primary_key`, `alter_column`, `create_foreign_keys`, `manage_tables`
 - `readonly`, `auto_increment_keyword`, `serial_type`, `inline_pk`

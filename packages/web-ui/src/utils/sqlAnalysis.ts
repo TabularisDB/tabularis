@@ -202,9 +202,9 @@ function applyReadOnlyOption(
 }
 
 function profilesFromSqlSyntax(syntax: SqlSyntax): readonly DialectLexOptions[] | null {
-    // Unknown `sql_dialect` with no custom `sql_syntax` stays on the
-    // cross-dialect fallback instead of trusting generic single-dialect rules.
-    if (!syntax.dialect && !syntax.declared) return null;
+    // Unknown or undeclared `generic` `sql_dialect` with no custom `sql_syntax`
+    // stays on the cross-dialect fallback so capabilities match string inputs.
+    if ((!syntax.dialect || syntax.dialect === 'generic') && !syntax.declared) return null;
 
     const {options} = syntax;
     const singleBackslash = options.quotes.some(
