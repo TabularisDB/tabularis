@@ -112,6 +112,7 @@ describe('sqlSyntax', () => {
                 executableComments: false,
                 nestedBlockComments: false,
                 lineCommentRequiresSpace: false,
+                lineCommentEndsOnCR: true,
                 tripleQuotedStrings: true,
                 stringPrefixes: ['r', 'b', 'rb', 'br'],
                 scriptBlocks: true,

@@ -529,6 +529,9 @@ pub async fn run_mcp_server() {
             }
         }
     }
+
+    eprintln!("[MCP] Shutting down, stopping tunnels");
+    termination::stop_tunnels();
 }
 
 async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
@@ -1193,6 +1196,8 @@ async fn tool_run_query(
     audit.query_kind = Some(kind.to_string());
 
     // Read-only enforcement (fail-closed: unknown counts as write).
+    // A temporary write grant belongs to one UI window. This tool never enters
+    // that scope, so MCP and in-app AI tool calls stay on the saved policy.
     crate::application::read_only::validate_kind(&db_params, &capabilities, kind).map_err(
         |message| {
             audit.status = "blocked_readonly".to_string();

@@ -1,6 +1,6 @@
 //! Desktop entry points for the shared UI state store.
 
-use crate::application::ui_state::{execute, UiStateCommand};
+use crate::application::ui_state::{execute, UiStateCommand, UiStateExpectation};
 use crate::runtime::RuntimeContext;
 use serde_json::Value;
 #[cfg(feature = "desktop")]
@@ -21,13 +21,17 @@ pub async fn set_ui_state<R: Runtime>(
     app: AppHandle<R>,
     key: String,
     value: Value,
-) -> Result<(), String> {
+    expected: Option<UiStateExpectation>,
+) -> Result<Value, String> {
     execute(
         &app.state::<RuntimeContext>(),
-        UiStateCommand::Set { key, value },
+        UiStateCommand::Set {
+            key,
+            value,
+            expected,
+        },
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 #[cfg(feature = "desktop")]

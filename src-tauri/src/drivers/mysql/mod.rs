@@ -32,9 +32,10 @@ pub use explain::explain_query;
 use extract::extract_value;
 use helpers::{
     escape_identifier, inline_str_placeholders, is_raw_sql_function, is_wkt_geometry,
-    mysql_bytes_literal, mysql_column_types, mysql_default_sql, mysql_on_update,
-    mysql_row_max_length, mysql_row_str, mysql_row_str_opt, mysql_server_flags,
-    mysql_string_literal, qualified_name,
+    mysql_alter_column_with_unknown_srid, mysql_bytes_literal, mysql_column_types,
+    mysql_default_sql, mysql_on_update, mysql_row_max_length, mysql_row_str, mysql_row_str_opt,
+    mysql_server_flags, mysql_spatial_column_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
+    mysql_string_literal, mysql_supports_srs_lookup, qualified_name, SpatialSrsLookup,
 };
 use row_identity::get_float_columns;
 use sqlx::{Column, Row};
@@ -114,6 +115,64 @@ async fn server_no_backslash_escapes(pool: &sqlx::MySqlPool) -> Result<bool, Str
     Ok(mode
         .split(',')
         .any(|m| m.trim().eq_ignore_ascii_case("NO_BACKSLASH_ESCAPES")))
+}
+
+/// The SRID attribute of the spatial columns of a table.
+///
+/// MySQL 8 keeps the reference system of a spatial column in
+/// `information_schema.columns.SRS_ID`, not in its type, so the type alone
+/// does not say which reference system the column holds. MySQL 5.7 and MariaDB
+/// do not have that column, so the lookup is skipped there and the columns
+/// keep their plain type.
+async fn fetch_spatial_srs_ids(
+    pool: &sqlx::MySqlPool,
+    text: TextProto,
+    db_name: &str,
+    table_name: &str,
+    version: &str,
+) -> SpatialSrsLookup {
+    let supports_srs_id = mysql_supports_srs_lookup(version);
+    if !supports_srs_id {
+        return mysql_spatial_srs_lookup(false, Ok(std::collections::HashMap::new()));
+    }
+    let query = "SELECT column_name, srs_id FROM information_schema.columns \
+WHERE table_schema = ? AND table_name = ? AND srs_id IS NOT NULL";
+    let found = match fetch_all_rows(pool, text, query, &[db_name, table_name]).await {
+        Ok(rows) => mysql_spatial_srs_ids(mysql_spatial_srs_rows(&rows)),
+        Err(err) => Err(err),
+    };
+    if let Err(err) = &found {
+        log::debug!(
+            "MySQL: Could not read the SRS_ID of the spatial columns of {}.{}: {}",
+            db_name,
+            table_name,
+            err
+        );
+    }
+    // The reference system of the spatial columns is unknown when the query
+    // failed, so they are marked as such instead of being reported as columns
+    // without a reference system.
+    mysql_spatial_srs_lookup(supports_srs_id, found)
+}
+
+/// The decoded rows of the reference system query: the column and its
+/// reference system, or the error the decode produced.
+///
+/// A row that cannot be decoded is kept as its error: the decision about the
+/// lookup belongs to [`mysql_spatial_srs_ids`], which is pure.
+fn mysql_spatial_srs_rows(
+    rows: &[sqlx::mysql::MySqlRow],
+) -> Vec<Result<(String, Option<u64>), String>> {
+    rows.iter()
+        .map(|row| {
+            let column: Result<String, String> = row.try_get(0).map_err(|e| e.to_string());
+            let srs_id: Result<Option<u64>, String> = row.try_get(1).map_err(|e| e.to_string());
+            match (column, srs_id) {
+                (Ok(column), Ok(srs_id)) => Ok((column, srs_id)),
+                (Err(err), _) | (_, Err(err)) => Err(err),
+            }
+        })
+        .collect()
 }
 
 /// Whether an introspection statement goes over the text protocol: always
@@ -347,6 +406,13 @@ pub async fn get_columns(
     "#;
 
     let rows = fetch_all_rows(&pool, text, query, &[db_name, table_name]).await?;
+    // The server version comes with the rows: the SRID attribute of a spatial
+    // column exists from MySQL 8 on.
+    let version = rows
+        .first()
+        .map(|row| mysql_row_str(row, 11))
+        .unwrap_or_default();
+    let srs_ids = fetch_spatial_srs_ids(&pool, text, db_name, table_name, &version).await;
 
     Ok(rows
         .iter()
@@ -371,6 +437,12 @@ pub async fn get_columns(
                 .and_then(|v| i32::try_from(v).ok());
 
             let (data_type, full_type) = mysql_column_types(raw_data_type, column_type);
+            // A spatial column that declares a reference system keeps it in
+            // its full type, the way MySQL writes the column definition. A
+            // column whose reference system could not be read is marked as
+            // unknown, so nothing is written into it blind.
+            let full_type =
+                mysql_spatial_column_type(&data_type, &column_name, &srs_ids).or(full_type);
 
             let is_auto_increment = extra.contains("auto_increment");
 
@@ -1522,6 +1594,7 @@ async fn exec_on_mysql_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -1551,6 +1624,7 @@ async fn exec_on_mysql_conn(
             truncated: false,
             pagination: None,
             additional_results: None,
+            column_sources: None,
             server_time_ms: None,
             fetch_time_ms: None,
         });
@@ -1620,6 +1694,12 @@ async fn exec_on_mysql_conn(
                         collector.set_columns(
                             row.columns().iter().map(|c| c.name().to_string()).collect(),
                         );
+                        collector.set_column_sources(
+                            row.columns()
+                                .iter()
+                                .map(|c| c.source().map(multi_result::column_source_from_mysql))
+                                .collect(),
+                        );
                     }
 
                     // Past the row cap the row is still consumed (the stream
@@ -1652,6 +1732,7 @@ async fn exec_on_mysql_conn(
         result_sets.remove(0)
     };
     let columns = primary.columns;
+    let column_sources = Some(primary.column_sources).filter(|s| !s.is_empty());
     let mut json_rows = primary.rows;
     if primary.truncated {
         truncated = true;
@@ -1669,6 +1750,7 @@ async fn exec_on_mysql_conn(
                     truncated: set.truncated,
                     pagination: None,
                     additional_results: None,
+                    column_sources: Some(set.column_sources).filter(|s| !s.is_empty()),
                     server_time_ms: None,
                     fetch_time_ms: None,
                 })
@@ -1693,6 +1775,7 @@ async fn exec_on_mysql_conn(
         truncated,
         pagination,
         additional_results,
+        column_sources,
         server_time_ms: server_time,
         fetch_time_ms: fetch_time,
     })
@@ -1784,6 +1867,205 @@ pub async fn execute_batch(
     Ok(results)
 }
 
+fn skip_ws_and_mysql_comments(s: &str) -> &str {
+    let mut rest = s;
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("--") {
+            let follows_space = after
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || c == '-');
+            if follows_space {
+                rest = match after.find('\n') {
+                    Some(idx) => &after[idx + 1..],
+                    None => "",
+                };
+                continue;
+            }
+        }
+        if let Some(after) = rest.strip_prefix('#') {
+            rest = match after.find('\n') {
+                Some(idx) => &after[idx + 1..],
+                None => "",
+            };
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("/*") {
+            if let Some(end) = after.find("*/") {
+                rest = &after[end + 2..];
+                continue;
+            }
+            return "";
+        }
+        return rest;
+    }
+}
+
+fn parse_mysql_ident_token(s: &str) -> Option<(String, &str)> {
+    let rest = skip_ws_and_mysql_comments(s);
+    let first = rest.chars().next()?;
+    if first == '`' || first == '"' {
+        let quote = first;
+        let mut out = String::new();
+        let mut chars = rest[quote.len_utf8()..].char_indices();
+        while let Some((idx, ch)) = chars.next() {
+            if ch == quote {
+                let next_pos = quote.len_utf8() + idx + ch.len_utf8();
+                if rest[next_pos..].starts_with(quote) {
+                    out.push(quote);
+                    let _ = chars.next();
+                } else {
+                    return Some((out, &rest[next_pos..]));
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        return None;
+    }
+    let end = rest
+        .char_indices()
+        .find(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .map_or(rest.len(), |(idx, _)| idx);
+    if end == 0 {
+        None
+    } else {
+        Some((rest[..end].to_string(), &rest[end..]))
+    }
+}
+
+fn strip_keyword_ci<'a>(s: &'a str, kw: &str) -> Option<&'a str> {
+    let rest = skip_ws_and_mysql_comments(s);
+    if rest.len() < kw.len() || !rest.is_char_boundary(kw.len()) {
+        return None;
+    }
+    let (head, tail) = rest.split_at(kw.len());
+    if !head.eq_ignore_ascii_case(kw) {
+        return None;
+    }
+    if tail
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    {
+        return None;
+    }
+    Some(tail)
+}
+
+pub(super) fn extract_transactional_target_table(sql: &str) -> Option<(Option<String>, String)> {
+    let mut rest = if let Some(t) = strip_keyword_ci(sql, "INSERT") {
+        let mut r = t;
+        for kw in ["LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE", "INTO"] {
+            if let Some(next) = strip_keyword_ci(r, kw) {
+                r = next;
+            }
+        }
+        r
+    } else if let Some(t) = strip_keyword_ci(sql, "REPLACE") {
+        let mut r = t;
+        for kw in ["LOW_PRIORITY", "DELAYED", "INTO"] {
+            if let Some(next) = strip_keyword_ci(r, kw) {
+                r = next;
+            }
+        }
+        r
+    } else if let Some(t) = strip_keyword_ci(sql, "UPDATE") {
+        let mut r = t;
+        for kw in ["LOW_PRIORITY", "IGNORE"] {
+            if let Some(next) = strip_keyword_ci(r, kw) {
+                r = next;
+            }
+        }
+        r
+    } else if let Some(t) = strip_keyword_ci(sql, "DELETE") {
+        let mut r = t;
+        for kw in ["LOW_PRIORITY", "QUICK", "IGNORE"] {
+            if let Some(next) = strip_keyword_ci(r, kw) {
+                r = next;
+            }
+        }
+        strip_keyword_ci(r, "FROM")?
+    } else {
+        return None;
+    };
+
+    let (first_ident, after_first) = parse_mysql_ident_token(rest)?;
+    rest = skip_ws_and_mysql_comments(after_first);
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let (table_ident, _) = parse_mysql_ident_token(after_dot)?;
+        Some((Some(first_ident), table_ident))
+    } else {
+        Some((None, first_ident))
+    }
+}
+
+async fn ensure_transactional_mysql_engines(
+    conn: &mut sqlx::MySqlConnection,
+    text: TextProto,
+    schema: Option<&str>,
+    queries: &[String],
+) -> Result<(), String> {
+    use sqlx::Executor;
+
+    let mut targets = std::collections::BTreeSet::new();
+    for query in queries {
+        if let Some((explicit_schema, table)) = extract_transactional_target_table(query) {
+            let effective_schema = explicit_schema
+                .filter(|s| !s.is_empty())
+                .or_else(|| schema.filter(|s| !s.is_empty()).map(str::to_string));
+            targets.insert((effective_schema, table));
+        }
+    }
+
+    for (target_schema, table) in targets {
+        let rows = match target_schema.as_deref() {
+            Some(db) => {
+                let sql = "SELECT t.engine, COALESCE(e.transactions, 'NO') \
+                     FROM information_schema.tables t \
+                     LEFT JOIN information_schema.engines e ON UPPER(e.engine) = UPPER(t.engine) \
+                     WHERE t.table_schema = ? AND t.table_name = ? AND t.engine IS NOT NULL \
+                     LIMIT 1";
+                let binds = [db, table.as_str()];
+                if sends_as_text(text, sql, &binds) {
+                    let rendered = inline_str_placeholders(sql, &binds, text.no_backslash_escapes);
+                    conn.fetch_all(sqlx::raw_sql(&rendered)).await
+                } else {
+                    conn.fetch_all(sqlx::query(sql).bind(db).bind(table.as_str()))
+                        .await
+                }
+            }
+            None => {
+                let sql = "SELECT t.engine, COALESCE(e.transactions, 'NO') \
+                     FROM information_schema.tables t \
+                     LEFT JOIN information_schema.engines e ON UPPER(e.engine) = UPPER(t.engine) \
+                     WHERE t.table_schema = DATABASE() AND t.table_name = ? AND t.engine IS NOT NULL \
+                     LIMIT 1";
+                let binds = [table.as_str()];
+                if sends_as_text(text, sql, &binds) {
+                    let rendered = inline_str_placeholders(sql, &binds, text.no_backslash_escapes);
+                    conn.fetch_all(sqlx::raw_sql(&rendered)).await
+                } else {
+                    conn.fetch_all(sqlx::query(sql).bind(table.as_str())).await
+                }
+            }
+        }
+        .map_err(|e| format!("Failed to inspect storage engine for `{table}`: {e}"))?;
+
+        if let Some(row) = rows.first() {
+            let engine = mysql_row_str(row, 0);
+            let transactions = mysql_row_str(row, 1);
+            if !transactions.eq_ignore_ascii_case("YES") {
+                return Err(format!(
+                    "Table `{table}` uses storage engine `{engine}`, which does not support transactions and cannot guarantee rollback"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Runs `queries` sequentially inside one MySQL transaction on a single
 /// pooled connection, with cooperative `KILL QUERY` cancellation and explicit
 /// rollback error reporting.
@@ -1814,6 +2096,10 @@ pub async fn execute_transactional_batch(
 
     let mut run = acquire_mysql_conn(params, schema).await?;
     let text = TextProto::protocol_only(force_text_protocol(params));
+    if let Err(err) = ensure_transactional_mysql_engines(run.conn(), text, schema, queries).await {
+        run.release();
+        return Err(err);
+    }
     if let Err(err) = exec_on_mysql_conn(run.conn(), "START TRANSACTION", None, 1, text).await {
         run.release();
         return Err(format!("Failed to start transaction: {err}"));
@@ -2017,6 +2303,8 @@ pub async fn get_db_users(
                         user: user.to_string(),
                         host: host.to_string(),
                         locked: false,
+                        can_login: None,
+                        is_superuser: None,
                     }]);
                 }
             }
@@ -2028,6 +2316,8 @@ pub async fn get_db_users(
             user: mysql_row_str(r, 0),
             host: mysql_row_str(r, 1),
             locked: has_lock && mysql_row_str(r, 2).eq_ignore_ascii_case("Y"),
+            can_login: None,
+            is_superuser: None,
         })
         .collect())
 }
@@ -2637,6 +2927,7 @@ impl DatabaseDriver for MysqlDriver {
         user: &str,
         host: &str,
         password: &str,
+        _login: Option<bool>,
     ) -> Result<(), String> {
         create_db_user(params, user, host, password).await
     }
@@ -2675,10 +2966,14 @@ impl DatabaseDriver for MysqlDriver {
         user: &str,
         host: &str,
         database: Option<&str>,
+        schema: Option<&str>,
         table: Option<&str>,
         privileges: &[String],
         grant: bool,
     ) -> Result<(), String> {
+        if schema.is_some_and(|s| !s.trim().is_empty()) {
+            return Err("Schema-scoped privileges are not supported by MySQL".to_string());
+        }
         apply_db_user_privileges(params, user, host, database, table, privileges, grant).await
     }
 
@@ -2958,6 +3253,15 @@ impl DatabaseDriver for MysqlDriver {
         new_column: crate::models::ColumnDefinition,
         _schema: Option<&str>,
     ) -> Result<Vec<String>, String> {
+        // A spatial column whose reference system could not be read carries
+        // the marker in its type. Restating the definition would drop the
+        // reference system the column may have, so only a rename, which does
+        // not restate the definition, is allowed.
+        if crate::drivers::common::contains_unknown_srid(&old_column.data_type)
+            || crate::drivers::common::contains_unknown_srid(&new_column.data_type)
+        {
+            return mysql_alter_column_with_unknown_srid(table, &old_column, &new_column);
+        }
         let mut def = String::new();
         if old_column.name != new_column.name {
             def.push_str(&format!(

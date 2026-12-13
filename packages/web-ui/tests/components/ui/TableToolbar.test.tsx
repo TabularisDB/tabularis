@@ -1,9 +1,11 @@
 import {registerActivePlatformCapabilities} from '../../../src/platform/activeCapabilities';
 import type {PlatformCapabilities} from '../../../src/platform/capabilities';
+import {useState} from 'react';
 import {describe, it, expect, vi, beforeEach} from 'vitest';
 import {render, screen, fireEvent, waitFor} from '@testing-library/react';
-import {TableToolbar} from '../../../src/components/ui/TableToolbar';
+import {TableToolbar} from '@/components/ui/TableToolbar';
 import {useDatabase} from '../../../src/hooks/useDatabase';
+import type {DriverCapabilities} from '../../../src/types/plugins';
 import {renderWithSlotProbe} from '../../fixtures/pluginSlotProbe';
 import {chooseOption, openSelect, selectTriggers} from '../../support/select';
 import {AUTO_REFRESH_INTERVALS} from '../../../src/utils/autoRefresh';
@@ -34,6 +36,67 @@ vi.mock('../../../src/hooks/useDatabase', () => ({
     useDatabase: vi.fn(),
 }));
 
+const identifierAutocompleteCases: {
+    name: string;
+    activeDriver: string;
+    activeCapabilities?: DriverCapabilities;
+    columnName: string;
+    prefix: string;
+    quote: string;
+    closingQuote: string;
+}[] = [
+    {
+        name: 'MySQL reserved word',
+        activeDriver: 'mysql',
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '`',
+        closingQuote: '`',
+    },
+    {
+        name: 'MySQL whitespace identifier',
+        activeDriver: 'mysql',
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '`',
+        closingQuote: '`',
+    },
+    {
+        name: 'SQLite reserved word',
+        activeDriver: 'sqlite',
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '"',
+        closingQuote: '"',
+    },
+    {
+        name: 'SQLite whitespace identifier',
+        activeDriver: 'sqlite',
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '"',
+        closingQuote: '"',
+    },
+    {
+        name: 'SQL Server reserved word',
+        activeDriver: 'mssql-plugin',
+        activeCapabilities: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        columnName: 'order',
+        prefix: 'ord',
+        quote: '[',
+        closingQuote: ']',
+    },
+    {
+        name: 'SQL Server whitespace identifier',
+        activeDriver: 'mssql-plugin',
+        activeCapabilities: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        columnName: 'First Name',
+        prefix: 'First',
+        quote: '[',
+        closingQuote: ']',
+    },
+];
+
 describe('TableToolbar', () => {
     const mockOnUpdate = vi.fn();
     const defaultProps = {
@@ -56,6 +119,102 @@ describe('TableToolbar', () => {
         expect(screen.getByText('WHERE')).toBeInTheDocument();
         expect(screen.getByText('ORDER BY')).toBeInTheDocument();
         expect(screen.getByText('LIMIT')).toBeInTheDocument();
+    });
+
+    it('applies filter, sort and limit from the compact button without requiring Enter', () => {
+        render(<TableToolbar {...defaultProps} initialLimit={100} />);
+        const filter = screen.getByRole('combobox', {name: 'toolbar.filters'});
+        const sort = screen.getByRole('combobox', {name: 'ORDER BY'});
+        const limit = screen.getByRole('spinbutton', {name: 'LIMIT'});
+        fireEvent.change(filter, {target: {value: 'id > 7'}});
+        fireEvent.change(sort, {target: {value: 'id DESC'}});
+        fireEvent.change(limit, {target: {value: '25'}});
+
+        const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+        fireEvent.blur(limit, {relatedTarget: apply});
+        expect(mockOnUpdate).not.toHaveBeenCalled();
+        fireEvent.click(apply);
+        expect(mockOnUpdate).toHaveBeenCalledOnce();
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 7', expect.stringMatching(/id.*DESC/), 25, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it.each([false, true])(
+        'dispatches one touch Apply when blur has no related target (immediate props: %s)',
+        (immediate) => {
+            function Toolbar() {
+                const [limit, setLimit] = useState<number | undefined>(100);
+                return (
+                    <TableToolbar
+                        {...defaultProps}
+                        initialLimit={limit}
+                        onUpdate={(filter, sort, next) => {
+                            mockOnUpdate(filter, sort, next);
+                            if (immediate) setLimit(next);
+                        }}
+                    />
+                );
+            }
+            render(<Toolbar />);
+            const limit = screen.getByRole('spinbutton', {name: 'LIMIT'});
+            const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+            const touch = {pointerType: 'touch', pointerId: 1};
+            limit.focus();
+            fireEvent.change(limit, {target: {value: '25'}});
+            fireEvent.pointerDown(apply, touch);
+            fireEvent.pointerUp(apply, touch);
+            fireEvent.mouseDown(apply);
+            fireEvent.blur(limit, {relatedTarget: null});
+            fireEvent.mouseUp(apply);
+            fireEvent.click(apply, {detail: 1});
+            expect(mockOnUpdate.mock.calls).toEqual([['', '', 25]]);
+
+            // A later edit may return to the original value before props have caught up.
+            fireEvent.change(screen.getByRole('spinbutton', {name: 'LIMIT'}), {
+                target: {value: '100'},
+            });
+            fireEvent.click(screen.getByRole('button', {name: 'toolbar.apply'}));
+            expect(mockOnUpdate.mock.calls).toEqual([
+                ['', '', 25],
+                ['', '', 100],
+            ]);
+        },
+    );
+
+    it('preserves layout callbacks and clears saved filters once on a compact WHERE edit', () => {
+        const draft = vi.fn();
+        const reset = vi.fn();
+        render(
+            <TableToolbar
+                {...defaultProps}
+                initialFilter="id > 7"
+                initialLimit={100}
+                initialCombinator="OR"
+                onDraftEdit={draft}
+                onResetLayout={reset}
+                hasCustomLayout
+            />,
+        );
+        const limit = screen.getByRole('spinbutton', {name: 'LIMIT'});
+        const filter = screen.getByRole('combobox', {name: 'toolbar.filters'});
+        const apply = screen.getByRole('button', {name: 'toolbar.apply'});
+        fireEvent.change(limit, {target: {value: '25'}});
+        fireEvent.click(apply);
+        expect(draft).toHaveBeenCalledOnce();
+        expect(mockOnUpdate).toHaveBeenLastCalledWith('id > 7', '', 25);
+
+        fireEvent.change(filter, {target: {value: 'id > 8'}});
+        fireEvent.blur(filter, {relatedTarget: null});
+        fireEvent.click(apply);
+        expect(draft).toHaveBeenCalledTimes(2);
+        expect(mockOnUpdate.mock.calls).toEqual([
+            ['id > 7', '', 25],
+            ['id > 8', '', 25, {filters: [], combinator: 'OR'}],
+        ]);
+        fireEvent.click(screen.getByRole('button', {name: 'dataGrid.resetLayout'}));
+        expect(reset).toHaveBeenCalledOnce();
     });
 
     it('exposes a controlled, labeled refresh interval beside manual refresh', () => {
@@ -209,7 +368,67 @@ describe('TableToolbar', () => {
         fireEvent.change(filterInput, {target: {value: 'id > 10'}});
         fireEvent.keyDown(filterInput, {key: 'Enter'});
 
-        expect(mockOnUpdate).toHaveBeenCalledWith('id > 10', '', undefined);
+        // A typed WHERE clause replaces the saved structured filters, so the caller
+        // is told to, with the change, and not before it.
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 10', '', undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it('leaves the structured filters out of a sort or limit change', () => {
+        render(<TableToolbar {...defaultProps} />);
+
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        fireEvent.change(sortInput, {target: {value: 'name DESC'}});
+        fireEvent.keyDown(sortInput, {key: 'Enter'});
+
+        expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+        expect(mockOnUpdate.mock.calls[0][3]).toBeUndefined();
+    });
+
+    it('does not hand the same change over again when a box is left while it is still being applied', () => {
+        render(<TableToolbar {...defaultProps} />);
+        const filterInput = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        const limitInput = screen.getByPlaceholderText('100');
+
+        // The caller is still on it (a confirmation or a parameters dialog is open), so
+        // the boxes differ from what is applied, but leaving one is not a new change.
+        fireEvent.change(filterInput, {target: {value: 'id > 5'}});
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        fireEvent.blur(filterInput);
+        fireEvent.blur(filterInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+
+        fireEvent.change(sortInput, {target: {value: 'name DESC'}});
+        fireEvent.keyDown(sortInput, {key: 'Enter'});
+        fireEvent.blur(sortInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(2);
+
+        fireEvent.change(limitInput, {target: {value: '50'}});
+        fireEvent.keyDown(limitInput, {key: 'Enter'});
+        fireEvent.blur(limitInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(3);
+    });
+
+    it('hands a different change over when a box is left, and Enter always hands it over again', () => {
+        render(<TableToolbar {...defaultProps} />);
+        const filterInput = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+
+        fireEvent.change(filterInput, {target: {value: 'id > 5'}});
+        fireEvent.blur(filterInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+
+        fireEvent.change(filterInput, {target: {value: 'id > 6'}});
+        fireEvent.blur(filterInput);
+        expect(mockOnUpdate).toHaveBeenCalledTimes(2);
+
+        // The same text again, but asked for on purpose: the first attempt may have
+        // been dropped without an answer.
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledTimes(3);
+        expect(mockOnUpdate.mock.calls[2][0]).toBe('id > 6');
     });
 
     it('calls onUpdate when pressing Enter in sort input', () => {
@@ -236,6 +455,47 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate).toHaveBeenCalledWith('', '"Status" DESC', undefined);
     });
 
+    it.each(identifierAutocompleteCases)(
+        'generates driver-quoted ORDER BY SQL for $name',
+        ({activeDriver, activeCapabilities, columnName, prefix, quote, closingQuote}) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver,
+                activeCapabilities,
+            } as ReturnType<typeof useDatabase>);
+
+            render(
+                <TableToolbar
+                    {...defaultProps}
+                    columnMetadata={[
+                        {
+                            name: columnName,
+                            data_type: 'varchar',
+                            is_pk: false,
+                            is_nullable: true,
+                            is_auto_increment: false,
+                        },
+                    ]}
+                />,
+            );
+
+            const sortInput = screen.getByPlaceholderText('created_at DESC');
+            fireEvent.change(sortInput, {
+                target: {
+                    value: `${prefix} DESC`,
+                    selectionStart: prefix.length,
+                    selectionEnd: prefix.length,
+                },
+            });
+            fireEvent.mouseDown(screen.getByRole('option'));
+
+            const expectedSort = `${quote}${columnName}${closingQuote} DESC`;
+            expect(sortInput).toHaveValue(expectedSort);
+
+            fireEvent.keyDown(sortInput, {key: 'Enter'});
+            expect(mockOnUpdate).toHaveBeenCalledWith('', expectedSort, undefined);
+        },
+    );
+
     it('calls onUpdate when pressing Enter in limit input', () => {
         render(<TableToolbar {...defaultProps} />);
 
@@ -246,6 +506,65 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate).toHaveBeenCalledWith('', '', 25);
     });
 
+    it.each([
+        ['filter', "id > 5 AND status = 'active'"],
+        ['sort', 'created_at DESC'],
+        ['limit', '100'],
+    ])(
+        'does not leave the default action of the Enter that applies the %s to a button that opens meanwhile',
+        (_field, placeholder) => {
+            render(<TableToolbar {...defaultProps} />);
+
+            // A caller may open a confirmation while handling the change and move
+            // focus to it; the same keystroke must not then press its default button.
+            const input = screen.getByPlaceholderText(placeholder);
+            // fireEvent returns false when the handler called preventDefault.
+            expect(fireEvent.keyDown(input, {key: 'Enter'})).toBe(false);
+        },
+    );
+
+    it.each(['Enter', 'blur'])(
+        'preserves an untouched multiline ORDER BY when LIMIT commits by %s',
+        (action) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: 'postgres',
+            } as ReturnType<typeof useDatabase>);
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...defaultProps} initialSort={initialSort} initialLimit={100} />);
+            const limitInput = screen.getByDisplayValue('100');
+            fireEvent.change(limitInput, {target: {value: '25'}});
+            if (action === 'Enter') fireEvent.keyDown(limitInput, {key: 'Enter'});
+            else fireEvent.blur(limitInput);
+            expect(mockOnUpdate).toHaveBeenCalledWith('', initialSort, 25);
+        },
+    );
+
+    it('preserves an untouched multiline ORDER BY when WHERE commits', () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            activeDriver: 'postgres',
+        } as ReturnType<typeof useDatabase>);
+        const initialSort = '"name" ASC -- keep\n, id ASC';
+        render(<TableToolbar {...defaultProps} initialSort={initialSort} />);
+        const filterInput = screen.getByPlaceholderText("id > 5 AND status = 'active'");
+        fireEvent.change(filterInput, {target: {value: 'id > 5'}});
+        fireEvent.keyDown(filterInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledWith('id > 5', initialSort, undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
+    });
+
+    it('still formats ORDER BY after its input actually changes', () => {
+        vi.mocked(useDatabase).mockReturnValue({
+            activeDriver: 'postgres',
+        } as ReturnType<typeof useDatabase>);
+        render(<TableToolbar {...defaultProps} initialSort='"name" ASC -- keep\n, id ASC' />);
+        const sortInput = screen.getByPlaceholderText('created_at DESC');
+        fireEvent.change(sortInput, {target: {value: 'Status DESC'}});
+        fireEvent.keyDown(sortInput, {key: 'Enter'});
+        expect(mockOnUpdate).toHaveBeenCalledWith('', '"Status" DESC', undefined);
+    });
+
     it('calls onUpdate on blur', () => {
         render(<TableToolbar {...defaultProps} />);
 
@@ -253,7 +572,10 @@ describe('TableToolbar', () => {
         fireEvent.change(filterInput, {target: {value: 'status = 1'}});
         fireEvent.blur(filterInput);
 
-        expect(mockOnUpdate).toHaveBeenCalledWith('status = 1', '', undefined);
+        expect(mockOnUpdate).toHaveBeenCalledWith('status = 1', '', undefined, {
+            filters: [],
+            combinator: 'AND',
+        });
     });
 
     it('does not call onUpdate when values have not changed', () => {
@@ -305,6 +627,30 @@ describe('TableToolbar', () => {
         expect(screen.getByDisplayValue('100')).toBeInTheDocument();
     });
 
+    it('shows the applied clauses again when resetToken changes, dropping typed text', () => {
+        const props = {
+            ...defaultProps,
+            initialFilter: 'id > 5',
+            initialSort: 'name',
+            initialLimit: 50,
+        };
+        const {rerender} = render(<TableToolbar {...props} resetToken={0} />);
+
+        fireEvent.change(screen.getByDisplayValue('id > 5'), {target: {value: 'id > 490'}});
+        fireEvent.change(screen.getByDisplayValue('name'), {target: {value: 'qty DESC'}});
+        expect(screen.getByDisplayValue('id > 490')).toBeInTheDocument();
+
+        // Same applied clauses, same token: what was typed stays.
+        rerender(<TableToolbar {...props} resetToken={0} />);
+        expect(screen.getByDisplayValue('id > 490')).toBeInTheDocument();
+
+        rerender(<TableToolbar {...props} resetToken={1} />);
+        expect(screen.getByDisplayValue('id > 5')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('name')).toBeInTheDocument();
+        expect(screen.queryByDisplayValue('id > 490')).toBeNull();
+        expect(screen.queryByDisplayValue('qty DESC')).toBeNull();
+    });
+
     it('handles limit input clearing', () => {
         render(<TableToolbar {...defaultProps} initialLimit={50} />);
 
@@ -317,13 +663,13 @@ describe('TableToolbar', () => {
         expect(mockOnUpdate).toHaveBeenCalledWith('', '', undefined);
     });
 
-    it('has correct CSS classes on container', () => {
+    it('allows toolbar controls to wrap instead of enforcing a fixed height', () => {
         const {container} = render(<TableToolbar {...defaultProps} />);
 
         // The outer wrapper is relative-positioned; the actual toolbar bar is the first child of it
         const wrapper = container.firstChild as HTMLElement;
         const toolbar = wrapper.firstChild as HTMLElement;
-        expect(toolbar).toHaveClass('h-10');
+        expect(toolbar).toHaveClass('min-h-10', 'flex-wrap');
         expect(toolbar).toHaveClass('bg-elevated');
         expect(toolbar).toHaveClass('border-y');
         expect(toolbar).toHaveClass('border-default');
@@ -364,7 +710,10 @@ describe('TableToolbar', () => {
 
         fireEvent.keyDown(filterInput, {key: 'Enter'});
 
-        expect(mockOnUpdate).toHaveBeenCalledWith('id = 1', 'id ASC', 10);
+        expect(mockOnUpdate).toHaveBeenCalledWith('id = 1', 'id ASC', 10, {
+            filters: [],
+            combinator: 'AND',
+        });
     });
 
     describe('filter panel', () => {
@@ -385,6 +734,47 @@ describe('TableToolbar', () => {
             // the WHERE input is hidden while the panel is open
             expect(screen.queryByText('WHERE')).not.toBeInTheDocument();
         };
+
+        it.each([
+            ['Apply All', 'toolbar.applyAll'],
+            ['Apply row', 'toolbar.apply'],
+        ])('preserves untouched ORDER BY during structured-filter %s', (_, action) => {
+            vi.mocked(useDatabase).mockReturnValue({
+                activeDriver: 'postgres',
+            } as ReturnType<typeof useDatabase>);
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...panelProps} initialSort={initialSort} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            fireEvent.click(screen.getByText(action));
+            expect(mockOnUpdate).toHaveBeenCalledWith('id = 5', initialSort, undefined, {
+                filters: [
+                    {
+                        id: expect.any(String),
+                        column: 'id',
+                        operator: '=',
+                        value: '5',
+                        enabled: true,
+                    },
+                ],
+                combinator: 'AND',
+            });
+        });
+
+        it('preserves untouched ORDER BY when closing the panel', () => {
+            const initialSort = '"name" ASC -- keep\n, id ASC';
+            render(<TableToolbar {...panelProps} initialSort={initialSort} />);
+            openPanel();
+            fireEvent.click(screen.getByTitle('toolbar.toggleFilterPanel'));
+            expect(mockOnUpdate).toHaveBeenCalledWith('', initialSort, undefined, {
+                filters: [
+                    {id: expect.any(String), column: 'id', operator: '=', value: '', enabled: true},
+                ],
+                combinator: 'AND',
+            });
+        });
 
         it('stays open when clicking outside of it', () => {
             render(
@@ -490,6 +880,51 @@ describe('TableToolbar', () => {
             expect(mockOnUpdate.mock.calls[0][0]).toBe('');
         });
 
+        it('applies nothing when ORDER BY or LIMIT is left without a change', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            mockOnUpdate.mockClear();
+
+            for (const box of [
+                screen.getByPlaceholderText('created_at DESC'),
+                screen.getByPlaceholderText('100'),
+            ]) {
+                fireEvent.focus(box);
+                fireEvent.blur(box);
+            }
+
+            expect(mockOnUpdate).not.toHaveBeenCalled();
+        });
+
+        it('applies a changed ORDER BY once however often it is left, and again on Apply All', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            mockOnUpdate.mockClear();
+            const sortInput = screen.getByPlaceholderText('created_at DESC');
+
+            fireEvent.change(sortInput, {target: {value: 'name DESC'}});
+            fireEvent.blur(sortInput);
+            fireEvent.blur(sortInput);
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+            expect(mockOnUpdate).toHaveBeenCalledWith('', 'name DESC', undefined);
+
+            fireEvent.click(screen.getByText('toolbar.applyAll'));
+            expect(mockOnUpdate).toHaveBeenCalledTimes(2);
+        });
+
+        it('does not repeat a change Apply All just handed over when ORDER BY is left', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            const sortInput = screen.getByPlaceholderText('created_at DESC');
+            fireEvent.change(sortInput, {target: {value: 'name DESC'}});
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByText('toolbar.applyAll'));
+            fireEvent.blur(sortInput);
+
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+        });
+
         it('does not show the applied feedback for an incomplete row', () => {
             render(<TableToolbar {...panelProps} />);
             openPanel();
@@ -559,6 +994,63 @@ describe('TableToolbar', () => {
             expect(screen.getByText('toolbar.apply')).toBeInTheDocument();
         });
 
+        it('hands the structured filters to onUpdate with Apply All, rather than saving them first', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByText('toolbar.applyAll'));
+
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+            const [clause, , , structured] = mockOnUpdate.mock.calls[0];
+            expect(clause).toBe('id = 5');
+            expect(structured.combinator).toBe('AND');
+            expect(structured.filters).toHaveLength(1);
+            expect(structured.filters[0]).toMatchObject({column: 'id', value: '5'});
+        });
+
+        it('resubmits the same structured WHERE after a cancelled reload', () => {
+            const {rerender} = render(<TableToolbar {...panelProps} resetToken={0} />);
+            openPanel();
+            const submit = () => {
+                fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                    target: {value: '5'},
+                });
+                fireEvent.click(screen.getByText('toolbar.applyAll'));
+            };
+            submit();
+            rerender(<TableToolbar {...panelProps} resetToken={1} />);
+            fireEvent.click(screen.getByText('toolbar.addFirstFilter'));
+            submit();
+            expect(
+                mockOnUpdate.mock.calls.map(([sql, , , structured]) => [
+                    sql,
+                    structured.filters[0].value,
+                ]),
+            ).toEqual([
+                ['id = 5', '5'],
+                ['id = 5', '5'],
+            ]);
+        });
+
+        it('hands only the applied row over, enabled, with a row Apply', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByText('toolbar.apply'));
+
+            const structured = mockOnUpdate.mock.calls[0][3];
+            expect(structured.filters).toHaveLength(1);
+            expect(structured.filters[0]).toMatchObject({value: '5', enabled: true});
+        });
+
         it('applies a complete filter from its own Apply button', () => {
             render(<TableToolbar {...panelProps} />);
             openPanel();
@@ -570,6 +1062,81 @@ describe('TableToolbar', () => {
             fireEvent.click(screen.getByText('toolbar.apply'));
 
             expect(mockOnUpdate.mock.calls[0][0]).toBe('id = 5');
+        });
+
+        it('hands the panel rows to onUpdate when the panel is closed', () => {
+            render(<TableToolbar {...panelProps} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByTitle('toolbar.toggleFilterPanel'));
+
+            expect(screen.getByText('WHERE')).toBeInTheDocument();
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+            const [clause, , , structured] = mockOnUpdate.mock.calls[0];
+            expect(clause).toBe('id = 5');
+            expect(structured.combinator).toBe('AND');
+            expect(structured.filters).toHaveLength(1);
+            expect(structured.filters[0]).toMatchObject({column: 'id', value: '5'});
+        });
+
+        it('rebuilds the panel from the saved filters when resetToken changes, and not otherwise', () => {
+            const saved = [{id: 'f1', column: 'id', operator: '>' as const, value: '20'}];
+            const props = {...panelProps, initialStructuredFilters: saved};
+            const {rerender} = render(<TableToolbar {...props} resetToken={0} />);
+            openPanel();
+            const valueInput = () => screen.getByPlaceholderText('toolbar.valuePlaceholder');
+            fireEvent.change(valueInput(), {target: {value: '25'}});
+            fireEvent.click(screen.getByText('toolbar.matchAny'));
+            fireEvent.click(screen.getByText('toolbar.apply'));
+            expect(screen.getByText('toolbar.applied')).toBeInTheDocument();
+
+            // Same token: what was entered, and its applied mark, stay.
+            rerender(<TableToolbar {...props} resetToken={0} />);
+            expect(valueInput()).toHaveValue('25');
+            expect(screen.getByText('toolbar.applied')).toBeInTheDocument();
+
+            // A turned-down change: the panel shows the saved filter again, open,
+            // with its match mode and without the applied mark.
+            rerender(<TableToolbar {...props} resetToken={1} />);
+            expect(screen.queryByText('WHERE')).not.toBeInTheDocument();
+            expect(valueInput()).toHaveValue('20');
+            expect(screen.queryByText('toolbar.applied')).not.toBeInTheDocument();
+            mockOnUpdate.mockClear();
+            fireEvent.click(screen.getByText('toolbar.applyAll'));
+            expect(mockOnUpdate.mock.calls[0][3]).toMatchObject({combinator: 'AND'});
+        });
+
+        it('empties the panel on a reset when nothing was saved', () => {
+            const {rerender} = render(<TableToolbar {...panelProps} resetToken={0} />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+
+            rerender(<TableToolbar {...panelProps} resetToken={1} />);
+
+            expect(screen.queryByPlaceholderText('toolbar.valuePlaceholder')).toBeNull();
+        });
+
+        it('hands an empty filter list to onUpdate with Unset, keeping the combinator', () => {
+            render(<TableToolbar {...panelProps} initialCombinator="OR" />);
+            openPanel();
+            fireEvent.change(screen.getByPlaceholderText('toolbar.valuePlaceholder'), {
+                target: {value: '5'},
+            });
+            mockOnUpdate.mockClear();
+
+            fireEvent.click(screen.getByText('toolbar.unset'));
+
+            expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+            expect(mockOnUpdate).toHaveBeenCalledWith('', '', undefined, {
+                filters: [],
+                combinator: 'OR',
+            });
         });
     });
 });
