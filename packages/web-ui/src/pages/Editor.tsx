@@ -1656,6 +1656,25 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const originalTab = tabsRef.current.find((t) => t.id === targetTabId);
             if (!originalTab || originalTab.type === 'plugin-workspace') return;
+            // A restored builder may target a database that left the selection.
+            // Its schema-qualified SQL is not safe to replay on the new default.
+            const database = originalTab.database;
+            if (originalTab.type === 'query_builder' && database && activeCapabilities?.schemas) {
+                const available = selectedDatabases.length
+                    ? selectedDatabases.includes(database)
+                    : connections.some(
+                          (conn) =>
+                              conn.id === originalTab.connectionId &&
+                              conn.params.database === database,
+                      );
+                if (!available) {
+                    showAlert(`${t('connectionErrors.db-not-found.summary')}: ${database}`, {
+                        kind: 'warning',
+                    });
+                    onDeclined?.();
+                    return false;
+                }
+            }
             // Any other run clears the tab's pending edits below and its undo
             // history with them. Ask first, before the schedule or the tab is touched.
             const discardsEdits = (tab: Tab) =>
@@ -1944,6 +1963,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 null,
                                 null,
                                 historyDb,
+                                targetConnectionId,
                             );
                         }
                         // Automatic ticks never notify: a background window would get one on
@@ -2066,6 +2086,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             res.pagination?.total_rows ?? null,
                             null,
                             historyDb,
+                            targetConnectionId,
                         );
                     }
                 } catch (err) {
@@ -2109,6 +2130,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             toErrorMessage(err),
                             historyDb,
+                            targetConnectionId,
                         );
                     }
                 } finally {
@@ -2126,6 +2148,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         },
         [
             client,
+            connections,
+            showAlert,
             clearEntryScrollTops,
             activeConnectionId,
             updateTab,
@@ -2243,6 +2267,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             item.error,
                             historyDb,
+                            activeConnectionId,
                         );
                     }
                     if (isCurrentRun()) {
@@ -2265,6 +2290,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         res?.pagination?.total_rows ?? null,
                         null,
                         historyDb,
+                        activeConnectionId,
                     );
                 }
                 if (!isCurrentRun()) return;
@@ -2344,6 +2370,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             message,
                             historyDb,
+                            activeConnectionId,
                         );
                     }
                     if (isCurrentRun()) {
@@ -7124,7 +7151,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         className={clsx('relative', isResultsCollapsed && 'flex-1 min-h-0')}
                     >
                         {tab.type === 'query_builder' ? (
-                            <VisualQueryBuilder />
+                            <VisualQueryBuilder tab={tab} isVisible={isVisible} />
                         ) : (
                             <SqlEditorWrapper
                                 height="100%"

@@ -15,6 +15,11 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
+import {DiagramPanel} from './DiagramPanel';
+import {Select} from './Select';
+import {useDiagramDelete} from '@/hooks/useDiagramDelete';
+import {useDiagramLayout} from '@/hooks/useDiagramLayout';
+import {isTypingTarget} from '@/utils/keyboardEvents';
 import {useEditor} from '@/hooks/useEditor';
 import {SchemaTableNodeComponent} from './SchemaTableNode';
 import {SchemaDiagramLegend} from './SchemaDiagramLegend';
@@ -187,7 +192,21 @@ const SchemaDiagramContent = ({
     } | null>(null);
     const [exportMenu, setExportMenu] = useState<{x: number; y: number} | null>(null);
     const [searchParams] = useSearchParams();
-    const flowWrapperRef = useRef<HTMLDivElement>(null);
+    const {ref: flowWrapperRef, compact, visible, ariaLabelConfig} = useDiagramLayout();
+    const [inspect, setInspect] = useState(false);
+    // Never promote a desktop card above an already open picker or dialog.
+    const [legend, setLegend] = useState<'card' | 'sheet' | null>(null);
+    const legendMode = compact ? 'sheet' : 'card';
+    const legendOpen = legend === legendMode;
+    if (legend && (!visible || !legendOpen)) setLegend(null);
+    const sheetOpen = inspect || (compact && legendOpen);
+    const onCanvasKeyDown = useDiagramDelete(visible && !sheetOpen && !contextMenu && !exportMenu);
+    const focused = allTables.find((table) => table.name === selectedTable);
+    if (!visible) {
+        if (inspect) setInspect(false);
+        if (contextMenu) setContextMenu(null);
+        if (exportMenu) setExportMenu(null);
+    }
     const imageExportInFlight = useRef(false);
 
     // Callback per gestire il click su una tabella
@@ -340,6 +359,7 @@ const SchemaDiagramContent = ({
         [
             allNodes,
             allEdges,
+            flowWrapperRef,
             nodes,
             edges,
             setNodes,
@@ -370,7 +390,19 @@ const SchemaDiagramContent = ({
 
     // Keyboard shortcuts for zoom
     useEffect(() => {
+        if (!visible || sheetOpen) return;
         const handleKeyDown = (e: KeyboardEvent) => {
+            if (
+                e.defaultPrevented ||
+                e.ctrlKey ||
+                e.metaKey ||
+                e.altKey ||
+                isTypingTarget(e.target) ||
+                (e.target instanceof Element &&
+                    e.target.closest('[role="dialog"], [role="listbox"]'))
+            ) {
+                return;
+            }
             if (e.key === '+' || e.key === '=') {
                 e.preventDefault();
                 zoomIn();
@@ -382,7 +414,7 @@ const SchemaDiagramContent = ({
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [zoomIn, zoomOut]);
+    }, [zoomIn, zoomOut, visible, sheetOpen]);
     // Main effect to load schema from backend
     useEffect(() => {
         let isMounted = true;
@@ -443,6 +475,8 @@ const SchemaDiagramContent = ({
                 );
 
                 if (isMounted) {
+                    // A table focused in the previous schema may not exist here.
+                    setSelectedTable((prev) => (prev && tableSet.has(prev) ? prev : null));
                     setAllTables(fetchedSchema);
                     setAllNodes(layoutedNodes);
                     setAllEdges(layoutedEdges);
@@ -552,22 +586,46 @@ const SchemaDiagramContent = ({
     }, [nodes.length]);
 
     return (
-        <div ref={flowWrapperRef} className="w-full h-full relative bg-base">
+        <div
+            ref={flowWrapperRef}
+            className="w-full h-full min-w-0 overflow-hidden relative bg-base"
+        >
             {loading && (
                 <div className="absolute inset-0 z-50 flex items-center justify-center bg-base/80 backdrop-blur-sm">
                     <div className="flex flex-col items-center gap-3 text-secondary">
                         <Loader2 size={32} className="animate-spin text-accent" />
-                        <span>Generating Diagram...</span>
+                        <span>{t('common.loading')}</span>
                     </div>
                 </div>
             )}
 
-            {/* Toolbar per i controlli */}
-            <div className="absolute top-4 left-4 z-10 flex items-start gap-2">
-                <SchemaDiagramLegend />
+            <div className="absolute top-4 left-4 right-4 z-10 flex w-fit max-w-full items-start gap-2 max-lg:top-2 max-lg:left-2 max-lg:right-2 [&_button]:justify-center pointer-coarse:[&_button]:min-h-touch pointer-coarse:[&_button]:min-w-touch [&_button]:focus-visible:outline [&_button]:focus-visible:outline-2 [&_button]:focus-visible:outline-offset-2 [&_button]:focus-visible:outline-focus">
+                {visible && (
+                    <SchemaDiagramLegend
+                        compact={compact}
+                        open={legendOpen}
+                        onOpenChange={(open) => setLegend(open ? legendMode : null)}
+                    />
+                )}
+                <button
+                    type="button"
+                    aria-label={t('erDiagram.focusOnTable')}
+                    title={t('erDiagram.focusOnTable')}
+                    disabled={!allTables.length}
+                    onClick={() => setInspect(true)}
+                    className="flex items-center gap-2 px-3 py-2 bg-elevated hover:bg-surface-secondary text-primary rounded-lg border border-strong shadow-lg text-sm font-medium disabled:opacity-50"
+                >
+                    <Focus size={16} />
+                    {!compact && <span>{t('sidebar.tables')}</span>}
+                </button>
 
                 <button
                     onClick={toggleLayoutDirection}
+                    aria-label={t(
+                        layoutDirection === 'LR'
+                            ? 'erDiagram.switchToVertical'
+                            : 'erDiagram.switchToHorizontal',
+                    )}
                     className="flex items-center gap-2 px-3 py-2 bg-elevated hover:bg-surface-secondary text-primary rounded-lg border border-strong transition-colors shadow-lg text-sm font-medium"
                     title={
                         layoutDirection === 'LR'
@@ -578,12 +636,12 @@ const SchemaDiagramContent = ({
                     {layoutDirection === 'LR' ? (
                         <>
                             <ArrowLeftRight size={16} />
-                            <span>{t('erDiagram.horizontal')}</span>
+                            {!compact && <span>{t('erDiagram.horizontal')}</span>}
                         </>
                     ) : (
                         <>
                             <ArrowUpDown size={16} />
-                            <span>{t('erDiagram.vertical')}</span>
+                            {!compact && <span>{t('erDiagram.vertical')}</span>}
                         </>
                     )}
                 </button>
@@ -595,32 +653,79 @@ const SchemaDiagramContent = ({
                     }}
                     disabled={allNodes.length === 0}
                     className="flex items-center gap-2 px-3 py-2 bg-elevated hover:bg-surface-secondary text-primary rounded-lg border border-strong transition-colors shadow-lg text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                    aria-label={t('erDiagram.export')}
                     title={t('erDiagram.export')}
                 >
                     <Download size={16} />
-                    <span>{t('erDiagram.export')}</span>
-                    <ChevronDown size={14} />
+                    {!compact && <span>{t('erDiagram.export')}</span>}
+                    {!compact && <ChevronDown size={14} />}
                 </button>
 
                 {selectedTable && (
                     <button
                         onClick={handleResetView}
                         className="flex items-center gap-2 px-3 py-2 bg-accent-primary hover:bg-accent-primary/90 text-inverse rounded-lg border border-accent-primary transition-colors shadow-lg text-sm font-medium"
+                        aria-label={t('erDiagram.showAllTables')}
                         title={t('erDiagram.showAllTables')}
                     >
                         <Maximize2 size={16} />
-                        <span>{t('erDiagram.showAll')}</span>
+                        {!compact && <span>{t('erDiagram.showAll')}</span>}
                     </button>
                 )}
             </div>
 
-            {selectedTable && (
-                <div className="absolute top-4 right-4 z-10 px-4 py-2 bg-accent-primary text-inverse rounded-lg border border-accent-primary shadow-lg text-sm font-medium">
+            {inspect && (
+                <DiagramPanel title={t('erDiagram.focusOnTable')} onClose={() => setInspect(false)}>
+                    <div className="p-4 space-y-4">
+                        <Select
+                            ariaLabel={t('sidebar.tables')}
+                            placeholder={t('sidebar.tables')}
+                            options={allTables.map((table) => table.name)}
+                            value={focused?.name ?? null}
+                            triggerClassName="pointer-coarse:min-h-touch"
+                            onChange={setSelectedTable}
+                        />
+                        {focused && (
+                            <ul className="divide-y divide-default text-sm text-secondary [overflow-wrap:anywhere]">
+                                {focused.columns.map((column) => (
+                                    <li key={column.name} className="py-2">
+                                        <span className="font-mono text-primary">
+                                            {column.name}
+                                        </span>{' '}
+                                        {formatColumnType(column)}
+                                        {column.is_pk && (
+                                            <div className="text-semantic-pk">
+                                                {t('erDiagram.primaryKey')}
+                                            </div>
+                                        )}
+                                        {focused.foreign_keys
+                                            .filter((fk) => fk.column_name === column.name)
+                                            .map((fk) => (
+                                                <div key={fk.name} className="text-semantic-fk">
+                                                    {t('erDiagram.foreignKey')}:{' '}
+                                                    {fk.ref_schema && `${fk.ref_schema}.`}
+                                                    {fk.ref_table}.{fk.ref_column}
+                                                </div>
+                                            ))}
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                </DiagramPanel>
+            )}
+
+            {selectedTable && !compact && (
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 max-w-[40%] truncate z-10 px-4 py-2 bg-accent-primary text-inverse rounded-lg border border-accent-primary shadow-lg text-sm font-medium">
                     {t('erDiagram.focusedOn')}: {selectedTable}
                 </div>
             )}
 
             <ReactFlow
+                className="touch-none"
+                ariaLabelConfig={ariaLabelConfig}
+                deleteKeyCode={null}
+                onKeyDown={onCanvasKeyDown}
                 nodes={nodes}
                 edges={edges}
                 onNodesChange={onNodesChange}
@@ -643,17 +748,21 @@ const SchemaDiagramContent = ({
             >
                 <Background gap={20} size={1} color={currentTheme.colors.border.default} />
                 <Controls
-                    className="!bg-surface-secondary !border-strong !shadow-xl"
+                    orientation={compact ? 'horizontal' : 'vertical'}
+                    className="!bg-surface-secondary !border-strong !shadow-xl pointer-coarse:[&_button]:min-w-touch pointer-coarse:[&_button]:min-h-touch"
                     showInteractive={false}
                 >
                     <ControlButton
                         onClick={() => setNodesLocked((prev) => !prev)}
+                        aria-label={
+                            nodesLocked ? t('erDiagram.unlockNodes') : t('erDiagram.lockNodes')
+                        }
                         title={nodesLocked ? t('erDiagram.unlockNodes') : t('erDiagram.lockNodes')}
                     >
                         {nodesLocked ? <Lock size={14} /> : <LockOpen size={14} />}
                     </ControlButton>
                 </Controls>
-                {shouldShowMiniMap && (
+                {!compact && shouldShowMiniMap && (
                     <MiniMap
                         nodeColor={() => currentTheme.colors.accent.primary}
                         maskColor={withThemeAlpha(currentTheme.colors.bg.base, 0.9)}
@@ -666,6 +775,7 @@ const SchemaDiagramContent = ({
             {/* Context Menu */}
             {exportMenu && (
                 <ContextMenu
+                    compact={compact}
                     x={exportMenu.x}
                     y={exportMenu.y}
                     onClose={() => setExportMenu(null)}
@@ -711,6 +821,7 @@ const SchemaDiagramContent = ({
 
             {contextMenu && (
                 <ContextMenu
+                    compact={compact}
                     x={contextMenu.x}
                     y={contextMenu.y}
                     onClose={() => setContextMenu(null)}

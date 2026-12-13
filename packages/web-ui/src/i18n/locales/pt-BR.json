@@ -2926,7 +2926,25 @@
     "reconnected": "Conexão restabelecida.",
     "reconnectedSessionsReset": "Conexão restabelecida. As sessões de consulta abertas foram redefinidas e qualquer transação não confirmada foi revertida."
   },
+  "queryBuilder": {
+    "settings": "Configurações da consulta",
+    "restoreMismatch": "O diagrama não consegue reproduzir o SQL salvo. “Aplicar” o substitui pela consulta do diagrama ou o apaga se o diagrama estiver vazio.",
+    "addTable": "Adicionar tabela",
+    "addFailed": "Não foi possível carregar as colunas da tabela.",
+    "joinType": "Tipo de JOIN",
+    "addJoin": "Adicionar JOIN",
+    "removeJoin": "Remover JOIN",
+    "addGrouping": "Adicionar agrupamento",
+    "removeGrouping": "Remover agrupamento",
+    "addSorting": "Adicionar ordenação",
+    "removeSorting": "Remover ordenação",
+    "sortDirection": "Direção da ordenação",
+    "operator": "Operador"
+  },
   "erDiagram": {
+    "zoomIn": "Ampliar",
+    "zoomOut": "Reduzir",
+    "fitView": "Ajustar diagrama",
     "title": "Diagrama ER",
     "enterFullscreen": "Tela Cheia",
     "exitFullscreen": "Sair da Tela Cheia",

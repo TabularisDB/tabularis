@@ -1,4 +1,5 @@
-import {memo, useState} from 'react';
+import {memo, useContext, useState} from 'react';
+import {DiagramVisibilityContext} from '@/contexts/DiagramVisibilityContext';
 import {Select} from '@/components/ui/Select';
 import {Handle, Position, type Node, type NodeProps} from '@xyflow/react';
 import {X} from 'lucide-react';
@@ -37,7 +38,9 @@ export interface TableNodeData extends Record<string, unknown> {
 export type TableNode = Node<TableNodeData, 'table'>;
 
 export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
+    const visible = useContext(DiagramVisibilityContext);
     const [expandedColumn, setExpandedColumn] = useState<string | null>(null);
+    if (!visible && expandedColumn !== null) setExpandedColumn(null);
 
     return (
         <div className="bg-surface-secondary border border-strong rounded shadow-lg min-w-[200px] overflow-hidden">
@@ -66,6 +69,7 @@ export const TableNodeComponent = memo(({data}: NodeProps<TableNode>) => {
                                 <div className="flex items-center gap-2 flex-1 select-none">
                                     <input
                                         type="checkbox"
+                                        aria-label={`${data.label}.${col.name}`}
                                         className="rounded border-strong bg-surface-tertiary text-accent focus:ring-0 w-3 h-3 cursor-pointer"
                                         checked={!!data.selectedColumns[col.name]}
                                         onChange={(e) =>
