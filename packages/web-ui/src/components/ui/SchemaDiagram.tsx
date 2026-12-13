@@ -722,7 +722,7 @@ const SchemaDiagramContent = ({
             )}
 
             <ReactFlow
-                className="touch-none"
+                className="[&>.react-flow\_\_renderer]:touch-none"
                 ariaLabelConfig={ariaLabelConfig}
                 deleteKeyCode={null}
                 onKeyDown={onCanvasKeyDown}

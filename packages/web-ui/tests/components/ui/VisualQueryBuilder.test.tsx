@@ -4,11 +4,17 @@ import {VisualQueryBuilder} from '@/components/ui/VisualQueryBuilder';
 import {EditorProvider} from '@/contexts/EditorProvider';
 import {useEditor} from '@/hooks/useEditor';
 import type {Tab} from '@/types/editor';
+import type {DriverCapabilities} from '@/types/plugins';
 
 const {database, client} = vi.hoisted(() => ({
     database: {
         activeConnectionId: 'first',
+        connectionDataMap: {},
         activeDriver: 'plugin',
+        activeCapabilities: null as Pick<
+            DriverCapabilities,
+            'sql_dialect' | 'identifier_quote'
+        > | null,
         activeSchema: 'public',
         selectedDatabases: [],
         schemaDataMap: {public: {tables: [{name: 'users'}, {name: 'orders'}]}},
@@ -62,6 +68,8 @@ const sql = (table: string) => `SELECT\n  *\nFROM\n  "public"."${table}" t1`;
 
 beforeEach(() => {
     database.activeConnectionId = 'first';
+    database.activeDriver = 'plugin';
+    database.activeCapabilities = null;
     client.call
         .mockReset()
         .mockImplementation(async (command: string) =>
@@ -88,27 +96,73 @@ describe('query builder editor preferences', () => {
             expect(saved.every((tab) => tab.query === query)).toBe(true);
             click('modifyColumn.sqlPreview');
             expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(query);
+            fireEvent.click(screen.getByLabelText('common.close'));
+            click('toolbar.apply');
+            expect(screen.getByRole('status')).toBeEmptyDOMElement();
+            expect(saves().at(-1)?.[0]).toMatchObject({
+                query: '',
+                flowState: {nodes: [], edges: []},
+            });
+        },
+    );
+
+    const flowState = {
+        nodes: [
+            {
+                id: 'users',
+                type: 'table',
+                position: {x: 0, y: 0},
+                data: {
+                    label: 'users',
+                    schema: 'public',
+                    selectedColumns: {},
+                    columns: [{name: 'id', type: 'int'}],
+                },
+            },
+        ],
+        edges: [],
+    };
+
+    const mysql = 'SELECT\n  *\nFROM\n  `public`.`users` t1';
+    it.each([mysql, `${mysql}\nLIMIT 2`, sql('users')])(
+        'checks restored SQL %j against the delayed MySQL manifest',
+        async (query) => {
+            database.activeDriver = '';
+            client.call.mockResolvedValueOnce({
+                tabs: [
+                    {id: 'saved', connectionId: 'first', type: 'query_builder', query, flowState},
+                ],
+                active_tab_id: 'saved',
+            });
+            const {rerender} = render(editor());
+            await waitFor(() => expect(screen.getByRole('status').textContent).toBe(query));
+            expect(screen.queryByText('toolbar.apply')).toBeNull();
+
+            database.activeDriver = 'plugin';
+            database.activeCapabilities = {sql_dialect: 'mysql', identifier_quote: '`'};
+            rerender(editor());
+            expect(screen.getByRole('status').textContent).toBe(query);
+            expect(
+                saves()
+                    .flat()
+                    .every((tab) => tab.query === query),
+            ).toBe(true);
+            if (query !== mysql) {
+                expect(screen.getByText('queryBuilder.restoreMismatch')).toBeInTheDocument();
+                click('toolbar.apply');
+            }
+            expect(screen.queryByText('queryBuilder.restoreMismatch')).toBeNull();
+            expect(screen.getByRole('status').textContent).toBe(mysql);
+            click('queryBuilder.settings');
+            fireEvent.change(screen.getByRole('spinbutton', {name: 'LIMIT'}), {
+                target: {value: '5'},
+            });
+            expect(screen.getByRole('status').textContent).toBe(`${mysql}\nLIMIT 5`);
         },
     );
 
     it('requires confirmation before rebuilding legacy SQL that the saved graph cannot reproduce', async () => {
         const query = `${sql('users')}\nWHERE\n  t1.id > 1\nLIMIT 2`;
-        const flowState = {
-            nodes: [
-                {
-                    id: 'users',
-                    type: 'table',
-                    position: {x: 0, y: 0},
-                    data: {
-                        label: 'users',
-                        schema: 'public',
-                        selectedColumns: {},
-                        columns: [{name: 'id', type: 'int'}],
-                    },
-                },
-            ],
-            edges: [],
-        };
         client.call.mockResolvedValueOnce({
             tabs: [{id: 'legacy', connectionId: 'first', type: 'query_builder', query, flowState}],
             active_tab_id: 'legacy',

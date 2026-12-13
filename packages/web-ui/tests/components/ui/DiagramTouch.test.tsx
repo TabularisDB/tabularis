@@ -34,6 +34,7 @@ vi.mock('@/hooks/useEditor', () => ({
 vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () => ({
         activeConnectionId: 'connection',
+        connectionDataMap: {},
         activeDriver: 'plugin',
         activeSchema: 'shop',
         activeCapabilities: {identifier_quote: '[', sql_dialect: 'mssql', schemas: true},
@@ -101,11 +102,49 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it.each(['schema', 'builder'])(
+    'limits %s touch gestures to the pan and zoom layer',
+    async (kind) => {
+        render(
+            kind === 'schema' ? (
+                <SchemaDiagram connectionId="connection" refreshTrigger={0} />
+            ) : (
+                builder()
+            ),
+        );
+        const canvas = screen.getByTestId('rf__wrapper');
+        if (kind === 'schema') await within(canvas).findByText('orders');
+        const pane = canvas.querySelector(':scope > .react-flow__renderer > .react-flow__pane')!;
+        const viewport = pane.querySelector<HTMLElement>('.react-flow__viewport')!;
+        expect(canvas).toHaveClass(String.raw`[&>.react-flow\_\_renderer]:touch-none`);
+        const controls = canvas.querySelectorAll('.react-flow__controls button');
+        expect(controls.length).toBeGreaterThanOrEqual(3);
+        for (const control of controls) {
+            expect(control.closest('.touch-none, .react-flow__renderer')).toBeNull();
+            expect(fireEvent.touchMove(control)).toBe(true);
+        }
+
+        const touch = (identifier: number, clientX: number) => ({identifier, clientX, clientY: 20});
+        const start = [touch(1, 20)];
+        const initial = viewport.style.transform;
+        fireEvent.touchStart(pane, {touches: start, changedTouches: start});
+        const moved = [touch(1, 40)];
+        fireEvent.touchMove(pane, {touches: moved, changedTouches: moved});
+        expect(viewport.style.transform).not.toBe(initial);
+        const second = touch(2, 60);
+        fireEvent.touchStart(pane, {touches: [...moved, second], changedTouches: [second]});
+        const spread = touch(2, 80);
+        fireEvent.touchMove(pane, {touches: [...moved, spread], changedTouches: [spread]});
+        expect(viewport.style.transform).toContain('scale(2)');
+        fireEvent.touchEnd(pane, {touches: [], changedTouches: [...moved, spread]});
+        expect(fireEvent.touchMove(canvas.parentElement!)).toBe(true);
+    },
+);
+
 describe('VisualQueryBuilder touch controls', () => {
     it('builds the same SQL without dragging and keeps query and viewport across rotation and tab changes', async () => {
         const {rerender, container} = render(builder());
         const canvas = screen.getByTestId('rf__wrapper');
-        expect(canvas).toHaveClass('touch-none');
         expect(screen.queryByRole('dialog')).toBeNull();
         click('queryBuilder.settings');
         expect(canvas).not.toContainElement(screen.getByRole('dialog'));

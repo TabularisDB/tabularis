@@ -81,6 +81,7 @@ vi.mock('@/hooks/useDatabase', () => ({
     useDatabase: () =>
         useContext(DatabaseContext) ?? {
             activeConnectionId: mocks.connectionId,
+            connectionDataMap: {},
             activeDriver: mocks.driver,
             activeSchema: 'public',
             activeCapabilities: mocks.capabilities,
@@ -534,6 +535,7 @@ describe('visual query database ownership', () => {
     const saved = new Map<string, {tabs: Tab[]; active_tab_id: string}>();
     const columns = [{name: 'id', data_type: 'int'}];
     let db: DatabaseContextType;
+    let editor: EditorContextType;
     let history: QueryHistoryContextType;
     let layout: ReturnType<typeof useConnectionLayout>;
     let selection: string | string[];
@@ -628,10 +630,12 @@ describe('visual query database ownership', () => {
 
     function ConnectedEditors({split}: {split: boolean}) {
         const context = useContext(DatabaseContext)!;
+        const editorContext = useEditor();
         const queryHistory = useContext(QueryHistoryContext)!;
         const connections = useConnectionLayout();
         useLayoutEffect(() => {
             db = context;
+            editor = editorContext;
             history = queryHistory;
             layout = connections;
         });
@@ -647,8 +651,8 @@ describe('visual query database ownership', () => {
         );
     }
 
-    async function mount(split = false) {
-        const view = render(
+    function renderEditors(split = false) {
+        return render(
             <DatabaseProvider>
                 <QueryHistoryProvider>
                     <EditorProvider>
@@ -657,6 +661,10 @@ describe('visual query database ownership', () => {
                 </QueryHistoryProvider>
             </DatabaseProvider>,
         );
+    }
+
+    async function mount(split = false) {
+        const view = renderEditors(split);
         if (split) available = ['analytics', 'postgres'];
         await act(() => db.loadConnections({ifNeeded: true}));
         await act(() => db.connect('Alpha'));
@@ -720,6 +728,185 @@ describe('visual query database ownership', () => {
         });
         expect(tab.database).toBe(database);
     }
+
+    const backticks = 'SELECT\n  *\nFROM\n  `public`.`users` t1';
+    const savedBuilder = (query: string) => ({
+        id: 'saved',
+        title: 'Saved query',
+        connectionId: 'Alpha',
+        type: 'query_builder',
+        isEditorOpen: true,
+        query,
+        flowState: {
+            nodes: [
+                {
+                    id: 'users',
+                    type: 'table',
+                    position: {x: 0, y: 0},
+                    data: {
+                        label: 'users',
+                        schema: 'public',
+                        selectedColumns: {},
+                        columns: [{name: 'id', type: 'int'}],
+                    },
+                },
+            ],
+            edges: [],
+        },
+    });
+    const savedQueries = (id: string) =>
+        vi
+            .mocked(invoke)
+            .mock.calls.filter(([cmd]) => cmd === 'save_editor_preferences')
+            .map(([, args]) => {
+                const {preferences} = args as {preferences: {tabs: Tab[]}};
+                return preferences.tabs.find((tab) => tab.id === id)?.query;
+            });
+
+    it.each(['', '\nLIMIT 2'])(
+        'applies the graph over an editor fix made before the manifest arrives (initial suffix %j)',
+        async (suffix) => {
+            flat = true;
+            selection = 'public';
+            const tab = savedBuilder(backticks + suffix);
+            const edited = `${backticks}\nWHERE\n  t1.id = 7`;
+            const manifest = Promise.withResolvers<void>();
+            const invokeDefault = vi.mocked(invoke).getMockImplementation()!;
+            vi.mocked(invoke).mockImplementation(async (command, args) => {
+                if (command === 'load_editor_preferences')
+                    return {tabs: [tab], active_tab_id: tab.id};
+                if (command === 'get_driver_manifest') await manifest.promise;
+                return invokeDefault(command, args);
+            });
+            renderEditors();
+            let connecting!: Promise<void>;
+            await act(async () => {
+                connecting = db.connect('Alpha');
+            });
+            expect(db.activeCapabilities).toBeNull();
+            expect(editor.activeTab?.query).toBe(tab.query);
+            const initial = savedQueries(tab.id);
+            for (const sql of initial) expect(sql).toBe(tab.query);
+
+            // Fix with AI can replace just the SQL, without changing the saved graph.
+            act(() => editor.updateTab(tab.id, {query: edited}));
+            expect(builder().query).toBe(edited);
+            expect(screen.queryByText('toolbar.apply')).toBeNull();
+            await act(async () => {
+                manifest.resolve();
+                await connecting;
+            });
+            expect(screen.getByText('queryBuilder.restoreMismatch')).toBeInTheDocument();
+            fireEvent.click(screen.getByText('modifyColumn.sqlPreview'));
+            expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(edited);
+            close();
+            const writes = savedQueries(tab.id).slice(initial.length);
+            expect(writes.length).toBeGreaterThan(0);
+            for (const sql of writes) expect(sql).toBe(edited);
+
+            fireEvent.click(screen.getByText('toolbar.apply'));
+            expect(screen.queryByText('queryBuilder.restoreMismatch')).toBeNull();
+            expect(editor.activeTab?.query).toBe(backticks);
+            expect(builder()).toMatchObject({
+                id: tab.id,
+                query: backticks,
+                flowState: {...tab.flowState, settings: {limit: ''}},
+            });
+            await checkRun(undefined, 0, 'public');
+        },
+    );
+
+    it.each(['early', 'late', 'hidden', 'matches', 'null discovery', 'reconnect'])(
+        'checks restored SQL against connection metadata before saving (%s)',
+        async (mode) => {
+            selection = 'public';
+            const generic = {sql_dialect: 'generic', identifier_quote: '"', schemas: false};
+            const mysql = {sql_dialect: 'mysql', identifier_quote: '`', schemas: false};
+            const quoted = 'SELECT\n  *\nFROM\n  "public"."users" t1';
+            const hidden = mode === 'hidden';
+            const query = hidden || mode === 'matches' ? backticks : quoted;
+            const expected = hidden || mode === 'null discovery' ? quoted : backticks;
+            const tab = savedBuilder(query);
+            const other = {id: 'other', connectionId: 'Alpha', type: 'console', query: 'SELECT 81'};
+            const preferences = Promise.withResolvers<void>();
+            const manifest = Promise.withResolvers<void>();
+            const discovery = Promise.withResolvers<void>();
+            const invokeDefault = vi.mocked(invoke).getMockImplementation()!;
+            let reconnecting = false;
+            vi.mocked(invoke).mockImplementation(async (command, args) => {
+                if (command === 'load_editor_preferences') {
+                    await preferences.promise;
+                    return {
+                        tabs: hidden ? [other, tab] : [tab],
+                        active_tab_id: hidden ? other.id : tab.id,
+                    };
+                }
+                if (command === 'get_driver_manifest') {
+                    await manifest.promise;
+                    return {
+                        id: 'addon',
+                        connection_metadata: true,
+                        capabilities: hidden ? mysql : generic,
+                    };
+                }
+                if (command === 'get_connection_metadata') {
+                    if (mode === 'reconnect' && !reconnecting) return null;
+                    await discovery.promise;
+                    if (mode === 'null discovery') return null;
+                    return {
+                        capabilities: hidden ? generic : mysql,
+                        type_mappings: {},
+                        data_types: [],
+                    };
+                }
+                return invokeDefault(command, args);
+            });
+
+            renderEditors();
+            if (mode !== 'early') manifest.resolve();
+            if (mode !== 'late') preferences.resolve();
+            if (mode === 'reconnect') {
+                await act(() => db.connect('Alpha'));
+                expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
+                reconnecting = true;
+            }
+            let connecting!: Promise<void>;
+            await act(async () => {
+                connecting = db.connect('Alpha');
+            });
+            if (mode === 'early') {
+                expect(builder().query).toBe(query);
+                expect(db.activeCapabilities).toBeNull();
+                await act(async () => manifest.resolve());
+            }
+            expect(db.connectionDataMap.Alpha.isConnecting).toBe(true);
+            expect(db.activeCapabilities?.identifier_quote).toBe(hidden ? '`' : '"');
+            expect(screen.queryByText('toolbar.apply')).toBeNull();
+            await act(async () => {
+                discovery.resolve();
+                await connecting;
+            });
+            if (mode === 'late') await act(async () => preferences.resolve());
+            if (hidden) {
+                expect(builder().query).toBe(other.query);
+                fireEvent.click(screen.getByText(tab.title));
+            }
+            const writes = savedQueries(tab.id);
+            expect(writes.length).toBeGreaterThan(0);
+            for (const sql of writes) expect(sql).toBe(query);
+            if (query !== expected) {
+                expect(screen.getByText('queryBuilder.restoreMismatch')).toBeInTheDocument();
+                fireEvent.click(screen.getByText('toolbar.apply'));
+            }
+            expect(screen.queryByText('queryBuilder.restoreMismatch')).toBeNull();
+            expect(builder().query).toBe(expected);
+            fireEvent.click(screen.getByText('queryBuilder.settings'));
+            fireEvent.change(screen.getByRole('spinbutton', {name: 'LIMIT'}), {
+                target: {value: '5'},
+            });
+            expect(builder().query).toBe(`${expected}\nLIMIT 5`);
+        },
+    );
 
     it.each([
         'fresh',

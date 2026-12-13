@@ -94,6 +94,7 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
     const client = useTabularisClient();
     const {
         activeConnectionId,
+        connectionDataMap,
         activeDatabaseName,
         activeDriver,
         activeCapabilities,
@@ -326,12 +327,37 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
         [nodes, edges, whereConditions, orderBy, groupBy, limit, activeDriver, activeCapabilities],
     );
 
-    // Older tabs can have SQL but no graph, or a graph without its clauses.
-    // Don't let restoring handlers or editing a column silently replace that SQL.
-    const [restoreMismatch, setRestoreMismatch] = useState(() => !!tab.query && tab.query !== sql);
+    // A manifest can be provisional until connection discovery overrides it.
+    // A successful connection with no metadata uses the manifest as-is.
+    const connection = connectionDataMap[tab.connectionId];
+    const dialectReady =
+        activeConnectionId === tab.connectionId &&
+        !!(activeCapabilities || activeDriver) &&
+        (!connection?.usesConnectionMetadata || !!connection.metadata || connection.isConnected);
+
+    // A reconnect can change quoting without remounting the builder. Only trust
+    // a dialect once the graph reproduces the saved SQL or the user applies it.
+    const dialect = activeCapabilities
+        ? `${activeCapabilities.sql_dialect}:${activeCapabilities.identifier_quote}`
+        : activeDriver;
+    const [restoredDialect, setRestoredDialect] = useState<string | null>(null);
+    const restoring = !!tab.query && (!dialectReady || restoredDialect !== dialect);
+    if (restoring && dialectReady && tab.query === sql) setRestoredDialect(dialect);
+
     const previous = useRef({nodes, edges, settings, sql: tab.query});
+    const saveGraph = useCallback(
+        (includeQuery: boolean) => {
+            previous.current = {nodes, edges, settings, sql};
+            updateTab(tab.id, {
+                flowState: {nodes, edges, settings},
+                ...(includeQuery && {query: sql}),
+                ...(graphDatabase && !tab.database && {database: graphDatabase}),
+            });
+        },
+        [nodes, edges, settings, sql, updateTab, tab.id, graphDatabase, tab.database],
+    );
     useEffect(() => {
-        if (activeConnectionId !== tab.connectionId || restoreMismatch) return;
+        if (!dialectReady || restoring) return;
         const graphChanged = nodes !== previous.current.nodes || edges !== previous.current.edges;
         const queryChanged = sql !== previous.current.sql;
         if (
@@ -342,25 +368,8 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
             return;
         // Save even unfinished filters (which may not change the SQL yet),
         // together with the graph on the owning tab. Skip intermediate drag frames.
-        previous.current = {nodes, edges, settings, sql};
-        updateTab(tab.id, {
-            flowState: {nodes, edges, settings},
-            ...(queryChanged && {query: sql}),
-            ...(graphDatabase && !tab.database && {database: graphDatabase}),
-        });
-    }, [
-        activeConnectionId,
-        tab.connectionId,
-        tab.database,
-        graphDatabase,
-        tab.id,
-        nodes,
-        edges,
-        settings,
-        sql,
-        restoreMismatch,
-        updateTab,
-    ]);
+        saveGraph(queryChanged);
+    }, [dialectReady, restoring, nodes, edges, settings, sql, saveGraph]);
 
     const onConnect = useCallback(
         (params: Connection, joinType: JoinType = 'INNER') => {
@@ -470,7 +479,8 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
             </pre>
         </DiagramPanel>
     );
-    if (restoreMismatch) {
+    if (restoring) {
+        if (!dialectReady) return <div ref={ref}>{t('common.loading')}</div>;
         return (
             <div
                 ref={ref}
@@ -485,7 +495,11 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
                     <button
                         type="button"
                         className={TOOL_BUTTON}
-                        onClick={() => setRestoreMismatch(false)}
+                        onClick={() => {
+                            // The editor may have changed the tab SQL since the last graph save.
+                            saveGraph(true);
+                            setRestoredDialect(dialect);
+                        }}
                     >
                         {t('toolbar.apply')}
                     </button>
@@ -500,7 +514,7 @@ const VisualQueryBuilderContent = ({tab, isVisible}: VisualQueryBuilderProps) =>
             <div className="flex-1 min-w-0 relative" onPointerUp={onPointerUp}>
                 <DiagramVisibilityContext value={visible}>
                     <ReactFlow
-                        className="touch-none"
+                        className="[&>.react-flow\_\_renderer]:touch-none"
                         ariaLabelConfig={ariaLabelConfig}
                         deleteKeyCode={null}
                         onKeyDown={onCanvasKeyDown}
