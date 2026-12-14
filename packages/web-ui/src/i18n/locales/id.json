@@ -2953,7 +2953,25 @@
     "reconnected": "Koneksi pulih.",
     "reconnectedSessionsReset": "Koneksi pulih. Sesi kueri yang terbuka diatur ulang dan transaksi yang belum di-commit telah di-rollback."
   },
+  "queryBuilder": {
+    "settings": "Pengaturan kueri",
+    "restoreMismatch": "Diagram tidak dapat menghasilkan kembali SQL yang disimpan. Pilih «Terapkan» untuk menggantinya dengan kueri diagram atau menghapusnya jika diagram kosong.",
+    "addTable": "Tambahkan tabel",
+    "addFailed": "Kolom tabel tidak dapat dimuat.",
+    "joinType": "Jenis JOIN",
+    "addJoin": "Tambahkan JOIN",
+    "removeJoin": "Hapus JOIN",
+    "addGrouping": "Tambahkan pengelompokan",
+    "removeGrouping": "Hapus pengelompokan",
+    "addSorting": "Tambahkan pengurutan",
+    "removeSorting": "Hapus pengurutan",
+    "sortDirection": "Arah pengurutan",
+    "operator": "Operator"
+  },
   "erDiagram": {
+    "zoomIn": "Perbesar",
+    "zoomOut": "Perkecil",
+    "fitView": "Sesuaikan diagram",
     "title": "Diagram ER",
     "enterFullscreen": "Layar Penuh",
     "exitFullscreen": "Keluar dari Layar Penuh",
