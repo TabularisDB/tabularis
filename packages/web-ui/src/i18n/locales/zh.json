@@ -2431,6 +2431,12 @@
         "changed": "因被编辑、禁用或移除而跳过。"
       },
       "deleteCell": "删除单元格",
+      "deleteCellConfirm": "要删除第 {{number}} 个单元格及其输出吗？",
+      "moreActions": "更多操作",
+      "saved": "笔记本已保存。",
+      "saveFailed": "无法保存笔记本。",
+      "addParameter": "添加参数",
+      "restoreExecution": "恢复第 {{number}} 次执行",
       "copySource": "复制源代码",
       "copiedSource": "源代码已复制到剪贴板",
       "copySourceFailed": "无法将单元格源代码复制到剪贴板。",
@@ -2832,7 +2838,25 @@
     "colRequired": "请选择本地列和引用列",
     "tableRequired": "请选择一个引用表"
   },
+  "queryBuilder": {
+    "settings": "查询设置",
+    "restoreMismatch": "此图无法还原已保存的 SQL。点击“应用”将用图中生成的查询替换它；若图为空，将清空已保存的 SQL。",
+    "addTable": "添加表",
+    "addFailed": "无法加载表的列。",
+    "joinType": "连接类型",
+    "addJoin": "添加连接",
+    "removeJoin": "移除连接",
+    "addGrouping": "添加分组",
+    "removeGrouping": "移除分组",
+    "addSorting": "添加排序",
+    "removeSorting": "移除排序",
+    "sortDirection": "排序方向",
+    "operator": "运算符"
+  },
   "erDiagram": {
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "fitView": "适应画布",
     "title": "ER 图",
     "enterFullscreen": "全屏",
     "exitFullscreen": "退出全屏",

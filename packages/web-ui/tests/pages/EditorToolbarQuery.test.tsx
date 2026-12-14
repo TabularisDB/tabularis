@@ -1,5 +1,6 @@
 import {
     useCallback,
+    useContext,
     useEffect,
     useLayoutEffect,
     useRef,
@@ -7,10 +8,21 @@ import {
     useImperativeHandle,
     type Ref,
 } from 'react';
-import {act, fireEvent, render, screen} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {invoke} from '@tauri-apps/api/core';
+import userEvent from '@testing-library/user-event';
+import {SplitPaneLayout} from '@/components/layout/SplitPaneLayout';
+import {DatabaseProvider} from '@/contexts/DatabaseProvider';
+import {QueryHistoryProvider} from '@/contexts/QueryHistoryProvider';
+import {QueryHistoryContext, type QueryHistoryContextType} from '@/contexts/QueryHistoryContext';
+import {DatabaseContext, type DatabaseContextType} from '@/contexts/DatabaseContext';
+import {ConnectionLayoutContext} from '@/contexts/ConnectionLayoutContext';
+import {useConnectionLayout} from '@/hooks/useConnectionLayout';
+import {layoutFromIds, makeSplitView} from '@/utils/connectionLayout';
 import {Editor} from '@/pages/Editor';
+import {EditorProvider} from '@/contexts/EditorProvider';
+import {useEditor} from '@/hooks/useEditor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule, type AutoRefreshSchedule} from '@/utils/autoRefresh';
 import {clearFilterHistory, filterHistoryKey, readFilterHistory} from '@/utils/filterHistory';
@@ -41,6 +53,7 @@ const mocks = vi.hoisted(() => ({
     connectionId: 'connection-1',
     guard: vi.fn().mockResolvedValue(true),
     noop: vi.fn(),
+    alert: vi.fn(),
     location: {state: null, pathname: '/editor', key: 'test'},
     settings: {resultPageSize: 100, csvIncludeHeaders: true},
     capabilities: {schemas: true, sql_dialect: 'postgresql', identifier_quote: '"'} as Record<
@@ -66,35 +79,39 @@ vi.mock('@tauri-apps/api/event', () => ({
     emit: vi.fn(),
 }));
 vi.mock('@/hooks/useDatabase', () => ({
-    useDatabase: () => ({
-        activeConnectionId: mocks.connectionId,
-        activeDriver: mocks.driver,
-        activeSchema: 'public',
-        activeCapabilities: mocks.capabilities,
-        activeDatabaseName: 'test',
-        activeConnectionName: 'Test',
-        connections: [],
-        tables: [],
-        views: [],
-        materializedViews: [],
-        selectedDatabases: [],
-    }),
+    useDatabase: () =>
+        useContext(DatabaseContext) ?? {
+            activeConnectionId: mocks.connectionId,
+            connectionDataMap: {},
+            activeDriver: mocks.driver,
+            activeSchema: 'public',
+            activeCapabilities: mocks.capabilities,
+            activeDatabaseName: 'test',
+            activeConnectionName: 'Test',
+            connections: [],
+            tables: [],
+            views: [],
+            materializedViews: [],
+            selectedDatabases: [],
+            schemaDataMap: {public: {tables: [{name: 'users'}]}},
+        },
 }));
 vi.mock('@/hooks/useDrivers', () => ({useDrivers: () => ({allDrivers: mocks.drivers})}));
 vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: mocks.settings})}));
 vi.mock('@/hooks/useConnectionLayoutContext', () => ({
-    useConnectionLayoutContext: () => ({explorerConnectionId: null}),
+    useConnectionLayoutContext: () =>
+        useContext(ConnectionLayoutContext) ?? {explorerConnectionId: null},
 }));
 vi.mock('@/hooks/useSavedQueries', () => ({
     useSavedQueries: () => ({saveQuery: mocks.noop}),
 }));
 vi.mock('@/hooks/useQueryHistory', () => ({
-    useQueryHistory: () => ({addEntry: mocks.noop}),
+    useQueryHistory: () => useContext(QueryHistoryContext) ?? {addEntry: mocks.noop},
 }));
 vi.mock('@/hooks/useKeybindings', () => ({
     useKeybindings: () => ({matchesShortcut: mocks.noop, isMac: false}),
 }));
-vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.noop})}));
+vi.mock('@/hooks/useAlert', () => ({useAlert: () => ({showAlert: mocks.alert})}));
 vi.mock('@/hooks/useToast', () => ({useToast: () => ({showToast: mocks.noop})}));
 vi.mock('@/hooks/useProductionGuard', () => ({useProductionGuard: () => mocks.guard}));
 vi.mock('@/hooks/useQueryGuards', () => ({
@@ -132,7 +149,13 @@ vi.mock('@/components/modals/ExportProgressModal', () => ({
 }));
 vi.mock('@/components/ui/AiDropdownButton', () => ({AiDropdownButton: () => null}));
 vi.mock('@/components/ui/MultiResultPanel', () => ({MultiResultPanel: () => null}));
-vi.mock('@/components/ui/VisualQueryBuilder', () => ({VisualQueryBuilder: () => null}));
+vi.mock('@/hooks/useTheme', () => ({
+    useTheme: () => ({currentTheme: {colors: {border: {default: 'currentColor'}}}}),
+}));
+vi.mock('@/hooks/useMediaQuery', async (original) => ({
+    ...(await original<typeof import('@/hooks/useMediaQuery')>()),
+    useViewportLayout: () => 'compact',
+}));
 vi.mock('@/components/ui/ContextMenu', () => ({ContextMenu: () => null}));
 vi.mock('@/components/ui/SqlEditorWrapper', () => ({
     SqlEditorWrapper: ({
@@ -333,6 +356,987 @@ function Harness({initialTabs = [initialTab()]}: {initialTabs?: Tab[]}) {
 function executeQueryCalls() {
     return vi.mocked(invoke).mock.calls.filter(([command]) => command === 'execute_query');
 }
+
+describe('visual query keyboard and connection isolation', () => {
+    const split = makeSplitView(layoutFromIds(['Alpha', 'Bravo'], 'vertical'))!;
+    const saved = new Map<string, Tab>();
+    beforeEach(() => {
+        saved.clear();
+        vi.mocked(invoke)
+            .mockReset()
+            .mockImplementation(async (command, args) => {
+                const {connectionId, preferences} = args as {
+                    connectionId: string;
+                    preferences: {tabs: Tab[]};
+                };
+                if (command === 'save_editor_preferences') {
+                    const builder = preferences.tabs.find((tab) => tab.type === 'query_builder');
+                    if (builder) saved.set(connectionId, JSON.parse(JSON.stringify(builder)));
+                }
+                if (command === 'get_columns')
+                    return [{name: `${connectionId}_id`, data_type: 'int'}];
+            });
+    });
+
+    function SplitEditors({table = 'users', database = 'tenant', loaded = true}) {
+        const layout = useConnectionLayout();
+        const connection = (db: string, name: string, ready: boolean) => ({
+            driver: mocks.driver,
+            capabilities: mocks.capabilities,
+            selectedDatabases: [db],
+            nestedDatabaseDataMap: ready
+                ? {
+                      [db]: {
+                          selectedSchemas: ['public', 'sales'],
+                          activeSchema: 'public',
+                          schemaDataMap: {public: {tables: []}, sales: {tables: [{name}]}},
+                      },
+                  }
+                : {},
+        });
+        const Alpha = connection('tenant', 'users', true);
+        const Bravo = connection(database, table, loaded);
+        const root = {
+            activeConnectionId: 'Alpha',
+            connections: [],
+            connectionDataMap: {Alpha, Bravo},
+            nestedDatabaseDataMap: Alpha.nestedDatabaseDataMap,
+        };
+        return (
+            <DatabaseContext.Provider value={root as unknown as DatabaseContextType}>
+                <ConnectionLayoutContext.Provider value={layout}>
+                    <SplitPaneLayout {...split} />
+                </ConnectionLayoutContext.Provider>
+            </DatabaseContext.Provider>
+        );
+    }
+
+    const openBuilders = async () => {
+        await waitFor(() => expect(screen.getAllByTitle('editor.newVisualQuery')).toHaveLength(2));
+        for (const button of screen.getAllByTitle('editor.newVisualQuery')) fireEvent.click(button);
+    };
+    const add = async (pane: number, table: string) => {
+        fireEvent.click(screen.getAllByText('queryBuilder.settings')[pane]);
+        fireEvent.click(screen.getByLabelText('queryBuilder.addTable'));
+        expect(screen.queryAllByRole('option').map((option) => option.textContent)).toEqual([
+            table,
+        ]);
+        fireEvent.click(screen.getByRole('option', {name: table}));
+        await screen.findByText(`t1 · ${table}`);
+        fireEvent.click(screen.getByLabelText('common.close'));
+    };
+
+    it.each(['tenant', 'other'])(
+        'uses the correct nested metadata when Bravo loads %s second',
+        async (database) => {
+            const {rerender} = render(
+                <SplitEditors database={database} table="orders" loaded={false} />,
+            );
+            await openBuilders();
+            fireEvent.click(screen.getAllByText('queryBuilder.settings')[1]);
+            fireEvent.click(screen.getByLabelText('queryBuilder.addTable'));
+            expect.soft(screen.queryAllByRole('option')).toHaveLength(0);
+            fireEvent.click(screen.getByLabelText('common.close'));
+            rerender(<SplitEditors database={database} table="orders" />);
+            await add(1, 'orders');
+            expect(invoke).toHaveBeenCalledWith('get_columns', {
+                connectionId: 'Bravo',
+                database,
+                schema: 'sales',
+                tableName: 'orders',
+            });
+            await add(0, 'users');
+            expect(saved.get('Bravo')?.query).toContain('"sales"."orders"');
+            expect(saved.get('Alpha')?.query).toContain('"sales"."users"');
+        },
+    );
+
+    it.each(['queryBuilder.settings', 'modifyColumn.sqlPreview'])(
+        'keeps Backspace in the focused pane with %s open',
+        async (trigger) => {
+            const user = userEvent.setup();
+            render(<SplitEditors />);
+            await openBuilders();
+            await add(0, 'users');
+            await add(1, 'users');
+            const nodes = ['Alpha', 'Bravo'].map((id) =>
+                screen.getByLabelText(`users.${id}_id`).closest<HTMLElement>('.react-flow__node')!,
+            );
+            for (const node of nodes) {
+                node.focus();
+                await user.keyboard('{Enter}');
+                expect(node).toHaveClass('selected');
+            }
+            for (const pane of [1, 0]) {
+                await user.click(screen.getAllByText(trigger)[pane]);
+                expect(screen.getByLabelText('common.close')).toHaveFocus();
+                await user.keyboard('{Backspace}');
+                await user.click(
+                    trigger === 'queryBuilder.settings'
+                        ? screen.getByText('WHERE')
+                        : screen.getByRole('dialog').querySelector('pre')!,
+                );
+                await user.keyboard('{Backspace}{Escape}');
+                for (const id of ['Alpha', 'Bravo']) {
+                    expect(saved.get(id)).toMatchObject({
+                        connectionId: id,
+                        query: 'SELECT\n  *\nFROM\n  "sales"."users" t1',
+                        flowState: {nodes: [{selected: true}]},
+                    });
+                }
+                for (const node of nodes) expect(node).toHaveClass('selected');
+            }
+            nodes[1].focus();
+            await user.keyboard('{Control>}{Backspace}{/Control}');
+            expect(nodes[1]).toBeInTheDocument();
+            await user.keyboard('{Backspace}');
+            await waitFor(() =>
+                expect(saved.get('Bravo')).toMatchObject({query: '', flowState: {nodes: []}}),
+            );
+            expect(nodes[0]).toBeInTheDocument();
+            expect(saved.get('Alpha')?.query).toContain('"sales"."users"');
+        },
+    );
+
+    it.each(['queryBuilder.settings', 'modifyColumn.sqlPreview'])(
+        'keeps Tab off Console after clicking %s text',
+        async (trigger) => {
+            const user = userEvent.setup();
+            render(
+                <EditorProvider>
+                    <Editor />
+                </EditorProvider>,
+            );
+            await user.click(await screen.findByTitle('editor.newVisualQuery'));
+            await add(0, 'users');
+            const active = screen.getByLabelText('Visual Query');
+            for (const shift of [false, true]) {
+                await user.click(screen.getByText(trigger));
+                const sheet = screen.getByRole('dialog');
+                const text =
+                    trigger === 'queryBuilder.settings'
+                        ? screen.getByText('WHERE')
+                        : sheet.querySelector('pre')!;
+                await user.click(text);
+                if (text.tagName === 'PRE') {
+                    window.getSelection()?.selectAllChildren(text);
+                    expect(window.getSelection()?.toString()).toContain('users');
+                }
+                await user.tab({shift});
+                expect.soft(sheet).toContainElement(document.activeElement);
+                await user.keyboard('{Enter}');
+                expect(active).toHaveAttribute('aria-current', 'true');
+                if (sheet.isConnected) await user.keyboard('{Escape}');
+            }
+        },
+    );
+});
+
+describe('visual query database ownership', () => {
+    const saved = new Map<string, {tabs: Tab[]; active_tab_id: string}>();
+    const columns = [{name: 'id', data_type: 'int'}];
+    let db: DatabaseContextType;
+    let editor: EditorContextType;
+    let history: QueryHistoryContextType;
+    let layout: ReturnType<typeof useConnectionLayout>;
+    let selection: string | string[];
+    let available: string[];
+    let bravoDatabase: string;
+    let salesTable: string | undefined;
+    let execute: () => Promise<QueryResult>;
+    let pendingWrite: Promise<void> | undefined;
+    let flat: boolean;
+    let pending: Promise<typeof columns> | undefined;
+
+    beforeEach(() => {
+        saved.clear();
+        available = ['analytics', 'postgres', 'tenant'];
+        bravoDatabase = 'tenant';
+        salesTable = undefined;
+        execute = async () => initialResult;
+        pendingWrite = undefined;
+        mocks.alert.mockClear();
+        selection = '';
+        flat = false;
+        pending = undefined;
+        vi.mocked(invoke)
+            .mockReset()
+            .mockImplementation(async (command, args) => {
+                const {connectionId, preferences, schema} = (args ?? {}) as {
+                    connectionId: string;
+                    preferences: unknown;
+                    schema: string;
+                };
+                switch (command) {
+                    case 'get_connections':
+                    case 'get_connections_with_groups': {
+                        const connections = ['Alpha', 'Bravo'].map((id) => ({
+                            id,
+                            name: id,
+                            params: {
+                                driver: 'addon',
+                                database: id === 'Alpha' ? selection : [bravoDatabase],
+                            },
+                        }));
+                        return command === 'get_connections'
+                            ? connections
+                            : {connections, groups: []};
+                    }
+                    case 'get_query_history':
+                        return {entries: [], recoveredBackupPath: null};
+                    case 'add_query_history_entry':
+                        await pendingWrite;
+                        return {...args, id: `${connectionId}-entry`};
+                    case 'get_driver_manifest':
+                        return {
+                            id: 'addon',
+                            engine: flat ? 'mysql' : 'postgresql',
+                            capabilities: {
+                                schemas: !flat,
+                                file_based: false,
+                                folder_based: false,
+                                sql_dialect: flat ? 'mysql' : 'postgres',
+                                identifier_quote: flat ? '`' : '"',
+                            },
+                        };
+                    case 'get_available_databases':
+                        return connectionId === 'Bravo' ? [bravoDatabase] : available;
+                    case 'get_schemas':
+                        return ['public', 'sales'];
+                    case 'get_selected_schemas':
+                        return ['public'];
+                    case 'get_tables':
+                        if (salesTable) {
+                            if (schema === 'public') return [];
+                            return [{name: connectionId === 'Bravo' ? salesTable : 'users'}];
+                        }
+                        return [{name: schema === 'sales' ? 'orders' : 'users'}];
+                    case 'get_columns':
+                        if (salesTable) return [{name: `${connectionId}_id`, data_type: 'int'}];
+                        return pending ?? columns;
+                    case 'execute_query':
+                        return execute();
+                    case 'execute_query_batch':
+                        return [{result: await execute()}, {error: 'statement failed'}];
+                    case 'save_editor_preferences':
+                        saved.set(connectionId, JSON.parse(JSON.stringify(preferences)));
+                        return;
+                    case 'load_editor_preferences':
+                        return saved.get(connectionId);
+                    default:
+                        return [];
+                }
+            });
+    });
+
+    function ConnectedEditors({split}: {split: boolean}) {
+        const context = useContext(DatabaseContext)!;
+        const editorContext = useEditor();
+        const queryHistory = useContext(QueryHistoryContext)!;
+        const connections = useConnectionLayout();
+        useLayoutEffect(() => {
+            db = context;
+            editor = editorContext;
+            history = queryHistory;
+            layout = connections;
+        });
+        if (!context.activeConnectionId) return null;
+        return (
+            <ConnectionLayoutContext.Provider value={connections}>
+                {split ? (
+                    connections.splitView && <SplitPaneLayout {...connections.splitView} />
+                ) : (
+                    <Editor />
+                )}
+            </ConnectionLayoutContext.Provider>
+        );
+    }
+
+    function renderEditors(split = false) {
+        return render(
+            <DatabaseProvider>
+                <QueryHistoryProvider>
+                    <EditorProvider>
+                        <ConnectedEditors split={split} />
+                    </EditorProvider>
+                </QueryHistoryProvider>
+            </DatabaseProvider>,
+        );
+    }
+
+    async function mount(split = false) {
+        const view = renderEditors(split);
+        if (split) available = ['analytics', 'postgres'];
+        await act(() => db.loadConnections({ifNeeded: true}));
+        await act(() => db.connect('Alpha'));
+        if (split) {
+            await act(() => db.connect('Bravo', {activate: false}));
+            act(() => {
+                layout.toggleSelection('Alpha', true);
+                layout.toggleSelection('Bravo', true);
+            });
+            act(() => layout.activateSplit('vertical'));
+        }
+        await screen.findAllByTitle('editor.newVisualQuery');
+        return view;
+    }
+    const create = (pane = 0) =>
+        fireEvent.click(screen.getAllByTitle('editor.newVisualQuery')[pane]);
+    const close = () => fireEvent.click(screen.getByLabelText('common.close'));
+    const choose = (name: string, pane = 0) => {
+        fireEvent.click(screen.getAllByText('queryBuilder.settings')[pane]);
+        fireEvent.click(screen.getByLabelText('queryBuilder.addTable'));
+        fireEvent.click(screen.getByRole('option', {name}));
+    };
+    const builder = (connectionId = 'Alpha') => {
+        const preferences = saved.get(connectionId)!;
+        return preferences.tabs.find((tab) => tab.id === preferences.active_tab_id)!;
+    };
+    const columnRequests = () =>
+        vi
+            .mocked(invoke)
+            .mock.calls.filter(([cmd]) => cmd === 'get_columns')
+            .map(([, args]) => args as {database?: string});
+    const run = (pane = 0) =>
+        fireEvent.click(screen.getAllByLabelText('editor.run (Ctrl+Enter)')[pane]);
+    const historyWrites = () =>
+        vi
+            .mocked(invoke)
+            .mock.calls.filter(([cmd]) => cmd === 'add_query_history_entry')
+            .map(([, args]) => args);
+    async function checkRun(database: string | undefined, pane = 0, historyDb = database) {
+        const connectionId = pane ? 'Bravo' : 'Alpha';
+        const tab = builder(connectionId);
+        fireEvent.click(screen.getAllByText('modifyColumn.sqlPreview').at(pane ? -1 : 0)!);
+        const query = screen.getByRole('dialog').querySelector('pre')!.textContent;
+        expect(query).toBe(tab.query);
+        expect(query).toContain('SELECT');
+        close();
+        const count = historyWrites().length;
+        run(pane);
+        await waitFor(() => expect(historyWrites()).toHaveLength(count + 1));
+        const request = executeQueryCalls().at(-1)![1] as {database?: string};
+        expect(request).toMatchObject({connectionId, query, sessionId: tab.id});
+        expect(request.database).toBe(database);
+        expect(historyWrites().at(-1)).toMatchObject({
+            connectionId,
+            sql: query,
+            executionTimeMs: expect.any(Number),
+            status: 'success',
+            rowsAffected: null,
+            error: null,
+            database: historyDb ?? null,
+        });
+        expect(tab.database).toBe(database);
+    }
+
+    const backticks = 'SELECT\n  *\nFROM\n  `public`.`users` t1';
+    const savedBuilder = (query: string) => ({
+        id: 'saved',
+        title: 'Saved query',
+        connectionId: 'Alpha',
+        type: 'query_builder',
+        isEditorOpen: true,
+        query,
+        flowState: {
+            nodes: [
+                {
+                    id: 'users',
+                    type: 'table',
+                    position: {x: 0, y: 0},
+                    data: {
+                        label: 'users',
+                        schema: 'public',
+                        selectedColumns: {},
+                        columns: [{name: 'id', type: 'int'}],
+                    },
+                },
+            ],
+            edges: [],
+        },
+    });
+    const savedQueries = (id: string) =>
+        vi
+            .mocked(invoke)
+            .mock.calls.filter(([cmd]) => cmd === 'save_editor_preferences')
+            .map(([, args]) => {
+                const {preferences} = args as {preferences: {tabs: Tab[]}};
+                return preferences.tabs.find((tab) => tab.id === id)?.query;
+            });
+
+    it.each(['', '\nLIMIT 2'])(
+        'applies the graph over an editor fix made before the manifest arrives (initial suffix %j)',
+        async (suffix) => {
+            flat = true;
+            selection = 'public';
+            const tab = savedBuilder(backticks + suffix);
+            const edited = `${backticks}\nWHERE\n  t1.id = 7`;
+            const manifest = Promise.withResolvers<void>();
+            const invokeDefault = vi.mocked(invoke).getMockImplementation()!;
+            vi.mocked(invoke).mockImplementation(async (command, args) => {
+                if (command === 'load_editor_preferences')
+                    return {tabs: [tab], active_tab_id: tab.id};
+                if (command === 'get_driver_manifest') await manifest.promise;
+                return invokeDefault(command, args);
+            });
+            renderEditors();
+            let connecting!: Promise<void>;
+            await act(async () => {
+                connecting = db.connect('Alpha');
+            });
+            expect(db.activeCapabilities).toBeNull();
+            expect(editor.activeTab?.query).toBe(tab.query);
+            const initial = savedQueries(tab.id);
+            for (const sql of initial) expect(sql).toBe(tab.query);
+
+            // Fix with AI can replace just the SQL, without changing the saved graph.
+            act(() => editor.updateTab(tab.id, {query: edited}));
+            expect(builder().query).toBe(edited);
+            expect(screen.queryByText('toolbar.apply')).toBeNull();
+            await act(async () => {
+                manifest.resolve();
+                await connecting;
+            });
+            expect(screen.getByText('queryBuilder.restoreMismatch')).toBeInTheDocument();
+            fireEvent.click(screen.getByText('modifyColumn.sqlPreview'));
+            expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(edited);
+            close();
+            const writes = savedQueries(tab.id).slice(initial.length);
+            expect(writes.length).toBeGreaterThan(0);
+            for (const sql of writes) expect(sql).toBe(edited);
+
+            fireEvent.click(screen.getByText('toolbar.apply'));
+            expect(screen.queryByText('queryBuilder.restoreMismatch')).toBeNull();
+            expect(editor.activeTab?.query).toBe(backticks);
+            expect(builder()).toMatchObject({
+                id: tab.id,
+                query: backticks,
+                flowState: {...tab.flowState, settings: {limit: ''}},
+            });
+            await checkRun(undefined, 0, 'public');
+        },
+    );
+
+    it.each(['early', 'late', 'hidden', 'matches', 'null discovery', 'reconnect'])(
+        'checks restored SQL against connection metadata before saving (%s)',
+        async (mode) => {
+            selection = 'public';
+            const generic = {sql_dialect: 'generic', identifier_quote: '"', schemas: false};
+            const mysql = {sql_dialect: 'mysql', identifier_quote: '`', schemas: false};
+            const quoted = 'SELECT\n  *\nFROM\n  "public"."users" t1';
+            const hidden = mode === 'hidden';
+            const query = hidden || mode === 'matches' ? backticks : quoted;
+            const expected = hidden || mode === 'null discovery' ? quoted : backticks;
+            const tab = savedBuilder(query);
+            const other = {id: 'other', connectionId: 'Alpha', type: 'console', query: 'SELECT 81'};
+            const preferences = Promise.withResolvers<void>();
+            const manifest = Promise.withResolvers<void>();
+            const discovery = Promise.withResolvers<void>();
+            const invokeDefault = vi.mocked(invoke).getMockImplementation()!;
+            let reconnecting = false;
+            vi.mocked(invoke).mockImplementation(async (command, args) => {
+                if (command === 'load_editor_preferences') {
+                    await preferences.promise;
+                    return {
+                        tabs: hidden ? [other, tab] : [tab],
+                        active_tab_id: hidden ? other.id : tab.id,
+                    };
+                }
+                if (command === 'get_driver_manifest') {
+                    await manifest.promise;
+                    return {
+                        id: 'addon',
+                        connection_metadata: true,
+                        capabilities: hidden ? mysql : generic,
+                    };
+                }
+                if (command === 'get_connection_metadata') {
+                    if (mode === 'reconnect' && !reconnecting) return null;
+                    await discovery.promise;
+                    if (mode === 'null discovery') return null;
+                    return {
+                        capabilities: hidden ? generic : mysql,
+                        type_mappings: {},
+                        data_types: [],
+                    };
+                }
+                return invokeDefault(command, args);
+            });
+
+            renderEditors();
+            if (mode !== 'early') manifest.resolve();
+            if (mode !== 'late') preferences.resolve();
+            if (mode === 'reconnect') {
+                await act(() => db.connect('Alpha'));
+                expect(screen.getByTestId('rf__wrapper')).toBeInTheDocument();
+                reconnecting = true;
+            }
+            let connecting!: Promise<void>;
+            await act(async () => {
+                connecting = db.connect('Alpha');
+            });
+            if (mode === 'early') {
+                expect(builder().query).toBe(query);
+                expect(db.activeCapabilities).toBeNull();
+                await act(async () => manifest.resolve());
+            }
+            expect(db.connectionDataMap.Alpha.isConnecting).toBe(true);
+            expect(db.activeCapabilities?.identifier_quote).toBe(hidden ? '`' : '"');
+            expect(screen.queryByText('toolbar.apply')).toBeNull();
+            await act(async () => {
+                discovery.resolve();
+                await connecting;
+            });
+            if (mode === 'late') await act(async () => preferences.resolve());
+            if (hidden) {
+                expect(builder().query).toBe(other.query);
+                fireEvent.click(screen.getByText(tab.title));
+            }
+            const writes = savedQueries(tab.id);
+            expect(writes.length).toBeGreaterThan(0);
+            for (const sql of writes) expect(sql).toBe(query);
+            if (query !== expected) {
+                expect(screen.getByText('queryBuilder.restoreMismatch')).toBeInTheDocument();
+                fireEvent.click(screen.getByText('toolbar.apply'));
+            }
+            expect(screen.queryByText('queryBuilder.restoreMismatch')).toBeNull();
+            expect(builder().query).toBe(expected);
+            fireEvent.click(screen.getByText('queryBuilder.settings'));
+            fireEvent.change(screen.getByRole('spinbutton', {name: 'LIMIT'}), {
+                target: {value: '5'},
+            });
+            expect(builder().query).toBe(`${expected}\nLIMIT 5`);
+        },
+    );
+
+    it.each([
+        'fresh',
+        'JSON reload',
+        'two tabs',
+        'second schema',
+        'explicit',
+        'split',
+        'single',
+        'array',
+    ])('keeps the metadata, saved graph and Run on the same database (%s)', async (mode) => {
+        if (mode === 'single') selection = 'analytics';
+        if (mode === 'array') selection = ['analytics'];
+        if (mode === 'explicit') {
+            saved.set('Alpha', {
+                tabs: [
+                    {
+                        ...initialTab('explicit', 'Alpha', 'tenant'),
+                        type: 'query_builder',
+                        isEditorOpen: true,
+                        schema: undefined,
+                        activeTable: null,
+                        query: '',
+                    },
+                ],
+                active_tab_id: 'explicit',
+            });
+        }
+        const pane = mode === 'split' ? 1 : 0;
+        const connectionId = pane ? 'Bravo' : 'Alpha';
+        const database =
+            mode === 'single' ? undefined : pane || mode === 'explicit' ? 'tenant' : 'analytics';
+        const schema = mode === 'second schema' ? 'sales' : 'public';
+        const tableName = schema === 'sales' ? 'orders' : 'users';
+        const view = await mount(!!pane);
+        if (mode === 'explicit') {
+            await act(async () => db.loadNestedSchemas('tenant'));
+            await act(async () => db.loadNestedSchemaData('tenant', 'public'));
+        } else create(pane);
+        if (mode === 'second schema')
+            await act(async () =>
+                db.setSelectedSchemasForDatabase('analytics', ['public', schema]),
+            );
+        const scope = {connectionId, schema, ...(database && {database})};
+        expect(invoke).toHaveBeenCalledWith('get_tables', scope);
+        choose(schema === 'sales' ? 'sales.orders' : tableName);
+        await screen.findByText(`t1 · ${tableName}`);
+        expect(invoke).toHaveBeenCalledWith('get_columns', {...scope, tableName});
+        close();
+        const original = builder(connectionId);
+        expect(original.query).toContain(`"${schema}"."${tableName}"`);
+        expect(original.flowState?.nodes).toHaveLength(1);
+        if (mode === 'JSON reload') {
+            view.unmount();
+            selection = ['tenant', 'analytics'];
+            await mount();
+            await screen.findByText('modifyColumn.sqlPreview');
+            await act(async () => db.loadNestedSchemas('analytics'));
+            choose('users');
+            await screen.findByText('t2 · users');
+            expect(columnRequests().at(-1)).toEqual({...scope, tableName});
+            close();
+        } else if (mode === 'two tabs') {
+            await act(async () => db.setSelectedDatabases(['tenant', 'analytics']));
+            await act(async () => db.loadNestedSchemaData('tenant', 'public'));
+            create();
+            choose('users');
+            await screen.findByText('t1 · users');
+            close();
+            await checkRun('tenant');
+            fireEvent.click(screen.getByText('Visual Query'));
+        }
+        expect(builder(connectionId).id).toBe(original.id);
+        if (mode !== 'two tabs')
+            expect(
+                vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === 'set_selected_databases'),
+            ).toBe(false);
+        await checkRun(database, pane);
+        if (pane) {
+            expect(layout.explorerConnectionId).toBe('Bravo');
+            expect(db.activeConnectionId).toBe('Alpha');
+            expect(history.entries).toEqual([]);
+        }
+    });
+
+    it.each([
+        ['analytics', 'users', 'Alpha'],
+        ['tenant', 'users', 'Alpha'],
+        ['analytics', 'orders', 'Alpha'],
+        ['analytics', 'users', 'Bravo'],
+    ])(
+        'records sales tables in the executing pane (Bravo: %s.%s, active: %s)',
+        async (database, table, active) => {
+            bravoDatabase = database;
+            salesTable = table;
+            await mount(true);
+            if (active === 'Bravo') await act(async () => db.switchConnection(active));
+            create(0);
+            create(1);
+            for (const [pane, connectionId, name, target] of [
+                [1, 'Bravo', table, database],
+                [0, 'Alpha', 'users', 'analytics'],
+            ] as const) {
+                await act(() =>
+                    db.setSelectedSchemasForDatabase(target, ['public', 'sales'], connectionId),
+                );
+                choose(name, pane);
+                await screen.findByLabelText(`${name}.${connectionId}_id`);
+                close();
+                expect(invoke).toHaveBeenCalledWith('get_columns', {
+                    connectionId,
+                    database: target,
+                    schema: 'sales',
+                    tableName: name,
+                });
+                expect(builder(connectionId).query).toContain(`"sales"."${name}"`);
+            }
+            await checkRun('analytics', 0);
+            await checkRun(database, 1);
+            expect(db.activeConnectionId).toBe(active);
+            expect(history.entries.map((entry) => entry.id)).toEqual([`${active}-entry`]);
+        },
+    );
+
+    it.each(['error', 'multiple results', 'paused'])(
+        'keeps in-flight runs with Bravo after focus moves (%s)',
+        async (mode) => {
+            await mount(true);
+            create(1);
+            choose('users');
+            await screen.findByText('t1 · users');
+            close();
+            let finish!: () => void;
+            execute = () =>
+                new Promise((resolve, reject) => {
+                    finish = () =>
+                        mode === 'error'
+                            ? reject(new Error('query failed'))
+                            : resolve({...initialResult, additional_results: [initialResult]});
+                });
+            run(1);
+            await waitFor(() => expect(executeQueryCalls()).toHaveLength(1));
+            const query = builder('Bravo').query;
+            expect(executeQueryCalls()[0][1]).toMatchObject({
+                connectionId: 'Bravo',
+                database: 'tenant',
+                query,
+            });
+            create(0);
+            expect(layout.explorerConnectionId).toBe('Alpha');
+            if (mode === 'paused') act(() => history.setPaused(true));
+            await act(async () => finish());
+            if (mode === 'paused') expect(historyWrites()).toHaveLength(0);
+            else
+                expect(historyWrites()).toEqual([
+                    expect.objectContaining({
+                        connectionId: 'Bravo',
+                        database: 'tenant',
+                        sql: query,
+                        status: mode === 'error' ? 'error' : 'success',
+                        error: mode === 'error' ? 'query failed' : null,
+                    }),
+                ]);
+            expect(history.entries).toEqual([]);
+        },
+    );
+
+    it('ignores a late Bravo history response after switching the active connection', async () => {
+        await mount(true);
+        await act(async () => db.switchConnection('Bravo'));
+        create(1);
+        choose('users');
+        await screen.findByText('t1 · users');
+        close();
+        let finish!: () => void;
+        pendingWrite = new Promise((resolve) => {
+            finish = resolve;
+        });
+        await checkRun('tenant', 1);
+        await act(async () => db.switchConnection('Alpha'));
+        await act(async () => finish());
+        expect(db.activeConnectionId).toBe('Alpha');
+        expect(history.entries).toEqual([]);
+    });
+
+    it.each(['statement', 'batch'])(
+        'records split Run All results and %s errors on the batch connection',
+        async (failure) => {
+            const queries = ['SELECT 1', 'SELECT 2'];
+            const tab: Tab = {
+                ...initialTab('script', 'Bravo', 'tenant'),
+                type: 'console',
+                query: queries.join('; '),
+                activeTable: null,
+            };
+            saved.set('Bravo', {tabs: [tab], active_tab_id: tab.id});
+            if (failure === 'batch')
+                execute = async () => {
+                    throw new Error('batch failed');
+                };
+            await mount(true);
+            const runButton = screen.getAllByLabelText('editor.run (Ctrl+Enter)')[1];
+            fireEvent.click(runButton.parentElement!.querySelectorAll('button')[1]);
+            fireEvent.click(screen.getByText('editor.runAll (2)'));
+            await waitFor(() => expect(historyWrites()).toHaveLength(2));
+            const scope = {connectionId: 'Bravo', database: 'tenant'};
+            expect(invoke).toHaveBeenCalledWith(
+                'execute_query_batch',
+                expect.objectContaining({...scope, queries}),
+            );
+            expect(historyWrites()).toEqual(
+                queries.map((sql, index) =>
+                    expect.objectContaining({
+                        ...scope,
+                        sql,
+                        status: failure === 'batch' || index === 1 ? 'error' : 'success',
+                    }),
+                ),
+            );
+            expect(history.entries).toEqual([]);
+        },
+    );
+
+    it('only binds the first successful column request', async () => {
+        await mount();
+        create();
+        let fail!: () => void;
+        pending = new Promise((_, reject) => {
+            fail = () => reject(new Error('offline'));
+        });
+        choose('users');
+        await act(async () => fail());
+        expect(screen.getByRole('alert')).toHaveTextContent('queryBuilder.addFailed');
+        expect(builder().database).toBeUndefined();
+        close();
+        pending = undefined;
+        await act(async () => db.setSelectedDatabases(['tenant', 'analytics']));
+        choose('users');
+        await screen.findByText('t1 · users');
+        close();
+        await checkRun('tenant');
+    });
+
+    it.each(['reorder', 'removed', 'removed after reload'])(
+        'retains the database of a pending request when the selection changes (%s)',
+        async (mode) => {
+            selection = ['analytics', 'tenant'];
+            const view = await mount();
+            create();
+            let resolve!: (result: typeof columns) => void;
+            pending = new Promise((done) => {
+                resolve = done;
+            });
+            choose('users');
+            expect(invoke).toHaveBeenCalledWith('get_columns', {
+                connectionId: 'Alpha',
+                database: 'analytics',
+                schema: 'public',
+                tableName: 'users',
+            });
+            expect(builder().database).toBeUndefined();
+            if (mode !== 'removed after reload')
+                await act(async () =>
+                    db.setSelectedDatabases(
+                        mode === 'removed' ? ['tenant'] : ['tenant', 'analytics'],
+                    ),
+                );
+            close();
+            create();
+            await act(async () => resolve(columns));
+            expect(builder().database).toBeUndefined();
+            expect(builder().query).toBe('');
+            fireEvent.click(screen.getByText('Visual Query'));
+            expect(builder().flowState?.nodes).toHaveLength(1);
+            if (mode === 'reorder') {
+                choose('users');
+                await screen.findByText('t2 · users');
+                expect(columnRequests().map(({database}) => database)).toEqual([
+                    'analytics',
+                    'analytics',
+                ]);
+                close();
+                await checkRun('analytics');
+            } else {
+                if (mode === 'removed after reload') {
+                    view.unmount();
+                    selection = ['tenant'];
+                    await mount();
+                    await screen.findByText('modifyColumn.sqlPreview');
+                }
+                run();
+                await waitFor(() =>
+                    expect(mocks.alert).toHaveBeenCalledWith(expect.stringContaining('analytics'), {
+                        kind: 'warning',
+                    }),
+                );
+                expect(builder().database).toBe('analytics');
+                expect(executeQueryCalls()).toHaveLength(0);
+                expect(historyWrites()).toHaveLength(0);
+            }
+        },
+    );
+
+    it('does not turn a flat cross-database selection into a nested override', async () => {
+        flat = true;
+        selection = ['analytics', 'tenant'];
+        await mount();
+        await act(async () => db.loadDatabaseData('tenant'));
+        create();
+        for (const [index, database] of selection.entries()) {
+            choose(`${database}.users`);
+            await screen.findByText(`t${index + 1} · users`);
+            expect(invoke).toHaveBeenCalledWith('get_columns', {
+                connectionId: 'Alpha',
+                schema: database,
+                tableName: 'users',
+            });
+            close();
+        }
+        expect(builder().query).toContain('`tenant`.`users`');
+        await checkRun(undefined, 0, 'analytics');
+    });
+
+    it('clears the saved query and stops running it when the last table is removed', async () => {
+        await mount();
+        create();
+        choose('users');
+        fireEvent.click(await screen.findByText('t1 · users'));
+        fireEvent.click(screen.getByRole('button', {name: 'common.delete · users'}));
+        close();
+        expect(builder().flowState?.nodes).toHaveLength(0);
+        expect(builder().query).toBe('');
+        run();
+        expect(executeQueryCalls()).toHaveLength(0);
+    });
+});
+
+describe('restored visual queries', () => {
+    function Workspace() {
+        const {activeTab, closeTab, reopenClosedTab} = useEditor();
+        return (
+            <>
+                <button onClick={() => activeTab && closeTab(activeTab.id)}>Close</button>
+                <button onClick={reopenClosedTab}>Reopen</button>
+                <Editor />
+            </>
+        );
+    }
+
+    it.each(['reopen', 'switch connection', 'reload preferences'])(
+        'runs the previewed SQL and retains clauses after a column change (%s)',
+        async (restore) => {
+            mocks.connectionId = 'connection-1';
+            let preferences: unknown;
+            vi.mocked(invoke)
+                .mockReset()
+                .mockImplementation(async (command, args) => {
+                    if (mocks.connectionId === 'connection-1') {
+                        if (command === 'save_editor_preferences') {
+                            preferences = JSON.parse(
+                                JSON.stringify((args as {preferences: unknown}).preferences),
+                            );
+                        }
+                        if (command === 'load_editor_preferences') return preferences;
+                    }
+                    if (command === 'get_columns') return [{name: 'id', data_type: 'int'}];
+                    if (command === 'execute_query') return initialResult;
+                });
+            const app = () => (
+                <EditorProvider>
+                    <Workspace />
+                </EditorProvider>
+            );
+            const {rerender, unmount} = render(app());
+            const click = (label: string) =>
+                fireEvent.click(screen.getByLabelText(label, {selector: 'button'}));
+            const choose = (label: string, name: string) => {
+                click(label);
+                fireEvent.click(screen.getByRole('option', {name}));
+            };
+            fireEvent.click(await screen.findByTitle('editor.newVisualQuery'));
+            fireEvent.click(screen.getByText('queryBuilder.settings'));
+            choose('queryBuilder.addTable', 'users');
+            await screen.findByText('t1 · users');
+            click('toolbar.addFilter');
+            choose('WHERE', 't1.id');
+            choose('queryBuilder.operator', '>');
+            fireEvent.change(screen.getByLabelText('dataGrid.setToValueLabel'), {
+                target: {value: '1'},
+            });
+            click('queryBuilder.addGrouping');
+            choose('GROUP BY', 't1.id');
+            click('queryBuilder.addSorting');
+            choose('ORDER BY', 't1.id');
+            fireEvent.change(screen.getByLabelText('LIMIT'), {target: {value: '2'}});
+            click('common.close');
+            if (restore === 'reopen') {
+                fireEvent.click(screen.getByText('Close'));
+                fireEvent.click(screen.getByText('Reopen'));
+            } else if (restore === 'switch connection') {
+                mocks.connectionId = 'connection-2';
+                rerender(app());
+                await screen.findByTitle('editor.newVisualQuery');
+                mocks.connectionId = 'connection-1';
+                rerender(app());
+            } else {
+                unmount();
+                render(app());
+            }
+            for (const [index, projection] of ['*', 't1.id'].entries()) {
+                if (index === 1) {
+                    fireEvent.click(screen.getByText('queryBuilder.settings'));
+                    fireEvent.click(screen.getByText('t1 · users'));
+                    fireEvent.click(screen.getByRole('checkbox', {name: 't1.id'}));
+                    click('common.close');
+                }
+                fireEvent.click(await screen.findByText('modifyColumn.sqlPreview'));
+                const preview = screen.getByRole('dialog').querySelector('pre')?.textContent;
+                click('common.close');
+                click('editor.run (Ctrl+Enter)');
+                await waitFor(() => expect(executeQueryCalls()).toHaveLength(index + 1));
+                expect(executeQueryCalls().at(-1)?.[1]).toMatchObject({query: preview});
+                expect(preview).toBe(
+                    `SELECT\n  ${projection}\nFROM\n  "public"."users" t1\nWHERE\n  t1.id > 1\nGROUP BY\n  t1.id\nORDER BY\n  t1.id ASC\nLIMIT 2`,
+                );
+            }
+        },
+    );
+});
 
 describe('runToolbarQuery database field', () => {
     beforeEach(() => {

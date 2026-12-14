@@ -1,6 +1,5 @@
-import {useState} from 'react';
+import {useRef, useState} from 'react';
 import type {NotebookCell} from '@/types/notebook';
-import type {CellChartConfig} from '@/types/notebook';
 import {useDatabase} from '@/hooks/useDatabase';
 import {supportsExplain} from '@/utils/driverCapabilities';
 import type {ResolvedQuery} from '@/utils/notebookVariables';
@@ -12,6 +11,7 @@ import {MarkdownCell} from './MarkdownCell';
 import {CellHistoryPanel} from './CellHistoryPanel';
 
 interface NotebookCellWrapperProps {
+    controlsKey?: string | null;
     cell: NotebookCell;
     cells?: NotebookCell[];
     index: number;
@@ -23,6 +23,7 @@ interface NotebookCellWrapperProps {
     onRun: () => void;
     onRunAffected?: () => void;
     isRunBusy?: boolean;
+    runDisabled?: boolean;
     onDuplicate?: () => void;
     canDuplicate?: boolean;
     connectionId: string;
@@ -33,6 +34,7 @@ interface NotebookCellWrapperProps {
     selectedDatabases?: string[];
     onSchemaChange?: (schema: string) => void;
     isDragging?: boolean;
+    compactControls?: boolean;
     dragHandleProps?: {
         onDragStart: (e: React.DragEvent) => void;
         onDragEnd: (e: React.DragEvent) => void;
@@ -40,9 +42,10 @@ interface NotebookCellWrapperProps {
     };
 }
 
-export function NotebookCellWrapper({
+// Only this subtree resets when the tab loses ownership of its actions.
+function CellControls({
     cell,
-    cells,
+    toggleQueryPlan,
     index,
     totalCells,
     onUpdate,
@@ -52,28 +55,19 @@ export function NotebookCellWrapper({
     onRun,
     onRunAffected,
     isRunBusy,
+    runDisabled,
     onDuplicate,
     canDuplicate,
     connectionId,
-    explainQuery,
-    explainError,
     activeSchema,
     selectedDatabases,
     onSchemaChange,
-    isDragging,
+    compactControls,
     dragHandleProps,
-}: NotebookCellWrapperProps) {
+}: NotebookCellWrapperProps & {toggleQueryPlan: () => void}) {
+    const historyTrigger = useRef<HTMLButtonElement>(null);
     const [showHistory, setShowHistory] = useState(false);
     const {getConnectionData} = useDatabase();
-    const toggleQueryPlan = () => onUpdate({isQueryPlanVisible: !cell.isQueryPlanVisible});
-
-    const handleChartConfigChange = (config: CellChartConfig | null) => {
-        onUpdate({chartConfig: config});
-    };
-
-    const handleResultHeightChange = (height: number) => {
-        onUpdate({resultHeight: height});
-    };
 
     const handleRestoreHistory = (entryIndex: number) => {
         const partial = restoreFromHistory(cell, entryIndex);
@@ -84,11 +78,7 @@ export function NotebookCellWrapper({
     };
 
     return (
-        <div
-            className={`bg-base border border-default rounded-lg overflow-hidden transition-opacity ${
-                isDragging ? 'opacity-40' : ''
-            }`}
-        >
+        <>
             <NotebookCellHeader
                 cellType={cell.type}
                 index={index}
@@ -97,6 +87,9 @@ export function NotebookCellWrapper({
                 onMoveUp={onMoveUp}
                 onMoveDown={onMoveDown}
                 onDelete={onDelete}
+                compactControls={compactControls}
+                historyOpen={showHistory}
+                historyTrigger={historyTrigger}
                 onDuplicate={onDuplicate}
                 canDuplicate={canDuplicate}
                 onRun={cell.type === 'sql' ? onRun : undefined}
@@ -104,6 +97,7 @@ export function NotebookCellWrapper({
                     cell.type === 'sql' && cell.content.trim() ? onRunAffected : undefined
                 }
                 isRunBusy={isRunBusy}
+                runDisabled={runDisabled}
                 onTogglePreview={
                     cell.type === 'markdown'
                         ? () => onUpdate({isPreview: !cell.isPreview})
@@ -148,17 +142,43 @@ export function NotebookCellWrapper({
                 <CellHistoryPanel
                     history={cell.history ?? []}
                     onRestore={handleRestoreHistory}
-                    onClose={() => setShowHistory(false)}
+                    onClose={(restoreFocus) => {
+                        setShowHistory(false);
+                        if (restoreFocus) historyTrigger.current?.focus({preventScroll: true});
+                    }}
                 />
             )}
+        </>
+    );
+}
 
+export function NotebookCellWrapper(props: NotebookCellWrapperProps) {
+    const {
+        cell,
+        cells,
+        onUpdate,
+        onRun,
+        connectionId,
+        explainQuery,
+        explainError,
+        activeSchema,
+        isDragging,
+    } = props;
+    const toggleQueryPlan = () => onUpdate({isQueryPlanVisible: !cell.isQueryPlanVisible});
+    return (
+        <div
+            className={`notebook-cell min-w-0 max-w-full bg-base border border-default rounded-lg overflow-hidden transition-opacity ${
+                isDragging ? 'opacity-40' : ''
+            }`}
+        >
+            <CellControls key={props.controlsKey} {...props} toggleQueryPlan={toggleQueryPlan} />
             {!cell.isCollapsed && cell.type === 'sql' ? (
                 <SqlCell
                     cell={cell}
                     onContentChange={(content) => onUpdate({content})}
                     onRun={onRun}
-                    onChartConfigChange={handleChartConfigChange}
-                    onResultHeightChange={handleResultHeightChange}
+                    onChartConfigChange={(chartConfig) => onUpdate({chartConfig})}
+                    onResultHeightChange={(resultHeight) => onUpdate({resultHeight})}
                     onToggleQueryCollapse={() =>
                         onUpdate({isQueryCollapsed: !cell.isQueryCollapsed})
                     }

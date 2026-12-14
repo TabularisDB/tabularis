@@ -73,8 +73,10 @@ export const QueryHistoryProvider = ({children}: {children: ReactNode}) => {
             rowsAffected: number | null,
             error: string | null,
             database?: string | null,
+            executionConnectionId?: string,
         ) => {
-            const connectionId = activeConnectionId;
+            // Split panes share this provider but execute on their own connections.
+            const connectionId = executionConnectionId ?? activeConnectionId;
             if (!connectionId || isPausedRef.current) return;
             try {
                 const entry = await client.call('add_query_history_entry', {

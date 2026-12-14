@@ -2506,6 +2506,12 @@
                 "changed": "已被略過，因為它已編輯、停用或移除。"
             },
             "deleteCell": "刪除儲存格",
+            "deleteCellConfirm": "要刪除第 {{number}} 個儲存格及其輸出嗎？",
+            "moreActions": "更多操作",
+            "saved": "已儲存筆記本。",
+            "saveFailed": "無法儲存筆記本。",
+            "addParameter": "新增參數",
+            "restoreExecution": "還原第 {{number}} 次執行",
             "copySource": "複製原始碼",
             "copiedSource": "原始碼已複製到剪貼簿",
             "copySourceFailed": "無法將儲存格原始碼複製到剪貼簿。",
@@ -2930,7 +2936,25 @@
         "reconnected": "連線已恢復。",
         "reconnectedSessionsReset": "連線已恢復。開啟中的查詢工作階段已重設，未提交的交易已回滾。"
     },
+    "queryBuilder": {
+        "settings": "查詢設定",
+        "restoreMismatch": "此圖無法還原已儲存的 SQL。按一下「應用」將以圖中產生的查詢取代它；若圖為空，將清除已儲存的 SQL。",
+        "addTable": "新增資料表",
+        "addFailed": "無法載入資料表欄位。",
+        "joinType": "聯結類型",
+        "addJoin": "新增聯結",
+        "removeJoin": "移除聯結",
+        "addGrouping": "新增分組",
+        "removeGrouping": "移除分組",
+        "addSorting": "新增排序",
+        "removeSorting": "移除排序",
+        "sortDirection": "排序方向",
+        "operator": "運算子"
+    },
     "erDiagram": {
+        "zoomIn": "放大",
+        "zoomOut": "縮小",
+        "fitView": "顯示完整圖表",
         "title": "ER 圖",
         "enterFullscreen": "全屏",
         "exitFullscreen": "退出全屏",

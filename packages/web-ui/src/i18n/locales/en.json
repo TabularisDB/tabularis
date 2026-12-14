@@ -2535,6 +2535,12 @@
         "changed": "was skipped because it was edited, disabled, or removed."
       },
       "deleteCell": "Delete Cell",
+      "deleteCellConfirm": "Delete cell #{{number}} and its output?",
+      "moreActions": "More actions",
+      "saved": "Notebook saved.",
+      "saveFailed": "Could not save the notebook.",
+      "addParameter": "Add parameter",
+      "restoreExecution": "Restore execution #{{number}}",
       "copySource": "Copy source",
       "copiedSource": "Source copied to clipboard",
       "copySourceFailed": "Couldn't copy the cell source to the clipboard",
@@ -2959,7 +2965,25 @@
     "reconnected": "Connection restored.",
     "reconnectedSessionsReset": "Connection restored. Open query sessions were reset and any uncommitted transaction was rolled back."
   },
+  "queryBuilder": {
+    "settings": "Query settings",
+    "restoreMismatch": "The diagram cannot reproduce the saved SQL. Apply to replace it with the diagram’s query, or clear it if the diagram is empty.",
+    "addTable": "Add table",
+    "addFailed": "Could not load the table columns.",
+    "joinType": "Join type",
+    "addJoin": "Add JOIN",
+    "removeJoin": "Remove JOIN",
+    "addGrouping": "Add grouping",
+    "removeGrouping": "Remove grouping",
+    "addSorting": "Add sorting",
+    "removeSorting": "Remove sorting",
+    "sortDirection": "Sort direction",
+    "operator": "Operator"
+  },
   "erDiagram": {
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "fitView": "Fit diagram",
     "title": "ER Diagram",
     "enterFullscreen": "Fullscreen",
     "exitFullscreen": "Exit Fullscreen",
