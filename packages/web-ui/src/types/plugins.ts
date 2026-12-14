@@ -131,6 +131,8 @@ export interface DriverCapabilities {
     read_only_queries?: boolean;
     /** Implements the lossless `read_rows`, `insert_records` and `release_session` RPCs, so tables can be copied row by row to or from this driver. Requires `sql_dialect: "postgres"`. Defaults to false. */
     table_copy?: boolean;
+    /** Guarantees single-connection atomic transactional batch execution (`execute_transactional_batch`). Defaults to false. */
+    transactional_batch?: boolean;
     /** Offers "Export table to SQL" on table nodes. Defaults to true; non-SQL plugins set false. */
     table_export?: boolean;
     /** Offers "Import table from SQL" on database and schema nodes. Defaults to true; ignored (off) when readonly. */
@@ -322,6 +324,8 @@ export interface ExplainParserManifestEntry {
 
 /** Manifest-level entry for a UI extension slot. */
 export interface UIExtensionManifestEntry {
+    /** Use explorer.view.context-menu.items or explorer.table.context-menu.items
+     * to target the corresponding Explorer object menu. */
     slot: string;
     module: string;
     order?: number;

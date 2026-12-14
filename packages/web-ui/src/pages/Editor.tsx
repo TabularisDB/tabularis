@@ -271,6 +271,7 @@ import {
     type ColumnStatsSupport,
     type PluginColumnStatsFetcher,
 } from '@/utils/columnStats';
+import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
 import {clampTabGap, getAdjacentTabGap} from '@/utils/tabDnd';
 import {getBulkClosedTabIds} from '@/utils/tabPins';
 import {
@@ -974,6 +975,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
+    const activeFilterHistoryScope =
+        isTableTab && activeTab?.connectionId && activeTab.activeTable
+            ? filterHistoryKey(
+                  activeTab.connectionId,
+                  activeTableLayoutDatabase,
+                  activeTabQuerySchema ?? null,
+                  activeTab.activeTable,
+              )
+            : undefined;
     const activePresetsLocation = filterPresetsLocation(
         isMultiDb,
         activeTableLayoutDatabase,
@@ -1656,6 +1666,25 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const originalTab = tabsRef.current.find((t) => t.id === targetTabId);
             if (!originalTab || originalTab.type === 'plugin-workspace') return;
+            // A restored builder may target a database that left the selection.
+            // Its schema-qualified SQL is not safe to replay on the new default.
+            const database = originalTab.database;
+            if (originalTab.type === 'query_builder' && database && activeCapabilities?.schemas) {
+                const available = selectedDatabases.length
+                    ? selectedDatabases.includes(database)
+                    : connections.some(
+                          (conn) =>
+                              conn.id === originalTab.connectionId &&
+                              conn.params.database === database,
+                      );
+                if (!available) {
+                    showAlert(`${t('connectionErrors.db-not-found.summary')}: ${database}`, {
+                        kind: 'warning',
+                    });
+                    onDeclined?.();
+                    return false;
+                }
+            }
             // Any other run clears the tab's pending edits below and its undo
             // history with them. Ask first, before the schedule or the tab is touched.
             const discardsEdits = (tab: Tab) =>
@@ -1944,6 +1973,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 null,
                                 null,
                                 historyDb,
+                                targetConnectionId,
                             );
                         }
                         // Automatic ticks never notify: a background window would get one on
@@ -2066,6 +2096,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             res.pagination?.total_rows ?? null,
                             null,
                             historyDb,
+                            targetConnectionId,
                         );
                     }
                 } catch (err) {
@@ -2109,6 +2140,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             toErrorMessage(err),
                             historyDb,
+                            targetConnectionId,
                         );
                     }
                 } finally {
@@ -2126,6 +2158,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         },
         [
             client,
+            connections,
+            showAlert,
             clearEntryScrollTops,
             activeConnectionId,
             updateTab,
@@ -2243,6 +2277,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             item.error,
                             historyDb,
+                            activeConnectionId,
                         );
                     }
                     if (isCurrentRun()) {
@@ -2265,6 +2300,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         res?.pagination?.total_rows ?? null,
                         null,
                         historyDb,
+                        activeConnectionId,
                     );
                 }
                 if (!isCurrentRun()) return;
@@ -2344,6 +2380,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             message,
                             historyDb,
+                            activeConnectionId,
                         );
                     }
                     if (isCurrentRun()) {
@@ -3799,8 +3836,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 layoutRestoreGenerationRef.current[tabId] =
                     (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
 
-                const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
                 const takeChange = () => {
+                    const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                    if (activeFilterHistoryScope && currentTab && currentTab.id === activeTab?.id) {
+                        if (filter !== (currentTab.filterClause ?? '')) {
+                            recordFilterHistory(activeFilterHistoryScope, 'where', filter);
+                        }
+                        if (sort !== (currentTab.sortClause ?? '')) {
+                            recordFilterHistory(activeFilterHistoryScope, 'sort', sort);
+                        }
+                    }
                     updateTab(tabId, {
                         filterClause: filter,
                         sortClause: sort,
@@ -3859,7 +3904,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
             apply(false);
         },
-        [updateTab, runQuery, rememberTableLayout, activeConnectionId, activeTableLayout],
+        [
+            updateTab,
+            runQuery,
+            rememberTableLayout,
+            activeConnectionId,
+            activeTableLayout,
+            activeFilterHistoryScope,
+            activeTab?.id,
+        ],
     );
 
     const handleToolbarDraftEdit = useCallback(() => {
@@ -7102,6 +7155,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 tab={tab}
                                 updateTab={updateTab}
                                 connectionId={activeConnectionId || ''}
+                                isPaneFocused={
+                                    commandScopeId === undefined ||
+                                    isFocusedPane(explorerConnectionId, activeConnectionId)
+                                }
                                 isActive={isActive}
                             />
                         </div>
@@ -7124,7 +7181,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         className={clsx('relative', isResultsCollapsed && 'flex-1 min-h-0')}
                     >
                         {tab.type === 'query_builder' ? (
-                            <VisualQueryBuilder />
+                            <VisualQueryBuilder tab={tab} isVisible={isVisible} />
                         ) : (
                             <SqlEditorWrapper
                                 height="100%"
@@ -7216,6 +7273,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}
+                            filterHistoryScope={activeFilterHistoryScope}
                             onUpdate={handleToolbarUpdate}
                             onRefresh={handleRefresh}
                             refreshDisabled={

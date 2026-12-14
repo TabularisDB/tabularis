@@ -46,6 +46,16 @@
     "select": "Pilih"
   },
   "toolbar": {
+    "history": {
+      "where": "Riwayat WHERE",
+      "sort": "Riwayat ORDER BY",
+      "search": "Cari riwayat",
+      "whereEmpty": "Belum ada filter dalam riwayat",
+      "whereNoMatches": "Tidak ada filter yang cocok",
+      "sortEmpty": "Belum ada urutan dalam riwayat",
+      "sortNoMatches": "Tidak ada urutan yang cocok",
+      "clear": "Hapus riwayat"
+    },
     "filterPresets": {
       "menu": "Preset filter",
       "empty": "Belum ada preset tersimpan",
@@ -2520,6 +2530,12 @@
         "changed": "dilewati karena diedit, dinonaktifkan, atau dihapus."
       },
       "deleteCell": "Hapus Sel",
+      "deleteCellConfirm": "Hapus sel #{{number}} beserta keluarannya?",
+      "moreActions": "Tindakan lainnya",
+      "saved": "Notebook disimpan.",
+      "saveFailed": "Notebook tidak dapat disimpan.",
+      "addParameter": "Tambahkan parameter",
+      "restoreExecution": "Pulihkan eksekusi #{{number}}",
       "copySource": "Salin sumber",
       "copiedSource": "Sumber disalin ke clipboard",
       "copySourceFailed": "Tidak dapat menyalin sumber sel ke clipboard",
@@ -2943,7 +2959,25 @@
     "reconnected": "Koneksi pulih.",
     "reconnectedSessionsReset": "Koneksi pulih. Sesi kueri yang terbuka diatur ulang dan transaksi yang belum di-commit telah di-rollback."
   },
+  "queryBuilder": {
+    "settings": "Pengaturan kueri",
+    "restoreMismatch": "Diagram tidak dapat menghasilkan kembali SQL yang disimpan. Pilih «Terapkan» untuk menggantinya dengan kueri diagram atau menghapusnya jika diagram kosong.",
+    "addTable": "Tambahkan tabel",
+    "addFailed": "Kolom tabel tidak dapat dimuat.",
+    "joinType": "Jenis JOIN",
+    "addJoin": "Tambahkan JOIN",
+    "removeJoin": "Hapus JOIN",
+    "addGrouping": "Tambahkan pengelompokan",
+    "removeGrouping": "Hapus pengelompokan",
+    "addSorting": "Tambahkan pengurutan",
+    "removeSorting": "Hapus pengurutan",
+    "sortDirection": "Arah pengurutan",
+    "operator": "Operator"
+  },
   "erDiagram": {
+    "zoomIn": "Perbesar",
+    "zoomOut": "Perkecil",
+    "fitView": "Sesuaikan diagram",
     "title": "Diagram ER",
     "enterFullscreen": "Layar Penuh",
     "exitFullscreen": "Keluar dari Layar Penuh",
@@ -3051,7 +3085,7 @@
   "whatsNew": {
     "supportTitle": "Halo, saya Andrea, pembuat Tabularis",
     "supportStarAction": "Beri Bintang di GitHub",
-    "supportDescription": "Saya membuat Tabularis dengan satu tujuan: menjaganya tetap open source selamanya. Jika menurut Anda bermanfaat, donasi kecil sekalipun di GitHub Sponsors membantu saya meluangkan waktu untuk fitur baru dan membuatnya lebih baik untuk semua orang.",
+    "supportDescription": "Dengan mendukung TabularisDB di GitHub, Anda membantu mendanai pengembangan fitur baru dan menjaga agar Tabularis tetap menjadi proyek sumber terbuka.",
     "supportThanks": "Terima kasih telah menjadi bagian dari proyek ini!",
     "supportNeverShow": "Jangan tampilkan lagi",
     "supportHideError": "Tidak dapat menyimpan preferensi Anda. Coba lagi.",
@@ -4177,5 +4211,48 @@
       "title": "Akhiri sesi server?",
       "message": "Akhiri sesi #{{id}} (pengguna: {{user}})? Kueri dan koneksinya saat ini akan ditutup secara paksa."
     }
+  },
+  "testRows": {
+    "contextMenuLabel": "Buat baris uji…",
+    "title": "Buat baris uji",
+    "rowCount": "Jumlah baris",
+    "seedLabel": "Seed (opsional)",
+    "seedPlaceholder": "mis. demo-42",
+    "refreshPreview": "Muat ulang pratinjau",
+    "columnHeader": "Kolom",
+    "generatorHeader": "Generator",
+    "optionsHeader": "Opsi",
+    "nullPercentHeader": "NULL %",
+    "skippedDetail": "Dibuat otomatis atau dilewati",
+    "previewTitle": "Pratinjau ({{count}} baris pertama)",
+    "insertButton": "Sisipkan {{count}} baris",
+    "insertingProgress": "Menyisipkan {{inserted}} / {{total}} baris…",
+    "insertSuccess": "{{count}} baris hasil generator berhasil disisipkan ke {{table}}",
+    "readonlyNotice": "Koneksi ini bersifat baca-saja; baris uji tidak dapat disisipkan.",
+    "emptyForeignKeyParent": "Kolom {{column}} merujuk ke {{table}}, yang saat ini belum memiliki baris.",
+    "noInsertableColumns": "Pilih minimal satu kolom yang tidak dilewati untuk disisipkan.",
+    "cancelledMessage": "Pembuatan baris dibatalkan oleh pengguna",
+    "cancelledRolledBack": "Penyisipan dibatalkan dan transaksi di-rollback.",
+    "kindSkip": "Lewati (default DB)",
+    "kindInteger": "Rentang bilangan bulat",
+    "kindFloat": "Rentang desimal",
+    "kindText": "Teks",
+    "kindEmail": "Email",
+    "kindName": "Nama",
+    "kindUuid": "UUID",
+    "kindDate": "Rentang tanggal",
+    "kindDatetime": "Rentang stempel waktu",
+    "kindBoolean": "Boolean",
+    "kindEnum": "Nilai enum",
+    "kindForeignKey": "Sampel kunci asing",
+    "unsupportedTransactionNotice": "Driver ini tidak menjamin transaksi atomik pada satu koneksi; pembuatan baris uji dinonaktifkan.",
+    "foreignKeySampleError": "Gagal mengambil sampel tabel induk {{table}} untuk kolom {{column}}: {{error}}",
+    "cancelledRollbackFailed": "Penyisipan dibatalkan, tetapi rollback gagal: {{error}}",
+    "minLabel": "Minimum {{column}}",
+    "maxLabel": "Maksimum {{column}}",
+    "minDateLabel": "Tanggal minimum {{column}}",
+    "maxDateLabel": "Tanggal maksimum {{column}}",
+    "enumValuesLabel": "Nilai enum {{column}}",
+    "invalidIntegerRange": "Rentang bilangan bulat untuk kolom {{column}} tidak memuat bilangan bulat."
   }
 }

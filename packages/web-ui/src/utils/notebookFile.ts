@@ -2,6 +2,7 @@ import type {NotebookCell, NotebookFile, NotebookParam} from '@/types/notebook';
 import {generateCellId} from './notebook';
 import {isParamType, normalizeParam, validateParamName} from './notebookParams';
 import {sanitizeKpiConfig} from './notebookKpi';
+import {sanitizeChartConfig} from './notebookChart';
 
 /**
  * A well-formed param from an untrusted notebook file, or null. The name must
@@ -141,6 +142,7 @@ export function deserializeNotebook(
         title: data.title,
         cells: data.cells.map((c) => {
             const cellRaw = c as Record<string, unknown>;
+            const chartConfig = sanitizeChartConfig(cellRaw.chartConfig);
             let id = c.id;
             if (typeof id !== 'string' || !storedIds.has(id) || assignedIds.has(id)) {
                 do {
@@ -148,20 +150,30 @@ export function deserializeNotebook(
                 } while (storedIds.has(id) || assignedIds.has(id));
             }
             assignedIds.add(id);
+            // A `true` visibility flag without a surviving config would leave
+            // the chart section expanded with nothing in it. Without a config
+            // the chart is hidden either way, so only an explicit `false` is
+            // worth keeping.
+            const isChartVisible =
+                typeof cellRaw.isChartVisible !== 'boolean'
+                    ? undefined
+                    : chartConfig !== null || cellRaw.isChartVisible === false
+                      ? cellRaw.isChartVisible
+                      : undefined;
             return {
                 id,
                 type: c.type,
                 content: c.content,
                 name: cellRaw.name as string | undefined,
                 schema: c.schema,
-                chartConfig: (cellRaw.chartConfig as NotebookCell['chartConfig']) ?? null,
+                chartConfig,
                 isParallel: cellRaw.isParallel as boolean | undefined,
                 // Files written before cells could be disabled have no flag: enabled.
                 isDisabled: c.type === 'sql' && cellRaw.isDisabled === true ? true : undefined,
                 isCollapsed: cellRaw.isCollapsed as boolean | undefined,
                 isQueryCollapsed: cellRaw.isQueryCollapsed as boolean | undefined,
                 isResultCollapsed: cellRaw.isResultCollapsed as boolean | undefined,
-                isChartVisible: cellRaw.isChartVisible as boolean | undefined,
+                isChartVisible,
                 kpiConfig: sanitizeKpiConfig(cellRaw.kpiConfig),
                 isKpiVisible:
                     typeof cellRaw.isKpiVisible === 'boolean' ? cellRaw.isKpiVisible : undefined,

@@ -14,6 +14,17 @@ export interface PluginSecretFieldState {
     dirty: boolean;
 }
 
+type ExplorerMenuContext<T extends 'view' | 'table'> = {
+    connectionId: string;
+    driver: string;
+    schema: string | null;
+    database: string | null;
+    objectName: string;
+    objectType: T;
+    /** Dismiss the menu when the action is complete. */
+    onClose: () => void;
+};
+
 /**
  * Typed context shape per slot.
  *
@@ -53,7 +64,8 @@ export type SlotContextMap = {
         driver: string;
         schema: string | null;
     };
-
+    'explorer.view.context-menu.items': ExplorerMenuContext<'view'>;
+    'explorer.table.context-menu.items': ExplorerMenuContext<'table'>;
     'explorer.services': {
         connectionId: string;
         connectionName: string | null;

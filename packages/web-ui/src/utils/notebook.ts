@@ -57,7 +57,14 @@ export function duplicateCell(cell: NotebookCell): NotebookCell {
         ...cell,
         id: generateCellId(),
         chartConfig: chartConfig
-            ? {...chartConfig, valueColumns: [...chartConfig.valueColumns]}
+            ? {
+                  ...chartConfig,
+                  // Defense in depth: a config malformed outside the import
+                  // path must not break duplication.
+                  valueColumns: Array.isArray(chartConfig.valueColumns)
+                      ? [...chartConfig.valueColumns]
+                      : [],
+              }
             : chartConfig,
         kpiConfig: kpiConfig ? {...kpiConfig} : kpiConfig,
         result: null,
