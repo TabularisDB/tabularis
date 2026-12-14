@@ -728,8 +728,18 @@ describe('isReadOnlyQuery', () => {
         expect(isReadOnlyQuery('SELECT $$ insert into $$')).toBe(false);
         expect(isReadOnlyQuery('SELECT [into] FROM t')).toBe(false);
         expect(isReadOnlyQuery('SELECT 1 # into')).toBe(false);
-        // Semicolons and `--` inside bracket identifiers do not split or comment out code.
-        expect(isReadOnlyQuery('SELECT [status--; archived] FROM t')).toBe(true);
+        // Semicolons and `--` inside bracket identifiers do not split or comment out code
+        // when the dialect uses bracket identifiers (or uses a `-- ` space comment).
+        expect(isReadOnlyQuery('SELECT [status-- ; archived] FROM t')).toBe(true);
+        expect(isReadOnlyQuery('SELECT [status--; archived] FROM t', 'sqlite')).toBe(true);
+        expect(isReadOnlyQuery('SELECT [status--; archived] FROM t', 'mssql')).toBe(true);
+        // Under MySQL (and thus unknown-dialect fallback), `--;` has no space after `--`
+        // and does not start a comment, so `;` remains visible as a statement separator.
+        expect(isReadOnlyQuery('SELECT [status--; archived] FROM t')).toBe(false);
+        expect(isReadOnlyQuery('SELECT [status--; archived] FROM t', 'mysql')).toBe(false);
+        expect(isReadOnlyQuery('SELECT 1 --; DELETE FROM t')).toBe(false);
+        expect(isReadOnlyQuery('SELECT 1 --; DELETE FROM t', 'mysql')).toBe(false);
+        expect(isReadOnlyQuery('SELECT 1 --; DELETE FROM t', 'postgres')).toBe(true);
         // Unterminated nested block comment openings run to EOF under nested dialects.
         expect(isReadOnlyQuery('SELECT 1 /* example: SELECT INTO /* note */')).toBe(true);
         expect(isReadOnlyQuery('SELECT 1 /* ; note /* */')).toBe(true);
