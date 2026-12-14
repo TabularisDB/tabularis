@@ -737,8 +737,14 @@ async fn exec_on_sqlite_conn(
     }
 
     // Streaming: `fetch_many` handles both row-returning queries and CTE writes
-    // (`WITH ... INSERT/UPDATE/DELETE`) routed here by `returns_result_set`,
-    // yielding `Either::Left` execution completion counts as well as rows.
+    // (`WITH ... INSERT/UPDATE/DELETE`) routed here by `returns_result_set`.
+    // Only record `Either::Left` `rows_affected()` for write queries so read
+    // statements (`SELECT`, `WITH ... SELECT`) never surface stale `sqlite3_changes()`
+    // left on the connection by an earlier statement.
+    let tracks_affected_rows = crate::ai_activity::classify_query_kind_for_dialect(
+        query,
+        Some(crate::drivers::driver_trait::SqlDialect::Sqlite),
+    ) == "write";
     let start_instant = std::time::Instant::now();
     let mut server_time_ms: Option<f64> = None;
     let mut columns: Vec<String> = Vec::new();
@@ -758,7 +764,9 @@ async fn exec_on_sqlite_conn(
             }
             match result {
                 Ok(sqlx::Either::Left(exec_result)) => {
-                    affected_rows = affected_rows.saturating_add(exec_result.rows_affected());
+                    if tracks_affected_rows {
+                        affected_rows = affected_rows.saturating_add(exec_result.rows_affected());
+                    }
                 }
                 Ok(sqlx::Either::Right(row)) => {
                     if columns.is_empty() {
