@@ -261,14 +261,28 @@ async fn read_only_policies_hold_for_plugins_that_classify_their_own_language() 
     readonly_policy_uses_selected_database(&database_scoped_plugin().await).await;
 
     let mysql = document_store("mysql", true).await;
-    let config = app_config(true, "off");
-    let read = run_query(&config, &mysql, "mysql-compat", READ).await;
-    assert_eq!(read.methods(), ["classify_query", "execute_query"]);
-    assert!(read.result.is_ok());
+    for (mcp_read_only, connection, mode, expected) in [
+        (true, "mysql-compat", "off", "execute_read_only_query"),
+        (false, "mysql-compat-ro", "off", "execute_read_only_query"),
+        (false, "mysql-compat", "writes_only", "execute_query"),
+        (false, "mysql-compat", "off", "execute_query"),
+    ] {
+        let config = app_config(mcp_read_only, mode);
+        let read = run_query(&config, &mysql, connection, READ).await;
+        assert_eq!(
+            read.methods(),
+            ["classify_query", expected],
+            "{connection} {mode}"
+        );
+        assert!(read.result.is_ok());
+        assert!(read.audit.approval_id.is_none());
+    }
 
+    let approved = approver(None);
+    let config = app_config(false, "writes_only");
     let write = run_query(&config, &mysql, "mysql-compat", WRITE).await;
-    assert_eq!(write.methods(), ["classify_query"]);
-    assert!(write.result.is_err());
+    approved.await.unwrap();
+    assert!(write.audit.approval_id.is_some());
 }
 
 /// The MCP read-only mode, on a connection that is itself writable.
@@ -639,6 +653,7 @@ async fn run_in_isolated_storage() {
         ("doc-ro-writes", GUARDED, true, Some(WritesOnly)),
         ("doc-ro-off", GUARDED, true, Some(Off)),
         ("mysql-compat", "mysql", false, None),
+        ("mysql-compat-ro", "mysql", true, None),
     ]
     .into_iter()
     .map(|(id, driver, read_only, mode)| {
@@ -659,7 +674,7 @@ async fn run_in_isolated_storage() {
                 database,
                 read_only,
                 mcp_approval_mode: mode.map(Some),
-                mcp_skip_read_only_transaction: (id == "mysql-compat").then_some(true),
+                mcp_skip_read_only_transaction: (driver == "mysql").then_some(true),
                 ..Default::default()
             }
         })
