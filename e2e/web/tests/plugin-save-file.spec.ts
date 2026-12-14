@@ -59,7 +59,12 @@ test('keeps an Explorer plugin menu open while confirming or cancelling a save',
         process.env.TABULARIS_E2E_RUNTIME_DIR ?? path.resolve(import.meta.dirname, '../.runtime');
     const {id} = await rpc<{id: string}>(page, 'save_connection', {
         name: 'Explorer plugin save',
-        params: {driver: 'sqlite', database: path.join(runtimeDir, 'tabularis-e2e.sqlite')},
+        params: {
+            driver: 'sqlite',
+            database:
+                process.env.TABULARIS_E2E_SQLITE_PATH ||
+                path.join(runtimeDir, 'tabularis-e2e.sqlite'),
+        },
     });
     try {
         await page.goto(`/connections/${id}/editor`);
