@@ -14,6 +14,8 @@ export type SlotName =
     | 'connections.actions'
     | 'explorer.services'
     | 'explorer.connection.actions'
+    | 'explorer.view.context-menu.items'
+    | 'explorer.table.context-menu.items'
     | 'editor.workspace.content'
     | 'settings.plugin.actions'
     | 'settings.plugin.before_settings'
@@ -37,6 +39,8 @@ export const VALID_SLOTS: ReadonlySet<string> = new Set<SlotName>([
     'connections.actions',
     'explorer.services',
     'explorer.connection.actions',
+    'explorer.view.context-menu.items',
+    'explorer.table.context-menu.items',
     'editor.workspace.content',
     'settings.plugin.actions',
     'settings.plugin.before_settings',
@@ -123,6 +127,17 @@ export interface UIExtensionDeclaration {
     api_version?: string;
 }
 
+type ExplorerMenuContext<T extends 'view' | 'table'> = {
+    connectionId: string;
+    driver: string;
+    schema: string | null;
+    database: string | null;
+    objectName: string;
+    objectType: T;
+    /** Dismiss the menu when the action is complete. */
+    onClose: () => void;
+};
+
 /**
  * Required context keys the host must pass for each slot, mirroring
  * `SlotContextMap` in `packages/plugin-api/src/slots.ts`. Values may be null
@@ -160,7 +175,8 @@ export type HostSlotContextRequirements = {
         driver: string | null;
         schema: string | null;
     };
-
+    'explorer.view.context-menu.items': ExplorerMenuContext<'view'>;
+    'explorer.table.context-menu.items': ExplorerMenuContext<'table'>;
     'explorer.services': {
         connectionId: string | null;
         connectionName: string | null;
