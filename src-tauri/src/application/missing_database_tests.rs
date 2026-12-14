@@ -328,3 +328,60 @@ async fn disconnect_drops_the_live_selection_and_uses_the_saved_connection() {
         selection_of(&["app", "analytics"])
     );
 }
+
+fn save_sqlite(runtime: &RuntimeContext, database: &str) {
+    let saved = SavedConnection {
+        id: "conn".into(),
+        name: "Conn".into(),
+        params: ConnectionParams {
+            driver: "sqlite".into(),
+            database: DatabaseSelection::Single(database.to_string()),
+            ..Default::default()
+        },
+        plugin_secret_keys: Vec::new(),
+        group_id: None,
+        sort_order: None,
+        detect_json_in_text_columns: None,
+        appearance: None,
+        tag_ids: None,
+        environment: None,
+        managed: false,
+    };
+    crate::persistence::save_connections_file(
+        &runtime.paths.connections_file(),
+        &ConnectionsFile {
+            connections: vec![saved],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn sqlite_unable_to_open_is_a_missing_database_only_when_the_session_file_is_gone() {
+    let temp = tempfile::tempdir().unwrap();
+    let runtime = runtime_in(temp.path());
+    let orders = temp.path().join("orders.db");
+    std::fs::File::create(&orders).unwrap();
+    let orders = orders.to_string_lossy().into_owned();
+    save_sqlite(&runtime, &orders);
+
+    let attach =
+        "error returned from database: (code: 14) unable to open database: /nonexistent_dir/x.db";
+    let vacuum = "error returned from database: (code: 14) unable to open database: /nonexistent_dir/backup.db";
+    assert_eq!(
+        named_database_blocking(&runtime, "conn", None, attach),
+        None
+    );
+    assert_eq!(
+        named_database_blocking(&runtime, "conn", None, vacuum),
+        None
+    );
+
+    std::fs::remove_file(&orders).unwrap();
+    let gone = "error returned from database: (code: 14) unable to open database file";
+    assert_eq!(
+        named_database_blocking(&runtime, "conn", None, gone),
+        Some(orders)
+    );
+}

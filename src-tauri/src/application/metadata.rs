@@ -113,80 +113,49 @@ pub enum MetadataCommand {
     },
 }
 
-impl MetadataCommand {
-    pub(crate) fn connection_id(&self) -> &str {
-        match self {
-            Self::GetConnectionMetadata { connection_id }
-            | Self::GetAvailableDatabases { connection_id }
-            | Self::GetSchemas { connection_id, .. }
-            | Self::GetTables { connection_id, .. }
-            | Self::GetColumns { connection_id, .. }
-            | Self::GetApproximateRowCount { connection_id, .. }
-            | Self::GetForeignKeys { connection_id, .. }
-            | Self::GetIndexes { connection_id, .. }
-            | Self::GetViews { connection_id, .. }
-            | Self::GetViewColumns { connection_id, .. }
-            | Self::GetMaterializedViews { connection_id, .. }
-            | Self::GetMaterializedViewColumns { connection_id, .. }
-            | Self::GetMaterializedViewDefinition { connection_id, .. }
-            | Self::GetRoutines { connection_id, .. }
-            | Self::GetTriggers { connection_id, .. }
-            | Self::GetSchemaSnapshot { connection_id, .. }
-            | Self::GetSelectedSchemas { connection_id, .. }
-            | Self::SetSelectedSchemas { connection_id, .. }
-            | Self::GetSchemaPreference { connection_id, .. }
-            | Self::SetSchemaPreference { connection_id, .. } => connection_id,
-        }
-    }
-
-    /// Database the command was aimed at, when the caller named one.
-    pub(crate) fn database_hint(&self) -> Option<&str> {
-        let database = match self {
-            Self::GetConnectionMetadata { .. } | Self::GetAvailableDatabases { .. } => None,
-            Self::GetSchemas { database, .. }
-            | Self::GetTables { database, .. }
-            | Self::GetColumns { database, .. }
-            | Self::GetApproximateRowCount { database, .. }
-            | Self::GetForeignKeys { database, .. }
-            | Self::GetIndexes { database, .. }
-            | Self::GetViews { database, .. }
-            | Self::GetViewColumns { database, .. }
-            | Self::GetMaterializedViews { database, .. }
-            | Self::GetMaterializedViewColumns { database, .. }
-            | Self::GetMaterializedViewDefinition { database, .. }
-            | Self::GetRoutines { database, .. }
-            | Self::GetTriggers { database, .. }
-            | Self::GetSchemaSnapshot { database, .. }
-            | Self::GetSelectedSchemas { database, .. }
-            | Self::SetSelectedSchemas { database, .. }
-            | Self::GetSchemaPreference { database, .. }
-            | Self::SetSchemaPreference { database, .. } => database.as_deref(),
-        };
-        database.filter(|name| !name.is_empty())
+async fn note_metadata_failure<T>(
+    runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
+    session_id: Option<Uuid>,
+    connection_id: &str,
+    database: Option<&str>,
+    result: &Result<T, String>,
+) {
+    if let Err(error) = result {
+        super::missing_database::note_driver_failure(
+            runtime,
+            state,
+            session_id,
+            connection_id,
+            database.filter(|name| !name.is_empty()),
+            error,
+        )
+        .await;
     }
 }
 
 pub async fn execute(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     command: MetadataCommand,
 ) -> Result<Value, String> {
     match command {
         MetadataCommand::GetConnectionMetadata { connection_id } => {
-            json(get_connection_metadata(runtime, session_id, &connection_id).await?)
+            json(get_connection_metadata(runtime, state, session_id, &connection_id).await?)
         }
         MetadataCommand::GetAvailableDatabases { connection_id } => {
-            json(get_available_databases(runtime, session_id, &connection_id).await?)
+            json(get_available_databases(runtime, state, session_id, &connection_id).await?)
         }
         MetadataCommand::GetSchemas {
             connection_id,
             database,
-        } => json(get_schemas(runtime, session_id, &connection_id, database).await?),
+        } => json(get_schemas(runtime, state, session_id, &connection_id, database).await?),
         MetadataCommand::GetTables {
             connection_id,
             schema,
             database,
-        } => json(get_tables(runtime, session_id, &connection_id, schema, database).await?),
+        } => json(get_tables(runtime, state, session_id, &connection_id, schema, database).await?),
         MetadataCommand::GetColumns {
             connection_id,
             table_name,
@@ -195,6 +164,7 @@ pub async fn execute(
         } => json(
             get_columns(
                 runtime,
+                state,
                 session_id,
                 &connection_id,
                 table_name,
@@ -211,6 +181,7 @@ pub async fn execute(
         } => json(
             get_approximate_row_count(
                 runtime,
+                state,
                 session_id,
                 &connection_id,
                 table_name,
@@ -227,6 +198,7 @@ pub async fn execute(
         } => json(
             get_foreign_keys(
                 runtime,
+                state,
                 session_id,
                 &connection_id,
                 table_name,
@@ -243,6 +215,7 @@ pub async fn execute(
         } => json(
             get_indexes(
                 runtime,
+                state,
                 session_id,
                 &connection_id,
                 table_name,
@@ -255,7 +228,7 @@ pub async fn execute(
             connection_id,
             schema,
             database,
-        } => json(get_views(runtime, session_id, &connection_id, schema, database).await?),
+        } => json(get_views(runtime, state, session_id, &connection_id, schema, database).await?),
         MetadataCommand::GetViewColumns {
             connection_id,
             view_name,
@@ -264,6 +237,7 @@ pub async fn execute(
         } => json(
             get_view_columns(
                 runtime,
+                state,
                 session_id,
                 &connection_id,
                 view_name,
@@ -277,7 +251,8 @@ pub async fn execute(
             schema,
             database,
         } => json(
-            get_materialized_views(runtime, session_id, &connection_id, schema, database).await?,
+            get_materialized_views(runtime, state, session_id, &connection_id, schema, database)
+                .await?,
         ),
         MetadataCommand::GetMaterializedViewColumns {
             connection_id,
@@ -287,6 +262,7 @@ pub async fn execute(
         } => json(
             get_materialized_view_columns(
                 runtime,
+                state,
                 session_id,
                 &connection_id,
                 view_name,
@@ -303,6 +279,7 @@ pub async fn execute(
         } => json(
             get_materialized_view_definition(
                 runtime,
+                state,
                 session_id,
                 &connection_id,
                 view_name,
@@ -315,19 +292,24 @@ pub async fn execute(
             connection_id,
             schema,
             database,
-        } => json(get_routines(runtime, session_id, &connection_id, schema, database).await?),
+        } => {
+            json(get_routines(runtime, state, session_id, &connection_id, schema, database).await?)
+        }
         MetadataCommand::GetTriggers {
             connection_id,
             schema,
             database,
-        } => json(get_triggers(runtime, session_id, &connection_id, schema, database).await?),
+        } => {
+            json(get_triggers(runtime, state, session_id, &connection_id, schema, database).await?)
+        }
         MetadataCommand::GetSchemaSnapshot {
             connection_id,
             schema,
             database,
-        } => {
-            json(get_schema_snapshot(runtime, session_id, &connection_id, schema, database).await?)
-        }
+        } => json(
+            get_schema_snapshot(runtime, state, session_id, &connection_id, schema, database)
+                .await?,
+        ),
         MetadataCommand::GetSelectedSchemas {
             connection_id,
             database,
@@ -384,25 +366,31 @@ async fn driver_and_params(
 /// `None` so the frontend keeps using their manifest.
 pub async fn get_connection_metadata(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
 ) -> Result<Option<crate::plugins::connection_metadata::ConnectionMetadata>, String> {
-    let driver_id =
-        crate::application::connections::saved_connection_driver(runtime, connection_id)?;
-    let driver = crate::drivers::registry::get_driver(&driver_id)
-        .await
-        .ok_or_else(|| crate::drivers::registry::unsupported_driver_message(&driver_id))?;
-    if !driver.has_connection_metadata() {
-        return Ok(None);
+    let result = async {
+        let driver_id =
+            crate::application::connections::saved_connection_driver(runtime, connection_id)?;
+        let driver = crate::drivers::registry::get_driver(&driver_id)
+            .await
+            .ok_or_else(|| crate::drivers::registry::unsupported_driver_message(&driver_id))?;
+        if !driver.has_connection_metadata() {
+            return Ok(None);
+        }
+        let (driver, _params) = driver_and_params(runtime, session_id, connection_id, None).await?;
+        Ok(Some(
+            crate::plugins::connection_metadata::ConnectionMetadata {
+                capabilities: driver.manifest().capabilities.clone(),
+                data_types: driver.get_data_types(),
+                type_mappings: driver.manifest().type_mappings.clone(),
+            },
+        ))
     }
-    let (driver, _params) = driver_and_params(runtime, session_id, connection_id, None).await?;
-    Ok(Some(
-        crate::plugins::connection_metadata::ConnectionMetadata {
-            capabilities: driver.manifest().capabilities.clone(),
-            data_types: driver.get_data_types(),
-            type_mappings: driver.manifest().type_mappings.clone(),
-        },
-    ))
+    .await;
+    note_metadata_failure(runtime, state, session_id, connection_id, None, &result).await;
+    result
 }
 
 pub async fn get_ai_schema_context(
@@ -446,203 +434,419 @@ pub async fn get_ai_schema_context(
 
 pub async fn get_available_databases(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
 ) -> Result<Vec<String>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, None).await?;
-    driver.get_databases(&params).await
+    let result = async {
+        let (driver, params) = driver_and_params(runtime, session_id, connection_id, None).await?;
+        driver.get_databases(&params).await
+    }
+    .await;
+    note_metadata_failure(runtime, state, session_id, connection_id, None, &result).await;
+    result
 }
 
 pub async fn get_schemas(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     database: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver.get_schemas(&params).await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver.get_schemas(&params).await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_tables(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<TableInfo>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver.get_tables(&params, schema.as_deref()).await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver.get_tables(&params, schema.as_deref()).await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_columns(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     table_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<TableColumn>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver
-        .get_columns(&params, &table_name, schema.as_deref())
-        .await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver
+            .get_columns(&params, &table_name, schema.as_deref())
+            .await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 /// The table's approximate row count from the engine's statistics, or
 /// `None` when the driver has none (#709).
 pub async fn get_approximate_row_count(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     table_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Option<u64>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver
-        .get_approximate_row_count(&params, &table_name, schema.as_deref())
-        .await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver
+            .get_approximate_row_count(&params, &table_name, schema.as_deref())
+            .await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_foreign_keys(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     table_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<ForeignKey>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver
-        .get_foreign_keys(&params, &table_name, schema.as_deref())
-        .await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver
+            .get_foreign_keys(&params, &table_name, schema.as_deref())
+            .await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_indexes(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     table_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<Index>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver
-        .get_indexes(&params, &table_name, schema.as_deref())
-        .await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver
+            .get_indexes(&params, &table_name, schema.as_deref())
+            .await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_views(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<ViewInfo>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver.get_views(&params, schema.as_deref()).await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver.get_views(&params, schema.as_deref()).await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_view_columns(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     view_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<TableColumn>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver
-        .get_view_columns(&params, &view_name, schema.as_deref())
-        .await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver
+            .get_view_columns(&params, &view_name, schema.as_deref())
+            .await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_materialized_views(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<ViewInfo>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver
-        .get_materialized_views(&params, schema.as_deref())
-        .await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver
+            .get_materialized_views(&params, schema.as_deref())
+            .await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_materialized_view_columns(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     view_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<TableColumn>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver
-        .get_materialized_view_columns(&params, &view_name, schema.as_deref())
-        .await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver
+            .get_materialized_view_columns(&params, &view_name, schema.as_deref())
+            .await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_materialized_view_definition(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     view_name: String,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<String, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver
-        .get_materialized_view_definition(&params, &view_name, schema.as_deref())
-        .await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver
+            .get_materialized_view_definition(&params, &view_name, schema.as_deref())
+            .await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_routines(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<RoutineInfo>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver.get_routines(&params, schema.as_deref()).await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver.get_routines(&params, schema.as_deref()).await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_triggers(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<TriggerInfo>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver.get_triggers(&params, schema.as_deref()).await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver.get_triggers(&params, schema.as_deref()).await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub async fn get_schema_snapshot(
     runtime: &RuntimeContext,
+    state: &Arc<crate::runtime::state::ApplicationState>,
     session_id: Option<Uuid>,
     connection_id: &str,
     schema: Option<String>,
     database: Option<String>,
 ) -> Result<Vec<TableSchema>, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, connection_id, database).await?;
-
-    driver.get_schema_snapshot(&params, schema.as_deref()).await
+    let database_hint = database.clone();
+    let result = async {
+        let (driver, params) =
+            driver_and_params(runtime, session_id, connection_id, database).await?;
+        driver.get_schema_snapshot(&params, schema.as_deref()).await
+    }
+    .await;
+    note_metadata_failure(
+        runtime,
+        state,
+        session_id,
+        connection_id,
+        database_hint.as_deref(),
+        &result,
+    )
+    .await;
+    result
 }
 
 pub fn get_selected_schemas(

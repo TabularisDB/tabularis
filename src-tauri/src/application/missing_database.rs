@@ -188,17 +188,45 @@ fn named_database_blocking(
     let crate::drivers::db_error::DbErrorClass::DatabaseNotFound { database } = class else {
         return None;
     };
-    if let Some(name) = database.filter(|name| !name.trim().is_empty()) {
-        return Some(name);
-    }
-    if let Some(name) = explicit_database
+    let name = if let Some(name) = database.filter(|name| !name.trim().is_empty()) {
+        name
+    } else if let Some(name) = explicit_database
         .map(str::trim)
         .filter(|name| !name.is_empty())
     {
-        return Some(name.to_string());
+        name.to_string()
+    } else {
+        let name = saved.params.database.primary().trim().to_string();
+        if name.is_empty() {
+            return None;
+        }
+        name
+    };
+    // SQLite result code 14 means some file could not be opened. ATTACH and
+    // VACUUM INTO report it for a path that is not this session's database,
+    // and the message does not name the session file. Only treat it as a
+    // missing database when that file is actually gone, the same path the
+    // ping stats.
+    if sqlite_session_file_is_still_there(&saved.params.driver, &saved.params.database) {
+        return None;
     }
-    let name = saved.params.database.primary().trim().to_string();
-    (!name.is_empty()).then_some(name)
+    Some(name)
+}
+
+fn sqlite_session_file_is_still_there(
+    driver: &str,
+    selection: &crate::models::DatabaseSelection,
+) -> bool {
+    if !driver.trim().eq_ignore_ascii_case("sqlite") {
+        return false;
+    }
+    let session = selection.primary().trim();
+    match crate::drivers::db_error::sqlite_ping_path(session) {
+        Some(path) => path.exists(),
+        // In-memory databases and `file:` URIs are not a plain path. Code 14
+        // on those sessions is about another file, not a deleted session file.
+        None => true,
+    }
 }
 
 /// Prune or tear down, then tell the UI with `database-dropped`. The UI
