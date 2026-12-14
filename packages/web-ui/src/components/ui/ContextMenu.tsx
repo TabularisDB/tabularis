@@ -41,6 +41,8 @@ interface ContextMenuProps {
     compact?: boolean;
     /** In a compact sheet, restore focus to the opener after keyboard dismissal. */
     onEscape?: () => void;
+    /** Disable when the owner already routes Escape outside the menu by pane. */
+    listenForDocumentEscape?: boolean;
 }
 
 /** Renders a single interactive/label/separator row (no submenu handling). */
@@ -345,18 +347,46 @@ export const ContextMenu = ({
     boundaryRight,
     compact = false,
     onEscape,
+    listenForDocumentEscape = true,
 }: ContextMenuProps) => {
     const menuRef = useRef<HTMLDivElement>(null);
-    const [menuSize, setMenuSize] = useState<{width: number; height: number} | null>(null);
+    const ownedMouseDown = useRef<MouseEvent | null>(null);
+    const [menuSize, setMenuSize] = useState<{
+        width: number;
+        height: number;
+        maxHeight?: number;
+    } | null>(null);
+    const hasChildren = Boolean(children);
 
     useEffect(() => {
         if (compact) {
             menuRef.current?.focus({preventScroll: true});
-        } else if (menuRef.current) {
-            const menuRect = menuRef.current.getBoundingClientRect();
-            setMenuSize({width: menuRect.width, height: menuRect.height});
+            return;
         }
-    }, [compact]);
+        const menu = menuRef.current;
+        if (!menu) return;
+        const measure = () => {
+            if (!hasChildren || !menu.querySelector('[data-slot]')) {
+                const {width, height} = menu.getBoundingClientRect();
+                setMenuSize({width, height});
+                return;
+            }
+            // Layout dimensions exclude the opening animation's scale transform.
+            const {offsetWidth: width, offsetHeight: height} = menu;
+            const available = window.innerHeight - 20;
+            setMenuSize({width, height, maxHeight: height >= available ? available : undefined});
+        };
+        measure();
+        if (!hasChildren) return;
+        // Sandboxed plugin frames report their height after the menu opens.
+        const observer = new ResizeObserver(measure);
+        observer.observe(menu);
+        window.addEventListener('resize', measure);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    }, [compact, hasChildren]);
 
     const position = useMemo(() => {
         if (!menuSize) {
@@ -386,9 +416,8 @@ export const ContextMenu = ({
 
     const handleEscape = useCallback(
         (event: KeyboardEvent | React.KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
             if (compact) {
-                if (event.defaultPrevented) return;
                 event.preventDefault();
                 event.stopPropagation();
             }
@@ -400,29 +429,40 @@ export const ContextMenu = ({
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
-            if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+            const inside =
+                ownedMouseDown.current === event || menuRef.current?.contains(event.target as Node);
+            ownedMouseDown.current = null;
+            if (menuRef.current && !inside) {
                 onClose();
             }
         };
 
         document.addEventListener('mousedown', handleClickOutside);
-        document.addEventListener('keydown', handleEscape);
+        if (listenForDocumentEscape) document.addEventListener('keydown', handleEscape);
 
         return () => {
             document.removeEventListener('mousedown', handleClickOutside);
             document.removeEventListener('keydown', handleEscape);
         };
-    }, [handleEscape, onClose]);
+    }, [handleEscape, listenForDocumentEscape, onClose]);
 
     // Adjust position to keep within viewport
     const style: React.CSSProperties = {
         top: position.top,
         left: position.left,
+        ...(menuSize?.maxHeight !== undefined && {
+            maxHeight: menuSize.maxHeight,
+            overflowY: 'auto',
+        }),
     };
 
     const menu = (
         <div
             ref={menuRef}
+            onMouseDownCapture={(event) => {
+                // React capture also reaches menu-owned dialogs portaled outside the menu DOM.
+                ownedMouseDown.current = event.nativeEvent;
+            }}
             tabIndex={compact ? -1 : undefined}
             // Inline submenus are part of the sheet. Handle Escape before it
             // can reach the grid or global handlers.
@@ -442,7 +482,7 @@ export const ContextMenu = ({
                         item={item}
                         onClose={onClose}
                         openLeft={openSubmenuLeft}
-                        compact={compact}
+                        compact={compact || menuSize?.maxHeight !== undefined}
                     />
                 ) : (
                     <MenuRow key={key} item={item} onClose={onClose} />

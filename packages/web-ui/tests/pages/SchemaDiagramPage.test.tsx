@@ -86,6 +86,45 @@ describe('SchemaDiagramPage schema picker', () => {
         mocks.search = '';
     });
 
+    it('keeps refresh and schema switching available without fullscreen and closes hidden menus', async () => {
+        mocks.search = 'connectionId=conn-1&schema=public';
+        mocks.invokeMock.mockResolvedValue(['public', 'store']);
+        const {container} = render(<SchemaDiagramPage />);
+        const select = await screen.findByRole('button', {name: 'sidebar.schemas'});
+        expect(screen.queryByRole('button', {name: 'erDiagram.enterFullscreen'})).toBeNull();
+        fireEvent.click(screen.getByRole('button', {name: 'sidebar.refresh'}));
+        chooseOption(select, 'store');
+        expect(screen.getByTestId('schema-diagram')).toHaveAttribute('data-refresh', '2');
+        openSelect(select);
+        container.style.display = 'none';
+        await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    });
+
+    it('falls back to the same canvas when the browser rejects fullscreen', async () => {
+        mocks.search = 'connectionId=conn-1';
+        const request = vi.fn().mockRejectedValue(new Error('denied'));
+        Object.defineProperty(document, 'fullscreenEnabled', {configurable: true, value: true});
+        Object.defineProperty(document, 'exitFullscreen', {configurable: true, value: vi.fn()});
+        Object.defineProperty(document.documentElement, 'requestFullscreen', {
+            configurable: true,
+            value: request,
+        });
+        try {
+            render(<SchemaDiagramPage />);
+            const diagram = screen.getByTestId('schema-diagram');
+            fireEvent.click(screen.getByRole('button', {name: 'erDiagram.enterFullscreen'}));
+            await waitFor(() =>
+                expect(screen.queryByRole('button', {name: /Fullscreen/})).toBeNull(),
+            );
+            expect(request).toHaveBeenCalledOnce();
+            expect(screen.getByTestId('schema-diagram')).toBe(diagram);
+        } finally {
+            Reflect.deleteProperty(document, 'fullscreenEnabled');
+            Reflect.deleteProperty(document, 'exitFullscreen');
+            Reflect.deleteProperty(document.documentElement, 'requestFullscreen');
+        }
+    });
+
     it('renders the schema picker for a schema-capable connection and fetches schemas with the database override', async () => {
         // A schema-based multi-db connection carries an explicit `schema` URL param
         // AND a `database` override. The picker fetches get_schemas with the database.
