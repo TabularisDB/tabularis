@@ -46,6 +46,16 @@
     "select": "Seleccionar"
   },
   "toolbar": {
+    "history": {
+      "where": "Historial de WHERE",
+      "sort": "Historial de ORDER BY",
+      "search": "Buscar en el historial",
+      "whereEmpty": "No hay filtros en el historial",
+      "whereNoMatches": "No se encontraron filtros",
+      "sortEmpty": "No hay ordenaciones en el historial",
+      "sortNoMatches": "No se encontraron ordenaciones",
+      "clear": "Borrar historial"
+    },
     "filterPresets": {
       "menu": "Filtros guardados",
       "empty": "No hay filtros guardados",
@@ -1560,6 +1570,10 @@
     "mcpApprovalMode": "Aprobación de consultas MCP",
     "mcpApprovalInherit": "Heredar la configuración global ({{mode}})",
     "mcpApprovalReadOnly": "Esta conexión de solo lectura bloquea las escrituras en todos los modos de aprobación.",
+    "mcpSkipReadOnlyTransaction": "Omitir las transacciones de solo lectura para las consultas de lectura de MCP",
+    "mcpSkipReadOnlyTransactionHelpLabel": "Acerca de omitir las transacciones de solo lectura",
+    "mcpSkipReadOnlyTransactionHelp": "Algunas versiones de Doris y StarRocks rechazan START TRANSACTION READ ONLY. Activa esta opción si tu servidor rechaza esa instrucción.",
+    "mcpSkipReadOnlyTransactionWarning": "Con esta opción activada, MCP omite la transacción de solo lectura para las consultas de lectura. Esta opción no tiene efecto en conexiones de solo lectura ni en el modo de solo lectura de MCP. Las consultas clasificadas como lecturas pueden modificar datos si la cuenta tiene permisos de escritura. Usa una cuenta de base de datos dedicada de solo lectura.",
     "ssmForwardHint": "Se resuelve a {{document}}: reenvía a {{host}}:{{port}} a través del nodo administrado. Cambia la dirección de destino en la pestaña General; un host de bucle invertido significa el propio nodo.",
     "ssmIamHint": "Requiere ssm:StartSession sobre el destino y sobre el documento resuelto.",
     "ssmNotAvailable": "AWS SSM no está disponible para este controlador.",
@@ -2812,6 +2826,7 @@
     "tabCreateTable": "Crear Tabla",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [campos]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "No se puede generar SQL: se desconoce el dialecto de base de datos de esta conexión."
@@ -2943,7 +2958,7 @@
     "dismiss": "Entendido",
     "supportTitle": "Hola, soy Andrea, el creador de Tabularis",
     "supportStarAction": "Dar una estrella en GitHub",
-    "supportDescription": "He creado Tabularis con un objetivo: mantenerlo como proyecto de código abierto para siempre. Si te resulta útil, incluso una pequeña donación en GitHub Sponsors me ayuda a dedicar tiempo a nuevas funciones y a mejorarlo para todos.",
+    "supportDescription": "Al patrocinar a TabularisDB en GitHub, ayudas a financiar nuevas funciones y a mantener Tabularis como proyecto de código abierto.",
     "supportThanks": "¡Gracias por formar parte de este proyecto!",
     "supportNeverShow": "No volver a mostrar",
     "supportHideError": "No se pudo guardar tu preferencia. Inténtalo de nuevo.",

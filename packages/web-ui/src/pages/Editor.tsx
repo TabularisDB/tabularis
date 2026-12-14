@@ -286,6 +286,7 @@ import {
     type ColumnStatsSupport,
     type PluginColumnStatsFetcher,
 } from '@/utils/columnStats';
+import {filterHistoryKey, recordFilterHistory} from '@/utils/filterHistory';
 import {clampTabGap, getAdjacentTabGap} from '@/utils/tabDnd';
 import {getBulkClosedTabIds} from '@/utils/tabPins';
 import {
@@ -1005,6 +1006,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
     const rememberTableLayout = settings.rememberTableLayout !== false;
     const activeTableLayoutDatabase = activeTab?.database ?? activeDatabaseName ?? null;
+    const activeFilterHistoryScope =
+        isTableTab && activeTab?.connectionId && activeTab.activeTable
+            ? filterHistoryKey(
+                  activeTab.connectionId,
+                  activeTableLayoutDatabase,
+                  activeTabQuerySchema ?? null,
+                  activeTab.activeTable,
+              )
+            : undefined;
     const activePresetsLocation = filterPresetsLocation(
         isMultiDb,
         activeTableLayoutDatabase,
@@ -3831,8 +3841,16 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 layoutRestoreGenerationRef.current[tabId] =
                     (layoutRestoreGenerationRef.current[tabId] ?? 0) + 1;
 
-                const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
                 const takeChange = () => {
+                    const currentTab = tabsRef.current.find((tb) => tb.id === tabId);
+                    if (activeFilterHistoryScope && currentTab && currentTab.id === activeTab?.id) {
+                        if (filter !== (currentTab.filterClause ?? '')) {
+                            recordFilterHistory(activeFilterHistoryScope, 'where', filter);
+                        }
+                        if (sort !== (currentTab.sortClause ?? '')) {
+                            recordFilterHistory(activeFilterHistoryScope, 'sort', sort);
+                        }
+                    }
                     updateTab(tabId, {
                         filterClause: filter,
                         sortClause: sort,
@@ -3891,7 +3909,15 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             }
             apply(false);
         },
-        [updateTab, runQuery, rememberTableLayout, activeConnectionId, activeTableLayout],
+        [
+            updateTab,
+            runQuery,
+            rememberTableLayout,
+            activeConnectionId,
+            activeTableLayout,
+            activeFilterHistoryScope,
+            activeTab?.id,
+        ],
     );
 
     const handleToolbarDraftEdit = useCallback(() => {
@@ -7506,6 +7532,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             defaultLimit={settings.resultPageSize || 100}
                             columnMetadata={activeTab?.columnMetadata}
                             tableName={activeTab?.activeTable}
+                            filterHistoryScope={activeFilterHistoryScope}
                             onUpdate={handleToolbarUpdate}
                             onRefresh={handleRefresh}
                             refreshDisabled={
