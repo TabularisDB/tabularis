@@ -877,6 +877,17 @@ describe('notebookVariables named result aliases', () => {
         expect(
             resolveQueryVariables('SELECT cell_1 . n FROM {{sales}}', cells, sqlite).sql,
         ).toMatch(/^WITH cell_1 AS/);
+        // ...also when an output column carries the same name.
+        expect(
+            resolveQueryVariables('SELECT cell_1.n AS cell_1 FROM {{cell_1}}', cells, sqlite).sql,
+        ).toBe('WITH cell_1 AS (\n  SELECT 10 AS "n"\n)\nSELECT cell_1.n AS cell_1 FROM cell_1');
+        expect(
+            resolveQueryVariables('SELECT cell_1.n AS "CELL_1" FROM {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+        // Without a qualifier, an output column of that name still gets a fresh CTE name.
+        expect(
+            resolveQueryVariables('SELECT n AS cell_1 FROM {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
         // The name in a string literal or a comment is text, not a table.
         expect(
             resolveQueryVariables(

@@ -292,7 +292,8 @@ export function variableOptionsForDriver(
 /**
  * Whether `sql` uses `name` as a relation, as a whole word in any case. A
  * column qualifier (`cell_1.id`) names the generated CTE itself and is not a
- * clash; a schema-qualified name (`main.cell_1`) is a real table and is. Text
+ * clash, and with one an alias (`AS cell_1`, an output column) is not either; a
+ * schema-qualified name (`main.cell_1`) is a real table and is. Text
  * in string literals and comments is not SQL and does not count; a quoted
  * identifier (`"cell_1"`, `` `cell_1` ``, `[cell_1]`, as the dialect quotes them) does.
  */
@@ -302,6 +303,8 @@ function nameIsUsed(
     spans: ReadonlyArray<{start: number; end: number}>,
     identifierQuotes: readonly string[],
 ): boolean {
+    let qualified = false;
+    let aliased = false;
     for (const match of sql.matchAll(
         new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_$])`, 'gi'),
     )) {
@@ -309,9 +312,12 @@ function nameIsUsed(
         if (span && !identifierQuotes.some((open) => sql.startsWith(open, span.start))) continue;
         const qualifiedTable = /\.\s*["`[]?$/.test(sql.slice(0, match.index));
         const qualifier = /^["`\]]?\s*\./.test(sql.slice(match.index + name.length));
-        if (qualifiedTable || !qualifier) return true;
+        if (qualifiedTable) return true;
+        if (qualifier) qualified = true;
+        else if (/\bAS\s*["`[]?$/i.test(sql.slice(0, match.index))) aliased = true;
+        else return true;
     }
-    return false;
+    return aliased && !qualified;
 }
 
 export function resolveQueryVariables(
