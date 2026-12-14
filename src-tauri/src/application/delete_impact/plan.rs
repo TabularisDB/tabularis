@@ -225,17 +225,39 @@ fn selected(dialect: &DumpDialect, rows: &[RowIdentity]) -> String {
     conditions.join(" OR ")
 }
 
+/// The identity columns of `rows` when every row names the same ones and
+/// none of its values is `NULL`, as for a primary key. `None` otherwise, for
+/// example for a keyless table whose identity is every column.
+fn non_null_identity(rows: &[RowIdentity]) -> Option<Vec<&String>> {
+    let first = rows.first()?;
+    let mut keys: Vec<&String> = first.keys().collect();
+    keys.sort();
+    let same = rows.iter().all(|row| {
+        row.len() == keys.len()
+            && keys
+                .iter()
+                .all(|key| row.get(*key).is_some_and(|value| !value.is_null()))
+    });
+    (same && !keys.is_empty()).then_some(keys)
+}
+
 /// The read-only query that counts the rows of the last table in `path`
 /// that reference, through every reference of `path` in turn, the selected
 /// rows of `target`. `path[0]` references `target`, and `path[i]` references
 /// the table of `path[i - 1]`. Each step is a correlated `EXISTS`, so the
 /// query is plain SQL every dialect accepts.
+///
+/// With `skip_self`, for a `path` of one reference from `target` to itself, a
+/// row that only references itself is not counted: it is the selected row,
+/// deleted by the same statement. It is honoured only when the selected rows
+/// have a non-`NULL` identity (see [`non_null_identity`]).
 pub fn count_sql(
     dialect: &DumpDialect,
     target_schema: Option<&str>,
     target: &str,
     rows: &[RowIdentity],
     path: &[&Reference],
+    skip_self: bool,
 ) -> String {
     // Level 0 is the target, level i the table of path[i - 1].
     let table_at = |level: usize| {
@@ -249,9 +271,28 @@ pub fn count_sql(
         dialect.table_ref(dialect.scoped_schema(schema), table)
     };
     let mut condition = selected(dialect, rows);
+    let other_row = match non_null_identity(rows) {
+        Some(keys) if skip_self && path.len() == 1 => {
+            // The referencing row is another row than the selected one: some
+            // identity column differs (or is NULL in the referencing row).
+            let differs: Vec<String> = keys
+                .into_iter()
+                .map(|key| {
+                    format!(
+                        "{1} <> {0} OR {1} IS NULL",
+                        column(dialect, 0, key),
+                        column(dialect, 1, key)
+                    )
+                })
+                .collect();
+            format!(" AND ({})", differs.join(" OR "))
+        }
+        _ => String::new(),
+    };
     for level in 1..=path.len() {
+        let extra = if level == 1 { other_row.as_str() } else { "" };
         condition = format!(
-            "EXISTS (SELECT 1 FROM {} {} WHERE {} AND ({condition}))",
+            "EXISTS (SELECT 1 FROM {} {} WHERE {}{extra} AND ({condition}))",
             table_at(level - 1),
             alias(level - 1),
             join(dialect, path[level - 1], level - 1, level),

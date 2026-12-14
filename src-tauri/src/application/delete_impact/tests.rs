@@ -178,6 +178,7 @@ fn renders_a_direct_count_with_an_in_list_for_a_single_key() {
         "authors",
         &[row(&[("id", json!(1))]), row(&[("id", json!(2))])],
         &[&books],
+        false,
     );
     assert_eq!(
         sql,
@@ -197,6 +198,7 @@ fn renders_composite_rows_nulls_and_quotes_in_literals() {
             row(&[("x", json!("b")), ("y", json!(3))]),
         ],
         &[&notes],
+        false,
     );
     assert_eq!(
         sql,
@@ -214,6 +216,7 @@ fn nests_one_exists_per_reference_on_the_path_with_the_plugins_quote() {
         "authors",
         &[row(&[("id", json!(7))])],
         &[&books, &reviews],
+        false,
     );
     assert_eq!(
         sql,
@@ -238,6 +241,7 @@ fn qualifies_tables_with_the_schema_where_the_driver_has_schemas() {
         "authors",
         &[row(&[("id", json!(true))])],
         &[&books],
+        false,
     );
     assert!(
         sql.starts_with("SELECT COUNT(*) FROM \"lib\".\"books\" t1"),
@@ -475,6 +479,72 @@ async fn cascades_stop_at_the_depth_limit_and_say_so() {
     assert_eq!(tables, vec![("b", 1), ("c", 2), ("d", 3)]);
     assert!(impact.limit_reached);
     assert_eq!(impact.max_depth, MAX_DEPTH);
+    db.finish().await;
+}
+
+#[test]
+fn skipping_the_selected_row_itself_compares_every_identity_column() {
+    let staff = reference("staff", &["manager_id"], "staff", &["id"]);
+    let sql = count_sql(
+        &sqlite_dialect(),
+        None,
+        "staff",
+        &[row(&[("id", json!(1))])],
+        &[&staff],
+        true,
+    );
+    assert_eq!(
+        sql,
+        "SELECT COUNT(*) FROM \"staff\" t1 WHERE EXISTS (SELECT 1 FROM \"staff\" t0 WHERE t0.\"id\" = t1.\"manager_id\" AND (t1.\"id\" <> t0.\"id\" OR t1.\"id\" IS NULL) AND (t0.\"id\" IN (1)))"
+    );
+    // A keyless table's identity can hold NULL, which can't tell the rows
+    // apart: every referencing row is counted.
+    let keyless = count_sql(
+        &sqlite_dialect(),
+        None,
+        "staff",
+        &[row(&[("id", json!(1)), ("manager_id", json!(null))])],
+        &[&staff],
+        true,
+    );
+    assert!(!keyless.contains("<>"), "{keyless}");
+}
+
+const SELF_REFERENCE_NO_ACTION: &str = "CREATE TABLE staff (id INTEGER PRIMARY KEY, manager INTEGER REFERENCES staff(id) ON DELETE NO ACTION)";
+
+#[tokio::test]
+async fn a_row_that_only_references_itself_does_not_block_its_own_delete() {
+    let db = Db::new(&[SELF_REFERENCE_NO_ACTION, "INSERT INTO staff VALUES (1, 1)"]).await;
+
+    let impact = db.check("staff", &[1]).await;
+    assert!(
+        !impact.blocked,
+        "the row's reference to itself disappears with it: {:?}",
+        impact.entries
+    );
+    assert!(impact.entries.is_empty(), "{:?}", impact.entries);
+    db.delete("staff", &[1]).await.unwrap();
+    assert_eq!(db.count("staff").await, 0);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_surviving_row_that_references_the_selected_row_still_blocks() {
+    let db = Db::new(&[
+        SELF_REFERENCE_NO_ACTION,
+        "INSERT INTO staff VALUES (1, 1), (2, 1)",
+    ])
+    .await;
+
+    let impact = db.check("staff", &[1]).await;
+    assert!(impact.blocked);
+    let staff = entry(&impact, "staff");
+    assert_eq!(
+        (staff.action, staff.rows, staff.depth),
+        (DeleteAction::Block, 1, 1),
+        "only row 2 survives the delete and references row 1"
+    );
+    assert!(db.delete("staff", &[1]).await.is_err());
     db.finish().await;
 }
 

@@ -16,7 +16,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::drivers::driver_trait::DatabaseDriver;
+use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
 use crate::dump_utils::DumpDialect;
 use crate::models::ConnectionParams;
 use crate::runtime::RuntimeContext;
@@ -162,6 +162,13 @@ async fn check_within(
 
     let dialect = DumpDialect::from_capabilities(&params.driver, capabilities);
     let rule = NameRule::for_dialect(capabilities.sql_dialect);
+    // SQLite and PostgreSQL let a statement delete a row that references
+    // itself through a RESTRICT or NO ACTION key. MySQL's InnoDB refuses it,
+    // and other dialects are not known to allow it.
+    let self_row_never_blocks = matches!(
+        capabilities.sql_dialect,
+        Some(SqlDialect::Sqlite | SqlDialect::Postgres)
+    );
 
     let work = async {
         let Some((references, incomplete)) =
@@ -187,6 +194,7 @@ async fn check_within(
             rule,
             &references,
             direct,
+            self_row_never_blocks,
         )
         .await?;
         impact.incomplete = incomplete;
@@ -253,6 +261,7 @@ async fn count_paths(
     rule: NameRule,
     references: &[Reference],
     direct: Vec<&Reference>,
+    self_row_never_blocks: bool,
 ) -> Result<DeleteImpact, String> {
     let mut impact = DeleteImpact::with_status(DeleteImpactStatus::Checked);
     let mut level: Vec<Vec<&Reference>> = direct.into_iter().map(|r| vec![r]).collect();
@@ -266,7 +275,26 @@ async fn count_paths(
                 break 'levels;
             }
             queries += 1;
-            let sql = count_sql(dialect, schema, &request.table, &request.rows, &path);
+            let last = path[path.len() - 1];
+            // A selected row that references itself is deleted by its own
+            // statement: it is not a cascade, SET NULL or SET DEFAULT target,
+            // and blocks only where the database checks it row by row.
+            let skip_self = path.len() == 1
+                && rule.same(&last.table, &request.table)
+                && rule.same_schema(last.schema.as_deref(), schema)
+                && match last.action {
+                    DeleteAction::Block => self_row_never_blocks,
+                    DeleteAction::Unknown => false,
+                    _ => true,
+                };
+            let sql = count_sql(
+                dialect,
+                schema,
+                &request.table,
+                &request.rows,
+                &path,
+                skip_self,
+            );
             let result = driver
                 .execute_read_only_query(params, &sql, None, 1, schema)
                 .await?;
@@ -274,7 +302,6 @@ async fn count_paths(
             if rows == 0 {
                 continue;
             }
-            let last = path[path.len() - 1];
             let via = match path.len() {
                 1 => request.table.clone(),
                 n => path[n - 2].table.clone(),
