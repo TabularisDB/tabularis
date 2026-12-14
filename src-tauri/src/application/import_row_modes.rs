@@ -2,8 +2,9 @@
 //! rows whose key exists, upsert, or skip them, instead of only inserting.
 //!
 //! The statements follow the driver's declared `sql_dialect`: `ON CONFLICT`
-//! for PostgreSQL and SQLite, `ON DUPLICATE KEY UPDATE` for MySQL when the
-//! key is the table's only unique key, `MERGE` for SQL Server. Any other
+//! for PostgreSQL and SQLite, `ON DUPLICATE KEY UPDATE` for MySQL upserts when
+//! the key is the table's only unique key (MySQL skips insert each missing row
+//! with `INSERT ... WHERE NOT EXISTS`), `MERGE` for SQL Server. Any other
 //! driver, plugin drivers included, gets an `UPDATE` and an `INSERT ...
 //! WHERE NOT EXISTS` per row. Each batch also starts with a count of its rows
 //! whose key already exists, and runs in one transaction, which gives exact
@@ -289,12 +290,15 @@ pub fn write_statements(
                 .join(", ");
             vec![format!("{insert} ON DUPLICATE KEY UPDATE {set}")]
         }
-        (Strategy::OnDuplicateKey, _) => {
-            let first = &batch.columns[batch.key[0]];
-            vec![format!(
-                "{insert} ON DUPLICATE KEY UPDATE {first} = {first}"
-            )]
-        }
+        // `ON DUPLICATE KEY UPDATE` with a no-op assignment still updates the
+        // existing row as far as triggers go: its BEFORE and AFTER UPDATE
+        // triggers run. `INSERT IGNORE` would also turn other errors into
+        // warnings. So Skip inserts each missing row on its own.
+        (Strategy::OnDuplicateKey, _) => batch
+            .rows
+            .iter()
+            .map(|row| batch.insert_if_missing(row, dialect))
+            .collect(),
         (Strategy::Merge, mode) => {
             let on = batch
                 .key

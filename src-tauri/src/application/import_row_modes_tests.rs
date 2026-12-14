@@ -81,7 +81,7 @@ fn on_conflict_upserts_and_skips_on_a_composite_key() {
 }
 
 #[test]
-fn on_duplicate_key_upserts_and_skips() {
+fn on_duplicate_key_upserts_and_skip_inserts_only_missing_rows() {
     let values = "INSERT INTO \"t\" (\"org\", \"code\", \"name\") VALUES (1, 'a', 'Alpha'), (1, 'b', 'Beta')";
     assert_eq!(
         statements(
@@ -99,9 +99,11 @@ fn on_duplicate_key_upserts_and_skips() {
             Strategy::OnDuplicateKey,
             Some(SqlDialect::Mysql)
         ),
-        vec![format!(
-            "{values} ON DUPLICATE KEY UPDATE \"org\" = \"org\""
-        )]
+        vec![
+            "INSERT INTO \"t\" (\"org\", \"code\", \"name\") SELECT 1, 'a', 'Alpha' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM \"t\" WHERE \"org\" = 1 AND \"code\" = 'a')".to_string(),
+            "INSERT INTO \"t\" (\"org\", \"code\", \"name\") SELECT 1, 'b', 'Beta' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM \"t\" WHERE \"org\" = 1 AND \"code\" = 'b')".to_string(),
+        ],
+        "Skip must not touch an existing row: ON DUPLICATE KEY UPDATE runs its UPDATE triggers"
     );
 }
 
