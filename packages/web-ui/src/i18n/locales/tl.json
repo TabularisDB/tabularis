@@ -576,7 +576,7 @@
     "errorTitle": "Nabigo ang Pag-install",
     "clients": "MGA AI CLIENT",
     "manualCommand": "MANUAL NA COMMAND",
-    "manualCommandText": "Patakbuhin ang command na ito sa iyong terminal, pagkatapos ay i-restart ang Claude Code.",
+    "manualCommandText": "Patakbuhin ang command na ito sa iyong terminal, pagkatapos ay i-restart ang {{client}}.",
     "tabs": {
       "setup": "Setup",
       "activity": "Aktibidad",
