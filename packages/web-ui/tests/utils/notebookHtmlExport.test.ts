@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {exportNotebookToHtml} from '@/utils/notebookHtmlExport';
-import {serializeNotebook} from '@/utils/notebookFile';
+import {serializeNotebook, deserializeNotebook} from '@/utils/notebookFile';
 import type {NotebookCell} from '@/types/notebook';
 
 function makeCell(overrides: Partial<NotebookCell> = {}): NotebookCell {
@@ -259,5 +259,250 @@ describe('notebookHtmlExport', () => {
         // Two literal fenced occurrences remain untouched
         const literalMatches = html.match(/\{\{value:cell_1\.total\}\}/g) ?? [];
         expect(literalMatches).toHaveLength(2);
+    });
+
+    describe('chart cells', () => {
+        const chartResult = {
+            columns: ['hour', 'value', 'lower_limit', 'upper_limit'],
+            rows: [
+                ['00:00', 10, 8, 12],
+                ['01:00', 14, 11, 17],
+                ['02:00', 7, 5, 9],
+            ],
+            affected_rows: 0,
+        };
+        const chartConfig = {
+            type: 'line' as const,
+            labelColumn: 'hour',
+            valueColumns: ['value', 'lower_limit', 'upper_limit'],
+        };
+
+        function exportBarWithValueColumn(alias: string): string {
+            return exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {type: 'bar', labelColumn: 'region', valueColumns: [alias]},
+                    result: {
+                        columns: ['region', alias],
+                        rows: [['West', 7]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+        }
+
+        it('should keep the category label when a value column is also named label', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {type: 'bar', labelColumn: 'region', valueColumns: ['label']},
+                    result: {
+                        columns: ['region', 'label'],
+                        rows: [['West', 7]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('height="250"');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+        });
+
+        it('should keep the category label when a value column is also named __chartCategory', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {
+                        type: 'bar',
+                        labelColumn: 'region',
+                        valueColumns: ['__chartCategory'],
+                    },
+                    result: {
+                        columns: ['region', '__chartCategory'],
+                        rows: [['West', 7]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('height="250"');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+        });
+
+        it('should keep the category label and bar when a value column is named __proto__', () => {
+            const html = exportBarWithValueColumn('__proto__');
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('height="250"');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+        });
+
+        it.each([
+            ...Object.getOwnPropertyNames(Object.prototype).filter(
+                (alias) => alias !== '__proto__',
+            ),
+            'prototype',
+            'category',
+            'values',
+        ])('should keep the category label and bar for a value column named %s', (alias) => {
+            const html = exportBarWithValueColumn(alias);
+
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('<rect');
+            expect(html).toContain('<td>7</td>');
+        });
+
+        it('should render a line chart above the result table with the same visibility logic as the report view', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({chartConfig, result: chartResult}),
+            ]);
+            expect(html).toContain('class="cell-chart"');
+            expect(html).toContain(
+                'aria-label="Line chart: hour by value, lower_limit, upper_limit"',
+            );
+            expect(html).toContain('<polyline');
+            expect(html).toContain('<circle');
+            expect(html).toContain('>lower_limit</text>');
+            expect(html.indexOf('<svg')).toBeLessThan(html.indexOf('<table class="result-table">'));
+            expect(html).toContain('<td>10</td>');
+        });
+
+        it('should render bar charts', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({chartConfig: {...chartConfig, type: 'bar'}, result: chartResult}),
+            ]);
+            expect(html).toContain(
+                'aria-label="Bar chart: hour by value, lower_limit, upper_limit"',
+            );
+            expect(html).toContain('<rect');
+        });
+
+        it('should render pie charts with a legend', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {
+                        type: 'pie',
+                        labelColumn: 'hour',
+                        valueColumns: ['value'],
+                    },
+                    result: chartResult,
+                }),
+            ]);
+            expect(html).toContain('aria-label="Pie chart: hour by value"');
+            expect(html).toContain('<path');
+            expect(html).toContain('>00:00 · 32%</text>');
+        });
+
+        it('should not render a chart when isChartVisible is false', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({chartConfig, result: chartResult, isChartVisible: false}),
+            ]);
+            expect(html).not.toContain('<svg');
+            expect(html).toContain('<table class="result-table">');
+        });
+
+        it('should not render a chart without a result or with an unrenderable result', () => {
+            const withoutResult = exportNotebookToHtml('Test', [makeCell({chartConfig})]);
+            const singleColumn = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig,
+                    result: {columns: ['hour'], rows: [['00:00']], affected_rows: 0},
+                }),
+            ]);
+            expect(withoutResult).not.toContain('<svg');
+            expect(singleColumn).not.toContain('<svg');
+        });
+
+        it('should not render a chart with an unknown type kept by import sanitization', () => {
+            const cell = makeCell({
+                chartConfig: {
+                    type: 'treemap',
+                    labelColumn: 'region',
+                    valueColumns: ['total'],
+                } as NotebookCell['chartConfig'],
+                result: {columns: ['region', 'total'], rows: [['West', 7]], affected_rows: 0},
+            });
+
+            const html = exportNotebookToHtml('Test', [cell]);
+
+            expect(html).not.toContain('<svg');
+            expect(html).toContain('<table class="result-table">');
+            expect(html).toContain('<td>West</td>');
+        });
+
+        it('should export the result table of an imported cell whose chart config has no value columns', () => {
+            // The importer accepts a chart config with a label column but no
+            // value columns; exporting such a cell used to throw and abort the
+            // whole notebook export.
+            const file = JSON.stringify({
+                version: 2,
+                title: 'Imported',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                cells: [
+                    {
+                        type: 'sql',
+                        content: 'SELECT region, total FROM sales',
+                        chartConfig: {type: 'bar', labelColumn: 'region'},
+                    },
+                ],
+            });
+            const cell = deserializeNotebook(file).cells[0];
+            cell.result = {columns: ['region', 'total'], rows: [['West', 7]], affected_rows: 0};
+
+            const html = exportNotebookToHtml('Imported', [cell]);
+
+            expect(html).not.toContain('<svg');
+            expect(html).toContain('<table class="result-table">');
+            expect(html).toContain('<th>region</th>');
+            expect(html).toContain('<td>West</td>');
+            expect(html).toContain('<td>7</td>');
+        });
+
+        it('should export a chart when a selected value cannot be coerced', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {type: 'bar', labelColumn: 'region', valueColumns: ['value']},
+                    result: {
+                        columns: ['region', 'value'],
+                        rows: [
+                            ['West', {toString: 1}],
+                            ['East', 5],
+                        ],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+
+            expect(html).toContain('<svg');
+            expect(html).toContain('<rect');
+            expect(html).toContain('>West</text>');
+            expect(html).toContain('<td>{&quot;toString&quot;:1}</td>');
+            expect(html).toContain('<td>5</td>');
+        });
+
+        it('should escape chart labels and keep the file self-contained', () => {
+            const html = exportNotebookToHtml('Test', [
+                makeCell({
+                    chartConfig: {...chartConfig, valueColumns: ['value']},
+                    result: {
+                        columns: ['hour', 'value', 'lower_limit', 'upper_limit'],
+                        rows: [['<script>alert(1)</script>', 3, 1, 5]],
+                        affected_rows: 0,
+                    },
+                }),
+            ]);
+            expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+            expect(html).not.toContain('alert(1)</script>');
+            expect(html).not.toMatch(/<(script|img|iframe)\b/i);
+            expect(html).not.toMatch(/\b(?:src|href)=/i);
+        });
     });
 });

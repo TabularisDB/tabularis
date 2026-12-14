@@ -118,6 +118,10 @@ pub struct DatabaseSqlImportResult {
 /// the command layer supplies a closure that emits a Tauri event.
 pub type BatchProgressFn = dyn Fn(usize, &BatchStatementResult) + Send + Sync;
 
+/// Progress callback invoked after each batch completes inside `execute_transactional_batch`
+/// with `(completed_batches, total_batches)`.
+pub type TransactionalProgressFn = dyn Fn(usize, usize) + Send + Sync;
+
 /// SQL dialect declaration used by the frontend statement splitter
 /// (`packages/web-ui/src/utils/sqlSplitter/`) to pick per-dialect tokenizer rules:
 /// string-literal quoting, identifier quoting (backticks vs brackets),
@@ -332,6 +336,12 @@ pub struct DriverCapabilities {
     /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub table_copy: bool,
+    /// Guarantees single-connection atomic transactional batch execution via
+    /// `execute_transactional_batch`. Built-in SQLite and MySQL support this
+    /// natively; plugins must opt in only when single-connection transaction
+    /// and rollback semantics are guaranteed. Defaults to `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transactional_batch: bool,
     /// Offers "Export table to SQL" on table nodes (#709). `None` (the
     /// manifest omits it) means enabled; non-SQL plugins set `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1074,6 +1084,23 @@ pub trait DatabaseDriver: Send + Sync {
             .execute_batch(params, queries, limit, page, schema, on_progress)
             .await?;
         Ok((results, false))
+    }
+
+    /// Executes `queries` inside a single atomic transaction on one physical
+    /// connection (`BEGIN`/`COMMIT`/`ROLLBACK`), stopping on statement error or
+    /// cooperative `cancel` signal and returning any rollback error explicitly.
+    async fn execute_transactional_batch(
+        &self,
+        _params: &ConnectionParams,
+        _queries: &[String],
+        _schema: Option<&str>,
+        _cancel: &crate::commands::TransactionalCancelSignal,
+        _on_progress: Option<&TransactionalProgressFn>,
+    ) -> Result<crate::models::TransactionalBatchResult, String> {
+        Err(
+            "This driver does not guarantee single-connection transactional batch execution"
+                .to_string(),
+        )
     }
 
     /// Roll back and release any connection pinned to `session_id`.
