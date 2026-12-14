@@ -1778,7 +1778,7 @@ describe('DataGrid column selection', () => {
         });
     });
 
-    const renderGrid = (onSort = vi.fn(), sortClause?: string) => {
+    const renderGrid = (onSort = vi.fn(), sortClause?: string, transposed = false) => {
         const utils = render(
             <DataGrid
                 columns={columns}
@@ -1788,6 +1788,7 @@ describe('DataGrid column selection', () => {
                 sortClause={sortClause}
                 onSort={onSort}
                 readonly
+                transposed={transposed}
             />,
         );
         return {...utils, onSort};
@@ -1854,23 +1855,32 @@ describe('DataGrid column selection', () => {
         expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
     });
 
-    it('focuses a sort button by logical column identity', () => {
-        const ref = createRef<DataGridCommandTarget>();
-        render(
-            <DataGrid
-                ref={ref}
-                columns={columns}
-                data={data}
-                selectedRows={new Set()}
-                onSort={vi.fn()}
-                readonly
-            />,
-        );
-        expect(ref.current?.focusSortButton(1, 'name')).toBe(true);
-        expect(screen.getAllByLabelText('dataGrid.sortByAsc')[1]).toHaveFocus();
-        expect(ref.current?.focusSortButton(1, 'id')).toBe(false);
-        expect(screen.getAllByLabelText('dataGrid.sortByAsc')[1]).toHaveFocus();
-    });
+    it.each([false, true])(
+        'focuses a sort button by logical column identity (transposed=%s)',
+        (transposed) => {
+            const ref = createRef<DataGridCommandTarget>();
+            const {container} = render(
+                <DataGrid
+                    ref={ref}
+                    columns={columns}
+                    data={data}
+                    selectedRows={new Set()}
+                    onSort={vi.fn()}
+                    readonly
+                    transposed={transposed}
+                />,
+            );
+            // Address the button by its logical result column, not by screen
+            // position: transposed render order is not the header order.
+            const nameButton = container.querySelector<HTMLButtonElement>(
+                'button[data-sort-column-index="1"]',
+            )!;
+            expect(ref.current?.focusSortButton(1, 'name')).toBe(true);
+            expect(nameButton).toHaveFocus();
+            expect(ref.current?.focusSortButton(1, 'id')).toBe(false);
+            expect(nameButton).toHaveFocus();
+        },
+    );
 
     it('does not activate the parent header for unrelated keys in a nested control', () => {
         const {container, onSort} = renderGrid();
@@ -1882,30 +1892,47 @@ describe('DataGrid column selection', () => {
         expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
     });
 
-    it('shows accessible numeric priorities when multiple columns are sorted', () => {
-        const {container} = renderGrid(vi.fn(), 'id ASC, name DESC');
-        const priorityButtons = container.querySelectorAll(
-            'button[aria-label*="dataGrid.sortPriority"]',
-        );
+    it.each([false, true])(
+        'shows accessible numeric priorities when multiple columns are sorted (transposed=%s)',
+        (transposed) => {
+            const {container} = renderGrid(vi.fn(), 'id ASC, name DESC', transposed);
+            const priorityButtons = container.querySelectorAll(
+                'button[aria-label*="dataGrid.sortPriority"]',
+            );
 
-        expect(priorityButtons).toHaveLength(2);
-        expect(priorityButtons[0]).toHaveAttribute(
-            'aria-label',
-            expect.stringContaining('dataGrid.sortPriority'),
-        );
-        expect(priorityButtons[0].querySelector('span[aria-hidden="true"]')).toHaveTextContent('1');
-        expect(priorityButtons[1].querySelector('span[aria-hidden="true"]')).toHaveTextContent('2');
-    });
+            expect(priorityButtons).toHaveLength(2);
+            // Resolve each badge by its logical result column, never by screen
+            // order: the transposed layout renders fields as rows.
+            const idButton = container.querySelector<HTMLButtonElement>(
+                'button[data-sort-column-index="0"]',
+            )!;
+            const nameButton = container.querySelector<HTMLButtonElement>(
+                'button[data-sort-column-index="1"]',
+            )!;
+            expect(idButton).toHaveAttribute(
+                'aria-label',
+                expect.stringContaining('dataGrid.sortPriority'),
+            );
+            expect(idButton.querySelector('span[aria-hidden="true"]')).toHaveTextContent('1');
+            expect(nameButton.querySelector('span[aria-hidden="true"]')).toHaveTextContent('2');
+        },
+    );
 
-    it('uses the ORDER BY position for a column after an opaque expression', () => {
-        const {container} = renderGrid(vi.fn(), "COALESCE(name, '') ASC, id DESC");
-        const priorityButtons = container.querySelectorAll(
-            'button[aria-label*="dataGrid.sortPriority"]',
-        );
+    it.each([false, true])(
+        'uses the ORDER BY position for a column after an opaque expression (transposed=%s)',
+        (transposed) => {
+            const {container} = renderGrid(vi.fn(), "COALESCE(name, '') ASC, id DESC", transposed);
+            const priorityButtons = container.querySelectorAll(
+                'button[aria-label*="dataGrid.sortPriority"]',
+            );
 
-        expect(priorityButtons).toHaveLength(1);
-        expect(priorityButtons[0].querySelector('span[aria-hidden="true"]')).toHaveTextContent('2');
-    });
+            expect(priorityButtons).toHaveLength(1);
+            const idButton = container.querySelector<HTMLButtonElement>(
+                'button[data-sort-column-index="0"]',
+            )!;
+            expect(idButton.querySelector('span[aria-hidden="true"]')).toHaveTextContent('2');
+        },
+    );
 
     it('does not show a priority badge for a single sort key and keeps its action label', () => {
         const {container} = renderGrid(vi.fn(), 'id ASC');

@@ -46,6 +46,16 @@
     "select": "선택"
   },
   "toolbar": {
+    "history": {
+      "where": "WHERE 기록",
+      "sort": "ORDER BY 기록",
+      "search": "기록 검색",
+      "whereEmpty": "필터 기록이 없습니다",
+      "whereNoMatches": "일치하는 필터가 없습니다",
+      "sortEmpty": "정렬 기록이 없습니다",
+      "sortNoMatches": "일치하는 정렬이 없습니다",
+      "clear": "기록 지우기"
+    },
     "filterPresets": {
       "menu": "필터 프리셋",
       "empty": "저장된 프리셋이 없습니다",
@@ -1475,6 +1485,10 @@
     "mcpApprovalMode": "MCP 쿼리 승인",
     "mcpApprovalInherit": "전역 설정 상속 ({{mode}})",
     "mcpApprovalReadOnly": "이 읽기 전용 연결에서는 승인 모드와 관계없이 쓰기 작업이 차단됩니다.",
+    "mcpSkipReadOnlyTransaction": "MCP 읽기 쿼리에서 읽기 전용 트랜잭션 건너뛰기",
+    "mcpSkipReadOnlyTransactionHelpLabel": "읽기 전용 트랜잭션 건너뛰기 안내",
+    "mcpSkipReadOnlyTransactionHelp": "일부 Doris 및 StarRocks 버전은 START TRANSACTION READ ONLY를 거부합니다. 서버가 이 구문을 거부하면 이 옵션을 켜세요.",
+    "mcpSkipReadOnlyTransactionWarning": "이 옵션을 켜면 MCP는 읽기 쿼리의 읽기 전용 트랜잭션을 건너뜁니다. 읽기 전용 연결이나 MCP 읽기 전용 모드에서는 이 옵션이 적용되지 않습니다. 계정에 쓰기 권한이 있으면 읽기로 분류된 쿼리도 데이터를 변경할 수 있습니다. 읽기 전용 데이터베이스 계정을 별도로 사용하세요.",
     "ssmForwardHint": "{{document}}(으)로 확인됩니다. 관리형 노드를 통해 {{host}}:{{port}}(으)로 전달합니다. 대상 주소는 일반 탭에서 변경하세요. 루프백 호스트는 노드 자체를 의미합니다.",
     "ssmIamHint": "대상과 확인된 문서에 대한 ssm:StartSession 권한이 필요합니다.",
     "ssmNotAvailable": "이 드라이버에서는 AWS SSM을 사용할 수 없습니다.",
@@ -2760,6 +2774,7 @@
     "tabCreateTable": "테이블 생성",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [필드]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "SQL을 생성할 수 없습니다: 이 연결의 데이터베이스 방언을 알 수 없습니다."
@@ -2931,7 +2946,7 @@
   "whatsNew": {
     "supportTitle": "안녕하세요, Tabularis를 만든 Andrea입니다",
     "supportStarAction": "GitHub에서 스타 남기기",
-    "supportDescription": "영원히 오픈 소스로 유지하겠다는 목표로 Tabularis를 만들었습니다. 유용하게 사용하고 계신다면 GitHub Sponsors를 통한 작은 후원도 새로운 기능 개발에 시간을 들이고 모두를 위해 개선하는 데 큰 힘이 됩니다.",
+    "supportDescription": "GitHub에서 TabularisDB를 후원하면 새 기능 개발을 지원하고 Tabularis를 오픈 소스로 유지하는 데 도움이 됩니다.",
     "supportThanks": "이 프로젝트와 함께해 주셔서 감사합니다!",
     "supportNeverShow": "다시 표시하지 않기",
     "supportHideError": "설정을 저장하지 못했습니다. 다시 시도해 주세요.",

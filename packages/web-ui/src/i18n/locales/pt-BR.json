@@ -46,6 +46,16 @@
     "select": "Selecionar"
   },
   "toolbar": {
+    "history": {
+      "where": "Histórico de WHERE",
+      "sort": "Histórico de ORDER BY",
+      "search": "Buscar no histórico",
+      "whereEmpty": "Nenhum filtro no histórico",
+      "whereNoMatches": "Nenhum filtro encontrado",
+      "sortEmpty": "Nenhuma ordenação no histórico",
+      "sortNoMatches": "Nenhuma ordenação encontrada",
+      "clear": "Limpar histórico"
+    },
     "filterPresets": {
       "menu": "Predefinições de filtro",
       "empty": "Nenhuma predefinição salva",
@@ -1577,6 +1587,10 @@
     "mcpApprovalMode": "Aprovação de consultas MCP",
     "mcpApprovalInherit": "Herdar configuração global ({{mode}})",
     "mcpApprovalReadOnly": "Esta conexão somente leitura bloqueia gravações em todos os modos de aprovação.",
+    "mcpSkipReadOnlyTransaction": "Ignorar transações somente leitura nas consultas de leitura do MCP",
+    "mcpSkipReadOnlyTransactionHelpLabel": "Sobre ignorar transações somente leitura",
+    "mcpSkipReadOnlyTransactionHelp": "Algumas versões do Doris e do StarRocks rejeitam START TRANSACTION READ ONLY. Ative esta opção se o seu servidor rejeitar esse comando.",
+    "mcpSkipReadOnlyTransactionWarning": "Com esta opção ativada, o MCP ignora a transação somente leitura nas consultas de leitura. Esta opção não tem efeito em conexões somente leitura nem no modo somente leitura do MCP. Consultas classificadas como leituras podem modificar dados se a conta tiver permissões de escrita. Use uma conta de banco de dados dedicada com acesso somente para leitura.",
     "ssmForwardHint": "Resolve para {{document}}: encaminha para {{host}}:{{port}} através do nó gerenciado. Altere o endereço de destino na aba Geral; um host de loopback significa o próprio nó.",
     "ssmIamHint": "Requer ssm:StartSession no destino e no documento resolvido.",
     "ssmNotAvailable": "O AWS SSM não está disponível para este driver.",
@@ -2871,6 +2885,7 @@
     "tabCreateTable": "Criar Tabela",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [campos]",
+    "tabInsert": "Inserir",
     "tabUpdate": "Atualizar",
     "tabDelete": "Excluir",
     "unknownDialect": "Não foi possível gerar o SQL: o dialeto do banco de dados desta conexão é desconhecido."
@@ -3042,7 +3057,7 @@
   "whatsNew": {
     "supportTitle": "Olá, sou Andrea, o criador do Tabularis",
     "supportStarAction": "Dar uma estrela no GitHub",
-    "supportDescription": "Criei o Tabularis com um objetivo: mantê-lo com código aberto para sempre. Se ele é útil para você, até uma pequena doação no GitHub Sponsors me ajuda a dedicar tempo a novos recursos e a melhorá-lo para todos.",
+    "supportDescription": "Ao patrocinar o TabularisDB no GitHub, você ajuda a financiar novos recursos e a manter o Tabularis como um projeto de código aberto.",
     "supportThanks": "Obrigado por fazer parte deste projeto!",
     "supportNeverShow": "Nunca mais mostrar",
     "supportHideError": "Não foi possível salvar sua preferência. Tente novamente.",

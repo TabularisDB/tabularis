@@ -46,6 +46,16 @@
     "select": "選択"
   },
   "toolbar": {
+    "history": {
+      "where": "WHERE の履歴",
+      "sort": "ORDER BY の履歴",
+      "search": "履歴を検索",
+      "whereEmpty": "フィルターの履歴はありません",
+      "whereNoMatches": "一致するフィルターはありません",
+      "sortEmpty": "並べ替えの履歴はありません",
+      "sortNoMatches": "一致する並べ替えはありません",
+      "clear": "履歴を削除"
+    },
     "filterPresets": {
       "menu": "フィルタープリセット",
       "empty": "保存済みのプリセットはありません",
@@ -1540,6 +1550,10 @@
     "mcpApprovalMode": "MCP クエリの承認",
     "mcpApprovalInherit": "グローバル設定を継承（{{mode}}）",
     "mcpApprovalReadOnly": "この読み取り専用接続では、承認モードにかかわらず書き込みがブロックされます。",
+    "mcpSkipReadOnlyTransaction": "MCP の読み取りクエリで読み取り専用トランザクションを省略する",
+    "mcpSkipReadOnlyTransactionHelpLabel": "読み取り専用トランザクションの省略について",
+    "mcpSkipReadOnlyTransactionHelp": "Doris および StarRocks の一部のバージョンでは START TRANSACTION READ ONLY が拒否されます。サーバーがこの文を拒否する場合は、このオプションを有効にしてください。",
+    "mcpSkipReadOnlyTransactionWarning": "このオプションを有効にすると、MCP は読み取りクエリで読み取り専用トランザクションを省略します。読み取り専用の接続や MCP の読み取り専用モードでは、このオプションは無効です。アカウントに書き込み権限がある場合、読み取りに分類されたクエリでもデータを変更できる場合があります。読み取り専用のデータベースアカウントを別途用意してください。",
     "ssmForwardHint": "{{document}} に解決されます。マネージドノード経由で {{host}}:{{port}} に転送します。転送先アドレスは「一般」タブで変更します。ループバックホストはノード自身を意味します。",
     "ssmIamHint": "対象と解決されたドキュメントに対する ssm:StartSession 権限が必要です。",
     "ssmNotAvailable": "AWS SSM はこのドライバーでは利用できません。",
@@ -2823,6 +2837,7 @@
     "tabCreateTable": "テーブル作成",
     "tabSelectAll": "SELECT *",
     "tabSelectFields": "SELECT [フィールド]",
+    "tabInsert": "INSERT",
     "tabUpdate": "UPDATE",
     "tabDelete": "DELETE",
     "unknownDialect": "SQL を生成できません: この接続のデータベース方言が不明です。"
@@ -2994,7 +3009,7 @@
   "whatsNew": {
     "supportTitle": "こんにちは、Tabularisの生みの親、Andreaです",
     "supportStarAction": "GitHubでスターを付ける",
-    "supportDescription": "いつまでもオープンソースで提供し続けることを目標に、Tabularisを作りました。お役に立てているなら、GitHub Sponsorsでの少額のご寄付でも、新機能の開発に時間を充て、すべての人のために改善を続ける力になります。",
+    "supportDescription": "GitHub で TabularisDB をスポンサーとして支援していただくと、新機能の開発と Tabularis のオープンソースとしての継続に役立ちます。",
     "supportThanks": "このプロジェクトに参加してくださり、ありがとうございます！",
     "supportNeverShow": "今後表示しない",
     "supportHideError": "設定を保存できませんでした。もう一度お試しください。",

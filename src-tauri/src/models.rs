@@ -223,6 +223,9 @@ pub struct ConnectionParams {
         skip_serializing_if = "Option::is_none"
     )]
     pub mcp_approval_mode: Option<Option<McpApprovalMode>>,
+    /// MySQL compatibility opt-in. Omit on update to preserve, or send false to clear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_skip_read_only_transaction: Option<bool>,
     pub host: Option<String>,
     pub port: Option<u16>,
     /// Absolute path of the Unix socket the database listens on, at the
@@ -398,10 +401,17 @@ pub struct ConnectionParams {
 impl ConnectionParams {
     pub(crate) fn strip_host_policy_for_plugin(&mut self) {
         self.mcp_approval_mode = None;
+        self.mcp_skip_read_only_transaction = None;
     }
 
     pub(crate) fn normalize_saved_approval(&mut self) {
         self.mcp_approval_mode = self.mcp_approval_mode.flatten().map(Some);
+    }
+
+    pub(crate) fn normalize_saved_mcp_read_only_transaction(&mut self) {
+        self.mcp_skip_read_only_transaction = (self.driver == "mysql"
+            && self.mcp_skip_read_only_transaction == Some(true))
+        .then_some(true);
     }
 
     /// The configured Unix socket path: trimmed and non-empty. Where it is
