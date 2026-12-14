@@ -352,6 +352,28 @@ describe('notebook utils', () => {
             expect(duplicateCell(ranSqlCell({chartConfig})).chartConfig).toBe(chartConfig);
         });
 
+        it('copies a chart configuration without sharing the value columns', () => {
+            const source = ranSqlCell({
+                chartConfig: {type: 'bar', labelColumn: 'a', valueColumns: ['b']},
+            });
+            const copy = duplicateCell(source);
+            expect(copy.chartConfig).toEqual(source.chartConfig);
+            expect(copy.chartConfig).not.toBe(source.chartConfig);
+            expect(copy.chartConfig?.valueColumns).not.toBe(source.chartConfig?.valueColumns);
+        });
+
+        it('does not throw when duplicating a chart configuration with a malformed value columns', () => {
+            const source = ranSqlCell({
+                chartConfig: {type: 'bar', labelColumn: 'a'} as NotebookCell['chartConfig'],
+            });
+            const copy = duplicateCell(source);
+            expect(copy.chartConfig).toMatchObject({
+                type: 'bar',
+                labelColumn: 'a',
+                valueColumns: [],
+            });
+        });
+
         it('starts a Markdown copy expanded and in edit mode', () => {
             const source = makeCell({
                 id: 'notes',
