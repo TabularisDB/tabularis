@@ -101,6 +101,7 @@ interface DialectLexOptions {
     nestedBlockComments: boolean;
     bracketIdentifiers: boolean;
     hashComments: boolean;
+    lineCommentRequiresSpace: boolean;
     eStrings?: boolean;
     unterminatedNestedAsComment?: boolean;
 }
@@ -111,6 +112,7 @@ export type SqlAnalysisDialect =
 const MYSQL_LEX_OPTIONS: DialectLexOptions = {
     backslashEscapes: true,
     hashComments: true,
+    lineCommentRequiresSpace: true,
     nestedBlockComments: false,
     bracketIdentifiers: false,
 };
@@ -118,6 +120,7 @@ const MYSQL_LEX_OPTIONS: DialectLexOptions = {
 const MYSQL_STANDARD_LEX_OPTIONS: DialectLexOptions = {
     backslashEscapes: false,
     hashComments: true,
+    lineCommentRequiresSpace: true,
     nestedBlockComments: false,
     bracketIdentifiers: false,
 };
@@ -125,6 +128,7 @@ const MYSQL_STANDARD_LEX_OPTIONS: DialectLexOptions = {
 const POSTGRES_LEX_OPTIONS: DialectLexOptions = {
     backslashEscapes: false,
     hashComments: false,
+    lineCommentRequiresSpace: false,
     nestedBlockComments: true,
     bracketIdentifiers: false,
     eStrings: true,
@@ -133,6 +137,7 @@ const POSTGRES_LEX_OPTIONS: DialectLexOptions = {
 const SQLITE_LEX_OPTIONS: DialectLexOptions = {
     backslashEscapes: false,
     hashComments: false,
+    lineCommentRequiresSpace: false,
     nestedBlockComments: false,
     bracketIdentifiers: true,
 };
@@ -140,6 +145,7 @@ const SQLITE_LEX_OPTIONS: DialectLexOptions = {
 const MSSQL_LEX_OPTIONS: DialectLexOptions = {
     backslashEscapes: false,
     hashComments: false,
+    lineCommentRequiresSpace: false,
     nestedBlockComments: true,
     bracketIdentifiers: true,
 };
@@ -157,6 +163,7 @@ const DANGEROUS_DIALECT_LEX_OPTIONS: readonly DialectLexOptions[] = [
     {
         backslashEscapes: true,
         hashComments: false,
+        lineCommentRequiresSpace: false,
         nestedBlockComments: true,
         bracketIdentifiers: true,
         eStrings: true,
@@ -173,6 +180,7 @@ const READ_ONLY_DIALECT_LEX_OPTIONS: readonly DialectLexOptions[] = [
     {
         backslashEscapes: false,
         hashComments: true,
+        lineCommentRequiresSpace: false,
         nestedBlockComments: true,
         bracketIdentifiers: true,
         eStrings: true,
@@ -181,6 +189,7 @@ const READ_ONLY_DIALECT_LEX_OPTIONS: readonly DialectLexOptions[] = [
     {
         backslashEscapes: true,
         hashComments: true,
+        lineCommentRequiresSpace: false,
         nestedBlockComments: true,
         bracketIdentifiers: true,
         eStrings: true,
@@ -214,6 +223,7 @@ function profilesFromSqlSyntax(syntax: SqlSyntax): readonly DialectLexOptions[] 
     const base: DialectLexOptions = {
         backslashEscapes: singleBackslash,
         hashComments: options.hashComments,
+        lineCommentRequiresSpace: options.lineCommentRequiresSpace,
         nestedBlockComments: options.nestedBlockComments,
         bracketIdentifiers,
         eStrings: options.eString,
@@ -343,6 +353,13 @@ const stripCommentsAndLiterals = (sql: string, opts: DialectLexOptions): string 
     while (i < sql.length) {
         const ch = sql[i];
         if (ch === '-' && sql[i + 1] === '-') {
+            if (opts.lineCommentRequiresSpace) {
+                const after = sql[i + 2];
+                if (after !== undefined && !/\s/.test(after)) {
+                    i++;
+                    continue;
+                }
+            }
             const nl = sql.indexOf('\n', i + 2);
             emitReplacement(nl === -1 ? sql.length : nl, ' ');
         } else if (opts.hashComments && ch === '#') {

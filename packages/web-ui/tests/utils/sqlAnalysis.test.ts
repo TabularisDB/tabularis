@@ -800,5 +800,37 @@ describe('isReadOnlyQuery', () => {
         const hashCommentSql = "SELECT 1 # 'unclosed quote\n; DELETE FROM t -- '";
         expect(isReadOnlyQuery(hashCommentSql)).toBe(false);
         expect(isReadOnlyQuery(hashCommentSql, {sql_dialect: 'mysql'})).toBe(false);
+
+        // MySQL requires whitespace after `--` before treating it as a line comment,
+        // so `n--1` stays arithmetic subtraction while `-- ` starts a real comment.
+        expect(
+            classifyDangerousQuery('UPDATE counter SET n = n--1 WHERE id = 1', {
+                sql_dialect: 'mysql',
+            }),
+        ).toBeNull();
+        expect(
+            classifyDangerousQuery('UPDATE counter SET n = n--1 WHERE id = 1', 'mysql'),
+        ).toBeNull();
+        expect(
+            classifyDangerousQuery('UPDATE counter SET n = n--1 -- comment\nWHERE id = 1', {
+                sql_dialect: 'mysql',
+            }),
+        ).toBeNull();
+        expect(
+            classifyDangerousQuery('UPDATE counter SET n = n--1 -- WHERE id = 1', {
+                sql_dialect: 'mysql',
+            }),
+        ).toBe('no-where');
+        expect(
+            classifyDangerousQuery('UPDATE counter SET n = n--1 WHERE id = 1', {
+                sql_dialect: 'generic',
+                sql_syntax: {line_comment_requires_space: true},
+            }),
+        ).toBeNull();
+        expect(
+            classifyDangerousQuery('UPDATE counter SET n = n--1 WHERE id = 1', {
+                sql_dialect: 'postgres',
+            }),
+        ).toBe('no-where');
     });
 });
