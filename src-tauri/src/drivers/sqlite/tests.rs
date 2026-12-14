@@ -1124,4 +1124,50 @@ mod query_timeout {
         assert_eq!(result.completed_batches, 1);
         assert_eq!(result.affected_rows, Some(2));
     }
+
+    #[tokio::test]
+    async fn transactional_batch_reports_actual_affected_rows_for_cte_inserts() {
+        let (params, _file) = setup_test_db().await;
+        super::super::execute_query(
+            &params,
+            "CREATE TABLE cte_items (id INTEGER PRIMARY KEY, code TEXT UNIQUE ON CONFLICT IGNORE)",
+            None,
+            1,
+        )
+        .await
+        .expect("create cte_items");
+
+        let signal = crate::commands::TransactionalCancelSignal::new();
+        // Mix a CTE write, a zero-row read/CTE select, and an ignored CTE insert
+        // so both genuine CTE write counts and zero-row ignored inserts are verified
+        // against the persisted row count.
+        let batches = vec![
+            "WITH src(code) AS (VALUES ('alpha'), ('beta'), ('alpha')) INSERT INTO cte_items (code) SELECT code FROM src".to_string(),
+            "WITH noop AS (SELECT 1) SELECT * FROM noop".to_string(),
+            "SELECT * FROM cte_items WHERE 1 = 0".to_string(),
+            "WITH dup(code) AS (VALUES ('alpha'), ('beta')) INSERT OR IGNORE INTO cte_items (code) SELECT code FROM dup".to_string(),
+        ];
+        let result = super::super::execute_transactional_batch(&params, &batches, &signal, None)
+            .await
+            .expect("cte batch succeeds");
+        assert!(!result.cancelled);
+        assert_eq!(result.completed_batches, 4);
+
+        let count_res =
+            super::super::execute_query(&params, "SELECT COUNT(*) FROM cte_items", None, 1)
+                .await
+                .expect("count cte_items");
+        assert_eq!(count_res.rows[0][0], serde_json::json!(2));
+        assert_eq!(result.affected_rows, Some(2));
+
+        // A standalone ignored WITH ... INSERT must genuinely report 0 rows.
+        let ignored_only = vec![
+            "WITH dup(code) AS (VALUES ('alpha')) INSERT OR IGNORE INTO cte_items (code) SELECT code FROM dup".to_string(),
+        ];
+        let ignored_res =
+            super::super::execute_transactional_batch(&params, &ignored_only, &signal, None)
+                .await
+                .expect("ignored cte batch succeeds");
+        assert_eq!(ignored_res.affected_rows, Some(0));
+    }
 }

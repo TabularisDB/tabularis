@@ -736,51 +736,60 @@ async fn exec_on_sqlite_conn(
         final_query = query.to_string();
     }
 
-    // Streaming
+    // Streaming: `fetch_many` handles both row-returning queries and CTE writes
+    // (`WITH ... INSERT/UPDATE/DELETE`) routed here by `returns_result_set`,
+    // yielding `Either::Left` execution completion counts as well as rows.
     let start_instant = std::time::Instant::now();
     let mut server_time_ms: Option<f64> = None;
-    let mut rows_stream = sqlx::query(&final_query).fetch(&mut *conn);
-
     let mut columns: Vec<String> = Vec::new();
     let mut json_rows = Vec::new();
+    let mut affected_rows: u64 = 0;
     let mut truncated = false;
 
-    use futures::stream::StreamExt;
+    {
+        use futures::stream::StreamExt;
+        use sqlx::Executor;
 
-    while let Some(result) = rows_stream.next().await {
-        if server_time_ms.is_none() {
-            server_time_ms = Some(start_instant.elapsed().as_secs_f64() * 1000.0);
-        }
-        match result {
-            Ok(row) => {
-                if columns.is_empty() {
-                    columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+        let mut rows_stream = (&mut *conn).fetch_many(sqlx::query(&final_query));
+
+        while let Some(result) = rows_stream.next().await {
+            if server_time_ms.is_none() {
+                server_time_ms = Some(start_instant.elapsed().as_secs_f64() * 1000.0);
+            }
+            match result {
+                Ok(sqlx::Either::Left(exec_result)) => {
+                    affected_rows = affected_rows.saturating_add(exec_result.rows_affected());
                 }
+                Ok(sqlx::Either::Right(row)) => {
+                    if columns.is_empty() {
+                        columns = row.columns().iter().map(|c| c.name().to_string()).collect();
+                    }
 
-                if rows_to_skip > 0 {
-                    rows_to_skip -= 1;
-                    continue;
-                }
+                    if rows_to_skip > 0 {
+                        rows_to_skip -= 1;
+                        continue;
+                    }
 
-                if let Some(l) = manual_limit {
-                    if json_rows.len() >= l as usize {
-                        truncated = true;
+                    if let Some(l) = manual_limit {
+                        if json_rows.len() >= l as usize {
+                            truncated = true;
+                            break;
+                        }
+                    }
+
+                    let mut json_row = Vec::new();
+                    for (i, _) in row.columns().iter().enumerate() {
+                        let val = extract_value(&row, i, None);
+                        json_row.push(val);
+                    }
+                    json_rows.push(json_row);
+
+                    if rows_to_keep.is_some_and(|keep| json_rows.len() >= keep) {
                         break;
                     }
                 }
-
-                let mut json_row = Vec::new();
-                for (i, _) in row.columns().iter().enumerate() {
-                    let val = extract_value(&row, i, None);
-                    json_row.push(val);
-                }
-                json_rows.push(json_row);
-
-                if rows_to_keep.is_some_and(|keep| json_rows.len() >= keep) {
-                    break;
-                }
+                Err(e) => return Err(e.to_string()),
             }
-            Err(e) => return Err(e.to_string()),
         }
     }
 
@@ -800,7 +809,7 @@ async fn exec_on_sqlite_conn(
     Ok(QueryResult {
         columns,
         rows: json_rows,
-        affected_rows: 0,
+        affected_rows,
         truncated,
         pagination,
         additional_results: None,
