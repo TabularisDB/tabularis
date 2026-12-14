@@ -46,6 +46,16 @@
         "select": "選擇"
     },
     "toolbar": {
+        "history": {
+            "where": "WHERE 歷史記錄",
+            "sort": "ORDER BY 歷史記錄",
+            "search": "搜尋歷史記錄",
+            "whereEmpty": "歷史記錄中沒有篩選條件",
+            "whereNoMatches": "沒有符合的篩選條件",
+            "sortEmpty": "歷史記錄中沒有排序條件",
+            "sortNoMatches": "沒有符合的排序條件",
+            "clear": "清除歷史記錄"
+        },
         "filterPresets": {
             "menu": "篩選預設",
             "empty": "沒有已儲存的預設",
@@ -2855,6 +2865,7 @@
         "tabCreateTable": "建立資料表",
         "tabSelectAll": "SELECT *",
         "tabSelectFields": "SELECT [欄位]",
+        "tabInsert": "INSERT",
         "tabUpdate": "UPDATE",
         "tabDelete": "DELETE",
         "unknownDialect": "無法產生 SQL：此連線的資料庫方言未知。"
@@ -3026,7 +3037,7 @@
     "whatsNew": {
         "supportTitle": "你好，我是 Andrea，Tabularis 的創造者",
         "supportStarAction": "在 GitHub 上點亮星標",
-        "supportDescription": "我創造 Tabularis 時懷著一個目標：讓它永遠保持開源。如果它對您有幫助，哪怕通過 GitHub Sponsors 捐助一小筆，也能讓我投入更多時間開發新功能，為所有人持續改進。",
+        "supportDescription": "在 GitHub 上贊助 TabularisDB，可以為新功能的開發提供資金，幫助 Tabularis 持續開源。",
         "supportThanks": "感謝您成為這個專案的一部分！",
         "supportNeverShow": "永不再顯示",
         "supportHideError": "無法儲存您的偏好設定，請重試。",
