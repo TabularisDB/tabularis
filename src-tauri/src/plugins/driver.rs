@@ -2948,6 +2948,7 @@ mod tests {
             driver: "test-plugin".to_string(),
             read_only: false,
             mcp_approval_mode: None,
+            mcp_skip_read_only_transaction: None,
             host: Some("localhost".to_string()),
             port: Some(1234),
             username: Some("user".to_string()),
