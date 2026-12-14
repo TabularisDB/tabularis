@@ -138,6 +138,9 @@ pub(crate) async fn check_connections(
     if held.is_empty() {
         return;
     }
+    // Taken before any ping starts: a hold recorded after it was opened after
+    // the pings, possibly on a pool that replaced the one that failed.
+    let pinged = PingMark::now();
     let results = futures::future::join_all(held.into_iter().map(|id| async move {
         let (lease, outcome) = ping_saved(runtime, state, &id).await;
         (id, lease, outcome)
@@ -170,13 +173,20 @@ pub(crate) async fn check_connections(
     }
     for failed in plan.failed {
         if failed.recover {
-            recover_connection(runtime, state, &failed.connection_id).await;
+            recover_connection(runtime, state, &failed.connection_id, pinged).await;
         } else {
             log::error!(
                 "Health check: connection {} failed, disconnecting",
                 failed.connection_id
             );
-            handle_connection_failure(runtime, state, &failed.connection_id, &failed.error).await;
+            handle_connection_failure(
+                runtime,
+                state,
+                &failed.connection_id,
+                pinged,
+                &failed.error,
+            )
+            .await;
         }
     }
 }
@@ -191,6 +201,42 @@ fn owners(state: &ApplicationState, connection_id: &str) -> Vec<Uuid> {
         .filter(|(_, connections)| connections.contains(connection_id))
         .map(|(session_id, _)| *session_id)
         .collect()
+}
+
+/// The hold generations at the start of a tick's pings: every hold recorded
+/// afterwards has a generation of at least this value
+/// (`hold_generation_mark`). A failed ping only speaks for the pools of the
+/// holds that existed when it started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PingMark(u64);
+
+impl PingMark {
+    fn now() -> Self {
+        Self(crate::application::connections::hold_generation_mark())
+    }
+}
+
+/// Whether a session holds `connection_id` through a hold recorded after
+/// `pinged`, that is, it opened the connection again after the failed ping
+/// started. Its pool may have replaced the one that failed, so the failure must
+/// not clean it up. Takes the same locks in the same order as `take_holds`.
+fn reopened_since(state: &ApplicationState, connection_id: &str, pinged: PingMark) -> bool {
+    let sessions = state
+        .web_active_connections
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let generations = state
+        .web_hold_generations
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    sessions
+        .iter()
+        .filter(|(_, connections)| connections.contains(connection_id))
+        .any(|(session_id, _)| {
+            generations
+                .get(&(*session_id, connection_id.to_string()))
+                .is_some_and(|generation| *generation >= pinged.0)
+        })
 }
 
 /// One session's hold of a connection: the session and the generation its
@@ -339,6 +385,7 @@ async fn recover_connection(
     runtime: &RuntimeContext,
     state: &ApplicationState,
     connection_id: &str,
+    pinged: PingMark,
 ) {
     log::warn!(
         "Health check: connection {} failed, reconnecting once",
@@ -354,23 +401,41 @@ async fn recover_connection(
     let recovery = async {
         let (_, params) = resolve_off_thread(runtime, state, connection_id).await?;
         let released_sessions = if is_builtin_driver(&params.driver) {
-            close_connection_resources(runtime, state, connection_id).await
+            match close_connection_resources(runtime, state, connection_id, pinged).await {
+                Some(released) => released,
+                None => return Ok(None),
+            }
         } else {
             0
         };
         reconnect(&params, connection_id).await?;
-        Ok(released_sessions)
+        Ok(Some(released_sessions))
     };
     let attempt = tokio::time::timeout(RECONNECT_TIMEOUT, recovery)
         .await
         .unwrap_or_else(|_| Err("Reconnect timed out".to_string()));
 
     match attempt {
+        // Nothing was closed, so no tab session was released.
+        Ok(None) => {
+            log::info!(
+                "Health check: connection {} was opened again after its ping failed; leaving its new pool",
+                connection_id
+            );
+            emit_lifecycle(
+                runtime,
+                &owners(state, connection_id),
+                connection_id,
+                ConnectionLifecycle::Reconnected {
+                    released_sessions: 0,
+                },
+            );
+        }
         // The last holder left during the attempt. Its pool is left open, as
         // logout leaves the pools of the connections it held: pools close by
         // connection ID, so closing it here could close the pool of a session
         // that has just opened the connection again.
-        Ok(_)
+        Ok(Some(_))
             if crate::health_check::unregister_connection_if(connection_id, || {
                 owners(state, connection_id).is_empty()
             })
@@ -381,7 +446,7 @@ async fn recover_connection(
                 connection_id
             );
         }
-        Ok(released_sessions) => {
+        Ok(Some(released_sessions)) => {
             log::info!("Health check: connection {} reconnected", connection_id);
             emit_lifecycle(
                 runtime,
@@ -396,7 +461,7 @@ async fn recover_connection(
                 connection_id,
                 err
             );
-            handle_connection_failure(runtime, state, connection_id, &err).await;
+            handle_connection_failure(runtime, state, connection_id, pinged, &err).await;
         }
     }
 }
@@ -413,18 +478,34 @@ async fn recover_connection(
 /// pool, a new hold, new tab sessions) is a different object and is never
 /// released. The failure is sent for a hold only if it is still the session's
 /// latest hold, checked and queued under the lock that records new holds.
+///
+/// When a session opened the connection again after the failed ping started
+/// (`pinged`), its pool may have replaced the failed one, and nothing is
+/// cleaned up. That check runs in the same step, so a session cannot reopen
+/// between it and the pools leaving the registry.
 async fn handle_connection_failure(
     runtime: &RuntimeContext,
     state: &ApplicationState,
     connection_id: &str,
+    pinged: PingMark,
     error: &str,
 ) {
-    let (retired, (holds, bound)) = retire_pools_with(runtime, connection_id, || {
+    let Some((retired, (holds, bound))) = retire_pools_with(runtime, connection_id, || {
+        if reopened_since(state, connection_id, pinged) {
+            return None;
+        }
         let holds = take_holds(state, connection_id);
         let sessions: Vec<Uuid> = holds.iter().map(|hold| hold.session).collect();
-        (holds, BoundToPools::take(&sessions, connection_id))
+        Some((holds, BoundToPools::take(&sessions, connection_id)))
     })
-    .await;
+    .await
+    else {
+        log::info!(
+            "Health check: connection {} was opened again after its ping failed; leaving its new pool",
+            connection_id
+        );
+        return;
+    };
     // The connection stays registered while a session that opened it again
     // holds it: sessions record their hold before registering.
     crate::health_check::unregister_connection_if(connection_id, || {
@@ -472,43 +553,45 @@ async fn handle_connection_failure(
 
 /// Release the tab sessions and routine debuggers of the connection's holders,
 /// taken as its pools leave the registry, then close those pools. Returns how
-/// many tab sessions were released.
+/// many tab sessions were released, or `None`, with nothing released or
+/// closed, when a session opened the connection again after `pinged`.
 async fn close_connection_resources(
     runtime: &RuntimeContext,
     state: &ApplicationState,
     connection_id: &str,
-) -> usize {
+    pinged: PingMark,
+) -> Option<usize> {
     let (retired, bound) = retire_pools_with(runtime, connection_id, || {
-        BoundToPools::take(&owners(state, connection_id), connection_id)
+        if reopened_since(state, connection_id, pinged) {
+            return None;
+        }
+        Some(BoundToPools::take(&owners(state, connection_id), connection_id))
     })
-    .await;
+    .await?;
     let released = bound.release(runtime).await;
     close_retired(retired, connection_id).await;
-    released
+    Some(released)
 }
 
-/// Take the connection's pools out of the registry, to be closed by
-/// `close_retired` once its sessions are released, and run `while_retiring`
-/// under the pool registry lock. When the driver can't be looked up no pools
-/// are retired, and `while_retiring` still runs.
+/// Run `take` under the pool registry lock and, when it returns `Some`, take
+/// the connection's pools out of the registry, to be closed by
+/// `close_retired` once its sessions are released. When `take` returns `None`
+/// nothing is retired. When the driver can't be looked up no pools are
+/// retired, and `take` still runs.
 async fn retire_pools_with<T>(
     runtime: &RuntimeContext,
     connection_id: &str,
-    while_retiring: impl FnOnce() -> T,
-) -> (Option<crate::pool_manager::RetiredPools>, T) {
+    take: impl FnOnce() -> Option<T>,
+) -> Option<(Option<crate::pool_manager::RetiredPools>, T)> {
     match crate::application::connections::saved_connection_driver(runtime, connection_id) {
         Ok(driver) => {
-            let (retired, value) = crate::pool_manager::retire_pools_for_connection_id_with(
-                &driver,
-                connection_id,
-                while_retiring,
-            )
-            .await;
-            (Some(retired), value)
+            crate::pool_manager::retire_pools_for_connection_id_if(&driver, connection_id, take)
+                .await
+                .map(|(retired, value)| (Some(retired), value))
         }
         Err(err) => {
             log::warn!("Health check: cannot close pools for {connection_id}: {err}");
-            (None, while_retiring())
+            take().map(|value| (None, value))
         }
     }
 }

@@ -1085,19 +1085,35 @@ pub(crate) async fn retire_pools_for_connection_id_with<T>(
     connection_id: &str,
     while_retiring: impl FnOnce() -> T,
 ) -> (RetiredPools, T) {
+    retire_pools_for_connection_id_if(driver, connection_id, || Some(while_retiring()))
+        .await
+        .expect("`while_retiring` always retires")
+}
+
+/// Like [`retire_pools_for_connection_id_with`], but `take` runs first, under
+/// the same write lock, and the pools are retired only when it returns
+/// `Some`. Returns `None`, with every pool left in the registry, when it
+/// returns `None`.
+pub(crate) async fn retire_pools_for_connection_id_if<T>(
+    driver: &str,
+    connection_id: &str,
+    take: impl FnOnce() -> Option<T>,
+) -> Option<(RetiredPools, T)> {
     let prefix = connection_pool_prefix(driver, connection_id);
     match driver {
         "mysql" => {
             let mut pools = MYSQL_POOLS.write().await;
+            let value = take()?;
             let retired = remove_pools_with_prefix(&mut pools, &prefix);
-            (RetiredPools::MySql(retired), while_retiring())
+            Some((RetiredPools::MySql(retired), value))
         }
         "sqlite" => {
             let mut pools = SQLITE_POOLS.write().await;
+            let value = take()?;
             let retired = remove_pools_with_prefix(&mut pools, &prefix);
-            (RetiredPools::Sqlite(retired), while_retiring())
+            Some((RetiredPools::Sqlite(retired), value))
         }
-        _ => (RetiredPools::None, while_retiring()),
+        _ => take().map(|value| (RetiredPools::None, value)),
     }
 }
 

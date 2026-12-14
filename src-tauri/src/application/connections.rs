@@ -1949,9 +1949,16 @@ async fn active_connections(state: &ApplicationState, session_id: Option<Uuid>) 
 }
 
 /// A number no earlier hold of any connection has had.
+static NEXT_HOLD_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 fn next_hold_generation() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    NEXT_HOLD_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The generation the next hold will get. Every hold recorded after this call
+/// has a generation at least as large.
+pub(crate) fn hold_generation_mark() -> u64 {
+    NEXT_HOLD_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Register `connection_id` for health checks and, for a browser session, record

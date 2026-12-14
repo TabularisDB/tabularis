@@ -518,7 +518,12 @@ async fn a_session_reopening_after_recovery_finds_no_holder_keeps_its_pool() {
     // Poll the recovery by hand so the new session can act between two of its
     // steps, as another request task would.
     {
-        let recovery = recover_connection(&fixture.runtime, &fixture.state, &fixture.connection_id);
+        let recovery = recover_connection(
+            &fixture.runtime,
+            &fixture.state,
+            &fixture.connection_id,
+            PingMark::now(),
+        );
         let mut recovery = std::pin::pin!(recovery);
         // The first poll picks the holder to resolve with; that session then logs out.
         let mut done = futures::poll!(recovery.as_mut()).is_ready();
@@ -582,6 +587,7 @@ async fn a_session_opening_during_failure_cleanup_keeps_its_pool() {
             &fixture.runtime,
             &fixture.state,
             &fixture.connection_id,
+            PingMark::now(),
             "ping failed",
         );
         let mut cleanup = std::pin::pin!(cleanup);
@@ -659,6 +665,7 @@ async fn a_session_opening_before_failure_cleanup_takes_holders_keeps_its_hold()
             &fixture.runtime,
             &fixture.state,
             &fixture.connection_id,
+            PingMark::now(),
             "ping failed",
         );
         let mut cleanup = std::pin::pin!(cleanup);
@@ -730,6 +737,7 @@ async fn the_session_that_held_a_failed_connection_reopening_it_keeps_its_new_ho
             &fixture.runtime,
             &fixture.state,
             &fixture.connection_id,
+            PingMark::now(),
             "ping failed",
         );
         let mut cleanup = std::pin::pin!(cleanup);
@@ -802,6 +810,7 @@ async fn a_session_reopening_while_the_failed_pool_closes_gets_no_stale_failure(
             &fixture.runtime,
             &fixture.state,
             &fixture.connection_id,
+            PingMark::now(),
             "ping failed",
         );
         let mut cleanup = std::pin::pin!(cleanup);
@@ -881,6 +890,7 @@ async fn a_failure_is_queued_while_no_session_can_record_a_new_hold() {
         &fixture.runtime,
         &fixture.state,
         &fixture.connection_id,
+        PingMark::now(),
         "ping failed",
     )
     .await;
@@ -912,6 +922,7 @@ async fn the_failure_cleanup_releases_tab_sessions_of_the_failed_pool_only() {
             &fixture.runtime,
             &fixture.state,
             &fixture.connection_id,
+            PingMark::now(),
             "ping failed",
         );
         let mut cleanup = std::pin::pin!(cleanup);
@@ -952,6 +963,142 @@ async fn the_failure_cleanup_releases_tab_sessions_of_the_failed_pool_only() {
         .events
         .sent(CONNECTION_HEALTH_FAILED_EVENT)
         .is_empty());
+    crate::application::query_sessions::release_connection(
+        &fixture.runtime,
+        Some(session),
+        &fixture.connection_id,
+    )
+    .await;
+    fixture.finish().await;
+}
+
+/// Fail a ping of the connection's pool and return the mark the tick takes
+/// before its pings. The pool is closed first, so the ping fails.
+async fn fail_ping(fixture: &Fixture) -> PingMark {
+    fixture.close_pool().await;
+    let pinged = PingMark::now();
+    let (_, params) = crate::application::connections::resolve_saved_connection_params(
+        &fixture.runtime,
+        None,
+        &fixture.connection_id,
+    )
+    .unwrap();
+    assert_ne!(
+        ping_resolved(&params, &fixture.connection_id).await,
+        PingOutcome::Ok
+    );
+    pinged
+}
+
+/// Reopen the connection in `session` with a fresh pool and a tab session on
+/// it, as a browser does after its pool failed.
+async fn reopen_with_tab(fixture: &Fixture, session: Uuid, tab_id: &str) {
+    fixture.open_pool().await;
+    fixture.open_in(session).await;
+    fixture.open_tab(session, tab_id).await;
+    fixture.events.clear();
+}
+
+/// Assert that `session` still holds the connection on a pool that answers,
+/// with its tab session, and was not told the connection failed.
+async fn assert_reopen_kept(fixture: &Fixture, session: Uuid, tab_id: &str) {
+    assert!(
+        fixture.held_by(session),
+        "the failure released the hold of the reopened connection"
+    );
+    assert!(fixture.registered().await);
+    assert!(
+        fixture.has_pool().await,
+        "the failure closed the pool that replaced the failed one"
+    );
+    assert!(
+        fixture.has_tab(session, tab_id),
+        "the failure released a tab session of the new pool"
+    );
+    let (_, params) = crate::application::connections::resolve_saved_connection_params(
+        &fixture.runtime,
+        Some(session),
+        &fixture.connection_id,
+    )
+    .unwrap();
+    assert_eq!(
+        ping_resolved(&params, &fixture.connection_id).await,
+        PingOutcome::Ok
+    );
+    assert!(fixture
+        .events
+        .sent(CONNECTION_HEALTH_FAILED_EVENT)
+        .is_empty());
+}
+
+/// A tick waits for all its pings (`join_all`) before it acts on a failure, so
+/// the session can open the connection again after its ping failed and before
+/// the cleanup starts. The failure belongs to the pool that was pinged: the
+/// cleanup must leave the new pool, the new hold and its tab sessions alone.
+#[tokio::test]
+async fn a_session_reopening_after_its_ping_failed_keeps_its_new_pool() {
+    let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let session = Uuid::new_v4();
+    fixture.open_in(session).await;
+    let pinged = fail_ping(&fixture).await;
+    reopen_with_tab(&fixture, session, "tab-new").await;
+
+    handle_connection_failure(
+        &fixture.runtime,
+        &fixture.state,
+        &fixture.connection_id,
+        pinged,
+        "No active connection pool",
+    )
+    .await;
+
+    assert_reopen_kept(&fixture, session, "tab-new").await;
+    assert!(fixture.events.sent("connections:active-changed").is_empty());
+    crate::application::query_sessions::release_connection(
+        &fixture.runtime,
+        Some(session),
+        &fixture.connection_id,
+    )
+    .await;
+    fixture.finish().await;
+}
+
+/// The same ordering with auto-reconnect on: the recovery must not close the
+/// new pool and release its tab sessions to reconnect a pool that is already
+/// gone. The sessions told it is reconnecting are told it is back.
+#[tokio::test]
+async fn a_session_reopening_after_its_ping_failed_is_not_reconnected() {
+    let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let session = Uuid::new_v4();
+    fixture.open_in(session).await;
+    let pinged = fail_ping(&fixture).await;
+    reopen_with_tab(&fixture, session, "tab-new").await;
+
+    recover_connection(
+        &fixture.runtime,
+        &fixture.state,
+        &fixture.connection_id,
+        pinged,
+    )
+    .await;
+
+    assert_reopen_kept(&fixture, session, "tab-new").await;
+    let id = fixture.connection_id.as_str();
+    assert_eq!(
+        fixture.events.sent(CONNECTION_LIFECYCLE_EVENT),
+        vec![
+            (
+                Some(session),
+                serde_json::json!({"connectionId": id, "state": "reconnecting"})
+            ),
+            (
+                Some(session),
+                serde_json::json!({"connectionId": id, "state": "reconnected", "releasedSessions": 0})
+            ),
+        ]
+    );
     crate::application::query_sessions::release_connection(
         &fixture.runtime,
         Some(session),
