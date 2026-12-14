@@ -133,9 +133,11 @@ describe('ContextMenu', () => {
             expect(ContextMenuUtils.calculateContextMenuPosition).toHaveBeenLastCalledWith(
                 expect.objectContaining({menuHeight: 800}),
             );
+            expect(menu.style.maxHeight).toBe('748px');
             expect(menu.style.overflowY).toBe('auto');
             Object.defineProperty(menu, 'offsetHeight', {value: 200});
             act(() => resize());
+            expect(menu.style.maxHeight).toBe('');
             expect(menu.style.overflowY).toBe('');
             unmount();
             expect(disconnect).toHaveBeenCalled();

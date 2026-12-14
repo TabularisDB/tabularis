@@ -681,7 +681,7 @@ The context identifies the clicked object even when another schema or database
 is active. `objectName` is unqualified. In a flat multi-database tree, both
 `schema` and `database` hold the database name. In a nested tree they identify
 the schema and its parent database separately. Missing qualifiers are `null`.
-File and folder drivers receive `null` for `database` to keep local paths private.
+The host sets `database` to `null` for file and folder drivers, and while driver capabilities are unavailable, to keep local paths private.
 
 Call `context.onClose()` when the action finishes. Closing the menu unmounts
 the plugin frame, so keep it open while displaying a plugin modal.

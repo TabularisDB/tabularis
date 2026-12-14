@@ -1326,7 +1326,7 @@ export const ExplorerSidebar = ({
         // Nested trees supply both qualifiers. Never forward a local file path.
         const schema = target?.schema ?? activeSchema ?? null;
         const database =
-            activeCapabilities?.file_based || activeCapabilities?.folder_based
+            !activeCapabilities || activeCapabilities.file_based || activeCapabilities.folder_based
                 ? null
                 : (target?.database ?? (isMultiDb ? schema : activeDatabaseName)) || null;
         const context = {

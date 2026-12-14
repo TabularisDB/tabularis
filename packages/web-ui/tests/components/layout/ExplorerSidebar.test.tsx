@@ -486,9 +486,13 @@ describe('ExplorerSidebar — database object navigation', () => {
             });
         });
 
-        it('does not expose local database paths', async () => {
+        it.each([
+            ['file', {file_based: true}],
+            ['folder', {folder_based: true}],
+            ['unknown', null],
+        ])('keeps local paths private with %s driver capabilities', async (_, capabilities) => {
             renderPlugins({
-                activeCapabilities: {file_based: true},
+                activeCapabilities: capabilities,
                 activeDatabaseName: '/private/orders.db',
             });
             fireEvent.contextMenu(screen.getByText('orders'));
