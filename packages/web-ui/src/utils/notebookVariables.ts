@@ -2,9 +2,10 @@ import type {NotebookCell} from '@/types/notebook';
 import type {QueryResult} from '@/types/editor';
 import type {BooleanLiteralStyle, DriverCapabilities, PluginManifest} from '@/types/plugins';
 import {getQuoteChar, quoteIdentifierWith} from './identifiers';
-import {optionsFor, type DialectInput} from './sqlSplitter';
+import {isDialect, optionsFor, type DialectInput} from './sqlSplitter';
 import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {resolveSqlSyntax} from './sqlSyntax';
+import {findCellsByAlias} from './notebookAlias';
 import {
     booleanLiteralWithStyle,
     declaredBooleanLiterals,
@@ -12,11 +13,22 @@ import {
     stringEscapeStyle,
 } from './sqlLiteral';
 
-const CELL_REF_PATTERN = /\{\{cell_(\d+)\}\}/g;
+/**
+ * `{{cell_N}}` names the N-th cell by position (the original syntax); any other
+ * `{{name}}` names the SQL cell whose result alias is `name`, wherever it is.
+ */
+const CELL_REF_PATTERN = /\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}/g;
+const POSITIONAL_REF = /^cell_(\d+)$/;
 
 export interface CellReference {
     match: string;
+    /**
+     * 0-based index of the referenced cell. A named reference that no cell, or
+     * more than one cell, answers to has -1.
+     */
     cellIndex: number;
+    /** Set for a named reference: the alias it uses. */
+    alias?: string;
 }
 
 export interface CellReferenceToken extends CellReference {
@@ -44,8 +56,16 @@ export function resolveNotebookSqlSyntax(
         : syntax;
 }
 
-export function extractCellReferences(sql: string, dialect?: DialectInput): CellReferenceToken[] {
-    if (!sql.includes('{{cell_')) return [];
+/**
+ * The references in `sql` outside its strings and comments, in order. Named
+ * references are looked up in `cells`; without them their `cellIndex` is -1.
+ */
+export function extractCellReferences(
+    sql: string,
+    dialect?: DialectInput,
+    cells?: NotebookCell[],
+): CellReferenceToken[] {
+    if (!sql.includes('{{')) return [];
     const spans = nonCodeSpans(sql, dialect);
     if (
         typeof dialect === 'object' &&
@@ -75,12 +95,24 @@ export function extractCellReferences(sql: string, dialect?: DialectInput): Cell
     const refs: CellReferenceToken[] = [];
     let span = 0;
     for (const token of sql.matchAll(CELL_REF_PATTERN)) {
-        const [match, number] = token;
+        const [match, name] = token;
         const start = token.index;
         const end = start + match.length;
         while (spans[span] && spans[span].end <= start) span++;
         if (spans[span] && spans[span].start < end) continue;
-        refs.push({match, cellIndex: Number(number) - 1, start, end});
+        const positional = POSITIONAL_REF.exec(name);
+        if (positional) {
+            refs.push({match, cellIndex: Number(positional[1]) - 1, start, end});
+            continue;
+        }
+        const targets = cells ? findCellsByAlias(cells, name) : [];
+        refs.push({
+            match,
+            cellIndex: targets.length === 1 ? targets[0] : -1,
+            alias: name,
+            start,
+            end,
+        });
     }
     return refs;
 }
@@ -180,7 +212,7 @@ export interface ResolvedQuery {
  * Returns them in sorted order (lowest index first) for sequential execution.
  */
 export function findUnresolvedDependencies(sql: string, cells: NotebookCell[]): number[] {
-    const refs = extractCellReferences(sql);
+    const refs = extractCellReferences(sql, undefined, cells);
     const indices = new Set<number>();
     for (const ref of refs) {
         const targetCell = cells[ref.cellIndex];
@@ -218,6 +250,20 @@ export interface ResolveVariablesOptions {
 }
 
 /**
+ * Whether a named result reference can be expanded for this driver. The CTE is
+ * SQL the host writes, so a plugin has to declare a dialect (`sql_dialect` or
+ * `sql_syntax.extends`) first, as for other host-written SQL; a bare driver id
+ * is a built-in SQL driver. `{{cell_N}}` keeps working everywhere, as before.
+ */
+export function supportsNamedResultReferences(
+    driver: string | PluginManifest | DriverCapabilities | null | undefined,
+): boolean {
+    if (typeof driver !== 'object' || driver === null) return true;
+    const caps = 'capabilities' in driver ? driver.capabilities : driver;
+    return isDialect(caps?.sql_syntax?.extends) || isDialect(caps?.sql_dialect);
+}
+
+/**
  * Variable-resolution options for the active driver, read from its
  * capabilities (`identifier_quote`, and the resolved `sql_syntax` /
  * `sql_dialect` literal style) so plugin drivers get column aliases and
@@ -243,20 +289,66 @@ export function variableOptionsForDriver(
     };
 }
 
+/**
+ * Whether `sql` uses `name` as a relation, as a whole word in any case. A
+ * column qualifier (`cell_1.id`) names the generated CTE itself and is not a
+ * clash; a schema-qualified name (`main.cell_1`) is a real table and is. Text
+ * in string literals and comments is not SQL and does not count; a quoted
+ * identifier (`"cell_1"`, `` `cell_1` ``, `[cell_1]`, as the dialect quotes them) does.
+ */
+function nameIsUsed(
+    sql: string,
+    name: string,
+    spans: ReadonlyArray<{start: number; end: number}>,
+    identifierQuotes: readonly string[],
+): boolean {
+    for (const match of sql.matchAll(
+        new RegExp(`(?<![A-Za-z0-9_$])${name}(?![A-Za-z0-9_$])`, 'gi'),
+    )) {
+        const span = spans.find((s) => s.start <= match.index && match.index < s.end);
+        if (span && !identifierQuotes.some((open) => sql.startsWith(open, span.start))) continue;
+        const qualifiedTable = /\.\s*["`[]?$/.test(sql.slice(0, match.index));
+        const qualifier = /^["`\]]?\s*\./.test(sql.slice(match.index + name.length));
+        if (qualifiedTable || !qualifier) return true;
+    }
+    return false;
+}
+
 export function resolveQueryVariables(
     sql: string,
     cells: NotebookCell[],
     options?: ResolveVariablesOptions,
-    references = extractCellReferences(sql, options?.dialect),
+    references = extractCellReferences(sql, options?.dialect, cells),
 ): ResolvedQuery {
     if (!references.length) return {sql, unresolvedRefs: []};
 
     const unresolvedRefs: CellReference[] = [];
     const ctes: string[] = [];
-    const seen = new Set<number>();
+    const cteNames = new Map<number, string>();
+    // The query without its references: a generated CTE name must not match a
+    // name it already uses, or the CTE would hide that table or CTE.
+    let rest = '';
+    let restCursor = 0;
+    for (const {start, end} of references) {
+        rest += `${sql.slice(restCursor, start)} `;
+        restCursor = end;
+    }
+    rest += sql.slice(restCursor);
+    const restSpans = nonCodeSpans(rest, options?.dialect);
+    // Which quotes delimit identifiers depends on the dialect (`"` is a string in MySQL).
+    const identifierQuotes = optionsFor(options?.dialect)
+        .quotes.filter((quote) => quote.kind === 'identifier')
+        .map((quote) => quote.open);
+    const cteNameFor = (cellIndex: number) => {
+        const base = `cell_${cellIndex + 1}`;
+        let name = base;
+        for (let n = 2; nameIsUsed(rest, name, restSpans, identifierQuotes); n++)
+            name = `${base}_${n}`;
+        return name;
+    };
     let resolvedSql = '';
     let cursor = 0;
-    for (const {match, cellIndex, start, end} of references) {
+    for (const {match, cellIndex, alias: name, start, end} of references) {
         resolvedSql += sql.slice(cursor, start);
         cursor = end;
         const targetCell = cells[cellIndex];
@@ -267,14 +359,19 @@ export function resolveQueryVariables(
             !targetCell.result ||
             targetCell.error
         ) {
-            unresolvedRefs.push({match, cellIndex});
+            unresolvedRefs.push(
+                name === undefined ? {match, cellIndex} : {match, cellIndex, alias: name},
+            );
             resolvedSql += match;
             continue;
         }
 
-        const alias = `cell_${cellIndex + 1}`;
-        if (!seen.has(cellIndex)) {
-            seen.add(cellIndex);
+        // A named reference gets the same generated name as `{{cell_N}}`: using the
+        // alias itself would hide a real table of that name elsewhere in the query.
+        let alias = cteNames.get(cellIndex);
+        if (alias === undefined) {
+            alias = cteNameFor(cellIndex);
+            cteNames.set(cellIndex, alias);
             ctes.push(
                 resultToCte(
                     targetCell.result,

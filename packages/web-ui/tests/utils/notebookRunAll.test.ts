@@ -307,6 +307,33 @@ describe('notebookRunAll', () => {
     });
 
     describe('findDisabledPrerequisites', () => {
+        it('follows result aliases, directly and through another cell', () => {
+            const cells = [
+                makeCell({id: 'off', alias: 'off', content: 'SELECT 1', isDisabled: true}),
+                makeCell({id: 'chain', alias: 'chain', content: 'SELECT * FROM {{off}}'}),
+            ];
+            expect(findDisabledPrerequisites('SELECT * FROM {{off}}', cells)).toEqual([0]);
+            expect(findDisabledPrerequisites('SELECT * FROM {{chain}}', cells)).toEqual([0]);
+            expect(findDisabledPrerequisites("SELECT '{{off}}' -- {{chain}}", cells)).toEqual([]);
+        });
+
+        it("reads comments with the connection's syntax", () => {
+            const cells = [
+                makeCell({id: 'off', alias: 'off', content: 'SELECT 1', isDisabled: true}),
+                makeCell({id: 'b', content: 'SELECT 1 # {{off}}'}),
+            ];
+            const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+            // `#` starts a comment in MySQL: no prerequisite there.
+            expect(
+                findDisabledPrerequisites('SELECT 1 # {{off}}', cells, undefined, mysql),
+            ).toEqual([]);
+            expect(
+                findDisabledPrerequisites('SELECT * FROM {{off}} # x', cells, undefined, mysql),
+            ).toEqual([0]);
+            // Without it the default rules apply, where `#` is not a comment.
+            expect(findDisabledPrerequisites('SELECT 1 # {{off}}', cells)).toEqual([0]);
+        });
+
         it('returns a directly referenced disabled cell, even when it has cached output', () => {
             const cells = [
                 makeCell({id: 'a', content: 'SELECT 1', isDisabled: true, result: cachedResult}),

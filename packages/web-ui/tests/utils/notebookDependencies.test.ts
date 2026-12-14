@@ -185,4 +185,57 @@ describe('inspectCellDependencies', () => {
         ];
         expect(inspectCellDependencies(cells, 'd')!.cycle).toBeNull();
     });
+    describe('named references', () => {
+        const cells = [
+            sql('sales', 'SELECT * FROM orders', {alias: 'sales', name: 'Sales'}),
+            sql('summary', 'SELECT * FROM {{sales}} JOIN {{sales}} USING (id) -- {{nope}}'),
+            sql('chart', "SELECT '{{sales}}', * FROM {{summary_x}}"),
+        ];
+
+        it('resolves an alias to its cell in uses and used-by', () => {
+            const summary = inspectCellDependencies(cells, 'summary', [], 'sqlite')!;
+            expect(summary.uses).toEqual([
+                {
+                    kind: 'cell',
+                    target: {cellId: 'sales', cellIndex: 0, name: 'Sales'},
+                    disabled: false,
+                    occurrences: 2,
+                },
+            ]);
+            // The quoted '{{sales}}' in the chart is text, not a use.
+            expect(inspectCellDependencies(cells, 'sales', [], 'sqlite')!.usedBy).toEqual([
+                {cellId: 'summary', cellIndex: 1},
+            ]);
+        });
+
+        it('reports an alias no single cell has, without a position', () => {
+            expect(inspectCellDependencies(cells, 'chart', [], 'sqlite')!.uses).toEqual([
+                {kind: 'unknownAlias', reference: '{{summary_x}}', occurrences: 1},
+            ]);
+            const shared = [
+                sql('a', 'SELECT 1', {alias: 'dup'}),
+                sql('b', 'SELECT 2', {alias: 'dup'}),
+                sql('c', 'SELECT * FROM {{dup}}'),
+            ];
+            expect(inspectCellDependencies(shared, 'c')!.uses).toEqual([
+                {kind: 'unknownAlias', reference: '{{dup}}', occurrences: 1},
+            ]);
+        });
+
+        it('follows the aliased cell when it moves, and finds cycles through aliases', () => {
+            const moved = reorderCells(cells, 0, 2);
+            expect(inspectCellDependencies(moved, 'summary', [], 'sqlite')!.uses).toMatchObject([
+                {kind: 'cell', target: {cellId: 'sales', cellIndex: 2}},
+            ]);
+            const loop = [
+                sql('a', 'SELECT * FROM {{b}}', {alias: 'a'}),
+                sql('b', 'SELECT * FROM {{a}}', {alias: 'b'}),
+            ];
+            expect(inspectCellDependencies(loop, 'a')!.cycle?.map((c) => c.cellId)).toEqual([
+                'a',
+                'b',
+                'a',
+            ]);
+        });
+    });
 });

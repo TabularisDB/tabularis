@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import type {NotebookCell} from '@/types/notebook';
+import type {DialectInput} from '@/utils/sqlSplitter';
 import {
     extractOutline,
     filterOutlineEntries,
@@ -24,6 +25,8 @@ import {useSettings} from '@/hooks/useSettings';
 
 interface NotebookOutlineProps {
     cells: NotebookCell[];
+    /** The connection's SQL syntax, for which cell references are code. */
+    dialect?: DialectInput;
     onScrollToCell: (cellId: string) => void;
     onClose?: () => void;
     closeRef?: React.Ref<HTMLButtonElement>;
@@ -164,6 +167,7 @@ function SqlStatusIndicator({status}: {status?: SqlCellExecutionStatus}) {
 
 export function NotebookOutline({
     cells,
+    dialect,
     onScrollToCell,
     onClose,
     closeRef,
@@ -171,7 +175,7 @@ export function NotebookOutline({
 }: NotebookOutlineProps) {
     const {t} = useTranslation();
     const searchInputRef = useRef<HTMLInputElement>(null);
-    const entries = useMemo(() => extractOutline(cells), [cells]);
+    const entries = useMemo(() => extractOutline(cells, dialect), [cells, dialect]);
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
 
