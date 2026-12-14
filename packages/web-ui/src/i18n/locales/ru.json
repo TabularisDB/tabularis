@@ -46,6 +46,16 @@
     "select": "Выбрать"
   },
   "toolbar": {
+    "history": {
+      "where": "История WHERE",
+      "sort": "История ORDER BY",
+      "search": "Поиск в истории",
+      "whereEmpty": "В истории нет фильтров",
+      "whereNoMatches": "Подходящих фильтров нет",
+      "sortEmpty": "В истории нет сортировок",
+      "sortNoMatches": "Подходящих сортировок нет",
+      "clear": "Очистить историю"
+    },
     "filterPresets": {
       "menu": "Наборы фильтров",
       "empty": "Нет сохранённых наборов",

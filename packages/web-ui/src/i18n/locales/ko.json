@@ -46,6 +46,16 @@
     "select": "선택"
   },
   "toolbar": {
+    "history": {
+      "where": "WHERE 기록",
+      "sort": "ORDER BY 기록",
+      "search": "기록 검색",
+      "whereEmpty": "필터 기록이 없습니다",
+      "whereNoMatches": "일치하는 필터가 없습니다",
+      "sortEmpty": "정렬 기록이 없습니다",
+      "sortNoMatches": "일치하는 정렬이 없습니다",
+      "clear": "기록 지우기"
+    },
     "filterPresets": {
       "menu": "필터 프리셋",
       "empty": "저장된 프리셋이 없습니다",
