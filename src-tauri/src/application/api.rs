@@ -31,6 +31,28 @@ pub struct ApplicationRequestContext {
     pub cancellation_id: Option<String>,
     pub authorization: AuthorizationLevel,
     pub session_id: Option<Uuid>,
+    pub lease: RequestLease,
+}
+
+/// Holds what the transport admitted a request with, such as its concurrency
+/// permits. Work that can outlive the request keeps a clone, so the admission
+/// lasts until that work ends.
+#[derive(Clone, Default)]
+pub struct RequestLease(Option<Arc<dyn Send + Sync>>);
+
+impl RequestLease {
+    pub fn new(admission: impl Send + Sync + 'static) -> Self {
+        Self(Some(Arc::new(admission)))
+    }
+}
+
+impl std::fmt::Debug for RequestLease {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("RequestLease")
+            .field(&self.0.is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -105,6 +127,15 @@ pub trait ApplicationApi: Send + Sync {
         context: ApplicationRequestContext,
         command: queries::QueryCommand,
     ) -> Result<Value, ApplicationError>;
+
+    async fn temporary_write(
+        &self,
+        _context: ApplicationRequestContext,
+        _connection_id: String,
+        _command: super::read_only::WriteUnlockCommand,
+    ) -> Result<Value, ApplicationError> {
+        Err(ApplicationError::new("temporary_writes_unavailable"))
+    }
 
     async fn execute_connection_command(
         &self,
@@ -323,6 +354,18 @@ impl ApplicationApi for RuntimeApplicationApi {
         .map_err(ApplicationError::new)
     }
 
+    async fn temporary_write(
+        &self,
+        _context: ApplicationRequestContext,
+        connection_id: String,
+        command: super::read_only::WriteUnlockCommand,
+    ) -> Result<Value, ApplicationError> {
+        let status = super::read_only::temporary_write(&self.runtime, &connection_id, command)
+            .await
+            .map_err(ApplicationError::new)?;
+        serde_json::to_value(status).map_err(|error| ApplicationError::new(error.to_string()))
+    }
+
     async fn execute_connection_command(
         &self,
         context: ApplicationRequestContext,
@@ -368,6 +411,7 @@ impl ApplicationApi for RuntimeApplicationApi {
             &self.runtime,
             &self.state.export_cancellation,
             context.session_id,
+            context.lease,
             command,
         )
         .await

@@ -10,6 +10,24 @@ import {
 export type ResultExportFormat = 'csv' | 'json' | 'ndjson' | 'markdown' | 'sql-insert' | 'html';
 
 /**
+ * Every format the result export menu offers. Excel is binary, so it is not
+ * a `ResultExportFormat` serialised here: the backend writes it for both
+ * scopes (`export_query_to_file` streams the query, `export_rows_to_xlsx`
+ * takes the loaded rows) with the same cell rules.
+ */
+export type EditorExportFormat = ResultExportFormat | 'xlsx';
+
+/** File extension and save-dialog filter for an export format. */
+export function getExportFileType(format: EditorExportFormat): {
+    extension: string;
+    filterName: string;
+} {
+    if (format === 'markdown') return {extension: 'md', filterName: 'Markdown'};
+    if (format === 'xlsx') return {extension: 'xlsx', filterName: 'Excel'};
+    return {extension: format, filterName: format.toUpperCase()};
+}
+
+/**
  * Which rows an export writes: every row of the query, streamed by the
  * backend (`export_query_to_file`), or only the rows loaded in the grid.
  */
@@ -86,8 +104,32 @@ export function getLoadedRowsExportLimit(result: QueryResult): {
  */
 const NULL_CSV_VALUE = 'NULL';
 
+/** Preserve original labels and make repeat keys unique, like the streaming JSON sinks. */
+function jsonExportKeys(columns: string[]): string[] {
+    const used = new Set(columns);
+    if (used.size === columns.length) return columns;
+
+    const nextSuffix = new Map<string, number>();
+    return columns.map((column) => {
+        let suffix = nextSuffix.get(column);
+        if (suffix === undefined) {
+            nextSuffix.set(column, 1);
+            return column;
+        }
+
+        let key: string;
+        do {
+            key = `${column}_${suffix++}`;
+        } while (used.has(key));
+        used.add(key);
+        nextSuffix.set(column, suffix);
+        return key;
+    });
+}
+
 function rowToResultObject(columns: string[], row: unknown[]): Record<string, unknown> {
-    const obj: Record<string, unknown> = {};
+    // Every label, even __proto__, is an ordinary own JSON key here.
+    const obj: Record<string, unknown> = Object.create(null);
     columns.forEach((column, index) => {
         obj[column] = row[index] ?? null;
     });
@@ -163,13 +205,16 @@ export function formatRowsForExport(
     tableName?: string | null,
     driver?: CopyDriver,
 ): string {
-    if (format === 'json') {
-        const objects = rows.map((row) => rowToResultObject(columns, row));
-        return JSON.stringify(objects, null, 2);
-    }
-
-    if (format === 'ndjson') {
-        return toLineFile(rows.map((row) => JSON.stringify(rowToResultObject(columns, row))));
+    if (format === 'json' || format === 'ndjson') {
+        const keys = jsonExportKeys(columns);
+        if (format === 'json') {
+            return JSON.stringify(
+                rows.map((row) => rowToResultObject(keys, row)),
+                null,
+                2,
+            );
+        }
+        return toLineFile(rows.map((row) => JSON.stringify(rowToResultObject(keys, row))));
     }
 
     if (format === 'markdown') {

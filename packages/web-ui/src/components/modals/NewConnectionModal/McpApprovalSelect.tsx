@@ -1,4 +1,5 @@
 import {useId} from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import type {McpApprovalMode} from '@/types/ai';
 import {MCP_APPROVAL_LABELS, parseMcpApprovalMode} from '@/utils/mcpApproval';
@@ -21,24 +22,26 @@ export function McpApprovalSelect({value, globalMode, readOnly, onChange}: McpAp
             <label htmlFor={id} className="block text-xs font-medium text-secondary">
                 {t('newConnection.mcpApprovalMode')}
             </label>
-            <select
+            <Select
                 id={id}
+                ariaLabel={t('newConnection.mcpApprovalMode')}
+                variant="form"
                 value={value ?? ''}
-                onChange={(event) => onChange(parseMcpApprovalMode(event.target.value))}
-                aria-describedby={readOnly ? hintId : undefined}
-                className="w-full rounded-lg border border-strong bg-base px-3 py-2 text-sm text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-            >
-                <option value="">
-                    {t('newConnection.mcpApprovalInherit', {
+                onChange={(next) => onChange(parseMcpApprovalMode(next))}
+                ariaDescribedBy={readOnly ? hintId : undefined}
+                options={['', ...Object.keys(MCP_APPROVAL_LABELS)]}
+                labels={{
+                    '': t('newConnection.mcpApprovalInherit', {
                         mode: t(MCP_APPROVAL_LABELS[inheritedMode]),
-                    })}
-                </option>
-                {Object.entries(MCP_APPROVAL_LABELS).map(([mode, label]) => (
-                    <option key={mode} value={mode}>
-                        {t(label)}
-                    </option>
-                ))}
-            </select>
+                    }),
+                    ...Object.fromEntries(
+                        Object.entries(MCP_APPROVAL_LABELS).map(([mode, label]) => [
+                            mode,
+                            t(label),
+                        ]),
+                    ),
+                }}
+            />
             {readOnly && (
                 <p id={hintId} className="text-xs text-muted">
                     {t('newConnection.mcpApprovalReadOnly')}

@@ -1,5 +1,11 @@
 import {describe, it, expect} from 'vitest';
-import {findStatementAtOffset, splitStatements} from '@/utils/sqlSplitter';
+import {
+    findNextStatementStart,
+    findStatementAtOffset,
+    optionsFor,
+    splitBatches,
+    splitStatements,
+} from '@/utils/sqlSplitter';
 
 describe('findStatementAtOffset', () => {
     // "SELECT 1; SELECT 2; SELECT 3"
@@ -67,5 +73,59 @@ describe('findStatementAtOffset', () => {
         expect(findStatementAtOffset(single, 5)).toBe(single[0]);
         expect(findStatementAtOffset(single, 8)).toBe(single[0]);
         expect(findStatementAtOffset(single, 50)).toBe(single[0]);
+    });
+});
+
+describe('findNextStatementStart', () => {
+    const next = (sql: string, offset: number, dialect = 'generic') =>
+        findNextStatementStart(sql, splitBatches(sql, dialect), offset, optionsFor(dialect));
+
+    it('moves from a statement to the start of the next one', () => {
+        const sql = 'SELECT 1; SELECT 2; SELECT 3';
+        expect(next(sql, 0)).toBe(10);
+        expect(next(sql, 4)).toBe(10);
+        expect(next(sql, 12)).toBe(20);
+    });
+
+    it('treats the gap after a statement as part of it, like run statement at cursor', () => {
+        // offset 9 is the space after "SELECT 1;", which still runs SELECT 1
+        expect(next('SELECT 1; SELECT 2', 9)).toBe(10);
+    });
+
+    it('skips a line comment between statements', () => {
+        const sql = 'SELECT 1;\n-- the next one\nSELECT 2';
+        expect(next(sql, 0)).toBe(sql.indexOf('SELECT 2'));
+    });
+
+    it('skips blank lines and block comments between statements', () => {
+        const sql = 'SELECT 1;\n\n/* a */\n\n/* b */ SELECT 2';
+        expect(next(sql, 0)).toBe(sql.indexOf('SELECT 2'));
+    });
+
+    it('skips # comments only in dialects that lex them as comments', () => {
+        const sql = 'SELECT 1;\n# note\nSELECT 2';
+        expect(next(sql, 0, 'mysql')).toBe(sql.indexOf('SELECT 2'));
+    });
+
+    it('moves from leading comments above the first statement to the second statement', () => {
+        const sql = '-- header\nSELECT 1;\nSELECT 2';
+        expect(next(sql, 0)).toBe(sql.indexOf('SELECT 2'));
+    });
+
+    it('steps over whole GO batches on T-SQL, matching what a statement run executes', () => {
+        const sql = 'DECLARE @a INT = 1;\nSELECT @a;\nGO\nSELECT 2';
+        expect(next(sql, 0, 'mssql')).toBe(sql.indexOf('SELECT 2'));
+    });
+
+    it('returns undefined on the last statement, so the cursor stays put', () => {
+        const sql = 'SELECT 1; SELECT 2';
+        expect(next(sql, 12)).toBeUndefined();
+        expect(next(sql, 100)).toBeUndefined();
+        expect(next('SELECT 1;\n-- trailing comment\n', 0)).toBeUndefined();
+    });
+
+    it('returns undefined for an empty buffer', () => {
+        expect(next('', 0)).toBeUndefined();
+        expect(next('   \n-- only a comment\n', 0)).toBeUndefined();
     });
 });

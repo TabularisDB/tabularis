@@ -44,6 +44,7 @@ import {
     BookOpen,
     FolderTree,
     UsersRound,
+    Activity,
     Folder,
     FolderOpen,
     FolderPlus,
@@ -275,6 +276,22 @@ export const ExplorerSidebar = ({
         }
     };
 
+    const openServerSessions = () => {
+        if (!activeConnectionId) return;
+        const existing = tabs.find(
+            (tab) => tab.type === 'sessions' && tab.connectionId === activeConnectionId,
+        );
+        if (existing) {
+            setActiveTabId(existing.id);
+        } else {
+            addTab({
+                type: 'sessions',
+                title: t('serverSessions.tabTitle'),
+                connectionId: activeConnectionId!,
+            });
+        }
+    };
+
     // Accent color for a connection, matching the tinted editor tab bar / split
     // panel headers. Falls back to the driver manifest color.
     const accentForConnection = (connId: string) => {
@@ -330,6 +347,7 @@ export const ExplorerSidebar = ({
         useConnectionLayoutContext();
 
     const [contextMenu, setContextMenu] = useState<{
+        connectionId: string | null;
         x: number;
         y: number;
         type: string;
@@ -639,6 +657,20 @@ export const ExplorerSidebar = ({
             window.removeEventListener(NOTEBOOKS_CHANGED_EVENT, refresh);
         };
     }, [activeConnectionId, client]);
+
+    // DDL run from a SQL console can add a column or index to a table that is
+    // already expanded. The provider reloads the object lists on `schema-changed`;
+    // bumping the version makes expanded tables re-read their columns, keys and
+    // indexes as well (#1787). The sidebar can show several connections, so any
+    // connection's change bumps it: the cost is one metadata re-read per DDL.
+    useEffect(() => {
+        const unlisten = client.subscribe('schema-changed', () => {
+            setSchemaVersion((v) => v + 1);
+        });
+        return () => {
+            unlisten.then((fn) => fn());
+        };
+    }, [client]);
 
     // The Notebooks section only lists the active connection's notebooks, so all
     // actions stay within activeConnectionId.
@@ -1000,7 +1032,15 @@ export const ExplorerSidebar = ({
         data?: ContextMenuData,
     ) => {
         e.preventDefault();
-        setContextMenu({x: e.clientX, y: e.clientY, type, id, label, data});
+        setContextMenu({
+            connectionId: activeConnectionId,
+            x: e.clientX,
+            y: e.clientY,
+            type,
+            id,
+            label,
+            data,
+        });
     };
 
     // "+" on a schema's or database's Routines header; that schema becomes the routine's target.
@@ -1271,6 +1311,48 @@ export const ExplorerSidebar = ({
         );
     };
 
+    const renderObjectMenuPlugins = () => {
+        if (
+            !activeConnectionId ||
+            !activeDriver ||
+            contextMenu?.connectionId !== activeConnectionId ||
+            (contextMenu.type !== 'view' && contextMenu.type !== 'table')
+        )
+            return null;
+
+        const target =
+            contextMenu.data && 'tableName' in contextMenu.data ? contextMenu.data : null;
+        // Flat multi-database trees pass the clicked database as the schema.
+        // Nested trees supply both qualifiers. Never forward a local file path.
+        const schema = target?.schema ?? activeSchema ?? null;
+        const database =
+            !activeCapabilities || activeCapabilities.file_based || activeCapabilities.folder_based
+                ? null
+                : (target?.database ?? (isMultiDb ? schema : activeDatabaseName)) || null;
+        const context = {
+            connectionId: activeConnectionId,
+            driver: activeDriver,
+            schema,
+            database,
+            objectName: contextMenu.id,
+            onClose: () => setContextMenu(null),
+        };
+        const className = 'border-t border-default mt-1 pt-1';
+        return contextMenu.type === 'view' ? (
+            <SlotAnchor
+                name="explorer.view.context-menu.items"
+                context={{...context, objectType: 'view'}}
+                className={className}
+            />
+        ) : (
+            <SlotAnchor
+                name="explorer.table.context-menu.items"
+                context={{...context, objectType: 'table'}}
+                className={className}
+            />
+        );
+    };
+
     // Pin / Unpin in the table and view context menus, scoped like the item's own data.
     const pinMenuItem = (
         object: PinnedObject,
@@ -1461,6 +1543,22 @@ export const ExplorerSidebar = ({
                                                         <span>{t('userManagement.tabTitle')}</span>
                                                     </button>
                                                 )}
+                                                {activeCapabilities?.server_sessions === true && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            openServerSessions();
+                                                            setIsActionsDropdownOpen(false);
+                                                        }}
+                                                        className="w-full flex items-center gap-3 px-3 py-2 text-sm text-secondary hover:bg-surface-secondary hover:text-primary transition-colors text-left whitespace-nowrap focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                                    >
+                                                        <Activity
+                                                            size={16}
+                                                            className="text-accent shrink-0"
+                                                        />
+                                                        <span>{t('serverSessions.tabTitle')}</span>
+                                                    </button>
+                                                )}
                                             </div>
                                         </>
                                     )}
@@ -1529,6 +1627,17 @@ export const ExplorerSidebar = ({
                                             <UsersRound size={16} />
                                         </button>
                                     )}
+                                    {activeCapabilities?.server_sessions === true && (
+                                        <button
+                                            type="button"
+                                            onClick={openServerSessions}
+                                            className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                            title={t('serverSessions.tabTitle')}
+                                            aria-label={t('serverSessions.tabTitle')}
+                                        >
+                                            <Activity size={16} />
+                                        </button>
+                                    )}
                                 </>
                             ))}
                         {/* User management is server-level, so unlike the per-database
@@ -1542,6 +1651,18 @@ export const ExplorerSidebar = ({
                                 <UsersRound size={16} />
                             </button>
                         )}
+                        {(isMultiDb || isNestedMultiDb) &&
+                            activeCapabilities?.server_sessions === true && (
+                                <button
+                                    type="button"
+                                    onClick={openServerSessions}
+                                    className="text-muted hover:text-accent transition-colors p-1 hover:bg-surface-secondary rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                    title={t('serverSessions.tabTitle')}
+                                    aria-label={t('serverSessions.tabTitle')}
+                                >
+                                    <Activity size={16} />
+                                </button>
+                            )}
                         <button
                             onClick={onCollapse}
                             className="text-muted hover:text-secondary transition-colors p-1 hover:bg-surface-secondary rounded"
@@ -5221,7 +5342,9 @@ export const ExplorerSidebar = ({
                                                         },
                                                     ]
                     }
-                />
+                >
+                    {renderObjectMenuPlugins()}
+                </ContextMenu>
             )}
 
             {schemaModal && (

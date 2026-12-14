@@ -1,7 +1,8 @@
 import {useTranslation} from 'react-i18next';
 import type {Ref} from 'react';
 import {CheckCircle2} from 'lucide-react';
-import {DataGrid, type DataGridCommandTarget} from './DataGrid';
+import type {DataGridCommandTarget} from './DataGrid';
+import {OrderedDataGrid} from './OrderedDataGrid';
 import {ErrorDisplay} from './ErrorDisplay';
 import {PaginationControls} from './PaginationControls';
 import {LazyResultChart} from './LazyResultChart';
@@ -9,6 +10,7 @@ import {ResultViewToggle} from './ResultViewToggle';
 import {HiddenColumnsIndicator} from './HiddenColumnsIndicator';
 import {useResultChartState} from '@/hooks/useResultChartState';
 import {useHiddenColumns} from '@/hooks/useHiddenColumns';
+import {useColumnOrder} from '@/hooks/useColumnOrder';
 import {formatDuration, formatTimingTooltip} from '@/utils/formatTime';
 import {useTimingLabels} from '@/hooks/useTimingLabels';
 import {getStackedGridHeight} from '@/utils/multiResult';
@@ -54,6 +56,7 @@ export function ResultEntryContent({
     const chartState = useResultChartState(chartEnabled ? entry.id : null);
     // Shared by id with the stacked view's header, which shows the indicator there.
     const hiddenColumns = useHiddenColumns(entry.id, entry.result?.columns ?? []);
+    const columnOrder = useColumnOrder(entry.id, entry.result?.columns ?? []);
 
     if (entry.isLoading) {
         if (compact) {
@@ -142,8 +145,8 @@ export function ResultEntryContent({
     if (compact) {
         const gridHeight = getStackedGridHeight(entry.result.rows.length, undefined, rowHeight);
         return (
-            <div style={{height: gridHeight}} className="overflow-hidden">
-                <DataGrid
+            <div style={{height: gridHeight}} className="min-w-0 max-w-full overflow-hidden">
+                <OrderedDataGrid
                     ref={commandTargetRef}
                     key={`${entry.id}-${entry.result.rows.length}`}
                     columns={entry.result.columns}
@@ -164,15 +167,17 @@ export function ResultEntryContent({
                     onCopyAllRows={onCopyAllRows}
                     hiddenColumns={hiddenColumns.hidden}
                     onHiddenColumnsChange={hiddenColumns.setHidden}
+                    columnOrder={columnOrder.order}
+                    onColumnOrderChange={columnOrder.setOrder}
                 />
             </div>
         );
     }
 
     return (
-        <div className="flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 min-w-0 flex flex-col">
             {/* Status bar — a size container so it can shed detail in narrow panes */}
-            <div className="@container p-2 bg-elevated text-xs text-secondary border-b border-default flex justify-between items-center gap-2 shrink-0">
+            <div className="@container p-2 bg-elevated text-xs text-secondary border-b border-default flex flex-wrap justify-between items-center gap-2 shrink-0">
                 <div className="flex items-center gap-2 @[480px]:gap-4 min-w-0">
                     <span className="truncate whitespace-nowrap">
                         {t('editor.rowsRetrieved', {
@@ -242,7 +247,7 @@ export function ResultEntryContent({
                 />
             ) : (
                 <div className="flex-1 min-h-0 overflow-hidden">
-                    <DataGrid
+                    <OrderedDataGrid
                         ref={commandTargetRef}
                         key={`${entry.id}-${entry.result.rows.length}`}
                         columns={entry.result.columns}
@@ -263,6 +268,8 @@ export function ResultEntryContent({
                         onCopyAllRows={onCopyAllRows}
                         hiddenColumns={hiddenColumns.hidden}
                         onHiddenColumnsChange={hiddenColumns.setHidden}
+                        columnOrder={columnOrder.order}
+                        onColumnOrderChange={columnOrder.setOrder}
                     />
                 </div>
             )}

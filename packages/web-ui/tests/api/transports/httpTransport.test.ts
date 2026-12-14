@@ -194,6 +194,7 @@ describe('HttpTransport', () => {
         expect(rpcInit?.body).toBe('null');
         expect(headers.get('content-type')).toBe('application/json');
         expect(headers.get('x-tabularis-csrf')).toBe('csrf-token');
+        expect(headers.get('x-tabularis-window-id')).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
         expect(headers.get('x-request-id')).toBe('request-1');
         expect(headers.get('x-tabularis-deadline-ms')).toBe('1500');
         expect(headers.get('x-tabularis-cancellation-id')).toBe('startup-debug');

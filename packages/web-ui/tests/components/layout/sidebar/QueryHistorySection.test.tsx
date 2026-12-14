@@ -1,4 +1,5 @@
 import {act, fireEvent, render, screen, within} from '@testing-library/react';
+import {chooseOption, openSelect, optionLabels} from '../../../support/select';
 import {useState, type ComponentProps} from 'react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {QueryHistorySection} from '@/components/layout/sidebar/QueryHistorySection';
@@ -164,10 +165,17 @@ function renderSection(entries: QueryHistoryEntry[]) {
     };
 }
 
-function databaseSelect(): HTMLSelectElement {
-    return screen.getByRole('combobox', {
-        name: 'sidebar.historyDatabaseFilter',
-    }) as HTMLSelectElement;
+function databaseSelect(): HTMLElement {
+    return screen.getByRole('button', {name: 'sidebar.historyDatabaseFilter'});
+}
+
+/** Picks a database filter by its value: "all", "none" or "db:<name>". */
+function chooseDatabase(value: string) {
+    const labels: Record<string, string> = {
+        all: 'sidebar.historyDatabaseAll',
+        none: 'sidebar.historyDatabaseNone',
+    };
+    chooseOption(databaseSelect(), labels[value] ?? value.replace(/^db:/, ''));
 }
 
 function visibleIds(): string[] {
@@ -180,56 +188,56 @@ describe('QueryHistorySection database filter', () => {
     it('offers all databases, each loaded database, and entries without one', () => {
         renderSection(CONNECTION_A);
 
-        const options = within(databaseSelect())
-            .getAllByRole('option')
-            .map((option) => option.textContent);
-        expect(options).toEqual([
+        openSelect(databaseSelect());
+        expect(optionLabels()).toEqual([
             'sidebar.historyDatabaseAll',
             'hr',
             'sales',
             'sidebar.historyDatabaseNone',
         ]);
-        expect(databaseSelect().value).toBe('all');
+        expect(databaseSelect()).toHaveTextContent('sidebar.historyDatabaseAll');
         expect(visibleIds()).toHaveLength(3);
     });
 
     it("shows only the chosen database's entries and the filtered counter", () => {
         renderSection(CONNECTION_A);
 
-        fireEvent.change(databaseSelect(), {target: {value: 'db:sales'}});
+        chooseDatabase('db:sales');
         expect(visibleIds()).toEqual(['a-sales']);
         expect(screen.getByText('1 / 3')).toBeInTheDocument();
 
-        fireEvent.change(databaseSelect(), {target: {value: 'none'}});
+        chooseDatabase('none');
         expect(visibleIds()).toEqual(['a-legacy']);
     });
 
     it('resets to all databases when the chosen one is not in the new entries', () => {
         const {rerenderWith} = renderSection(CONNECTION_A);
-        fireEvent.change(databaseSelect(), {target: {value: 'db:sales'}});
+        chooseDatabase('db:sales');
 
         rerenderWith(CONNECTION_B);
 
-        expect(databaseSelect().value).toBe('all');
+        expect(databaseSelect()).toHaveTextContent('sidebar.historyDatabaseAll');
         expect(visibleIds()).toHaveLength(2);
         expect(screen.queryByText(/ \/ /)).not.toBeInTheDocument();
     });
 
     it('keeps a chosen database that the new entries still contain', () => {
         const {rerenderWith} = renderSection(CONNECTION_A);
-        fireEvent.change(databaseSelect(), {target: {value: 'db:hr'}});
+        chooseDatabase('db:hr');
 
         rerenderWith(CONNECTION_B);
 
-        expect(databaseSelect().value).toBe('db:hr');
+        expect(databaseSelect()).toHaveTextContent('hr');
         expect(visibleIds()).toEqual(['b-hr']);
     });
 });
 
-const timeRangeSelect = () =>
-    screen.getByRole('combobox', {
-        name: 'sidebar.historyTimeRangeFilter',
-    }) as HTMLSelectElement;
+const timeRangeSelect = () => screen.getByRole('button', {name: 'sidebar.historyTimeRangeFilter'});
+const chooseTimeRange = (value: 'today' | 'custom') =>
+    chooseOption(
+        timeRangeSelect(),
+        value === 'today' ? 'sidebar.historyTimeToday' : 'sidebar.historyTimeCustom',
+    );
 const fromInput = () => screen.queryByLabelText('sidebar.historyDateFrom');
 const toInput = () => screen.queryByLabelText('sidebar.historyDateTo');
 
@@ -241,11 +249,8 @@ describe('QueryHistorySection custom date range (#1226)', () => {
         expect(toInput()).toBeNull();
         // The mode replaces the old standalone date fields, so it has to be a
         // visible option of the select, not a hidden extra filter.
-        expect(
-            within(timeRangeSelect())
-                .getAllByRole('option')
-                .map((option) => option.textContent),
-        ).toEqual([
+        openSelect(timeRangeSelect());
+        expect(optionLabels()).toEqual([
             'sidebar.historyTimeAll',
             'sidebar.historyTimeLastHour',
             'sidebar.historyTimeToday',
@@ -258,7 +263,7 @@ describe('QueryHistorySection custom date range (#1226)', () => {
     it('reveals the date inputs when custom is selected', () => {
         render(<PausableSection />);
 
-        fireEvent.change(timeRangeSelect(), {target: {value: 'custom'}});
+        chooseTimeRange('custom');
 
         expect(fromInput()).not.toBeNull();
         expect(toInput()).not.toBeNull();
@@ -267,16 +272,16 @@ describe('QueryHistorySection custom date range (#1226)', () => {
     it('drops the dates when switching back to a preset', () => {
         render(<PausableSection />);
 
-        fireEvent.change(timeRangeSelect(), {target: {value: 'custom'}});
+        chooseTimeRange('custom');
         fireEvent.change(fromInput()!, {target: {value: '2026-10-01'}});
         fireEvent.change(toInput()!, {target: {value: '2026-10-17'}});
 
-        fireEvent.change(timeRangeSelect(), {target: {value: 'today'}});
+        chooseTimeRange('today');
 
         // A hidden bound would keep narrowing the list with no way to see or
         // clear it, so leaving the mode has to drop both dates.
         expect(fromInput()).toBeNull();
-        fireEvent.change(timeRangeSelect(), {target: {value: 'custom'}});
+        chooseTimeRange('custom');
         expect((fromInput() as HTMLInputElement).value).toBe('');
         expect((toInput() as HTMLInputElement).value).toBe('');
     });
@@ -284,20 +289,20 @@ describe('QueryHistorySection custom date range (#1226)', () => {
     it('resets the mode to All when the filters are cleared', () => {
         render(<PausableSection />);
 
-        fireEvent.change(timeRangeSelect(), {target: {value: 'custom'}});
+        chooseTimeRange('custom');
         fireEvent.change(fromInput()!, {target: {value: '2026-10-01'}});
 
         fireEvent.click(screen.getByRole('button', {name: 'sidebar.historyClearFilters'}));
 
-        expect(timeRangeSelect().value).toBe('all');
+        expect(timeRangeSelect()).toHaveTextContent('sidebar.historyTimeAll');
         expect(fromInput()).toBeNull();
     });
 
     it('leaves no hidden database filter behind either', () => {
         renderSection(CONNECTION_A);
 
-        fireEvent.change(databaseSelect(), {target: {value: 'db:sales'}});
-        fireEvent.change(timeRangeSelect(), {target: {value: 'custom'}});
+        chooseDatabase('db:sales');
+        chooseTimeRange('custom');
         // A window in the past, so the entries (all "now") match neither bound.
         fireEvent.change(fromInput()!, {target: {value: '2026-01-01'}});
         fireEvent.change(toInput()!, {target: {value: '2026-01-31'}});
@@ -305,8 +310,8 @@ describe('QueryHistorySection custom date range (#1226)', () => {
 
         fireEvent.click(screen.getByRole('button', {name: 'sidebar.historyClearFilters'}));
 
-        expect(databaseSelect().value).toBe('all');
-        expect(timeRangeSelect().value).toBe('all');
+        expect(databaseSelect()).toHaveTextContent('sidebar.historyDatabaseAll');
+        expect(timeRangeSelect()).toHaveTextContent('sidebar.historyTimeAll');
         expect(visibleIds()).toEqual(['a-sales', 'a-hr', 'a-legacy']);
     });
 });
@@ -314,7 +319,7 @@ describe('QueryHistorySection custom date range (#1226)', () => {
 describe('QueryHistorySection custom date fields', () => {
     it('opens the native picker when a date field is clicked', () => {
         render(<PausableSection />);
-        fireEvent.change(timeRangeSelect(), {target: {value: 'custom'}});
+        chooseTimeRange('custom');
         const from = fromInput() as HTMLInputElement;
         const showPicker = vi.fn();
         from.showPicker = showPicker;
@@ -328,7 +333,7 @@ describe('QueryHistorySection custom date fields', () => {
 
     it('keeps each label inside its field', () => {
         render(<PausableSection />);
-        fireEvent.change(timeRangeSelect(), {target: {value: 'custom'}});
+        chooseTimeRange('custom');
 
         const fromField = (fromInput() as HTMLInputElement).closest('label');
         const toField = (toInput() as HTMLInputElement).closest('label');
@@ -352,7 +357,7 @@ describe('QueryHistorySection export', () => {
             {...entry, id: 'not-matching', sql: 'DELETE FROM users'},
         ];
         renderSection(entries);
-        fireEvent.change(databaseSelect(), {target: {value: 'db:main'}});
+        chooseDatabase('db:main');
         fireEvent.change(screen.getByPlaceholderText('sidebar.searchHistory'), {
             target: {value: 'SELECT'},
         });
@@ -495,9 +500,10 @@ describe('QueryHistorySection minimum duration filter (#1397)', () => {
         renderSection([...TIMED, {...timedEntry('slow-failure', 3000), status: 'error'}]);
 
         fireEvent.change(minDurationInput(), {target: {value: '1000'}});
-        fireEvent.change(screen.getByRole('combobox', {name: 'sidebar.historyOutcomeFilter'}), {
-            target: {value: 'failed'},
-        });
+        chooseOption(
+            screen.getByRole('button', {name: 'sidebar.historyOutcomeFilter'}),
+            'sidebar.historyOutcomeFailed',
+        );
         expect(visibleIds()).toEqual(['slow-failure']);
         expect(screen.getByText('1 / 5')).toBeInTheDocument();
 
@@ -575,9 +581,10 @@ describe('QueryHistorySection error message search (#1489)', () => {
         fireEvent.change(searchInput(), {target: {value: "SELECT 'ok"}});
         expect(visibleIds()).toEqual(['ok']);
 
-        fireEvent.change(screen.getByRole('combobox', {name: 'sidebar.historyOutcomeFilter'}), {
-            target: {value: 'failed'},
-        });
+        chooseOption(
+            screen.getByRole('button', {name: 'sidebar.historyOutcomeFilter'}),
+            'sidebar.historyOutcomeFailed',
+        );
         expect(visibleIds()).toEqual([]);
 
         fireEvent.change(searchInput(), {target: {value: 'does not exist'}});

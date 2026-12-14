@@ -271,6 +271,7 @@ fn internal_context() -> crate::application::ApplicationRequestContext {
         cancellation_id: None,
         authorization: AuthorizationLevel::Session,
         session_id: None,
+        lease: Default::default(),
     }
 }
 

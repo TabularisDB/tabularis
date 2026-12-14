@@ -41,7 +41,7 @@ const MainLayoutContent = () => {
     });
 
     return (
-        <div className="flex flex-col h-screen bg-base text-primary overflow-hidden">
+        <div className="flex flex-col h-dvh safe-area-padding bg-base text-primary overflow-hidden">
             <div className="flex flex-1 min-h-0">
                 {location.pathname !== '/editor' && (
                     <CommandPaletteScopeBridge scopeId={ROOT_COMMAND_SCOPE_ID} />

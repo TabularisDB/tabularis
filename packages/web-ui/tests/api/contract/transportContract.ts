@@ -191,6 +191,18 @@ export function defineTransportContractSuite(
                 size: 14,
             });
             await expect(
+                harness.transport.call('export_rows_to_xlsx', {
+                    columns: ['id', 'name'],
+                    rows: [[1, 'Ada']],
+                }),
+            ).resolves.toEqual({
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
+            });
+            await expect(
                 harness.transport.call('cancel_export', {
                     connectionId: 'query-export-fixture',
                 }),
@@ -474,6 +486,13 @@ export function defineTransportContractSuite(
                     value: 280,
                 }),
             ).resolves.toBeNull();
+            await expect(
+                harness.transport.call('set_ui_state', {
+                    key: 'tabularis_sidebar_width',
+                    value: 300,
+                    expected: {value: 320},
+                }),
+            ).resolves.toEqual({applied: false, current: 280});
             await expect(harness.transport.call('get_theme_catalog', undefined)).resolves.toEqual({
                 themes: [],
                 issues: [],
@@ -999,6 +1018,14 @@ async function handleRequest(
         sendSuccess(response, null, requestId);
         return;
     }
+    if (
+        command === 'set_ui_state' &&
+        body ===
+            JSON.stringify({key: 'tabularis_sidebar_width', value: 300, expected: {value: 320}})
+    ) {
+        sendSuccess(response, {applied: false, current: 280}, requestId);
+        return;
+    }
     if (command === 'get_theme_catalog' && body === 'null') {
         sendSuccess(response, {themes: [], issues: []}, requestId);
         return;
@@ -1091,6 +1118,16 @@ async function handleRequest(
                 mimeType: 'text/csv',
                 token: 'query-export-download-token',
                 size: 14,
+            },
+        },
+        export_rows_to_xlsx: {
+            request: {columns: ['id', 'name'], rows: [[1, 'Ada']]},
+            response: {
+                kind: 'download',
+                fileName: 'result.xlsx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                token: 'rows-export-download-token',
+                size: 5120,
             },
         },
         cancel_export: {

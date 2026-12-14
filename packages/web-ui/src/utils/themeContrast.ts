@@ -74,6 +74,15 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
         TEXT_CONTRAST,
     ),
     ...pairs(['border.focus'], ['bg.base', 'bg.elevated', 'bg.input'], UI_CONTRAST),
+    // Themed Select menu (components/ui/Select.tsx), on `bg-elevated`:
+    //   option           text.primary on bg.elevated            (covered above)
+    //   selected option  text.accent on surface.secondary       (covered above)
+    //   hovered/active   text.primary on surface.tertiary       (covered above)
+    //   disabled option  text.muted on bg.elevated              (covered above)
+    //   keyboard-active outline, drawn on the menu padding around the row:
+    //                    border.focus on bg.elevated            (covered above)
+    //   accent bar and check mark, drawn over the hovered/active row:
+    ...pairs(['text.accent'], ['surface.tertiary'], UI_CONTRAST),
 ];
 
 function channel(value: number): number {

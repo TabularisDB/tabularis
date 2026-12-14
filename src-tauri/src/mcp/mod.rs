@@ -10,7 +10,7 @@ use crate::credential_cache;
 use crate::drivers::driver_trait::{DatabaseDriver, SqlDialect};
 use crate::drivers::registry as driver_registry;
 #[cfg(test)]
-use crate::drivers::{mysql, postgres, sqlite};
+use crate::drivers::{mysql, sqlite};
 use crate::heartbeat;
 use crate::keychain_utils;
 use crate::models::{ConnectionParams, K8sConnection, SshConnection};
@@ -387,8 +387,7 @@ async fn resolve_db_params(
 /// Populate the driver registry for the standalone MCP subprocess: the three
 /// built-in drivers plus any installed plugin drivers, honoring the user's
 /// `active_external_drivers` preference. Without this, MCP can only reach
-/// mysql/postgres/sqlite connections — every other driver fails with
-/// "Unsupported driver".
+/// mysql/sqlite connections — every other driver fails with "Unsupported driver".
 async fn register_drivers_for_mcp() {
     if let Err(error) = crate::runtime::bootstrap::bootstrap_application(
         crate::runtime::RuntimeContext::system(),
@@ -530,6 +529,9 @@ pub async fn run_mcp_server() {
             }
         }
     }
+
+    eprintln!("[MCP] Shutting down, stopping tunnels");
+    termination::stop_tunnels();
 }
 
 async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
@@ -1194,6 +1196,8 @@ async fn tool_run_query(
     audit.query_kind = Some(kind.to_string());
 
     // Read-only enforcement (fail-closed: unknown counts as write).
+    // A temporary write grant belongs to one UI window. This tool never enters
+    // that scope, so MCP and in-app AI tool calls stay on the saved policy.
     crate::application::read_only::validate_kind(&db_params, &capabilities, kind).map_err(
         |message| {
             audit.status = "blocked_readonly".to_string();
@@ -1394,10 +1398,13 @@ async fn tool_run_query(
                 data: None,
             }
         })?;
+    let skip_read_only_transaction = conn.params.driver == "mysql"
+        && conn.params.mcp_skip_read_only_transaction.unwrap_or(false)
+        && effective_kind == "select";
     let run_read_only =
         crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
             || config::is_connection_readonly(config, &conn.id)
-            || approval == QueryApproval::ProtectedRead;
+            || (approval == QueryApproval::ProtectedRead && !skip_read_only_transaction);
     let result = if run_read_only {
         driver
             .execute_read_only_query(&db_params, &effective_query, Some(max_rows), 1, None)

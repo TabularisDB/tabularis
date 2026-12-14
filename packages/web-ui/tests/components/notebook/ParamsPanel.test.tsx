@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {chooseOption, openSelect, optionLabels} from '../../support/select';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {ParamsPanel} from '@/components/notebook/ParamsPanel';
@@ -50,7 +51,9 @@ function renderPanel(initial: NotebookParam[], typedSupported = true) {
 
 const row = (name: string) => within(screen.getByRole('group', {name: `@${name}`}));
 const valueOf = (name: string) => row(name).getByRole('textbox', {name: `${K}.value`});
-const typeOf = (name: string) => row(name).getByRole('combobox', {name: `${K}.type`});
+const typeOf = (name: string) => row(name).getByRole('button', {name: `${K}.type`});
+const setType = (name: string, type: string) => chooseOption(typeOf(name), `${K}.types.${type}`);
+const listValueOf = (name: string) => row(name).getByRole('button', {name: `${K}.value`});
 const applyButton = () => screen.getByRole('button', {name: `${K}.apply`});
 const pendingStatus = () => screen.queryByText(`${K}.unapplied`);
 /** The id of the message a row names, through its group's `aria-describedby`. */
@@ -76,12 +79,9 @@ describe('ParamsPanel', () => {
         it('offers Raw and every type, and explains raw mode', () => {
             renderPanel([table]);
 
-            expect(typeOf('tbl')).toHaveValue('raw');
-            expect(
-                within(typeOf('tbl'))
-                    .getAllByRole('option')
-                    .map((option) => option.textContent),
-            ).toEqual([
+            expect(typeOf('tbl')).toHaveTextContent(`${K}.types.raw`);
+            openSelect(typeOf('tbl'));
+            expect(optionLabels()).toEqual([
                 `${K}.types.raw`,
                 `${K}.types.text`,
                 `${K}.types.number`,
@@ -95,13 +95,13 @@ describe('ParamsPanel', () => {
         it('makes a row a draft once a type is picked, and live again when set back to raw', () => {
             const onParamsChange = renderPanel([{name: 'start', value: "'2026-01-01'"}]);
 
-            fireEvent.change(typeOf('start'), {target: {value: 'text'}});
+            setType('start', 'text');
             expect(valueOf('start')).toHaveValue('2026-01-01');
             fireEvent.change(valueOf('start'), {target: {value: '2026-02-01'}});
             expect(onParamsChange).not.toHaveBeenCalled();
             expect(pendingStatus()).toBeInTheDocument();
 
-            fireEvent.change(typeOf('start'), {target: {value: 'raw'}});
+            setType('start', 'raw');
             expect(onParamsChange).toHaveBeenCalledExactlyOnceWith([
                 {name: 'start', value: '2026-02-01'},
             ]);
@@ -125,10 +125,8 @@ describe('ParamsPanel', () => {
             const onParamsChange = renderPanel([limit, region, table]);
 
             fireEvent.change(valueOf('limit'), {target: {value: ' 50 '}});
-            fireEvent.change(row('region').getByRole('combobox', {name: `${K}.value`}), {
-                target: {value: 'US'},
-            });
-            fireEvent.change(typeOf('tbl'), {target: {value: 'text'}});
+            chooseOption(listValueOf('region'), 'US');
+            setType('tbl', 'text');
             expect(onParamsChange).not.toHaveBeenCalled();
 
             fireEvent.click(applyButton());
@@ -145,9 +143,7 @@ describe('ParamsPanel', () => {
         it('changes nothing while a draft is invalid, and says why', () => {
             const onParamsChange = renderPanel([limit, region]);
 
-            fireEvent.change(row('region').getByRole('combobox', {name: `${K}.value`}), {
-                target: {value: 'US'},
-            });
+            chooseOption(listValueOf('region'), 'US');
             fireEvent.change(valueOf('limit'), {target: {value: '1e3'}});
 
             expect(applyButton()).toBeDisabled();
@@ -169,19 +165,19 @@ describe('ParamsPanel', () => {
             const onParamsChange = renderPanel([limit, region]);
 
             fireEvent.change(valueOf('limit'), {target: {value: '50'}});
-            fireEvent.change(typeOf('region'), {target: {value: 'text'}});
+            setType('region', 'text');
             fireEvent.click(screen.getByRole('button', {name: `${K}.discard`}));
 
             expect(onParamsChange).not.toHaveBeenCalled();
             expect(valueOf('limit')).toHaveValue('10');
-            expect(typeOf('region')).toHaveValue('select');
+            expect(typeOf('region')).toHaveTextContent(`${K}.types.select`);
             expect(pendingStatus()).not.toBeInTheDocument();
         });
 
         it('keeps a type change as a draft, with the applied type still in effect', () => {
             const onParamsChange = renderPanel([{name: 'since', value: 'yesterday'}]);
 
-            fireEvent.change(typeOf('since'), {target: {value: 'number'}});
+            setType('since', 'number');
 
             expect(onParamsChange).not.toHaveBeenCalled();
             expect(messageOf('since')).toHaveTextContent(`${K}.issues.invalidNumber`);
@@ -284,9 +280,9 @@ describe('ParamsPanel', () => {
                 {name: 'start', value: '2026-01-01', type: 'date'},
             ]);
             const date = within(row('start').getByRole('group', {name: `${K}.value`}));
-            const [day] = date.getAllByRole('combobox');
+            const [day] = date.getAllByRole('button', {expanded: false});
 
-            fireEvent.change(day, {target: {value: '15'}});
+            chooseOption(day, '15');
             fireEvent.click(applyButton());
 
             expect(onParamsChange).toHaveBeenCalledExactlyOnceWith([
@@ -312,7 +308,7 @@ describe('ParamsPanel', () => {
         it('edits list options one per line and keeps the value among them', () => {
             const onParamsChange = renderPanel([region]);
             const options = row('region').getByRole('textbox', {name: `${K}.options`});
-            const value = () => row('region').getByRole('combobox', {name: `${K}.value`});
+            const value = () => listValueOf('region');
             expect(options).toHaveValue('EU\nUS');
 
             // A line break while typing is kept, and is not a change yet.
@@ -322,10 +318,10 @@ describe('ParamsPanel', () => {
 
             fireEvent.change(options, {target: {value: 'US\n APAC \nUS'}});
             expect(messageOf('region')).toHaveTextContent(`${K}.issues.invalidOption`);
-            expect(value()).toHaveAttribute('aria-invalid', 'true');
+            expect(value()).toHaveClass('border-accent-error');
             expect(applyButton()).toBeDisabled();
 
-            fireEvent.change(value(), {target: {value: 'APAC'}});
+            chooseOption(value(), 'APAC');
             fireEvent.click(applyButton());
             expect(onParamsChange).toHaveBeenCalledExactlyOnceWith([
                 {name: 'region', value: 'APAC', type: 'select', options: ['US', 'APAC']},
@@ -335,7 +331,7 @@ describe('ParamsPanel', () => {
         it('requires a list to have at least one option', () => {
             renderPanel([{name: 'p', value: ''}]);
 
-            fireEvent.change(typeOf('p'), {target: {value: 'select'}});
+            setType('p', 'select');
 
             expect(messageOf('p')).toHaveTextContent(`${K}.issues.noOptions`);
         });
@@ -343,7 +339,7 @@ describe('ParamsPanel', () => {
         it('reads a quoted true when a raw row becomes a boolean', () => {
             renderPanel([{name: 'flag', value: "'true'"}]);
 
-            fireEvent.change(typeOf('flag'), {target: {value: 'boolean'}});
+            setType('flag', 'boolean');
 
             expect(row('flag').getByRole('checkbox', {name: `${K}.value`})).toBeChecked();
             expect(messageId('flag')).toBeNull();
@@ -354,7 +350,7 @@ describe('ParamsPanel', () => {
             const box = () =>
                 row('flag').getByRole<HTMLInputElement>('checkbox', {name: `${K}.value`});
 
-            fireEvent.change(typeOf('flag'), {target: {value: 'boolean'}});
+            setType('flag', 'boolean');
 
             expect(box()).not.toBeChecked();
             expect(box().indeterminate).toBe(true);
@@ -416,11 +412,10 @@ describe('ParamsPanel', () => {
         it('shows the row as found, with the reason and no control it cannot honor', () => {
             renderPanel([since, limit]);
 
-            const selected = within(typeOf('since')).getByRole<HTMLOptionElement>('option', {
-                selected: true,
-            });
+            openSelect(typeOf('since'));
+            const selected = screen.getByRole('option', {selected: true});
             expect(selected).toHaveTextContent(`${K}.types.unknown (datetime)`);
-            expect(selected).toBeDisabled();
+            expect(selected).toHaveAttribute('aria-disabled', 'true');
             expect(valueOf('since')).toHaveValue('2026-01-01 10:00');
             expect(valueOf('since')).toHaveAttribute('readonly');
             expect(valueOf('since')).toHaveAttribute('aria-describedby', messageId('since'));
@@ -431,7 +426,8 @@ describe('ParamsPanel', () => {
         it('does not read a type named raw as a raw parameter', () => {
             renderPanel([{name: 'p', value: '1', type: 'raw'} as unknown as NotebookParam]);
 
-            expect(within(typeOf('p')).getByRole('option', {selected: true})).toHaveTextContent(
+            openSelect(typeOf('p'));
+            expect(screen.getByRole('option', {selected: true})).toHaveTextContent(
                 `${K}.types.unknown (raw)`,
             );
             expect(messageOf('p')).toHaveTextContent(`${K}.issues.unknownType`);
@@ -443,7 +439,7 @@ describe('ParamsPanel', () => {
             fireEvent.change(valueOf('limit'), {target: {value: '50'}});
             expect(applyButton()).toBeDisabled();
 
-            fireEvent.change(typeOf('since'), {target: {value: 'text'}});
+            setType('since', 'text');
             expect(messageId('since')).toBeNull();
             fireEvent.click(applyButton());
 
@@ -473,13 +469,13 @@ describe('ParamsPanel', () => {
 
             expect(messageOf('limit')).toHaveTextContent(`${K}.unsupportedDriver`);
             expect(typeOf('limit')).toBeEnabled();
-            const enabled = within(typeOf('limit'))
-                .getAllByRole<HTMLOptionElement>('option')
-                .filter((option) => !option.disabled)
-                .map((option) => option.value);
-            expect(enabled).toEqual(['raw', 'number']);
-
-            fireEvent.change(typeOf('limit'), {target: {value: 'raw'}});
+            openSelect(typeOf('limit'));
+            const enabled = screen
+                .getAllByRole('option')
+                .filter((option) => option.getAttribute('aria-disabled') !== 'true')
+                .map((option) => option.textContent);
+            expect(enabled).toEqual([`${K}.types.raw`, `${K}.types.number`]);
+            fireEvent.click(screen.getByRole('option', {name: `${K}.types.raw`}));
             fireEvent.click(applyButton());
             expect(onParamsChange).toHaveBeenCalledExactlyOnceWith([{name: 'limit', value: '10'}]);
         });

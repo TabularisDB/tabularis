@@ -1,5 +1,6 @@
 use super::connection_files::GeneratedFile;
 use super::file_transfers::{FileTransferStore, MAX_FILE_TRANSFER_BYTES};
+use super::RequestLease;
 use crate::ai_activity::{self, EventFilter};
 use crate::ai_notebook_export::{self, NotebookExport};
 use crate::commands::{register_abort_handle, unregister_abort_handle};
@@ -37,6 +38,10 @@ pub enum GenericExportCommand {
     CancelExport {
         connection_id: String,
     },
+    ExportRowsToXlsx {
+        columns: Vec<String>,
+        rows: Vec<Vec<serde_json::Value>>,
+    },
     ExportAiActivityJson,
     ExportAiActivityCsv,
     ExportAiSessionAsNotebook {
@@ -54,6 +59,7 @@ pub async fn execute(
     runtime: &RuntimeContext,
     state: &ExportCancellationState,
     session_id: Option<Uuid>,
+    lease: RequestLease,
     command: GenericExportCommand,
 ) -> Result<serde_json::Value, String> {
     match command {
@@ -103,6 +109,20 @@ pub async fn execute(
         GenericExportCommand::CancelExport { connection_id } => {
             cancel_export(state, session_id, &connection_id)?;
             Ok(serde_json::Value::Null)
+        }
+        GenericExportCommand::ExportRowsToXlsx { columns, rows } => {
+            let owner = session_id.ok_or_else(|| "A browser session is required".to_string())?;
+            json(
+                export_rows_to_xlsx(
+                    runtime,
+                    columns,
+                    rows,
+                    ExportDestination::SessionDownload(owner),
+                    lease,
+                )
+                .await?
+                .ok_or_else(|| "The browser export did not create a download".to_string())?,
+            )
         }
         GenericExportCommand::ExportAiActivityJson => json(generate_ai_activity_json().await?),
         GenericExportCommand::ExportAiActivityCsv => json(generate_ai_activity_csv().await?),
@@ -170,7 +190,8 @@ pub async fn export_query(
     let task_path = file_path.clone();
     let enforce_browser_limit = download_owner.is_some();
     let task = tokio::spawn(async move {
-        let writer = BufWriter::new(create_private_file(&task_path)?);
+        let mut staged = stage_file(&task_path)?;
+        let writer = BufWriter::new(staged.as_file_mut());
         let writer = if enforce_browser_limit {
             ExportWriter::Limited(LimitedWriter::new(writer, MAX_FILE_TRANSFER_BYTES))
         } else {
@@ -178,7 +199,7 @@ pub async fn export_query(
         };
         let progress_runtime = runtime_for_task.clone();
         let progress_connection = connection_for_task.clone();
-        crate::export::run_export(
+        crate::export::run_export_with_limit(
             &driver,
             &params,
             &query,
@@ -186,6 +207,7 @@ pub async fn export_query(
             export_format,
             delimiter,
             driver_session.as_deref(),
+            enforce_browser_limit.then_some(MAX_FILE_TRANSFER_BYTES),
             move |rows_processed| {
                 let payload = serde_json::json!({
                     "connection_id": progress_connection,
@@ -201,7 +223,8 @@ pub async fn export_query(
                 };
             },
         )
-        .await
+        .await?;
+        replace_with_staged(staged, &task_path)
     });
     let mut registration = ExportRegistration::new(
         state.handles.clone(),
@@ -232,6 +255,102 @@ pub async fn export_query(
         )
         .await?;
     drop(temporary);
+    Ok(Some(GeneratedFile::Download {
+        file_name: metadata.file_name,
+        mime_type: metadata.mime_type,
+        token: metadata.token,
+        size: metadata.size,
+    }))
+}
+
+/// Writes rows the client already holds (the result grid's loaded rows) to an
+/// Excel workbook. The streaming export cannot cover this case: it re-runs the
+/// query, and the grid may show rows that a re-run would not return.
+pub async fn export_rows_to_xlsx(
+    runtime: &RuntimeContext,
+    columns: Vec<String>,
+    rows: Vec<Vec<serde_json::Value>>,
+    destination: ExportDestination,
+    lease: RequestLease,
+) -> Result<Option<GeneratedFile>, String> {
+    export_workbook(runtime, destination, lease, move |writer, byte_limit| {
+        crate::export::write_rows_to_xlsx(writer, &columns, &rows, byte_limit)
+    })
+    .await
+}
+
+type WorkbookWriter<'a, 'b> = ExportWriter<&'a mut BufWriter<&'b mut File>>;
+
+/// What a workbook job holds until it ends, even when its request has timed
+/// out. Fields drop in order, so the pending file goes before the admission.
+struct WorkbookJob {
+    _pending: Option<TemporaryFile>,
+    _lease: RequestLease,
+}
+
+/// A timed-out request cannot stop the blocking writer, so the writer owns
+/// the job and hands it back with its result.
+async fn export_workbook(
+    runtime: &RuntimeContext,
+    destination: ExportDestination,
+    lease: RequestLease,
+    write: impl for<'a, 'b> FnOnce(WorkbookWriter<'a, 'b>, Option<u64>) -> Result<(), String>
+        + Send
+        + 'static,
+) -> Result<Option<GeneratedFile>, String> {
+    let format = ExportFormat::Xlsx;
+    let extension = format.extension();
+    let (file_path, download_owner, temporary) = match destination {
+        ExportDestination::ServerPath(path) => (path, None, None),
+        ExportDestination::SessionDownload(owner) => {
+            let directory = runtime.paths.data_dir().join("query-export-jobs");
+            create_private_directory(&directory)?;
+            let path = directory.join(format!(".pending-{}.{}", Uuid::new_v4(), extension));
+            let temporary = TemporaryFile::new(path.clone());
+            (path, Some(owner), Some(temporary))
+        }
+    };
+
+    let task_path = file_path.clone();
+    let enforce_browser_limit = download_owner.is_some();
+    let job = WorkbookJob {
+        _pending: temporary,
+        _lease: lease,
+    };
+    let (job, written) = tokio::task::spawn_blocking(move || {
+        let written = write_file_replacing(&task_path, |writer| {
+            let writer = if enforce_browser_limit {
+                ExportWriter::Limited(LimitedWriter::new(writer, MAX_FILE_TRANSFER_BYTES))
+            } else {
+                ExportWriter::Plain(writer)
+            };
+            write(
+                writer,
+                enforce_browser_limit.then_some(MAX_FILE_TRANSFER_BYTES),
+            )
+        });
+        (job, written)
+    })
+    .await
+    .map_err(|error| format!("Export task failed: {error}"))?;
+    written?;
+
+    let Some(owner) = download_owner else {
+        return Ok(None);
+    };
+    let file = tokio::fs::File::open(&file_path)
+        .await
+        .map_err(|error| error.to_string())?;
+    let metadata = FileTransferStore::new(runtime.paths.data_dir())
+        .store_download(
+            owner,
+            QUERY_EXPORT_PURPOSE,
+            &format!("result.{extension}"),
+            Some(format.mime_type()),
+            ReaderStream::new(file),
+        )
+        .await?;
+    drop(job);
     Ok(Some(GeneratedFile::Download {
         file_name: metadata.file_name,
         mime_type: metadata.mime_type,
@@ -461,6 +580,49 @@ fn create_private_file(path: &Path) -> Result<File, String> {
     options
         .open(path)
         .map_err(|error| format!("Failed to create export file: {error}"))
+}
+
+/// Writes `path` through a temporary file in the same directory, and moves it
+/// into place only after `write` succeeds and the data is on disk. A failed
+/// export therefore leaves a file that was already at `path` as it was.
+fn write_file_replacing(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<&mut File>) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut staged = stage_file(path)?;
+    {
+        let mut writer = BufWriter::new(staged.as_file_mut());
+        write(&mut writer)?;
+        writer
+            .flush()
+            .map_err(|error| format!("Failed to write export file: {error}"))?;
+    }
+    replace_with_staged(staged, path)
+}
+
+/// Creates the temporary file that an export to `path` is written into. It is
+/// removed when dropped, so a failed or cancelled export leaves nothing behind.
+fn stage_file(path: &Path) -> Result<tempfile::NamedTempFile, String> {
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    tempfile::Builder::new()
+        .prefix(".tabularis-export-")
+        .tempfile_in(directory)
+        .map_err(|error| format!("Failed to create export file: {error}"))
+}
+
+/// Moves a fully written staged file to `path` once its data is on disk.
+fn replace_with_staged(staged: tempfile::NamedTempFile, path: &Path) -> Result<(), String> {
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|error| format!("Failed to write export file: {error}"))?;
+    staged
+        .persist(path)
+        .map_err(|error| format!("Failed to save export file: {}", error.error))?;
+    Ok(())
 }
 
 enum ExportWriter<W> {

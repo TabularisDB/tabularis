@@ -45,4 +45,19 @@ describe('ExportProgressModal', () => {
             screen.queryByText('Only 100 loaded rows were exported out of 250 total rows.'),
         ).not.toBeInTheDocument();
     });
+
+    it('offers Cancel while exporting', () => {
+        const onCancel = vi.fn();
+        render(<ExportProgressModal {...defaultProps} status="exporting" onCancel={onCancel} />);
+
+        screen.getByRole('button').click();
+
+        expect(onCancel).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no button while an export that cannot be cancelled runs', () => {
+        render(<ExportProgressModal {...defaultProps} status="exporting" onCancel={undefined} />);
+
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
 });

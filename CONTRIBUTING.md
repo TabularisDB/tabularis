@@ -27,6 +27,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
   - [Improving The Documentation](#improving-the-documentation)
 - [Styleguides](#styleguides)
   - [Commit Messages](#commit-messages)
+  - [Pull Request Labels](#pull-request-labels)
 - [Join The Project Team](#join-the-project-team)
 
 ## Code of Conduct
@@ -305,6 +306,16 @@ docs(contributing): add first contribution quickstart and workflow guide
 ```
 
 Pull requests are squash merged, so **the PR title becomes the commit on `main`** and must follow the same format. A check on every PR validates it; if it fails, edit the title and the check re-runs. For the npm packages under `packages/`, the title also decides the release: a `fix` produces a patch release, a `feat` a minor one, while `chore`, `docs`, `test` and similar do not release anything.
+
+### Pull Request Labels
+
+Pull requests are labeled automatically from their changed paths and line count (excluding `pnpm-lock.yaml`, `Cargo.lock`, `packages/web-ui/src/i18n/locales/**` and `src-tauri/vendor/**`):
+
+- **Area (`area: *`)**: `grid`, `editor`, `notebook`, `connections`, `explain`, `ai`, `plugins`, `web`, `desktop`, `i18n`, `docs`, `ci`, `packaging`.
+- **Driver (`driver: *`)**: `mysql`, `postgres`, `sqlite`.
+- **Size (`size: *`)**: `XS` (< 10 lines), `S` (< 50), `M` (< 250), `L` (< 1000), `XL` (1000+).
+
+Type labels such as `bug` or `enhancement` are not used on pull requests, because the Conventional Commits PR title already carries the type of change. Repository labels and path rules are maintained in [`.github/labels.yml`](./.github/labels.yml) and [`.github/labeler.yml`](./.github/labeler.yml).
 
 ## Join The Project Team
 

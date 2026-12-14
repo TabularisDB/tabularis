@@ -8,6 +8,7 @@ import {
     type MouseEvent,
     type RefObject,
 } from 'react';
+import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import {
     CaseSensitive,
@@ -253,20 +254,25 @@ export function GridFindBar({
                 >
                     <ChevronDown size={14} aria-hidden="true" />
                 </button>
-                <label className="flex items-center gap-1 text-xs text-secondary">
-                    {t('dataGrid.find.scope')}
-                    <select
-                        className={FIELD_CLASS}
+                <div className="flex items-center gap-1 text-xs text-secondary">
+                    <label htmlFor={`${scopeId}-columns`}>{t('dataGrid.find.scope')}</label>
+                    <Select
+                        id={`${scopeId}-columns`}
+                        ariaLabel={t('dataGrid.find.scope')}
+                        variant="toolbar"
                         value={mode.selectedColumnsOnly ? 'selected' : 'all'}
-                        onChange={(event) =>
-                            updateOption('selectedColumnsOnly', event.target.value === 'selected')
+                        onChange={(value) =>
+                            updateOption('selectedColumnsOnly', value === 'selected')
                         }
-                        onKeyDown={handleKeyDown}
-                    >
-                        <option value="all">{t('dataGrid.find.allColumns')}</option>
-                        <option value="selected">{t('dataGrid.find.selectedColumns')}</option>
-                    </select>
-                </label>
+                        onTriggerKeyDown={handleKeyDown}
+                        options={['all', 'selected']}
+                        labels={{
+                            all: t('dataGrid.find.allColumns'),
+                            selected: t('dataGrid.find.selectedColumns'),
+                        }}
+                        triggerClassName="text-primary"
+                    />
+                </div>
                 <button
                     type="button"
                     aria-expanded={showReplace}

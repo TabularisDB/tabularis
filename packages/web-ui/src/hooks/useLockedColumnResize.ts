@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef} from 'react';
+import {useCallback, useLayoutEffect, useRef, useState} from 'react';
 import {getKeyboardColumnWidth, isColumnResizeKey} from '@/utils/columnResize';
 import {clamp} from '@/utils/number';
 
@@ -9,6 +9,8 @@ interface LockedColumnResizeOptions {
     widths: readonly number[] | null;
     minWidth: number;
     maxWidth: number;
+    /** Render drag widths alongside the frozen geometry rather than painting just the table. */
+    previewStickyLayout: boolean;
     /** Commits a new width for the column at `index`. */
     onResize: (index: number, width: number) => void;
 }
@@ -18,24 +20,48 @@ interface LockedColumnResizeOptions {
  * caller's state (the DataGrid's locked widths, #844), driving the shared
  * `ColumnResizeHandle`.
  *
- * A drag never re-renders the grid: each mouse move is coalesced into one
- * animation frame that writes the width to the column's `<col>`, the table
- * width and the handle's `aria-valuenow` directly. The final width is
- * committed once through `onResize` on mouse up; Escape cancels the drag and
- * restores the previous width. The handle's keys (arrows, Shift for larger
- * steps, Home/End for the limits) commit straight away.
+ * Mouse moves are coalesced into animation frames. Without a frozen prefix
+ * the frame paints the width and handle directly, without rendering the grid.
+ * With a freeze requested, the preview lets the caller render the widths,
+ * sticky cells and scroll padding together, even if the freeze is clamped out.
+ * Mouse up commits once; Escape discards the preview. The handle's keys
+ * (arrows, Shift for larger steps, Home/End for the limits) commit straight away.
  */
 export function useLockedColumnResize({
     tableRef,
     widths,
     minWidth,
     maxWidth,
+    previewStickyLayout,
     onResize,
 }: LockedColumnResizeOptions) {
-    // Ends an in-progress drag; also run on unmount so no listener outlives
-    // the grid.
-    const endDragRef = useRef<(() => void) | null>(null);
-    useEffect(() => () => endDragRef.current?.(), []);
+    const [preview, setPreview] = useState<{
+        baseWidths: readonly number[];
+        index: number;
+        width: number;
+    } | null>(null);
+    const dragRef = useRef<{
+        widths: readonly number[];
+        previewStickyLayout: boolean;
+        initialTableWidth: string;
+        end: () => void;
+        cancel: (committedWidths: readonly number[] | null, tableWidth: string) => void;
+    } | null>(null);
+    useLayoutEffect(() => () => dragRef.current?.end(), []);
+    // Called after the grid commits its layout, with the same width it renders.
+    const reconcileLayout = useCallback(
+        (tableWidth: number | undefined) => {
+            const drag = dragRef.current;
+            if (
+                !drag ||
+                (drag.widths === widths && drag.previewStickyLayout === previewStickyLayout)
+            ) {
+                return;
+            }
+            drag.cancel(widths, tableWidth === undefined ? '' : `${tableWidth}px`);
+        },
+        [widths, previewStickyLayout],
+    );
 
     const startResize = useCallback(
         (index: number, e: React.MouseEvent) => {
@@ -48,7 +74,9 @@ export function useLockedColumnResize({
             const col = table?.querySelectorAll('col')[index];
             const startWidth = widths?.[index];
             if (!table || !col || !widths || startWidth === undefined) return;
-            endDragRef.current?.();
+            // Restore the committed layout before taking the new drag's snapshot.
+            const drag = dragRef.current;
+            if (drag) drag.cancel(widths, drag.initialTableWidth);
 
             const handle = e.currentTarget as HTMLElement;
             const startX = e.clientX;
@@ -64,39 +92,63 @@ export function useLockedColumnResize({
             };
             const onFrame = () => {
                 frame = 0;
-                paint(width, `${otherColumnsWidth + width}px`);
+                if (previewStickyLayout) {
+                    setPreview({baseWidths: widths, index, width});
+                } else {
+                    paint(width, `${otherColumnsWidth + width}px`);
+                }
             };
             const onMove = (ev: MouseEvent) => {
-                width = Math.round(clamp(startWidth + ev.clientX - startX, minWidth, maxWidth));
+                const next = Math.round(
+                    clamp(startWidth + ev.clientX - startX, minWidth, maxWidth),
+                );
+                if (next === width) return;
+                width = next;
                 if (!frame) frame = requestAnimationFrame(onFrame);
             };
             const end = () => {
                 if (frame) cancelAnimationFrame(frame);
                 frame = 0;
-                endDragRef.current = null;
+                dragRef.current = null;
                 document.body.style.cursor = '';
                 document.body.style.userSelect = '';
                 window.removeEventListener('mousemove', onMove);
                 window.removeEventListener('mouseup', onUp);
                 window.removeEventListener('keydown', onKey, true);
             };
+            const cancel = (committedWidths: readonly number[] | null, tableWidth: string) => {
+                end();
+                if (previewStickyLayout) {
+                    setPreview(null);
+                } else if (tableRef.current === table) {
+                    table.style.width = tableWidth;
+                    // The col is keyed by slot, while its header can move when fields are hidden.
+                    const colWidth = committedWidths?.[index];
+                    if (colWidth !== undefined) col.style.width = `${colWidth}px`;
+                    const handleWidth = committedWidths?.[handle.closest('th')?.cellIndex ?? index];
+                    if (handleWidth !== undefined) {
+                        handle.setAttribute('aria-valuenow', String(Math.round(handleWidth)));
+                    }
+                }
+            };
             const onUp = () => {
                 end();
-                if (width === startWidth) {
-                    paint(startWidth, initialTableWidth);
-                    return;
+                if (previewStickyLayout) {
+                    setPreview(null);
+                } else {
+                    // Paint the final width if a frame is still pending.
+                    paint(
+                        width,
+                        width === startWidth ? initialTableWidth : `${otherColumnsWidth + width}px`,
+                    );
                 }
-                // Paint the final width now (a frame may still be pending), so the
-                // committing render finds the DOM already where it puts it.
-                paint(width, `${otherColumnsWidth + width}px`);
-                onResize(index, width);
+                if (width !== startWidth) onResize(index, width);
             };
             const onKey = (ev: KeyboardEvent) => {
                 if (ev.key !== 'Escape') return;
                 ev.preventDefault();
                 ev.stopPropagation();
-                end();
-                paint(startWidth, initialTableWidth);
+                cancel(widths, initialTableWidth);
             };
 
             document.body.style.cursor = 'col-resize';
@@ -104,9 +156,9 @@ export function useLockedColumnResize({
             window.addEventListener('mousemove', onMove);
             window.addEventListener('mouseup', onUp);
             window.addEventListener('keydown', onKey, true);
-            endDragRef.current = end;
+            dragRef.current = {widths, previewStickyLayout, end, cancel, initialTableWidth};
         },
-        [tableRef, widths, minWidth, maxWidth, onResize],
+        [tableRef, widths, minWidth, maxWidth, previewStickyLayout, onResize],
     );
 
     const onResizeKeyDown = useCallback(
@@ -122,5 +174,6 @@ export function useLockedColumnResize({
         [widths, minWidth, maxWidth, onResize],
     );
 
-    return {startResize, onResizeKeyDown};
+    const resizePreview = previewStickyLayout && preview?.baseWidths === widths ? preview : null;
+    return {startResize, onResizeKeyDown, resizePreview, reconcileLayout};
 }

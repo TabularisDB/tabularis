@@ -81,6 +81,8 @@ when the UI cannot load. It receives `{driver, connectionId, isEditing,
 onConnectionCreated, onClose}`; refresh after import with `onConnectionCreated`,
 then close with `onClose`. Editing keeps host metadata controls and Save.
 
+`connection-modal.actions` adds an optional action to the selected driver’s standard creation form. It receives the driver ID, the current connection name, and an `onConnectionCreated()` callback that refreshes the list and closes the wizard after a successful import.
+
 `connections.actions` mounts provider-owned actions beside Add Connection and supplies
 `onConnectionCreated()`. Use `usePluginAccount(pluginId)` there to store account
 credentials in the host secret store, list safe account metadata, and import a
@@ -163,6 +165,10 @@ assertHostCompat(); // throws if the running Tabularis is older than MIN_HOST_VE
 | `0.4.2`         | `0.4.2` | `saveFile` through the host save dialog or download |
 
 ## Slot reference
+
+Use `explorer.view.context-menu.items` and `explorer.table.context-menu.items` for
+actions on the clicked Explorer object. Each typed context includes `connectionId`,
+`driver`, `schema`, `database`, `objectName`, `objectType` and `onClose()`.
 
 See the full slot list and context contracts in [`plugins/PLUGIN_GUIDE.md` § 3b](https://github.com/TabularisDB/tabularis/blob/main/plugins/PLUGIN_GUIDE.md) and the typed `SlotContextMap` in `src/slots.ts`.
 

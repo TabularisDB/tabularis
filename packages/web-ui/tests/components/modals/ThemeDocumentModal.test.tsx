@@ -163,7 +163,7 @@ describe('ThemeDocumentModal', () => {
         expect(mode.tagName).toBe('BUTTON');
         fireEvent.click(mode);
         fireEvent.click(
-            screen.getByRole('button', {name: 'themePackages.modes.light', exact: true}),
+            screen.getByRole('option', {name: 'themePackages.modes.light', exact: true}),
         );
         fireEvent.click(screen.getByRole('button', {name: 'themePackages.preview'}));
         await screen.findByText('themePackages.previewReady');
@@ -178,14 +178,14 @@ describe('ThemeDocumentModal', () => {
         expect(picker).toHaveTextContent('themePackages.detectMode');
         fireEvent.click(picker);
         fireEvent.click(
-            screen.getByRole('button', {name: 'themePackages.modes.light', exact: true}),
+            screen.getByRole('option', {name: 'themePackages.modes.light', exact: true}),
         );
         expect(picker).toHaveTextContent('themePackages.modes.light');
         fireEvent.click(screen.getByRole('button', {name: 'themePackages.preview'}));
         await screen.findByText('themePackages.previewReady');
         fireEvent.click(picker);
         fireEvent.click(
-            screen.getByRole('button', {name: 'themePackages.detectMode', exact: true}),
+            screen.getByRole('option', {name: 'themePackages.detectMode', exact: true}),
         );
         expect(picker).toHaveTextContent('themePackages.detectMode');
         expect(screen.queryByText('themePackages.previewReady')).not.toBeInTheDocument();

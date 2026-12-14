@@ -6,6 +6,8 @@ import itLocale from '@/i18n/locales/it.json';
 import tl from '@/i18n/locales/tl.json';
 import ptBR from '@/i18n/locales/pt-BR.json';
 import vi from '@/i18n/locales/vi.json';
+import ar from '@/i18n/locales/ar.json';
+import id from '@/i18n/locales/id.json';
 import zhTW from '@/i18n/locales/zh-TW.json';
 
 describe('bundled locale backend', () => {
@@ -23,6 +25,8 @@ describe('bundled locale backend', () => {
             ['fil', tl],
             ['pt-BR', ptBR],
             ['vi-VN', vi],
+            ['ar-SA', ar],
+            ['id-ID', id],
             ['zh-TW', zhTW],
         ] as const) {
             await i18n.changeLanguage(language);

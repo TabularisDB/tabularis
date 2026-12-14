@@ -4,6 +4,7 @@ import {rowsToHtmlTable} from '@/utils/clipboard';
 import {
     formatResultForExport,
     formatRowsForExport,
+    getExportFileType,
     getLoadedRowsExportLimit,
     hasUnloadedRows,
     resolveExportScope,
@@ -116,6 +117,30 @@ describe('resultExport', () => {
             ),
         );
     });
+
+    it.each(['json', 'ndjson'] as const)(
+        'keeps repeated labels distinct in %s exports',
+        (format) => {
+            const columns = ['id', 'id', 'id_1', 'id', '__proto__'];
+            const rows = [
+                [17, 42, 9, 10, 11],
+                [12, 13, 14, 15],
+            ];
+            const output = formatRowsForExport(rows, columns, format);
+            const decoded =
+                format === 'json'
+                    ? JSON.parse(output)
+                    : output
+                          .trimEnd()
+                          .split('\n')
+                          .map((line) => JSON.parse(line));
+            expect(decoded).toEqual([
+                {id: 17, id_2: 42, id_1: 9, id_3: 10, ['__proto__']: 11},
+                {id: 12, id_2: 13, id_1: 14, id_3: 15, ['__proto__']: null},
+            ]);
+            expect(Object.keys(decoded[0])).toEqual(['id', 'id_2', 'id_1', 'id_3', '__proto__']);
+        },
+    );
 
     it('formats loaded result rows as NDJSON with one JSON object per line and escaped newlines', () => {
         const ndjsonResult: QueryResult = {
@@ -397,5 +422,21 @@ describe('formatRowsForExport', () => {
 
     it('produces an empty file when the selected-row export has no rows', () => {
         expect(formatRowsForExport([], ['id', 'name'], 'ndjson')).toBe('');
+    });
+});
+
+describe('getExportFileType', () => {
+    it('uses the md extension for Markdown', () => {
+        expect(getExportFileType('markdown')).toEqual({extension: 'md', filterName: 'Markdown'});
+    });
+
+    it('names the Excel filter after the application, not the extension', () => {
+        expect(getExportFileType('xlsx')).toEqual({extension: 'xlsx', filterName: 'Excel'});
+    });
+
+    it('uses the format as the extension and its upper case as the filter name', () => {
+        expect(getExportFileType('csv')).toEqual({extension: 'csv', filterName: 'CSV'});
+        expect(getExportFileType('ndjson')).toEqual({extension: 'ndjson', filterName: 'NDJSON'});
+        expect(getExportFileType('html')).toEqual({extension: 'html', filterName: 'HTML'});
     });
 });

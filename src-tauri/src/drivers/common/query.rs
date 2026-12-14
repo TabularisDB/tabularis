@@ -571,6 +571,37 @@ fn trailing_row_limit_of(query: &str, rules: ScanRules) -> Option<TrailingRowLim
     trailing_row_limit(&tokenize_sql_with_pos(query.trim(), rules), rules)
 }
 
+/// Whether the query ends in a `LIMIT` the scanner cannot read: one whose
+/// count or offset is an expression (`LIMIT 2+3`, `LIMIT 5 OFFSET 1+1`), as
+/// SQLite accepts. [`build_paginated_query_for`] leaves such a clause in
+/// place and appends its own after it, and two LIMITs are a syntax error, so
+/// a driver that can take the page while reading rows runs the query as
+/// written instead.
+///
+/// The clauses are read from the end, so the test is a `LIMIT` keyword left
+/// once the readable ones are taken off: `LIMIT 2*3 OFFSET 4` loses its
+/// `OFFSET 4` and keeps the `LIMIT`.
+///
+/// Right for SQLite only. Under PostgreSQL's or MySQL's rules it also answers
+/// true for clauses [`build_paginated_query_for`] pages correctly, such as
+/// `LIMIT 5 FOR UPDATE`.
+pub fn has_unread_row_limit(query: &str, rules: ScanRules) -> bool {
+    let statement = trim_trailing_statement_terminator(query, rules);
+    let base = strip_limit_offset_with(statement, rules);
+    let tokens = tokenize_sql_with_pos(&base, rules);
+    // SQLite ends the keyword at the first character that cannot be part of
+    // a name, so a sign, a dot or a bind parameter can be written against it:
+    // `LIMIT-1`, `LIMIT.5*2`, `LIMIT?1`. `$` and digits continue a name.
+    let is_name_char =
+        |ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$' || !ch.is_ascii();
+    tokens.iter().any(|(token, _)| {
+        let word_end = token
+            .find(|ch: char| !is_name_char(ch))
+            .unwrap_or(token.len());
+        token[..word_end].eq_ignore_ascii_case("LIMIT")
+    })
+}
+
 /// The byte offset where the row-locking clauses that end a query start:
 /// `FOR { UPDATE | NO KEY UPDATE | SHARE | KEY SHARE } [OF <table>, ...]
 /// [NOWAIT | SKIP LOCKED]`, possibly repeated, or MySQL's

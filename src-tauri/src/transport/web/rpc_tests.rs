@@ -113,6 +113,11 @@ impl FixtureApplication {
     }
 
     async fn record(&self, context: ApplicationRequestContext) {
+        // A recorded context must not keep holding the request's admission.
+        let context = ApplicationRequestContext {
+            lease: Default::default(),
+            ..context
+        };
         self.contexts
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -284,6 +289,17 @@ impl ApplicationApi for FixtureApplication {
             }
             crate::application::generic_exports::GenericExportCommand::CancelExport { .. } => {
                 Value::Null
+            }
+            crate::application::generic_exports::GenericExportCommand::ExportRowsToXlsx {
+                ..
+            } => {
+                serde_json::json!({
+                    "kind": "download",
+                    "fileName": "result.xlsx",
+                    "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "token": "rows-export-download-token",
+                    "size": 5120
+                })
             }
         })
     }
@@ -752,7 +768,11 @@ fn declares_authorization_for_each_registered_command() {
 
 #[test]
 fn registers_generic_export_commands_with_explicit_authorization() {
-    for name in ["export_query_to_file", "cancel_export"] {
+    for name in [
+        "export_query_to_file",
+        "cancel_export",
+        "export_rows_to_xlsx",
+    ] {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(
             command.metadata().authorization,
@@ -1618,6 +1638,18 @@ async fn routes_database_object_commands_through_the_shared_application_api() {
         (
             "apply_db_user_privileges",
             serde_json::json!({"connectionId": connection, "user": "app", "host": "%", "database": "app_db", "table": null, "privileges": ["SELECT"], "grant": true}),
+        ),
+        (
+            "list_server_sessions",
+            serde_json::json!({"connectionId": connection}),
+        ),
+        (
+            "cancel_server_session",
+            serde_json::json!({"connectionId": connection, "sessionId": "42"}),
+        ),
+        (
+            "terminate_server_session",
+            serde_json::json!({"connectionId": connection, "sessionId": "42"}),
         ),
     ];
 
@@ -2548,6 +2580,55 @@ async fn routes_theme_host_and_ui_state_commands_through_the_shared_application_
 }
 
 #[tokio::test]
+async fn decodes_the_optional_expectation_of_ui_state_writes() {
+    let dispatcher = RpcDispatcher::new(Arc::new(FixtureApplication::new(Duration::ZERO)));
+    let session = Some(Uuid::new_v4());
+    let routed = |payload: serde_json::Value| {
+        let dispatcher = &dispatcher;
+        async move {
+            let response = dispatch_json(
+                dispatcher,
+                "set_ui_state",
+                payload,
+                session,
+                AuthorizationLevel::Session,
+            )
+            .await;
+            (response.status(), response_json(response).await)
+        }
+    };
+
+    // Left out: an unconditional write, as before.
+    let (status, body) = routed(serde_json::json!({"key": "k", "value": 1})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"].as_str().unwrap().contains("expected: None"));
+
+    // `{"value": null}` expects no stored value, which is not the same as no expectation.
+    let (status, body) =
+        routed(serde_json::json!({"key": "k", "value": 1, "expected": {"value": null}})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"]
+        .as_str()
+        .unwrap()
+        .contains("expected: Some(UiStateExpectation { value: Null })"));
+
+    let (status, body) =
+        routed(serde_json::json!({"key": "k", "value": 1, "expected": {"value": {"a": 1}}})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["data"].as_str().unwrap().contains("expected: Some("));
+
+    // The expectation must be wrapped and has no other fields.
+    for expected in [
+        serde_json::json!({"a": 1}),
+        serde_json::json!({"value": 1, "extra": true}),
+    ] {
+        let (status, _) =
+            routed(serde_json::json!({"key": "k", "value": 1, "expected": expected})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{expected}");
+    }
+}
+
+#[tokio::test]
 async fn keeps_host_commands_behind_their_authorization_level() {
     let dispatcher = RpcDispatcher::new(Arc::new(FixtureApplication::new(Duration::ZERO)));
     let session = Some(Uuid::new_v4());
@@ -2739,6 +2820,14 @@ fn decodes_merged_database_commands_and_tab_sessions() {
         (
             "execute_clipboard_import",
             serde_json::json!({"req":{"connection_id":"db", "table_name":"test", "columns":[], "rows":[], "create_table":true, "if_exists":"fail"}}),
+        ),
+        (
+            "preview_xlsx_import",
+            serde_json::json!({"uploadToken":"tok-1", "sheetName":"Sheet1", "hasHeaderRow":true}),
+        ),
+        (
+            "execute_xlsx_import",
+            serde_json::json!({"uploadToken":"tok-1", "req":{"connection_id":"db", "table_name":"test", "sheet_name":"Sheet1", "has_header_row":true, "column_indices":[], "columns":[], "create_table":true, "if_exists":"fail"}}),
         ),
     ] {
         decode_database_object_command(
@@ -3101,10 +3190,12 @@ async fn connection_approval_authorization_on_create_and_update() {
     use serde_json::json;
 
     for saved in [None, Some("all")] {
-        let base = json!({"driver":"postgres","host":"trusted","database":"db"});
+        let base = json!({"driver":"mysql","host":"trusted","database":"db"});
         let mut stored = base.clone();
+        let saved_skip = saved.is_some();
         if let Some(mode) = saved {
             stored["mcp_approval_mode"] = json!(mode);
+            stored["mcp_skip_read_only_transaction"] = json!(true);
         }
         for managed in [false, true] {
             let mut app = FixtureApplication::new(Duration::ZERO);
@@ -3159,6 +3250,34 @@ async fn connection_approval_authorization_on_create_and_update() {
                                 StatusCode::FORBIDDEN
                             },
                             "{role:?} {managed} {command} {saved:?} {field:?}"
+                        );
+                    }
+                    for skip in [false, true] {
+                        let mut params = base.clone();
+                        params["mcp_skip_read_only_transaction"] = json!(skip);
+                        let unchanged = if command == "save_connection" {
+                            !skip
+                        } else {
+                            skip == saved_skip
+                        };
+                        let allowed =
+                            !managed && (role == AuthorizationLevel::LocalAdmin || unchanged);
+                        let response = dispatch_json(
+                            &dispatcher,
+                            command,
+                            connection_policy_payload(command, params),
+                            Some(Uuid::new_v4()),
+                            role,
+                        )
+                        .await;
+                        assert_eq!(
+                            response.status(),
+                            if allowed {
+                                StatusCode::OK
+                            } else {
+                                StatusCode::FORBIDDEN
+                            },
+                            "{role:?} {managed} {command} {saved_skip} {skip}"
                         );
                     }
                 }

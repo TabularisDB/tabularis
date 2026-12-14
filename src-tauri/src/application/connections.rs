@@ -25,7 +25,7 @@ const SSH_SECRET_SUFFIX: &str = "ssh";
 const SSH_PASSPHRASE_SUFFIX: &str = "ssh_passphrase";
 const CONNECTION_URI_SUFFIX: &str = "connection_uri";
 pub(crate) const DUPLICATE_APPROVAL_REQUIRES_ADMIN: &str =
-    "Copying a connection with an MCP query approval override requires local administrator authorization";
+    "Copying a connection with an MCP query policy override requires local administrator authorization";
 
 #[derive(Debug)]
 pub enum ConnectionCommand {
@@ -437,8 +437,11 @@ pub(crate) fn resolve_saved_connection_params(
     apply_credential_profile(runtime, &file, &mut params)?;
     params.extra.extend(plugin_secrets);
     params.connection_id = Some(connection_id.to_string());
-    let params =
+    let mut params =
         crate::application::tunnels::resolve_connection_params(runtime, &params, session_id)?;
+    // A blocking thread does not see the window scope. Query execution applies
+    // the grant again after `spawn_blocking` returns.
+    super::read_only::apply_active_unlock(runtime, connection_id, &mut params);
     Ok((driver_id, params))
 }
 
@@ -558,8 +561,7 @@ pub fn resolve_icon_asset(data_dir: &Path, relative_path: &str) -> Result<PathBu
 }
 
 fn load_file(runtime: &RuntimeContext) -> Result<ConnectionsFile, String> {
-    let file =
-        crate::persistence::load_connections_file(&runtime.paths.connections_file())?;
+    let file = crate::persistence::load_connections_file(&runtime.paths.connections_file())?;
     #[cfg(test)]
     connections_file_read_hooks::fire_after_connections_read_hook();
     Ok(file)
@@ -1283,6 +1285,7 @@ fn save_connection(
 ) -> Result<SavedConnection, String> {
     let id = Uuid::new_v4().to_string();
     params.normalize_saved_approval();
+    params.normalize_saved_mcp_read_only_transaction();
     let environment = validate_environment(environment)?;
     let connection = modify_connections_file(runtime, state, |file, writes| {
         params.connection_id = None;
@@ -1454,6 +1457,10 @@ fn update_connection(
                 .or(existing.params.mcp_approval_mode)
                 .flatten()
                 .map(Some);
+            params.mcp_skip_read_only_transaction = params
+                .mcp_skip_read_only_transaction
+                .or(existing.params.mcp_skip_read_only_transaction);
+            params.normalize_saved_mcp_read_only_transaction();
             let environment = validate_environment(environment)?;
             params.connection_id = None;
             validate_credential_profile_reference(file, &id, &params)?;
@@ -1598,7 +1605,11 @@ fn duplicate_connection(
     let new_id = Uuid::new_v4().to_string();
     modify_connections_file(runtime, state, |file, writes| {
         let mut original = find_connection(file, id)?;
-        if !allow_approval_override && original.params.mcp_approval_mode.flatten().is_some() {
+        original.params.normalize_saved_mcp_read_only_transaction();
+        if !allow_approval_override
+            && (original.params.mcp_approval_mode.flatten().is_some()
+                || original.params.mcp_skip_read_only_transaction == Some(true))
+        {
             return Err(DUPLICATE_APPROVAL_REQUIRES_ADMIN.into());
         }
         for suffix in [
@@ -2449,7 +2460,9 @@ pub async fn set_selected_databases(
     if databases.iter().any(|db| db.trim().is_empty()) {
         return Err("Database names cannot be empty".to_string());
     }
-    let driver = find_connection(&load_connections_snapshot(runtime)?, connection_id)?.params.driver;
+    let driver = find_connection(&load_connections_snapshot(runtime)?, connection_id)?
+        .params
+        .driver;
     let is_schema_based = crate::drivers::registry::get_driver(&driver)
         .await
         .map(|driver| driver.manifest().capabilities.schemas)
