@@ -347,6 +347,7 @@ export const ContextMenu = ({
     onEscape,
 }: ContextMenuProps) => {
     const menuRef = useRef<HTMLDivElement>(null);
+    const ownedMouseDown = useRef<MouseEvent | null>(null);
     const [menuSize, setMenuSize] = useState<{
         width: number;
         height: number;
@@ -412,9 +413,8 @@ export const ContextMenu = ({
 
     const handleEscape = useCallback(
         (event: KeyboardEvent | React.KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
             if (compact) {
-                if (event.defaultPrevented) return;
                 event.preventDefault();
                 event.stopPropagation();
             }
@@ -426,7 +426,10 @@ export const ContextMenu = ({
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
-            if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+            const inside =
+                ownedMouseDown.current === event || menuRef.current?.contains(event.target as Node);
+            ownedMouseDown.current = null;
+            if (menuRef.current && !inside) {
                 onClose();
             }
         };
@@ -453,6 +456,10 @@ export const ContextMenu = ({
     const menu = (
         <div
             ref={menuRef}
+            onMouseDownCapture={(event) => {
+                // React capture also reaches menu-owned dialogs portaled outside the menu DOM.
+                ownedMouseDown.current = event.nativeEvent;
+            }}
             tabIndex={compact ? -1 : undefined}
             // Inline submenus are part of the sheet. Handle Escape before it
             // can reach the grid or global handlers.
