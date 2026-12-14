@@ -46,6 +46,16 @@
     "select": "选择"
   },
   "toolbar": {
+    "history": {
+      "where": "WHERE 历史记录",
+      "sort": "ORDER BY 历史记录",
+      "search": "搜索历史记录",
+      "whereEmpty": "历史记录中没有筛选条件",
+      "whereNoMatches": "没有匹配的筛选条件",
+      "sortEmpty": "历史记录中没有排序条件",
+      "sortNoMatches": "没有匹配的排序条件",
+      "clear": "清除历史记录"
+    },
     "filterPresets": {
       "menu": "筛选预设",
       "empty": "没有已保存的预设",
@@ -1502,6 +1512,10 @@
     "mcpApprovalMode": "MCP 查询审批",
     "mcpApprovalInherit": "继承全局设置（{{mode}}）",
     "mcpApprovalReadOnly": "此只读连接在所有审批模式下都会拦截写入。",
+    "mcpSkipReadOnlyTransaction": "对 MCP 读取查询跳过只读事务",
+    "mcpSkipReadOnlyTransactionHelpLabel": "关于跳过只读事务",
+    "mcpSkipReadOnlyTransactionHelp": "部分 Doris 和 StarRocks 版本会拒绝执行 START TRANSACTION READ ONLY。如果服务器拒绝执行该语句，请启用此选项。",
+    "mcpSkipReadOnlyTransactionWarning": "启用后，MCP 会为读取查询跳过只读事务。此选项对只读连接或 MCP 只读模式无效。如果数据库账号有写入权限，被归类为读取的查询仍可能修改数据。请使用专用的只读数据库账号。",
     "ssmForwardHint": "解析为 {{document}}：通过托管节点转发到 {{host}}:{{port}}。在“常规”选项卡中修改目标地址；回环地址表示节点自身。",
     "ssmIamHint": "需要对目标和解析出的文档具有 ssm:StartSession 权限。",
     "ssmNotAvailable": "此驱动不支持 AWS SSM。",
@@ -2764,6 +2778,7 @@
     "tabCreateTable": "创建表",
     "tabSelectAll": "SELECT *",
     "tabSelectFields": "SELECT [字段]",
+    "tabInsert": "INSERT",
     "tabUpdate": "UPDATE",
     "tabDelete": "DELETE",
     "unknownDialect": "无法生成 SQL：此连接的数据库方言未知。"
@@ -2892,7 +2907,7 @@
   "whatsNew": {
     "supportTitle": "你好，我是 Andrea，Tabularis 的创造者",
     "supportStarAction": "在 GitHub 上点亮星标",
-    "supportDescription": "我创造 Tabularis 时怀着一个目标：让它永远保持开源。如果它对您有帮助，哪怕通过 GitHub Sponsors 捐助一小笔，也能让我投入更多时间开发新功能，为所有人持续改进。",
+    "supportDescription": "在 GitHub 上赞助 TabularisDB，可以为新功能的开发提供资金，帮助 Tabularis 保持开源。",
     "supportThanks": "感谢您成为这个项目的一部分！",
     "supportNeverShow": "永不再显示",
     "supportHideError": "无法保存您的偏好设置，请重试。",
