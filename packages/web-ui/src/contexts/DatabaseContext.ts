@@ -57,6 +57,7 @@ export interface SavedConnection {
         driver: string;
         read_only?: boolean;
         mcp_approval_mode?: McpApprovalMode | null;
+        mcp_skip_read_only_transaction?: boolean;
         host?: string;
         database: string | string[];
         default_database?: string;
