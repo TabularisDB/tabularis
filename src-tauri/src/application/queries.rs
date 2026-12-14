@@ -306,20 +306,34 @@ pub async fn execute_query(
     );
     let sanitized_query = sanitize_user_query(&query);
     let dropped = crate::sql_database_statements::dropped_database(&sanitized_query);
-    let (driver, params) =
+    let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     super::read_only::validate_query(driver.as_ref(), &params, &sanitized_query).await?;
+    // Count the run only after the grant check. A run registered earlier would
+    // look busy and keep an expired grant alive.
+    let _connection_run = query_session_id
+        .is_none()
+        .then(|| super::query_sessions::begin_connection_run(scope.session_id, &connection_id));
+    let schema_change =
+        super::schema_changes::changes_schema(&sanitized_query, &driver.manifest().capabilities);
+    let settles_transaction = super::schema_changes::settles_transaction(
+        &sanitized_query,
+        &driver.manifest().capabilities,
+    );
+    let ends_transaction =
+        super::schema_changes::ends_transaction(&sanitized_query, &driver.manifest().capabilities);
 
     let effective_limit = response_limit(policy, limit);
     let driver_session = query_session_id.as_deref().map(|id| {
         super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
     });
     let session_driver = driver.clone();
-    let task_session = driver_session.clone();
+    let task_session = driver_session.as_ref().map(|run| run.key().to_string());
+    let spawned_session = task_session.clone();
     let task = tokio::spawn(async move {
         if params.read_only {
-            if let Some(id) = task_session.as_deref() {
+            if let Some(id) = spawned_session.as_deref() {
                 driver.release_session(id).await;
             }
             return super::read_only::execute_query(
@@ -340,7 +354,7 @@ pub async fn execute_query(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                task_session.as_deref(),
+                spawned_session.as_deref(),
             )
             .await
     });
@@ -350,12 +364,24 @@ pub async fn execute_query(
         Arc::new(task.abort_handle()),
     );
     let result = task.await;
+    // A cancelled statement may or may not have reached the database before the
+    // task was dropped. A refresh reads the catalogue, so it is right either way.
+    let cancelled_ddl = schema_change && matches!(&result, Err(error) if error.is_cancelled());
     if !matches!(&result, Ok(Ok(_))) {
-        if let Some(id) = driver_session.as_deref() {
+        if let Some(id) = task_session.as_deref() {
             let in_transaction = session_driver
                 .session_in_transaction(id)
                 .await
                 .unwrap_or(false);
+            // A failed run changed nothing, but it can end the transaction that
+            // was holding an earlier change back.
+            let announce = super::query_sessions::settle_schema_change(
+                scope.session_id,
+                &connection_id,
+                query_session_id.as_deref(),
+                cancelled_ddl,
+                in_transaction,
+            );
             super::query_sessions::report(
                 runtime,
                 scope.session_id,
@@ -363,11 +389,30 @@ pub async fn execute_query(
                 query_session_id.as_deref(),
                 in_transaction,
             );
+            if announce {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
         }
     }
 
     match result {
         Ok(Ok((query_result, in_transaction))) => {
+            // `COMMIT AND CHAIN` leaves a transaction open, so the boundary is
+            // passed on: what the tab held was committed and is visible now.
+            let announce = super::query_sessions::settle_schema_run(
+                scope.session_id,
+                &connection_id,
+                query_session_id.as_deref(),
+                super::schema_changes::Run {
+                    changed: schema_change
+                        || (settles_transaction
+                            && !reports_transactions(&session_driver, task_session.as_deref())
+                                .await),
+                    crossed_boundary: ends_transaction,
+                    changed_before_boundary: false,
+                },
+                in_transaction,
+            );
             super::query_sessions::report(
                 runtime,
                 scope.session_id,
@@ -375,6 +420,9 @@ pub async fn execute_query(
                 query_session_id.as_deref(),
                 in_transaction,
             );
+            if announce {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
             enforce_response_size(policy, &query_result)?;
             log::info!(
                 "Query executed successfully, returned {} rows",
@@ -391,6 +439,9 @@ pub async fn execute_query(
         }
         Err(error) if error.is_cancelled() => {
             emit_query_cancelled(runtime, scope, &connection_id);
+            if cancelled_ddl && driver_session.is_none() {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
             log::warn!("Query was cancelled");
             Err("Query cancelled".to_string())
         }
@@ -413,7 +464,8 @@ pub async fn execute_plugin_read_only_query(
     }
 
     let query = sanitize_user_query(&query);
-    let (driver, params) = driver_and_params(runtime, None, &connection_id, None).await?;
+    let (driver, params, _admitted) =
+        driver_and_params(runtime, None, &connection_id, None).await?;
     if crate::ai_activity::classify_query_kind_for_capabilities(
         &query,
         Some(&driver.manifest().capabilities),
@@ -423,7 +475,7 @@ pub async fn execute_plugin_read_only_query(
     }
 
     match params.driver.as_str() {
-        "sqlite" | "postgres" | "mysql" | "mariadb" => {
+        "sqlite" | "postgresql" | "mysql" | "mariadb" => {
             execute_bounded_plugin_query(driver.as_ref(), &params, &query, schema.as_deref()).await
         }
         _ => Err("This driver does not support sandboxed read-only queries".to_string()),
@@ -476,13 +528,34 @@ pub async fn execute_query_batch(
         .iter()
         .map(|query| crate::sql_database_statements::dropped_database(query))
         .collect();
-    let (driver, params) =
+    let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
     // Validate the entire batch before sending its first statement.
     for query in &sanitized_queries {
         super::read_only::validate_query(driver.as_ref(), &params, query).await?;
     }
+    // Count the run only after the grant check. A run registered earlier would
+    // look busy and keep an expired grant alive.
+    let _connection_run = query_session_id
+        .is_none()
+        .then(|| super::query_sessions::begin_connection_run(scope.session_id, &connection_id));
+    let schema_change_per_statement: Vec<bool> = sanitized_queries
+        .iter()
+        .map(|query| super::schema_changes::changes_schema(query, &driver.manifest().capabilities))
+        .collect();
+    let settles_transaction_per_statement: Vec<bool> = sanitized_queries
+        .iter()
+        .map(|query| {
+            super::schema_changes::settles_transaction(query, &driver.manifest().capabilities)
+        })
+        .collect();
+    let ends_transaction_per_statement: Vec<bool> = sanitized_queries
+        .iter()
+        .map(|query| {
+            super::schema_changes::ends_transaction(query, &driver.manifest().capabilities)
+        })
+        .collect();
 
     let progress: Option<Arc<BatchProgressFn>> = batch_id.map(|batch_id| {
         let events = runtime.events.clone();
@@ -504,10 +577,11 @@ pub async fn execute_query_batch(
         super::query_sessions::register(scope.session_id, &connection_id, id, driver.clone())
     });
     let session_driver = driver.clone();
-    let task_session = driver_session.clone();
+    let task_session = driver_session.as_ref().map(|run| run.key().to_string());
+    let spawned_session = task_session.clone();
     let task = tokio::spawn(async move {
         if params.read_only {
-            if let Some(id) = task_session.as_deref() {
+            if let Some(id) = spawned_session.as_deref() {
                 driver.release_session(id).await;
             }
             let mut results = Vec::with_capacity(sanitized_queries.len());
@@ -537,7 +611,7 @@ pub async fn execute_query_batch(
                 effective_limit,
                 page.unwrap_or(1),
                 schema.as_deref(),
-                task_session.as_deref(),
+                spawned_session.as_deref(),
                 progress.as_deref(),
             )
             .await
@@ -548,12 +622,22 @@ pub async fn execute_query_batch(
         Arc::new(task.abort_handle()),
     );
     let result = task.await;
+    // A cancelled script may have run some of its DDL before it was dropped.
+    let cancelled_ddl = schema_change_per_statement.iter().any(|ddl| *ddl)
+        && matches!(&result, Err(error) if error.is_cancelled());
     if !matches!(&result, Ok(Ok(_))) {
-        if let Some(id) = driver_session.as_deref() {
+        if let Some(id) = task_session.as_deref() {
             let in_transaction = session_driver
                 .session_in_transaction(id)
                 .await
                 .unwrap_or(false);
+            let announce = super::query_sessions::settle_schema_change(
+                scope.session_id,
+                &connection_id,
+                query_session_id.as_deref(),
+                cancelled_ddl,
+                in_transaction,
+            );
             super::query_sessions::report(
                 runtime,
                 scope.session_id,
@@ -561,11 +645,51 @@ pub async fn execute_query_batch(
                 query_session_id.as_deref(),
                 in_transaction,
             );
+            if announce {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
         }
     }
 
     match result {
         Ok(Ok((batch_results, in_transaction))) => {
+            // One event per batch: a statement counts when it ran without error.
+            let ran = |flags: &[bool], index: usize| {
+                flags.get(index).copied().unwrap_or(false)
+                    && batch_results
+                        .get(index)
+                        .is_some_and(|statement| statement.result.is_some())
+            };
+            // `COMMIT; BEGIN` and `COMMIT AND CHAIN` leave a transaction open,
+            // so the last boundary splits the batch: DDL before it went with
+            // that transaction, DDL after it belongs to the one now open.
+            let last_boundary = (0..batch_results.len())
+                .rev()
+                .find(|index| ran(&ends_transaction_per_statement, *index));
+            let ddl_in = |mut range: std::ops::Range<usize>| {
+                range.any(|index| ran(&schema_change_per_statement, index))
+            };
+            let changed_before_boundary = last_boundary.is_some_and(|boundary| ddl_in(0..boundary));
+            let changed_after_boundary =
+                ddl_in(last_boundary.map_or(0, |boundary| boundary + 1)..batch_results.len());
+            // A driver that does not report transactions announced its DDL at
+            // once, so ending the transaction is when a rollback must be told.
+            let settled_transaction = (0..batch_results.len())
+                .any(|index| ran(&settles_transaction_per_statement, index));
+            let changed = changed_after_boundary
+                || (settled_transaction
+                    && !reports_transactions(&session_driver, task_session.as_deref()).await);
+            let announce = super::query_sessions::settle_schema_run(
+                scope.session_id,
+                &connection_id,
+                query_session_id.as_deref(),
+                super::schema_changes::Run {
+                    changed,
+                    crossed_boundary: last_boundary.is_some(),
+                    changed_before_boundary,
+                },
+                in_transaction,
+            );
             super::query_sessions::report(
                 runtime,
                 scope.session_id,
@@ -573,6 +697,9 @@ pub async fn execute_query_batch(
                 query_session_id.as_deref(),
                 in_transaction,
             );
+            if announce {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
             enforce_response_size(policy, &batch_results)?;
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
                 if let Some(database) = dropped {
@@ -586,6 +713,9 @@ pub async fn execute_query_batch(
         Ok(Err(error)) => Err(error),
         Err(error) if error.is_cancelled() => {
             emit_query_cancelled(runtime, scope, &connection_id);
+            if cancelled_ddl && driver_session.is_none() {
+                emit_schema_changed(runtime, scope.session_id, &connection_id);
+            }
             Err("Query cancelled".to_string())
         }
         Err(error) => Err(format!("Query task failed: {error}")),
@@ -606,7 +736,7 @@ pub async fn explain_query_plan(
     // execution contract yet. Raw EXPLAIN can use the protected query path.
     super::read_only::ensure_writable(runtime, &connection_id)?;
     let sanitized_query = sanitize_user_query(&query);
-    let (driver, params) =
+    let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
     // Leading comments are skipped with the driver's own comment rules, so a
     // `# note` header on MySQL does not hide an explainable statement.
@@ -651,7 +781,8 @@ pub async fn count_query(
     query_session_id: Option<String>,
     database: Option<String>,
 ) -> Result<u64, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, &connection_id, database).await?;
+    let (driver, params, _admitted) =
+        driver_and_params(runtime, session_id, &connection_id, database).await?;
 
     let sanitized = query.trim().trim_end_matches(';');
     let count_query = format!("SELECT COUNT(*) FROM ({sanitized}) as count_wrapper");
@@ -701,7 +832,8 @@ pub async fn get_server_now(
     session_id: Option<Uuid>,
     connection_id: String,
 ) -> Result<String, String> {
-    let (driver, params) = driver_and_params(runtime, session_id, &connection_id, None).await?;
+    let (driver, params, _admitted) =
+        driver_and_params(runtime, session_id, &connection_id, None).await?;
     let query = if params.driver == "sqlite" {
         "SELECT datetime('now', 'localtime')"
     } else {
@@ -818,23 +950,50 @@ pub(super) async fn driver_and_params(
     session_id: Option<Uuid>,
     connection_id: &str,
     database: Option<String>,
-) -> Result<(Arc<dyn DatabaseDriver>, crate::models::ConnectionParams), String> {
+) -> Result<
+    (
+        Arc<dyn DatabaseDriver>,
+        crate::models::ConnectionParams,
+        Option<super::query_sessions::ConnectionRun>,
+    ),
+    String,
+> {
     let runtime = runtime.clone();
     let connection_id = connection_id.to_string();
+    let resolved = runtime.clone();
+    let blocking_id = connection_id.clone();
     let (_driver_id, mut params) = tokio::task::spawn_blocking(move || {
         crate::application::connections::resolve_saved_connection_params(
-            &runtime,
+            &resolved,
             session_id,
-            &connection_id,
+            &blocking_id,
         )
     })
     .await
     .map_err(|error| error.to_string())??;
+    // `spawn_blocking` does not carry the window scope, so the saved read-only
+    // flag is still set. Apply the grant on this task, where the scope lives.
+    let saved_read_only = params.read_only;
+    super::read_only::apply_active_unlock(&runtime, &connection_id, &mut params);
+    // Count an admitted grant before the driver lookup. Expiry and lock see
+    // the request while that await runs, and the caller keeps this guard until
+    // the request ends. A run registered before the grant check would instead
+    // keep an already expired grant alive.
+    let admitted = (saved_read_only && !params.read_only)
+        .then(|| super::query_sessions::begin_connection_run(session_id, &connection_id));
     if let Some(db) = database.filter(|db| !db.is_empty()) {
         params.database = crate::models::DatabaseSelection::Single(db);
     }
     let driver = crate::drivers::registry::get_connection_driver(&params).await?;
-    Ok((driver, params))
+    // Roll back and lock can remove the grant during the lookup above. The
+    // driver was resolved with the old flag, so do not hand that connection out.
+    if saved_read_only
+        && !params.read_only
+        && !super::read_only::is_allowed(&runtime, &connection_id)
+    {
+        return Err(super::read_only::WRITE_BLOCKED.into());
+    }
+    Ok((driver, params, admitted))
 }
 
 fn cancellation_slot(scope: QueryRequestScope<'_>, connection_id: &str) -> String {
@@ -893,6 +1052,25 @@ fn emit_database_dropped(
         "database": database,
     });
     let _ = emit_event(&*runtime.events, session_id, "database-dropped", payload);
+}
+
+/// Tells open Explorers that objects on this connection were added, renamed or
+/// removed. The payload names only the connection: each client refreshes the
+/// layout it shows, which it knows better than the statement does.
+fn emit_schema_changed(runtime: &RuntimeContext, session_id: Option<Uuid>, connection_id: &str) {
+    let payload = serde_json::json!({"connectionId": connection_id});
+    let _ = emit_event(&*runtime.events, session_id, "schema-changed", payload);
+}
+
+/// Whether the driver tells us if the tab's session is inside a transaction.
+/// One that does not cannot hold a schema change back, see
+/// `schema_changes::settles_transaction`. Asked only after a statement that
+/// settles a transaction, so ordinary runs pay nothing.
+async fn reports_transactions(driver: &Arc<dyn DatabaseDriver>, session: Option<&str>) -> bool {
+    match session {
+        Some(id) => driver.session_in_transaction(id).await.is_some(),
+        None => false,
+    }
 }
 
 fn emit_query_status(

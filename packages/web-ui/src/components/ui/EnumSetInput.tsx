@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom';
 import {useTranslation} from 'react-i18next';
 import {Check, ChevronDown, Ban} from 'lucide-react';
 import clsx from 'clsx';
+import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {parseSetMembers, serializeSetMembers} from '@/utils/columnTypes';
 import {
     DROPDOWN_MAX_HEIGHT,
@@ -110,10 +111,15 @@ export const EnumSetInput = ({
     }, [onClose]);
 
     const cancel = useCallback(() => {
+        const restoreFocus = dropdownRef.current?.contains(document.activeElement);
         cancelledRef.current = true;
         setOpen(false);
+        if (restoreFocus) buttonRef.current?.focus({preventScroll: true});
         onCancel?.();
     }, [onCancel]);
+
+    // Give the open picker priority over the enclosing compact sidebar.
+    useEscapeKey(open, cancel);
 
     // Keep the portal dropdown anchored to the trigger.
     useEffect(() => {
@@ -170,7 +176,9 @@ export const EnumSetInput = ({
         (e: React.KeyboardEvent) => {
             if (e.key === 'Escape') {
                 e.stopPropagation();
-                cancel();
+                // An open picker already handled Escape in capture. Keep the
+                // fallback for the grid editor when its dropdown is closed.
+                if (!e.defaultPrevented) cancel();
             } else if (e.key === 'Enter' && variant === 'grid') {
                 // Let Enter activate a focused option button (its own click commits the
                 // pick); only the root editor's Enter should close and commit.

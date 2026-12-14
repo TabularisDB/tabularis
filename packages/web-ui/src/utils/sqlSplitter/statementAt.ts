@@ -1,4 +1,5 @@
 import type {Statement} from './index';
+import {stripLeadingComments, type LeadingCommentOptions} from './classify';
 
 /**
  * Resolves which statement a cursor offset falls inside. An offset in the
@@ -24,4 +25,27 @@ export function findStatementAtOffset(
         result = statement;
     }
     return result;
+}
+
+/**
+ * Where "run statement and move to next" puts the cursor: the offset of the
+ * first code token of the statement after the one `offset` resolves to (with
+ * the same resolution as `findStatementAtOffset`). A statement's range can
+ * open with its own comments, so those are skipped too. Returns undefined on
+ * the last statement, where the cursor stays put. Pass the dialect's options
+ * so `#` counts as a comment only where the dialect lexes it as one.
+ */
+export function findNextStatementStart(
+    sql: string,
+    statements: readonly Statement[],
+    offset: number,
+    options: LeadingCommentOptions = {},
+): number | undefined {
+    const current = findStatementAtOffset(statements, offset);
+    if (!current) return undefined;
+    const next = statements[statements.indexOf(current) + 1];
+    if (!next) return undefined;
+    const {start, end} = next.range;
+    const code = stripLeadingComments(sql.slice(start, end), options);
+    return code ? end - code.length : start;
 }

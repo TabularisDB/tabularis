@@ -235,6 +235,15 @@ export function AppearanceTab() {
                                 ]}
                             />
                         </SettingRow>
+                        <SettingRow
+                            label={t('settings.dataGrid.rememberTableLayout')}
+                            description={t('settings.dataGrid.rememberTableLayoutDesc')}
+                        >
+                            <SettingToggle
+                                checked={settings.rememberTableLayout ?? true}
+                                onChange={(v) => updateSetting('rememberTableLayout', v)}
+                            />
+                        </SettingRow>
                         <div className="py-3">
                             <p className="text-sm text-primary">
                                 {t('settings.dataGrid.fontFamily')}

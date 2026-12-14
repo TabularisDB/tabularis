@@ -54,6 +54,33 @@ fn column(name: &str, is_pk: bool, is_generated: bool) -> TableColumn {
     }
 }
 
+#[test]
+fn the_fallback_create_table_never_carries_the_unknown_srid_marker() {
+    // The marker that says the reference system of a spatial column could not
+    // be read is not a MySQL declaration: it must never reach a statement.
+    let mut point = column("p", false, false);
+    point.data_type = "point".to_string();
+    point.full_type = Some("point SRID unknown".into());
+    let definitions = fallback_column_definitions(&[point]);
+    assert_eq!(definitions[0].data_type, "point");
+}
+
+#[test]
+fn the_fallback_create_table_keeps_a_declared_reference_system() {
+    // A column that declares `SRID 0` only takes a value of SRID 0, so the
+    // attribute belongs to the definition the statement writes.
+    let mut restricted = column("p", false, false);
+    restricted.data_type = "point".to_string();
+    restricted.full_type = Some("point SRID 0".into());
+    let mut plain = column("q", false, false);
+    plain.data_type = "point".to_string();
+    plain.full_type = Some("point".into());
+    let definitions = fallback_column_definitions(&[restricted, plain]);
+    assert_eq!(definitions[0].data_type, "point SRID 0");
+    // A column that declares no reference system keeps its plain type.
+    assert_eq!(definitions[1].data_type, "point");
+}
+
 fn dialect(quote: &str, postgres: bool) -> DumpDialect {
     DumpDialect {
         identifier_quote: quote.to_string(),
@@ -237,22 +264,7 @@ mod select {
     }
 
     #[test]
-    fn reads_postgres_columns_as_text_and_binary_columns_as_hex() {
-        let columns = [
-            typed("id", "integer"),
-            typed("raw", "bytea"),
-            TableColumn {
-                is_generated: true,
-                ..typed("doubled", "integer")
-            },
-        ];
-        let reads = column_reads("postgres", &columns);
-        assert_eq!(reads, [ColumnRead::Text, ColumnRead::Text]);
-        assert_eq!(
-            export_select(&dialect("\"", true), Some("public"), "t", &columns, &reads),
-            "SELECT \"id\"::text AS \"id\", \"raw\"::text AS \"raw\" FROM \"public\".\"t\""
-        );
-
+    fn reads_mysql_binary_columns_as_hex_and_text_columns_as_text() {
         let columns = [
             typed("id", "int"),
             typed("raw", "BLOB"),

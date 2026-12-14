@@ -34,6 +34,8 @@ describe('registryLocale', () => {
             expect(toRegistryLocale('tl')).toBe('en');
             expect(toRegistryLocale('pt-BR')).toBe('en');
             expect(toRegistryLocale('vi')).toBe('en');
+            expect(toRegistryLocale('ar')).toBe('en');
+            expect(toRegistryLocale('id')).toBe('en');
         });
 
         it('falls back to English when the language is missing', () => {

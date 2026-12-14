@@ -17,6 +17,7 @@ import {
 import type {ReactNode} from 'react';
 import type {PluginManifest} from '@/types/plugins';
 import {clearAutocompleteCache} from '@/utils/autocomplete';
+import {createCoalescedRefresh} from '@/utils/coalescedRefresh';
 import {loadOptionalMetadata} from '@/utils/connectionMetadata';
 import {toErrorMessage} from '@/utils/errors';
 import {effectiveConnectionCapabilities} from '@/utils/connectionPolicy';
@@ -25,6 +26,7 @@ import {useToast} from '@/hooks/useToast';
 import {findConnectionsForDrivers} from '@/utils/connectionManager';
 import {
     hasOptedIntoDatabaseSelection,
+    isSchemaBasedMultiDb,
     usesMultiDatabaseLayout,
     getEffectiveDatabase,
     getDatabaseList,
@@ -267,6 +269,56 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                                 ...currentNested,
                                 ...resolvedPatch,
                             },
+                        },
+                    },
+                };
+            });
+        },
+        [],
+    );
+
+    /**
+     * Newest read of each nested database's schema list, keyed by connection
+     * and database. A manual Refresh and a `schema-changed` refresh read the
+     * same list, and the Refresh waits on saved preferences before it writes,
+     * so the older read can finish last and put an outdated list back.
+     */
+    const nestedSchemaReadsRef = useRef(new Map<string, number>());
+    /** Marks a new read of a nested schema list; the result says whether it is still the newest. */
+    const startNestedSchemaRead = useCallback((connectionId: string, database: string) => {
+        const key = JSON.stringify([connectionId, database]);
+        const ticket = (nestedSchemaReadsRef.current.get(key) ?? 0) + 1;
+        nestedSchemaReadsRef.current.set(key, ticket);
+        return () => nestedSchemaReadsRef.current.get(key) === ticket;
+    }, []);
+
+    /**
+     * Applies a patch to one database's `SchemaData` within a connection's
+     * `databaseDataMap`, reading the current value from the live
+     * `setConnectionDataMap` snapshot. A refresh awaits several requests, and
+     * `schema-changed` can refresh every loaded database at once, so rebuilding
+     * the whole map from a closure captured before the await would let the last
+     * response to land drop every other database's result. Does nothing when the
+     * connection is gone by the time the write lands.
+     */
+    const updateDatabaseData = useCallback(
+        (
+            connectionId: string,
+            database: string,
+            patch: Partial<SchemaData> | ((current: SchemaData) => Partial<SchemaData>),
+        ) => {
+            setConnectionDataMap((prev) => {
+                const connData = prev[connectionId];
+                if (!connData) return prev;
+                const current = connData.databaseDataMap[database] ?? EMPTY_SCHEMA_DATA;
+                const resolvedPatch = typeof patch === 'function' ? patch(current) : patch;
+                return {
+                    ...prev,
+                    [connectionId]: {
+                        ...connData,
+                        databaseDataMap: {
+                            ...connData.databaseDataMap,
+                            [database]: {...current, ...resolvedPatch},
                         },
                     },
                 };
@@ -765,21 +817,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             const currentData = connectionDataMap[connId];
             if (!currentData) return;
 
-            updateConnectionData(connId, {
-                databaseDataMap: {
-                    ...currentData.databaseDataMap,
-                    [database]: {
-                        ...(currentData.databaseDataMap[database] || {
-                            tables: [],
-                            views: [],
-                            routines: [],
-                            triggers: [],
-                            isLoaded: false,
-                        }),
-                        isLoading: true,
-                    },
-                },
-            });
+            updateDatabaseData(connId, database, {isLoading: true});
 
             try {
                 const [tablesResult, viewsResult, routineMetadata, triggersResult] =
@@ -812,50 +850,25 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                         ),
                     ]);
 
-                const freshData = connectionDataMap[connId];
-                if (freshData) {
-                    updateConnectionData(connId, {
-                        databaseDataMap: {
-                            ...freshData.databaseDataMap,
-                            [database]: {
-                                tables: tablesResult,
-                                views: viewsResult,
-                                routines: routineMetadata.routines,
-                                triggers: triggersResult,
-                                routineError: routineMetadata.error,
-                                isLoading: false,
-                                isLoaded: true,
-                            },
-                        },
-                    });
-                }
+                updateDatabaseData(connId, database, {
+                    tables: tablesResult,
+                    views: viewsResult,
+                    routines: routineMetadata.routines,
+                    triggers: triggersResult,
+                    routineError: routineMetadata.error,
+                    isLoading: false,
+                    isLoaded: true,
+                });
             } catch (e) {
                 console.error(`Failed to refresh database data for ${database}:`, e);
-                const freshData = connectionDataMap[connId];
-                if (freshData) {
-                    updateConnectionData(connId, {
-                        databaseDataMap: {
-                            ...freshData.databaseDataMap,
-                            [database]: {
-                                ...(freshData.databaseDataMap[database] || {
-                                    tables: [],
-                                    views: [],
-                                    routines: [],
-                                    triggers: [],
-                                    isLoaded: false,
-                                }),
-                                isLoading: false,
-                            },
-                        },
-                    });
-                }
+                updateDatabaseData(connId, database, {isLoading: false});
             }
         },
         [
             client,
             activeConnectionId,
             connectionDataMap,
-            updateConnectionData,
+            updateDatabaseData,
             handleRoutineMetadataError,
         ],
     );
@@ -1221,6 +1234,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             if ((currentNested.schemasLoaded && !force) || currentNested.isLoadingSchemas) return;
 
             updateNestedDatabaseData(connId, database, {isLoadingSchemas: true});
+            const isNewestRead = startNestedSchemaRead(connId, database);
 
             try {
                 const schemasResult = await client.call('get_schemas', {
@@ -1240,9 +1254,11 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
 
                 const validSelection = savedSelection.filter((s) => schemasResult.includes(s));
 
+                // A newer read of the list wins: this one still settles the
+                // loading flag and the selection, but leaves the list alone.
                 if (validSelection.length === 0) {
                     updateNestedDatabaseData(connId, database, {
-                        schemas: schemasResult,
+                        ...(isNewestRead() ? {schemas: schemasResult} : {}),
                         schemasLoaded: true,
                         isLoadingSchemas: false,
                         selectedSchemas: [],
@@ -1265,7 +1281,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 }
 
                 updateNestedDatabaseData(connId, database, {
-                    schemas: schemasResult,
+                    ...(isNewestRead() ? {schemas: schemasResult} : {}),
                     schemasLoaded: true,
                     isLoadingSchemas: false,
                     selectedSchemas: validSelection,
@@ -1282,7 +1298,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
                 updateNestedDatabaseData(connId, database, {
                     isLoadingSchemas: false,
                     schemasLoaded: true,
-                    schemas: [],
+                    ...(isNewestRead() ? {schemas: []} : {}),
                 });
             }
         },
@@ -1291,6 +1307,7 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             activeConnectionId,
             connectionDataMap,
             updateNestedDatabaseData,
+            startNestedSchemaRead,
             loadNestedSchemaData,
         ],
     );
@@ -2217,6 +2234,17 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
         };
     }, [client]);
 
+    // A plugin installed in the background may have moved saved connections off
+    // a built-in driver id; reload them so the list shows the new id.
+    useEffect(() => {
+        const unlisten = client.subscribe('tabularis://plugin-activated', () => {
+            void loadConnections();
+        });
+        return () => {
+            unlisten.then((fn) => fn());
+        };
+    }, [client, loadConnections]);
+
     // Listen for backend health-check failures and clean up dead connections.
     useEffect(() => {
         const unlisten = client.subscribe('connection-health-failed', (payload) => {
@@ -2259,6 +2287,105 @@ export const DatabaseProvider = ({children}: {children: ReactNode}) => {
             setGloballyOpenConnectionIds(payload);
         });
         return () => {
+            unlisten.then((fn) => fn());
+        };
+    }, [client]);
+
+    // Reloads the object lists the Explorer already shows for `connId`. Anything
+    // not loaded yet is left alone: it is fetched fresh when first expanded.
+    const refreshLoadedObjects = async (connId: string) => {
+        const data = connectionDataMap[connId];
+        if (!data) return;
+
+        const jobs: Promise<unknown>[] = [];
+        // `CREATE SCHEMA` and `DROP SCHEMA` change the list the schema picker
+        // offers, not only what the schemas hold. A connection with several
+        // databases keeps one schema list per database instead, and filling the
+        // top-level one would switch the Explorer to its single-database layout.
+        const keepsNestedSchemaLists = isSchemaBasedMultiDb(
+            data.capabilities,
+            data.selectedDatabases,
+        );
+        if (data.capabilities?.schemas && !keepsNestedSchemaLists) {
+            jobs.push(
+                refreshSchemas(connId).catch((error) =>
+                    console.error('Failed to refresh the schema list:', error),
+                ),
+            );
+        }
+        for (const [schema, schemaData] of Object.entries(data.schemaDataMap)) {
+            if (schemaData.isLoaded) jobs.push(refreshSchemaData(schema, connId));
+        }
+        for (const [database, databaseData] of Object.entries(data.databaseDataMap)) {
+            if (databaseData.isLoaded) jobs.push(refreshDatabaseData(database, connId));
+        }
+        for (const [database, nested] of Object.entries(data.nestedDatabaseDataMap)) {
+            // Only the list is replaced. The saved selection stays as the user
+            // left it, and a failed read leaves the picker as it was.
+            if (nested.schemasLoaded) {
+                const isNewestRead = startNestedSchemaRead(connId, database);
+                jobs.push(
+                    client
+                        .call('get_schemas', {connectionId: connId, database})
+                        .then((schemas) => {
+                            // A Refresh started after this read has its own, newer list.
+                            if (isNewestRead())
+                                updateNestedDatabaseData(connId, database, {schemas});
+                        })
+                        .catch((error) =>
+                            console.error(`Failed to refresh the schemas of ${database}:`, error),
+                        ),
+                );
+            }
+            for (const [schema, schemaData] of Object.entries(nested.schemaDataMap)) {
+                if (schemaData.isLoaded) {
+                    jobs.push(refreshNestedSchemaData(database, schema, connId));
+                }
+            }
+        }
+
+        // A flat connection keeps its objects at the top level, with no schema or
+        // database layer above them.
+        const isFlat =
+            !data.capabilities?.schemas &&
+            data.selectedDatabases.length === 0 &&
+            !data.allDatabasesMode;
+        if (isFlat) {
+            jobs.push(
+                refreshTables(connId),
+                refreshViews(connId),
+                refreshRoutines(connId),
+                refreshTriggers(connId),
+            );
+        }
+        await Promise.all(jobs);
+    };
+    // Same reason as `refreshDatabaseSelectionRef`: the helpers above are rebuilt
+    // on every state change, and the subscription below must outlive them.
+    const refreshLoadedObjectsRef = useRef(refreshLoadedObjects);
+    refreshLoadedObjectsRef.current = refreshLoadedObjects;
+
+    // DDL run from a SQL console moves the schema without the Explorer noticing.
+    // The backend reports it once the statement is visible to other connections:
+    // after it succeeds, or after the transaction around it ends (#1787). A
+    // refresh only reads, so every window may act on it, unlike `database-dropped`
+    // below, which rewrites the saved selection.
+    useEffect(() => {
+        // Several statements in a row raise several events, and every refresh
+        // costs a few requests per loaded schema. One pass at a time, plus one
+        // follow-up for whatever arrived meanwhile, keeps the last answer last.
+        const refresh = createCoalescedRefresh(
+            (connectionId) => refreshLoadedObjectsRef.current(connectionId),
+            (error) => console.error('Failed to refresh after a schema change:', error),
+        );
+        const unlisten = client.subscribe('schema-changed', (payload) => {
+            const {connectionId} = payload;
+            if (!connectionDataMapRef.current[connectionId]) return;
+            clearAutocompleteCache(connectionId);
+            refresh.trigger(connectionId);
+        });
+        return () => {
+            refresh.dispose();
             unlisten.then((fn) => fn());
         };
     }, [client]);

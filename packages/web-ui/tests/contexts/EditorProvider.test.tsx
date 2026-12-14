@@ -3,6 +3,7 @@ import {renderHook, waitFor, act} from '@testing-library/react';
 import {EditorProvider} from '@/contexts/EditorProvider';
 import {useEditor} from '@/hooks/useEditor';
 import {useResultChartState} from '@/hooks/useResultChartState';
+import {useColumnOrder} from '@/hooks/useColumnOrder';
 import {buildDuplicatedTab} from '@/utils/editor';
 import {getAdjacentTabGap} from '@/utils/tabDnd';
 import {createNotebook, flushAllPendingSaves, setNotebookState} from '@/utils/notebookStore';
@@ -57,8 +58,11 @@ describe('EditorProvider', () => {
         });
     });
 
-    const createWrapper = (activeConnectionId: string | null = 'conn-1') => {
-        const client = new TabularisClient(new TauriTransport());
+    // A function gives the connection at each render, so a test can disconnect.
+    const createWrapper = (
+        connection: string | null | (() => string | null) = 'conn-1',
+        client = new TabularisClient(new TauriTransport()),
+    ) => {
         return ({children}: {children: React.ReactNode}) =>
             React.createElement(
                 TabularisClientProvider,
@@ -67,7 +71,8 @@ describe('EditorProvider', () => {
                     DatabaseContext.Provider,
                     {
                         value: {
-                            activeConnectionId,
+                            activeConnectionId:
+                                typeof connection === 'function' ? connection() : connection,
                             activeDriver: 'mysql',
                             activeTable: null,
                             activeConnectionName: 'Test Connection',
@@ -413,6 +418,62 @@ describe('EditorProvider', () => {
         await waitFor(() => expect(chart.result.current.closed.view).toBe('grid'));
         expect(chart.result.current.closedEntry.view).toBe('grid');
         expect(chart.result.current.kept.view).toBe('chart');
+    });
+
+    it("forgets a closed tab's column order", async () => {
+        const wrapper = createWrapper('conn-1');
+        const {result} = renderHook(() => useEditor(), {wrapper});
+        await waitFor(() => expect(result.current.tabs).toHaveLength(1));
+
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        act(() => {
+            result.current.addTab({type: 'console'});
+        });
+        const [closed, kept] = result.current.tabs.slice(-2).map((tab) => tab.id);
+        const columns = ['a', 'b'];
+        const orders = renderHook(() => ({
+            closed: useColumnOrder(closed, columns),
+            closedEntry: useColumnOrder(`${closed}-result-0`, columns),
+            kept: useColumnOrder(kept, columns),
+        }));
+        act(() => {
+            orders.result.current.closed.setOrder([1, 0]);
+            orders.result.current.closedEntry.setOrder([1, 0]);
+            orders.result.current.kept.setOrder([1, 0]);
+        });
+
+        act(() => {
+            result.current.closeTab(closed);
+        });
+
+        await waitFor(() => expect(orders.result.current.closed.order).toEqual([0, 1]));
+        expect(orders.result.current.closedEntry.order).toEqual([0, 1]);
+        expect(orders.result.current.kept.order).toEqual([1, 0]);
+    });
+
+    it('forgets column orders when a disconnect clears the tabs, and releases no session', async () => {
+        let connectionId: string | null = 'conn-1';
+        const wrapper = createWrapper(() => connectionId);
+        const {result, rerender} = renderHook(() => useEditor(), {wrapper});
+        await waitFor(() => expect(result.current.tabs).toHaveLength(1));
+        const tabId = result.current.tabs[0].id;
+        const order = renderHook(() => useColumnOrder(tabId, ['a', 'b']));
+        act(() => {
+            order.result.current.setOrder([1, 0]);
+        });
+        expect(order.result.current.order).toEqual([1, 0]);
+
+        // The saved tabs return on reconnecting, without their results.
+        connectionId = null;
+        rerender();
+
+        await waitFor(() => expect(result.current.tabs).toHaveLength(0));
+        await waitFor(() => expect(order.result.current.order).toEqual([0, 1]));
+        // The backend releases a disconnected connection's sessions itself, and a
+        // detached window continues them.
+        expect(invoke).not.toHaveBeenCalledWith('release_query_session', expect.anything());
     });
 
     it('should return empty tabs when closing last tab', () => {
@@ -761,6 +822,85 @@ describe('EditorProvider', () => {
         expect(schemaCallsAfterSecond).toBe(2);
 
         vi.useRealTimers();
+    });
+
+    it('drops the cached schema of a connection whose schema changed (#1787)', async () => {
+        const client = new TabularisClient(new TauriTransport());
+        const handlers: Array<(payload: {connectionId: string}) => void> = [];
+        vi.spyOn(client, 'subscribe').mockImplementation(((
+            event: string,
+            handler: (payload: {connectionId: string}) => void,
+        ) => {
+            if (event === 'schema-changed') handlers.push(handler);
+            return Promise.resolve(() => undefined);
+        }) as unknown as typeof client.subscribe);
+        const {result} = renderHook(() => useEditor(), {
+            wrapper: createWrapper('conn-1', client),
+        });
+        const snapshotCalls = () =>
+            vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'get_schema_snapshot').length;
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+            await result.current.getSchema('conn-2');
+        });
+        expect(snapshotCalls()).toBe(2);
+
+        act(() => handlers.forEach((handler) => handler({connectionId: 'conn-1'})));
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+            await result.current.getSchema('conn-2');
+        });
+        expect(snapshotCalls()).toBe(3);
+    });
+
+    it('does not cache a snapshot that began before a schema change (#1787)', async () => {
+        const client = new TabularisClient(new TauriTransport());
+        const handlers: Array<(payload: {connectionId: string}) => void> = [];
+        vi.spyOn(client, 'subscribe').mockImplementation(((
+            event: string,
+            handler: (payload: {connectionId: string}) => void,
+        ) => {
+            if (event === 'schema-changed') handlers.push(handler);
+            return Promise.resolve(() => undefined);
+        }) as unknown as typeof client.subscribe);
+        const {result} = renderHook(() => useEditor(), {
+            wrapper: createWrapper('conn-1', client),
+        });
+        const snapshotCalls = () =>
+            vi.mocked(invoke).mock.calls.filter((call) => call[0] === 'get_schema_snapshot').length;
+
+        const base = vi.mocked(invoke).getMockImplementation();
+        let release!: (tables: unknown[]) => void;
+        let held = false;
+        vi.mocked(invoke).mockImplementation(((command: string, args?: unknown) => {
+            if (command === 'get_schema_snapshot' && !held) {
+                held = true;
+                return new Promise((resolve) => {
+                    release = resolve;
+                });
+            }
+            return base ? base(command, args as never) : Promise.resolve(undefined);
+        }) as never);
+
+        let pending!: Promise<unknown>;
+        act(() => {
+            pending = result.current.getSchema('conn-1');
+        });
+        await waitFor(() => expect(snapshotCalls()).toBe(1));
+
+        // The change lands while the first read is still on its way.
+        act(() => handlers.forEach((handler) => handler({connectionId: 'conn-1'})));
+        await act(async () => {
+            release([]);
+            await pending;
+        });
+
+        await act(async () => {
+            await result.current.getSchema('conn-1');
+        });
+        expect(snapshotCalls(), 'the stale read was not kept').toBe(2);
     });
 
     it('should not add tabs when not connected', () => {
