@@ -824,6 +824,38 @@ describe('filterBar utils', () => {
         });
     });
 
+    describe('numeric-looking values on text columns', () => {
+        const filter = (
+            operator: StructuredFilter['operator'],
+            value: string,
+        ): StructuredFilter => ({
+            id: '1',
+            column: 'zip',
+            operator,
+            value,
+        });
+
+        it.each(['text', 'VARCHAR(10)', 'character varying', 'Nullable(String)'])(
+            'quotes them for a %s column',
+            (dataType) => {
+                const columns = [makeColumn('zip', dataType)];
+                const build = (f: StructuredFilter) =>
+                    buildStructuredFilterClause([f], 'postgres', 'AND', 'auto', columns);
+
+                expect(build(filter('=', '00501'))).toBe("zip = '00501'");
+                expect(build(filter('!=', '-1.50'))).toBe("zip != '-1.50'");
+                expect(build(filter('IN', '00501, 42'))).toBe("zip IN ('00501', '42')");
+                expect(build(filter('LIKE', '42'))).toBe("zip LIKE '42'");
+            },
+        );
+
+        it('leaves them bare for numeric columns and unknown types', () => {
+            const f = filter('=', '42');
+            expect(buildSingleFilterClause(f, 'postgres', 'auto', 'integer')).toBe('zip = 42');
+            expect(buildSingleFilterClause(f, 'postgres')).toBe('zip = 42');
+        });
+    });
+
     describe('buildStructuredFilterClause', () => {
         it('should return empty string for empty filters array', () => {
             expect(buildStructuredFilterClause([])).toBe('');
