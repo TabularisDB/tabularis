@@ -527,7 +527,7 @@
     "errorTitle": "설치 실패",
     "clients": "AI 클라이언트",
     "manualCommand": "수동 명령어",
-    "manualCommandText": "터미널에서 이 명령어를 실행한 뒤 Claude Code를 재시작하세요.",
+    "manualCommandText": "터미널에서 이 명령어를 실행한 뒤 {{client}}를 재시작하세요.",
     "tabs": {
       "setup": "설정",
       "activity": "활동",

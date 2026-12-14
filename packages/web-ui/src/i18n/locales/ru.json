@@ -576,7 +576,7 @@
     "errorTitle": "Ошибка установки",
     "clients": "AI-КЛИЕНТЫ",
     "manualCommand": "РУЧНАЯ КОМАНДА",
-    "manualCommandText": "Выполните эту команду в терминале, затем перезапустите Claude Code.",
+    "manualCommandText": "Выполните эту команду в терминале, затем перезапустите {{client}}.",
     "tabs": {
       "setup": "Настройка",
       "activity": "Активность",

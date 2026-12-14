@@ -576,7 +576,7 @@
     "errorTitle": "Pemasangan Gagal",
     "clients": "KLIEN AI",
     "manualCommand": "PERINTAH MANUAL",
-    "manualCommandText": "Jalankan perintah ini di terminal Anda, lalu mulai ulang Claude Code.",
+    "manualCommandText": "Jalankan perintah ini di terminal Anda, lalu mulai ulang {{client}}.",
     "tabs": {
       "setup": "Penyiapan",
       "activity": "Aktivitas",
