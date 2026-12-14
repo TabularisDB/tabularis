@@ -223,6 +223,7 @@ async fn sqlite_runtime(dir: &std::path::Path) -> (RuntimeContext, Arc<Recorded>
 async fn run(runtime: &RuntimeContext, sql: &str) -> Result<QueryResult, String> {
     execute_query(
         runtime,
+        &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
         &QueryCancellationState::default(),
         QueryRequestScope {
             session_id: None,
@@ -288,6 +289,7 @@ async fn a_script_with_ddl_raises_one_event_for_the_batch() {
 
     let results = execute_query_batch(
         &runtime,
+        &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
         &QueryCancellationState::default(),
         QueryRequestScope {
             session_id: None,
@@ -323,6 +325,7 @@ async fn a_script_whose_ddl_failed_raises_nothing() {
 
     let results = execute_query_batch(
         &runtime,
+        &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
         &QueryCancellationState::default(),
         QueryRequestScope {
             session_id: None,
@@ -371,6 +374,7 @@ async fn run_in_tab_unsettled(
 ) -> Result<QueryResult, String> {
     execute_query(
         runtime,
+        &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
         &QueryCancellationState::default(),
         QueryRequestScope {
             session_id: None,
@@ -422,6 +426,7 @@ async fn a_script_that_rolls_back_its_ddl_raises_schema_changed() {
 
     execute_query_batch(
         &runtime,
+        &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
         &QueryCancellationState::default(),
         QueryRequestScope {
             session_id: None,
@@ -490,8 +495,10 @@ async fn schema_changes_after_cancelling_ddl(tab: Option<&str>) -> usize {
     let slow = "CREATE TABLE big AS WITH RECURSIVE n(x) AS \
                 (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 30000000) SELECT x FROM n";
 
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
     let run = execute_query(
         &runtime,
+        &state,
         &cancellation,
         QueryRequestScope {
             session_id: None,
@@ -697,6 +704,7 @@ mod fake_postgres {
     ) -> Result<QueryResult, String> {
         execute_query(
             runtime,
+            &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
             &QueryCancellationState::default(),
             QueryRequestScope {
                 session_id: None,
@@ -721,6 +729,7 @@ mod fake_postgres {
     ) -> Vec<crate::models::BatchStatementResult> {
         execute_query_batch(
             runtime,
+            &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
             &QueryCancellationState::default(),
             QueryRequestScope {
                 session_id: None,
@@ -1013,6 +1022,7 @@ async fn live_mysql_runtime(dir: &std::path::Path) -> Option<(RuntimeContext, Ar
 async fn my_run(runtime: &RuntimeContext, tab: &str, sql: &str) -> Result<QueryResult, String> {
     execute_query(
         runtime,
+        &std::sync::Arc::new(crate::runtime::state::ApplicationState::default()),
         &QueryCancellationState::default(),
         QueryRequestScope {
             session_id: None,
