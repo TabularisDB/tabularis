@@ -2407,6 +2407,12 @@
         "changed": "이(가) 수정되거나 비활성화 또는 삭제되어 건너뛰었습니다."
       },
       "deleteCell": "셀 삭제",
+      "deleteCellConfirm": "{{number}}번 셀과 해당 출력을 삭제하시겠습니까?",
+      "moreActions": "추가 작업",
+      "saved": "노트북을 저장했습니다.",
+      "saveFailed": "노트북을 저장할 수 없습니다.",
+      "addParameter": "매개변수 추가",
+      "restoreExecution": "{{number}}번 실행 복원",
       "copySource": "소스 복사",
       "copiedSource": "소스를 클립보드에 복사했습니다",
       "copySourceFailed": "셀 소스를 클립보드에 복사할 수 없습니다.",
@@ -2830,7 +2836,25 @@
     "reconnected": "연결이 복구되었습니다.",
     "reconnectedSessionsReset": "연결이 복구되었습니다. 열려 있던 쿼리 세션이 초기화되었고 커밋되지 않은 트랜잭션은 롤백되었습니다."
   },
+  "queryBuilder": {
+    "settings": "쿼리 설정",
+    "restoreMismatch": "다이어그램에서 저장된 SQL을 복원할 수 없습니다. ‘적용’을 누르면 다이어그램의 쿼리로 대체되며, 다이어그램이 비어 있으면 저장된 SQL이 지워집니다.",
+    "addTable": "테이블 추가",
+    "addFailed": "테이블 열을 불러올 수 없습니다.",
+    "joinType": "조인 유형",
+    "addJoin": "조인 추가",
+    "removeJoin": "조인 삭제",
+    "addGrouping": "그룹화 추가",
+    "removeGrouping": "그룹화 삭제",
+    "addSorting": "정렬 추가",
+    "removeSorting": "정렬 삭제",
+    "sortDirection": "정렬 방향",
+    "operator": "연산자"
+  },
   "erDiagram": {
+    "zoomIn": "확대",
+    "zoomOut": "축소",
+    "fitView": "다이어그램 맞춤",
     "title": "ER 다이어그램",
     "enterFullscreen": "전체 화면",
     "exitFullscreen": "전체 화면 종료",

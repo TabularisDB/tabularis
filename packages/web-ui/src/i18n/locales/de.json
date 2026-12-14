@@ -2464,6 +2464,12 @@
         "changed": "wurde übersprungen, weil sie bearbeitet, deaktiviert oder entfernt wurde."
       },
       "deleteCell": "Zelle löschen",
+      "deleteCellConfirm": "Zelle Nr. {{number}} und ihre Ausgabe löschen?",
+      "moreActions": "Weitere Aktionen",
+      "saved": "Notebook gespeichert.",
+      "saveFailed": "Das Notebook konnte nicht gespeichert werden.",
+      "addParameter": "Parameter hinzufügen",
+      "restoreExecution": "Ausführung Nr. {{number}} wiederherstellen",
       "copySource": "Quelle kopieren",
       "copiedSource": "Quelle in die Zwischenablage kopiert",
       "copySourceFailed": "Die Zellquelle konnte nicht in die Zwischenablage kopiert werden.",
@@ -2888,7 +2894,25 @@
     "reconnected": "Verbindung wiederhergestellt.",
     "reconnectedSessionsReset": "Verbindung wiederhergestellt. Offene Abfragesitzungen wurden zurückgesetzt und nicht festgeschriebene Transaktionen zurückgerollt."
   },
+  "queryBuilder": {
+    "settings": "Abfrageeinstellungen",
+    "restoreMismatch": "Das Diagramm kann das gespeicherte SQL nicht wiederherstellen. „Anwenden“ ersetzt es durch die Abfrage des Diagramms oder löscht es, wenn das Diagramm leer ist.",
+    "addTable": "Tabelle hinzufügen",
+    "addFailed": "Die Tabellenspalten konnten nicht geladen werden.",
+    "joinType": "JOIN-Typ",
+    "addJoin": "JOIN hinzufügen",
+    "removeJoin": "JOIN entfernen",
+    "addGrouping": "Gruppierung hinzufügen",
+    "removeGrouping": "Gruppierung entfernen",
+    "addSorting": "Sortierung hinzufügen",
+    "removeSorting": "Sortierung entfernen",
+    "sortDirection": "Sortierrichtung",
+    "operator": "Operator"
+  },
   "erDiagram": {
+    "zoomIn": "Vergrößern",
+    "zoomOut": "Verkleinern",
+    "fitView": "Diagramm einpassen",
     "title": "ER-Diagramm",
     "enterFullscreen": "Vollbild",
     "exitFullscreen": "Vollbild verlassen",

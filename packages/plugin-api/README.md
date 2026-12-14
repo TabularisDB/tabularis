@@ -166,6 +166,10 @@ assertHostCompat(); // throws if the running Tabularis is older than MIN_HOST_VE
 
 ## Slot reference
 
+Use `explorer.view.context-menu.items` and `explorer.table.context-menu.items` for
+actions on the clicked Explorer object. Each typed context includes `connectionId`,
+`driver`, `schema`, `database`, `objectName`, `objectType` and `onClose()`.
+
 See the full slot list and context contracts in [`plugins/PLUGIN_GUIDE.md` § 3b](https://github.com/TabularisDB/tabularis/blob/main/plugins/PLUGIN_GUIDE.md) and the typed `SlotContextMap` in `src/slots.ts`.
 
 ## License
