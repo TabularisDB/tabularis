@@ -3036,7 +3036,7 @@
     "whatsNew": {
         "supportTitle": "你好，我是 Andrea，Tabularis 的創造者",
         "supportStarAction": "在 GitHub 上點亮星標",
-        "supportDescription": "我創造 Tabularis 時懷著一個目標：讓它永遠保持開源。如果它對您有幫助，哪怕通過 GitHub Sponsors 捐助一小筆，也能讓我投入更多時間開發新功能，為所有人持續改進。",
+        "supportDescription": "在 GitHub 上贊助 TabularisDB，可以為新功能的開發提供資金，幫助 Tabularis 持續開源。",
         "supportThanks": "感謝您成為這個專案的一部分！",
         "supportNeverShow": "永不再顯示",
         "supportHideError": "無法儲存您的偏好設定，請重試。",
