@@ -46,6 +46,16 @@
     "select": "选择"
   },
   "toolbar": {
+    "history": {
+      "where": "WHERE 历史记录",
+      "sort": "ORDER BY 历史记录",
+      "search": "搜索历史记录",
+      "whereEmpty": "历史记录中没有筛选条件",
+      "whereNoMatches": "没有匹配的筛选条件",
+      "sortEmpty": "历史记录中没有排序条件",
+      "sortNoMatches": "没有匹配的排序条件",
+      "clear": "清除历史记录"
+    },
     "filterPresets": {
       "menu": "筛选预设",
       "empty": "没有已保存的预设",
@@ -2892,7 +2902,7 @@
   "whatsNew": {
     "supportTitle": "你好，我是 Andrea，Tabularis 的创造者",
     "supportStarAction": "在 GitHub 上点亮星标",
-    "supportDescription": "我创造 Tabularis 时怀着一个目标：让它永远保持开源。如果它对您有帮助，哪怕通过 GitHub Sponsors 捐助一小笔，也能让我投入更多时间开发新功能，为所有人持续改进。",
+    "supportDescription": "在 GitHub 上赞助 TabularisDB，可以为新功能的开发提供资金，帮助 Tabularis 保持开源。",
     "supportThanks": "感谢您成为这个项目的一部分！",
     "supportNeverShow": "永不再显示",
     "supportHideError": "无法保存您的偏好设置，请重试。",

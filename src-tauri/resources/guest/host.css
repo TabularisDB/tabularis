@@ -84,6 +84,7 @@
     --color-primary: var(--text-primary);
     --color-secondary: var(--text-secondary);
     --color-muted: var(--text-muted);
+    --color-disabled: var(--text-disabled);
     --color-accent: var(--text-accent);
     --color-inverse: var(--text-inverse);
     --color-accent-primary: var(--accent-primary);
@@ -635,8 +636,14 @@
       max-width: 96rem;
     }
   }
+  .-m-1 {
+    margin: calc(var(--spacing) * -1);
+  }
   .m-0 {
     margin: calc(var(--spacing) * 0);
+  }
+  .m-1 {
+    margin: calc(var(--spacing) * 1);
   }
   .m-2 {
     margin: calc(var(--spacing) * 2);
@@ -6439,6 +6446,11 @@
       --tw-gradient-stops: var(--tw-gradient-via-stops, var(--tw-gradient-position), var(--tw-gradient-from) var(--tw-gradient-from-position), var(--tw-gradient-to) var(--tw-gradient-to-position));
     }
   }
+  .disabled\:text-disabled {
+    &:disabled {
+      color: var(--color-disabled);
+    }
+  }
   .disabled\:text-muted {
     &:disabled {
       color: var(--color-muted);
@@ -6528,6 +6540,11 @@
           color: var(--color-secondary);
         }
       }
+    }
+  }
+  .aria-expanded\:text-accent {
+    &[aria-expanded="true"] {
+      color: var(--color-accent);
     }
   }
   .aria-\[invalid\=true\]\:border-accent-error {
