@@ -100,6 +100,10 @@ function sanitizeText(value: unknown, maxLength: number): string | undefined {
     return cleaned.length > maxLength ? cleaned.slice(0, maxLength).trimEnd() : cleaned;
 }
 
+function isDecorationErrorMarker(value: unknown): boolean {
+    return isRecord(value) && value.__decorationError === true;
+}
+
 export function sanitizeDecorationResult(value: unknown): DecorationResult | null {
     if (!isRecord(value)) return null;
     const secondaryText = sanitizeText(value.secondaryText, MAX_SECONDARY_TEXT_LENGTH);
@@ -375,7 +379,7 @@ export async function resolveTableDecorations(
 
     const timeoutMs = options?.timeoutMs ?? DECORATION_RESOLVE_TIMEOUT_MS;
     const resolvedMissing = new Map<string, DecorationResult>();
-    let hadProviderFailure = false;
+    const failedTables = new Set<string>();
 
     for (const provider of providers) {
         if (options?.signal?.aborted || registryRevision !== revisionAtStart) {
@@ -405,17 +409,22 @@ export async function resolveTableDecorations(
                 timeoutMs,
             );
             if (!Array.isArray(raw)) {
-                hadProviderFailure = true;
+                for (const table of pending) failedTables.add(table.name);
                 continue;
             }
             for (let index = 0; index < pending.length; index += 1) {
-                const sanitized = sanitizeDecorationResult(raw[index]);
+                const entry = raw[index];
+                if (isDecorationErrorMarker(entry)) {
+                    failedTables.add(pending[index].name);
+                    continue;
+                }
+                const sanitized = sanitizeDecorationResult(entry);
                 if (sanitized) {
                     resolvedMissing.set(pending[index].name, sanitized);
                 }
             }
         } catch (error) {
-            hadProviderFailure = true;
+            for (const table of pending) failedTables.add(table.name);
             console.warn(
                 `[PluginDecoration] Provider "${provider.pluginId}" failed for explorer.table.decoration:`,
                 error,
@@ -431,9 +440,9 @@ export async function resolveTableDecorations(
         const decoration = resolvedMissing.get(table.name) ?? null;
         if (decoration) {
             result.set(table.name, decoration);
+        }
+        if (!failedTables.has(table.name)) {
             setBoundedCacheEntry(tableCacheKey(scope, table), decoration);
-        } else if (!hadProviderFailure) {
-            setBoundedCacheEntry(tableCacheKey(scope, table), null);
         }
     }
 

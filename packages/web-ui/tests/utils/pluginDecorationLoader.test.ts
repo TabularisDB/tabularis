@@ -1,3 +1,6 @@
+import {execFileSync} from 'node:child_process';
+import path from 'node:path';
+import vm from 'node:vm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {
@@ -7,9 +10,9 @@ import {
     loadPluginDecorations,
     resolveTableDecorations,
     sanitizeDecorationResult,
-} from '../../src/utils/pluginDecorationLoader';
-import type {PluginManifest, UIExtensionManifestEntry} from '../../src/types/plugins';
-import type {TableDecorationContext} from '../../src/types/pluginDecorations';
+} from '@/utils/pluginDecorationLoader';
+import type {PluginManifest, UIExtensionManifestEntry} from '@/types/plugins';
+import type {TableDecorationContext} from '@/types/pluginDecorations';
 
 type ResolverFn = (contexts: TableDecorationContext[]) => unknown[] | Promise<unknown[]>;
 
@@ -27,7 +30,7 @@ const pluginFrameUrlMock = vi.hoisted(() =>
     ),
 );
 
-vi.mock('../../src/plugins/sandbox/connectFrame', () => ({
+vi.mock('@/plugins/sandbox/connectFrame', () => ({
     pluginFrameUrl: pluginFrameUrlMock,
     connectFrame: connectFrameMock,
 }));
@@ -289,6 +292,161 @@ describe('pluginDecorationLoader', () => {
             {name: 'users'},
         ]);
         expect(recovered.get('users')).toEqual({secondaryText: 'recovered'});
+    });
+
+    it('distinguishes deliberate null from per-table resolver error and retries only failed tables', async () => {
+        guestDescriptors.set('dist/per-table.js', [{slot: 'explorer.table.decoration'}]);
+        let attempt = 0;
+        guestResolvers.set('dist/per-table.js', (contexts) => {
+            attempt += 1;
+            return contexts.map(({table}) => {
+                if (table.name === 'audit_log') return null;
+                if (attempt === 1) return {__decorationError: true};
+                return {secondaryText: 'recovered-users'};
+            });
+        });
+
+        const ids = await loadPluginDecorations(
+            createManifest('per-table-plugin', [
+                {
+                    slot: 'explorer.table.decoration',
+                    module: 'dist/per-table.js',
+                    api_version: '0.4.3',
+                },
+            ]),
+        );
+        ids.forEach((id) => activeIds.add(id));
+
+        const tables = [{name: 'users'}, {name: 'audit_log'}];
+        const first = await resolveTableDecorations(
+            {connectionId: 'conn-1', driver: 'mysql'},
+            tables,
+        );
+        expect(first.get('users')).toBeUndefined();
+        expect(first.get('audit_log')).toBeUndefined();
+
+        // Second lookup retries `users` (which errored) while keeping deliberate `null` cached for `audit_log`.
+        const second = await resolveTableDecorations(
+            {connectionId: 'conn-1', driver: 'mysql'},
+            tables,
+        );
+        expect(second.get('users')).toEqual({secondaryText: 'recovered-users'});
+        expect(second.get('audit_log')).toBeUndefined();
+
+        const resolveCalls = rpcCalls.filter((c) => c.method === 'decoration.resolve');
+        expect(resolveCalls).toHaveLength(2);
+        expect(
+            (resolveCalls[1].args[1] as TableDecorationContext[]).map((c) => c.table.name),
+        ).toEqual(['users']);
+    });
+
+    it('does not cache a lower-priority fallback badge when a higher-priority provider timed out', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        guestDescriptors.set('dist/p1.js', [{slot: 'explorer.table.decoration'}]);
+        guestDescriptors.set('dist/p2.js', [{slot: 'explorer.table.decoration'}]);
+
+        let p1Attempt = 0;
+        guestResolvers.set('dist/p1.js', async () => {
+            p1Attempt += 1;
+            if (p1Attempt === 1) {
+                return new Promise(() => {
+                    // Never resolves to simulate transient timeout.
+                });
+            }
+            return [{secondaryText: 'from-p1', badge: 'P1'}];
+        });
+        guestResolvers.set('dist/p2.js', () => [{badge: 'P2'}]);
+
+        const p1Ids = await loadPluginDecorations(
+            createManifest('p1-plugin', [
+                {
+                    slot: 'explorer.table.decoration',
+                    module: 'dist/p1.js',
+                    order: 10,
+                    api_version: '0.4.3',
+                },
+            ]),
+        );
+        const p2Ids = await loadPluginDecorations(
+            createManifest('p2-plugin', [
+                {
+                    slot: 'explorer.table.decoration',
+                    module: 'dist/p2.js',
+                    order: 20,
+                    api_version: '0.4.3',
+                },
+            ]),
+        );
+        [...p1Ids, ...p2Ids].forEach((id) => activeIds.add(id));
+
+        const first = await resolveTableDecorations(
+            {connectionId: 'conn-1', driver: 'mysql'},
+            [{name: 'users'}],
+            {timeoutMs: 25},
+        );
+        expect(first.get('users')).toEqual({badge: 'P2'});
+
+        const second = await resolveTableDecorations({connectionId: 'conn-1', driver: 'mysql'}, [
+            {name: 'users'},
+        ]);
+        expect(second.get('users')).toEqual({secondaryText: 'from-p1', badge: 'P1'});
+    });
+
+    it('builds the table-comment example into a runnable classic-script bundle without CommonJS require', async () => {
+        const exampleDir = path.resolve(process.cwd(), 'plugins/examples/table-comment-decorator');
+        const esbuildBin = path.resolve(
+            process.cwd(),
+            process.platform === 'win32'
+                ? 'node_modules/.bin/esbuild.cmd'
+                : 'node_modules/.bin/esbuild',
+        );
+        const pluginApiEntry = path.resolve(process.cwd(), 'packages/plugin-api/src/index.ts');
+        const code = execFileSync(
+            esbuildBin,
+            [
+                path.join(exampleDir, 'src/index.ts'),
+                '--bundle',
+                '--format=iife',
+                '--global-name=__tabularis_decoration__',
+                `--alias:@tabularis/plugin-api=${pluginApiEntry}`,
+            ],
+            {encoding: 'utf8'},
+        );
+        expect(code).not.toContain('require(');
+
+        const sandbox: Record<string, unknown> = {};
+        vm.runInNewContext(code, sandbox);
+        const exported = (
+            sandbox.__tabularis_decoration__ as {
+                default: {
+                    __decorationSlot: string;
+                    resolve: (ctx: TableDecorationContext) => unknown;
+                };
+            }
+        )?.default;
+
+        expect(exported.__decorationSlot).toBe('explorer.table.decoration');
+        expect(
+            await exported.resolve({
+                connectionId: 'conn-1',
+                driver: 'mysql',
+                schema: 'shop',
+                database: null,
+                table: {name: 'orders', comment: 'Customer orders'},
+            }),
+        ).toEqual({
+            secondaryText: 'Customer orders',
+            tooltip: 'orders — Customer orders',
+        });
+        expect(
+            await exported.resolve({
+                connectionId: 'conn-1',
+                driver: 'mysql',
+                schema: 'shop',
+                database: null,
+                table: {name: 'audit_log', comment: '   '},
+            }),
+        ).toBeNull();
     });
 
     it('sanitizes control characters and enforces max lengths', () => {

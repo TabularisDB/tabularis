@@ -1,4 +1,4 @@
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import type {DecorationResult} from '@/types/pluginDecorations';
 import {
     EMPTY_TABLE_DECORATIONS,
@@ -15,6 +15,11 @@ interface UseTableDecorationsParams {
     database?: string | null;
     schema?: string | null;
     tables: readonly TableDecorationInput[];
+}
+
+interface ScopedDecorations {
+    requestKey: string;
+    map: ReadonlyMap<string, DecorationResult>;
 }
 
 /**
@@ -36,8 +41,24 @@ export function useTableDecorations({
     const hasProviders = Boolean(
         connectionId && driver && tables.length > 0 && hasTableDecorationProviders(driver),
     );
-    const [decorations, setDecorations] =
-        useState<ReadonlyMap<string, DecorationResult>>(EMPTY_TABLE_DECORATIONS);
+    const requestKey = useMemo(
+        () =>
+            hasProviders
+                ? JSON.stringify([
+                      registryRevision,
+                      connectionId,
+                      driver,
+                      database ?? null,
+                      schema ?? null,
+                      tables.map((table) => [table.name, table.comment ?? null]),
+                  ])
+                : '',
+        [hasProviders, registryRevision, connectionId, driver, database, schema, tables],
+    );
+    const [scoped, setScoped] = useState<ScopedDecorations>({
+        requestKey: '',
+        map: EMPTY_TABLE_DECORATIONS,
+    });
 
     useEffect(() => {
         if (!hasProviders || !connectionId || !driver) return;
@@ -54,14 +75,14 @@ export function useTableDecorations({
             {signal: controller.signal},
         ).then((resolved) => {
             if (!controller.signal.aborted) {
-                setDecorations(resolved);
+                setScoped({requestKey, map: resolved});
             }
         });
 
         return () => {
             controller.abort();
         };
-    }, [hasProviders, registryRevision, connectionId, driver, database, schema, tables]);
+    }, [hasProviders, requestKey, connectionId, driver, database, schema, tables]);
 
-    return hasProviders ? decorations : EMPTY_TABLE_DECORATIONS;
+    return hasProviders && scoped.requestKey === requestKey ? scoped.map : EMPTY_TABLE_DECORATIONS;
 }

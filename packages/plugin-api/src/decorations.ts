@@ -9,7 +9,17 @@
 export interface TableDecorationContext {
     connectionId: string;
     driver: string;
+    /**
+     * Schema name for schema-based drivers (e.g. PostgreSQL `"public"`), or the
+     * selected database name for flat multi-database drivers without schemas
+     * (e.g. MySQL `"shop"`), matching Explorer pin and filter scopes.
+     */
     schema: string | null;
+    /**
+     * Database name for nested multi-database trees (e.g. PostgreSQL multi-DB).
+     * `null` for single-database connections and flat multi-database drivers
+     * whose database name is carried in `schema`.
+     */
     database: string | null;
     table: {
         name: string;
