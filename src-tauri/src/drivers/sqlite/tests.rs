@@ -1,9 +1,9 @@
-use super::sqlite_push_pk_where;
 use super::{
     alter_view, create_view, drop_view, get_all_columns_batch, get_columns, get_indexes,
     get_view_columns, get_view_definition, get_views, insert_record, parse_sqlite_index_columns,
     update_record,
 };
+use super::{sqlite_push_expected_where, sqlite_push_pk_where};
 use crate::models::{ConnectionParams, DatabaseSelection};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::collections::HashMap;
