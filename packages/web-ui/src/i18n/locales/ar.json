@@ -2600,6 +2600,12 @@
         "changed": "تم تخطيها لأنها عُدِّلت أو عُطِّلت أو أُزيلت."
       },
       "deleteCell": "حذف الخلية",
+      "deleteCellConfirm": "هل تريد حذف الخلية رقم {{number}} ومخرجاتها؟",
+      "moreActions": "إجراءات إضافية",
+      "saved": "تم حفظ دفتر الملاحظات.",
+      "saveFailed": "تعذّر حفظ دفتر الملاحظات.",
+      "addParameter": "إضافة مُعامل",
+      "restoreExecution": "استعادة التنفيذ رقم {{number}}",
       "copySource": "نسخ المصدر",
       "copiedSource": "تم نسخ المصدر إلى الحافظة",
       "copySourceFailed": "تعذّر نسخ مصدر الخلية إلى الحافظة",

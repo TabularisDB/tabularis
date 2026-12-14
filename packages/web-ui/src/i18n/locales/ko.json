@@ -2407,6 +2407,12 @@
         "changed": "이(가) 수정되거나 비활성화 또는 삭제되어 건너뛰었습니다."
       },
       "deleteCell": "셀 삭제",
+      "deleteCellConfirm": "{{number}}번 셀과 해당 출력을 삭제하시겠습니까?",
+      "moreActions": "추가 작업",
+      "saved": "노트북을 저장했습니다.",
+      "saveFailed": "노트북을 저장할 수 없습니다.",
+      "addParameter": "매개변수 추가",
+      "restoreExecution": "{{number}}번 실행 복원",
       "copySource": "소스 복사",
       "copiedSource": "소스를 클립보드에 복사했습니다",
       "copySourceFailed": "셀 소스를 클립보드에 복사할 수 없습니다.",

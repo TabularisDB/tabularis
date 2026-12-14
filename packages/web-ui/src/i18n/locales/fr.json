@@ -2498,6 +2498,12 @@
         "changed": "a été ignorée car elle a été modifiée, désactivée ou supprimée."
       },
       "deleteCell": "Supprimer la cellule",
+      "deleteCellConfirm": "Supprimer la cellule n° {{number}} et son résultat ?",
+      "moreActions": "Plus d’actions",
+      "saved": "Notebook enregistré.",
+      "saveFailed": "Impossible d’enregistrer le notebook.",
+      "addParameter": "Ajouter un paramètre",
+      "restoreExecution": "Restaurer l’exécution n° {{number}}",
       "copySource": "Copier la source",
       "copiedSource": "Source copiée dans le presse-papiers",
       "copySourceFailed": "Impossible de copier la source de la cellule dans le presse-papiers.",

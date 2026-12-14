@@ -2507,6 +2507,12 @@
               "changed": "已被略過，因為它已編輯、停用或移除。"
             },
             "deleteCell": "刪除儲存格",
+            "deleteCellConfirm": "要刪除第 {{number}} 個儲存格及其輸出嗎？",
+            "moreActions": "更多操作",
+            "saved": "已儲存筆記本。",
+            "saveFailed": "無法儲存筆記本。",
+            "addParameter": "新增參數",
+            "restoreExecution": "還原第 {{number}} 次執行",
             "copySource": "複製原始碼",
             "copiedSource": "原始碼已複製到剪貼簿",
             "copySourceFailed": "無法將儲存格原始碼複製到剪貼簿。",

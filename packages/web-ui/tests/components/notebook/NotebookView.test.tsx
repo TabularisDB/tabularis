@@ -21,6 +21,7 @@ import {
     getNotebookState,
     loadNotebook,
     setNotebookState,
+    updateNotebookRuntime,
 } from '@/utils/notebookStore';
 import type {DriverCapabilities} from '@/types/plugins';
 import type {SavedConnection} from '@/contexts/DatabaseContext';
@@ -1121,6 +1122,20 @@ describe('NotebookView', () => {
             });
         });
 
+        it('ignores editor and toolbar callbacks while a cell deletion is pending', async () => {
+            renderNotebook({cells: [sqlCell('read', 'SELECT 1'), sqlCell('keep', 'SELECT 2')]});
+            await click('Delete keep');
+            // The child doubles also expose callbacks behind the dialog, like an editor command.
+            await click('Run read');
+            await click('Run affected read');
+            await click('Run All');
+            expect(fixtures.guardQuery).not.toHaveBeenCalled();
+            expect(mockInvoke).not.toHaveBeenCalled();
+            await click('common.cancel');
+            await click('Run read');
+            expect(mockInvoke.mock.calls).toEqual([requestSql('SELECT 1')]);
+        });
+
         it('locks across entry points during confirmation and while a SQL call is in flight', async () => {
             const guard = Promise.withResolvers<boolean>();
             const rpc = Promise.withResolvers<QueryResult>();
@@ -1367,6 +1382,7 @@ describe('NotebookView', () => {
                 mockInvoke.mockRejectedValueOnce(new Error('reply lost'));
                 await click('Run write');
                 await click('Delete write');
+                await click('common.delete');
                 await click(action);
 
                 expect(mockInvoke.mock.calls).toEqual([
@@ -1393,6 +1409,7 @@ describe('NotebookView', () => {
             mockInvoke.mockRejectedValueOnce(new Error('reply lost'));
             await click('Run write');
             await click('Delete write');
+            await click('common.delete');
             await click('Run All');
             expect(mockInvoke.mock.calls).toEqual([requestSql(insert), requestSql(other)]);
             expect(summary()).toMatchObject({succeeded: 1, failed: 0});
@@ -1764,6 +1781,16 @@ describe('NotebookView', () => {
                 target: {value: 'SELECT 22'},
             });
             await click('Delete deleted');
+            expect(screen.queryByRole('dialog')).toBeNull();
+            expect(savedCell('deleted').content).toBe('SELECT 3');
+            // Delete is locked in this view, but another view can still change the document.
+            act(() => {
+                const state = getNotebookState(notebookId)!;
+                setNotebookState(notebookId, {
+                    ...state,
+                    cells: state.cells.filter((cell) => cell.id !== 'deleted'),
+                });
+            });
             await act(async () => rpc.resolve(queryResult));
             expect(mockInvoke).toHaveBeenCalledTimes(1);
             expect(summary()).toMatchObject({
@@ -1952,8 +1979,7 @@ describe('NotebookView', () => {
             await waitFor(() => expect(clearButton()).toBeEnabled());
         });
 
-        it('does not clear when a run starts while the confirmation is open', async () => {
-            const finish = deferredQuery();
+        it('blocks new runs and preserves outputs if another view starts loading during Clear', async () => {
             renderNotebook({
                 cells: [sqlCell('only', 'SELECT 1', {result: queryResult, executionTime: 5})],
             });
@@ -1963,7 +1989,14 @@ describe('NotebookView', () => {
             await act(async () => {
                 fireEvent.click(screen.getByRole('button', {name: 'Run All'}));
             });
-            await waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(1));
+            expect(mockInvoke).not.toHaveBeenCalled();
+            expect(fixtures.guardQuery).not.toHaveBeenCalled();
+            act(() => {
+                updateNotebookRuntime(notebookId, (state) => ({
+                    ...state,
+                    cells: state.cells.map((cell) => ({...cell, isLoading: true})),
+                }));
+            });
             fireEvent.click(
                 within(screen.getByRole('dialog', {name: clearLabel})).getByRole('button', {
                     name: clearLabel,
@@ -1971,12 +2004,12 @@ describe('NotebookView', () => {
             );
 
             expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-            expect(savedCell('only')).toMatchObject({isLoading: true, executionTime: 5});
-
-            await act(async () => {
-                finish(queryResult);
+            expect(savedCell('only')).toMatchObject({
+                isLoading: true,
+                executionTime: 5,
+                result: queryResult,
             });
-            await waitFor(() => expect(savedCell('only').result).toEqual(queryResult));
+            expect(setNotebookState).not.toHaveBeenCalled();
         });
 
         it.each([

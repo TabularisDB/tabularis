@@ -7155,6 +7155,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 tab={tab}
                                 updateTab={updateTab}
                                 connectionId={activeConnectionId || ''}
+                                isPaneFocused={
+                                    commandScopeId === undefined ||
+                                    isFocusedPane(explorerConnectionId, activeConnectionId)
+                                }
                                 isActive={isActive}
                             />
                         </div>

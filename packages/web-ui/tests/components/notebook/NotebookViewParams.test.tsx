@@ -405,6 +405,10 @@ describe('NotebookView typed parameters', () => {
         });
         fireEvent.change(valueOf('limit'), {target: {value: '50'}});
         expect(screen.getByText(`${K}.unapplied`)).toBeInTheDocument();
+        const name = () => screen.getByLabelText('editor.notebook.paramName');
+        const value = () => screen.getByLabelText('editor.notebook.paramValue');
+        fireEvent.change(name(), {target: {value: 'quantity'}});
+        fireEvent.change(value(), {target: {value: '987'}});
 
         vi.mocked(chooseNotebookImport).mockResolvedValue({
             title: 'Imported',
@@ -417,6 +421,8 @@ describe('NotebookView typed parameters', () => {
 
         await waitFor(() => expect(valueOf('limit')).toHaveValue('7'));
         expect(screen.queryByText(`${K}.unapplied`)).not.toBeInTheDocument();
+        expect(name()).toHaveValue('');
+        expect(value()).toHaveValue('');
     });
 
     it('freezes parameters for the plan and refreshes outdated input on the next run', async () => {

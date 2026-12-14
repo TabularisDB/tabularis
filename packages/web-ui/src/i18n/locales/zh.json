@@ -2431,6 +2431,12 @@
         "changed": "因被编辑、禁用或移除而跳过。"
       },
       "deleteCell": "删除单元格",
+      "deleteCellConfirm": "要删除第 {{number}} 个单元格及其输出吗？",
+      "moreActions": "更多操作",
+      "saved": "笔记本已保存。",
+      "saveFailed": "无法保存笔记本。",
+      "addParameter": "添加参数",
+      "restoreExecution": "恢复第 {{number}} 次执行",
       "copySource": "复制源代码",
       "copiedSource": "源代码已复制到剪贴板",
       "copySourceFailed": "无法将单元格源代码复制到剪贴板。",

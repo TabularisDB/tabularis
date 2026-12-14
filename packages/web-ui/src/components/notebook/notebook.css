@@ -1,0 +1,173 @@
+.notebook {
+    max-height: var(--notebook-height, 100%);
+}
+
+.notebook-toolbar {
+    min-height: calc(10 * var(--spacing));
+}
+
+/* Allow each group to wrap even in a split pane or a verbose locale. */
+.notebook-toolbar > div:not(.fixed) {
+    max-width: 100%;
+    flex-wrap: wrap;
+}
+
+.notebook-toolbar[data-compact='true'] {
+    justify-content: space-evenly;
+    padding-inline: 0;
+    gap: 0;
+}
+
+.notebook-toolbar[data-compact='true'] > div {
+    display: contents;
+}
+
+.notebook-toolbar button[aria-expanded='true'] {
+    color: var(--text-primary);
+    background: var(--surface-secondary);
+}
+
+.notebook-panel {
+    max-height: 45%;
+    overscroll-behavior: contain;
+}
+
+.notebook-history {
+    max-height: min(60dvh, 75%);
+}
+
+.notebook-databases {
+    max-width: min(240px, 100vw);
+    overflow-wrap: anywhere;
+}
+
+@media (height < 460px) {
+    .notebook-databases {
+        max-height: 50dvh;
+    }
+}
+
+.notebook-config > div {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+}
+
+.notebook-config .inline-flex,
+.notebook-param .inline-flex {
+    max-width: 100%;
+}
+
+/* The plan inspector alone is 320px wide. Keep a canvas beside it. */
+.notebook-explain {
+    min-width: 640px;
+}
+
+.notebook-sql-editor:focus-within,
+.notebook-markdown > textarea:focus {
+    outline: 2px solid var(--border-focus);
+    outline-offset: -2px;
+}
+
+@media (width < 48rem) {
+    .notebook-scroll {
+        padding: calc(2 * var(--spacing));
+    }
+
+    .notebook-params {
+        margin-inline: 0;
+    }
+
+    .notebook-history {
+        position: static;
+        width: 100%;
+        max-height: 45%;
+    }
+
+    /* Pin only the action row. A wrapped name/schema must not cover the editor. */
+    .notebook-cell-header {
+        display: contents;
+    }
+
+    .notebook-cell-header > div {
+        padding-inline: var(--spacing);
+        background: var(--bg-elevated);
+    }
+
+    .notebook-cell-actions {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        justify-content: flex-end;
+        border-bottom: 1px solid var(--border-default);
+    }
+}
+
+@media (width < 48rem), (hover: none), (any-pointer: coarse) {
+    .notebook-reveal {
+        opacity: 1;
+    }
+}
+
+@media (width < 48rem), (pointer: coarse) {
+    /* Clip the rounded corners without making the cell a sticky containing scroller. */
+    .notebook-cell {
+        overflow: clip;
+    }
+
+    .notebook-cell-header {
+        padding: var(--spacing);
+        gap: var(--spacing);
+    }
+
+    .notebook-cell-actions {
+        max-height: max(
+            var(--spacing-touch),
+            min(35dvh, calc(var(--notebook-height, 100dvh) * 0.35))
+        );
+        overflow-y: auto;
+    }
+
+    .notebook-sql-editor,
+    .notebook-markdown > textarea {
+        min-height: 100px;
+        max-height: min(45dvh, calc(var(--notebook-height, 100dvh) * 0.45));
+        scroll-margin-block: 6rem;
+    }
+
+    .notebook-cell-history > .overflow-auto {
+        max-height: min(200px, 35dvh);
+    }
+
+    .notebook-param input[type='text'] {
+        flex-basis: 8rem;
+    }
+}
+
+/* Keep the grid and Monaco in charge of their own hit targets and gestures. */
+@media (pointer: coarse) {
+    .notebook-add,
+    .notebook-databases button,
+    :is(
+            .notebook-toolbar,
+            .notebook-add,
+            .notebook-cell-header,
+            .notebook-cell-history,
+            .notebook-section,
+            .notebook-config,
+            .notebook-params,
+            .notebook-outline,
+            .notebook-history,
+            .notebook-markdown
+        )
+        :is(button, label, input:not([type='checkbox'])) {
+        min-height: var(--spacing-touch);
+        min-width: var(--spacing-touch);
+    }
+
+    :is(.notebook-toolbar, .notebook-cell-header, .notebook-section) button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+}
