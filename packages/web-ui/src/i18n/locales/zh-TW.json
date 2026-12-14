@@ -2931,7 +2931,25 @@
         "reconnected": "連線已恢復。",
         "reconnectedSessionsReset": "連線已恢復。開啟中的查詢工作階段已重設，未提交的交易已回滾。"
     },
+    "queryBuilder": {
+        "settings": "查詢設定",
+        "restoreMismatch": "此圖無法還原已儲存的 SQL。按一下「應用」將以圖中產生的查詢取代它；若圖為空，將清除已儲存的 SQL。",
+        "addTable": "新增資料表",
+        "addFailed": "無法載入資料表欄位。",
+        "joinType": "聯結類型",
+        "addJoin": "新增聯結",
+        "removeJoin": "移除聯結",
+        "addGrouping": "新增分組",
+        "removeGrouping": "移除分組",
+        "addSorting": "新增排序",
+        "removeSorting": "移除排序",
+        "sortDirection": "排序方向",
+        "operator": "運算子"
+    },
     "erDiagram": {
+        "zoomIn": "放大",
+        "zoomOut": "縮小",
+        "fitView": "顯示完整圖表",
         "title": "ER 圖",
         "enterFullscreen": "全屏",
         "exitFullscreen": "退出全屏",
