@@ -576,7 +576,7 @@
     "errorTitle": "فشل التثبيت",
     "clients": "عملاء الذكاء الاصطناعي",
     "manualCommand": "الأمر اليدوي",
-    "manualCommandText": "شغّل هذا الأمر في الطرفية، ثم أعِد تشغيل Claude Code.",
+    "manualCommandText": "شغّل هذا الأمر في الطرفية، ثم أعِد تشغيل {{client}}.",
     "tabs": {
       "setup": "الإعداد",
       "activity": "النشاط",

@@ -563,7 +563,7 @@
     "errorTitle": "Installation fehlgeschlagen",
     "clients": "KI-CLIENTS",
     "manualCommand": "MANUELLER BEFEHL",
-    "manualCommandText": "Führe diesen Befehl im Terminal aus und starte anschließend Claude Code neu.",
+    "manualCommandText": "Führe diesen Befehl im Terminal aus und starte anschließend {{client}} neu.",
     "tabs": {
       "setup": "Einrichtung",
       "activity": "Aktivität",

@@ -576,7 +576,7 @@
     "errorTitle": "インストール失敗",
     "clients": "AI クライアント",
     "manualCommand": "手動コマンド",
-    "manualCommandText": "このコマンドをターミナルで実行し、Claude Code を再起動してください。",
+    "manualCommandText": "このコマンドをターミナルで実行し、{{client}} を再起動してください。",
     "tabs": {
       "setup": "セットアップ",
       "activity": "アクティビティ",

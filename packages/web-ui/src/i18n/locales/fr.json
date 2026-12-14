@@ -576,7 +576,7 @@
     "errorTitle": "Échec de l’installation",
     "clients": "CLIENTS IA",
     "manualCommand": "COMMANDE MANUELLE",
-    "manualCommandText": "Exécutez cette commande dans votre terminal, puis redémarrez Claude Code.",
+    "manualCommandText": "Exécutez cette commande dans votre terminal, puis redémarrez {{client}}.",
     "tabs": {
       "setup": "Configuration",
       "activity": "Activité",

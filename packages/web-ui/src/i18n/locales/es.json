@@ -589,7 +589,7 @@
     "errorTitle": "Instalación Fallida",
     "clients": "CLIENTES IA",
     "manualCommand": "COMANDO MANUAL",
-    "manualCommandText": "Ejecuta este comando en tu terminal y reinicia Claude Code.",
+    "manualCommandText": "Ejecuta este comando en tu terminal y reinicia {{client}}.",
     "tabs": {
       "setup": "Configuración",
       "activity": "Actividad",

@@ -563,7 +563,7 @@
     "errorTitle": "安装失败",
     "clients": "AI 客户端",
     "manualCommand": "手动命令",
-    "manualCommandText": "在终端中运行此命令，然后重启 Claude Code。",
+    "manualCommandText": "在终端中运行此命令，然后重启 {{client}}。",
     "tabs": {
       "setup": "设置",
       "activity": "活动",

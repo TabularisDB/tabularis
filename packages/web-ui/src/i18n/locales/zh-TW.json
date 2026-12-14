@@ -576,7 +576,7 @@
         "errorTitle": "安裝失敗",
         "clients": "AI 用戶端",
         "manualCommand": "手動命令",
-        "manualCommandText": "在終端中執行此命令，然後重新啟動 Claude Code。",
+        "manualCommandText": "在終端中執行此命令，然後重新啟動 {{client}}。",
         "tabs": {
             "setup": "設定",
             "activity": "活動",

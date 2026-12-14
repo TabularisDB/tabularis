@@ -574,7 +574,7 @@
     "errorTitle": "Cài đặt thất bại",
     "clients": "CLIENT AI",
     "manualCommand": "LỆNH THỦ CÔNG",
-    "manualCommandText": "Chạy lệnh này trong terminal, rồi khởi động lại Claude Code.",
+    "manualCommandText": "Chạy lệnh này trong terminal, rồi khởi động lại {{client}}.",
     "tabs": {
       "setup": "Thiết lập",
       "activity": "Hoạt động",
