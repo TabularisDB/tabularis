@@ -177,6 +177,18 @@ fn every_matrix_command_resolves_to_its_expected_treatment() {
 }
 
 #[test]
+fn temporary_write_unlock_follows_connection_update() {
+    for name in [
+        "grant_temporary_writes",
+        "lock_temporary_writes",
+        "temporary_write_status",
+    ] {
+        let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("{name} is not a command"));
+        assert_eq!(access(command), Action(A::Update), "{name}");
+    }
+}
+
+#[test]
 fn ordinary_database_commands_stay_unrestricted() {
     for name in SAMPLE_UNRESTRICTED {
         let command = RpcCommand::parse(name).unwrap_or_else(|| panic!("{name} is not a command"));

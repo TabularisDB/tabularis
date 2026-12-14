@@ -17,6 +17,7 @@ vi.mock('@/components/ui/LazyMonaco', () => ({
             <textarea
                 data-testid="monaco-diff-editor"
                 value={props.modified ?? ''}
+                readOnly={props.options?.readOnly === true}
                 onChange={() => undefined}
             />
         );
@@ -60,6 +61,20 @@ describe('CellDiffEditor', () => {
             });
         },
     );
+
+    it('keeps the diff visible and updates editability without remounting', () => {
+        const {rerender} = render(<CellDiffEditor original="before" modified="after" />);
+        const editor = screen.getByTestId('monaco-diff-editor');
+        expect(editor).not.toHaveAttribute('readonly');
+
+        rerender(<CellDiffEditor original="before" modified="after" readOnly />);
+        expect(screen.getByTestId('monaco-diff-editor')).toBe(editor);
+        expect(editor).toHaveAttribute('readonly');
+        expect(editor).toHaveValue('after');
+
+        rerender(<CellDiffEditor original="before" modified="after" />);
+        expect(editor).not.toHaveAttribute('readonly');
+    });
 
     it.each([false, true])(
         'updates both diff wrapping options without remounting the mocked editor (side-by-side: %s)',

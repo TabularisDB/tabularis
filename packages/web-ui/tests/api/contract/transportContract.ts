@@ -486,6 +486,13 @@ export function defineTransportContractSuite(
                     value: 280,
                 }),
             ).resolves.toBeNull();
+            await expect(
+                harness.transport.call('set_ui_state', {
+                    key: 'tabularis_sidebar_width',
+                    value: 300,
+                    expected: {value: 320},
+                }),
+            ).resolves.toEqual({applied: false, current: 280});
             await expect(harness.transport.call('get_theme_catalog', undefined)).resolves.toEqual({
                 themes: [],
                 issues: [],
@@ -1009,6 +1016,14 @@ async function handleRequest(
         body === JSON.stringify({key: 'tabularis_sidebar_width', value: 280})
     ) {
         sendSuccess(response, null, requestId);
+        return;
+    }
+    if (
+        command === 'set_ui_state' &&
+        body ===
+            JSON.stringify({key: 'tabularis_sidebar_width', value: 300, expected: {value: 320}})
+    ) {
+        sendSuccess(response, {applied: false, current: 280}, requestId);
         return;
     }
     if (command === 'get_theme_catalog' && body === 'null') {
