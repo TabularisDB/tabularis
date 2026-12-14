@@ -25,6 +25,7 @@ export interface EventMap {
     'connection-lifecycle': EventDefinition<ConnectionLifecycleEvent, 'database'>;
     'connections:active-changed': EventDefinition<string[], 'database'>;
     'database-dropped': EventDefinition<{connectionId: string; database: string}, 'database'>;
+    'schema-changed': EventDefinition<{connectionId: string}, 'database'>;
     'batch-statement-complete': EventDefinition<
         {batch_id: string; index: number; statement: BatchStatementResult},
         'database'
@@ -121,6 +122,7 @@ export const EVENT_AUTHORIZATION = {
     'connection-lifecycle': 'database',
     'connections:active-changed': 'database',
     'database-dropped': 'database',
+    'schema-changed': 'database',
     'batch-statement-complete': 'database',
     'query-status': 'database',
     'query-cancelled': 'database',

@@ -1,6 +1,12 @@
 //! Connection-wide write policy shared by desktop, web and MCP.
 
 mod classification;
+mod unlock;
+
+pub use unlock::{
+    apply_active_unlock, current_caller, execute as temporary_write, is_allowed,
+    revoke_desktop_window, scope, Caller, WriteUnlockCommand, WriteUnlockStatus,
+};
 
 use crate::drivers::driver_trait::{DatabaseDriver, DriverCapabilities};
 use crate::models::{ConnectionParams, QueryResult};
@@ -29,12 +35,16 @@ pub fn validate_support(
 }
 
 /// Resolve the saved policy rather than trusting flags supplied by a caller.
+///
+/// A temporary write grant for the current window is the only exception, and
+/// it never rewrites the saved connection. Callers outside that window,
+/// including MCP, still see the saved policy.
 pub fn ensure_writable(runtime: &RuntimeContext, connection_id: &str) -> Result<(), String> {
     let saved = super::connections::load_connections(&runtime.paths.connections_file())?
         .into_iter()
         .find(|connection| connection.id == connection_id)
         .ok_or_else(|| "Connection not found".to_string())?;
-    if saved.params.read_only {
+    if saved.params.read_only && !unlock::is_allowed(runtime, connection_id) {
         return Err(WRITE_BLOCKED.into());
     }
     Ok(())

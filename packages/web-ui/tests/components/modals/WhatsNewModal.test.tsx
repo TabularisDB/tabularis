@@ -64,9 +64,9 @@ describe('WhatsNewModal', () => {
     it('opens the configured GitHub Sponsors profile externally without dismissing', () => {
         const {onClose} = renderModal();
         const link = screen.getByRole('link', {name: 'whatsNew.supportAction'});
-        expect(link).toHaveAttribute('href', 'https://github.com/sponsors/debba');
+        expect(link).toHaveAttribute('href', 'https://github.com/sponsors/TabularisDB');
         fireEvent.click(link);
-        expect(openUrl).toHaveBeenCalledExactlyOnceWith('https://github.com/sponsors/debba');
+        expect(openUrl).toHaveBeenCalledExactlyOnceWith('https://github.com/sponsors/TabularisDB');
         expect(onClose).not.toHaveBeenCalled();
     });
 

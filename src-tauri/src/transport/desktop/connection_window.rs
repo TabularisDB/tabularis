@@ -77,6 +77,11 @@ pub async fn open_connection_window(
             let app = close_app.clone();
             let connection_id = close_connection_id.clone();
             crate::async_rt::spawn(async move {
+                let label = window_label(&connection_id);
+                if let Some(runtime) = app.try_state::<crate::runtime::RuntimeContext>() {
+                    crate::application::read_only::revoke_desktop_window(runtime.inner(), &label)
+                        .await;
+                }
                 if let Err(e) = crate::transport::desktop::commands::disconnect_connection(
                     app,
                     connection_id.clone(),

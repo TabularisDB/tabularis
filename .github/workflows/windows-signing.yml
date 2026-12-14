@@ -1,0 +1,237 @@
+name: Windows release signing
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Stable release tag; leave both inputs empty to validate the latest release."
+        type: string
+      release_sha:
+        description: "Expected commit of the stable release tag."
+        type: string
+  # Bootstrap the validation before this workflow exists on main.
+  push:
+    branches: [ci/signpath-windows-test]
+    paths:
+      - .github/workflows/windows-signing.yml
+      - scripts/signpath/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      tag: ${{ steps.source.outputs.tag }}
+      certificate: ${{ steps.certificate.outputs.sha256 }}
+    steps:
+      - name: Resolve the stable release source
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == TabularisDB/tabularis ]]
+          [[ -n "$RELEASE_TAG" || -z "$RELEASE_SHA" ]]
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch && -n "$RELEASE_TAG" ]]; then
+            tag="$RELEASE_TAG"
+          elif [[ ( "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch ) ||
+                  ( "$GITHUB_REF" == refs/heads/ci/signpath-windows-test && "$GITHUB_EVENT_NAME" == push ) ]]; then
+            tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          else
+            echo "::error::Unsupported signing origin"; exit 1
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+          if [[ -n "$RELEASE_TAG" ]]; then [[ "$tag" == "$RELEASE_TAG" && "$sha" == "$RELEASE_SHA" ]]; fi
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then [[ "$sha" == "$GITHUB_SHA" ]]; fi
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status)
+          [[ "$status" == identical || "$status" == ahead ]]
+          echo "Building $tag at $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Read the public certificate assigned to the release policy
+        id: certificate
+        shell: bash
+        env:
+          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          ORGANIZATION: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          PIN: ${{ vars.SIGNPATH_RELEASE_CERTIFICATE_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PIN" ]]; then
+            curl --fail --silent --show-error -H "Authorization: Bearer $SIGNPATH_TOKEN" \
+              "https://app.signpath.io/API/v1/$ORGANIZATION/Projects/$PROJECT/SigningPolicies/release-signing/Certificate/X509Certificate" -o certificate
+            (openssl x509 -in certificate -outform DER -out release.der 2>/dev/null ||
+              openssl x509 -inform DER -in certificate -outform DER -out release.der)
+            openssl x509 -in release.der -inform DER -noout -subject -issuer -dates
+            PIN=$(sha256sum release.der | cut -d' ' -f1)
+          fi
+          [[ "$PIN" =~ ^[[:xdigit:]]{64}$ ]]
+          echo "Release signer SHA-256: ${PIN^^}"
+          echo "sha256=${PIN^^}" >> "$GITHUB_OUTPUT"
+
+  sign-and-verify:
+    needs: source
+    runs-on: windows-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [direct, winget]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      EXPECTED_SIGNER_SHA256: ${{ needs.source.outputs.certificate }}
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_SHA: ${{ needs.source.outputs.sha }}
+      NODE_OPTIONS: --max-old-space-size=4096
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+
+      # During validation the released source predates the signing scripts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: signing-workflow
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Check release version
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -cne $env:RELEASE_TAG) { throw 'Release tag and Tauri version differ' }
+
+      - name: Configure the WinGet-managed build
+        if: matrix.channel == 'winget'
+        run: |
+          'PACKAGE_MANAGER_SRC=winget' >> $env:GITHUB_ENV
+          'PACKAGE_MANAGER_NAME=winget' >> $env:GITHUB_ENV
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+      - run: pnpm install --frozen-lockfile
+
+
+      # Tauri embeds the MSI updater marker here. SignPath signs the MSI payload
+      # through the nested executable rule in the windows-installers configuration.
+      - name: Build application and MSI
+        run: pnpm tauri build --ci --bundles msi --config src-tauri/tauri.winget.conf.json -- --locked
+
+      - name: Prepare NSIS updater marker before signing
+        run: node signing-workflow/scripts/signpath/bundle-type.mjs prepare-nsis src-tauri/target/release/tabularis.exe
+
+      - name: Upload unsigned application
+        id: unsigned-app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signpath-unsigned-app-${{ matrix.channel }}-${{ github.run_attempt }}
+          path: src-tauri/target/release/tabularis.exe
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Sign application
+        id: sign-app
+        uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: ${{ vars.SIGNPATH_WINDOWS_APP_CONFIG_SLUG }}
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 5400
+          wait-for-completion: true
+          output-artifact-directory: signed-app
+
+      - name: Verify and restore the signed application
+        id: signed-app
+        run: |
+          $files = @(Get-ChildItem signed-app -Recurse -File -Force)
+          if ($files.Count -ne 1 -or $files[0].Name -cne 'tabularis.exe') {
+            throw 'SignPath must return exactly one tabularis.exe'
+          }
+          ./signing-workflow/scripts/signpath/verify-authenticode.ps1 -Paths $files[0].FullName -ExpectedSignerSha256 $env:EXPECTED_SIGNER_SHA256
+          Copy-Item $files[0].FullName src-tauri/target/release/tabularis.exe -Force
+          "sha256=$((Get-FileHash src-tauri/target/release/tabularis.exe).Hash)" >> $env:GITHUB_OUTPUT
+
+      - name: Bundle signed application into NSIS
+        run: pnpm --package=@tauri-apps/cli@2.12.4 dlx tauri bundle --ci --bundles nsis --no-binary-patching --config src-tauri/tauri.winget.conf.json
+
+      - name: Stage unsigned installers
+        run: |
+          New-Item -ItemType Directory unsigned-installers | Out-Null
+          $msi = @(Get-ChildItem src-tauri/target/release/bundle/msi -File -Filter *.msi)
+          $nsis = @(Get-ChildItem src-tauri/target/release/bundle/nsis -File -Filter *-setup.exe)
+          if ($msi.Count -ne 1 -or $nsis.Count -ne 1) { throw 'Expected exactly one MSI and one NSIS installer' }
+          Copy-Item $msi[0].FullName unsigned-installers
+          Copy-Item $nsis[0].FullName unsigned-installers
+
+      - name: Upload unsigned installers
+        id: unsigned-installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signpath-unsigned-installers-${{ matrix.channel }}-${{ github.run_attempt }}
+          path: unsigned-installers/*
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Sign installers
+        id: sign-installers
+        uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: ${{ vars.SIGNPATH_WINDOWS_INSTALLERS_CONFIG_SLUG }}
+          github-artifact-id: ${{ steps.unsigned-installers.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 5400
+          wait-for-completion: true
+          output-artifact-directory: signed-installers
+
+      - name: Verify installer signatures and embedded applications
+        timeout-minutes: 10
+        run: ./signing-workflow/scripts/signpath/verify-installers.ps1 -SignedDirectory signed-installers -ExpectedSignerSha256 $env:EXPECTED_SIGNER_SHA256
+
+      - name: Sign final updater files and verify portable archive
+        if: matrix.channel == 'direct'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+          APP_SIGNING_REQUEST: ${{ steps.sign-app.outputs.signing-request-web-url }}
+          INSTALLER_SIGNING_REQUEST: ${{ steps.sign-installers.outputs.signing-request-web-url }}
+          SIGNED_APP_SHA256: ${{ steps.signed-app.outputs.sha256 }}
+        run: ./signing-workflow/scripts/signpath/finalize-artifacts.ps1 -SignedDirectory signed-installers -ExpectedSignerSha256 $env:EXPECTED_SIGNER_SHA256 -SignedAppSha256 $env:SIGNED_APP_SHA256
+
+      - name: Stage verified WinGet installer
+        if: matrix.channel == 'winget'
+        run: node signing-workflow/scripts/stage-winget-installer.mjs "$env:RELEASE_TAG"
+
+      - name: Upload verified release files and reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-signed-${{ matrix.channel }}-${{ github.run_id }}
+          path: signpath-results/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

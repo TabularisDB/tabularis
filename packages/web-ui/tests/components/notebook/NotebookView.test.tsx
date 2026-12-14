@@ -3036,4 +3036,42 @@ describe('NotebookView', () => {
             expect(mockInvoke).not.toHaveBeenCalled();
         });
     });
+
+    describe('dependency inspector', () => {
+        it('reveals a collapsed referenced cell without executing anything', async () => {
+            renderNotebook({
+                cells: [
+                    sqlCell('source', 'SELECT id FROM people', {
+                        isCollapsed: true,
+                        isQueryPlanVisible: true,
+                    }),
+                    sqlCell('consumer', 'SELECT * FROM {{cell_1}}'),
+                ],
+            });
+            await settle();
+
+            fireEvent.click(
+                screen.getByRole('button', {name: 'editor.notebook.dependencies.title'}),
+            );
+            fireEvent.click(
+                screen.getByRole('button', {name: 'editor.notebook.dependencies.selectCell'}),
+            );
+            fireEvent.click(screen.getAllByRole('option')[1]);
+            const uses = screen.getByRole('region', {name: 'editor.notebook.dependencies.uses'});
+            fireEvent.click(within(uses).getByRole('button'));
+            await settle();
+
+            expect(savedCell('source')).toMatchObject({
+                isCollapsed: false,
+                isQueryPlanVisible: false,
+            });
+            expect(explainFor('source')).toBeNull();
+            expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+            expect(mockInvoke).not.toHaveBeenCalled();
+            expect(fixtures.guardQuery).not.toHaveBeenCalled();
+
+            fireEvent.click(screen.getByRole('button', {name: 'Toggle plan source'}));
+            expect(savedCell('source').isQueryPlanVisible).toBe(true);
+        });
+    });
 });

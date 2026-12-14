@@ -58,7 +58,7 @@ function clampWidth(width: number): number {
     );
 }
 
-function sanitizeFilter(value: unknown): StructuredFilter | null {
+export function sanitizeFilter(value: unknown): StructuredFilter | null {
     if (!isRecord(value)) return null;
     const {id, column, operator, value: filterValue, value2, enabled, matchCase} = value;
     if (

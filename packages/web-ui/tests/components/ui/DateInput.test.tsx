@@ -50,6 +50,26 @@ describe('DateInput', () => {
         expect(onKeyDown).toHaveBeenCalledTimes(1);
     });
 
+    it('ignores the wheel on a spinner in a disabled fieldset', () => {
+        const onChange = vi.fn();
+        const {rerender} = render(
+            <fieldset disabled>
+                <DateInput value="2000-01-01" mode="date" onChange={onChange} />
+            </fieldset>,
+        );
+        const spinner = screen.getByRole('spinbutton');
+        fireEvent.wheel(spinner, {deltaY: -1});
+        expect(onChange).not.toHaveBeenCalled();
+
+        rerender(
+            <fieldset>
+                <DateInput value="2000-01-01" mode="date" onChange={onChange} />
+            </fieldset>,
+        );
+        fireEvent.wheel(spinner, {deltaY: -1});
+        expect(onChange).toHaveBeenCalledExactlyOnceWith('2001-01-01');
+    });
+
     it('does not offer or auto-commit the shown value once a value is set', () => {
         const onCommitValue = vi.fn();
         const onKeyDown = vi.fn();

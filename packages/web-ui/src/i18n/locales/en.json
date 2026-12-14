@@ -46,6 +46,46 @@
     "select": "Select"
   },
   "toolbar": {
+    "history": {
+      "where": "WHERE history",
+      "sort": "ORDER BY history",
+      "search": "Search history",
+      "whereEmpty": "No filters in history",
+      "whereNoMatches": "No matching filters",
+      "sortEmpty": "No sort orders in history",
+      "sortNoMatches": "No matching sort orders",
+      "clear": "Clear history"
+    },
+    "filterPresets": {
+      "menu": "Filter presets",
+      "empty": "No saved presets",
+      "save": "Save current filters…",
+      "saveDisabled": "Add a complete filter to save a preset",
+      "limitReached": "This table has the maximum of {{max}} presets",
+      "apply": "Apply preset {{name}}",
+      "rename": "Rename",
+      "renameLabel": "Rename preset {{name}}",
+      "delete": "Delete",
+      "deleteLabel": "Delete preset {{name}}",
+      "saveTitle": "Save filter preset",
+      "renameTitle": "Rename filter preset",
+      "nameLabel": "Preset name",
+      "namePlaceholder": "e.g. Active customers",
+      "deleteTitle": "Delete filter preset",
+      "deleteMessage": "Delete the preset \"{{name}}\"? This cannot be undone.",
+      "columnsDisabled": "Some conditions were disabled because their columns no longer exist.",
+      "errorEmpty": "Enter a name",
+      "errorTooLong": "Use at most {{max}} characters",
+      "errorDuplicate": "A preset with this name already exists",
+      "errorNoFilters": "Add a complete filter first",
+      "errorLimit": "This table already has {{max}} presets",
+      "errorTooLarge": "Not enough room to save more presets. Delete some first.",
+      "errorNotFound": "This preset no longer exists",
+      "errorLoading": "Saved presets are still loading. Try again in a moment.",
+      "errorLoadFailed": "Saved presets could not be loaded, so they cannot be changed. Restart Tabularis to try again.",
+      "errorConflict": "Couldn't save the preset because it was changed in another window. Please try again.",
+      "errorSave": "Could not save presets: {{error}}"
+    },
     "valuePicker": {
       "open": "Pick from values",
       "title": "Pick values",
@@ -133,7 +173,22 @@
     "description": "Block writes on this connection. Startup scripts are skipped while enabled.",
     "unsupported": "This driver does not support protected read-only queries.",
     "writeBlocked": "This connection is read-only. Disable read-only mode in its settings to allow writes.",
-    "banner": "{{name}} — read-only mode"
+    "banner": "{{name}} — read-only mode",
+    "allowWrites": "Allow writes",
+    "durationLabel": "Duration",
+    "duration1": "1 minute",
+    "duration5": "5 minutes",
+    "duration15": "15 minutes",
+    "confirmTitle": "Allow writes temporarily",
+    "confirmBody": "Writes stay on this window only. The saved connection remains read-only. The extra session closes when the time ends, unless a query or transaction is still open.",
+    "confirmProduction": "This is a production connection. Writes still ask for confirmation.",
+    "confirmAction": "Allow writes",
+    "lockNow": "Lock now",
+    "unlockedBanner": "{{name}} — writes allowed ({{time}})",
+    "heldBanner": "{{name}} — a query or transaction is still open, lock is waiting",
+    "rollbackAndLock": "Roll back and lock",
+    "heldHint": "A running query or an open transaction is keeping writes available. Stop the query, or roll the transaction back to lock.",
+    "closeDialog": "Close"
   },
   "textStats": {
     "characters": "Characters: {{count}}",
@@ -557,6 +612,10 @@
     }
   },
   "connections": {
+    "copyAsConnectionUrl": "Copy as Connection URL",
+    "connectionUrlCopied": "Connection URL copied (without the password)",
+    "connectionUrlCopiedTunnel": "Connection URL copied (without the password). The {{tunnel}} tunnel is not part of the URL: it points at the database as the tunnel reaches it.",
+    "connectionUrlCopyFailed": "Could not copy the connection URL",
     "title": "Connections",
     "addConnection": "Add Connection",
     "deprecated": "Deprecated",
@@ -1797,6 +1856,10 @@
     "month": "Month"
   },
   "dataGrid": {
+    "touch": {
+      "editCell": "Edit cell",
+      "actions": "More actions"
+    },
     "jumpToColumn": "Jump to column",
     "searchColumns": "Search columns",
     "noMatchingColumns": "No matching columns",
@@ -1852,6 +1915,7 @@
     "sortByAsc": "Sort by {{col}} ASC",
     "sortByDesc": "Sort by {{col}} DESC",
     "clearSort": "Clear sort",
+    "sortPriority": "Sort priority {{priority}}",
     "copyCell": "Copy Cell",
     "copyRow": "Copy Row",
     "selectAll": "Select All",
@@ -1920,6 +1984,14 @@
     "editSelectionNoKey": "no primary key",
     "editSelectionNoChange": "Nothing to change in the selection",
     "editedCells": "Edited {{count}} cell(s)",
+    "typedEditTypeMismatch": "The value \"{{value}}\" doesn't fit the type of column(s) {{columns}}",
+    "typeEditValue": "Value for column {{column}}",
+    "typeEditValueSelected": "Value for {{count}} selected cells in column(s) {{columns}}",
+    "typedEditNotEditable": "This result can't be edited ({{reason}})",
+    "typedEditPrimaryKey": "Primary key column(s) {{columns}} can't be edited by typing",
+    "typedEditMaskedColumn": "Masked column(s) {{columns}} can't be edited by typing — reveal them first",
+    "typedEditUnsupportedColumn": "Column(s) {{columns}} take a value of their own and can't be edited by typing",
+    "typedEditSridColumn": "Column(s) {{columns}} use a coordinate system (SRID) and can't be edited by typing",
     "fillDown": "Fill down",
     "setToValue": "Set to value…",
     "setToValueTitle": "Set selected cells to a value",
@@ -2249,6 +2321,9 @@
     "unsavedSqlFileTitle": "Discard unsaved file changes?",
     "unsavedSqlFileMessage": "One or more SQL files have unsaved changes. Closing these tabs will discard those changes.",
     "discardSqlFileChanges": "Discard Changes",
+    "discardTableEditsTitle": "Discard unsaved edits?",
+    "discardTableEditsMessage": "This table has unsaved edits. Loading new rows will discard them.",
+    "discardTableEdits": "Discard Edits",
     "saveFile": "Save",
     "saveFileAs": "Save As…",
     "saveOptions": "Save options",
@@ -2591,6 +2666,25 @@
       "filterOutline": "Filter outline...",
       "clearOutlineFilter": "Clear filter",
       "noOutlineMatches": "No matching outline entries",
+      "dependencies": {
+        "title": "Dependencies",
+        "selectCell": "Cell to inspect",
+        "unnamedCell": "SQL #{{position}}",
+        "namedCell": "#{{position}} {{name}}",
+        "uses": "Uses",
+        "params": "Parameters",
+        "usedBy": "Used by",
+        "noUses": "References no other cells",
+        "noParams": "References no parameters",
+        "noUsedBy": "No other cell uses this result",
+        "empty": "This cell references no cells or parameters, and no other cell uses its result.",
+        "missingTarget": "Cell {{position}} does not exist",
+        "markdownTarget": "Markdown cell, has no result",
+        "selfReference": "References itself",
+        "undefinedParam": "Not defined in this notebook",
+        "cycle": "Reference cycle, cannot be resolved: {{path}}",
+        "occurrences": "{{count}}×"
+      },
       "aiGenerate": "Generate SQL with AI",
       "aiExplain": "Explain this Query with AI",
       "cellNamePlaceholder": "Untitled",
@@ -2799,6 +2893,7 @@
     "tabCreateTable": "Create Table",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [fields]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "Cannot generate SQL: the database dialect for this connection is unknown."
@@ -2825,7 +2920,8 @@
     "noChanges": "No changes detected",
     "unsupported": "Unsupported driver",
     "pkNotSupported": "This driver only supports primary keys at table creation time",
-    "requiresExtension": "Requires extension: {{ext}}"
+    "requiresExtension": "Requires extension: {{ext}}",
+    "unknownSrid": "The reference system (SRID) of this column could not be read, so its type cannot be changed."
   },
   "createIndex": {
     "title": "Create Index",
@@ -2877,6 +2973,8 @@
     "focusedOn": "Focused on",
     "focusOnTable": "Focus on Table",
     "exportMermaid": "Export as Mermaid diagram",
+    "exportSvg": "Export as SVG",
+    "exportPng": "Export as PNG",
     "exportSuccess": "Diagram exported",
     "exportDbml": "Export as DBML",
     "exportMarkdown": "Export as Markdown",
@@ -2967,7 +3065,7 @@
   "whatsNew": {
     "supportTitle": "Hi, I'm Andrea, the creator of Tabularis",
     "supportStarAction": "Star on GitHub",
-    "supportDescription": "I created Tabularis with one goal: to keep it open source forever. If you find it useful, even a small donation on GitHub Sponsors helps me spend time on new features and make it better for everyone.",
+    "supportDescription": "Your sponsorship of TabularisDB on GitHub helps fund new features and keeps Tabularis open source.",
     "supportThanks": "Thanks for being part of this project!",
     "supportNeverShow": "Never show this again",
     "supportHideError": "Couldn't save your preference. Please try again.",
@@ -3185,6 +3283,8 @@
     "wrapLines": "Wrap lines"
   },
   "rowEditor": {
+    "resetDraft": "Reset draft",
+    "stageChanges": "Stage changes",
     "title": "Edit Row",
     "subtitle": "Row #{{row}}",
     "save": "Save Changes",
@@ -3330,9 +3430,9 @@
   "clipboardImport": {
     "fileReadError": "Could not read the file",
     "fileNotFile": "Choose a regular file.",
-    "fileUnsupported": "Choose a CSV, TSV, JSON, or Markdown file.",
+    "fileUnsupported": "Choose a CSV, TSV, JSON, Markdown, or Excel (.xlsx) file.",
     "fileTooLarge": "The file exceeds 20 MiB. Choose a smaller file.",
-    "fileHint": "CSV, TSV, JSON array, or Markdown table. Maximum file size: 20 MiB.",
+    "fileHint": "CSV, TSV, JSON array, Markdown table, or Excel (.xlsx). Maximum file size: 20 MiB.",
     "fileSource": "Choose file...",
     "clipboardSource": "Clipboard",
     "title": "Import data",
@@ -3381,7 +3481,8 @@
     "targetColumnPlaceholder": "Choose target...",
     "skipColumn": "Skip (do not import)",
     "createNewColumn": "Create new column",
-    "typePlaceholder": "Type"
+    "typePlaceholder": "Type",
+    "sheetLabel": "Sheet"
   },
   "aiActivity": {
     "title": "AI Activity",
@@ -3611,7 +3712,20 @@
     "addScope": "Add database / table",
     "databasePlaceholder": "database",
     "tablePlaceholder": "table (optional)",
-    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally."
+    "initialPrivilegesHint": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty to grant globally.",
+    "roleAttributesScope": "Role attributes (Global)",
+    "roleAttributesLabel": "role attributes",
+    "databaseScope": "DATABASE {{database}}",
+    "schemaScope": "SCHEMA {{schema}}",
+    "noLogin": "NOLOGIN",
+    "superuser": "SUPERUSER",
+    "canLogin": "Can log in (LOGIN)",
+    "scopePlaceholderRole": "Empty = role attributes",
+    "initialPrivilegesHintRole": "Optional: initial privileges granted right after creation. Pick a database, or leave it empty for role attributes.",
+    "scopeType": "Scope type",
+    "scopeDatabaseOption": "Database",
+    "scopeSchemaOption": "Schema",
+    "schemaPlaceholder": "schema"
   },
   "deepLink": {
     "installTitle": "Install plugin from registry",

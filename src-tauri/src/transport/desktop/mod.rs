@@ -476,6 +476,9 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::explain_query_plan,
             commands::preview_dml_changes,
             commands::count_query,
+            commands::grant_temporary_writes,
+            commands::lock_temporary_writes,
+            commands::temporary_write_status,
             commands::cancel_query,
             commands::get_views,
             commands::get_view_definition,
@@ -595,6 +598,8 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             chatgpt::open_chatgpt_usage,
             // Clipboard Import
             clipboard_import::execute_clipboard_import,
+            clipboard_import::preview_xlsx_import,
+            clipboard_import::execute_xlsx_import,
             ai_commands::get_ai_schema_context,
             commands::get_schema_snapshot,
             // DDL generation
