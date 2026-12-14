@@ -145,11 +145,16 @@ describe('notebookChart', () => {
             expect(sanitizeChartConfig(config)).toEqual(config);
         });
 
+        it('should keep empty column names, which SQL aliases allow', () => {
+            const config = {type: 'bar', labelColumn: '', valueColumns: ['']};
+            expect(sanitizeChartConfig(config)).toEqual(config);
+        });
+
         it.each([
             ['missing type', {labelColumn: 'a', valueColumns: ['b']}],
             ['empty type', {type: '', labelColumn: 'a', valueColumns: ['b']}],
             ['missing label column', {type: 'bar', valueColumns: ['b']}],
-            ['empty label column', {type: 'bar', labelColumn: '', valueColumns: ['b']}],
+            ['non-string label column', {type: 'bar', labelColumn: 1, valueColumns: ['b']}],
             ['missing value columns', {type: 'bar', labelColumn: 'a'}],
             ['empty value columns', {type: 'bar', labelColumn: 'a', valueColumns: []}],
             ['non-string value columns', {type: 'bar', labelColumn: 'a', valueColumns: [1]}],

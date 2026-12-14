@@ -1,5 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {serializeNotebook, deserializeNotebook, validateNotebookFile} from '@/utils/notebookFile';
+import {buildDefaultChartConfig} from '@/utils/notebookChart';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 
 function makeCells(): NotebookCell[] {
@@ -607,7 +608,7 @@ describe('notebookFile utils', () => {
                     {
                         type: 'sql',
                         content: 'SELECT 3',
-                        chartConfig: {type: 'bar', labelColumn: '', valueColumns: ['b']},
+                        chartConfig: {type: 'bar', labelColumn: null, valueColumns: ['b']},
                     },
                 ],
             });
@@ -620,6 +621,26 @@ describe('notebookFile utils', () => {
                 undefined,
                 undefined,
             ]);
+        });
+
+        it('keeps a default chart on an empty column name through save and reopen', () => {
+            // SQLite: SELECT 'West' AS "", 7 AS total
+            const result = {columns: ['', 'total'], rows: [['West', 7]], affected_rows: 0};
+            const chartConfig = buildDefaultChartConfig(result);
+            expect(chartConfig).toEqual({type: 'bar', labelColumn: '', valueColumns: ['total']});
+            const saved = serializeNotebook('Empty alias', [
+                {
+                    id: 'cell-1',
+                    type: 'sql',
+                    content: `SELECT 'West' AS "", 7 AS total`,
+                    result,
+                    chartConfig,
+                    isChartVisible: true,
+                },
+            ]);
+            const reopened = deserializeNotebook(JSON.stringify(saved));
+            expect(reopened.cells[0].chartConfig).toEqual(chartConfig);
+            expect(reopened.cells[0].isChartVisible).toBe(true);
         });
 
         it('keeps an unknown chart type from a later build as found', () => {

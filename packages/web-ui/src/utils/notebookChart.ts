@@ -105,7 +105,7 @@ export function isKnownChartType(type: string): type is ChartType {
 
 /**
  * A chart config from an untrusted notebook file, or null. An incomplete
- * config (no label column or value column) is dropped instead of failing the
+ * config (no label column field, or no value column) is dropped instead of failing the
  * whole import: the cell keeps its result and can get a fresh default config
  * when the chart is toggled on again. A type named by a non-empty string this
  * build does not know (a later build may have added it) is kept as found, like
@@ -116,9 +116,11 @@ export function sanitizeChartConfig(raw: unknown): CellChartConfig | null {
     if (typeof raw !== 'object' || raw === null) return null;
     const obj = raw as Record<string, unknown>;
     if (typeof obj.type !== 'string' || obj.type === '') return null;
-    if (typeof obj.labelColumn !== 'string' || obj.labelColumn === '') return null;
+    // Column names may be empty: SQLite accepts `SELECT 'West' AS ""`, and
+    // buildDefaultChartConfig picks such a column like any other.
+    if (typeof obj.labelColumn !== 'string') return null;
     if (!Array.isArray(obj.valueColumns) || obj.valueColumns.length === 0) return null;
-    if (!obj.valueColumns.every((col) => typeof col === 'string' && col !== '')) return null;
+    if (!obj.valueColumns.every((col) => typeof col === 'string')) return null;
     return {
         type: obj.type as ChartType,
         labelColumn: obj.labelColumn,
