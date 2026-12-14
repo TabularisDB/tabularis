@@ -638,6 +638,74 @@ describe('join conditions from foreign keys', () => {
                 expect(conditions(suggestions)).toEqual(['c.id = o.buyer_id']);
                 expect(harness.foreignKeyCalls().sort()).toEqual(['Orders', 'customers']);
             });
+
+            describe('in the table a key references', () => {
+                // `orders.customer_id` references `"Customers"`; `customers` is
+                // another table, with no key to or from `orders`.
+                const options: HarnessOptions = {
+                    tables: [{name: 'customers'}, {name: 'Customers'}, {name: 'orders'}],
+                    foreignKeys: {
+                        orders: [
+                            {
+                                name: 'fk_orders_customer',
+                                column_name: 'customer_id',
+                                ref_table: 'Customers',
+                                ref_column: 'id',
+                                seq_in_fk: 1,
+                            },
+                        ],
+                    },
+                };
+
+                it('offers the key for the referenced table only', async () => {
+                    expect(
+                        conditions(
+                            await complete(
+                                'SELECT * FROM orders o JOIN "Customers" c ON ',
+                                options,
+                            ),
+                        ),
+                    ).toEqual(['c.id = o.customer_id']);
+                    expect(
+                        conditions(
+                            await complete('SELECT * FROM orders o JOIN customers c ON ', options),
+                        ),
+                    ).toEqual([]);
+                });
+
+                it('does the same when the joined table declares the key', async () => {
+                    expect(
+                        conditions(
+                            await complete(
+                                'SELECT * FROM "Customers" c JOIN orders o ON ',
+                                options,
+                            ),
+                        ),
+                    ).toEqual(['o.customer_id = c.id']);
+                    expect(
+                        conditions(
+                            await complete('SELECT * FROM customers c JOIN orders o ON ', options),
+                        ),
+                    ).toEqual([]);
+                });
+
+                it('tells the two tables apart when both are in the query', async () => {
+                    const suggestions = await complete(
+                        'SELECT * FROM "Customers" k JOIN customers c ON c.id = k.id JOIN orders o ON ',
+                        options,
+                    );
+                    expect(conditions(suggestions)).toEqual(['o.customer_id = k.id']);
+                });
+
+                it('still matches a key that spells the only such table in another case', async () => {
+                    // SQLite reports the name as the key's declaration spells it.
+                    const suggestions = await complete(
+                        'SELECT * FROM orders o JOIN customers c ON ',
+                        {...options, tables: [{name: 'customers'}, {name: 'orders'}]},
+                    );
+                    expect(conditions(suggestions)).toEqual(['c.id = o.customer_id']);
+                });
+            });
         });
     });
 

@@ -29,10 +29,18 @@ const table = (name: string, qualifier: string, extra: Partial<JoinTable> = {}):
     ...extra,
 });
 
-const conditions = (joined: JoinTable, earlier: JoinTable[], driver: unknown = 'sqlite') =>
-    buildJoinConditions(joined, earlier, driver as Parameters<typeof buildJoinConditions>[2]).map(
-        (c) => c.condition,
-    );
+const conditions = (
+    joined: JoinTable,
+    earlier: JoinTable[],
+    driver: unknown = 'sqlite',
+    knownTables?: Parameters<typeof buildJoinConditions>[3],
+) =>
+    buildJoinConditions(
+        joined,
+        earlier,
+        driver as Parameters<typeof buildJoinConditions>[2],
+        knownTables,
+    ).map((c) => c.condition);
 
 describe('joinedQualifierAtEmptyOn', () => {
     it.each([
@@ -189,11 +197,57 @@ describe('buildJoinConditions', () => {
         ]);
     });
 
-    it('matches the referenced table without regard to case', () => {
-        const orders = table('orders', 'o', {
-            foreignKeys: [fk('fk', 'customer_id', 'Customers', 'id')],
+    describe('a referenced table spelled in another case', () => {
+        const orders = (refTable: string) =>
+            table('orders', 'o', {
+                foreignKeys: [fk('fk', 'customer_id', refTable, 'id')],
+            });
+
+        it('matches when no table is spelled as the key says', () => {
+            expect(conditions(table('customers', 'c'), [orders('Customers')])).toEqual([
+                'c.id = o.customer_id',
+            ]);
+            // SQLite reports the name as the key's declaration spells it.
+            expect(
+                conditions(table('Customers', 'c'), [orders('CUSTOMERS')], 'sqlite', [
+                    {name: 'Customers'},
+                    {name: 'orders'},
+                ]),
+            ).toEqual(['c.id = o.customer_id']);
         });
-        expect(conditions(table('customers', 'c'), [orders])).toEqual(['c.id = o.customer_id']);
+
+        // PostgreSQL holds `customers` and `"Customers"` as two tables.
+        const both = [{name: 'customers'}, {name: 'Customers'}, {name: 'orders'}];
+
+        it('is another table when one is spelled as the key says', () => {
+            expect(
+                conditions(table('Customers', 'c'), [orders('Customers')], 'sqlite', both),
+            ).toEqual(['c.id = o.customer_id']);
+            expect(
+                conditions(table('customers', 'c'), [orders('Customers')], 'sqlite', both),
+            ).toEqual([]);
+        });
+
+        it('is another table for a key the joined table declares, too', () => {
+            expect(
+                conditions(orders('customers'), [table('customers', 'c')], 'sqlite', both),
+            ).toEqual(['o.customer_id = c.id']);
+            expect(
+                conditions(orders('customers'), [table('Customers', 'c')], 'sqlite', both),
+            ).toEqual([]);
+        });
+
+        it('still matches when the table spelled as the key says is in another schema', () => {
+            const key = table('orders', 'o', {
+                foreignKeys: [fk('fk', 'customer_id', 'Customers', 'id', {ref_schema: 'crm'})],
+            });
+            expect(
+                conditions(table('customers', 'c', {schema: 'crm'}), [key], 'sqlite', [
+                    {name: 'Customers', schema: 'archive'},
+                    {name: 'customers', schema: 'crm'},
+                ]),
+            ).toEqual(['c.id = o.customer_id']);
+        });
     });
 
     it('ignores rows that are not foreign keys', () => {
