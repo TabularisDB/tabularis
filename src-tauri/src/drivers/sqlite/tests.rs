@@ -568,6 +568,67 @@ async fn update_record_with_expected_detects_conflicts_and_deletions() {
     .expect("missing row returns 0");
     assert_eq!(missing, 0);
 
+    // Case-insensitive columns (`COLLATE NOCASE`): keep PK lookup semantics on
+    // `pk_map`, but compare `expected_values` text case-sensitively (`COLLATE BINARY`).
+    sqlx::query(
+        "CREATE TABLE nocase_items (code TEXT PRIMARY KEY COLLATE NOCASE, note TEXT COLLATE NOCASE)",
+    )
+    .execute(&pool)
+    .await
+    .expect("create nocase_items");
+    sqlx::query("INSERT INTO nocase_items (code, note) VALUES ('ABC', 'alice')")
+        .execute(&pool)
+        .await
+        .expect("insert nocase item");
+
+    let nocase_pk = HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+    let case_conflict = super::update_record_with_expected(
+        &params,
+        "nocase_items",
+        &nocase_pk,
+        "note",
+        serde_json::json!("Bob"),
+        Some(&HashMap::from([(
+            "note".to_string(),
+            serde_json::json!("Alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("case-only expected drift must not error");
+    assert_eq!(case_conflict, 0);
+
+    let after_conflict: (String,) =
+        sqlx::query_as("SELECT note FROM nocase_items WHERE code = 'ABC'")
+            .fetch_one(&pool)
+            .await
+            .expect("read nocase note");
+    assert_eq!(after_conflict.0, "alice");
+
+    // Exact expected case matches while PK lookup keeps normal COLLATE NOCASE matching.
+    let exact_update = super::update_record_with_expected(
+        &params,
+        "nocase_items",
+        &nocase_pk,
+        "note",
+        serde_json::json!("Bob"),
+        Some(&HashMap::from([(
+            "note".to_string(),
+            serde_json::json!("alice"),
+        )])),
+        1024,
+    )
+    .await
+    .expect("exact expected case with NOCASE PK succeeds");
+    assert_eq!(exact_update, 1);
+
+    let after_update: (String,) =
+        sqlx::query_as("SELECT note FROM nocase_items WHERE code = 'ABC'")
+            .fetch_one(&pool)
+            .await
+            .expect("read updated nocase note");
+    assert_eq!(after_update.0, "Bob");
+
     pool.close().await;
     crate::pool_manager::close_pool(&params).await;
 }
@@ -629,6 +690,23 @@ mod sqlite_push_pk_where_tests {
         let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
         sqlite_push_pk_where(&mut qb, &pk_map).unwrap();
         assert_eq!(qb.sql(), "\"a\"\"b\" = ?");
+    }
+
+    #[test]
+    fn expected_text_predicate_appends_collate_binary_and_keeps_pk_normal() {
+        let pk_map = HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+        let expected = HashMap::from([
+            ("code".to_string(), serde_json::json!("abc")),
+            ("note".to_string(), serde_json::json!("Alice")),
+            ("empty".to_string(), serde_json::Value::Null),
+        ]);
+        let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("");
+        sqlite_push_pk_where(&mut qb, &pk_map).unwrap();
+        sqlite_push_expected_where(&mut qb, &pk_map, &expected).unwrap();
+        assert_eq!(
+            qb.sql(),
+            "\"code\" = ? AND \"empty\" IS NULL AND \"note\" = ? COLLATE BINARY"
+        );
     }
 }
 

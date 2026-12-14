@@ -356,6 +356,44 @@ fn push_pk_condition(
     Ok(())
 }
 
+fn push_expected_condition(
+    qb: &mut sqlx::QueryBuilder<'_, sqlx::MySql>,
+    col: &str,
+    val: &serde_json::Value,
+    text: TextProto,
+    col_types: &row_identity::WhereColumnTypes,
+) -> Result<(), String> {
+    if !val.is_null() && col_types.text_columns.contains(col) {
+        if let serde_json::Value::String(s) = val {
+            if crate::drivers::common::decode_blob_wire_format(
+                s,
+                crate::drivers::common::DEFAULT_MAX_BLOB_SIZE,
+            )
+            .is_none()
+            {
+                qb.push(format!(
+                    "CAST(`{}` AS BINARY) = CAST(",
+                    escape_identifier(col)
+                ));
+                if text.enabled {
+                    qb.push(mysql_string_literal(s, text.no_backslash_escapes));
+                } else {
+                    qb.push_bind(s.clone());
+                }
+                qb.push(" AS BINARY)");
+                return Ok(());
+            }
+        }
+    }
+    push_pk_condition(
+        qb,
+        col,
+        val,
+        text,
+        col_types.decimal_columns.get(col).copied(),
+    )
+}
+
 pub async fn get_schemas(_params: &ConnectionParams) -> Result<Vec<String>, String> {
     Ok(vec![])
 }
@@ -814,16 +852,11 @@ fn r_count(row: &sqlx::mysql::MySqlRow) -> i64 {
         .unwrap_or_else(|_| mysql_row_str(row, 0).trim().parse::<i64>().unwrap_or(0))
 }
 
-/// Sort the pk_map into a deterministic (col, val) vec for use with QueryBuilder.
-fn build_mysql_pk_where(
-    pk_map: &HashMap<String, serde_json::Value>,
+fn normalize_mysql_where_pairs<'a>(
+    entries: impl Iterator<Item = (&'a String, &'a serde_json::Value)>,
     float_columns: &std::collections::HashSet<String>,
-) -> Result<Vec<(String, serde_json::Value)>, String> {
-    if pk_map.is_empty() {
-        return Err("pk_map must not be empty".into());
-    }
-    let mut pairs: Vec<(String, serde_json::Value)> = pk_map
-        .iter()
+) -> Vec<(String, serde_json::Value)> {
+    let mut pairs: Vec<(String, serde_json::Value)> = entries
         .map(|(k, v)| {
             let value = if float_columns.contains(k) {
                 // MySQL compares FLOAT as DOUBLE, so the shortest decimal misses the
@@ -839,7 +872,18 @@ fn build_mysql_pk_where(
         })
         .collect();
     pairs.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(pairs)
+    pairs
+}
+
+/// Sort the pk_map into a deterministic (col, val) vec for use with QueryBuilder.
+fn build_mysql_pk_where(
+    pk_map: &HashMap<String, serde_json::Value>,
+    float_columns: &std::collections::HashSet<String>,
+) -> Result<Vec<(String, serde_json::Value)>, String> {
+    if pk_map.is_empty() {
+        return Err("pk_map must not be empty".into());
+    }
+    Ok(normalize_mysql_where_pairs(pk_map.iter(), float_columns))
 }
 
 pub async fn save_blob_column_to_file(
@@ -894,7 +938,7 @@ async fn mysql_fetch_one_with_pk(
 ) -> Result<sqlx::mysql::MySqlRow, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let col_types = get_where_column_types(&pool, text, table, pk_map).await?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map, None).await?;
     let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut first = true;
     let mut qb3 = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", select_from));
@@ -934,7 +978,7 @@ async fn mysql_execute_with_pk(
 ) -> Result<u64, String> {
     let pool = get_mysql_pool(params).await?;
     let text = resolve_text_proto(&pool, params).await?;
-    let col_types = get_where_column_types(&pool, text, table, pk_map).await?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map, None).await?;
     let pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let mut qb = sqlx::QueryBuilder::<sqlx::MySql>::new(format!("{} WHERE ", prefix));
     let mut first = true;
@@ -1091,9 +1135,19 @@ pub async fn update_record_with_expected(
     // Behind a prepared-statement-less bastion every value is inlined as an
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
-    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
-    let col_types = get_where_column_types(&pool, text, table, &where_map).await?;
-    let pk_pairs = build_mysql_pk_where(&where_map, &col_types.float_columns)?;
+    let _ = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
+    let col_types = get_where_column_types(&pool, text, table, pk_map, expected_values).await?;
+    let pk_pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
+    let expected_pairs = expected_values
+        .map(|expected| {
+            normalize_mysql_where_pairs(
+                expected
+                    .iter()
+                    .filter(|(col, _)| !pk_map.contains_key(*col)),
+                &col_types.float_columns,
+            )
+        })
+        .unwrap_or_default();
 
     let mut qb = sqlx::QueryBuilder::new(format!(
         "UPDATE `{}` SET `{}` = ",
@@ -1117,6 +1171,10 @@ pub async fn update_record_with_expected(
             col_types.decimal_columns.get(col).copied(),
         )?;
         first = false;
+    }
+    for (col, val) in &expected_pairs {
+        qb.push(" AND ");
+        push_expected_condition(&mut qb, col, val, text, &col_types)?;
     }
     // With a real primary key the WHERE already matches at most one row; for
     // keyless tables (all-columns identity) LIMIT 1 keeps duplicate rows from

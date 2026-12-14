@@ -418,6 +418,34 @@ fn sqlite_push_pk_val(
     Ok(())
 }
 
+fn sqlite_push_expected_where(
+    qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
+    pk_map: &HashMap<String, serde_json::Value>,
+    expected_values: &HashMap<String, serde_json::Value>,
+) -> Result<(), String> {
+    let mut pairs: Vec<(&String, &serde_json::Value)> = expected_values
+        .iter()
+        .filter(|(col, _)| !pk_map.contains_key(*col))
+        .collect();
+    pairs.sort_by_key(|(k, _)| k.as_str());
+    for (col, val) in pairs {
+        qb.push(" AND ");
+        if val.is_null() {
+            qb.push(format!("\"{}\" IS NULL", escape_identifier(col)));
+        } else {
+            qb.push(format!("\"{}\" = ", escape_identifier(col)));
+            sqlite_push_pk_val(qb, val)?;
+            // Expected text values must compare case-sensitively even when the
+            // column is declared with a case-insensitive collation like NOCASE.
+            if matches!(val, serde_json::Value::String(s) if parse_unsafe_bigint_string(s).is_none())
+            {
+                qb.push(" COLLATE BINARY");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn sqlite_push_pk_where(
     qb: &mut sqlx::QueryBuilder<sqlx::Sqlite>,
     pk_map: &HashMap<String, serde_json::Value>,
@@ -576,9 +604,12 @@ pub async fn update_record_with_expected(
         _ => return Err("Unsupported Value type".into()),
     }
 
-    let where_map = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
+    let _ = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
     qb.push(" WHERE ");
-    sqlite_push_pk_where(&mut qb, &where_map)?;
+    sqlite_push_pk_where(&mut qb, pk_map)?;
+    if let Some(expected) = expected_values {
+        sqlite_push_expected_where(&mut qb, pk_map, expected)?;
+    }
 
     let result = qb.build().execute(&pool).await.map_err(|e| e.to_string())?;
     Ok(result.rows_affected())

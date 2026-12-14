@@ -233,6 +233,78 @@ async fn exercise_decimal_expected_values(
     }
 }
 
+async fn exercise_case_sensitive_text_expected_values(
+    connection: &mut MySqlConnection,
+    params: &ConnectionParams,
+) {
+    execute(
+        connection,
+        "CREATE TABLE text_expected_demo (code VARCHAR(32) COLLATE utf8mb4_unicode_ci PRIMARY KEY, note VARCHAR(64) COLLATE utf8mb4_unicode_ci)",
+    )
+    .await;
+    for text_protocol in [false, true] {
+        let params = ConnectionParams {
+            enable_cleartext_plugin: Some(text_protocol),
+            ..params.clone()
+        };
+        execute(connection, "TRUNCATE TABLE text_expected_demo").await;
+        execute(
+            connection,
+            "INSERT INTO text_expected_demo VALUES ('ABC', 'alice')",
+        )
+        .await;
+
+        let pk = std::collections::HashMap::from([("code".to_string(), serde_json::json!("abc"))]);
+        // Expected text comparison must detect case-only drift even on
+        // case-insensitive columns while PK lookup keeps normal collation.
+        let case_stale =
+            std::collections::HashMap::from([("note".to_string(), serde_json::json!("Alice"))]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "text_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("Bob"),
+                Some(&case_stale),
+                1024,
+            )
+            .await
+            .expect("case-only expected drift check"),
+            0
+        );
+
+        let exact_expected =
+            std::collections::HashMap::from([("note".to_string(), serde_json::json!("alice"))]);
+        assert_eq!(
+            mysql::update_record_with_expected(
+                &params,
+                "text_expected_demo",
+                &pk,
+                "note",
+                serde_json::json!("Bob"),
+                Some(&exact_expected),
+                1024,
+            )
+            .await
+            .expect("exact expected case with case-insensitive PK succeeds"),
+            1
+        );
+
+        let after = mysql::execute_query(
+            &params,
+            "SELECT note FROM text_expected_demo WHERE code = 'ABC'",
+            None,
+            1,
+            None,
+        )
+        .await
+        .expect("read updated note");
+        assert_eq!(after.rows, vec![vec![serde_json::json!("Bob")]]);
+        close_pool(&params).await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
 async fn float_display_and_row_identity() {
@@ -287,6 +359,7 @@ async fn float_display_and_row_identity() {
         execute(&mut connection, &format!("USE {}", quoted(&schema))).await;
         exercise_float_identity(&mut connection, &params).await;
         exercise_decimal_expected_values(&mut connection, &params).await;
+        exercise_case_sensitive_text_expected_values(&mut connection, &params).await;
     })
     .catch_unwind()
     .await;

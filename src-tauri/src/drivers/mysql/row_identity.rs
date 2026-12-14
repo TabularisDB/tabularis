@@ -19,6 +19,7 @@ impl DecimalPrecision {
 pub(super) struct WhereColumnTypes {
     pub float_columns: HashSet<String>,
     pub decimal_columns: HashMap<String, DecimalPrecision>,
+    pub text_columns: HashSet<String>,
 }
 
 pub(super) fn parse_decimal_precision(
@@ -46,41 +47,85 @@ fn looks_like_decimal_literal(s: &str) -> bool {
     !trimmed.is_empty() && trimmed.parse::<f64>().is_ok()
 }
 
+const TEXT_DATA_TYPES: &[&str] = &[
+    "char",
+    "varchar",
+    "tinytext",
+    "text",
+    "mediumtext",
+    "longtext",
+    "enum",
+    "set",
+];
+
 pub(super) async fn get_where_column_types(
     pool: &sqlx::MySqlPool,
     text: TextProto,
     table: &str,
     pk_map: &HashMap<String, serde_json::Value>,
+    expected_values: Option<&HashMap<String, serde_json::Value>>,
 ) -> Result<WhereColumnTypes, String> {
     let needs_float = pk_map
         .values()
+        .chain(expected_values.into_iter().flat_map(|m| m.values()))
         .any(|v| v.as_f64().is_some_and(|f| f64::from(f as f32) != f));
     let needs_decimal = pk_map
         .values()
+        .chain(expected_values.into_iter().flat_map(|m| m.values()))
         .any(|v| v.as_str().is_some_and(looks_like_decimal_literal) || v.as_f64().is_some());
-    if !needs_float && !needs_decimal {
+    let needs_text = expected_values.is_some_and(|expected| {
+        expected.iter().any(|(col, v)| {
+            !pk_map.contains_key(col)
+                && matches!(
+                    v,
+                    serde_json::Value::String(s)
+                        if crate::drivers::common::decode_blob_wire_format(
+                            s,
+                            crate::drivers::common::DEFAULT_MAX_BLOB_SIZE,
+                        )
+                        .is_none()
+                )
+        })
+    });
+    if !needs_float && !needs_decimal && !needs_text {
         return Ok(WhereColumnTypes::default());
     }
-    let sql = match (needs_float, needs_decimal) {
-        (true, true) => {
-            "SELECT column_name, LOWER(data_type), CAST(numeric_precision AS CHAR), CAST(numeric_scale AS CHAR) FROM information_schema.columns \
-             WHERE table_schema = DATABASE() AND table_name = ? AND LOWER(data_type) IN ('float', 'decimal', 'numeric')"
+    let mut data_types: Vec<&str> = Vec::new();
+    if needs_float {
+        data_types.push("'float'");
+    }
+    if needs_decimal {
+        data_types.push("'decimal'");
+        data_types.push("'numeric'");
+    }
+    if needs_text {
+        for ty in TEXT_DATA_TYPES {
+            data_types.push(match *ty {
+                "char" => "'char'",
+                "varchar" => "'varchar'",
+                "tinytext" => "'tinytext'",
+                "text" => "'text'",
+                "mediumtext" => "'mediumtext'",
+                "longtext" => "'longtext'",
+                "enum" => "'enum'",
+                "set" => "'set'",
+                _ => unreachable!(),
+            });
         }
-        (true, false) => {
-            "SELECT column_name, LOWER(data_type), NULL, NULL FROM information_schema.columns \
-             WHERE table_schema = DATABASE() AND table_name = ? AND LOWER(data_type) = 'float'"
-        }
-        (false, true) => {
-            "SELECT column_name, LOWER(data_type), CAST(numeric_precision AS CHAR), CAST(numeric_scale AS CHAR) FROM information_schema.columns \
-             WHERE table_schema = DATABASE() AND table_name = ? AND LOWER(data_type) IN ('decimal', 'numeric')"
-        }
-        (false, false) => return Ok(WhereColumnTypes::default()),
+    }
+    let prec_expr = if needs_decimal {
+        "CAST(numeric_precision AS CHAR), CAST(numeric_scale AS CHAR)"
+    } else {
+        "NULL, NULL"
     };
-    let rows = fetch_all_rows(pool, text, sql, &[table])
+    let sql = format!(
+        "SELECT column_name, LOWER(data_type), {prec_expr} FROM information_schema.columns \
+         WHERE table_schema = DATABASE() AND table_name = ? AND LOWER(data_type) IN ({})",
+        data_types.join(", ")
+    );
+    let rows = fetch_all_rows(pool, text, &sql, &[table])
         .await
-        .map_err(|error| {
-            format!("MySQL: Could not read FLOAT/DECIMAL columns for `{table}`: {error}")
-        })?;
+        .map_err(|error| format!("MySQL: Could not read column types for `{table}`: {error}"))?;
     let mut result = WhereColumnTypes::default();
     for row in &rows {
         let col_name = mysql_row_str(row, 0);
@@ -94,6 +139,8 @@ pub(super) async fn get_where_column_types(
                 col_name,
                 parse_decimal_precision(prec.as_deref(), scale.as_deref()),
             );
+        } else if TEXT_DATA_TYPES.contains(&data_type.as_str()) {
+            result.text_columns.insert(col_name);
         }
     }
     Ok(result)
