@@ -253,6 +253,7 @@ pub fn run() {
                     allowed_origins: web_args.allowed_origins.clone(),
                     allow_high_risk: web_args.allow_high_risk,
                     connection_policy: web_args.connection_policy(),
+                    access_scope: web_args.access_scope(),
                     server_file_browser_roots: web_args.server_file_browser_roots.clone(),
                     application: application_api,
                     events: web_events,

@@ -1,12 +1,14 @@
 //! Opt-in machine authentication, deliberately outside browser session middleware.
 use super::auth::LocalSessionSecurity;
+use super::events::WebEventBus;
 use crate::application::secret_redaction::SecretRedactor;
 use crate::application::{
     provisioning::{ProvisionCommand, ProvisionConnection},
-    ApplicationApi,
+    AccessGrant, AccessGrantKey, ApplicationApi, AuthenticatedPrincipal, GrantFilter,
+    GrantMutationKind,
 };
 use axum::{
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::{header, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -60,6 +62,7 @@ struct ProvisioningState {
     token: ProvisioningToken,
     security: LocalSessionSecurity,
     application: Arc<dyn ApplicationApi>,
+    events: WebEventBus,
     redactor: SecretRedactor,
 }
 
@@ -67,12 +70,14 @@ pub fn routes(
     token: ProvisioningToken,
     security: LocalSessionSecurity,
     application: Arc<dyn ApplicationApi>,
+    events: WebEventBus,
     redactor: SecretRedactor,
 ) -> Router {
     let state = ProvisioningState {
         token,
         security,
         application,
+        events,
         redactor,
     };
     Router::new()
@@ -80,6 +85,10 @@ pub fn routes(
         .route(
             "/api/v1/provisioning/connections/:external_ref",
             get(read).put(upsert).delete(remove),
+        )
+        .route(
+            "/api/v1/provisioning/grants",
+            get(list_grants).put(upsert_grant).delete(delete_grant),
         )
         .layer(tower_http::limit::RequestBodyLimitLayer::new(1024 * 1024))
         .with_state(state.clone())
@@ -125,11 +134,23 @@ fn error(status: StatusCode, code: &str) -> Response {
 }
 
 async fn execute(state: ProvisioningState, command: ProvisionCommand) -> Response {
-    match state.application.provision_connection(command).await {
-        Ok(value) if value.is_null() => StatusCode::NO_CONTENT.into_response(),
-        Ok(value) => {
-            super::server::refresh_secrets(state.application.as_ref(), &state.redactor).await;
-            Json(value).into_response()
+    match state
+        .application
+        .provision_connection_with_affected(command)
+        .await
+    {
+        Ok((value, affected)) => {
+            for principal in &affected {
+                for session_id in state.security.session_ids_for_principal(principal) {
+                    state.events.remove_session(session_id);
+                }
+            }
+            if value.is_null() {
+                StatusCode::NO_CONTENT.into_response()
+            } else {
+                super::server::refresh_secrets(state.application.as_ref(), &state.redactor).await;
+                Json(value).into_response()
+            }
         }
         Err(e) => match e.message.as_str() {
             "not_found" => error(StatusCode::NOT_FOUND, "not_found"),
@@ -141,6 +162,126 @@ async fn execute(state: ProvisioningState, command: ProvisionCommand) -> Respons
             _ => error(StatusCode::INTERNAL_SERVER_ERROR, "provisioning_failed"),
         },
     }
+}
+
+async fn list_grants(
+    State(state): State<ProvisioningState>,
+    Query(filter): Query<GrantFilter>,
+) -> Response {
+    match state.application.list_access_grants(filter).await {
+        Ok(grants) => Json(grants).into_response(),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "provisioning_failed"),
+    }
+}
+
+async fn upsert_grant(
+    State(state): State<ProvisioningState>,
+    body: Result<Json<AccessGrant>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let grant = match body {
+        Ok(Json(grant)) => grant,
+        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+        }
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_grant"),
+    };
+    match state.application.upsert_access_grant(grant).await {
+        Ok((stored, outcome)) => {
+            if outcome.kind.is_disruptive() {
+                let principal = AuthenticatedPrincipal {
+                    tenant_id: stored.tenant_id.clone(),
+                    user_id: stored.user_id.clone(),
+                };
+                teardown_grant_sessions(
+                    &state,
+                    &principal,
+                    &stored.connection_id,
+                    outcome.committed_epoch,
+                    outcome.abort_handles,
+                    false,
+                )
+                .await;
+                log::info!(
+                    target: "tabularis::web_audit",
+                    "event=grant_narrowed tenant={} user={} connection_id={}",
+                    stored.tenant_id,
+                    stored.user_id,
+                    stored.connection_id
+                );
+            }
+            Json(stored).into_response()
+        }
+        Err(e) => match e.message.as_str() {
+            "not_found" => error(StatusCode::NOT_FOUND, "not_found"),
+            "invalid_grant" => error(StatusCode::BAD_REQUEST, "invalid_grant"),
+            _ => error(StatusCode::INTERNAL_SERVER_ERROR, "provisioning_failed"),
+        },
+    }
+}
+
+async fn delete_grant(
+    State(state): State<ProvisioningState>,
+    body: Result<Json<AccessGrantKey>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let key = match body {
+        Ok(Json(key)) => key,
+        Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
+        }
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_grant"),
+    };
+    match state.application.delete_access_grant(key.clone()).await {
+        Ok(outcome) => {
+            if outcome.kind == GrantMutationKind::Revoked {
+                let principal = AuthenticatedPrincipal {
+                    tenant_id: key.tenant_id.clone(),
+                    user_id: key.user_id.clone(),
+                };
+                teardown_grant_sessions(
+                    &state,
+                    &principal,
+                    &key.connection_id,
+                    outcome.committed_epoch,
+                    outcome.abort_handles,
+                    true,
+                )
+                .await;
+                log::info!(
+                    target: "tabularis::web_audit",
+                    "event=grant_revoked tenant={} user={} connection_id={}",
+                    key.tenant_id,
+                    key.user_id,
+                    key.connection_id
+                );
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(e) => match e.message.as_str() {
+            "invalid_grant" => error(StatusCode::BAD_REQUEST, "invalid_grant"),
+            _ => error(StatusCode::INTERNAL_SERVER_ERROR, "provisioning_failed"),
+        },
+    }
+}
+
+async fn teardown_grant_sessions(
+    state: &ProvisioningState,
+    principal: &AuthenticatedPrincipal,
+    connection_id: &str,
+    committed_epoch: u64,
+    abort_handles: Vec<tokio::task::AbortHandle>,
+    full_revoke: bool,
+) {
+    let session_ids = state.security.session_ids_for_principal(principal);
+    for &session_id in &session_ids {
+        state.events.remove_session(session_id);
+    }
+    for handle in abort_handles {
+        handle.abort();
+    }
+    state
+        .application
+        .teardown_tenant_connection(&session_ids, connection_id, committed_epoch, full_revoke)
+        .await;
 }
 async fn list(State(state): State<ProvisioningState>) -> Response {
     execute(state, ProvisionCommand::List).await

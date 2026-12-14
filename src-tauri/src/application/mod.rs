@@ -1,3 +1,4 @@
+pub mod access_control;
 pub mod ai;
 pub mod api;
 pub mod connection_files;
@@ -41,9 +42,14 @@ pub mod tunnels;
 pub mod ui_state;
 pub mod xlsx_import;
 
+pub use access_control::{
+    AccessGrant, AccessGrantKey, AccessGrantStore, AccessScope, AuthenticatedPrincipal,
+    ConnectionAccessTarget, DatabaseCheck, GrantCommitOutcome, GrantFilter, GrantMutationKind,
+    TENANT_ACCESS_DENIED,
+};
 pub use api::{
-    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    RequestLease, RuntimeApplicationApi,
+    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel, RequestLease,
+    RuntimeApplicationApi,
 };
 pub use managed_policy::{
     ConnectionAction, ConnectionCapabilities, ConnectionPolicyMode, ManagedConnectionPolicy,

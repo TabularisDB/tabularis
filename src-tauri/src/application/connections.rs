@@ -183,6 +183,16 @@ pub async fn execute_for_session(
     session_id: Option<Uuid>,
     command: ConnectionCommand,
 ) -> Result<Value, String> {
+    execute_for_principal(runtime, state, session_id, None, command).await
+}
+
+pub async fn execute_for_principal(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    session_id: Option<Uuid>,
+    principal: Option<&crate::application::AuthenticatedPrincipal>,
+    command: ConnectionCommand,
+) -> Result<Value, String> {
     match command {
         ConnectionCommand::SetSelectedDatabases {
             connection_id,
@@ -192,15 +202,32 @@ pub async fn execute_for_session(
             Ok(Value::Null)
         }
         ConnectionCommand::GetConnections => {
-            json(redacted_connections(load_file(runtime)?.connections))
+            let connections = redacted_connections(load_file(runtime)?.connections);
+            let connections = match principal {
+                Some(p) => state.access_grants.filter_connections(p, connections),
+                None => connections,
+            };
+            json(connections)
         }
         ConnectionCommand::GetConnectionById { id } => {
-            let connection = find_connection(&load_file(runtime)?, &id)?;
-            json(redact_connection(connection))
+            let connection = redact_connection(find_connection(&load_file(runtime)?, &id)?);
+            let connection = match principal {
+                Some(p) => state
+                    .access_grants
+                    .filter_connections(p, vec![connection])
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| crate::application::TENANT_ACCESS_DENIED.to_string())?,
+                None => connection,
+            };
+            json(connection)
         }
         ConnectionCommand::GetConnectionsWithGroups => {
             let mut file = load_file(runtime)?;
             file.connections = redacted_connections(file.connections);
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
             json(file)
         }
         ConnectionCommand::SaveConnection {
@@ -279,7 +306,13 @@ pub async fn execute_for_session(
             delete_icon(runtime.paths.data_dir(), &relative_path)?;
             Ok(Value::Null)
         }
-        ConnectionCommand::GetConnectionGroups => json(load_file(runtime)?.groups),
+        ConnectionCommand::GetConnectionGroups => {
+            let mut file = load_file(runtime)?;
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
+            json(file.groups)
+        }
         ConnectionCommand::CreateConnectionGroup { name, parent_id } => {
             json(create_group(runtime, state, name, parent_id)?)
         }
@@ -320,7 +353,13 @@ pub async fn execute_for_session(
             reorder_connections(runtime, state, connection_orders)?;
             Ok(Value::Null)
         }
-        ConnectionCommand::ListConnectionTags => json(load_file(runtime)?.tags),
+        ConnectionCommand::ListConnectionTags => {
+            let mut file = load_file(runtime)?;
+            if let Some(p) = principal {
+                filter_connections_file_for_principal(&state.access_grants, p, &mut file);
+            }
+            json(file.tags)
+        }
         ConnectionCommand::CreateConnectionTag { name, color } => {
             json(create_connection_tag(runtime, state, name, color)?)
         }
@@ -375,7 +414,12 @@ pub async fn execute_for_session(
             json(manifest)
         }
         ConnectionCommand::GetActiveConnections => {
-            json(active_connections(state, session_id).await)
+            let active = active_connections(state, session_id).await;
+            let active = match principal {
+                Some(p) => state.access_grants.filter_connection_ids(p, active),
+                None => active,
+            };
+            json(active)
         }
         ConnectionCommand::RegisterActiveConnection { connection_id } => {
             register_active_connection(runtime, Some(state), session_id, connection_id).await;
@@ -406,6 +450,44 @@ pub async fn execute_for_session(
 
 pub fn load_connections(path: &Path) -> Result<Vec<SavedConnection>, String> {
     crate::persistence::load_connections(path)
+}
+
+fn filter_connections_file_for_principal(
+    grants: &crate::application::AccessGrantStore,
+    principal: &crate::application::AuthenticatedPrincipal,
+    file: &mut ConnectionsFile,
+) {
+    let connections = std::mem::take(&mut file.connections);
+    file.connections = grants.filter_connections(principal, connections);
+
+    let mut allowed_group_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .filter_map(|c| c.group_id.clone())
+        .collect();
+    // Retain ancestor groups of any referenced group.
+    let parent_by_id: std::collections::HashMap<String, Option<String>> = file
+        .groups
+        .iter()
+        .map(|g| (g.id.clone(), g.parent_id.clone()))
+        .collect();
+    let mut frontier: Vec<String> = allowed_group_ids.iter().cloned().collect();
+    while let Some(gid) = frontier.pop() {
+        if let Some(Some(parent)) = parent_by_id.get(&gid) {
+            if allowed_group_ids.insert(parent.clone()) {
+                frontier.push(parent.clone());
+            }
+        }
+    }
+    file.groups.retain(|g| allowed_group_ids.contains(&g.id));
+
+    let allowed_tag_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .flat_map(|c| c.tag_ids.iter().flatten())
+        .cloned()
+        .collect();
+    file.tags.retain(|t| allowed_tag_ids.contains(&t.id));
 }
 
 pub fn load_redacted_connections(path: &Path) -> Result<Vec<SavedConnection>, String> {
