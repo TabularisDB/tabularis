@@ -7,12 +7,14 @@ import {
     useLayoutEffect,
     useMemo,
     type KeyboardEvent as ReactKeyboardEvent,
+    type ReactNode,
 } from 'react';
 import {createPortal} from 'react-dom';
 import {Check, Search, ChevronDown, X} from 'lucide-react';
 import clsx from 'clsx';
 import {useTranslation} from 'react-i18next';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
+import {isTextCompositionKeyEvent} from '@/utils/keyboardEvents';
 import {
     DROPDOWN_MAX_HEIGHT,
     clampMenuLeft,
@@ -133,11 +135,18 @@ const TYPEAHEAD_RESET_MS = 600;
 const FOCUS_RING =
     'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
 
-interface SelectProps {
+interface SelectActionMenu {
+    icon: ReactNode;
+    loadOptions: () => string[];
+    emptyLabel: string;
+    clearLabel: string;
+    onClear: () => void;
+}
+
+interface SelectCommonProps {
     id?: string;
     ariaLabel?: string;
     value: string | null;
-    options: string[];
     onChange: (value: string) => void;
     placeholder?: string;
     searchPlaceholder?: string;
@@ -145,11 +154,6 @@ interface SelectProps {
     disabled?: boolean;
     className?: string;
     hasError?: boolean;
-    /**
-     * Shows a search box in the menu. Left unset, only long lists (more than
-     * eight options) get one; pass `false` to never show it.
-     */
-    searchable?: boolean;
     /** Display text per option value (numbers and ids go in as strings). */
     labels?: Record<string, string>;
     /** Per-option nesting depth; indents matching options to show a tree. */
@@ -169,11 +173,18 @@ interface SelectProps {
     onTriggerKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
 }
 
+type SelectProps = SelectCommonProps &
+    (
+        | {options: string[]; searchable?: boolean; actionMenu?: never}
+        | {options?: never; searchable?: never; actionMenu: SelectActionMenu}
+    );
+
 export const Select = ({
     id,
     ariaLabel,
     value,
     options,
+    actionMenu,
     onChange,
     placeholder = 'Select option',
     searchPlaceholder,
@@ -196,12 +207,17 @@ export const Select = ({
     const searchLabel = searchPlaceholder ?? t('common.search');
     const emptyLabel = noResultsLabel ?? t('common.noResults');
     const style = VARIANTS[variant];
-    const showSearch = searchable ?? options.length > AUTO_SEARCH_THRESHOLD;
     const baseId = useId();
     const listboxId = `${baseId}-listbox`;
     const optionId = (index: number) => `${baseId}-option-${index}`;
 
     const [isOpen, setIsOpen] = useState(false);
+    const [loadedOptions, setLoadedOptions] = useState<string[]>([]);
+    const menuOptions = options ?? loadedOptions;
+    // Action menus always have a search field to receive focus after clearing.
+    const showSearch = actionMenu
+        ? true
+        : (searchable ?? menuOptions.length > AUTO_SEARCH_THRESHOLD);
     const [searchQuery, setSearchQuery] = useState('');
     const [activeIndex, setActiveIndex] = useState(-1);
     // Keyboard navigation shows a focus ring on the active option; the pointer
@@ -225,6 +241,7 @@ export const Select = ({
     const searchInputRef = useRef<HTMLInputElement>(null);
     const listboxRef = useRef<HTMLDivElement>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const clearButtonRef = useRef<HTMLButtonElement>(null);
     const typeaheadRef = useRef({buffer: '', timer: 0});
 
     // Own properties only: a value named `__proto__` or `constructor` must not
@@ -237,11 +254,11 @@ export const Select = ({
     const filteredOptions = useMemo(
         () =>
             showSearch && searchQuery !== ''
-                ? options.filter((option) =>
+                ? menuOptions.filter((option) =>
                       getLabel(option).toLowerCase().includes(searchQuery.toLowerCase()),
                   )
-                : options,
-        [options, showSearch, searchQuery, getLabel],
+                : menuOptions,
+        [menuOptions, showSearch, searchQuery, getLabel],
     );
     const optionDisabled = useMemo(
         () => filteredOptions.map((option) => disabledOptions?.includes(option) ?? false),
@@ -256,6 +273,9 @@ export const Select = ({
     }, []);
 
     const close = useCallback((restoreFocus: boolean) => {
+        const typeahead = typeaheadRef.current;
+        window.clearTimeout(typeahead.timer);
+        typeahead.buffer = '';
         setIsOpen(false);
         setSearchQuery('');
         if (restoreFocus) buttonRef.current?.focus();
@@ -265,8 +285,10 @@ export const Select = ({
         (fromKeyboard: boolean) => {
             if (disabled) return;
             setKeyboardNav(fromKeyboard);
-            const flags = options.map((option) => disabledOptions?.includes(option) ?? false);
-            const selectedIndex = value === null ? -1 : options.indexOf(value);
+            const nextOptions = actionMenu?.loadOptions() ?? menuOptions;
+            if (actionMenu) setLoadedOptions(nextOptions);
+            const flags = nextOptions.map((option) => disabledOptions?.includes(option) ?? false);
+            const selectedIndex = value === null ? -1 : nextOptions.indexOf(value);
             if (selectedIndex >= 0 && !flags[selectedIndex]) {
                 setActiveIndex(selectedIndex);
             } else {
@@ -281,7 +303,7 @@ export const Select = ({
             updatePosition();
             setIsOpen(true);
         },
-        [disabled, options, disabledOptions, value, updatePosition],
+        [disabled, actionMenu, menuOptions, disabledOptions, value, updatePosition],
     );
 
     useEffect(() => {
@@ -353,7 +375,8 @@ export const Select = ({
 
     const handleSelect = (option: string) => {
         if (option !== value) onChange(option);
-        close(true);
+        // Action-menu callers move focus to the control that receives the choice.
+        close(!actionMenu);
     };
 
     const handleToggle = () => {
@@ -394,11 +417,17 @@ export const Select = ({
     };
 
     const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (isTextCompositionKeyEvent(event.nativeEvent)) return;
+        const inSearch = event.target === searchInputRef.current;
+        const onClear = event.target === clearButtonRef.current;
+        const useListboxKeys =
+            !showSearch || Boolean(actionMenu && event.target === listboxRef.current);
+        if (onClear && event.key !== 'Tab' && event.key !== 'Escape') return;
         // Keys the menu acts on stay in the menu: Enter picks an option, it does
         // not also submit or commit whatever contains the select.
         const handled =
             ['Escape', 'ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) ||
-            (!showSearch &&
+            (useListboxKeys &&
                 (['Home', 'End', ' '].includes(event.key) ||
                     (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)));
         if (handled) event.stopPropagation();
@@ -426,13 +455,13 @@ export const Select = ({
                 );
                 return;
             case 'Home':
-                if (showSearch) return;
+                if (!useListboxKeys) return;
                 event.preventDefault();
                 setKeyboardNav(true);
                 setActiveIndex(firstEnabledIndex(optionDisabled));
                 return;
             case 'End':
-                if (showSearch) return;
+                if (!useListboxKeys) return;
                 event.preventDefault();
                 setKeyboardNav(true);
                 setActiveIndex(lastEnabledIndex(optionDisabled));
@@ -445,13 +474,19 @@ export const Select = ({
                 }
                 return;
             case 'Tab':
-                // Let Tab move on from the trigger instead of from the portal.
-                close(true);
+                // Let Tab reach the history list and footer before leaving the portal.
+                if (
+                    !actionMenu ||
+                    (event.shiftKey && inSearch) ||
+                    (!event.shiftKey && (onClear || menuOptions.length === 0))
+                ) {
+                    close(true);
+                }
                 return;
             default:
                 break;
         }
-        if (showSearch) return;
+        if (!useListboxKeys) return;
         if (event.key === ' ') {
             event.preventDefault();
             if (typeaheadRef.current.buffer !== '') {
@@ -468,9 +503,12 @@ export const Select = ({
         }
     };
 
-    const hasValue = value !== null && (value !== '' || options.includes(''));
+    const hasValue = value !== null && (value !== '' || menuOptions.includes(''));
     const menuMinWidth = style.dense ? DENSE_MENU_MIN_WIDTH : 0;
-    const menuWidth = Math.max(dropdownPosition.width, menuMinWidth);
+    const menuWidth = Math.max(
+        dropdownPosition.width,
+        actionMenu ? Math.min(256, window.innerWidth - 16) : menuMinWidth,
+    );
     const menuStyle = {
         ...dropdownPositionStyle(dropdownPosition),
         // At least as wide as the trigger, wider for long labels (there is no
@@ -491,7 +529,10 @@ export const Select = ({
                 // Clicking inside the menu must not pull focus out of it (and so
                 // out of an editor that closes on blur); the search box is the
                 // one place that needs a real mousedown.
-                if (!(event.target instanceof Element && event.target.closest('input'))) {
+                if (
+                    !(event.target instanceof Element && event.target.closest('input')) &&
+                    !clearButtonRef.current?.contains(event.target as Node)
+                ) {
                     event.preventDefault();
                 }
             }}
@@ -527,7 +568,7 @@ export const Select = ({
                             }}
                             className="w-full bg-transparent border-none text-sm text-primary focus:outline-none placeholder:text-muted"
                         />
-                        {searchQuery && (
+                        {searchQuery && !actionMenu && (
                             <button
                                 type="button"
                                 onClick={() => {
@@ -547,94 +588,133 @@ export const Select = ({
                 ref={listboxRef}
                 id={listboxId}
                 role="listbox"
-                tabIndex={-1}
+                tabIndex={actionMenu && filteredOptions.length > 0 ? 0 : -1}
                 aria-label={ariaLabel ?? triggerLabel}
                 aria-activedescendant={
-                    !showSearch && activeIndex >= 0 && activeIndex < filteredOptions.length
+                    (!showSearch || actionMenu) &&
+                    activeIndex >= 0 &&
+                    activeIndex < filteredOptions.length
                         ? optionId(activeIndex)
                         : undefined
                 }
-                className="overflow-y-auto flex-1 p-1 focus:outline-none scrollbar-thin scrollbar-thumb-surface-tertiary scrollbar-track-transparent"
-            >
-                {filteredOptions.length === 0 ? (
-                    <div className="p-3 text-sm text-muted text-center italic">{emptyLabel}</div>
-                ) : (
-                    filteredOptions.map((option, index) => {
-                        const depth =
-                            indents && Object.hasOwn(indents, option) ? indents[option] : 0;
-                        const isSelected = value === option;
-                        const isActive = index === activeIndex;
-                        const isDisabled = optionDisabled[index];
-                        return (
-                            <button
-                                key={option}
-                                id={optionId(index)}
-                                type="button"
-                                role="option"
-                                tabIndex={-1}
-                                aria-selected={isSelected}
-                                aria-disabled={isDisabled || undefined}
-                                onClick={() => {
-                                    if (!isDisabled) handleSelect(option);
-                                }}
-                                onMouseMove={() => {
-                                    if (isDisabled) return;
-                                    if (keyboardNav) setKeyboardNav(false);
-                                    if (!isActive) setActiveIndex(index);
-                                }}
-                                className={clsx(
-                                    'w-full text-left rounded transition-colors flex items-center gap-1',
-                                    style.dense ? 'py-1.5 pr-2 text-xs' : 'py-2 pr-3 text-sm',
-                                    depth === 0 ? (style.dense ? 'px-2' : 'px-3') : 'pl-0',
-                                    mono && 'font-mono',
-                                    isSelected && 'font-medium',
-                                    isDisabled
-                                        ? 'text-muted cursor-not-allowed'
-                                        : isActive
-                                          ? [
-                                                // The accent bar marks the row without relying on how
-                                                // far the surface sits from the menu in a theme; the
-                                                // outline sits on the menu padding, over bg-elevated.
-                                                'relative bg-surface-tertiary text-primary before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded before:bg-accent',
-                                                keyboardNav && 'outline outline-2 outline-focus',
-                                            ]
-                                          : isSelected
-                                            ? 'bg-surface-secondary text-accent'
-                                            : 'text-primary',
-                                )}
-                            >
-                                {depth > 0 && (
-                                    <span className="self-stretch shrink-0 flex pl-3">
-                                        {Array.from({length: depth}).map((_, level) => (
-                                            <span
-                                                key={level}
-                                                className="relative self-stretch shrink-0"
-                                                style={{width: '0.85rem'}}
-                                            >
-                                                <span className="absolute inset-y-0 left-1/2 w-px bg-default/70" />
-                                                {level === depth - 1 && (
-                                                    <span className="absolute left-1/2 top-1/2 h-px w-1/2 bg-default/70" />
-                                                )}
-                                            </span>
-                                        ))}
-                                    </span>
-                                )}
-                                {/* No native tooltip: a long label wraps (two lines at most) instead. */}
-                                <span className="min-w-0 flex-1 break-words line-clamp-2">
-                                    {getLabel(option)}
-                                </span>
-                                {isSelected && (
-                                    <Check
-                                        size={style.dense ? 12 : 14}
-                                        aria-hidden="true"
-                                        className="shrink-0 text-accent"
-                                    />
-                                )}
-                            </button>
-                        );
-                    })
+                className={clsx(
+                    'overflow-y-auto flex-1 p-1 scrollbar-thin scrollbar-thumb-surface-tertiary scrollbar-track-transparent',
+                    actionMenu ? ['m-1', FOCUS_RING] : 'focus:outline-none',
                 )}
+            >
+                {filteredOptions.length === 0
+                    ? !actionMenu && (
+                          <div className="p-3 text-sm text-muted text-center italic">
+                              {emptyLabel}
+                          </div>
+                      )
+                    : filteredOptions.map((option, index) => {
+                          const depth =
+                              indents && Object.hasOwn(indents, option) ? indents[option] : 0;
+                          const isSelected = value === option;
+                          const isActive = index === activeIndex;
+                          const isDisabled = optionDisabled[index];
+                          return (
+                              <button
+                                  key={option}
+                                  id={optionId(index)}
+                                  type="button"
+                                  role="option"
+                                  tabIndex={-1}
+                                  aria-selected={isSelected}
+                                  aria-disabled={isDisabled || undefined}
+                                  onClick={() => {
+                                      if (!isDisabled) handleSelect(option);
+                                  }}
+                                  onMouseMove={() => {
+                                      if (isDisabled) return;
+                                      if (keyboardNav) setKeyboardNav(false);
+                                      if (!isActive) setActiveIndex(index);
+                                  }}
+                                  className={clsx(
+                                      'w-full text-left rounded transition-colors flex items-center gap-1',
+                                      style.dense ? 'py-1.5 pr-2 text-xs' : 'py-2 pr-3 text-sm',
+                                      depth === 0 ? (style.dense ? 'px-2' : 'px-3') : 'pl-0',
+                                      mono && 'font-mono',
+                                      isSelected && 'font-medium',
+                                      isDisabled
+                                          ? 'text-muted cursor-not-allowed'
+                                          : isActive
+                                            ? [
+                                                  // The accent bar marks the row without relying on how
+                                                  // far the surface sits from the menu in a theme; the
+                                                  // outline sits on the menu padding, over bg-elevated.
+                                                  'relative bg-surface-tertiary text-primary before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded before:bg-accent',
+                                                  keyboardNav && 'outline outline-2 outline-focus',
+                                              ]
+                                            : isSelected
+                                              ? 'bg-surface-secondary text-accent'
+                                              : 'text-primary',
+                                  )}
+                              >
+                                  {depth > 0 && (
+                                      <span className="self-stretch shrink-0 flex pl-3">
+                                          {Array.from({length: depth}).map((_, level) => (
+                                              <span
+                                                  key={level}
+                                                  className="relative self-stretch shrink-0"
+                                                  style={{width: '0.85rem'}}
+                                              >
+                                                  <span className="absolute inset-y-0 left-1/2 w-px bg-default/70" />
+                                                  {level === depth - 1 && (
+                                                      <span className="absolute left-1/2 top-1/2 h-px w-1/2 bg-default/70" />
+                                                  )}
+                                              </span>
+                                          ))}
+                                      </span>
+                                  )}
+                                  <span
+                                      className={clsx(
+                                          'min-w-0 flex-1',
+                                          actionMenu
+                                              ? 'whitespace-pre-wrap wrap-anywhere'
+                                              : 'break-words line-clamp-2',
+                                      )}
+                                  >
+                                      {getLabel(option)}
+                                  </span>
+                                  {isSelected && (
+                                      <Check
+                                          size={style.dense ? 12 : 14}
+                                          aria-hidden="true"
+                                          className="shrink-0 text-accent"
+                                      />
+                                  )}
+                              </button>
+                          );
+                      })}
             </div>
+            {actionMenu && filteredOptions.length === 0 && (
+                <div role="status" className="px-3 pb-3 pt-2 text-sm text-muted text-center italic">
+                    {menuOptions.length === 0 ? actionMenu.emptyLabel : emptyLabel}
+                </div>
+            )}
+            {actionMenu && (
+                <div className="flex justify-end border-t border-default p-2">
+                    <button
+                        ref={clearButtonRef}
+                        type="button"
+                        className={clsx(
+                            'rounded px-2 py-1 text-xs text-secondary hover:bg-surface-tertiary hover:text-primary disabled:text-disabled disabled:hover:bg-transparent',
+                            FOCUS_RING,
+                        )}
+                        disabled={menuOptions.length === 0}
+                        onClick={() => {
+                            actionMenu.onClear();
+                            setLoadedOptions(actionMenu.loadOptions());
+                            setActiveIndex(-1);
+                            searchInputRef.current?.focus();
+                        }}
+                    >
+                        {actionMenu.clearLabel}
+                    </button>
+                </div>
+            )}
         </div>
     );
 
@@ -645,6 +725,7 @@ export const Select = ({
             <button
                 id={id}
                 aria-label={ariaLabel}
+                title={actionMenu ? ariaLabel : undefined}
                 aria-describedby={ariaDescribedBy}
                 // Spread so the invalid state reaches assistive tech: the native
                 // select this replaced exposed it, and jsx-a11y does not list
@@ -662,7 +743,7 @@ export const Select = ({
                 className={clsx(
                     'w-full border flex items-center justify-between transition-colors',
                     FOCUS_RING,
-                    style.box,
+                    actionMenu ? 'rounded p-1' : style.box,
                     !active && style.text,
                     mono && 'font-mono',
                     disabled
@@ -678,28 +759,34 @@ export const Select = ({
                     triggerClassName,
                 )}
             >
-                <span
-                    className={clsx(
-                        'truncate',
-                        !hasValue && 'text-muted',
-                        hasError && 'text-accent-error',
-                    )}
-                >
-                    {hasValue ? getLabel(value) : placeholder}
-                </span>
-                <ChevronDown
-                    size={style.chevron}
-                    aria-hidden="true"
-                    className={clsx(
-                        'shrink-0',
-                        isInline ? 'ml-0.5' : style.dense ? 'ml-1' : 'ml-2',
-                        hasError
-                            ? 'text-accent-error'
-                            : style.dense
-                              ? 'text-muted'
-                              : 'text-secondary',
-                    )}
-                />
+                {actionMenu ? (
+                    actionMenu.icon
+                ) : (
+                    <>
+                        <span
+                            className={clsx(
+                                'truncate',
+                                !hasValue && 'text-muted',
+                                hasError && 'text-accent-error',
+                            )}
+                        >
+                            {hasValue ? getLabel(value) : placeholder}
+                        </span>
+                        <ChevronDown
+                            size={style.chevron}
+                            aria-hidden="true"
+                            className={clsx(
+                                'shrink-0',
+                                isInline ? 'ml-0.5' : style.dense ? 'ml-1' : 'ml-2',
+                                hasError
+                                    ? 'text-accent-error'
+                                    : style.dense
+                                      ? 'text-muted'
+                                      : 'text-secondary',
+                            )}
+                        />
+                    </>
+                )}
             </button>
 
             {dropdown && createPortal(dropdown, document.body)}
