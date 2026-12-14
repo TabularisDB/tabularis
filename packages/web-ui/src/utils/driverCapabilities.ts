@@ -96,6 +96,11 @@ export function supportsTableImport(capabilities?: DriverCapabilities | null): b
     return capabilities?.table_import !== false;
 }
 
+/** Driver guarantees atomic single-connection transactional batches with rollback. */
+export function supportsTransactionalBatch(capabilities?: DriverCapabilities | null): boolean {
+    return capabilities?.transactional_batch === true;
+}
+
 export function getCapabilitiesForDriver(
     driverId: string,
     drivers: PluginManifest[],
