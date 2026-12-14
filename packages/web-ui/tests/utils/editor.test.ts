@@ -1027,6 +1027,33 @@ describe('editor', () => {
         });
 
         it.each([
+            ['unwrapped', false],
+            ['wrapped', true],
+        ])(
+            'keeps a generated MySQL LIMIT out of a bare trailing -- (%s)',
+            (_, wrapLimitSubquery) => {
+                // `name ASC --` alone is subtraction (MySQL needs whitespace
+                // after `--`), but appending ` LIMIT 100` supplies that space
+                // and turns the generated LIMIT into comment text. The rebuilt
+                // query must break the line first.
+                const tab = createMockTab({sortClause: 'name ASC --', limitClause: 100});
+                const result = reconstructTableQuery(tab, 'mysql', {wrapLimitSubquery});
+                const expected = wrapLimitSubquery ? '--\n LIMIT 100)' : '--\n LIMIT 100';
+
+                expect(result).toContain(expected);
+                expect(result).not.toContain('-- LIMIT 100');
+            },
+        );
+
+        it('still appends MySQL LIMIT inline after subtraction with no comment boundary', () => {
+            const tab = createMockTab({sortClause: 'balance--1 ASC', limitClause: 100});
+
+            expect(reconstructTableQuery(tab, 'mysql')).toContain(
+                'ORDER BY balance--1 ASC LIMIT 100',
+            );
+        });
+
+        it.each([
             [
                 'normal click',
                 updateSortClause('name ASC -- preserve\n', 'name', false, 'asc', 'postgres', [

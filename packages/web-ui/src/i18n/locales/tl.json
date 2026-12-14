@@ -46,6 +46,16 @@
     "select": "Piliin"
   },
   "toolbar": {
+    "history": {
+      "where": "Kasaysayan ng WHERE",
+      "sort": "Kasaysayan ng ORDER BY",
+      "search": "Maghanap sa kasaysayan",
+      "whereEmpty": "Walang filter sa kasaysayan",
+      "whereNoMatches": "Walang tumutugmang filter",
+      "sortEmpty": "Walang ayos ng pagkakasunod-sunod sa kasaysayan",
+      "sortNoMatches": "Walang tumutugmang ayos ng pagkakasunod-sunod",
+      "clear": "Burahin ang kasaysayan"
+    },
     "filterPresets": {
       "menu": "Mga preset ng filter",
       "empty": "Walang naka-save na preset",
@@ -1556,6 +1566,10 @@
     "mcpApprovalMode": "Pag-apruba sa mga query ng MCP",
     "mcpApprovalInherit": "Gamitin ang pandaigdigang setting ({{mode}})",
     "mcpApprovalReadOnly": "Hinaharang ng read-only na koneksyong ito ang pagsusulat sa anumang mode ng pag-apruba.",
+    "mcpSkipReadOnlyTransaction": "Laktawan ang mga read-only na transaksyon para sa mga read query ng MCP",
+    "mcpSkipReadOnlyTransactionHelpLabel": "Tungkol sa paglaktaw sa mga read-only na transaksyon",
+    "mcpSkipReadOnlyTransactionHelp": "Tinatanggihan ng ilang bersyon ng Doris at StarRocks ang START TRANSACTION READ ONLY. I-on ang opsyong ito kung tinatanggihan ng server mo ang utos na iyon.",
+    "mcpSkipReadOnlyTransactionWarning": "Kapag naka-on ang opsyong ito, nilalaktawan ng MCP ang read-only na transaksyon para sa mga query na pangbasa. Walang epekto ang opsyong ito sa mga read-only na koneksyon o sa read-only mode ng MCP. Maaaring magbago ng data ang mga query na inuring pangbasa kung may pahintulot na magsulat ang account. Gumamit ng nakalaang read-only na database account.",
     "ssmForwardHint": "Nire-resolve sa {{document}} - ipinapasa sa {{host}}:{{port}} sa pamamagitan ng managed node. Baguhin ang target na address sa tab na General; ang loopback host ay ang node mismo.",
     "ssmIamHint": "Kailangan ng ssm:StartSession sa target at sa na-resolve na dokumento.",
     "ssmNotAvailable": "Hindi available ang AWS SSM para sa driver na ito.",
@@ -2836,6 +2850,7 @@
     "tabCreateTable": "Create Table",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [fields]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "Hindi makabuo ng SQL: hindi alam ang dialect ng database para sa koneksyong ito."
@@ -3007,7 +3022,7 @@
   "whatsNew": {
     "supportTitle": "Kumusta, ako si Andrea, ang lumikha ng Tabularis",
     "supportStarAction": "Magbigay ng star sa GitHub",
-    "supportDescription": "Nilikha ko ang Tabularis na may isang layunin: panatilihin itong open source magpakailanman. Kung kapaki-pakinabang ito sa iyo, kahit maliit na donasyon sa GitHub Sponsors ay tumutulong sa akin na maglaan ng oras sa mga bagong feature at pagbutihin ito para sa lahat.",
+    "supportDescription": "Ang pagsuporta mo sa TabularisDB sa GitHub ay nakatutulong sa pagpopondo ng mga bagong feature at sa pagpapanatiling open source ng Tabularis.",
     "supportThanks": "Salamat sa pagiging bahagi ng proyektong ito!",
     "supportNeverShow": "Huwag nang ipakita muli",
     "supportHideError": "Hindi ma-save ang iyong kagustuhan. Pakisubukang muli.",

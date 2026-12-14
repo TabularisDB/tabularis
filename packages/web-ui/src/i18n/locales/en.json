@@ -46,6 +46,16 @@
     "select": "Select"
   },
   "toolbar": {
+    "history": {
+      "where": "WHERE history",
+      "sort": "ORDER BY history",
+      "search": "Search history",
+      "whereEmpty": "No filters in history",
+      "whereNoMatches": "No matching filters",
+      "sortEmpty": "No sort orders in history",
+      "sortNoMatches": "No matching sort orders",
+      "clear": "Clear history"
+    },
     "filterPresets": {
       "menu": "Filter presets",
       "empty": "No saved presets",
@@ -1596,6 +1606,10 @@
     "mcpApprovalMode": "MCP query approval",
     "mcpApprovalInherit": "Inherit global ({{mode}})",
     "mcpApprovalReadOnly": "This read-only connection blocks writes in every approval mode.",
+    "mcpSkipReadOnlyTransaction": "Skip read-only transactions for MCP reads",
+    "mcpSkipReadOnlyTransactionHelpLabel": "About skipping read-only transactions",
+    "mcpSkipReadOnlyTransactionHelp": "Some versions of Doris and StarRocks reject START TRANSACTION READ ONLY. Enable this option if your server rejects that statement.",
+    "mcpSkipReadOnlyTransactionWarning": "When enabled, MCP skips the read-only transaction for read queries. This option has no effect on read-only connections or in MCP read-only mode. Queries classified as reads can modify data if the account has write permissions. Use a dedicated read-only database account.",
     "ssmForwardHint": "Resolves to {{document}} - forwards to {{host}}:{{port}} through the managed node. Change the target address on the General tab; a loopback host means the node itself.",
     "ssmIamHint": "Requires ssm:StartSession on the target and on the resolved document.",
     "ssmNotAvailable": "AWS SSM is not available for this driver.",
@@ -2883,6 +2897,7 @@
     "tabCreateTable": "Create Table",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [fields]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "Cannot generate SQL: the database dialect for this connection is unknown."
@@ -3054,7 +3069,7 @@
   "whatsNew": {
     "supportTitle": "Hi, I'm Andrea, the creator of Tabularis",
     "supportStarAction": "Star on GitHub",
-    "supportDescription": "I created Tabularis with one goal: to keep it open source forever. If you find it useful, even a small donation on GitHub Sponsors helps me spend time on new features and make it better for everyone.",
+    "supportDescription": "Your sponsorship of TabularisDB on GitHub helps fund new features and keeps Tabularis open source.",
     "supportThanks": "Thanks for being part of this project!",
     "supportNeverShow": "Never show this again",
     "supportHideError": "Couldn't save your preference. Please try again.",
