@@ -293,6 +293,40 @@ export function variableOptionsForDriver(
 }
 
 /**
+ * The last SELECT, FROM or JOIN before `end` at its own parenthesis depth, in
+ * code only: a FROM in a subquery or in `EXTRACT(year FROM ...)` belongs to that
+ * inner group, not to what follows it.
+ */
+function clauseBefore(
+    sql: string,
+    end: number,
+    spans: ReadonlyArray<{start: number; end: number}>,
+): string | undefined {
+    const outer: (string | undefined)[] = [];
+    let clause: string | undefined;
+    for (let i = 0; i < end; i++) {
+        const span = spans.find((s) => s.start <= i && i < s.end);
+        if (span) {
+            i = span.end - 1;
+            continue;
+        }
+        const ch = sql[i];
+        if (ch === '(') {
+            outer.push(clause);
+            clause = undefined;
+        } else if (ch === ')') {
+            clause = outer.pop();
+        } else if (/[A-Za-z]/.test(ch) && !/[A-Za-z0-9_$]/.test(sql[i - 1] ?? '')) {
+            const word = /^[A-Za-z0-9_$]+/.exec(sql.slice(i, end))![0];
+            const upper = word.toUpperCase();
+            if (upper === 'SELECT' || upper === 'FROM' || upper === 'JOIN') clause = upper;
+            i += word.length - 1;
+        }
+    }
+    return clause;
+}
+
+/**
  * Whether `sql` uses `name` as a relation, as a whole word in any case. A
  * column qualifier (`cell_1.id`) names the generated CTE itself and is not a
  * clash, and with one an output column alias (`SELECT n AS cell_1`) is not
@@ -319,12 +353,10 @@ function nameIsUsed(
         if (qualifiedTable) return true;
         if (qualifier) qualified = true;
         else if (/\bAS\s*["`[]?$/i.test(sql.slice(0, match.index))) {
-            // The nearest clause keyword before it tells a column alias from a table alias.
-            const code = [...sql.slice(0, match.index)]
-                .map((ch, i) => (spans.some((s) => s.start <= i && i < s.end) ? ' ' : ch))
-                .join('');
-            const clause = [...code.matchAll(/\b(SELECT|FROM|JOIN)\b/gi)].at(-1)?.[1];
-            if (clause && clause.toUpperCase() !== 'SELECT') return true;
+            // The nearest clause keyword before it, in the same parentheses, tells
+            // a column alias from a table alias.
+            const clause = clauseBefore(sql, match.index, spans);
+            if (clause && clause !== 'SELECT') return true;
             aliased = true;
         } else return true;
     }

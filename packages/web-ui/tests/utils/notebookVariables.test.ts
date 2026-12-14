@@ -906,6 +906,23 @@ describe('notebookVariables named result aliases', () => {
                 sqlite,
             ).sql,
         ).toMatch(/^WITH cell_1 AS/);
+        // A FROM inside parentheses belongs to that subquery or function call.
+        const postgres = {dialect: resolveSqlSyntax({sql_dialect: 'postgres'})};
+        for (const query of [
+            'SELECT cell_1.n, (SELECT max(x) FROM t) AS cell_1 FROM {{cell_1}}',
+            'SELECT cell_1.n, EXTRACT(year FROM now()) AS cell_1 FROM {{cell_1}}',
+            "SELECT cell_1.n, TRIM(BOTH ' ' FROM s) AS cell_1 FROM {{sales}}",
+            'SELECT cell_1.n, SUBSTRING(s FROM 1) AS "cell_1" FROM {{sales}}',
+        ]) {
+            expect(resolveQueryVariables(query, cells, postgres).sql).toMatch(/^WITH cell_1 AS/);
+        }
+        expect(
+            resolveQueryVariables(
+                'SELECT cell_1.n FROM {{sales}} s JOIN (SELECT 1 AS n FROM t) AS cell_1 ON 1 = 1',
+                cells,
+                postgres,
+            ).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
         // Without a qualifier, an output column of that name still gets a fresh CTE name.
         expect(
             resolveQueryVariables('SELECT n AS cell_1 FROM {{sales}}', cells, sqlite).sql,
