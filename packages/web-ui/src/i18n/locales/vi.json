@@ -46,6 +46,16 @@
     "select": "Chọn"
   },
   "toolbar": {
+    "history": {
+      "where": "Lịch sử WHERE",
+      "sort": "Lịch sử ORDER BY",
+      "search": "Tìm trong lịch sử",
+      "whereEmpty": "Chưa có bộ lọc trong lịch sử",
+      "whereNoMatches": "Không tìm thấy bộ lọc phù hợp",
+      "sortEmpty": "Chưa có cách sắp xếp nào trong lịch sử",
+      "sortNoMatches": "Không tìm thấy cách sắp xếp phù hợp",
+      "clear": "Xóa lịch sử"
+    },
     "filterPresets": {
       "menu": "Bộ lọc đã lưu",
       "empty": "Chưa có bộ lọc nào được lưu",
@@ -1579,6 +1589,10 @@
     "mcpApprovalMode": "Phê duyệt truy vấn MCP",
     "mcpApprovalInherit": "Kế thừa thiết lập chung ({{mode}})",
     "mcpApprovalReadOnly": "Kết nối chỉ đọc này chặn thao tác ghi ở mọi chế độ phê duyệt.",
+    "mcpSkipReadOnlyTransaction": "Bỏ qua giao dịch chỉ đọc cho các truy vấn đọc của MCP",
+    "mcpSkipReadOnlyTransactionHelpLabel": "Giới thiệu về việc bỏ qua giao dịch chỉ đọc",
+    "mcpSkipReadOnlyTransactionHelp": "Một số phiên bản Doris và StarRocks từ chối START TRANSACTION READ ONLY. Bật tùy chọn này nếu máy chủ của bạn từ chối câu lệnh đó.",
+    "mcpSkipReadOnlyTransactionWarning": "Khi bật tùy chọn này, MCP bỏ qua giao dịch chỉ đọc đối với các truy vấn đọc. Tùy chọn này không có tác dụng với kết nối chỉ đọc hoặc khi MCP ở chế độ chỉ đọc. Truy vấn được phân loại là truy vấn đọc có thể sửa dữ liệu nếu tài khoản có quyền ghi. Hãy dùng tài khoản cơ sở dữ liệu riêng chỉ có quyền đọc.",
     "socketPath": "Đường dẫn socket (tùy chọn)",
     "socketPathHint": "Kết nối qua Unix socket trên máy này thay cho máy chủ và cổng.",
     "socketPathActive": "Kết nối dùng socket này thay cho máy chủ và cổng. TLS cơ sở dữ liệu bị tắt vì lưu lượng socket cục bộ không rời khỏi máy.",
@@ -2842,6 +2856,7 @@
     "tabCreateTable": "Create Table",
     "tabSelectAll": "Select *",
     "tabSelectFields": "Select [fields]",
+    "tabInsert": "Insert",
     "tabUpdate": "Update",
     "tabDelete": "Delete",
     "unknownDialect": "Không sinh được SQL: không xác định được dialect cơ sở dữ liệu của kết nối này."
@@ -3031,7 +3046,7 @@
   "whatsNew": {
     "supportTitle": "Xin chào, tôi là Andrea, người tạo ra Tabularis",
     "supportStarAction": "Star trên GitHub",
-    "supportDescription": "Tôi tạo ra Tabularis với một mục tiêu: giữ cho nó mãi mãi là mã nguồn mở. Nếu bạn thấy hữu ích, dù chỉ một khoản ủng hộ nhỏ trên GitHub Sponsors cũng giúp tôi có thời gian làm tính năng mới và cải thiện ứng dụng cho mọi người.",
+    "supportDescription": "Khi tài trợ cho TabularisDB trên GitHub, bạn góp phần phát triển các tính năng mới và duy trì Tabularis như một dự án mã nguồn mở.",
     "supportThanks": "Cảm ơn bạn đã đồng hành cùng dự án!",
     "supportNeverShow": "Không hiện lại nữa",
     "supportHideError": "Không lưu được lựa chọn của bạn. Hãy thử lại.",

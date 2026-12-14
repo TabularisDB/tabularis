@@ -29,6 +29,7 @@ import type {StructuredFilter, FilterCombinator, DistinctValue} from '@/utils/fi
 import {formatSqlIdentifier} from '@/utils/identifiers';
 import {formatSortClause} from '@/utils/tableToolbar';
 import {FilterRow} from './FilterRow';
+import {FilterHistoryPopover} from './FilterHistoryPopover';
 import {StyledSelect} from './StyledSelect';
 import {SlotAnchor} from './SlotAnchor';
 import {useDatabase} from '@/hooks/useDatabase';
@@ -68,6 +69,7 @@ interface TableToolbarProps {
     columnMetadata?: TableColumn[];
     /** Active table for plugin slot context (`data-grid.toolbar.actions`). */
     tableName?: string | null;
+    filterHistoryScope?: string;
     /**
      * Applies the clauses. `structured` is passed when the change also replaces the
      * saved structured filters; the caller saves them together with the clauses, so
@@ -135,6 +137,7 @@ const TableToolbarInternal = ({
     defaultLimit,
     columnMetadata,
     tableName = null,
+    filterHistoryScope,
     panelOpen,
     onPanelOpenChange,
     structuredFilters,
@@ -838,7 +841,21 @@ const TableToolbarInternal = ({
                 {/* WHERE input — hidden while panel is open */}
                 {!panelOpen && (
                     <div className="flex items-center gap-2 flex-[1_1_10rem] min-w-0 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors relative">
-                        <Filter size={14} className="text-muted shrink-0" />
+                        {filterHistoryScope ? (
+                            <FilterHistoryPopover
+                                key={filterHistoryScope}
+                                scope={filterHistoryScope}
+                                kind="where"
+                                onSelect={(clause) => {
+                                    onDraftEdit?.();
+                                    setFilterInput(clause);
+                                    setAutocompleteOpen(false);
+                                    filterInputRef.current?.focus();
+                                }}
+                            />
+                        ) : (
+                            <Filter size={14} className="text-muted shrink-0" />
+                        )}
                         <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
                             WHERE
                         </span>
@@ -933,7 +950,21 @@ const TableToolbarInternal = ({
 
                 {/* ORDER BY */}
                 <div className="relative flex items-center gap-1.5 flex-[1_1_8rem] min-w-0 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50 transition-colors">
-                    <ArrowUpDown size={14} className="text-muted shrink-0" />
+                    {filterHistoryScope ? (
+                        <FilterHistoryPopover
+                            key={filterHistoryScope}
+                            scope={filterHistoryScope}
+                            kind="sort"
+                            onSelect={(clause) => {
+                                onDraftEdit?.();
+                                setSortInput(clause);
+                                setSortAcOpen(false);
+                                sortInputRef.current?.focus();
+                            }}
+                        />
+                    ) : (
+                        <ArrowUpDown size={14} className="text-muted shrink-0" />
+                    )}
                     <span className="hidden @[440px]:inline text-xs text-accent font-mono shrink-0">
                         ORDER BY
                     </span>

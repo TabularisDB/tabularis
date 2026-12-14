@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import {Modal} from '@/components/ui/Modal';
 import {SocialLinks} from '@/components/SocialLinks';
-import {GITHUB_URL} from '@/config/links';
+import {GITHUB_SPONSORS_URL, GITHUB_URL} from '@/config/links';
 import Markdown from 'react-markdown';
 import {type ChangelogEntry} from '@/utils/changelog';
 import {
@@ -108,14 +108,12 @@ export const WhatsNewModal = ({isOpen, onClose, entries, isLoading}: WhatsNewMod
                             </div>
                             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
                                 <a
-                                    href="https://github.com/sponsors/debba"
+                                    href={GITHUB_SPONSORS_URL}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     onClick={(event) => {
                                         event.preventDefault();
-                                        void platform.openExternalUrl(
-                                            'https://github.com/sponsors/debba',
-                                        );
+                                        void platform.openExternalUrl(GITHUB_SPONSORS_URL);
                                     }}
                                     className="inline-flex items-center justify-center gap-2 rounded-lg bg-accent-secondary px-3 py-2 text-xs font-medium text-on-accent-secondary transition-colors hover:bg-accent-secondary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-secondary"
                                 >

@@ -46,6 +46,16 @@
     "select": "Sélectionner"
   },
   "toolbar": {
+    "history": {
+      "where": "Historique WHERE",
+      "sort": "Historique ORDER BY",
+      "search": "Rechercher dans l’historique",
+      "whereEmpty": "Aucun filtre dans l’historique",
+      "whereNoMatches": "Aucun filtre correspondant",
+      "sortEmpty": "Aucun tri dans l’historique",
+      "sortNoMatches": "Aucun tri correspondant",
+      "clear": "Effacer l’historique"
+    },
     "filterPresets": {
       "menu": "Préréglages de filtres",
       "empty": "Aucun préréglage enregistré",
@@ -1563,6 +1573,10 @@
     "mcpApprovalMode": "Approbation des requêtes MCP",
     "mcpApprovalInherit": "Hériter du réglage global ({{mode}})",
     "mcpApprovalReadOnly": "Cette connexion en lecture seule bloque les écritures dans tous les modes d’approbation.",
+    "mcpSkipReadOnlyTransaction": "Ignorer les transactions en lecture seule pour les requêtes de lecture MCP",
+    "mcpSkipReadOnlyTransactionHelpLabel": "À propos des transactions en lecture seule ignorées",
+    "mcpSkipReadOnlyTransactionHelp": "Certaines versions de Doris et de StarRocks rejettent START TRANSACTION READ ONLY. Activez cette option si votre serveur rejette cette instruction.",
+    "mcpSkipReadOnlyTransactionWarning": "Lorsque cette option est activée, MCP ignore la transaction en lecture seule pour les requêtes de lecture. Cette option est sans effet sur les connexions en lecture seule ou en mode lecture seule de MCP. Les requêtes classées comme lectures peuvent modifier les données si le compte dispose de droits d’écriture. Utilisez un compte de base de données dédié en lecture seule.",
     "ssmForwardHint": "Se résout en {{document}} : transfère vers {{host}}:{{port}} via le nœud géré. Modifiez l'adresse cible dans l'onglet Général ; un hôte de bouclage désigne le nœud lui-même.",
     "ssmIamHint": "Nécessite ssm:StartSession sur la cible et sur le document résolu.",
     "ssmNotAvailable": "AWS SSM n'est pas disponible pour ce pilote.",
@@ -2847,6 +2861,7 @@
     "tabCreateTable": "Créer une table",
     "tabSelectAll": "SELECT *",
     "tabSelectFields": "SELECT [champs]",
+    "tabInsert": "INSERT",
     "tabUpdate": "UPDATE",
     "tabDelete": "DELETE",
     "unknownDialect": "Impossible de générer le SQL : le dialecte de base de données de cette connexion est inconnu."
@@ -3036,7 +3051,7 @@
   "whatsNew": {
     "supportTitle": "Bonjour, je suis Andrea, le créateur de Tabularis",
     "supportStarAction": "Ajouter une étoile sur GitHub",
-    "supportDescription": "J’ai créé Tabularis avec un objectif : le garder open source pour toujours. S’il vous est utile, même un petit don sur GitHub Sponsors m’aide à consacrer du temps aux nouvelles fonctionnalités et à l’améliorer pour tout le monde.",
+    "supportDescription": "En soutenant TabularisDB sur GitHub, vous contribuez au financement de nouvelles fonctionnalités et aidez Tabularis à rester open source.",
     "supportThanks": "Merci de faire partie de ce projet !",
     "supportNeverShow": "Ne plus jamais afficher",
     "supportHideError": "Impossible d’enregistrer votre préférence. Veuillez réessayer.",

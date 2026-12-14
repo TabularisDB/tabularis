@@ -46,6 +46,16 @@
     "select": "Pilih"
   },
   "toolbar": {
+    "history": {
+      "where": "Riwayat WHERE",
+      "sort": "Riwayat ORDER BY",
+      "search": "Cari riwayat",
+      "whereEmpty": "Belum ada filter dalam riwayat",
+      "whereNoMatches": "Tidak ada filter yang cocok",
+      "sortEmpty": "Belum ada urutan dalam riwayat",
+      "sortNoMatches": "Tidak ada urutan yang cocok",
+      "clear": "Hapus riwayat"
+    },
     "filterPresets": {
       "menu": "Preset filter",
       "empty": "Belum ada preset tersimpan",
@@ -3069,7 +3079,7 @@
   "whatsNew": {
     "supportTitle": "Halo, saya Andrea, pembuat Tabularis",
     "supportStarAction": "Beri Bintang di GitHub",
-    "supportDescription": "Saya membuat Tabularis dengan satu tujuan: menjaganya tetap open source selamanya. Jika menurut Anda bermanfaat, donasi kecil sekalipun di GitHub Sponsors membantu saya meluangkan waktu untuk fitur baru dan membuatnya lebih baik untuk semua orang.",
+    "supportDescription": "Dengan mendukung TabularisDB di GitHub, Anda membantu mendanai pengembangan fitur baru dan menjaga agar Tabularis tetap menjadi proyek sumber terbuka.",
     "supportThanks": "Terima kasih telah menjadi bagian dari proyek ini!",
     "supportNeverShow": "Jangan tampilkan lagi",
     "supportHideError": "Tidak dapat menyimpan preferensi Anda. Coba lagi.",
