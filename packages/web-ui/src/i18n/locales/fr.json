@@ -46,6 +46,16 @@
     "select": "Sélectionner"
   },
   "toolbar": {
+    "history": {
+      "where": "Historique WHERE",
+      "sort": "Historique ORDER BY",
+      "search": "Rechercher dans l’historique",
+      "whereEmpty": "Aucun filtre dans l’historique",
+      "whereNoMatches": "Aucun filtre correspondant",
+      "sortEmpty": "Aucun tri dans l’historique",
+      "sortNoMatches": "Aucun tri correspondant",
+      "clear": "Effacer l’historique"
+    },
     "filterPresets": {
       "menu": "Préréglages de filtres",
       "empty": "Aucun préréglage enregistré",
@@ -3018,7 +3028,7 @@
   "whatsNew": {
     "supportTitle": "Bonjour, je suis Andrea, le créateur de Tabularis",
     "supportStarAction": "Ajouter une étoile sur GitHub",
-    "supportDescription": "J’ai créé Tabularis avec un objectif : le garder open source pour toujours. S’il vous est utile, même un petit don sur GitHub Sponsors m’aide à consacrer du temps aux nouvelles fonctionnalités et à l’améliorer pour tout le monde.",
+    "supportDescription": "En soutenant TabularisDB sur GitHub, vous contribuez au financement de nouvelles fonctionnalités et aidez Tabularis à rester open source.",
     "supportThanks": "Merci de faire partie de ce projet !",
     "supportNeverShow": "Ne plus jamais afficher",
     "supportHideError": "Impossible d’enregistrer votre préférence. Veuillez réessayer.",
