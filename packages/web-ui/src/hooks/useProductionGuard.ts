@@ -1,6 +1,6 @@
 import {createContext, useCallback, useContext} from 'react';
 import {useDatabase} from './useDatabase';
-import {useDriverManifests} from './useDrivers';
+import {useDriverManifests} from './useDriverManifests';
 import {resolveConnectionCapabilities} from '@/utils/driverCapabilities';
 import {isReadOnlyQuery} from '@/utils/sqlAnalysis';
 import {isTemporaryWriteUnlocked} from '@/utils/writeUnlock';

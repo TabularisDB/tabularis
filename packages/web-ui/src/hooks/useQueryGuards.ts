@@ -1,6 +1,6 @@
 import {useCallback} from 'react';
 import {useDatabase} from './useDatabase';
-import {useDriverManifests} from './useDrivers';
+import {useDriverManifests} from './useDriverManifests';
 import {useDangerousQueryGuard, type PendingDangerousQuery} from './useDangerousQueryGuard';
 import {useProductionGuard} from './useProductionGuard';
 import {resolveConnectionCapabilities} from '@/utils/driverCapabilities';
