@@ -58,6 +58,9 @@ interface Key {
     columns: KeyColumn[];
 }
 
+/** A table by the name and schema the connection lists it under. */
+type TableName = Pick<JoinTable, 'name' | 'schema'>;
+
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /**
@@ -101,10 +104,23 @@ function groupKeys(rows: readonly ForeignKey[]): Key[] {
  * `ref_schema` (MySQL, SQLite, plugins that omit it) is matched by table name
  * alone: MySQL reports none even for a key into another database, so assuming
  * the declaring table's schema would hide such a key.
+ *
+ * Names that differ only by case can be two tables (PostgreSQL's `customers`
+ * and `"Customers"`). When one of `knownTables` carries exactly the name the
+ * key gives, the key points at that table and not at the other. Without one
+ * the match ignores case: SQLite reports the name as the key's declaration
+ * spells it, and a table missing from the loaded list carries the parser's
+ * lowercased name.
  */
-function references(key: Key, table: JoinTable): boolean {
-    if (!sameName(key.refTable, table.name)) return false;
-    return !key.refSchema || !table.schema || sameName(key.refSchema, table.schema);
+function references(key: Key, table: TableName, knownTables: readonly TableName[]): boolean {
+    const inKeySchema = (candidate: TableName): boolean =>
+        !key.refSchema || !candidate.schema || sameName(key.refSchema, candidate.schema);
+
+    if (!sameName(key.refTable, table.name) || !inKeySchema(table)) return false;
+    return (
+        key.refTable === table.name ||
+        !knownTables.some((known) => known.name === key.refTable && inKeySchema(known))
+    );
 }
 
 /**
@@ -132,11 +148,14 @@ function referencedColumns(key: Key, table: JoinTable): string[] | null {
  *
  * Tables are qualified the way the query writes them; column names come from
  * metadata and are quoted for the driver's dialect only when they need it.
+ * `knownTables` are the tables the connection lists: they tell a key's
+ * referenced table from one whose name differs only by case.
  */
 export function buildJoinConditions(
     joined: JoinTable,
     earlier: readonly JoinTable[],
     driver: DriverRef,
+    knownTables: readonly TableName[] = [],
 ): JoinCondition[] {
     const quote = (name: string): string => quoteIdentifierIfNeeded(name, driver);
     const conditions: JoinCondition[] = [];
@@ -144,7 +163,7 @@ export function buildJoinConditions(
 
     const addKeys = (source: JoinTable, target: JoinTable): void => {
         for (const key of groupKeys(source.foreignKeys)) {
-            if (!references(key, target)) continue;
+            if (!references(key, target, knownTables)) continue;
             const refColumns = referencedColumns(key, target);
             if (!refColumns) continue;
 

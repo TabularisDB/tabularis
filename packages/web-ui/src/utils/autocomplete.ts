@@ -1020,7 +1020,7 @@ export const registerSqlAutocomplete = (
                         };
                     }),
                 );
-                joinConditions = buildJoinConditions(joined, earlier, driver);
+                joinConditions = buildJoinConditions(joined, earlier, driver, tables);
             }
             const joinConditionSuggestions = joinConditions.map(({condition, detail}, index) => ({
                 label: condition,
