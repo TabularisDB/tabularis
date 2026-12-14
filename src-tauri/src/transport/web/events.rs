@@ -229,6 +229,7 @@ impl WebEventBus {
             | "connection-lifecycle"
             | "connections:active-changed"
             | "database-dropped"
+            | "schema-changed"
             | "batch-statement-complete"
             | "session-transaction-state"
             | "query-status"

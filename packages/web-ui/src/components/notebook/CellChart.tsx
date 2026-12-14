@@ -44,7 +44,7 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
     const chartTypes: ChartType[] = ['bar', 'line', 'pie'];
 
     return (
-        <div className="flex items-center gap-3 px-3 py-1.5 bg-elevated border-b border-default flex-wrap">
+        <div className="notebook-config flex items-center gap-3 px-3 py-1.5 bg-elevated border-b border-default flex-wrap">
             <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-muted uppercase font-semibold">
                     {t('editor.notebook.chartType')}
@@ -55,6 +55,7 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
                             key={type}
                             type="button"
                             onClick={() => onConfigChange({...config, type})}
+                            aria-pressed={config.type === type}
                             className={`px-1.5 py-0.5 text-[10px] rounded transition-colors ${
                                 config.type === type
                                     ? 'bg-accent-primary/20 text-accent font-semibold'
@@ -83,13 +84,14 @@ function ChartTypeSelector({config, result, onConfigChange}: ChartTypeSelectorPr
                 <span className="text-[10px] text-muted uppercase font-semibold">
                     {t('editor.notebook.chartValues')}
                 </span>
-                <div className="flex gap-1">
+                <div className="flex gap-1 min-w-0 max-w-full overflow-x-auto">
                     {numericCols.map((col) => {
                         const isSelected = config.valueColumns.includes(col);
                         return (
                             <button
                                 key={col}
                                 type="button"
+                                aria-pressed={isSelected}
                                 onClick={() => {
                                     const next = isSelected
                                         ? config.valueColumns.filter((c) => c !== col)
@@ -218,7 +220,7 @@ export function CellChart({result, config, onConfigChange, readOnly = false}: Ce
     if (data.length === 0) return null;
 
     return (
-        <div className="border-t border-default">
+        <div className="min-w-0 max-w-full overflow-x-auto border-t border-default">
             {!readOnly && onConfigChange && (
                 <ChartTypeSelector
                     config={config}

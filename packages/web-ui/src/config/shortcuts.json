@@ -40,6 +40,16 @@
     "overridable": false
   },
   {
+    "id": "run_statement_and_advance",
+    "category": "editor",
+    "defaultMac": "⇧+⌥+Enter",
+    "defaultWin": "Shift+Alt+Enter",
+    "macMatch": {"shiftKey": true, "altKey": true, "key": "Enter"},
+    "winMatch": {"shiftKey": true, "altKey": true, "key": "Enter"},
+    "i18nKey": "settings.shortcuts.runStatementAndAdvance",
+    "overridable": true
+  },
+  {
     "id": "new_tab",
     "category": "editor",
     "defaultMac": "⌘+T",

@@ -48,7 +48,10 @@ Tabularis 是一款开源的桌面 SQL 工作台，内置 3 种数据库驱动�
     <a href="./README.ru.md">Русский</a> ·
     <a href="./README.tl.md">Tagalog</a> ·
     <a href="./README.ko.md">한국어</a> ·
-    <a href="./README.pt-BR.md">Português (Brasil)</a>
+    <a href="./README.pt-BR.md">Português (Brasil)</a> ·
+    <a href="./README.ar.md" lang="ar">العربية</a>
+    <br />
+    应用还支持繁体中文、越南语和印度尼西亚语。
   </sub>
 </p>
 
@@ -58,7 +61,9 @@ Tabularis 是一款开源的桌面 SQL 工作台，内置 3 种数据库驱动�
 <br />
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis 桌面 SQL 工作台，展示查询编辑器和数据表格" />
+  <a href="https://tabularis.dev/overview" title="观看 Tabularis 演示视频">
+    <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis 桌面 SQL 工作台，展示查询编辑器和数据表格" />
+  </a>
 </div>
 
 ## 下载
@@ -71,11 +76,11 @@ sudo snap install tabularis       # Linux
 
 或直接下载安装包：
 
-- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_x64-setup.exe)
+- **Windows:** &nbsp;[![Windows](https://img.shields.io/badge/Windows-Download-blue?logo=windows)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64-setup.exe)
 
-- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_x64.dmg)
+- **macOS:** &nbsp;[![macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple%20Silicon-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_aarch64.dmg)&nbsp;[![macOS (Intel)](https://img.shields.io/badge/macOS-Intel-black?logo=apple)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_x64.dmg)
 
-- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis_0.35.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.35.0/tabularis-0.35.0-1.x86_64.rpm)
+- **Linux:** &nbsp;[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-green?logo=linux)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.AppImage)&nbsp;[![Linux .deb](https://img.shields.io/badge/Linux-.deb-orange?logo=debian)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis_0.36.0_amd64.deb)&nbsp;[![Linux .rpm](https://img.shields.io/badge/Linux-.rpm-red?logo=redhat)](https://github.com/TabularisDB/tabularis/releases/download/v0.36.0/tabularis-0.36.0-1.x86_64.rpm)
 
 应用界面支持英语、意大利语、西班牙语、简体中文、法语、德语、日语、俄语、韩语、他加禄语和巴西葡萄牙语。
 

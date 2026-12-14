@@ -314,6 +314,7 @@ fn merge_config(existing: &mut AppConfig, update: AppConfig) {
         group_sidebar_connections_by_folder,
         sticky_column_headers,
         default_sort_direction,
+        remember_table_layout,
         plugin_shutdown_grace_seconds,
         editor_highlight_invisible_characters,
         editor_render_whitespace,

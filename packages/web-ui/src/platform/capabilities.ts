@@ -210,6 +210,8 @@ export interface PlatformCapabilities {
      * application. The caller decides on which platforms and windows to call it.
      */
     setAppMenu?(sections: readonly AppMenuSectionSpec[]): Promise<void>;
+    /** Shows, restores and focuses the hosting window. */
+    focusCurrentWindow?(): Promise<void>;
     getSystemIsDark(): Promise<boolean>;
     /**
      * Subscribe to operating-system light/dark changes. The listener is also
