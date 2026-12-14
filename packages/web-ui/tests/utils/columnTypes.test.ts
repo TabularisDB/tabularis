@@ -4,6 +4,8 @@ import {
     parseExistingColumnType,
     existingColumnForm,
     buildColumnDefinition,
+    restatesUnknownSridType,
+    isUnknownSridError,
     getRequiredExtensions,
     isEnumType,
     parseEnumValues,
@@ -586,5 +588,71 @@ describe('columnTypes utils', () => {
         it('should accept a Set as input', () => {
             expect(serializeSetMembers(new Set(['music', 'sport']), allowed)).toBe('sport,music');
         });
+    });
+});
+
+describe('parseColumnType', () => {
+    it('keeps the marker that says the reference system could not be read', () => {
+        // The marker stays in the form: the editor shows that the reference
+        // system is unknown instead of a plain point, and refuses to restate
+        // the type.
+        expect(parseColumnType('point SRID unknown', [])).toEqual({
+            type: 'POINT SRID UNKNOWN',
+            length: '',
+        });
+        expect(parseColumnType('point SRID 4326', [])).toEqual({
+            type: 'POINT SRID 4326',
+            length: '',
+        });
+    });
+});
+
+describe('restatesUnknownSridType', () => {
+    it('reports an edit that restates the type of a marked column', () => {
+        // The definition of a column whose reference system could not be read
+        // must not be restated: it would drop the reference system.
+        expect(restatesUnknownSridType('POINT SRID UNKNOWN', 'VARCHAR')).toBe(true);
+        expect(restatesUnknownSridType('POINT SRID UNKNOWN', 'POINT SRID UNKNOWN(10)')).toBe(true);
+    });
+
+    it('reports an edit that leaves the type as it is', () => {
+        expect(restatesUnknownSridType('POINT SRID UNKNOWN', 'POINT SRID UNKNOWN')).toBe(false);
+    });
+
+    it('reports nothing for a column without the marker', () => {
+        // A column whose reference system is known keeps its type: the edit
+        // restates the definition as it is.
+        expect(restatesUnknownSridType('POINT SRID 4326', 'VARCHAR')).toBe(false);
+        expect(restatesUnknownSridType('VARCHAR(255)', 'VARCHAR(10)')).toBe(false);
+    });
+});
+
+describe('buildColumnDefinition', () => {
+    it('keeps the marker in the type of the column', () => {
+        // The backend has to see the marker to know that the definition must
+        // not be restated; it never reaches a statement.
+        const definition = buildColumnDefinition({
+            name: 'p',
+            type: 'POINT SRID UNKNOWN',
+            isNullable: true,
+            isPk: false,
+            isAutoInc: false,
+        });
+        expect(definition.data_type).toBe('POINT SRID UNKNOWN');
+    });
+});
+
+describe('isUnknownSridError', () => {
+    it('finds the code the backend marks the refusal with', () => {
+        expect(
+            isUnknownSridError(
+                'unknown_srid: the reference system of the column could not be read',
+            ),
+        ).toBe(true);
+    });
+
+    it('leaves another error alone', () => {
+        expect(isUnknownSridError('permission denied')).toBe(false);
+        expect(isUnknownSridError('')).toBe(false);
     });
 });

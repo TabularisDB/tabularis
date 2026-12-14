@@ -118,6 +118,30 @@ describe('resultExport', () => {
         );
     });
 
+    it.each(['json', 'ndjson'] as const)(
+        'keeps repeated labels distinct in %s exports',
+        (format) => {
+            const columns = ['id', 'id', 'id_1', 'id', '__proto__'];
+            const rows = [
+                [17, 42, 9, 10, 11],
+                [12, 13, 14, 15],
+            ];
+            const output = formatRowsForExport(rows, columns, format);
+            const decoded =
+                format === 'json'
+                    ? JSON.parse(output)
+                    : output
+                          .trimEnd()
+                          .split('\n')
+                          .map((line) => JSON.parse(line));
+            expect(decoded).toEqual([
+                {id: 17, id_2: 42, id_1: 9, id_3: 10, ['__proto__']: 11},
+                {id: 12, id_2: 13, id_1: 14, id_3: 15, ['__proto__']: null},
+            ]);
+            expect(Object.keys(decoded[0])).toEqual(['id', 'id_2', 'id_1', 'id_3', '__proto__']);
+        },
+    );
+
     it('formats loaded result rows as NDJSON with one JSON object per line and escaped newlines', () => {
         const ndjsonResult: QueryResult = {
             columns: ['id', 'active', 'note', 'meta', 'missing'],

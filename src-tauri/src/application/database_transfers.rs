@@ -9,6 +9,7 @@ use crate::models::{ConnectionParams, Pagination, TableColumn};
 use crate::pool_manager::{get_mysql_pool, get_sqlite_pool};
 use crate::runtime::RuntimeContext;
 use crate::table_transfer::TableTransferRequest;
+use flate2::read::MultiGzDecoder;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -513,7 +514,7 @@ pub async fn import_database(
     if let Some(database) = database.filter(|database| !database.is_empty()) {
         params.database = crate::models::DatabaseSelection::Single(database);
     }
-    let (file_path, is_zip, claimed_upload) = resolve_import_source(runtime, source)?;
+    let (file_path, file_name, claimed_upload) = resolve_import_source(runtime, source)?;
     let runtime_for_task = runtime.clone();
     let connection_for_task = connection_id.clone();
     let task = tokio::spawn(async move {
@@ -522,7 +523,7 @@ pub async fn import_database(
             &runtime_for_task,
             session_id,
             &file_path,
-            is_zip,
+            &file_name,
             &connection_for_task,
             &params,
             &driver,
@@ -1098,31 +1099,53 @@ async fn execute_import(
     runtime: &RuntimeContext,
     session_id: Option<Uuid>,
     file_path: &Path,
-    is_zip: bool,
+    file_name: &str,
     connection_id: &str,
     params: &ConnectionParams,
     driver: &str,
     schema: Option<&str>,
     create_database: bool,
 ) -> Result<(), String> {
+    let drv = crate::drivers::registry::get_driver(driver)
+        .await
+        .ok_or_else(|| format!("Driver {driver} unavailable"))?;
+    let mut archive = detect_import_archive(file_path, file_name)?;
+    // Only a plugin that offers whole-file transfers can take a gzip source
+    // as a file; everything else decompresses it while the statements run.
+    let capabilities = if archive == ImportArchive::Gzip && !drv.manifest().is_builtin {
+        drv.get_database_sql_capabilities(params).await?
+    } else {
+        None
+    };
+    // A plugin may declare a gzip-based native backup format: its own files
+    // reach it untouched, as every other native backup does.
+    if archive == ImportArchive::Gzip && is_native_backup_name(file_name, capabilities.as_ref()) {
+        archive = ImportArchive::None;
+    }
+    // Whole-file import reads a plain SQL path, so a gzip source is extracted
+    // for such a plugin like a zip.
+    let extract_gzip = capabilities.is_some();
     let file = File::open(file_path).map_err(|error| error.to_string())?;
-    let (reader, extracted_sql) = create_sql_reader(file, is_zip, runtime.paths.data_dir())?;
+    let (reader, extracted_sql) =
+        create_sql_reader(file, archive, extract_gzip, runtime.paths.data_dir())?;
     let _extracted_sql = extracted_sql;
     let sql_path = _extracted_sql
         .as_ref()
         .map(|file| file.path.as_path())
         .unwrap_or(file_path);
-    let drv = crate::drivers::registry::get_driver(driver)
-        .await
-        .ok_or_else(|| format!("Driver {driver} unavailable"))?;
-    if let Some(result) = drv
-        .import_database_sql(
+    // A gzip source that is streamed has no plain SQL file to hand over.
+    let streamed_gzip = archive == ImportArchive::Gzip && _extracted_sql.is_none();
+    let whole_file = if streamed_gzip {
+        None
+    } else {
+        drv.import_database_sql(
             params,
             sql_path.to_str().ok_or("Invalid import path")?,
             create_database,
         )
         .await?
-    {
+    };
+    if let Some(result) = whole_file {
         emit_import_complete(runtime, session_id, connection_id, result.statements);
         return Ok(());
     }
@@ -1272,25 +1295,43 @@ fn statement_error(executed: usize, error: impl std::fmt::Display, statement: &s
 struct SqlStatementStream<R: BufRead> {
     reader: R,
     current_statement: String,
-    line_buffer: String,
+    line_buffer: Vec<u8>,
+    /// Bound on one statement, its lines and the comment lines between
+    /// statements: a small compressed upload can decode to a single line of
+    /// any length, which would otherwise be buffered whole.
+    max_statement_bytes: u64,
 }
 
 impl<R: BufRead> SqlStatementStream<R> {
     fn new(reader: R) -> Self {
+        Self::with_limit(reader, super::file_transfers::MAX_FILE_TRANSFER_BYTES)
+    }
+
+    fn with_limit(reader: R, max_statement_bytes: u64) -> Self {
         Self {
             reader,
             current_statement: String::new(),
-            line_buffer: String::new(),
+            line_buffer: Vec::new(),
+            max_statement_bytes,
         }
     }
 
     fn next_statement(&mut self) -> Result<Option<String>, String> {
         loop {
             self.line_buffer.clear();
-            let read = self
-                .reader
-                .read_line(&mut self.line_buffer)
+            let remaining = self
+                .max_statement_bytes
+                .saturating_sub(self.current_statement.len() as u64);
+            let read = (&mut self.reader)
+                .take(remaining.saturating_add(1))
+                .read_until(b'\n', &mut self.line_buffer)
                 .map_err(|error| error.to_string())?;
+            if read as u64 > remaining {
+                return Err(format!(
+                    "A statement or line in the SQL file exceeds the {} byte import limit",
+                    self.max_statement_bytes
+                ));
+            }
             if read == 0 {
                 if self.current_statement.trim().is_empty() {
                     return Ok(None);
@@ -1301,11 +1342,13 @@ impl<R: BufRead> SqlStatementStream<R> {
                         .to_string(),
                 ));
             }
-            let trimmed = self.line_buffer.trim();
+            let line = std::str::from_utf8(&self.line_buffer)
+                .map_err(|_| "stream did not contain valid UTF-8".to_string())?;
+            let trimmed = line.trim();
             if trimmed.starts_with("--") || trimmed.is_empty() {
                 continue;
             }
-            self.current_statement.push_str(&self.line_buffer);
+            self.current_statement.push_str(line);
             if trimmed.ends_with(';') {
                 return Ok(Some(
                     std::mem::take(&mut self.current_statement)
@@ -1317,52 +1360,143 @@ impl<R: BufRead> SqlStatementStream<R> {
     }
 }
 
-fn create_sql_reader(
-    file: File,
-    is_zip: bool,
-    data_dir: &Path,
-) -> Result<(Box<dyn BufRead + Send>, Option<TemporaryFile>), String> {
-    if !is_zip {
-        return Ok((Box::new(BufReader::with_capacity(128 * 1024, file)), None));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImportArchive {
+    None,
+    Zip,
+    Gzip,
+}
+
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// A `.zip` name means a zip archive; a `.gz` name or the gzip magic bytes
+/// mean a gzip-compressed script, whatever the file is called.
+fn detect_import_archive(path: &Path, file_name: &str) -> Result<ImportArchive, String> {
+    let name = file_name.to_ascii_lowercase();
+    if name.ends_with(".zip") {
+        return Ok(ImportArchive::Zip);
     }
-    let mut archive =
-        ZipArchive::new(file).map_err(|error| format!("Failed to open zip: {error}"))?;
-    for index in 0..archive.len() {
-        let zipped = archive.by_index(index).map_err(|error| error.to_string())?;
-        if zipped.name().to_ascii_lowercase().ends_with(".sql") {
-            let directory = data_dir.join("database-import-jobs");
-            create_private_directory(&directory)?;
-            let path = directory.join(format!(".extracted-{}.sql", Uuid::new_v4()));
-            let guard = TemporaryFile::new(path.clone());
-            let mut extracted = File::create(&path).map_err(|error| error.to_string())?;
-            let max_bytes = super::file_transfers::MAX_FILE_TRANSFER_BYTES;
-            let copied = std::io::copy(&mut zipped.take(max_bytes + 1), &mut extracted)
-                .map_err(|error| error.to_string())?;
-            extracted.flush().map_err(|error| error.to_string())?;
-            if copied > max_bytes {
-                return Err(format!(
-                    "Extracted SQL exceeds the {max_bytes} byte import limit"
-                ));
-            }
-            drop(extracted);
-            let reader = File::open(&path).map_err(|error| error.to_string())?;
-            return Ok((
-                Box::new(BufReader::with_capacity(128 * 1024, reader)),
-                Some(guard),
-            ));
+    if name.ends_with(".gz") {
+        return Ok(ImportArchive::Gzip);
+    }
+    let mut magic = [0u8; 2];
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let mut read = 0;
+    while read < magic.len() {
+        match file.read(&mut magic[read..]) {
+            Ok(0) => break,
+            Ok(count) => read += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.to_string()),
         }
     }
-    Err("No .sql file found in zip archive".to_string())
+    Ok(if read == magic.len() && magic == GZIP_MAGIC {
+        ImportArchive::Gzip
+    } else {
+        ImportArchive::None
+    })
+}
+
+fn is_native_backup_name(file_name: &str, capabilities: Option<&DatabaseSqlCapabilities>) -> bool {
+    capabilities
+        .and_then(|capabilities| capabilities.native_backup.as_ref())
+        .and_then(|native| file_extension(&native.extension).ok())
+        .is_some_and(|extension| {
+            file_name
+                .to_ascii_lowercase()
+                .ends_with(&format!(".{}", extension.to_ascii_lowercase()))
+        })
+}
+
+/// Decompresses a gzip stream and names a corrupt or truncated archive as
+/// such, instead of surfacing the decoder's bare I/O error.
+struct GzipSqlReader<R: BufRead> {
+    decoder: MultiGzDecoder<R>,
+}
+
+impl<R: BufRead> Read for GzipSqlReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.decoder.read(buffer).map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("The gzip archive is corrupt or truncated: {error}"),
+            )
+        })
+    }
+}
+
+fn gzip_reader<R: Read>(reader: R) -> GzipSqlReader<BufReader<R>> {
+    GzipSqlReader {
+        decoder: MultiGzDecoder::new(BufReader::with_capacity(128 * 1024, reader)),
+    }
+}
+
+fn create_sql_reader(
+    file: File,
+    archive: ImportArchive,
+    extract_gzip: bool,
+    data_dir: &Path,
+) -> Result<(Box<dyn BufRead + Send>, Option<TemporaryFile>), String> {
+    match archive {
+        ImportArchive::None => Ok((Box::new(BufReader::with_capacity(128 * 1024, file)), None)),
+        ImportArchive::Gzip if !extract_gzip => Ok((
+            Box::new(BufReader::with_capacity(128 * 1024, gzip_reader(file))),
+            None,
+        )),
+        ImportArchive::Gzip => extract_sql(gzip_reader(file), data_dir),
+        ImportArchive::Zip => {
+            let mut archive =
+                ZipArchive::new(file).map_err(|error| format!("Failed to open zip: {error}"))?;
+            for index in 0..archive.len() {
+                let zipped = archive.by_index(index).map_err(|error| error.to_string())?;
+                if zipped.name().to_ascii_lowercase().ends_with(".sql") {
+                    return extract_sql(zipped, data_dir);
+                }
+            }
+            Err("No .sql file found in zip archive".to_string())
+        }
+    }
+}
+
+/// Writes a decompressed script to a private file the guard removes, also
+/// when the archive turns out corrupt halfway through.
+fn extract_sql<R: Read>(
+    source: R,
+    data_dir: &Path,
+) -> Result<(Box<dyn BufRead + Send>, Option<TemporaryFile>), String> {
+    let directory = data_dir.join("database-import-jobs");
+    create_private_directory(&directory)?;
+    let path = directory.join(format!(".extracted-{}.sql", Uuid::new_v4()));
+    let guard = TemporaryFile::new(path.clone());
+    let mut extracted = File::create(&path).map_err(|error| error.to_string())?;
+    let max_bytes = super::file_transfers::MAX_FILE_TRANSFER_BYTES;
+    let copied = std::io::copy(&mut source.take(max_bytes + 1), &mut extracted)
+        .map_err(|error| error.to_string())?;
+    extracted.flush().map_err(|error| error.to_string())?;
+    if copied > max_bytes {
+        return Err(format!(
+            "Extracted SQL exceeds the {max_bytes} byte import limit"
+        ));
+    }
+    drop(extracted);
+    let reader = File::open(&path).map_err(|error| error.to_string())?;
+    Ok((
+        Box::new(BufReader::with_capacity(128 * 1024, reader)),
+        Some(guard),
+    ))
 }
 
 fn resolve_import_source(
     runtime: &RuntimeContext,
     source: ImportSource,
-) -> Result<(PathBuf, bool, Option<ClaimedUpload>), String> {
+) -> Result<(PathBuf, String, Option<ClaimedUpload>), String> {
     match source {
         ImportSource::ServerPath(path) => {
-            let is_zip = has_zip_extension(&path);
-            Ok((path, is_zip, None))
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Ok((path, file_name, None))
         }
         ImportSource::SessionUpload { owner, token } => {
             let claimed = FileTransferStore::new(runtime.paths.data_dir()).claim_upload(
@@ -1370,20 +1504,10 @@ fn resolve_import_source(
                 &token,
                 DATABASE_IMPORT_PURPOSE,
             )?;
-            let is_zip = claimed
-                .metadata()
-                .file_name
-                .to_ascii_lowercase()
-                .ends_with(".zip");
-            Ok((claimed.path().to_path_buf(), is_zip, Some(claimed)))
+            let file_name = claimed.metadata().file_name.clone();
+            Ok((claimed.path().to_path_buf(), file_name, Some(claimed)))
         }
     }
-}
-
-fn has_zip_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
 pub(crate) fn emit_progress<T: Serialize>(

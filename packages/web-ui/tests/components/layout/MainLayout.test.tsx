@@ -107,6 +107,24 @@ describe('MainLayout', () => {
         expect(screen.getAllByTestId('data-file-gate')).toHaveLength(1);
     });
 
+    it('should size the shell to the visible viewport and pad it for safe areas', () => {
+        render(
+            <MemoryRouter>
+                <Routes>
+                    <Route element={<MainLayout />}>
+                        <Route index element={<div>Content</div>} />
+                    </Route>
+                </Routes>
+            </MemoryRouter>,
+        );
+
+        // The shell wraps the main row and ConnectionColorBar, so <main>'s
+        // parent is the inner row, not the shell.
+        const shell = screen.getByRole('main').closest('.h-dvh');
+        expect(shell).toHaveClass('h-dvh', 'safe-area-padding', 'flex-col');
+        expect(shell).not.toHaveClass('h-screen');
+    });
+
     it('should show the production banner only on the connection editor route', () => {
         const {unmount} = render(
             <MemoryRouter initialEntries={['/connections/prod-id/editor']}>

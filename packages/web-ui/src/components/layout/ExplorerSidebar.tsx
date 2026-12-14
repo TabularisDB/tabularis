@@ -347,6 +347,7 @@ export const ExplorerSidebar = ({
         useConnectionLayoutContext();
 
     const [contextMenu, setContextMenu] = useState<{
+        connectionId: string | null;
         x: number;
         y: number;
         type: string;
@@ -656,6 +657,20 @@ export const ExplorerSidebar = ({
             window.removeEventListener(NOTEBOOKS_CHANGED_EVENT, refresh);
         };
     }, [activeConnectionId, client]);
+
+    // DDL run from a SQL console can add a column or index to a table that is
+    // already expanded. The provider reloads the object lists on `schema-changed`;
+    // bumping the version makes expanded tables re-read their columns, keys and
+    // indexes as well (#1787). The sidebar can show several connections, so any
+    // connection's change bumps it: the cost is one metadata re-read per DDL.
+    useEffect(() => {
+        const unlisten = client.subscribe('schema-changed', () => {
+            setSchemaVersion((v) => v + 1);
+        });
+        return () => {
+            unlisten.then((fn) => fn());
+        };
+    }, [client]);
 
     // The Notebooks section only lists the active connection's notebooks, so all
     // actions stay within activeConnectionId.
@@ -1017,7 +1032,15 @@ export const ExplorerSidebar = ({
         data?: ContextMenuData,
     ) => {
         e.preventDefault();
-        setContextMenu({x: e.clientX, y: e.clientY, type, id, label, data});
+        setContextMenu({
+            connectionId: activeConnectionId,
+            x: e.clientX,
+            y: e.clientY,
+            type,
+            id,
+            label,
+            data,
+        });
     };
 
     // "+" on a schema's or database's Routines header; that schema becomes the routine's target.
@@ -1285,6 +1308,48 @@ export const ExplorerSidebar = ({
                 {pinnedTables.map((table) => renderFlatTable(table))}
                 {pinnedViews.map((view) => renderFlatView(view))}
             </SidebarPinnedGroup>
+        );
+    };
+
+    const renderObjectMenuPlugins = () => {
+        if (
+            !activeConnectionId ||
+            !activeDriver ||
+            contextMenu?.connectionId !== activeConnectionId ||
+            (contextMenu.type !== 'view' && contextMenu.type !== 'table')
+        )
+            return null;
+
+        const target =
+            contextMenu.data && 'tableName' in contextMenu.data ? contextMenu.data : null;
+        // Flat multi-database trees pass the clicked database as the schema.
+        // Nested trees supply both qualifiers. Never forward a local file path.
+        const schema = target?.schema ?? activeSchema ?? null;
+        const database =
+            !activeCapabilities || activeCapabilities.file_based || activeCapabilities.folder_based
+                ? null
+                : (target?.database ?? (isMultiDb ? schema : activeDatabaseName)) || null;
+        const context = {
+            connectionId: activeConnectionId,
+            driver: activeDriver,
+            schema,
+            database,
+            objectName: contextMenu.id,
+            onClose: () => setContextMenu(null),
+        };
+        const className = 'border-t border-default mt-1 pt-1';
+        return contextMenu.type === 'view' ? (
+            <SlotAnchor
+                name="explorer.view.context-menu.items"
+                context={{...context, objectType: 'view'}}
+                className={className}
+            />
+        ) : (
+            <SlotAnchor
+                name="explorer.table.context-menu.items"
+                context={{...context, objectType: 'table'}}
+                className={className}
+            />
         );
     };
 
@@ -5277,7 +5342,9 @@ export const ExplorerSidebar = ({
                                                         },
                                                     ]
                     }
-                />
+                >
+                    {renderObjectMenuPlugins()}
+                </ContextMenu>
             )}
 
             {schemaModal && (

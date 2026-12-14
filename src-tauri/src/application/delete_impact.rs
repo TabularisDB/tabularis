@@ -123,7 +123,8 @@ pub async fn check(
     session_id: Option<Uuid>,
     request: DeleteImpactRequest,
 ) -> Result<DeleteImpact, String> {
-    let (driver, params) = super::queries::driver_and_params(
+    // `_admitted` keeps an unlocked read-only grant counted until the check ends.
+    let (driver, params, _admitted) = super::queries::driver_and_params(
         runtime,
         session_id,
         &request.connection_id,
