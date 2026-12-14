@@ -102,3 +102,40 @@ export function getCapabilitiesForDriver(
 ): DriverCapabilities | null {
     return findDriverManifest(driverId, drivers)?.capabilities ?? null;
 }
+
+/**
+ * Resolves a connection's `DriverCapabilities` from live connection data
+ * first, falling back to registered driver manifests by `params.driver`.
+ */
+export function resolveConnectionCapabilities(params: {
+    connectionId: string | null | undefined;
+    connections: ReadonlyArray<{id: string; params?: {driver?: string}}>;
+    connectionDataMap?: Readonly<
+        Record<
+            string,
+            {
+                capabilities?: DriverCapabilities | null;
+                metadata?: {capabilities?: DriverCapabilities | null};
+            }
+        >
+    >;
+    activeConnectionId?: string | null;
+    activeCapabilities?: DriverCapabilities | null;
+    drivers?: PluginManifest[];
+}): DriverCapabilities | null {
+    const {
+        connectionId,
+        connections,
+        connectionDataMap,
+        activeConnectionId,
+        activeCapabilities,
+        drivers,
+    } = params;
+    if (!connectionId) return null;
+    const connData = connectionDataMap?.[connectionId];
+    if (connData?.capabilities) return connData.capabilities;
+    if (connData?.metadata?.capabilities) return connData.metadata.capabilities;
+    if (activeConnectionId === connectionId && activeCapabilities) return activeCapabilities;
+    const driverId = connections.find((c) => c.id === connectionId)?.params?.driver;
+    return driverId && drivers ? getCapabilitiesForDriver(driverId, drivers) : null;
+}
