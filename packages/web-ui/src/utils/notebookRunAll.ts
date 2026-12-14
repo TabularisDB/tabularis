@@ -107,6 +107,12 @@ export function checkNotebookInputs(
     ) {
         return {kind: 'changed'};
     }
+    // A named reference must still name the cell it was planned against: an
+    // alias removed or moved (by Undo, say) during the run blocks it.
+    const rebound = (planned: PlannedCell) =>
+        planned.references.find((ref) => ref.alias && live[ref.cellIndex]?.alias !== ref.alias);
+    const moved = rebound(node);
+    if (moved) return {kind: 'blocked', prerequisite: moved.cellIndex};
     // A move of the executing cell is fine, but moves in the binding chain
     // must not silently bind the same positional reference to another cell.
     const checked = new Set<number>();
@@ -121,7 +127,8 @@ export function checkNotebookInputs(
                 unavailable?.has(index) ||
                 !bound ||
                 bound.isDisabled ||
-                !sameNotebookCellInput(cells[index], bound)
+                !sameNotebookCellInput(cells[index], bound) ||
+                rebound(nodes.get(index)!)
             )
                 return {kind: 'blocked', prerequisite};
             for (const dependency of nodes.get(index)!.prerequisites) pending.push(dependency);

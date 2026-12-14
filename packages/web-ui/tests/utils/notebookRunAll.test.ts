@@ -145,6 +145,51 @@ describe('notebookRunAll', () => {
             });
         });
 
+        it.each([
+            ['keeps', (cells: NotebookCell[]) => cells, ['a', 'b', 'c']],
+            [
+                'removes',
+                ([a, ...rest]: NotebookCell[]) => [{...a, alias: undefined}, ...rest],
+                ['a', 'b'],
+            ],
+            [
+                'moves',
+                ([a, b, c]: NotebookCell[]) => [
+                    {...a, alias: undefined},
+                    {...b, alias: 'sales'},
+                    c,
+                ],
+                ['a', 'b'],
+            ],
+        ] as const)(
+            'checks a named binding before sending when a run %s its alias',
+            async (_, change, expected) => {
+                let live = [
+                    makeCell({id: 'a', alias: 'sales'}),
+                    makeCell({id: 'b', content: 'SELECT 2'}),
+                    makeCell({id: 'c', content: 'SELECT * FROM {{sales}}'}),
+                ];
+                const executed: string[] = [];
+                const result = await executeNotebookPlan(plan(live), {
+                    stopOnError: false,
+                    readCells: () => live,
+                    execute: async ({cell}, _inputs, checkBeforeSend) => {
+                        // Undo or a new alias while the source query is pending.
+                        if (cell.id === 'a') live = change(live);
+                        if (checkBeforeSend()) return {kind: 'changed'};
+                        executed.push(cell.id);
+                        return success;
+                    },
+                });
+                expect(executed).toEqual(expected);
+                expect(result.blocked).toBe(expected.length === 3 ? 0 : 1);
+                if (expected.length < 3)
+                    expect(result.blockedCells).toEqual([
+                        {cellId: 'c', cellIndex: 2, prerequisite: {cellId: 'a', cellIndex: 0}},
+                    ]);
+            },
+        );
+
         it.each([true, false])(
             'blocks all consumers of an unavailable prerequisite (SQL was sent: %s)',
             async (sent) => {
