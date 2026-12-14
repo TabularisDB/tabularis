@@ -2924,7 +2924,25 @@
     "reconnected": "Đã khôi phục kết nối.",
     "reconnectedSessionsReset": "Đã khôi phục kết nối. Các phiên truy vấn đang mở đã được đặt lại và mọi giao dịch chưa commit đã được hoàn tác."
   },
+  "queryBuilder": {
+    "settings": "Cài đặt truy vấn",
+    "restoreMismatch": "Không thể khôi phục SQL đã lưu từ sơ đồ. Chọn “Áp dụng” để thay thế bằng truy vấn của sơ đồ hoặc xóa SQL đã lưu nếu sơ đồ trống.",
+    "addTable": "Thêm bảng",
+    "addFailed": "Không thể tải các cột của bảng.",
+    "joinType": "Kiểu kết nối",
+    "addJoin": "Thêm JOIN",
+    "removeJoin": "Xóa JOIN",
+    "addGrouping": "Thêm nhóm",
+    "removeGrouping": "Xóa nhóm",
+    "addSorting": "Thêm sắp xếp",
+    "removeSorting": "Xóa sắp xếp",
+    "sortDirection": "Chiều sắp xếp",
+    "operator": "Toán tử"
+  },
   "erDiagram": {
+    "zoomIn": "Phóng to",
+    "zoomOut": "Thu nhỏ",
+    "fitView": "Vừa khung sơ đồ",
     "title": "Sơ đồ ER",
     "enterFullscreen": "Toàn màn hình",
     "exitFullscreen": "Thoát toàn màn hình",

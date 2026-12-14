@@ -2918,7 +2918,25 @@
     "reconnected": "Naibalik ang koneksyon.",
     "reconnectedSessionsReset": "Naibalik ang koneksyon. Na-reset ang mga bukas na query session at na-rollback ang anumang hindi pa na-commit na transaksyon."
   },
+  "queryBuilder": {
+    "settings": "Mga setting ng query",
+    "restoreMismatch": "Hindi mabuo muli ng diagram ang naka-save na SQL. Piliin ang “Ilapat” para palitan ito ng query ng diagram o burahin ito kung walang laman ang diagram.",
+    "addTable": "Magdagdag ng talahanayan",
+    "addFailed": "Hindi ma-load ang mga column ng talahanayan.",
+    "joinType": "Uri ng JOIN",
+    "addJoin": "Magdagdag ng JOIN",
+    "removeJoin": "Alisin ang JOIN",
+    "addGrouping": "Magdagdag ng pagpapangkat",
+    "removeGrouping": "Alisin ang pagpapangkat",
+    "addSorting": "Magdagdag ng pag-uuri",
+    "removeSorting": "Alisin ang pag-uuri",
+    "sortDirection": "Direksiyon ng pag-uuri",
+    "operator": "Operator"
+  },
   "erDiagram": {
+    "zoomIn": "Palakihin",
+    "zoomOut": "Paliitin",
+    "fitView": "Pagkasyahin ang diagram",
     "title": "ER Diagram",
     "enterFullscreen": "Fullscreen",
     "exitFullscreen": "Lumabas sa Fullscreen",

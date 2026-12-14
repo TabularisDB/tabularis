@@ -3034,7 +3034,25 @@
     "reconnected": "تمت استعادة الاتصال.",
     "reconnectedSessionsReset": "تمت استعادة الاتصال. أُعيد تعيين جلسات الاستعلام المفتوحة وتم التراجع عن أي معاملة غير مثبَّتة."
   },
+  "queryBuilder": {
+    "settings": "إعدادات الاستعلام",
+    "restoreMismatch": "لا يمكن للمخطط إعادة إنشاء استعلام SQL المحفوظ. سيؤدي اختيار «تطبيق» إلى استبداله باستعلام المخطط أو مسحه إذا كان المخطط فارغًا.",
+    "addTable": "إضافة جدول",
+    "addFailed": "تعذّر تحميل أعمدة الجدول.",
+    "joinType": "نوع الربط",
+    "addJoin": "إضافة ربط",
+    "removeJoin": "إزالة الربط",
+    "addGrouping": "إضافة تجميع",
+    "removeGrouping": "إزالة التجميع",
+    "addSorting": "إضافة فرز",
+    "removeSorting": "إزالة الفرز",
+    "sortDirection": "اتجاه الفرز",
+    "operator": "المعامل"
+  },
   "erDiagram": {
+    "zoomIn": "تكبير",
+    "zoomOut": "تصغير",
+    "fitView": "احتواء المخطط",
     "title": "مخطط الكيانات والعلاقات (ER)",
     "enterFullscreen": "ملء الشاشة",
     "exitFullscreen": "الخروج من ملء الشاشة",

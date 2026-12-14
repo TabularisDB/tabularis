@@ -2956,7 +2956,25 @@
     "reconnected": "Connessione ripristinata.",
     "reconnectedSessionsReset": "Connessione ripristinata. Le sessioni di query aperte sono state reimpostate e ogni transazione non confermata è stata annullata."
   },
+  "queryBuilder": {
+    "settings": "Impostazioni query",
+    "restoreMismatch": "Il diagramma non può ricreare il codice SQL salvato. «Applica» lo sostituisce con la query del diagramma o lo cancella se il diagramma è vuoto.",
+    "addTable": "Aggiungi tabella",
+    "addFailed": "Impossibile caricare le colonne della tabella.",
+    "joinType": "Tipo di JOIN",
+    "addJoin": "Aggiungi JOIN",
+    "removeJoin": "Rimuovi JOIN",
+    "addGrouping": "Aggiungi raggruppamento",
+    "removeGrouping": "Rimuovi raggruppamento",
+    "addSorting": "Aggiungi ordinamento",
+    "removeSorting": "Rimuovi ordinamento",
+    "sortDirection": "Direzione ordinamento",
+    "operator": "Operatore"
+  },
   "erDiagram": {
+    "zoomIn": "Ingrandisci",
+    "zoomOut": "Riduci",
+    "fitView": "Adatta diagramma",
     "title": "Diagramma ER",
     "enterFullscreen": "Schermo Intero",
     "exitFullscreen": "Esci da Schermo Intero",
