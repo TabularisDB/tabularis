@@ -4,6 +4,11 @@ import {getDriverStore, useDriverManifests} from './useDriverManifests';
 import {useSettings} from './useSettings';
 import {useTabularisClient} from './useTabularisClient';
 
+const FALLBACK_DRIVER_COLORS: Record<string, string> = {
+    mysql: '#f97316',
+    sqlite: '#06b6d4',
+};
+
 export {useDriverManifests};
 
 export function useDrivers(): {
@@ -24,11 +29,14 @@ export function useDrivers(): {
     useEffect(() => {
         void driverStore.load();
     }, [driverStore]);
+    const allDrivers = data.allDrivers.map((d) =>
+        d.color || !FALLBACK_DRIVER_COLORS[d.id] ? d : {...d, color: FALLBACK_DRIVER_COLORS[d.id]},
+    );
     const activeExt = settings.activeExternalDrivers;
     // Match the backend: an absent preference enables installed external drivers.
-    const drivers = data.allDrivers.filter(
+    const drivers = allDrivers.filter(
         (driver) =>
             driver.is_builtin === true || activeExt == null || activeExt.includes(driver.id),
     );
-    return {...data, drivers, loading, error, refresh: driverStore.refresh};
+    return {...data, allDrivers, drivers, loading, error, refresh: driverStore.refresh};
 }

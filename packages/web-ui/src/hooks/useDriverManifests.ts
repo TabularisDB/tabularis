@@ -13,7 +13,6 @@ const FALLBACK_DRIVERS: PluginManifest[] = [
         default_port: 3306,
         is_builtin: true,
         default_username: 'root',
-        color: '#f97316',
         icon: 'mysql',
         settings: [
             {
@@ -73,7 +72,6 @@ const FALLBACK_DRIVERS: PluginManifest[] = [
         default_port: null,
         is_builtin: true,
         default_username: '',
-        color: '#06b6d4',
         icon: 'sqlite',
         capabilities: {
             schemas: false,
