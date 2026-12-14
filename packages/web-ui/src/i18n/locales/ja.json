@@ -2494,6 +2494,12 @@
         "changed": "は編集、無効化、または削除されたためスキップされました。"
       },
       "deleteCell": "セルを削除",
+      "deleteCellConfirm": "セル #{{number}} とその出力を削除しますか？",
+      "moreActions": "その他の操作",
+      "saved": "ノートブックを保存しました。",
+      "saveFailed": "ノートブックを保存できませんでした。",
+      "addParameter": "パラメーターを追加",
+      "restoreExecution": "実行 #{{number}} を復元",
       "copySource": "ソースをコピー",
       "copiedSource": "ソースをクリップボードにコピーしました",
       "copySourceFailed": "セルのソースをクリップボードにコピーできませんでした。",
@@ -2918,7 +2924,25 @@
     "reconnected": "接続が復旧しました。",
     "reconnectedSessionsReset": "接続が復旧しました。開いていたクエリセッションはリセットされ、未コミットのトランザクションはロールバックされました。"
   },
+  "queryBuilder": {
+    "settings": "クエリ設定",
+    "restoreMismatch": "この図から保存済みの SQL を復元できません。「適用」を押すと、保存済みの SQL は図から生成したクエリに置き換わります。図が空の場合は SQL が消去されます。",
+    "addTable": "テーブルを追加",
+    "addFailed": "テーブルの列を読み込めませんでした。",
+    "joinType": "結合の種類",
+    "addJoin": "結合を追加",
+    "removeJoin": "結合を削除",
+    "addGrouping": "グループ化を追加",
+    "removeGrouping": "グループ化を削除",
+    "addSorting": "並べ替えを追加",
+    "removeSorting": "並べ替えを削除",
+    "sortDirection": "並べ替えの方向",
+    "operator": "演算子"
+  },
   "erDiagram": {
+    "zoomIn": "拡大",
+    "zoomOut": "縮小",
+    "fitView": "図全体を表示",
     "title": "ER 図",
     "enterFullscreen": "フルスクリーン",
     "exitFullscreen": "フルスクリーンを終了",

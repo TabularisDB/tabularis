@@ -2523,6 +2523,12 @@
         "changed": "a été ignorée car elle a été modifiée, désactivée ou supprimée."
       },
       "deleteCell": "Supprimer la cellule",
+      "deleteCellConfirm": "Supprimer la cellule n° {{number}} et son résultat ?",
+      "moreActions": "Plus d’actions",
+      "saved": "Notebook enregistré.",
+      "saveFailed": "Impossible d’enregistrer le notebook.",
+      "addParameter": "Ajouter un paramètre",
+      "restoreExecution": "Restaurer l’exécution n° {{number}}",
       "copySource": "Copier la source",
       "copiedSource": "Source copiée dans le presse-papiers",
       "copySourceFailed": "Impossible de copier la source de la cellule dans le presse-papiers.",
@@ -2948,7 +2954,25 @@
     "reconnected": "Connexion rétablie.",
     "reconnectedSessionsReset": "Connexion rétablie. Les sessions de requête ouvertes ont été réinitialisées et toute transaction non validée a été annulée."
   },
+  "queryBuilder": {
+    "settings": "Paramètres de la requête",
+    "restoreMismatch": "Le diagramme ne permet pas de restaurer le SQL enregistré. « Appliquer » le remplace par la requête du diagramme ou l’efface si le diagramme est vide.",
+    "addTable": "Ajouter une table",
+    "addFailed": "Impossible de charger les colonnes de la table.",
+    "joinType": "Type de jointure",
+    "addJoin": "Ajouter une jointure",
+    "removeJoin": "Supprimer la jointure",
+    "addGrouping": "Ajouter un regroupement",
+    "removeGrouping": "Supprimer le regroupement",
+    "addSorting": "Ajouter un tri",
+    "removeSorting": "Supprimer le tri",
+    "sortDirection": "Sens du tri",
+    "operator": "Opérateur"
+  },
   "erDiagram": {
+    "zoomIn": "Zoom avant",
+    "zoomOut": "Zoom arrière",
+    "fitView": "Ajuster le diagramme",
     "title": "Diagramme ER",
     "enterFullscreen": "Plein écran",
     "exitFullscreen": "Quitter le plein écran",

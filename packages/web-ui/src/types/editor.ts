@@ -1,5 +1,6 @@
 import type {ForeignKey} from './schema';
 import type {ColumnSource} from './plugins';
+import type {OrderByClause, WhereCondition} from '@/utils/visualQuery';
 import type {GridHistory, PendingOriginalValuesMap} from '@/utils/gridUndo';
 import type {FilterCombinator, StructuredFilter} from '@/utils/filterBar';
 import type {LinkedFileRef} from './linkedFolders';
@@ -99,6 +100,12 @@ import type {Node, Edge} from '@xyflow/react';
 export interface FlowState {
     nodes: Node[];
     edges: Edge[];
+    settings?: {
+        whereConditions: WhereCondition[];
+        orderBy: OrderByClause[];
+        groupBy: string[];
+        limit: string;
+    };
 }
 
 export interface PendingInsertion {

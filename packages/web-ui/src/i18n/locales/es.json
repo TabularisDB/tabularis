@@ -2463,6 +2463,12 @@
         "changed": "se omitió porque se editó, desactivó o eliminó."
       },
       "deleteCell": "Eliminar Celda",
+      "deleteCellConfirm": "¿Eliminar la celda n.º {{number}} y su salida?",
+      "moreActions": "Más acciones",
+      "saved": "Notebook guardado.",
+      "saveFailed": "No se pudo guardar el notebook.",
+      "addParameter": "Añadir parámetro",
+      "restoreExecution": "Restaurar la ejecución n.º {{number}}",
       "copySource": "Copiar código fuente",
       "copiedSource": "Código copiado al portapapeles",
       "copySourceFailed": "No se pudo copiar el código de la celda al portapapeles.",
@@ -2888,7 +2894,25 @@
     "reconnected": "Conexión restablecida.",
     "reconnectedSessionsReset": "Conexión restablecida. Las sesiones de consulta abiertas se reiniciaron y se revirtió cualquier transacción sin confirmar."
   },
+  "queryBuilder": {
+    "settings": "Configuración de la consulta",
+    "restoreMismatch": "El diagrama no puede reproducir el SQL guardado. «Aplicar» lo sustituye por la consulta del diagrama o lo borra si el diagrama está vacío.",
+    "addTable": "Añadir tabla",
+    "addFailed": "No se pudieron cargar las columnas de la tabla.",
+    "joinType": "Tipo de JOIN",
+    "addJoin": "Añadir JOIN",
+    "removeJoin": "Eliminar JOIN",
+    "addGrouping": "Añadir agrupación",
+    "removeGrouping": "Eliminar agrupación",
+    "addSorting": "Añadir ordenación",
+    "removeSorting": "Eliminar ordenación",
+    "sortDirection": "Sentido de ordenación",
+    "operator": "Operador"
+  },
   "erDiagram": {
+    "zoomIn": "Acercar",
+    "zoomOut": "Alejar",
+    "fitView": "Ajustar diagrama",
     "title": "Diagrama ER",
     "enterFullscreen": "Pantalla Completa",
     "exitFullscreen": "Salir de Pantalla Completa",
