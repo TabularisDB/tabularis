@@ -1329,3 +1329,98 @@ fn a_failed_route_keeps_a_hop_another_route_uses() {
     forget(&hop_keys[0]);
     forget("shared-other-route");
 }
+
+#[test]
+fn a_failed_route_keeps_a_hop_while_another_route_is_dialing_its_child() {
+    use std::sync::mpsc;
+
+    let make_params = |db_host: &str| ConnectionParams {
+        driver: "postgres".to_string(),
+        host: Some(db_host.to_string()),
+        port: Some(5432),
+        ssh_enabled: Some(true),
+        ssh_host: Some("race-bastion.internal".to_string()),
+        ssh_port: Some(22),
+        ssh_user: Some("deploy".to_string()),
+        ssh_password: Some("deploy-password".to_string()),
+        ssh_jump_chain: vec![jump_hop("race-outer", "race-outer.internal")],
+        ..ConnectionParams::default()
+    };
+
+    let params1 = make_params("race-db-a.internal");
+    let params2 = make_params("race-db-b.internal");
+    let (target1, proxy1, key1) = ssh_tunnel_route(&params1).unwrap();
+    let (target2, proxy2, key2) = ssh_tunnel_route(&params2).unwrap();
+    let hop_keys = jump_chain_hop_keys(&params1.ssh_jump_chain, "race-bastion.internal", 22, None);
+
+    let (outer_tx, outer_rx) = mpsc::channel();
+    let (route1_at_child_tx, route1_at_child_rx) = mpsc::channel();
+    let (allow_route1_fail_tx, allow_route1_fail_rx) = mpsc::channel();
+    let (route2_at_child_tx, route2_at_child_rx) = mpsc::channel();
+    let (allow_route2_finish_tx, allow_route2_finish_rx) = mpsc::channel();
+
+    let handle1 = std::thread::spawn(move || {
+        let dial = |dial: SshDial<'_>| {
+            if dial.host == "race-outer.internal" {
+                let outer = crate::ssh_tunnel::SshTunnel::russh_for_test(41090, true, None);
+                outer_tx.send(outer.clone()).unwrap();
+                return Ok(outer);
+            }
+            route1_at_child_tx.send(()).unwrap();
+            allow_route1_fail_rx.recv().unwrap();
+            Err("route 1 child failed".to_string())
+        };
+        open_shared_tunnel_with_leases(&key1, || {
+            open_ssh_tunnel_leased(&params1, &target1, proxy1, None, None, &dial)
+        })
+    });
+
+    let outer = outer_rx.recv().unwrap();
+    route1_at_child_rx.recv().unwrap();
+
+    let key2_for_thread = key2.clone();
+    let handle2 = std::thread::spawn(move || {
+        let dial = |dial: SshDial<'_>| {
+            assert_eq!(
+                dial.host, "race-bastion.internal",
+                "second route should reuse cached outer hop"
+            );
+            route2_at_child_tx.send(()).unwrap();
+            allow_route2_finish_rx.recv().unwrap();
+            Ok(crate::ssh_tunnel::SshTunnel::russh_for_test(
+                41091, true, None,
+            ))
+        };
+        open_shared_tunnel_with_leases(&key2_for_thread, || {
+            open_ssh_tunnel_leased(&params2, &target2, proxy2, None, None, &dial)
+        })
+    });
+
+    // Route 2 now holds an in-flight lease on `outer` while paused mid-dial.
+    route2_at_child_rx.recv().unwrap();
+
+    // Fail Route 1 while Route 2 has not yet cached its leaf tunnel.
+    allow_route1_fail_tx.send(()).unwrap();
+    let route1_result = handle1.join().unwrap();
+    assert_eq!(route1_result.err().as_deref(), Some("route 1 child failed"));
+    assert!(
+        outer.is_alive(),
+        "outer hop must stay alive while second route is dialing through it"
+    );
+    assert_eq!(cached_port(&hop_keys[0]), Some(41090));
+
+    // Complete Route 2 and verify lease transfers to the cached leaf.
+    allow_route2_finish_tx.send(()).unwrap();
+    let leaf2 = handle2.join().unwrap().unwrap();
+    assert_eq!(leaf2.local_port, 41091);
+    assert!(outer.is_alive());
+
+    // Discarding Route 2 now stops `outer` too, proving no leaked lease remains.
+    assert!(discard_ssh_tunnel(&TunnelLease {
+        key: key2,
+        generation: leaf2.generation,
+        parent_hops: leaf2.parent_hops,
+    }));
+    assert!(!outer.is_alive());
+    assert_eq!(cached_port(&hop_keys[0]), None);
+}
