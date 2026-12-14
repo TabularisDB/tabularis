@@ -6,6 +6,7 @@ import {isDialect, optionsFor, type DialectInput} from './sqlSplitter';
 import {collectNonCodeSpans} from './sqlSplitter/nonCodeSpans';
 import {resolveSqlSyntax} from './sqlSyntax';
 import {findCellsByAlias} from './notebookAlias';
+import {BUILTIN_DRIVER_IDS} from './connections';
 import {
     booleanLiteralWithStyle,
     declaredBooleanLiterals,
@@ -253,12 +254,14 @@ export interface ResolveVariablesOptions {
  * Whether a named result reference can be expanded for this driver. The CTE is
  * SQL the host writes, so a plugin has to declare a dialect (`sql_dialect` or
  * `sql_syntax.extends`) first, as for other host-written SQL; a bare driver id
- * is a built-in SQL driver. `{{cell_N}}` keeps working everywhere, as before.
+ * (its manifest not read) counts only for the built-in SQL drivers. `{{cell_N}}` keeps working everywhere, as before.
  */
 export function supportsNamedResultReferences(
     driver: string | PluginManifest | DriverCapabilities | null | undefined,
 ): boolean {
-    if (typeof driver !== 'object' || driver === null) return true;
+    if (driver === null || driver === undefined) return true;
+    if (typeof driver === 'string')
+        return (BUILTIN_DRIVER_IDS as readonly string[]).includes(driver);
     const caps = 'capabilities' in driver ? driver.capabilities : driver;
     return isDialect(caps?.sql_syntax?.extends) || isDialect(caps?.sql_dialect);
 }
@@ -292,8 +295,9 @@ export function variableOptionsForDriver(
 /**
  * Whether `sql` uses `name` as a relation, as a whole word in any case. A
  * column qualifier (`cell_1.id`) names the generated CTE itself and is not a
- * clash, and with one an alias (`AS cell_1`, an output column) is not either; a
- * schema-qualified name (`main.cell_1`) is a real table and is. Text
+ * clash, and with one an output column alias (`SELECT n AS cell_1`) is not
+ * either; a table alias (`FROM orders AS cell_1`) or a schema-qualified name
+ * (`main.cell_1`) is a relation and is. Text
  * in string literals and comments is not SQL and does not count; a quoted
  * identifier (`"cell_1"`, `` `cell_1` ``, `[cell_1]`, as the dialect quotes them) does.
  */
@@ -314,8 +318,15 @@ function nameIsUsed(
         const qualifier = /^["`\]]?\s*\./.test(sql.slice(match.index + name.length));
         if (qualifiedTable) return true;
         if (qualifier) qualified = true;
-        else if (/\bAS\s*["`[]?$/i.test(sql.slice(0, match.index))) aliased = true;
-        else return true;
+        else if (/\bAS\s*["`[]?$/i.test(sql.slice(0, match.index))) {
+            // The nearest clause keyword before it tells a column alias from a table alias.
+            const code = [...sql.slice(0, match.index)]
+                .map((ch, i) => (spans.some((s) => s.start <= i && i < s.end) ? ' ' : ch))
+                .join('');
+            const clause = [...code.matchAll(/\b(SELECT|FROM|JOIN)\b/gi)].at(-1)?.[1];
+            if (clause && clause.toUpperCase() !== 'SELECT') return true;
+            aliased = true;
+        } else return true;
     }
     return aliased && !qualified;
 }

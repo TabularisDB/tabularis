@@ -877,12 +877,34 @@ describe('notebookVariables named result aliases', () => {
         expect(
             resolveQueryVariables('SELECT cell_1 . n FROM {{sales}}', cells, sqlite).sql,
         ).toMatch(/^WITH cell_1 AS/);
+        // A table renamed to the name is a relation: the CTE gets another name.
+        expect(
+            resolveQueryVariables(
+                'SELECT cell_1.n FROM orders AS cell_1 CROSS JOIN {{sales}}',
+                cells,
+                sqlite,
+            ).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
+        expect(
+            resolveQueryVariables(
+                'SELECT cell_1.n FROM {{sales}} s JOIN orders AS "cell_1" ON 1 = 1',
+                cells,
+                sqlite,
+            ).sql,
+        ).toMatch(/^WITH cell_1_2 AS/);
         // ...also when an output column carries the same name.
         expect(
             resolveQueryVariables('SELECT cell_1.n AS cell_1 FROM {{cell_1}}', cells, sqlite).sql,
         ).toBe('WITH cell_1 AS (\n  SELECT 10 AS "n"\n)\nSELECT cell_1.n AS cell_1 FROM cell_1');
         expect(
             resolveQueryVariables('SELECT cell_1.n AS "CELL_1" FROM {{sales}}', cells, sqlite).sql,
+        ).toMatch(/^WITH cell_1 AS/);
+        expect(
+            resolveQueryVariables(
+                'SELECT cell_1.n FROM {{cell_1}} JOIN (SELECT 1 AS cell_1) x ON 1 = 1',
+                cells,
+                sqlite,
+            ).sql,
         ).toMatch(/^WITH cell_1 AS/);
         // Without a qualifier, an output column of that name still gets a fresh CTE name.
         expect(
@@ -1054,6 +1076,10 @@ describe('notebookVariables named result aliases', () => {
             } as unknown as DriverCapabilities),
         ).toBe(false);
         expect(supportsNamedResultReferences('mysql')).toBe(true);
+        expect(supportsNamedResultReferences('sqlite')).toBe(true);
+        // A plugin whose manifest could not be read declares nothing.
+        expect(supportsNamedResultReferences('postgres')).toBe(false);
+        expect(supportsNamedResultReferences('duckdb')).toBe(false);
         expect(supportsNamedResultReferences(null)).toBe(true);
     });
 

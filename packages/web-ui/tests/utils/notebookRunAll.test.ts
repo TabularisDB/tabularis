@@ -190,6 +190,34 @@ describe('notebookRunAll', () => {
             },
         );
 
+        it('reports a parameter error before checking named references', async () => {
+            const cells = [makeCell({id: 'a', content: "SELECT '${n}' FROM {{ghost}}"})];
+            const built = buildNotebookExecutionPlan({
+                cells,
+                request: {mode: 'all'},
+                fallbackSchema: 'main',
+                canReuse: () => true,
+                syntax: resolveSqlSyntax({sql_dialect: 'sqlite'}),
+                prepare: (sql) => ({sql, errors: [{kind: 'quoted', name: 'n', reference: '${n}'}]}),
+            });
+            expect(built.kind).toBe('ready');
+            if (built.kind !== 'ready') return;
+            // The caller reports the parameter error without resolving inputs.
+            const execute = vi.fn(async (): Promise<CellRunOutcome> => ({
+                kind: 'failed',
+                error: 'quoted parameter',
+                sent: false,
+            }));
+            const result = await executeNotebookPlan(built.plan, {
+                stopOnError: false,
+                readCells: () => cells,
+                execute,
+            });
+            expect(execute).toHaveBeenCalledOnce();
+            expect(execute.mock.calls[0][0].paramErrors).toHaveLength(1);
+            expect(result).toMatchObject({blocked: 0, failed: 1});
+        });
+
         it.each([true, false])(
             'blocks all consumers of an unavailable prerequisite (SQL was sent: %s)',
             async (sent) => {

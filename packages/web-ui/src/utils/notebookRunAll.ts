@@ -108,9 +108,14 @@ export function checkNotebookInputs(
         return {kind: 'changed'};
     }
     // A named reference must still name the cell it was planned against: an
-    // alias removed or moved (by Undo, say) during the run blocks it.
+    // alias removed or moved (by Undo, say) during the run blocks it. A cell
+    // with a parameter error resolves no inputs and reports that error instead.
     const rebound = (planned: PlannedCell) =>
-        planned.references.find((ref) => ref.alias && live[ref.cellIndex]?.alias !== ref.alias);
+        planned.paramErrors.length
+            ? undefined
+            : planned.references.find(
+                  (ref) => ref.alias && live[ref.cellIndex]?.alias !== ref.alias,
+              );
     const moved = rebound(node);
     if (moved) return {kind: 'blocked', prerequisite: moved.cellIndex};
     // A move of the executing cell is fine, but moves in the binding chain
