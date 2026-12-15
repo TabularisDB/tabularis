@@ -1,5 +1,5 @@
 import type {ComponentProps} from 'react';
-import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {NotebookCellHeader} from '@/components/notebook/NotebookCellHeader';
 
@@ -89,7 +89,7 @@ describe('NotebookCellHeader copy reference', () => {
         const input = screen.getByRole('textbox');
         fireEvent.change(input, {target: {value: 'draft'}});
 
-        fireEvent.blur(input, {relatedTarget: copyButton()});
+        act(() => copyButton().focus());
         expect(props.onAliasCommit).not.toHaveBeenCalled();
         expect(screen.getByRole('textbox')).toBe(input);
 
@@ -111,11 +111,11 @@ describe('NotebookCellHeader copy reference', () => {
         const input = screen.getByRole('textbox');
         fireEvent.change(input, {target: {value: 'draft'}});
 
-        fireEvent.blur(input, {relatedTarget: copyButton()});
+        act(() => copyButton().focus());
         expect(props.onAliasCommit).not.toHaveBeenCalled();
 
         // Tab onward from the button without copying.
-        fireEvent.blur(copyButton(), {relatedTarget: document.body});
+        act(() => copyButton().blur());
         expect(props.onAliasCommit).toHaveBeenCalledWith('draft');
     });
 
@@ -124,6 +124,10 @@ describe('NotebookCellHeader copy reference', () => {
         render(<NotebookCellHeader {...makeProps()} />);
         fireEvent.click(screen.getByRole('button', {name: /alias\.editLabel/}));
         const input = screen.getByRole('textbox');
+
+        // Move focus to the button, as a Tab press would.
+        act(() => copyButton().focus());
+        expect(document.activeElement).toBe(copyButton());
 
         fireEvent.click(copyButton());
 
