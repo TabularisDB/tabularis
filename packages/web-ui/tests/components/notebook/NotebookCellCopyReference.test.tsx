@@ -1,0 +1,97 @@
+import type {ComponentProps} from 'react';
+import {fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {NotebookCellHeader} from '@/components/notebook/NotebookCellHeader';
+
+const writeClipboard = vi.hoisted(() => vi.fn());
+const showToast = vi.hoisted(() => vi.fn());
+
+vi.mock('@/hooks/usePlatformCapabilities', () => ({
+    usePlatformCapabilities: () => ({writeClipboard}),
+}));
+vi.mock('@/hooks/useToast', () => ({
+    useToast: () => ({showToast}),
+}));
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({t: (key: string) => key}),
+}));
+vi.mock('@/components/notebook/CellNameAiButton', () => ({
+    CellNameAiButton: () => null,
+}));
+
+const NAME = 'editor.notebook.alias.copyReference';
+
+function makeProps(): ComponentProps<typeof NotebookCellHeader> {
+    return {
+        cellType: 'sql',
+        index: 0,
+        totalCells: 2,
+        onMoveUp: vi.fn(),
+        onMoveDown: vi.fn(),
+        onDelete: vi.fn(),
+        onToggleCollapse: vi.fn(),
+        onNameChange: vi.fn(),
+        onAliasCommit: vi.fn(() => ({ok: true as const, alias: 'draft'})),
+        cellName: 'Revenue report',
+        cellAlias: 'monthly_sales',
+        cellContent: 'SELECT 1',
+    };
+}
+
+function copyButton() {
+    return screen.getByRole('button', {name: NAME});
+}
+
+describe('NotebookCellHeader copy reference', () => {
+    beforeEach(() => {
+        writeClipboard.mockReset().mockResolvedValue(undefined);
+        showToast.mockReset();
+    });
+
+    it('copies the alias reference, not the display name', async () => {
+        const props = makeProps();
+        render(<NotebookCellHeader {...props} />);
+
+        fireEvent.click(copyButton());
+
+        await waitFor(() => expect(writeClipboard).toHaveBeenCalledWith('{{monthly_sales}}'));
+        expect(showToast).toHaveBeenCalledWith('editor.notebook.alias.copiedReference', {
+            kind: 'success',
+        });
+        expect(props.onAliasCommit).not.toHaveBeenCalled();
+        expect(props.onNameChange).not.toHaveBeenCalled();
+    });
+
+    it('is hidden without an alias or on a Markdown cell', () => {
+        const {rerender} = render(<NotebookCellHeader {...makeProps()} cellAlias={undefined} />);
+        expect(screen.queryByRole('button', {name: NAME})).toBeNull();
+
+        rerender(<NotebookCellHeader {...makeProps()} cellType="markdown" />);
+        expect(screen.queryByRole('button', {name: NAME})).toBeNull();
+    });
+
+    it('copies the committed alias and keeps focus while the alias is being edited', async () => {
+        render(<NotebookCellHeader {...makeProps()} />);
+        fireEvent.click(screen.getByRole('button', {name: /alias\.editLabel/}));
+        fireEvent.change(screen.getByRole('textbox'), {target: {value: 'draft'}});
+
+        // false means the default (moving focus, which would commit) was prevented.
+        expect(fireEvent.mouseDown(copyButton())).toBe(false);
+        fireEvent.click(copyButton());
+
+        await waitFor(() => expect(writeClipboard).toHaveBeenCalledWith('{{monthly_sales}}'));
+    });
+
+    it('reports a clipboard failure', async () => {
+        writeClipboard.mockRejectedValueOnce(new Error('denied'));
+        render(<NotebookCellHeader {...makeProps()} />);
+
+        fireEvent.click(copyButton());
+
+        await waitFor(() =>
+            expect(showToast).toHaveBeenCalledWith('editor.notebook.alias.copyReferenceFailed', {
+                kind: 'error',
+            }),
+        );
+    });
+});

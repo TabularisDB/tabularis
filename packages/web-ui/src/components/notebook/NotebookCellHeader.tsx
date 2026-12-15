@@ -27,6 +27,7 @@ import type {NotebookCellType} from '@/types/notebook';
 import type {AliasChangeCheck} from '@/utils/notebookAlias';
 import {CellNameAiButton} from './CellNameAiButton';
 import {CellAliasEditor} from './CellAliasEditor';
+import {aliasReference} from '@/utils/notebookAlias';
 import {useEscapeKey} from '@/hooks/useEscapeKey';
 import {useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
@@ -221,6 +222,17 @@ export function NotebookCellHeader({
         }
     }, [cellContent, platform, showToast, t]);
 
+    const copyReference = useCallback(async () => {
+        if (!cellAlias) return;
+
+        try {
+            await platform.writeClipboard(aliasReference(cellAlias));
+            showToast(t('editor.notebook.alias.copiedReference'), {kind: 'success'});
+        } catch {
+            showToast(t('editor.notebook.alias.copyReferenceFailed'), {kind: 'error'});
+        }
+    }, [cellAlias, platform, showToast, t]);
+
     const updateDbDropdownPosition = useCallback(() => {
         if (dbButtonRef.current) {
             const rect = dbButtonRef.current.getBoundingClientRect();
@@ -321,6 +333,19 @@ export function NotebookCellHeader({
                 )}
                 {cellType === 'sql' && onAliasCommit && (
                     <CellAliasEditor alias={cellAlias} onCommit={onAliasCommit} />
+                )}
+                {cellType === 'sql' && cellAlias && (
+                    <button
+                        type="button"
+                        // Keeps focus in an open alias editor, so copying does not commit its draft.
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => void copyReference()}
+                        className="p-0.5 text-muted hover:text-primary transition-colors rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        title={t('editor.notebook.alias.copyReference')}
+                        aria-label={t('editor.notebook.alias.copyReference')}
+                    >
+                        <Copy size={10} />
+                    </button>
                 )}
                 {cellContent && (
                     <CellNameAiButton content={cellContent} onNameGenerated={onNameChange} />
