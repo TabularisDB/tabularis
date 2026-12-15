@@ -18,8 +18,8 @@ use crate::drivers::driver_trait::{CopyInsertOutcome, CopyRows};
 use crate::models::{
     AiSchemaContext, BatchStatementResult, ColumnDefinition, ConnectionParams, DataTypeInfo,
     DatabaseSelection, DbPrivilegeCatalog, DbUserInfo, ExplainQueryOutput, ForeignKey, Index,
-    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, ServerSession, TableColumn,
-    TableInfo, TableSchema, TriggerInfo, ViewInfo,
+    QueryResult, RawExplainOutput, RoutineInfo, RoutineParameter, ServerSession,
+    ServerSessionWaitsResult, TableColumn, TableInfo, TableSchema, TriggerInfo, ViewInfo,
 };
 use crate::plugins::connection_metadata::{ConnectionMetadataCache, ConnectionMetadataOverrides};
 use crate::plugins::rpc::{
@@ -2195,6 +2195,23 @@ impl DatabaseDriver for RpcDriver {
             .process
             .call(
                 "list_server_sessions",
+                json!({ "params": self.with_primary_database(params) }),
+            )
+            .await?;
+        serde_json::from_value(res).map_err(|e| e.to_string())
+    }
+
+    async fn list_server_session_waits(
+        &self,
+        params: &ConnectionParams,
+    ) -> Result<ServerSessionWaitsResult, String> {
+        if !self.manifest.capabilities.server_session_blocking_chains {
+            return Ok(ServerSessionWaitsResult::unsupported());
+        }
+        let res = self
+            .process
+            .call(
+                "list_server_session_waits",
                 json!({ "params": self.with_primary_database(params) }),
             )
             .await?;

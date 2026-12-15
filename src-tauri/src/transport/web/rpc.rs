@@ -453,6 +453,7 @@ enum DatabaseObjectRpcCommand {
     SetDbUserPassword,
     ApplyDbUserPrivileges,
     ListServerSessions,
+    ListServerSessionWaits,
     CancelServerSession,
     TerminateServerSession,
 }
@@ -2851,6 +2852,7 @@ impl DatabaseObjectRpcCommand {
             "set_db_user_password" => Self::SetDbUserPassword,
             "apply_db_user_privileges" => Self::ApplyDbUserPrivileges,
             "list_server_sessions" => Self::ListServerSessions,
+            "list_server_session_waits" => Self::ListServerSessionWaits,
             "cancel_server_session" => Self::CancelServerSession,
             "terminate_server_session" => Self::TerminateServerSession,
             _ => return None,
@@ -4313,6 +4315,12 @@ fn decode_database_object_command(
         DatabaseObjectRpcCommand::ListServerSessions => {
             let request: ConnectionIdRequest = decode_payload(body)?;
             DatabaseObjectCommand::ListServerSessions {
+                connection_id: request.connection_id,
+            }
+        }
+        DatabaseObjectRpcCommand::ListServerSessionWaits => {
+            let request: ConnectionIdRequest = decode_payload(body)?;
+            DatabaseObjectCommand::ListServerSessionWaits {
                 connection_id: request.connection_id,
             }
         }

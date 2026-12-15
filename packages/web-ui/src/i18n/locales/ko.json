@@ -4129,7 +4129,8 @@
       "state": "상태",
       "duration": "지속 시간",
       "statement": "현재 구문",
-      "actions": "작업"
+      "actions": "작업",
+      "blocking": "Blocking"
     },
     "queryModal": {
       "title": "세션 #{{id}} — 현재 구문"
@@ -4141,6 +4142,26 @@
     "confirmTerminate": {
       "title": "서버 세션을 종료할까요?",
       "message": "세션 #{{id}}(사용자: {{user}})을 종료할까요? 현재 쿼리와 연결이 강제로 닫힙니다."
+    },
+    "blocking": {
+      "sectionLabel": "Blocking chain",
+      "chainTitle": "Blocking chain",
+      "upstreamGroupLabel": "Upstream blocking sessions",
+      "headLabel": "Head:",
+      "headTag": "head",
+      "cycleBadge": "Cycle",
+      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "missingSession": "not visible",
+      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "blockingSessionsLabel": "Blocking:",
+      "waitingOnSingle": "Waiting on #{{id}}",
+      "waitingOnMultiple": "Waiting on {{count}}",
+      "blockingCount": "Blocking {{count}}",
+      "inspectSession": "Inspect session #{{id}}",
+      "noActiveStatement": "No active statement reported for this session.",
+      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
+      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
+      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
     }
   }
 }

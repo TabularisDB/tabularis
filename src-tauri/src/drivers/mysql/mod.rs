@@ -2584,6 +2584,7 @@ impl MysqlDriver {
                     triggers: true,
                     user_management: true,
                     server_sessions: true,
+                    server_session_blocking_chains: true,
                     supports_ssl: true,
                     unix_socket: true,
                     sql_dialect: Some(SqlDialect::Mysql),
@@ -2933,6 +2934,13 @@ impl DatabaseDriver for MysqlDriver {
         params: &crate::models::ConnectionParams,
     ) -> Result<Vec<crate::models::ServerSession>, String> {
         sessions::list_server_sessions(params).await
+    }
+
+    async fn list_server_session_waits(
+        &self,
+        params: &crate::models::ConnectionParams,
+    ) -> Result<crate::models::ServerSessionWaitsResult, String> {
+        sessions::list_server_session_waits(params).await
     }
 
     async fn cancel_server_session(

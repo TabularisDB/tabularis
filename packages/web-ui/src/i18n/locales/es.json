@@ -4115,7 +4115,8 @@
       "state": "Estado",
       "duration": "Duración",
       "statement": "Sentencia actual",
-      "actions": "Acciones"
+      "actions": "Acciones",
+      "blocking": "Bloqueo"
     },
     "queryModal": {
       "title": "Sesión #{{id}} — Sentencia actual"
@@ -4127,6 +4128,26 @@
     "confirmTerminate": {
       "title": "¿Finalizar sesión del servidor?",
       "message": "¿Finalizar la sesión #{{id}} (usuario: {{user}})? Su consulta actual y conexión se cerrarán a la fuerza."
+    },
+    "blocking": {
+      "sectionLabel": "Cadena de bloqueo",
+      "chainTitle": "Cadena de bloqueo",
+      "upstreamGroupLabel": "Upstream blocking sessions",
+      "headLabel": "Cabeza:",
+      "headTag": "cabeza",
+      "cycleBadge": "Ciclo",
+      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "missingSession": "no visible",
+      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "blockingSessionsLabel": "Bloqueando:",
+      "waitingOnSingle": "Esperando a #{{id}}",
+      "waitingOnMultiple": "Esperando a {{count}}",
+      "blockingCount": "Bloqueando {{count}}",
+      "inspectSession": "Inspeccionar sesión #{{id}}",
+      "noActiveStatement": "No hay ninguna sentencia activa reportada para esta sesión.",
+      "unsupportedNotice": "Este controlador no admite el seguimiento de cadenas de bloqueo.",
+      "insufficientPrivilegesNotice": "Los metadatos de cadenas de bloqueo no están disponibles con los privilegios actuales.",
+      "unavailableNotice": "Los metadatos de cadenas de bloqueo no están disponibles actualmente en este servidor."
     }
   }
 }

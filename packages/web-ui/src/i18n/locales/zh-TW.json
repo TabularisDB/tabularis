@@ -4197,7 +4197,8 @@
             "state": "狀態",
             "duration": "持續時間",
             "statement": "目前陳述式",
-            "actions": "操作"
+            "actions": "操作",
+            "blocking": "封鎖"
         },
         "queryModal": {
             "title": "工作階段 #{{id}} — 目前陳述式"
@@ -4209,6 +4210,27 @@
         "confirmTerminate": {
             "title": "終止伺服器工作階段？",
             "message": "終止工作階段 #{{id}}（使用者：{{user}}）？其目前的查詢與連線將被強制關閉。"
+        },
+        "blocking": {
+            "sectionTitle": "封鎖鏈",
+            "headBadge": "封鎖源頭",
+            "waitingBadge": "等待 #{{id}}",
+            "waitingMultipleBadge": "等待 {{count}} 個工作階段",
+            "blockingCountBadge": "封鎖 {{count}} 個",
+            "waitingOnLabel": "等待中",
+            "blockedByLabel": "受封鎖於",
+            "blockingLabel": "正在封鎖",
+            "chainLabel": "上游封鎖鏈",
+            "jumpToHead": "跳至源頭 #{{id}}",
+            "jumpToSession": "檢查工作階段 #{{id}}",
+            "cycleWarning": "偵測到循環等待關係；沒有單一封鎖源頭。",
+            "missingSession": "目前快照中未列出工作階段 #{{id}}。",
+            "missingBadge": "快照中未列出",
+            "noBlocking": "此工作階段沒有處於等待狀態，也沒有封鎖其他工作階段。",
+            "unsupported": "此驅動程式尚未支援封鎖鏈追蹤。",
+            "insufficientPrivileges": "權限不足，無法讀取鎖定等待中繼資料。",
+            "unavailable": "此伺服器無法取得鎖定等待中繼資料。",
+            "metadataTitle": "工作階段詳細資訊"
         }
     },
     "testRows": {

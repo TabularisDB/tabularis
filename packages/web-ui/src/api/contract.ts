@@ -504,6 +504,23 @@ export interface ServerSession {
     is_current: boolean;
 }
 
+export type BlockingWaitsStatus =
+    | 'available'
+    | 'unsupported'
+    | 'insufficient_privileges'
+    | 'unavailable';
+
+export interface ServerSessionWait {
+    waiting_session_id: string;
+    blocking_session_id: string;
+}
+
+export interface ServerSessionWaitsResult {
+    status: BlockingWaitsStatus;
+    waits: ServerSessionWait[];
+    message?: string | null;
+}
+
 export interface DbPrivilegeCatalog {
     database: string[];
     global: string[];
@@ -1391,6 +1408,11 @@ export interface CommandMap {
         'sensitive'
     >;
     list_server_sessions: CommandDefinition<ConnectionIdRequest, ServerSession[], 'session'>;
+    list_server_session_waits: CommandDefinition<
+        ConnectionIdRequest,
+        ServerSessionWaitsResult,
+        'session'
+    >;
     cancel_server_session: CommandDefinition<
         ConnectionIdRequest & {sessionId: string},
         void,

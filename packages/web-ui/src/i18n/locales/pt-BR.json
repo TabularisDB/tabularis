@@ -4322,7 +4322,8 @@
       "state": "Estado",
       "duration": "Duração",
       "statement": "Instrução atual",
-      "actions": "Ações"
+      "actions": "Ações",
+      "blocking": "Bloqueio"
     },
     "queryModal": {
       "title": "Sessão #{{id}} — Instrução atual"
@@ -4334,6 +4335,26 @@
     "confirmTerminate": {
       "title": "Encerrar sessão do servidor?",
       "message": "Encerrar a sessão #{{id}} (usuário: {{user}})? A consulta atual e a conexão serão fechadas à força."
+    },
+    "blocking": {
+      "sectionLabel": "Cadeia de bloqueio",
+      "chainTitle": "Cadeia de bloqueio",
+      "upstreamGroupLabel": "Upstream blocking sessions",
+      "headLabel": "Origem:",
+      "headTag": "origem",
+      "cycleBadge": "Ciclo",
+      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "missingSession": "não visível",
+      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "blockingSessionsLabel": "Bloqueando:",
+      "waitingOnSingle": "Aguardando #{{id}}",
+      "waitingOnMultiple": "Aguardando {{count}}",
+      "blockingCount": "Bloqueando {{count}}",
+      "inspectSession": "Inspecionar sessão #{{id}}",
+      "noActiveStatement": "Nenhuma instrução ativa relatada para esta sessão.",
+      "unsupportedNotice": "O rastreamento de cadeias de bloqueio não é suportado por este driver.",
+      "insufficientPrivilegesNotice": "Os metadados de cadeias de bloqueio não estão disponíveis com os privilégios atuais.",
+      "unavailableNotice": "Os metadados de cadeias de bloqueio não estão disponíveis neste servidor."
     }
   }
 }

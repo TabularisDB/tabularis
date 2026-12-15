@@ -4257,7 +4257,8 @@
       "state": "État",
       "duration": "Durée",
       "statement": "Instruction actuelle",
-      "actions": "Actions"
+      "actions": "Actions",
+      "blocking": "Blocage"
     },
     "queryModal": {
       "title": "Session #{{id}} — Instruction actuelle"
@@ -4269,6 +4270,26 @@
     "confirmTerminate": {
       "title": "Terminer la session serveur ?",
       "message": "Terminer la session #{{id}} (utilisateur : {{user}}) ? Sa requête en cours et sa connexion seront fermées de force."
+    },
+    "blocking": {
+      "sectionLabel": "Chaîne de blocage",
+      "chainTitle": "Chaîne de blocage",
+      "upstreamGroupLabel": "Upstream blocking sessions",
+      "headLabel": "Tête :",
+      "headTag": "tête",
+      "cycleBadge": "Cycle",
+      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "missingSession": "non visible",
+      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "blockingSessionsLabel": "Bloque :",
+      "waitingOnSingle": "En attente de #{{id}}",
+      "waitingOnMultiple": "En attente de {{count}}",
+      "blockingCount": "Bloque {{count}}",
+      "inspectSession": "Inspecter la session #{{id}}",
+      "noActiveStatement": "Aucune requête active signalée pour cette session.",
+      "unsupportedNotice": "Le suivi des chaînes de blocage n'est pas pris en charge par ce pilote.",
+      "insufficientPrivilegesNotice": "Les métadonnées de blocage ne sont pas disponibles avec les privilèges actuels.",
+      "unavailableNotice": "Les métadonnées de blocage ne sont actuellement pas disponibles sur ce serveur."
     }
   }
 }

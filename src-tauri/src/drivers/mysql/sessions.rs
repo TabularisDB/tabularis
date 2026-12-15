@@ -1,9 +1,12 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use sqlx::{Connection as _, Executor as _, MySqlConnection};
 
-use crate::models::{ConnectionParams, ServerSession};
+use crate::models::{
+    BlockingWaitsStatus, ConnectionParams, ServerSession, ServerSessionWait,
+    ServerSessionWaitsResult,
+};
 use crate::pool_manager::{get_mysql_pool, mysql_pool_session_ids, remove_mysql_pool_session_ids};
 
 use super::helpers::{mysql_row_str, mysql_row_str_opt};
@@ -25,6 +28,24 @@ pub(super) const PROCESSLIST_SQL: &str = "SELECT CAST(ID AS CHAR) AS id, \
     FROM information_schema.PROCESSLIST \
     WHERE ID <> CONNECTION_ID() \
     ORDER BY TIME DESC, ID ASC";
+
+/// MySQL 8.0+ wait relationships via `performance_schema.data_lock_waits`.
+pub(super) const PERFORMANCE_SCHEMA_WAITS_SQL: &str = "SELECT \
+    CAST(rt.PROCESSLIST_ID AS CHAR) AS waiting_id, \
+    CAST(bt.PROCESSLIST_ID AS CHAR) AS blocking_id \
+    FROM performance_schema.data_lock_waits dlw \
+    JOIN performance_schema.threads rt ON rt.THREAD_ID = dlw.REQUESTING_THREAD_ID \
+    JOIN performance_schema.threads bt ON bt.THREAD_ID = dlw.BLOCKING_THREAD_ID \
+    WHERE rt.PROCESSLIST_ID IS NOT NULL AND bt.PROCESSLIST_ID IS NOT NULL";
+
+/// MySQL 5.7 / MariaDB fallback via `information_schema.INNODB_LOCK_WAITS`.
+pub(super) const INNODB_LOCK_WAITS_SQL: &str = "SELECT \
+    CAST(r.trx_mysql_thread_id AS CHAR) AS waiting_id, \
+    CAST(b.trx_mysql_thread_id AS CHAR) AS blocking_id \
+    FROM information_schema.INNODB_LOCK_WAITS w \
+    JOIN information_schema.INNODB_TRX r ON r.trx_id = w.requesting_trx_id \
+    JOIN information_schema.INNODB_TRX b ON b.trx_id = w.blocking_trx_id \
+    WHERE r.trx_mysql_thread_id IS NOT NULL AND b.trx_mysql_thread_id IS NOT NULL";
 
 pub(super) fn parse_mysql_session_id(value: &str) -> Result<u64, String> {
     let trimmed = value.trim();
@@ -310,4 +331,178 @@ pub async fn terminate_server_session(
 ) -> Result<(), String> {
     let id = parse_mysql_session_id(session_id)?;
     execute_kill(params, format!("KILL CONNECTION {id}")).await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WaitQueryFailure {
+    InsufficientPrivileges,
+    MissingMetadata,
+    Other,
+}
+
+pub(super) fn classify_mysql_wait_error_code(
+    code: Option<&str>,
+    message: &str,
+) -> WaitQueryFailure {
+    if let Some(code) = code {
+        if matches!(code, "1142" | "1044" | "1227" | "42000") {
+            let lower = message.to_ascii_lowercase();
+            if code != "42000"
+                || lower.contains("command denied")
+                || lower.contains("access denied")
+                || lower.contains("privilege")
+            {
+                return WaitQueryFailure::InsufficientPrivileges;
+            }
+        }
+        if matches!(code, "1109" | "1146" | "1049" | "42S02") {
+            return WaitQueryFailure::MissingMetadata;
+        }
+    }
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("command denied")
+        || lower.contains("access denied")
+        || lower.contains("insufficient privilege")
+    {
+        WaitQueryFailure::InsufficientPrivileges
+    } else if lower.contains("doesn't exist")
+        || lower.contains("unknown table")
+        || lower.contains("unknown database")
+    {
+        WaitQueryFailure::MissingMetadata
+    } else {
+        WaitQueryFailure::Other
+    }
+}
+
+fn classify_sqlx_wait_error(err: &sqlx::Error) -> WaitQueryFailure {
+    match err {
+        sqlx::Error::Database(db_err) => {
+            classify_mysql_wait_error_code(db_err.code().as_deref(), db_err.message())
+        }
+        other => classify_mysql_wait_error_code(None, &other.to_string()),
+    }
+}
+
+/// Normalize reported wait pairs: keep only valid non-observer, non-self MySQL
+/// session IDs, deduplicated and ordered deterministically.
+pub(super) fn finalize_waits(
+    pairs: Vec<(String, String)>,
+    observer_id: u64,
+) -> Vec<ServerSessionWait> {
+    let mut unique: BTreeSet<(u64, u64)> = BTreeSet::new();
+    for (waiting_raw, blocking_raw) in pairs {
+        let Ok(waiting) = parse_mysql_session_id(&waiting_raw) else {
+            continue;
+        };
+        let Ok(blocking) = parse_mysql_session_id(&blocking_raw) else {
+            continue;
+        };
+        if waiting == blocking || waiting == observer_id || blocking == observer_id {
+            continue;
+        }
+        unique.insert((waiting, blocking));
+    }
+    unique
+        .into_iter()
+        .map(|(waiting, blocking)| ServerSessionWait {
+            waiting_session_id: waiting.to_string(),
+            blocking_session_id: blocking.to_string(),
+        })
+        .collect()
+}
+
+pub async fn list_server_session_waits(
+    params: &ConnectionParams,
+) -> Result<ServerSessionWaitsResult, String> {
+    let mut conn = connect_management(params).await?;
+    let observer_id = u64::from(conn.handshake_connection_id());
+
+    let primary = tokio::time::timeout(
+        SESSION_OP_TIMEOUT,
+        conn.fetch_all(sqlx::raw_sql(PERFORMANCE_SCHEMA_WAITS_SQL)),
+    )
+    .await;
+
+    let result = match primary {
+        Err(_) => Ok(ServerSessionWaitsResult::unavailable(Some(
+            "Timed out reading MySQL lock wait metadata".to_string(),
+        ))),
+        Ok(Ok(rows)) => {
+            let pairs = rows
+                .iter()
+                .map(|row| (mysql_row_str(row, 0), mysql_row_str(row, 1)))
+                .collect();
+            Ok(ServerSessionWaitsResult::available(finalize_waits(
+                pairs,
+                observer_id,
+            )))
+        }
+        Ok(Err(primary_err)) => match classify_sqlx_wait_error(&primary_err) {
+            WaitQueryFailure::InsufficientPrivileges => {
+                // On servers where performance_schema is inaccessible, try legacy
+                // INNODB_LOCK_WAITS; if that is also denied or absent, report privilege denial.
+                match tokio::time::timeout(
+                    SESSION_OP_TIMEOUT,
+                    conn.fetch_all(sqlx::raw_sql(INNODB_LOCK_WAITS_SQL)),
+                )
+                .await
+                {
+                    Ok(Ok(rows)) => {
+                        let pairs = rows
+                            .iter()
+                            .map(|row| (mysql_row_str(row, 0), mysql_row_str(row, 1)))
+                            .collect();
+                        Ok(ServerSessionWaitsResult::available(finalize_waits(
+                            pairs,
+                            observer_id,
+                        )))
+                    }
+                    _ => Ok(ServerSessionWaitsResult::insufficient_privileges(Some(
+                        primary_err.to_string(),
+                    ))),
+                }
+            }
+            WaitQueryFailure::MissingMetadata => {
+                match tokio::time::timeout(
+                    SESSION_OP_TIMEOUT,
+                    conn.fetch_all(sqlx::raw_sql(INNODB_LOCK_WAITS_SQL)),
+                )
+                .await
+                {
+                    Err(_) => Ok(ServerSessionWaitsResult::unavailable(Some(
+                        "Timed out reading MySQL lock wait metadata".to_string(),
+                    ))),
+                    Ok(Ok(rows)) => {
+                        let pairs = rows
+                            .iter()
+                            .map(|row| (mysql_row_str(row, 0), mysql_row_str(row, 1)))
+                            .collect();
+                        Ok(ServerSessionWaitsResult::available(finalize_waits(
+                            pairs,
+                            observer_id,
+                        )))
+                    }
+                    Ok(Err(fallback_err)) => match classify_sqlx_wait_error(&fallback_err) {
+                        WaitQueryFailure::InsufficientPrivileges => {
+                            Ok(ServerSessionWaitsResult::insufficient_privileges(Some(
+                                fallback_err.to_string(),
+                            )))
+                        }
+                        WaitQueryFailure::MissingMetadata | WaitQueryFailure::Other => Ok(
+                            ServerSessionWaitsResult::unavailable(Some(fallback_err.to_string())),
+                        ),
+                    },
+                }
+            }
+            WaitQueryFailure::Other => Ok(ServerSessionWaitsResult {
+                status: BlockingWaitsStatus::Unavailable,
+                waits: Vec::new(),
+                message: Some(primary_err.to_string()),
+            }),
+        },
+    };
+
+    let _ = conn.close().await;
+    result
 }

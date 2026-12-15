@@ -4214,7 +4214,8 @@
       "state": "Stato",
       "duration": "Durata",
       "statement": "Istruzione corrente",
-      "actions": "Azioni"
+      "actions": "Azioni",
+      "blocking": "Blocco"
     },
     "queryModal": {
       "title": "Sessione #{{id}} — Istruzione corrente"
@@ -4226,6 +4227,26 @@
     "confirmTerminate": {
       "title": "Terminare la sessione del server?",
       "message": "Terminare la sessione #{{id}} (utente: {{user}})? La query corrente e la connessione verranno chiuse forzatamente."
+    },
+    "blocking": {
+      "sectionLabel": "Catena di blocco",
+      "chainTitle": "Catena di blocco",
+      "upstreamGroupLabel": "Sessioni bloccanti a monte",
+      "headLabel": "Origine:",
+      "headTag": "origine",
+      "cycleBadge": "Ciclo",
+      "cycleNotice": "È stato rilevato un ciclo di attesa lock tra queste sessioni; non è possibile determinare una singola origine.",
+      "missingSession": "non visibile",
+      "missingNotice": "Le sessioni bloccanti {{ids}} non sono presenti nell'elenco corrente.",
+      "blockingSessionsLabel": "Blocca:",
+      "waitingOnSingle": "In attesa di #{{id}}",
+      "waitingOnMultiple": "In attesa di {{count}}",
+      "blockingCount": "Blocca {{count}}",
+      "inspectSession": "Ispeziona sessione #{{id}}",
+      "noActiveStatement": "Nessuna istruzione attiva segnalata per questa sessione.",
+      "unsupportedNotice": "Il tracciamento delle catene di blocco non è supportato da questo driver.",
+      "insufficientPrivilegesNotice": "I metadati delle catene di blocco non sono disponibili con i privilegi correnti.",
+      "unavailableNotice": "I metadati delle catene di blocco non sono al momento disponibili su questo server."
     }
   }
 }

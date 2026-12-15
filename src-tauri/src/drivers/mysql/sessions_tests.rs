@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 
-use crate::models::ServerSession;
+use crate::models::{ServerSession, ServerSessionWait};
 
 use super::{
-    extract_set_role_statements, finalize_sessions, non_empty_opt, parse_mysql_session_id,
-    seconds_str_to_duration_ms, stale_session_ids, PROCESSLIST_SQL,
+    classify_mysql_wait_error_code, extract_set_role_statements, finalize_sessions, finalize_waits,
+    non_empty_opt, parse_mysql_session_id, seconds_str_to_duration_ms, stale_session_ids,
+    WaitQueryFailure, PROCESSLIST_SQL,
 };
 
 fn sample_session(id: &str) -> ServerSession {
@@ -140,4 +141,66 @@ fn extracts_only_set_role_statements_from_startup_script() {
     assert!(extract_set_role_statements("INSERT INTO t VALUES (1)").is_empty());
     assert!(extract_set_role_statements("SET /* comment */").is_empty());
     assert!(extract_set_role_statements("SET ROLE").is_empty());
+}
+
+#[test]
+fn finalize_waits_deduplicates_filters_self_and_observer_and_sorts() {
+    let raw = vec![
+        ("21".into(), "14".into()),
+        ("14".into(), "8".into()),
+        ("21".into(), "14".into()), // duplicate
+        ("14".into(), "14".into()), // self-edge
+        ("99".into(), "8".into()),  // observer waiting
+        ("21".into(), "99".into()), // observer blocking
+        ("bad".into(), "8".into()), // invalid id
+        ("21".into(), "15".into()), // second blocker for 21
+    ];
+    let waits = finalize_waits(raw, 99);
+    assert_eq!(
+        waits,
+        vec![
+            ServerSessionWait {
+                waiting_session_id: "14".into(),
+                blocking_session_id: "8".into(),
+            },
+            ServerSessionWait {
+                waiting_session_id: "21".into(),
+                blocking_session_id: "14".into(),
+            },
+            ServerSessionWait {
+                waiting_session_id: "21".into(),
+                blocking_session_id: "15".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn classifies_mysql_wait_query_privilege_and_missing_metadata_errors() {
+    assert_eq!(
+        classify_mysql_wait_error_code(
+            Some("1142"),
+            "SELECT command denied to user 'reader'@'%' for table 'data_lock_waits'"
+        ),
+        WaitQueryFailure::InsufficientPrivileges
+    );
+    assert_eq!(
+        classify_mysql_wait_error_code(Some("1227"), "Access denied; you need PROCESS privilege"),
+        WaitQueryFailure::InsufficientPrivileges
+    );
+    assert_eq!(
+        classify_mysql_wait_error_code(
+            Some("1146"),
+            "Table 'performance_schema.data_lock_waits' doesn't exist"
+        ),
+        WaitQueryFailure::MissingMetadata
+    );
+    assert_eq!(
+        classify_mysql_wait_error_code(None, "Unknown table 'INNODB_LOCK_WAITS'"),
+        WaitQueryFailure::MissingMetadata
+    );
+    assert_eq!(
+        classify_mysql_wait_error_code(Some("2013"), "Lost connection to MySQL server"),
+        WaitQueryFailure::Other
+    );
 }

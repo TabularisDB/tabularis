@@ -4251,7 +4251,8 @@
       "state": "Trạng thái",
       "duration": "Thời lượng",
       "statement": "Câu lệnh hiện tại",
-      "actions": "Thao tác"
+      "actions": "Thao tác",
+      "blocking": "Blocking"
     },
     "queryModal": {
       "title": "Phiên #{{id}} — Câu lệnh hiện tại"
@@ -4263,6 +4264,26 @@
     "confirmTerminate": {
       "title": "Ngắt phiên máy chủ?",
       "message": "Ngắt phiên #{{id}} (người dùng: {{user}})? Truy vấn hiện tại và kết nối của nó sẽ bị đóng cưỡng bức."
+    },
+    "blocking": {
+      "sectionLabel": "Blocking chain",
+      "chainTitle": "Blocking chain",
+      "upstreamGroupLabel": "Upstream blocking sessions",
+      "headLabel": "Head:",
+      "headTag": "head",
+      "cycleBadge": "Cycle",
+      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "missingSession": "not visible",
+      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "blockingSessionsLabel": "Blocking:",
+      "waitingOnSingle": "Waiting on #{{id}}",
+      "waitingOnMultiple": "Waiting on {{count}}",
+      "blockingCount": "Blocking {{count}}",
+      "inspectSession": "Inspect session #{{id}}",
+      "noActiveStatement": "No active statement reported for this session.",
+      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
+      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
+      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
     }
   }
 }
