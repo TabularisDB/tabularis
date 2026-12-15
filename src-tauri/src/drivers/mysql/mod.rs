@@ -3041,6 +3041,7 @@ impl DatabaseDriver for MysqlDriver {
         routine_type: &str,
         args: &[crate::models::RoutineCallArg],
         _schema: Option<&str>,
+        _identity_args: Option<&str>,
     ) -> Result<String, String> {
         Ok(routines::routine_call_sql(routine_name, routine_type, args))
     }

@@ -47,7 +47,10 @@ for line in sys.stdin:
     elif method in ("get_create_table_sql", "get_create_foreign_key_sql"):
         response["result"] = [params.get("connection_uri", "no-connection-params")]
     elif method == "build_routine_call_sql":
-        response["error"] = {"code": -32601, "message": "Method not found"}
+        if "identity_args" in request.get("params", {}):
+            response["result"] = "fixture signature: " + request["params"]["identity_args"]
+        else:
+            response["error"] = {"code": -32601, "message": "Method not found"}
     else:
         response["result"] = None
     print(json.dumps(response), flush=True)
