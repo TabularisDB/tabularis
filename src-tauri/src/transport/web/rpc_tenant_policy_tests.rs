@@ -44,6 +44,22 @@ fn classifies_core_command_categories() {
         TenantAccess::DenyFailClosed
     );
     assert_eq!(
+        access(RpcCommand::Query(QueryRpcCommand::PluginReadOnly)),
+        TenantAccess::ConnectionScoped(TargetShape::Standard)
+    );
+    assert_eq!(
+        access(RpcCommand::DatabaseTransfer(
+            DatabaseTransferRpcCommand::Capabilities
+        )),
+        TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly)
+    );
+    assert_eq!(
+        access(RpcCommand::DatabaseTransfer(
+            DatabaseTransferRpcCommand::PreviewTableImport
+        )),
+        TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly)
+    );
+    assert_eq!(
         access(RpcCommand::Operational(OperationalRpcCommand::GetLogs)),
         TenantAccess::DenyFailClosed
     );

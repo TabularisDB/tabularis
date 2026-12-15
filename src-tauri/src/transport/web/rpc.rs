@@ -2017,7 +2017,12 @@ impl RpcDispatcher {
                     let abort_on_timeout = join_handle.abort_handle();
                     match tokio::time::timeout(deadline, join_handle).await {
                         Ok(Ok(res)) => Ok(res),
-                        Ok(Err(_join_err)) => Ok(Err(InvocationError::TenantAccessDenied)),
+                        Ok(Err(join_err)) if join_err.is_cancelled() => {
+                            Ok(Err(InvocationError::TenantAccessDenied))
+                        }
+                        Ok(Err(join_err)) => Ok(Err(InvocationError::Application(
+                            ApplicationError::new(format!("RPC task failed: {join_err}")),
+                        ))),
                         Err(elapsed) => {
                             abort_on_timeout.abort();
                             Err(elapsed)

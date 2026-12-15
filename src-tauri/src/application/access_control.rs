@@ -68,6 +68,7 @@ pub fn validate_identifier(value: &str) -> Result<(), &'static str> {
 
 /// Unique key for one grant record.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AccessGrantKey {
     pub tenant_id: String,
     pub user_id: String,
@@ -91,6 +92,7 @@ impl AccessGrantKey {
 
 /// One administrator-managed grant record persisted in `access_grants.json`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AccessGrant {
     pub tenant_id: String,
     pub user_id: String,
@@ -132,16 +134,6 @@ impl AccessGrant {
             self.allowed_databases = Some(normalized);
         }
         Ok(self)
-    }
-
-    pub fn permits_database(&self, effective_database: Option<&str>) -> bool {
-        match &self.allowed_databases {
-            None => true,
-            Some(allowed) => effective_database
-                .map(str::trim)
-                .filter(|db| !db.is_empty())
-                .is_some_and(|db| allowed.iter().any(|item| item == db)),
-        }
     }
 }
 
@@ -202,11 +194,12 @@ pub struct ConnectionAccessTarget {
 /// In-flight connection-scoped task tracked for epoch-scoped revocation teardown.
 pub struct TrackedTask {
     id: u64,
+    #[allow(dead_code)]
     session_id: Uuid,
     principal: AuthenticatedPrincipal,
-    connection_ids: Vec<String>,
-    /// `0` until admitted under the `AccessGrantStore` read lock; then `>= 1`.
-    admitted_epoch: AtomicU64,
+    /// `(connection_id, admitted_epoch)` pairs. `0` until admitted under the
+    /// `AccessGrantStore` read lock; then `>= 1` (per-grant epoch for that connection).
+    connection_epochs: Vec<(String, AtomicU64)>,
     cancelled: AtomicBool,
     abort_handle: AbortHandle,
 }
@@ -214,11 +207,6 @@ pub struct TrackedTask {
 impl TrackedTask {
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
-    }
-
-    pub fn admitted_epoch(&self) -> Option<u64> {
-        let epoch = self.admitted_epoch.load(Ordering::Acquire);
-        (epoch > 0).then_some(epoch)
     }
 }
 
@@ -246,7 +234,10 @@ impl Drop for TaskRegistration {
 
 struct GrantState {
     grants: BTreeMap<AccessGrantKey, Option<Vec<String>>>,
-    epoch: u64,
+    /// Per-`(tenant_id, user_id, connection_id)` monotonic generation counter.
+    /// Scoped per grant so revoking or narrowing one tenant's grant never
+    /// perturbs another tenant's open transactions or session keys.
+    epochs: BTreeMap<AccessGrantKey, u64>,
 }
 
 struct StoreInner {
@@ -295,7 +286,7 @@ impl AccessGrantStore {
             inner: Arc::new(StoreInner {
                 state: RwLock::new(GrantState {
                     grants: BTreeMap::new(),
-                    epoch: 1,
+                    epochs: BTreeMap::new(),
                 }),
                 tasks: Mutex::new(HashMap::new()),
                 next_task_id: AtomicU64::new(1),
@@ -327,7 +318,10 @@ impl AccessGrantStore {
         };
         Ok(Self {
             inner: Arc::new(StoreInner {
-                state: RwLock::new(GrantState { grants, epoch: 1 }),
+                state: RwLock::new(GrantState {
+                    grants,
+                    epochs: BTreeMap::new(),
+                }),
                 tasks: Mutex::new(HashMap::new()),
                 next_task_id: AtomicU64::new(1),
                 #[cfg(test)]
@@ -375,12 +369,10 @@ impl AccessGrantStore {
         }
     }
 
-    pub fn current_epoch(&self) -> u64 {
-        self.inner
-            .state
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .epoch
+    /// Current monotonic generation for `(tenant_id, user_id, connection_id)` (starts at 1).
+    pub fn current_epoch_for(&self, key: &AccessGrantKey) -> u64 {
+        let state = self.inner.state.read().unwrap_or_else(|e| e.into_inner());
+        state.epochs.get(key).copied().unwrap_or(1)
     }
 
     /// Replace the in-memory grants map from a freshly loaded store (used at startup).
@@ -464,12 +456,15 @@ impl AccessGrantStore {
         abort_handle: AbortHandle,
     ) -> TaskRegistration {
         let id = self.inner.next_task_id.fetch_add(1, Ordering::Relaxed);
+        let connection_epochs = connection_ids
+            .into_iter()
+            .map(|cid| (cid, AtomicU64::new(0)))
+            .collect();
         let task = Arc::new(TrackedTask {
             id,
             session_id,
             principal,
-            connection_ids,
-            admitted_epoch: AtomicU64::new(0),
+            connection_epochs,
             cancelled: AtomicBool::new(false),
             abort_handle,
         });
@@ -516,12 +511,20 @@ impl AccessGrantStore {
         if !allowed {
             return None;
         }
-        let epoch = state.epoch;
-        registration
-            .task
-            .admitted_epoch
-            .store(epoch, Ordering::Release);
-        Some(epoch)
+        let mut primary_epoch = 1u64;
+        for (idx, (cid, slot)) in registration.task.connection_epochs.iter().enumerate() {
+            let key = AccessGrantKey {
+                tenant_id: principal.tenant_id.clone(),
+                user_id: principal.user_id.clone(),
+                connection_id: cid.clone(),
+            };
+            let epoch = state.epochs.get(&key).copied().unwrap_or(1);
+            slot.store(epoch, Ordering::Release);
+            if idx == 0 {
+                primary_epoch = epoch;
+            }
+        }
+        Some(primary_epoch)
     }
 
     /// Post-driver result check under the `AccessGrantStore` read lock.
@@ -615,17 +618,19 @@ impl AccessGrantStore {
 
         let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
         state.grants = next_grants;
-        let abort_handles = if kind.is_disruptive() {
-            state.epoch += 1;
+        let (committed_epoch, abort_handles) = if kind.is_disruptive() {
+            let next_epoch = state.epochs.get(&key).copied().unwrap_or(1) + 1;
+            state.epochs.insert(key.clone(), next_epoch);
             let principal = AuthenticatedPrincipal {
                 tenant_id: grant.tenant_id.clone(),
                 user_id: grant.user_id.clone(),
             };
-            self.mark_and_collect_tasks(&principal, &grant.connection_id, state.epoch)
+            let handles = self.mark_and_collect_tasks(&principal, &grant.connection_id, next_epoch);
+            (next_epoch, handles)
         } else {
-            Vec::new()
+            let epoch = state.epochs.get(&key).copied().unwrap_or(1);
+            (epoch, Vec::new())
         };
-        let committed_epoch = state.epoch;
         drop(state);
 
         Ok((
@@ -656,7 +661,7 @@ impl AccessGrantStore {
         if !existed {
             return Ok(GrantCommitOutcome {
                 kind: GrantMutationKind::Unchanged,
-                committed_epoch: self.current_epoch(),
+                committed_epoch: self.current_epoch_for(key),
                 abort_handles: Vec::new(),
             });
         }
@@ -665,14 +670,14 @@ impl AccessGrantStore {
 
         let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
         state.grants = next_grants;
-        state.epoch += 1;
+        let committed_epoch = state.epochs.get(key).copied().unwrap_or(1) + 1;
+        state.epochs.insert(key.clone(), committed_epoch);
         let principal = AuthenticatedPrincipal {
             tenant_id: key.tenant_id.clone(),
             user_id: key.user_id.clone(),
         };
         let abort_handles =
-            self.mark_and_collect_tasks(&principal, &key.connection_id, state.epoch);
-        let committed_epoch = state.epoch;
+            self.mark_and_collect_tasks(&principal, &key.connection_id, committed_epoch);
         drop(state);
 
         Ok(GrantCommitOutcome {
@@ -713,7 +718,7 @@ impl AccessGrantStore {
                 Vec::new(),
                 GrantCommitOutcome {
                     kind: GrantMutationKind::Unchanged,
-                    committed_epoch: self.current_epoch(),
+                    committed_epoch: 1,
                     abort_handles: Vec::new(),
                 },
             ));
@@ -723,23 +728,26 @@ impl AccessGrantStore {
 
         let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
         state.grants = next_grants;
-        state.epoch += 1;
         let mut abort_handles = Vec::new();
+        let mut max_epoch = 1u64;
         for principal in &affected_principals {
-            abort_handles.extend(self.mark_and_collect_tasks(
-                principal,
-                connection_id,
-                state.epoch,
-            ));
+            let key = AccessGrantKey {
+                tenant_id: principal.tenant_id.clone(),
+                user_id: principal.user_id.clone(),
+                connection_id: connection_id.to_string(),
+            };
+            let next_epoch = state.epochs.get(&key).copied().unwrap_or(1) + 1;
+            state.epochs.insert(key, next_epoch);
+            max_epoch = max_epoch.max(next_epoch);
+            abort_handles.extend(self.mark_and_collect_tasks(principal, connection_id, next_epoch));
         }
-        let committed_epoch = state.epoch;
         drop(state);
 
         Ok((
             affected_principals,
             GrantCommitOutcome {
                 kind: GrantMutationKind::Revoked,
-                committed_epoch,
+                committed_epoch: max_epoch,
                 abort_handles,
             },
         ))
@@ -752,24 +760,33 @@ impl AccessGrantStore {
         config_dir: &Path,
         valid_connection_ids: &HashSet<String>,
     ) -> Result<usize, String> {
-        let (next_grants, removed) = {
+        let (next_grants, pruned_keys) = {
             let state = self.inner.state.read().unwrap_or_else(|e| e.into_inner());
             let mut next = state.grants.clone();
-            let before = next.len();
-            next.retain(|k, _| valid_connection_ids.contains(&k.connection_id));
-            let removed = before.saturating_sub(next.len());
-            (next, removed)
+            let mut pruned = Vec::new();
+            next.retain(|k, _| {
+                if valid_connection_ids.contains(&k.connection_id) {
+                    true
+                } else {
+                    pruned.push(k.clone());
+                    false
+                }
+            });
+            (next, pruned)
         };
 
-        if removed == 0 {
+        if pruned_keys.is_empty() {
             return Ok(0);
         }
 
         persist_grants_atomically(config_dir, &next_grants)?;
         let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
         state.grants = next_grants;
-        state.epoch += 1;
-        Ok(removed)
+        for key in &pruned_keys {
+            let next_epoch = state.epochs.get(key).copied().unwrap_or(1) + 1;
+            state.epochs.insert(key.clone(), next_epoch);
+        }
+        Ok(pruned_keys.len())
     }
 
     /// Must be called while holding `self.inner.state.write()`.
@@ -782,35 +799,23 @@ impl AccessGrantStore {
         let tasks = self.inner.tasks.lock().unwrap_or_else(|e| e.into_inner());
         let mut handles = Vec::new();
         for task in tasks.values() {
-            if &task.principal != principal
-                || !task.connection_ids.iter().any(|id| id == connection_id)
-            {
+            if &task.principal != principal {
                 continue;
             }
-            let admitted = task.admitted_epoch.load(Ordering::Acquire);
+            let Some((_, slot)) = task
+                .connection_epochs
+                .iter()
+                .find(|(cid, _)| cid == connection_id)
+            else {
+                continue;
+            };
+            let admitted = slot.load(Ordering::Acquire);
             if admitted == 0 || admitted < committed_epoch {
                 task.cancelled.store(true, Ordering::Release);
                 handles.push(task.abort_handle.clone());
             }
         }
         handles
-    }
-
-    /// Return active session IDs currently tracked for `(principal, connection_id)`
-    /// (diagnostic/helper; primary session lookup is `LocalSessionSecurity::session_ids_for_principal`).
-    pub fn active_task_session_ids(
-        &self,
-        principal: &AuthenticatedPrincipal,
-        connection_id: &str,
-    ) -> HashSet<Uuid> {
-        let tasks = self.inner.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        tasks
-            .values()
-            .filter(|t| {
-                &t.principal == principal && t.connection_ids.iter().any(|id| id == connection_id)
-            })
-            .map(|t| t.session_id)
-            .collect()
     }
 }
 

@@ -99,6 +99,13 @@ pub trait ApplicationApi: Send + Sync {
         None
     }
 
+    /// Acquire the instance provisioning lock so grant persistence, commit,
+    /// and session teardown execute atomically with respect to connection
+    /// provisioning and concurrent grant mutations.
+    async fn acquire_provisioning_lock(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        None
+    }
+
     async fn load_and_prune_access_grants(&self) -> Result<(), ApplicationError> {
         Ok(())
     }
@@ -334,6 +341,10 @@ impl ApplicationApi for RuntimeApplicationApi {
         Some(self.state.access_grants.clone())
     }
 
+    async fn acquire_provisioning_lock(&self) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        Some(self.state.provisioning_lock.clone().lock_owned().await)
+    }
+
     async fn load_and_prune_access_grants(&self) -> Result<(), ApplicationError> {
         let _guard = self.state.provisioning_lock.lock().await;
         let config_dir = self.runtime.paths.config_dir().to_path_buf();
@@ -353,7 +364,6 @@ impl ApplicationApi for RuntimeApplicationApi {
         &self,
         grant: AccessGrant,
     ) -> Result<(AccessGrant, GrantCommitOutcome), ApplicationError> {
-        let _guard = self.state.provisioning_lock.lock().await;
         let grant = grant
             .validate_and_normalize()
             .map_err(ApplicationError::new)?;
@@ -380,7 +390,6 @@ impl ApplicationApi for RuntimeApplicationApi {
         &self,
         key: AccessGrantKey,
     ) -> Result<GrantCommitOutcome, ApplicationError> {
-        let _guard = self.state.provisioning_lock.lock().await;
         let config_dir = self.runtime.paths.config_dir();
         self.state
             .access_grants

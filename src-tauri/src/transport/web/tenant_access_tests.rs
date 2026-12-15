@@ -1303,7 +1303,15 @@ async fn live_revocation_and_narrowing_teardown_and_non_disruptive_widening() {
         .await;
     assert_eq!(status, 200, "{body}");
     // Retained-DB session opened under the new epoch survives older-epoch teardown.
-    let epoch_after_narrow = harness.state.access_grants.current_epoch();
+    let epoch_after_narrow =
+        harness
+            .state
+            .access_grants
+            .current_epoch_for(&crate::application::AccessGrantKey {
+                tenant_id: "tenant-a".into(),
+                user_id: "alice".into(),
+                connection_id: conn_a.clone(),
+            });
     let new_session_keys = driver.active_sessions();
     assert_eq!(new_session_keys.len(), 1);
     crate::application::query_sessions::release_tenant_connection_older_than(
@@ -1626,4 +1634,344 @@ async fn connection_delete_cascade_event_isolation_and_instance_scope_regression
     let instance_harness = TenantTestHarness::start(AccessScope::Instance).await;
     let (_, _, session_body) = instance_harness.sign_in(None, "alice").await;
     assert!(session_body.get("principal").is_none());
+}
+
+#[tokio::test]
+async fn adversarial_bypass_regressions_alias_single_db_schema_plugin_ro_transfer_and_grant_typos()
+{
+    let schemaless_driver = FakeTenantDriver::new("fake_tenant_mysql_like", false);
+    crate::drivers::registry::register_driver(schemaless_driver.clone()).await;
+
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    // Single-database connection whose saved default is `reporting`, while Alice is granted only `app_prod`.
+    let conn_reporting_default = harness
+        .provision_connection(
+            "single-reporting",
+            "fake_tenant_mysql_like",
+            json!("reporting"),
+        )
+        .await;
+    let conn_single_app = harness
+        .provision_connection("single-app", "fake_tenant_mysql_like", json!("app_prod"))
+        .await;
+    let conn_bob = harness
+        .provision_connection("bob-only", "fake_tenant_mysql_like", json!("billing"))
+        .await;
+
+    assert_eq!(
+        harness
+            .put_grant(
+                "tenant-a",
+                "alice",
+                &conn_reporting_default,
+                Some(vec!["app_prod"]),
+            )
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        harness
+            .put_grant(
+                "tenant-a",
+                "alice",
+                &conn_single_app,
+                Some(vec!["app_prod"])
+            )
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        harness
+            .put_grant("tenant-b", "bob", &conn_bob, None)
+            .await
+            .status(),
+        200
+    );
+
+    // 7. Typo in grant API (`allowedDatabases` / unknown field) must fail with 400 invalid_grant,
+    // never silently granting all databases.
+    let typo_put = harness
+        .client
+        .put(format!("{}/api/v1/provisioning/grants", harness.base_url))
+        .bearer_auth(PROVISIONING_TOKEN)
+        .json(&json!({
+            "tenant_id": "tenant-a",
+            "user_id": "alice",
+            "connection_id": conn_single_app,
+            "allowedDatabases": ["app_prod"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(typo_put.status(), 400);
+    let typo_body: Value = typo_put.json().await.unwrap();
+    assert_eq!(typo_body["error"]["code"], "invalid_grant");
+
+    let typo_del = harness
+        .client
+        .delete(format!("{}/api/v1/provisioning/grants", harness.base_url))
+        .bearer_auth(PROVISIONING_TOKEN)
+        .json(&json!({
+            "tenant_id": "tenant-a",
+            "user_id": "alice",
+            "connection_id": conn_single_app,
+            "unexpected": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(typo_del.status(), 400);
+
+    let (alice_cookie, alice_csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
+
+    // 2. Single-database schema-less driver: `schema: "reporting"` switches DB on MySQL/MariaDB
+    // even for DatabaseSelection::Single, so it must be denied with 403 tenant_access_denied.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_query",
+            json!({
+                "connectionId": conn_single_app,
+                "schema": "reporting",
+                "query": "SELECT 1"
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // 3. `execute_plugin_read_only_query` must enforce effective database (both explicit and schema-routed).
+    for payload in [
+        json!({"connectionId": conn_single_app, "database": "reporting", "query": "SELECT 1"}),
+        json!({"connectionId": conn_single_app, "schema": "reporting", "query": "SELECT 1"}),
+    ] {
+        let (status, body) = harness
+            .rpc(
+                &alice_cookie,
+                &alice_csrf,
+                Some("tenant-a"),
+                "alice",
+                "execute_plugin_read_only_query",
+                payload,
+            )
+            .await;
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+    }
+
+    // 1. Alias field injection: clipboard import with ignored `req.database: "app_prod"` on a
+    // connection whose saved default is `reporting` must NOT bypass allowed_databases.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_clipboard_import",
+            json!({
+                "req": {
+                    "connection_id": conn_reporting_default,
+                    "database": "app_prod",
+                    "table_name": "t",
+                    "schema": null,
+                    "columns": [],
+                    "rows": [],
+                    "create_table": false,
+                    "if_exists": "append"
+                }
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // Alias injection on table transfer (`source_database` ignored by camelCase serde) +
+    // 6. `get_database_transfer_capabilities` & `preview_table_import` must return uniform 403
+    // for unauthorized and nonexistent connection IDs.
+    let dispatcher = super::rpc::RpcDispatcher::with_access_policy(
+        harness.application.clone(),
+        super::rpc::RpcAccessPolicy {
+            mcp_host_configuration: false,
+            server_file_browser_roots: Arc::default(),
+            connection_policy: ManagedConnectionPolicy::managed_only(),
+            access_scope: AccessScope::Tenant,
+            secret_redactor: Default::default(),
+        },
+    );
+    let mut json_headers = axum::http::HeaderMap::new();
+    json_headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        "application/json".parse().unwrap(),
+    );
+    let alice = crate::application::AuthenticatedPrincipal::new("tenant-a", "alice").unwrap();
+    let sid = uuid::Uuid::new_v4();
+
+    let resp = dispatcher
+        .dispatch_with_principal(
+            "plan_table_transfer",
+            super::rpc::RequestId("alias-transfer".into()),
+            &json_headers,
+            axum::body::Bytes::from(
+                serde_json::to_vec(&json!({
+                    "request": {
+                        "sourceConnectionId": conn_reporting_default,
+                        "source_database": "app_prod",
+                        "targetConnectionId": conn_single_app,
+                        "targetDatabase": "app_prod",
+                        "tables": []
+                    }
+                }))
+                .unwrap(),
+            ),
+            Some(sid),
+            AuthorizationLevel::Sensitive,
+            Some(alice.clone()),
+        )
+        .await;
+    assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
+    let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED, "{body}");
+
+    for (cmd, target_id) in [
+        ("get_database_sql_capabilities", conn_bob.as_str()),
+        ("get_database_sql_capabilities", "provisioned-missing"),
+        ("read_table_sql_header", conn_bob.as_str()),
+        ("read_table_sql_header", "provisioned-missing"),
+    ] {
+        let payload = if cmd == "read_table_sql_header" {
+            json!({"connectionId": target_id, "uploadToken": "tok"})
+        } else {
+            json!({"connectionId": target_id})
+        };
+        let resp = dispatcher
+            .dispatch_with_principal(
+                cmd,
+                super::rpc::RequestId(format!("probe-{cmd}-{target_id}")),
+                &json_headers,
+                axum::body::Bytes::from(serde_json::to_vec(&payload).unwrap()),
+                Some(sid),
+                AuthorizationLevel::Sensitive,
+                Some(alice.clone()),
+            )
+            .await;
+        assert_eq!(
+            resp.status(),
+            axum::http::StatusCode::FORBIDDEN,
+            "{cmd} on {target_id}"
+        );
+        let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body_bytes).unwrap();
+        assert_eq!(
+            body["error"]["code"], TENANT_ACCESS_DENIED,
+            "{cmd} on {target_id}: {body}"
+        );
+    }
+
+    // Zero driver calls should have been made by any of the denied attempts above.
+    assert!(
+        schemaless_driver.calls().is_empty(),
+        "denied attempts must never reach driver: {:?}",
+        schemaless_driver.calls()
+    );
+}
+
+#[tokio::test]
+async fn another_tenants_grant_change_does_not_perturb_open_transaction_session_key() {
+    let driver = FakeTenantDriver::new("fake_tenant_tx_isolation", true);
+    crate::drivers::registry::register_driver(driver.clone()).await;
+
+    let harness = TenantTestHarness::start(AccessScope::Tenant).await;
+    let conn_a = harness
+        .provision_connection("tx-a", "fake_tenant_tx_isolation", json!("app_prod"))
+        .await;
+    let conn_b = harness
+        .provision_connection(
+            "tx-b",
+            "fake_tenant_tx_isolation",
+            json!(["billing", "archive"]),
+        )
+        .await;
+
+    harness
+        .put_grant("tenant-a", "alice", &conn_a, Some(vec!["app_prod"]))
+        .await;
+    harness
+        .put_grant("tenant-b", "bob", &conn_b, Some(vec!["billing", "archive"]))
+        .await;
+
+    let (alice_cookie, alice_csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
+
+    // Alice opens a transaction on tab-alice.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_query",
+            json!({
+                "connectionId": conn_a,
+                "database": "app_prod",
+                "sessionId": "tab-alice",
+                "query": "BEGIN"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let begin_key = driver.calls()[0]
+        .session_key
+        .clone()
+        .expect("BEGIN must pin a session key");
+
+    // Operator narrows and then revokes Bob's grant in tenant-b.
+    assert_eq!(
+        harness
+            .put_grant("tenant-b", "bob", &conn_b, Some(vec!["billing"]))
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        harness
+            .delete_grant("tenant-b", "bob", &conn_b)
+            .await
+            .status(),
+        204
+    );
+
+    // Alice runs COMMIT on tab-alice: it must hit the EXACT same pinned session key!
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "execute_query",
+            json!({
+                "connectionId": conn_a,
+                "database": "app_prod",
+                "sessionId": "tab-alice",
+                "query": "COMMIT"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let commit_key = driver.calls()[1]
+        .session_key
+        .clone()
+        .expect("COMMIT must use the pinned session key");
+    assert_eq!(
+        commit_key, begin_key,
+        "another tenant's grant change must not change Alice's query_sessions key"
+    );
 }

@@ -16,7 +16,7 @@ use crate::application::{
     AccessGrantStore, ApplicationApi, ApplicationRequestContext, AuthenticatedPrincipal,
     ConnectionAccessTarget, DatabaseCheck,
 };
-use crate::models::{ConnectionParams, DatabaseSelection};
+use crate::models::ConnectionParams;
 use serde_json::Value;
 
 /// How `--access-scope tenant` classifies an RPC command.
@@ -209,8 +209,11 @@ fn connection_files_access(cmd: ConnectionFilesRpcCommand) -> TenantAccess {
 
 fn database_transfer_access(cmd: DatabaseTransferRpcCommand) -> TenantAccess {
     match cmd {
+        DatabaseTransferRpcCommand::GetTableTransferCapabilities => TenantAccess::AllowSession,
         DatabaseTransferRpcCommand::Capabilities
-        | DatabaseTransferRpcCommand::GetTableTransferCapabilities => TenantAccess::AllowSession,
+        | DatabaseTransferRpcCommand::PreviewTableImport => {
+            TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly)
+        }
         DatabaseTransferRpcCommand::Dump
         | DatabaseTransferRpcCommand::Import
         | DatabaseTransferRpcCommand::ImportTable => {
@@ -223,8 +226,7 @@ fn database_transfer_access(cmd: DatabaseTransferRpcCommand) -> TenantAccess {
         DatabaseTransferRpcCommand::CancelDump
         | DatabaseTransferRpcCommand::CancelImport
         | DatabaseTransferRpcCommand::CancelTableTransfer
-        | DatabaseTransferRpcCommand::CancelTableImport
-        | DatabaseTransferRpcCommand::PreviewTableImport => {
+        | DatabaseTransferRpcCommand::CancelTableImport => {
             TenantAccess::ConnectionScoped(TargetShape::SessionJobOnly)
         }
     }
@@ -356,19 +358,21 @@ fn database_object_access(cmd: DatabaseObjectRpcCommand) -> TenantAccess {
 
 fn query_access(cmd: QueryRpcCommand) -> TenantAccess {
     match cmd {
-        QueryRpcCommand::ReleaseSession | QueryRpcCommand::PluginReadOnly => {
+        QueryRpcCommand::ReleaseSession => {
             TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly)
         }
         QueryRpcCommand::CancelTransactionalBatch => {
             TenantAccess::ConnectionScoped(TargetShape::SessionJobOnly)
         }
         QueryRpcCommand::Execute
+        | QueryRpcCommand::PluginReadOnly
         | QueryRpcCommand::ExecuteBatch
         | QueryRpcCommand::ExecuteTransactionalBatch
         | QueryRpcCommand::Count
         | QueryRpcCommand::Explain
         | QueryRpcCommand::GetServerNow
-        | QueryRpcCommand::PreviewDml => TenantAccess::ConnectionScoped(TargetShape::Standard),
+        | QueryRpcCommand::PreviewDml
+        | QueryRpcCommand::DeleteImpact => TenantAccess::ConnectionScoped(TargetShape::Standard),
     }
 }
 
@@ -599,15 +603,16 @@ fn extract_raw_targets(
     shape: TargetShape,
     payload: &Value,
 ) -> Result<Vec<RawTarget>, InvocationError> {
+    // Field names MUST match the exact serde field names deserialized by the
+    // RPC handler structs (no alias lists), so an unknown/ignored alias key
+    // can never satisfy authorization while the handler falls back to another DB.
     match shape {
         TargetShape::Standard => {
-            let Some(connection_id) = string_field(payload, &["connectionId", "connection_id"])
-            else {
+            let Some(connection_id) = string_field(payload, "connectionId") else {
                 return Err(InvocationError::TenantAccessDenied);
             };
-            let explicit_database =
-                string_field(payload, &["database", "databaseName", "database_name"]);
-            let explicit_schema = string_field(payload, &["schema"]);
+            let explicit_database = string_field(payload, "database");
+            let explicit_schema = string_field(payload, "schema");
             Ok(vec![RawTarget {
                 connection_id,
                 explicit_database,
@@ -616,9 +621,7 @@ fn extract_raw_targets(
             }])
         }
         TargetShape::ConnectionIdField => {
-            let Some(connection_id) =
-                string_field(payload, &["id", "connectionId", "connection_id"])
-            else {
+            let Some(connection_id) = string_field(payload, "id") else {
                 return Err(InvocationError::TenantAccessDenied);
             };
             Ok(vec![RawTarget {
@@ -629,12 +632,10 @@ fn extract_raw_targets(
             }])
         }
         TargetShape::ConnectionOnly => {
-            let Some(connection_id) = string_field(payload, &["connectionId", "connection_id"])
-            else {
+            let Some(connection_id) = string_field(payload, "connectionId") else {
                 return Err(InvocationError::TenantAccessDenied);
             };
-            let explicit_database =
-                string_field(payload, &["database", "databaseName", "database_name"]);
+            let explicit_database = string_field(payload, "database");
             Ok(vec![RawTarget {
                 connection_id,
                 explicit_database,
@@ -643,43 +644,40 @@ fn extract_raw_targets(
             }])
         }
         TargetShape::NestedReq => {
+            // `ClipboardImportRequest` and `ExecuteXlsxImportRequest` use
+            // snake_case `connection_id` and `schema` and have no `database` field.
             let req = &payload["req"];
-            let Some(connection_id) = string_field(req, &["connection_id", "connectionId"]) else {
+            let Some(connection_id) = string_field(req, "connection_id") else {
                 return Err(InvocationError::TenantAccessDenied);
             };
-            let explicit_database =
-                string_field(req, &["database", "databaseName", "database_name"]);
-            let explicit_schema = string_field(req, &["schema"]);
+            let explicit_schema = string_field(req, "schema");
             Ok(vec![RawTarget {
                 connection_id,
-                explicit_database,
+                explicit_database: None,
                 explicit_schema,
                 require_effective_database: true,
             }])
         }
         TargetShape::TableTransfer => {
+            // `TableTransferRequest` uses `#[serde(rename_all = "camelCase")]`.
             let req = &payload["request"];
-            let Some(source_id) =
-                string_field(req, &["sourceConnectionId", "source_connection_id"])
-            else {
+            let Some(source_id) = string_field(req, "sourceConnectionId") else {
                 return Err(InvocationError::TenantAccessDenied);
             };
-            let Some(target_id) =
-                string_field(req, &["targetConnectionId", "target_connection_id"])
-            else {
+            let Some(target_id) = string_field(req, "targetConnectionId") else {
                 return Err(InvocationError::TenantAccessDenied);
             };
             Ok(vec![
                 RawTarget {
                     connection_id: source_id,
-                    explicit_database: string_field(req, &["sourceDatabase", "source_database"]),
-                    explicit_schema: string_field(req, &["sourceSchema", "source_schema"]),
+                    explicit_database: string_field(req, "sourceDatabase"),
+                    explicit_schema: string_field(req, "sourceSchema"),
                     require_effective_database: true,
                 },
                 RawTarget {
                     connection_id: target_id,
-                    explicit_database: string_field(req, &["targetDatabase", "target_database"]),
-                    explicit_schema: string_field(req, &["targetSchema", "target_schema"]),
+                    explicit_database: string_field(req, "targetDatabase"),
+                    explicit_schema: string_field(req, "targetSchema"),
                     require_effective_database: true,
                 },
             ])
@@ -688,22 +686,21 @@ fn extract_raw_targets(
     }
 }
 
-fn string_field(value: &Value, names: &[&str]) -> Option<String> {
-    for name in names {
-        if let Some(text) = value.get(*name).and_then(Value::as_str) {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
+fn string_field(value: &Value, name: &str) -> Option<String> {
+    let text = value.get(name)?.as_str()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
     }
-    None
 }
 
 /// Resolve the effective database that the driver or plugin will actually receive:
 /// 1. Explicit non-empty `database` override,
-/// 2. Schema-based routing on schema-less plugins with multi-database selections
-///    (omitting `database` and setting `schema` selects that member database),
+/// 2. Schema-based routing on schema-less drivers (`capabilities.schemas == false`),
+///    including built-in MySQL/MariaDB on single-database connections and schema-less
+///    multi-database plugins, where `schema` selects the target database,
 /// 3. The saved connection's primary/default database.
 pub(super) async fn resolve_effective_database(
     params: &ConnectionParams,
@@ -714,13 +711,11 @@ pub(super) async fn resolve_effective_database(
         return Some(db.to_string());
     }
     if let Some(schema) = explicit_schema.map(str::trim).filter(|s| !s.is_empty()) {
-        if matches!(params.database, DatabaseSelection::Multiple(_)) {
-            let is_schemaless = crate::drivers::registry::get_driver(&params.driver)
-                .await
-                .is_some_and(|driver| !driver.manifest().capabilities.schemas);
-            if is_schemaless {
-                return Some(schema.to_string());
-            }
+        let is_schemaless = crate::drivers::registry::get_driver(&params.driver)
+            .await
+            .is_some_and(|driver| !driver.manifest().capabilities.schemas);
+        if is_schemaless {
+            return Some(schema.to_string());
         }
     }
     let primary = params.database.primary().trim();

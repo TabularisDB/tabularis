@@ -185,6 +185,7 @@ async fn upsert_grant(
         }
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_grant"),
     };
+    let _provisioning_guard = state.application.acquire_provisioning_lock().await;
     match state.application.upsert_access_grant(grant).await {
         Ok((stored, outcome)) => {
             if outcome.kind.is_disruptive() {
@@ -230,6 +231,7 @@ async fn delete_grant(
         }
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_grant"),
     };
+    let _provisioning_guard = state.application.acquire_provisioning_lock().await;
     match state.application.delete_access_grant(key.clone()).await {
         Ok(outcome) => {
             if outcome.kind == GrantMutationKind::Revoked {

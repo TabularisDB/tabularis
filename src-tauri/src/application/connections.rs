@@ -488,6 +488,14 @@ fn filter_connections_file_for_principal(
         .cloned()
         .collect();
     file.tags.retain(|t| allowed_tag_ids.contains(&t.id));
+
+    let allowed_profile_ids: std::collections::HashSet<String> = file
+        .connections
+        .iter()
+        .filter_map(|c| c.params.credential_profile_id.clone())
+        .collect();
+    file.credential_profiles
+        .retain(|p| allowed_profile_ids.contains(&p.id));
 }
 
 pub fn load_redacted_connections(path: &Path) -> Result<Vec<SavedConnection>, String> {
