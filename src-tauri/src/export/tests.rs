@@ -371,6 +371,22 @@ fn ndjson_writes_one_object_per_line_with_trailing_newline() {
 }
 
 #[test]
+fn json_and_ndjson_keep_all_columns_with_repeated_labels() {
+    let headers = vec!["id", "id", "id_1", "id", "__proto__"];
+    let rows = [
+        (
+            headers.clone(),
+            vec![json!(17), json!(42), json!(9), json!(10), json!(11)],
+        ),
+        (headers, vec![json!(12), json!(13), json!(14), json!(15)]),
+    ];
+    let first = r#"{"id":17,"id_2":42,"id_1":9,"id_3":10,"__proto__":11}"#;
+    let second = r#"{"id":12,"id_2":13,"id_1":14,"id_3":15,"__proto__":null}"#;
+    assert_eq!(collect_json(&rows), format!("[{first},{second}]"));
+    assert_eq!(collect_ndjson(&rows), format!("{first}\n{second}\n"));
+}
+
+#[test]
 fn ndjson_keeps_column_order() {
     let out = collect_ndjson(&[(vec!["z", "a", "m"], vec![json!(1), json!(2), json!(3)])]);
     assert_eq!(out, "{\"z\":1,\"a\":2,\"m\":3}\n");

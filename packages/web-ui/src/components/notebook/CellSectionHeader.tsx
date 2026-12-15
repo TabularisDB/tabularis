@@ -27,14 +27,15 @@ export function CellSectionHeader({
 
     return (
         <div
-            className={`flex items-center gap-1 px-2 py-1 bg-elevated text-xs text-muted select-none ${
+            className={`notebook-section flex flex-wrap min-w-0 max-w-full items-center gap-1 px-2 py-1 bg-elevated text-xs text-muted select-none ${
                 divider ? 'border-t border-default' : ''
             }`}
         >
             <button
                 type="button"
                 onClick={onToggle}
-                className="flex items-center gap-1 text-muted hover:text-primary transition-colors rounded"
+                aria-expanded={!collapsed}
+                className="flex items-center gap-1 text-muted hover:text-primary transition-colors rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                 title={t(
                     collapsed ? 'editor.notebook.expandSection' : 'editor.notebook.collapseSection',
                 )}
@@ -48,7 +49,9 @@ export function CellSectionHeader({
             {children != null && (
                 <>
                     <div className="flex-1" />
-                    <div className="flex items-center gap-2">{children}</div>
+                    <div className="flex flex-wrap min-w-0 max-w-full items-center gap-2">
+                        {children}
+                    </div>
                 </>
             )}
         </div>

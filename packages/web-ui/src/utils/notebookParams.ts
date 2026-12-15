@@ -346,6 +346,31 @@ export function changeParamType(
     }
 }
 
+interface NewParamDraft {
+    name: string;
+    value: string;
+    invalidName?: boolean;
+}
+
+export type NewParamStore = ReturnType<typeof createNewParamDraft>;
+
+/** A document owns the unfinished row, but only the mounted form observes edits. */
+export function createNewParamDraft() {
+    let draft: NewParamDraft = {name: '', value: ''};
+    const listeners = new Set<() => void>();
+    return {
+        getSnapshot: () => draft,
+        subscribe(listener: () => void) {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        },
+        set(next: NewParamDraft) {
+            draft = next;
+            listeners.forEach((listener) => listener());
+        },
+    };
+}
+
 /**
  * Unapplied row definitions of the Parameters panel, by parameter name. A
  * draft is a whole row (type, configuration and value) and reaches the

@@ -21,7 +21,10 @@ vi.mock('@/hooks/useKeybindings', () => ({
 }));
 
 const invokeMock = vi.fn();
-const clientMock = vi.hoisted(() => ({call: vi.fn()}));
+const clientMock = vi.hoisted(() => ({
+    call: vi.fn(),
+    subscribe: () => Promise.resolve(() => undefined),
+}));
 
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: (command: string, args?: {connectionId?: string}) => invokeMock(command, args),

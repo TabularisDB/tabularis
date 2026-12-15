@@ -82,55 +82,7 @@ impl CallAudit {
 
 /// MCP-mode equivalent of `expand_ssh_connection_params` — no AppHandle needed.
 /// Loads SSH credentials from the config file and keychain directly.
-async fn expand_ssh_params_for_mcp(
-    params: &ConnectionParams,
-) -> Result<ConnectionParams, JsonRpcError> {
-    let mut expanded = params.clone();
-
-    if !params.ssh_enabled.unwrap_or(false) {
-        return Ok(expanded);
-    }
-
-    let ssh_id = match &params.ssh_connection_id {
-        Some(id) => id.clone(),
-        None => return Ok(expanded), // legacy inline SSH fields already present
-    };
-
-    let ssh_path = paths::get_app_config_dir().join("ssh_connections.json");
-    if !ssh_path.exists() {
-        return Err(JsonRpcError {
-            code: -32000,
-            message: format!("SSH connection {} not found", ssh_id),
-            data: None,
-        });
-    }
-
-    let content = tokio::task::spawn_blocking({
-        let p = ssh_path.clone();
-        move || std::fs::read_to_string(p).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| JsonRpcError {
-        code: -32000,
-        message: e.to_string(),
-        data: None,
-    })?
-    .map_err(|e| JsonRpcError {
-        code: -32000,
-        message: e,
-        data: None,
-    })?;
-
-    let mut ssh: SshConnection = serde_json::from_str::<Vec<SshConnection>>(&content)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|s| s.id == ssh_id)
-        .ok_or_else(|| JsonRpcError {
-            code: -32000,
-            message: format!("SSH connection {} not found", ssh_id),
-            data: None,
-        })?;
-
+async fn hydrate_ssh_profile_for_mcp(ssh: &mut SshConnection) -> Result<(), JsonRpcError> {
     if ssh.auth_type.is_none() {
         ssh.auth_type = Some(
             if ssh
@@ -177,6 +129,95 @@ async fn expand_ssh_params_for_mcp(
             }
         }
     }
+    Ok(())
+}
+
+async fn expand_ssh_params_for_mcp(
+    params: &ConnectionParams,
+) -> Result<ConnectionParams, JsonRpcError> {
+    let mut expanded = params.clone();
+
+    if !params.ssh_enabled.unwrap_or(false) {
+        return Ok(expanded);
+    }
+
+    let ssh_id = match &params.ssh_connection_id {
+        Some(id) => id.clone(),
+        None => return Ok(expanded), // legacy inline SSH fields already present
+    };
+
+    let ssh_path = paths::get_app_config_dir().join("ssh_connections.json");
+    if !ssh_path.exists() {
+        return Err(JsonRpcError {
+            code: -32000,
+            message: format!("SSH connection {} not found", ssh_id),
+            data: None,
+        });
+    }
+
+    let content = tokio::task::spawn_blocking({
+        let p = ssh_path.clone();
+        move || std::fs::read_to_string(p).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e.to_string(),
+        data: None,
+    })?
+    .map_err(|e| JsonRpcError {
+        code: -32000,
+        message: e,
+        data: None,
+    })?;
+
+    let mut all_ssh = serde_json::from_str::<Vec<SshConnection>>(&content).unwrap_or_default();
+    let target_index = all_ssh
+        .iter()
+        .position(|s| s.id == ssh_id)
+        .ok_or_else(|| JsonRpcError {
+            code: -32000,
+            message: format!("SSH connection {} not found", ssh_id),
+            data: None,
+        })?;
+
+    hydrate_ssh_profile_for_mcp(&mut all_ssh[target_index]).await?;
+    let jump_ids: Vec<String> = crate::application::tunnels::resolve_ssh_jump_chain(
+        Some(&all_ssh[target_index].id),
+        all_ssh[target_index].jump_host_id.as_deref(),
+        &all_ssh,
+    )
+    .map_err(|message| JsonRpcError {
+        code: -32000,
+        message,
+        data: None,
+    })?
+    .into_iter()
+    .map(|hop| hop.id)
+    .collect();
+
+    for hop_id in &jump_ids {
+        if let Some(hop_profile) = all_ssh.iter_mut().find(|s| &s.id == hop_id) {
+            hydrate_ssh_profile_for_mcp(hop_profile).await?;
+        }
+    }
+
+    let ssh = all_ssh[target_index].clone();
+    expanded.ssh_jump_chain = crate::application::tunnels::resolve_ssh_jump_chain(
+        Some(&ssh.id),
+        ssh.jump_host_id.as_deref(),
+        &all_ssh,
+    )
+    .map_err(|message| JsonRpcError {
+        code: -32000,
+        message,
+        data: None,
+    })?;
+    // MCP runs headless without the desktop/web askpass UI bridge; disable UI
+    // prompting so agent/unencrypted-key/saved-secret auth still proceeds.
+    for hop in &mut expanded.ssh_jump_chain {
+        hop.allow_passphrase_prompt = Some(false);
+    }
 
     expanded.ssh_host = Some(ssh.host);
     expanded.ssh_port = Some(ssh.port);
@@ -187,6 +228,7 @@ async fn expand_ssh_params_for_mcp(
     expanded.ssh_password = ssh.password;
     expanded.ssh_key_file = ssh.key_file;
     expanded.ssh_key_passphrase = ssh.key_passphrase;
+    expanded.ssh_allow_passphrase_prompt = Some(false);
 
     Ok(expanded)
 }
@@ -529,6 +571,9 @@ pub async fn run_mcp_server() {
             }
         }
     }
+
+    eprintln!("[MCP] Shutting down, stopping tunnels");
+    termination::stop_tunnels();
 }
 
 async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
@@ -1193,6 +1238,8 @@ async fn tool_run_query(
     audit.query_kind = Some(kind.to_string());
 
     // Read-only enforcement (fail-closed: unknown counts as write).
+    // A temporary write grant belongs to one UI window. This tool never enters
+    // that scope, so MCP and in-app AI tool calls stay on the saved policy.
     crate::application::read_only::validate_kind(&db_params, &capabilities, kind).map_err(
         |message| {
             audit.status = "blocked_readonly".to_string();
@@ -1393,10 +1440,13 @@ async fn tool_run_query(
                 data: None,
             }
         })?;
+    let skip_read_only_transaction = conn.params.driver == "mysql"
+        && conn.params.mcp_skip_read_only_transaction.unwrap_or(false)
+        && effective_kind == "select";
     let run_read_only =
         crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
             || config::is_connection_readonly(config, &conn.id)
-            || approval == QueryApproval::ProtectedRead;
+            || (approval == QueryApproval::ProtectedRead && !skip_read_only_transaction);
     let result = if run_read_only {
         driver
             .execute_read_only_query(&db_params, &effective_query, Some(max_rows), 1, None)

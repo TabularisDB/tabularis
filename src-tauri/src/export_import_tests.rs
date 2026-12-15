@@ -53,6 +53,7 @@ mod tests {
                 key_passphrase: None,
                 allow_passphrase_prompt: None,
                 save_in_keychain: Some(true),
+                jump_host_id: None,
             }],
             k8s_connections: vec![],
             tags: vec![],

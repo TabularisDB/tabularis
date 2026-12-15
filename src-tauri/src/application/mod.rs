@@ -32,6 +32,7 @@ pub mod query_sessions;
 pub mod read_only;
 pub mod records;
 pub mod routine_debug;
+mod schema_changes;
 pub mod schema_notes;
 pub mod secret_redaction;
 pub mod table_row_transfers;
@@ -39,6 +40,7 @@ pub mod table_transfers;
 pub mod themes;
 pub mod tunnels;
 pub mod ui_state;
+pub mod xlsx_import;
 
 pub use api::{
     ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,

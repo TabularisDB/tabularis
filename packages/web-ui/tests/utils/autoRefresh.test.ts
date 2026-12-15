@@ -3,6 +3,7 @@ import {
     createAutoRefreshSchedule,
     hasPendingTableEdits,
     normalizeAutoRefreshInterval,
+    reloadDiscardsEdits,
     tableRefreshIdentity,
 } from '@/utils/autoRefresh';
 import {restoreTabFromStorage} from '@/utils/tabCleaner';
@@ -31,6 +32,19 @@ describe('auto-refresh schedule', () => {
             }),
         ).toBe(true);
         expect(hasPendingTableEdits({pendingDeletions: {id: 1}})).toBe(true);
+    });
+
+    it('says a reload discards edits only when edits are pending and nothing keeps or approves them', () => {
+        const edited = {pendingDeletions: {id: 1}};
+        expect(reloadDiscardsEdits(edited, {})).toBe(true);
+        expect(reloadDiscardsEdits({pendingChanges: {}}, {})).toBe(false);
+        expect(reloadDiscardsEdits({}, {})).toBe(false);
+        expect(reloadDiscardsEdits(undefined, {})).toBe(false);
+        // A background refresh waits for the edits instead, and a save passes
+        // the remaining edits along. Once the user confirmed, the run goes ahead.
+        expect(reloadDiscardsEdits(edited, {background: true})).toBe(false);
+        expect(reloadDiscardsEdits(edited, {preserving: true})).toBe(false);
+        expect(reloadDiscardsEdits(edited, {confirmed: true})).toBe(false);
     });
 
     it('identifies navigation independently of refreshed result data', () => {

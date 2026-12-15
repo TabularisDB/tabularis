@@ -14,6 +14,8 @@ import {isPluginApiCompatible} from '@/utils/pluginApiCompatibility';
 import {useSettings} from '@/hooks/useSettings';
 import {useDrivers} from '@/hooks/useDrivers';
 import {disposePluginExplainParsers, loadPluginExplainParsers} from '@/utils/pluginExplainLoader';
+import {disposePluginDecorations, loadPluginDecorations} from '@/utils/pluginDecorationLoader';
+import {isDecorationSlot} from '@/types/pluginDecorations';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 
 interface PluginSlotProviderProps {
@@ -64,7 +66,7 @@ async function loadExternalPluginContributions(
     const contributions: SlotContribution[] = [];
     for (const [modulePath, entries] of byModule) {
         for (const entry of entries) {
-            if (!VALID_SLOTS.has(entry.slot)) continue;
+            if (isDecorationSlot(entry.slot) || !VALID_SLOTS.has(entry.slot)) continue;
             contributions.push({
                 pluginId: manifest.id,
                 slot: entry.slot as SlotName,
@@ -94,6 +96,7 @@ export const PluginSlotProvider = ({children}: PluginSlotProviderProps) => {
     // Stable serialized key so the effect re-runs only when the enabled set changes.
     const enabledKey = [...activeExternalDrivers].sort().join(',');
     const loadedExplainFormatsRef = useRef<string[]>([]);
+    const loadedDecorationIdsRef = useRef<string[]>([]);
 
     const register = useCallback((contribution: SlotContribution) => {
         setContributions((prev) => [...prev, contribution]);
@@ -117,11 +120,16 @@ export const PluginSlotProvider = ({children}: PluginSlotProviderProps) => {
         let cancelled = false;
         const loadedContributions: SlotContribution[] = [];
         const loadedExplainFormats: string[] = [];
+        const loadedDecorationIds: string[] = [];
 
         for (const format of new Set(loadedExplainFormatsRef.current)) {
             disposePluginExplainParsers([format]);
         }
         loadedExplainFormatsRef.current = [];
+        if (loadedDecorationIdsRef.current.length > 0) {
+            disposePluginDecorations(loadedDecorationIdsRef.current);
+            loadedDecorationIdsRef.current = [];
+        }
 
         void (async () => {
             const enabledIds = enabledKey.split(',').filter(Boolean).sort();
@@ -146,6 +154,14 @@ export const PluginSlotProvider = ({children}: PluginSlotProviderProps) => {
                     loadedExplainFormats.push(...parserFormats);
                     loadedExplainFormatsRef.current = loadedExplainFormats;
 
+                    const decorationIds = await loadPluginDecorations(manifest, () => !cancelled);
+                    if (cancelled) {
+                        disposePluginDecorations(decorationIds);
+                        break;
+                    }
+                    loadedDecorationIds.push(...decorationIds);
+                    loadedDecorationIdsRef.current = loadedDecorationIds;
+
                     const pluginContributions = await loadExternalPluginContributions(manifest);
                     loadedContributions.push(...pluginContributions);
                 } catch (err) {
@@ -168,6 +184,12 @@ export const PluginSlotProvider = ({children}: PluginSlotProviderProps) => {
             }
             if (loadedExplainFormatsRef.current === loadedExplainFormats) {
                 loadedExplainFormatsRef.current = [];
+            }
+            if (loadedDecorationIds.length > 0) {
+                disposePluginDecorations(loadedDecorationIds);
+            }
+            if (loadedDecorationIdsRef.current === loadedDecorationIds) {
+                loadedDecorationIdsRef.current = [];
             }
         };
     }, [client, enabledKey]);

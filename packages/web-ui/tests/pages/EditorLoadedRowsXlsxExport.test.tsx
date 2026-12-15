@@ -1,6 +1,6 @@
 import {useState, useCallback} from 'react';
 import {act, render, screen} from '@testing-library/react';
-import {describe, expect, it, vi} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {Editor} from '@/pages/Editor';
 import {EditorContext, type EditorContextType} from '@/contexts/EditorContext';
 import {createAutoRefreshSchedule} from '@/utils/autoRefresh';
@@ -91,14 +91,17 @@ vi.mock('@/components/modals/ExportProgressModal', () => ({
         isOpen,
         status,
         errorMessage,
+        onCancel,
     }: {
         isOpen: boolean;
         status: string;
         errorMessage?: string;
+        onCancel?: () => void;
     }) =>
         isOpen ? (
             <div data-testid="export-modal">
                 {status}: {errorMessage}
+                {onCancel && <button onClick={onCancel}>cancel export</button>}
             </div>
         ) : null,
 }));
@@ -177,15 +180,30 @@ function Harness({initialTabs}: {initialTabs: Tab[]}) {
         </EditorContext.Provider>
     );
 }
-async function exportToExcel() {
-    render(<Harness initialTabs={[consoleTab()]} />);
+async function exportTo(format: string, tab: Tab = consoleTab()) {
+    render(<Harness initialTabs={[tab]} />);
     await act(async () => {
         screen.getByTitle('editor.export').click();
     });
     await act(async () => {
-        screen.getByText('Excel').click();
+        screen.getByRole('menuitem', {name: new RegExp(`^${format}`)}).click();
     });
 }
+const exportToExcel = () => exportTo('Excel');
+
+// More rows than the loaded page, so the export streams the whole query.
+const pagedTab = (): Tab => ({
+    ...consoleTab(),
+    result: {
+        ...salesResult,
+        pagination: {page: 1, page_size: 2, total_rows: null, has_more: true},
+    },
+});
+
+beforeEach(() => {
+    mocks.client.call.mockReset();
+    mocks.client.call.mockResolvedValue(null);
+});
 
 describe('Excel export of loaded rows', () => {
     it('opens the export modal with the error when the save dialog fails', async () => {
@@ -204,6 +222,52 @@ describe('Excel export of loaded rows', () => {
     it('opens nothing when the save dialog is cancelled', async () => {
         mocks.platform.chooseSaveTarget.mockResolvedValue(null);
         await exportToExcel();
+
+        expect(screen.queryByTestId('export-modal')).not.toBeInTheDocument();
+    });
+});
+
+describe('Streaming export of all rows', () => {
+    it('opens the export modal with the error when the save dialog fails', async () => {
+        mocks.platform.chooseSaveTarget.mockRejectedValue(new Error('dialog unavailable'));
+        await exportTo('CSV', pagedTab());
+
+        expect(mocks.client.call).not.toHaveBeenCalledWith(
+            'export_query_to_file',
+            expect.anything(),
+            expect.anything(),
+        );
+        expect(screen.getByTestId('export-modal')).toHaveTextContent(
+            'error: Error: dialog unavailable',
+        );
+    });
+
+    it('opens nothing when the save dialog is cancelled', async () => {
+        mocks.platform.chooseSaveTarget.mockResolvedValue(null);
+        await exportTo('CSV', pagedTab());
+
+        expect(screen.queryByTestId('export-modal')).not.toBeInTheDocument();
+    });
+
+    it('keeps the modal closed when the user cancels a running export', async () => {
+        let failExport: (error: Error) => void = () => {};
+        mocks.platform.chooseSaveTarget.mockResolvedValue({reference: 'sales.csv'});
+        mocks.client.call.mockImplementation((method: string) =>
+            method === 'export_query_to_file'
+                ? new Promise((_, reject) => {
+                      failExport = reject;
+                  })
+                : Promise.resolve(null),
+        );
+        await exportTo('CSV', pagedTab());
+        expect(screen.getByTestId('export-modal')).toHaveTextContent('exporting');
+
+        await act(async () => {
+            screen.getByText('cancel export').click();
+        });
+        await act(async () => {
+            failExport(new Error('Export cancelled'));
+        });
 
         expect(screen.queryByTestId('export-modal')).not.toBeInTheDocument();
     });
