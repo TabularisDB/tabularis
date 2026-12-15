@@ -1785,6 +1785,7 @@
     "noData": "표시할 데이터가 없습니다",
     "selectionSummary": "선택 요약",
     "selectionCount": "개수",
+    "selectionNullCount": "NULL",
     "selectionSum": "합계",
     "selectionAverage": "평균",
     "selectionMinimum": "최소",

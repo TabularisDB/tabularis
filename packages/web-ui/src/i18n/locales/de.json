@@ -1840,6 +1840,7 @@
     "noData": "Keine Daten zum Anzeigen",
     "selectionSummary": "Auswahlzusammenfassung",
     "selectionCount": "Anzahl",
+    "selectionNullCount": "NULL",
     "selectionSum": "Summe",
     "selectionAverage": "Durchschnitt",
     "selectionMinimum": "Minimum",

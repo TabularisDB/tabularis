@@ -1919,6 +1919,7 @@
         "noData": "無資料顯示",
         "selectionSummary": "選取摘要",
         "selectionCount": "數量",
+        "selectionNullCount": "NULL",
         "selectionSum": "總和",
         "selectionAverage": "平均值",
         "selectionMinimum": "最小值",
