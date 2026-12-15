@@ -134,11 +134,7 @@ export function formatSqlValueForFilter(
         return str;
     }
     const style = stringEscapeStyle(driver);
-    if (
-        style === 'mysql' &&
-        (isMysqlDialect(driver) || driver === 'mariadb') &&
-        (str.includes('\\') || str.includes('\0'))
-    ) {
+    if (style === 'mysql' && (str.includes('\\') || str.includes('\0'))) {
         // MySQL changes the meaning of backslash escapes with sql_mode.
         // A UTF-8 hexadecimal text literal has the same bytes in both modes.
         const hex = Array.from(new TextEncoder().encode(str), (byte) =>

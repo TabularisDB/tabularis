@@ -162,6 +162,18 @@ describe('foreignKeys', () => {
             );
         });
 
+        it('uses mode-independent literals for a plugin inheriting MySQL syntax', () => {
+            const caps: DriverCapabilities = {
+                ...GOOGLESQL_CAPS,
+                sql_dialect: 'generic',
+                sql_syntax: {extends: 'mysql'},
+            };
+
+            expect(buildForeignKeyFilterClause(orgFk, 'a\\b', caps)).toBe(
+                "`id` = _utf8mb4 X'615c62'",
+            );
+        });
+
         it('writes booleans in the declared boolean_literals style', () => {
             const numeric = {
                 ...GOOGLESQL_CAPS,
