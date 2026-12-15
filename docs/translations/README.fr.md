@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis est un espace de travail SQL de bureau open source avec 3 drivers de bases de données intégrés et 30 plugins publiés, dont DuckDB, ClickHouse, Redis et Firestore. Son serveur MCP intégré permet à Claude, Cursor et Devin (anciennement Windsurf) de lire votre schéma et d’exécuter des requêtes dans l’application que vous utilisez déjà.
+Tabularis est un espace de travail SQL de bureau open source avec deux pilotes intégrés, MySQL/MariaDB et SQLite, et [30+ plugins de pilotes](https://tabularis.dev/plugins/drivers), dont le [plugin officiel PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin). Son serveur MCP intégré permet aux agents IA de consulter les schémas et d’interroger les bases via les connexions enregistrées.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Site web</a></b> ·
@@ -97,14 +97,14 @@ L’interface de l’application est disponible en anglais, italien, espagnol, c
 | Plugins dans **n’importe quel langage** (JSON-RPC sur stdio)                  |                 ✅                 |       Plugins Java/Eclipse       | Plugins JavaScript |            ❌             |
 | Text-to-SQL par IA avec **modèles locaux** (Ollama)                           |                 ✅                 |    Assistant IA dans le cloud    |         ❌         |            ❌             |
 | EXPLAIN visuel avec graphes de plan interactifs                               |                 ✅                 |                ✅                |         ❌         |            ❌             |
-| Bases de données prises en charge nativement                                  | 3 intégrées + 30 plugins de drivers |               100+               |        20+         |            ~10            |
+| Pilotes disponibles | 2 intégrés + [30+ plugins de pilotes](https://tabularis.dev/plugins/drivers) |               100+               |        20+         |            ~10            |
 
 > [!NOTE]
 > Comparaison datée de juin 2026 ; les fonctionnalités des autres outils ont pu évoluer depuis. Si vous avez besoin de dizaines de drivers, utilisez DBeaver. Tabularis se concentre sur bien prendre en charge quelques bases de données.
 
 ### Bases de données prises en charge
 
-PostgreSQL, MySQL/MariaDB et SQLite sont intégrés nativement. Le driver PostgreSQL intégré est déprécié au profit du [plugin PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin), que Tabularis installe automatiquement. Tout le reste est un plugin. Voici l’état actuel, qui reflète la [couverture des drivers et plugins](https://tabularis.dev/plugins/drivers) sur le site web :
+Par défaut, Tabularis installe automatiquement le plugin PostgreSQL. Le [catalogue des pilotes](https://tabularis.dev/plugins/drivers) indique le nombre actuel de plugins disponibles. En voici quelques exemples.
 
 **Disponibles**
 
@@ -132,11 +132,11 @@ PostgreSQL, MySQL/MariaDB et SQLite sont intégrés nativement. Le driver Postgr
 | ------------------ | ---------------------------------------------------------------------------- |
 | En cours       | InfluxDB                     |
 | À venir        | Snowflake                    |
-| Cadré          | Amazon Redshift, TiDB        |
+| Cadré          | TiDB        |
 | Ouvert         | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> Les drivers **disponibles** sont installables depuis le [registre des plugins](https://tabularis.dev/plugins). Tout le reste se trouve sur le [tableau des primes](https://tabularis.dev/plugins/bounties) : réservez-en un, sponsorisez-en un, ou [demandez une base de données](https://github.com/TabularisDB/tabularis/discussions).
+> Les drivers **disponibles** sont installables depuis le [registre des plugins](https://tabularis.dev/plugins). Les demandes de pilotes se trouvent sur le [tableau des primes](https://tabularis.dev/plugins/bounties) : réservez-en un, sponsorisez-en un, ou [demandez une base de données](https://github.com/TabularisDB/tabularis/discussions).
 
 ## Installation
 
@@ -344,8 +344,13 @@ tabularis --mcp
 Clients pris en charge :
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+Par défaut, les lectures s’exécutent sans confirmation. Les écritures, modifications de schéma et instructions non reconnues nécessitent une approbation dans Tabularis. Le mode lecture seule de MCP permet de les bloquer globalement ou par connexion.
 
 Outils disponibles :
 
@@ -355,7 +360,7 @@ Outils disponibles :
 | `list_databases`   | Lister toutes les bases de données d’une connexion                |
 | `list_tables`      | Lister les tables d’une connexion (filtrage optionnel par schéma) |
 | `describe_table`   | Obtenir le schéma complet : colonnes, index, clés étrangères      |
-| `run_query`        | Exécuter n’importe quelle requête SQL et renvoyer les résultats   |
+| `run_query`        | Exécute le SQL selon les droits de la connexion et les paramètres MCP |
 
 ## Stack technique
 
