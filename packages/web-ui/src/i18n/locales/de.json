@@ -1292,6 +1292,8 @@
       "title": "Tastenkürzel",
       "searchPlaceholder": "Aktionen oder Tastenkürzel suchen",
       "noMatches": "Keine passenden Tastenkürzel gefunden.",
+      "customizedOnly": "Nur angepasste Tastenkürzel",
+      "noCustomizedMatches": "Keine angepassten Tastenkürzel entsprechen den aktuellen Filtern.",
       "customized": "angepasst",
       "categories": {
         "editor": "Editor",
