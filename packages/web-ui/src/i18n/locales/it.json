@@ -339,6 +339,7 @@
     "noSavedQueries": "Nessuna query salvata",
     "searchFavorites": "Cerca nei preferiti...",
     "noFavoritesSearchResults": "Nessun preferito corrisponde alla ricerca",
+    "favoritesNamesOnly": "Solo nomi",
     "newFolder": "Nuova cartella",
     "renameFolder": "Rinomina cartella",
     "exportFolder": "Esporta cartella come SQL…",

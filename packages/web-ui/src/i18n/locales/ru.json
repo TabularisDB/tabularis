@@ -301,6 +301,7 @@
     "noSavedQueries": "Нет сохранённых запросов",
     "searchFavorites": "Поиск в избранном...",
     "noFavoritesSearchResults": "Ничего не найдено в избранном",
+    "favoritesNamesOnly": "Только имена",
     "newFolder": "Новая папка",
     "renameFolder": "Переименовать папку",
     "exportFolder": "Экспортировать папку как SQL…",

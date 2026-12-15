@@ -301,6 +301,7 @@
     "noSavedQueries": "Walang nai-save na query",
     "searchFavorites": "Maghanap sa mga paborito...",
     "noFavoritesSearchResults": "Walang paborito na tumugma sa iyong paghahanap",
+    "favoritesNamesOnly": "Mga pangalan lang",
     "newFolder": "Bagong folder",
     "renameFolder": "Palitan ang pangalan ng folder",
     "exportFolder": "I-export ang folder bilang SQL…",
