@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis è un ambiente SQL desktop open source con due driver integrati, MySQL/MariaDB e SQLite. Per PostgreSQL usa il [plugin ufficiale](https://github.com/TabularisDB/tabularis-postgresql-plugin). Il server MCP integrato permette agli agenti AI di consultare gli schemi e interrogare le connessioni salvate.
+Tabularis è un ambiente SQL desktop open source con due driver integrati, MySQL/MariaDB e SQLite, e [30+ plugin driver](https://tabularis.dev/plugins/drivers), tra cui il [plugin ufficiale PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin). Il server MCP integrato permette agli agenti AI di consultare gli schemi e interrogare le connessioni salvate.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Sito web</a></b> ·
@@ -97,7 +97,7 @@ L’interfaccia dell’app è disponibile in inglese, italiano, spagnolo, cinese
 | Plugin in **qualsiasi linguaggio** (JSON-RPC su stdio)            |               ✅               |          Plugin Java/Eclipse           | Plugin JavaScript |              ❌              |
 | Text-to-SQL AI con **modelli locali** (Ollama)                    |               ✅               |     Assistente AI basato su cloud      |        ❌         |              ❌              |
 | Visual EXPLAIN con grafi interattivi del piano                    |               ✅               |                   ✅                   |        ❌         |              ❌              |
-| Driver disponibili | 2 integrati + [33 plugin driver](https://tabularis.dev/plugins/drivers) (2026-12-15) |                  100+                  |        20+        |             ~10              |
+| Driver disponibili | 2 integrati + [30+ plugin driver](https://tabularis.dev/plugins/drivers) |                  100+                  |        20+        |             ~10              |
 
 > [!NOTE]
 > Confronto aggiornato a giugno 2026; le funzionalità degli altri strumenti potrebbero essere cambiate nel frattempo. Se ti servono decine di driver, usa DBeaver. Tabularis si concentra sul supportare bene pochi database.

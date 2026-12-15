@@ -6,7 +6,7 @@
 
 # Tabularis
 
-O Tabularis é um ambiente SQL de código aberto para desktop com dois drivers integrados, MySQL/MariaDB e SQLite. Para PostgreSQL, usa o [plugin oficial](https://github.com/TabularisDB/tabularis-postgresql-plugin). O servidor MCP integrado permite que agentes de IA consultem esquemas e executem consultas nas conexões salvas.
+O Tabularis é um ambiente SQL de código aberto para desktop com dois drivers integrados, MySQL/MariaDB e SQLite, e [30+ plugins de drivers](https://tabularis.dev/plugins/drivers), incluindo o [plugin oficial do PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin). O servidor MCP integrado permite que agentes de IA consultem esquemas e executem consultas nas conexões salvas.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Site</a></b> ·
@@ -97,7 +97,7 @@ A interface do aplicativo está disponível em inglês, italiano, espanhol, chin
 | Plugins em **qualquer linguagem** (JSON-RPC via stdio)                    |                 ✅                 |       Plugins Java/Eclipse        | Plugins JavaScript |          ❌           |
 | IA text-to-SQL com **modelos locais** (Ollama)                            |                 ✅                 |     Assistente de IA na nuvem     |         ❌         |          ❌           |
 | EXPLAIN Visual com gráficos de plano interativos                          |                 ✅                 |                ✅                 |         ❌         |          ❌           |
-| Drivers disponíveis | 2 integrados + [33 plugins de drivers](https://tabularis.dev/plugins/drivers) (2026-12-15) |               100+                |        20+         |          ~10          |
+| Drivers disponíveis | 2 integrados + [30+ plugins de drivers](https://tabularis.dev/plugins/drivers) |               100+                |        20+         |          ~10          |
 
 > [!NOTE]
 > Comparação de junho de 2026; os recursos de outras ferramentas podem ter mudado desde então. Se você precisa de dezenas de drivers, use o DBeaver. O Tabularis foca em fazer bem um número menor de bancos de dados.

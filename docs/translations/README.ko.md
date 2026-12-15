@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis는 MySQL/MariaDB와 SQLite 드라이버 두 개를 내장한 오픈 소스 데스크톱 SQL 작업 공간입니다. PostgreSQL 연결에는 [공식 플러그인](https://github.com/TabularisDB/tabularis-postgresql-plugin)을 사용합니다. AI 에이전트는 내장 MCP 서버를 통해 저장된 연결의 스키마를 확인하고 쿼리를 실행할 수 있습니다.
+Tabularis는 MySQL/MariaDB와 SQLite 드라이버 두 개를 내장한 오픈 소스 데스크톱 SQL 작업 공간입니다. [30개 이상의 드라이버 플러그인](https://tabularis.dev/plugins/drivers)을 제공하며, PostgreSQL 연결에는 [공식 플러그인](https://github.com/TabularisDB/tabularis-postgresql-plugin)을 사용합니다. AI 에이전트는 내장 MCP 서버를 통해 저장된 연결의 스키마를 확인하고 쿼리를 실행할 수 있습니다.
 
 <p align="center">
   <b><a href="https://tabularis.dev">웹사이트</a></b> ·
@@ -97,7 +97,7 @@ sudo snap install tabularis       # Linux
 | **모든 언어**로 작성 가능한 플러그인 (stdio 기반 JSON-RPC) |              ✅               |     Java/Eclipse 플러그인     | JavaScript 플러그인 |         ❌          |
 | **로컬 모델**(Ollama)을 사용하는 AI text-to-SQL            |              ✅               |  클라우드 기반 AI 어시스턴트  |         ❌          |         ❌          |
 | 인터랙티브 플랜 그래프가 있는 Visual EXPLAIN               |              ✅               |              ✅               |         ❌          |         ❌          |
-| 사용 가능한 드라이버 | 내장 2개 + 기본 설정에서는 Tabularis가 PostgreSQL 플러그인을 자동으로 설치합니다. [33 드라이버 카탈로그](https://tabularis.dev/plugins/drivers) (2026-12-15)에서 설치 가능한 플러그인의 현재 개수를 확인할 수 있습니다. 아래 표는 몇 가지 예입니다. |          100종 이상           |      20종 이상      |       약 10종       |
+| 사용 가능한 드라이버 | 내장 2개 + [30개 이상의 드라이버 플러그인](https://tabularis.dev/plugins/drivers) |          100종 이상           |      20종 이상      |       약 10종       |
 
 > [!NOTE]
 > 2026년 6월 기준 비교이며, 다른 도구의 기능은 이후 변경되었을 수 있습니다. 수십 종의 드라이버가 필요하다면 DBeaver를 사용하세요. tabularis는 소수의 데이터베이스를 제대로 지원하는 데 집중합니다.

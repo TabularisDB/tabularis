@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis 是一款开源桌面 SQL 工作台，内置 MySQL/MariaDB 和 SQLite 两种驱动。PostgreSQL 连接使用[官方插件](https://github.com/TabularisDB/tabularis-postgresql-plugin)。AI 代理可以通过内置 MCP 服务器查看数据库结构并使用已保存的连接执行查询。
+Tabularis 是一款开源桌面 SQL 工作台，内置 MySQL/MariaDB 和 SQLite 两种驱动，并提供[30+ 个驱动插件](https://tabularis.dev/plugins/drivers)，其中包括 PostgreSQL 的[官方插件](https://github.com/TabularisDB/tabularis-postgresql-plugin)。AI 代理可以通过内置 MCP 服务器查看数据库结构并使用已保存的连接执行查询。
 
 <p align="center">
   <b><a href="https://tabularis.dev">官网</a></b> ·
@@ -97,7 +97,7 @@ sudo snap install tabularis       # Linux
 | 支持**任意语言**编写插件（基于 stdio 的 JSON-RPC）  |            ✅            |       Java/Eclipse 插件        | JavaScript 插件 |        ❌         |
 | 支持**本地模型**（Ollama）的 AI text-to-SQL         |            ✅            |       基于云端的 AI 助手       |       ❌        |        ❌         |
 | 带交互式计划图的可视化 EXPLAIN                      |            ✅            |               ✅               |       ❌        |        ❌         |
-| 可用驱动 | 2 种内置驱动 + 默认情况下，Tabularis 会自动安装 PostgreSQL 插件。[33 驱动目录](https://tabularis.dev/plugins/drivers) (2026-12-15)显示当前可安装的插件数量。下表列举了部分示例。 |              100+              |       20+       |     约 10 种      |
+| 可用驱动 | 2 种内置驱动 + [30+ 个驱动插件](https://tabularis.dev/plugins/drivers) |              100+              |       20+       |     约 10 种      |
 
 > [!NOTE]
 > 对比数据截至 2026 年 6 月，其他工具的功能此后可能已有变化。如果你需要几十种驱动，请使用 DBeaver。tabularis 专注于把少数几种数据库做好。
