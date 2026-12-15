@@ -441,13 +441,17 @@ pub async fn list_server_session_waits(
         Ok(Err(primary_err)) => match classify_sqlx_wait_error(&primary_err) {
             WaitQueryFailure::InsufficientPrivileges => {
                 // On servers where performance_schema is inaccessible, try legacy
-                // INNODB_LOCK_WAITS; if that is also denied or absent, report privilege denial.
+                // INNODB_LOCK_WAITS; if that is also denied or absent, report privilege denial,
+                // while preserving transient fallback failures as unavailable.
                 match tokio::time::timeout(
                     SESSION_OP_TIMEOUT,
                     conn.fetch_all(sqlx::raw_sql(INNODB_LOCK_WAITS_SQL)),
                 )
                 .await
                 {
+                    Err(_) => Ok(ServerSessionWaitsResult::unavailable(Some(
+                        "Timed out reading MySQL lock wait metadata".to_string(),
+                    ))),
                     Ok(Ok(rows)) => {
                         let pairs = rows
                             .iter()
@@ -458,9 +462,17 @@ pub async fn list_server_session_waits(
                             observer_id,
                         )))
                     }
-                    _ => Ok(ServerSessionWaitsResult::insufficient_privileges(Some(
-                        primary_err.to_string(),
-                    ))),
+                    Ok(Err(fallback_err)) => match classify_sqlx_wait_error(&fallback_err) {
+                        WaitQueryFailure::InsufficientPrivileges
+                        | WaitQueryFailure::MissingMetadata => {
+                            Ok(ServerSessionWaitsResult::insufficient_privileges(Some(
+                                primary_err.to_string(),
+                            )))
+                        }
+                        WaitQueryFailure::Other => Ok(ServerSessionWaitsResult::unavailable(Some(
+                            fallback_err.to_string(),
+                        ))),
+                    },
                 }
             }
             WaitQueryFailure::MissingMetadata => {

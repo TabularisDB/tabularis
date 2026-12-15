@@ -4119,7 +4119,7 @@
       "duration": "持续时间",
       "statement": "当前语句",
       "actions": "操作",
-      "blocking": "Blocking"
+      "blocking": "阻塞"
     },
     "queryModal": {
       "title": "会话 #{{id}} — 当前语句"
@@ -4133,24 +4133,24 @@
       "message": "终止会话 #{{id}}（用户：{{user}}）？其当前查询和连接将被强制关闭。"
     },
     "blocking": {
-      "sectionLabel": "Blocking chain",
-      "chainTitle": "Blocking chain",
-      "upstreamGroupLabel": "Upstream blocking sessions",
-      "headLabel": "Head:",
-      "headTag": "head",
-      "cycleBadge": "Cycle",
-      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
-      "missingSession": "not visible",
-      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
-      "blockingSessionsLabel": "Blocking:",
-      "waitingOnSingle": "Waiting on #{{id}}",
-      "waitingOnMultiple": "Waiting on {{count}}",
-      "blockingCount": "Blocking {{count}}",
-      "inspectSession": "Inspect session #{{id}}",
-      "noActiveStatement": "No active statement reported for this session.",
-      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
-      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
-      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
+      "sectionLabel": "阻塞链",
+      "chainTitle": "阻塞链",
+      "upstreamGroupLabel": "上游阻塞会话",
+      "headLabel": "源头:",
+      "headTag": "源头",
+      "cycleBadge": "循环",
+      "cycleNotice": "这些会话之间存在锁等待循环；无法确定单一的根阻塞会话。",
+      "missingSession": "不可见",
+      "missingNotice": "阻塞会话 {{ids}} 未出现在当前会话列表中（可能已结束或需要更高权限）。",
+      "blockingSessionsLabel": "正在阻塞:",
+      "waitingOnSingle": "等待 #{{id}}",
+      "waitingOnMultiple": "等待 {{count}} 个",
+      "blockingCount": "阻塞 {{count}} 个",
+      "inspectSession": "检查会话 #{{id}}",
+      "noActiveStatement": "此会话没有报告活动语句。",
+      "unsupportedNotice": "此数据库驱动不支持阻塞链追踪。",
+      "insufficientPrivilegesNotice": "当前数据库权限无法读取阻塞链元数据。",
+      "unavailableNotice": "此服务器当前无法获取阻塞链元数据。"
     }
   }
 }

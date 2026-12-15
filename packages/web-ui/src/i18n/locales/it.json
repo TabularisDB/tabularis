@@ -4235,18 +4235,18 @@
       "headLabel": "Origine:",
       "headTag": "origine",
       "cycleBadge": "Ciclo",
-      "cycleNotice": "È stato rilevato un ciclo di attesa lock tra queste sessioni; non è possibile determinare una singola origine.",
+      "cycleNotice": "È stato rilevato un ciclo di attesa tra queste sessioni; non è possibile determinare un singolo bloccante radice.",
       "missingSession": "non visibile",
-      "missingNotice": "Le sessioni bloccanti {{ids}} non sono presenti nell'elenco corrente.",
+      "missingNotice": "Le sessioni bloccanti {{ids}} non sono presenti nell'elenco corrente (potrebbero essere terminate o richiedere privilegi superiori).",
       "blockingSessionsLabel": "Blocca:",
       "waitingOnSingle": "In attesa di #{{id}}",
       "waitingOnMultiple": "In attesa di {{count}}",
       "blockingCount": "Blocca {{count}}",
       "inspectSession": "Ispeziona sessione #{{id}}",
       "noActiveStatement": "Nessuna istruzione attiva segnalata per questa sessione.",
-      "unsupportedNotice": "Il tracciamento delle catene di blocco non è supportato da questo driver.",
+      "unsupportedNotice": "Il tracciamento delle catene di blocco non è supportato da questo driver di database.",
       "insufficientPrivilegesNotice": "I metadati delle catene di blocco non sono disponibili con i privilegi correnti.",
-      "unavailableNotice": "I metadati delle catene di blocco non sono al momento disponibili su questo server."
+      "unavailableNotice": "I metadati delle catene di blocco non sono attualmente disponibili su questo server."
     }
   }
 }

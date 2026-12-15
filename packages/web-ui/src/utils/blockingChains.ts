@@ -113,48 +113,88 @@ export function traceBlockingChain(
     const directBlockers = index.blockersBySession.get(startSessionId) ?? [];
     const directBlocked = index.blockingBySession.get(startSessionId) ?? [];
 
-    const visited = new Set<string>();
-    const path: string[] = [];
-    const pathIndex = new Map<string, number>();
-    const cycleSet = new Set<string>();
+    const reachable = new Set<string>();
     const missingSet = new Set<string>();
     const headSet = new Set<string>();
 
-    const dfs = (id: string) => {
-        const existingIdx = pathIndex.get(id);
-        if (existingIdx !== undefined) {
-            for (let i = existingIdx; i < path.length; i += 1) {
-                cycleSet.add(path[i]);
-            }
-            return;
-        }
-        if (visited.has(id)) return;
-        visited.add(id);
-
+    const collectQueue: string[] = [startSessionId];
+    reachable.add(startSessionId);
+    while (collectQueue.length > 0) {
+        const id = collectQueue.shift()!;
         const session = index.sessionsById.get(id);
         if (!session) {
             missingSet.add(id);
-            return;
+            continue;
         }
-
         const blockers = index.blockersBySession.get(id) ?? [];
         if (blockers.length === 0) {
             if (id !== startSessionId) {
                 headSet.add(id);
             }
-            return;
+            continue;
+        }
+        for (const blockerId of blockers) {
+            if (!reachable.has(blockerId)) {
+                reachable.add(blockerId);
+                collectQueue.push(blockerId);
+            }
+        }
+    }
+
+    // Identify all cycle members across overlapping cycles via Tarjan's SCC.
+    const cycleSet = new Set<string>();
+    let nextIndex = 0;
+    const indices = new Map<string, number>();
+    const lowlink = new Map<string, number>();
+    const stack: string[] = [];
+    const onStack = new Set<string>();
+
+    const strongConnect = (v: string) => {
+        indices.set(v, nextIndex);
+        lowlink.set(v, nextIndex);
+        nextIndex += 1;
+        stack.push(v);
+        onStack.add(v);
+
+        const blockers = index.sessionsById.has(v) ? (index.blockersBySession.get(v) ?? []) : [];
+        for (const w of blockers) {
+            if (!reachable.has(w)) continue;
+            if (!indices.has(w)) {
+                strongConnect(w);
+                lowlink.set(v, Math.min(lowlink.get(v)!, lowlink.get(w)!));
+            } else if (onStack.has(w)) {
+                lowlink.set(v, Math.min(lowlink.get(v)!, indices.get(w)!));
+            }
         }
 
-        pathIndex.set(id, path.length);
-        path.push(id);
-        for (const blockerId of blockers) {
-            dfs(blockerId);
+        if (lowlink.get(v) === indices.get(v)) {
+            const component: string[] = [];
+            let w: string;
+            do {
+                w = stack.pop()!;
+                onStack.delete(w);
+                component.push(w);
+            } while (w !== v);
+
+            if (component.length > 1) {
+                for (const member of component) {
+                    cycleSet.add(member);
+                }
+            } else {
+                const only = component[0];
+                const selfBlockers = index.blockersBySession.get(only) ?? [];
+                if (selfBlockers.includes(only)) {
+                    cycleSet.add(only);
+                }
+            }
         }
-        path.pop();
-        pathIndex.delete(id);
     };
 
-    dfs(startSessionId);
+    for (const id of reachable) {
+        if (!indices.has(id)) {
+            strongConnect(id);
+        }
+    }
 
     // Never nominate a cycle member as a root/head.
     for (const cycleId of cycleSet) {

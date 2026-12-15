@@ -4264,7 +4264,7 @@
       "duration": "Durasi",
       "statement": "Pernyataan Saat Ini",
       "actions": "Aksi",
-      "blocking": "Blocking"
+      "blocking": "Pemblokiran"
     },
     "queryModal": {
       "title": "Sesi #{{id}} — Pernyataan Saat Ini"
@@ -4278,24 +4278,24 @@
       "message": "Akhiri sesi #{{id}} (pengguna: {{user}})? Kueri dan koneksinya saat ini akan ditutup secara paksa."
     },
     "blocking": {
-      "sectionLabel": "Blocking chain",
-      "chainTitle": "Blocking chain",
-      "upstreamGroupLabel": "Upstream blocking sessions",
-      "headLabel": "Head:",
-      "headTag": "head",
-      "cycleBadge": "Cycle",
-      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
-      "missingSession": "not visible",
-      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
-      "blockingSessionsLabel": "Blocking:",
-      "waitingOnSingle": "Waiting on #{{id}}",
-      "waitingOnMultiple": "Waiting on {{count}}",
-      "blockingCount": "Blocking {{count}}",
-      "inspectSession": "Inspect session #{{id}}",
-      "noActiveStatement": "No active statement reported for this session.",
-      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
-      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
-      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
+      "sectionLabel": "Rantai pemblokiran",
+      "chainTitle": "Rantai pemblokiran",
+      "upstreamGroupLabel": "Sesi pemblokir di hulu",
+      "headLabel": "Akar:",
+      "headTag": "akar",
+      "cycleBadge": "Siklus",
+      "cycleNotice": "Siklus tunggu kunci dilaporkan di antara sesi-sesi ini; satu pemblokir akar tidak dapat ditentukan.",
+      "missingSession": "tidak terlihat",
+      "missingNotice": "Sesi pemblokir {{ids}} tidak ada di daftar sesi saat ini (mungkin sudah berakhir atau memerlukan hak akses lebih tinggi).",
+      "blockingSessionsLabel": "Memblokir:",
+      "waitingOnSingle": "Menunggu #{{id}}",
+      "waitingOnMultiple": "Menunggu {{count}}",
+      "blockingCount": "Memblokir {{count}}",
+      "inspectSession": "Periksa sesi #{{id}}",
+      "noActiveStatement": "Tidak ada pernyataan aktif yang dilaporkan untuk sesi ini.",
+      "unsupportedNotice": "Pelacakan rantai pemblokiran tidak didukung oleh driver basis data ini.",
+      "insufficientPrivilegesNotice": "Metadata rantai pemblokiran tidak tersedia dengan hak akses basis data saat ini.",
+      "unavailableNotice": "Metadata rantai pemblokiran saat ini tidak tersedia di server ini."
     }
   },
   "testRows": {

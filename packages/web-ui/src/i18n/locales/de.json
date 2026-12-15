@@ -4203,22 +4203,22 @@
     "blocking": {
       "sectionLabel": "Blockierungskette",
       "chainTitle": "Blockierungskette",
-      "upstreamGroupLabel": "Upstream blocking sessions",
+      "upstreamGroupLabel": "Vorgelagerte blockierende Sitzungen",
       "headLabel": "Ursache:",
       "headTag": "Ursache",
       "cycleBadge": "Zyklus",
-      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "cycleNotice": "Zwischen diesen Sitzungen wurde ein Sperr-Wartezyklus gemeldet; eine einzelne Ursachensitzung lässt sich nicht bestimmen.",
       "missingSession": "nicht sichtbar",
-      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "missingNotice": "Blockierende Sitzung(en) {{ids}} fehlen in der aktuellen Sitzungsliste (möglicherweise beendet oder höhere Rechte erforderlich).",
       "blockingSessionsLabel": "Blockiert:",
       "waitingOnSingle": "Wartet auf #{{id}}",
       "waitingOnMultiple": "Wartet auf {{count}}",
       "blockingCount": "Blockiert {{count}}",
       "inspectSession": "Sitzung #{{id}} prüfen",
-      "noActiveStatement": "Keine aktive Anweisung für diese Sitzung gemeldet.",
-      "unsupportedNotice": "Die Verfolgung von Blockierungsketten wird von diesem Treiber nicht unterstützt.",
-      "insufficientPrivilegesNotice": "Blockierungsketten-Metadaten sind mit den aktuellen Berechtigungen nicht verfügbar.",
-      "unavailableNotice": "Blockierungsketten-Metadaten sind auf diesem Server derzeit nicht verfügbar."
+      "noActiveStatement": "Für diese Sitzung wurde keine aktive Anweisung gemeldet.",
+      "unsupportedNotice": "Die Verfolgung von Blockierungsketten wird von diesem Datenbanktreiber nicht unterstützt.",
+      "insufficientPrivilegesNotice": "Metadaten zu Blockierungsketten sind mit den aktuellen Datenbankrechten nicht verfügbar.",
+      "unavailableNotice": "Metadaten zu Blockierungsketten sind auf diesem Server derzeit nicht verfügbar."
     }
   }
 }

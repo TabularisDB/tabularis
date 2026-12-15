@@ -4339,22 +4339,22 @@
     "blocking": {
       "sectionLabel": "Cadeia de bloqueio",
       "chainTitle": "Cadeia de bloqueio",
-      "upstreamGroupLabel": "Upstream blocking sessions",
+      "upstreamGroupLabel": "Sessões bloqueadoras anteriores",
       "headLabel": "Origem:",
       "headTag": "origem",
       "cycleBadge": "Ciclo",
-      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
+      "cycleNotice": "Um ciclo de espera de bloqueio foi detectado entre essas sessões; não é possível determinar uma única sessão raiz.",
       "missingSession": "não visível",
-      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
+      "missingNotice": "A(s) sessão(ões) bloqueadora(s) {{ids}} não estão na lista atual (podem ter sido encerradas ou exigir privilégios maiores).",
       "blockingSessionsLabel": "Bloqueando:",
       "waitingOnSingle": "Aguardando #{{id}}",
       "waitingOnMultiple": "Aguardando {{count}}",
       "blockingCount": "Bloqueando {{count}}",
       "inspectSession": "Inspecionar sessão #{{id}}",
       "noActiveStatement": "Nenhuma instrução ativa relatada para esta sessão.",
-      "unsupportedNotice": "O rastreamento de cadeias de bloqueio não é suportado por este driver.",
-      "insufficientPrivilegesNotice": "Os metadados de cadeias de bloqueio não estão disponíveis com os privilégios atuais.",
-      "unavailableNotice": "Os metadados de cadeias de bloqueio não estão disponíveis neste servidor."
+      "unsupportedNotice": "O rastreamento de cadeias de bloqueio não é suportado por este driver de banco de dados.",
+      "insufficientPrivilegesNotice": "Os metadados de cadeia de bloqueio estão indisponíveis com os privilégios atuais do banco de dados.",
+      "unavailableNotice": "Os metadados de cadeia de bloqueio estão indisponíveis neste servidor no momento."
     }
   }
 }

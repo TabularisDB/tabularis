@@ -4202,7 +4202,7 @@
       "duration": "経過時間",
       "statement": "現在のステートメント",
       "actions": "操作",
-      "blocking": "Blocking"
+      "blocking": "ブロッキング"
     },
     "queryModal": {
       "title": "セッション #{{id}} — 現在のステートメント"
@@ -4216,24 +4216,24 @@
       "message": "セッション #{{id}}（ユーザー: {{user}}）を終了しますか？現在のクエリと接続は強制的に閉じられます。"
     },
     "blocking": {
-      "sectionLabel": "Blocking chain",
-      "chainTitle": "Blocking chain",
-      "upstreamGroupLabel": "Upstream blocking sessions",
-      "headLabel": "Head:",
-      "headTag": "head",
-      "cycleBadge": "Cycle",
-      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
-      "missingSession": "not visible",
-      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
-      "blockingSessionsLabel": "Blocking:",
-      "waitingOnSingle": "Waiting on #{{id}}",
-      "waitingOnMultiple": "Waiting on {{count}}",
-      "blockingCount": "Blocking {{count}}",
-      "inspectSession": "Inspect session #{{id}}",
-      "noActiveStatement": "No active statement reported for this session.",
-      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
-      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
-      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
+      "sectionLabel": "ブロッキングチェーン",
+      "chainTitle": "ブロッキングチェーン",
+      "upstreamGroupLabel": "上流のブロッキングセッション",
+      "headLabel": "先頭:",
+      "headTag": "先頭",
+      "cycleBadge": "循環",
+      "cycleNotice": "これらのセッション間でロック待ちの循環が検出されました。単一のルートブロッカーを特定できません。",
+      "missingSession": "非表示",
+      "missingNotice": "ブロッカーセッション {{ids}} は現在のセッション一覧にありません（終了したか、より高い権限が必要な可能性があります）。",
+      "blockingSessionsLabel": "ブロック中:",
+      "waitingOnSingle": "#{{id}} を待機中",
+      "waitingOnMultiple": "{{count}} 件を待機中",
+      "blockingCount": "{{count}} 件をブロック中",
+      "inspectSession": "セッション #{{id}} を確認",
+      "noActiveStatement": "このセッションで報告されているアクティブなステートメントはありません。",
+      "unsupportedNotice": "このデータベースドライバーはブロッキングチェーンの追跡に対応していません。",
+      "insufficientPrivilegesNotice": "現在のデータベース権限ではブロッキングチェーンのメタデータを取得できません。",
+      "unavailableNotice": "このサーバーでは現在ブロッキングチェーンのメタデータを利用できません。"
     }
   }
 }

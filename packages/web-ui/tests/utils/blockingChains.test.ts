@@ -116,4 +116,21 @@ describe('blockingChains', () => {
         expect(resolved.headIds).toEqual([]);
         expect(resolved.nodes).toHaveLength(1);
     });
+
+    it('identifies all members across overlapping cycles', () => {
+        const sessions = [session('1'), session('2'), session('3')];
+        const waits: ServerSessionWait[] = [
+            {waiting_session_id: '1', blocking_session_id: '2'},
+            {waiting_session_id: '1', blocking_session_id: '3'},
+            {waiting_session_id: '2', blocking_session_id: '1'},
+            {waiting_session_id: '3', blocking_session_id: '2'},
+        ];
+        const index = buildBlockingIndex(sessions, waits);
+        const trace = traceBlockingChain('1', index);
+
+        expect(trace.hasCycle).toBe(true);
+        expect(trace.cycleSessionIds).toEqual(['1', '2', '3']);
+        expect(trace.headIds).toEqual([]);
+        expect(trace.nodes.every((n) => n.isCycleMember)).toBe(true);
+    });
 });

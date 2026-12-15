@@ -4443,7 +4443,7 @@
       "duration": "المدة",
       "statement": "الاستعلام الحالي",
       "actions": "الإجراءات",
-      "blocking": "Blocking"
+      "blocking": "الحظر"
     },
     "queryModal": {
       "title": "الجلسة #{{id}} — الاستعلام الحالي"
@@ -4457,24 +4457,24 @@
       "message": "إنهاء الجلسة #{{id}} (المستخدم: {{user}})؟ سيتم إغلاق الاستعلام الحالي والاتصال بالقوة."
     },
     "blocking": {
-      "sectionLabel": "Blocking chain",
-      "chainTitle": "Blocking chain",
-      "upstreamGroupLabel": "Upstream blocking sessions",
-      "headLabel": "Head:",
-      "headTag": "head",
-      "cycleBadge": "Cycle",
-      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
-      "missingSession": "not visible",
-      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
-      "blockingSessionsLabel": "Blocking:",
-      "waitingOnSingle": "Waiting on #{{id}}",
-      "waitingOnMultiple": "Waiting on {{count}}",
-      "blockingCount": "Blocking {{count}}",
-      "inspectSession": "Inspect session #{{id}}",
-      "noActiveStatement": "No active statement reported for this session.",
-      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
-      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
-      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
+      "sectionLabel": "سلسلة الحظر",
+      "chainTitle": "سلسلة الحظر",
+      "upstreamGroupLabel": "جلسات الحظر السابقة",
+      "headLabel": "المصدر:",
+      "headTag": "المصدر",
+      "cycleBadge": "دورة",
+      "cycleNotice": "تم الإبلاغ عن دورة انتظار قفل بين هذه الجلسات؛ لا يمكن تحديد جلسة حظر جذرية واحدة.",
+      "missingSession": "غير مرئية",
+      "missingNotice": "جلسات الحظر {{ids}} غير موجودة في قائمة الجلسات الحالية (قد تكون انتهت أو تتطلب صلاحيات أعلى).",
+      "blockingSessionsLabel": "تحظر:",
+      "waitingOnSingle": "بانتظار #{{id}}",
+      "waitingOnMultiple": "بانتظار {{count}}",
+      "blockingCount": "تحظر {{count}}",
+      "inspectSession": "فحص الجلسة #{{id}}",
+      "noActiveStatement": "لا توجد عبارة نشطة مُبلغ عنها لهذه الجلسة.",
+      "unsupportedNotice": "تتبع سلسلة الحظر غير مدعوم من برنامج تشغيل قاعدة البيانات هذا.",
+      "insufficientPrivilegesNotice": "بيانات سلسلة الحظر غير متاحة بالصلاحيات الحالية لقاعدة البيانات.",
+      "unavailableNotice": "بيانات سلسلة الحظر غير متاحة حالياً على هذا الخادم."
     }
   },
   "testRows": {

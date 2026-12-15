@@ -505,10 +505,7 @@ export interface ServerSession {
 }
 
 export type BlockingWaitsStatus =
-    | 'available'
-    | 'unsupported'
-    | 'insufficient_privileges'
-    | 'unavailable';
+    'available' | 'unsupported' | 'insufficient_privileges' | 'unavailable';
 
 export interface ServerSessionWait {
     waiting_session_id: string;

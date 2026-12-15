@@ -100,16 +100,12 @@ export function ServerSessionsView({
                     supportsBlockingChains
                         ? client
                               .call('list_server_session_waits', {connectionId})
-                              .catch(
-                                  (waitErr): ServerSessionWaitsResult => ({
-                                      status: 'unavailable',
-                                      waits: [],
-                                      message:
-                                          waitErr instanceof Error
-                                              ? waitErr.message
-                                              : String(waitErr),
-                                  }),
-                              )
+                              .catch((waitErr): ServerSessionWaitsResult => ({
+                                  status: 'unavailable',
+                                  waits: [],
+                                  message:
+                                      waitErr instanceof Error ? waitErr.message : String(waitErr),
+                              }))
                         : Promise.resolve<ServerSessionWaitsResult>({
                               status: 'unsupported',
                               waits: [],
@@ -119,9 +115,7 @@ export function ServerSessionsView({
                 setSessions(sessionsResponse);
                 setWaitsResult(waitsResponse);
                 setInspectedSession((current) =>
-                    current
-                        ? (sessionsResponse.find((s) => s.id === current.id) ?? current)
-                        : null,
+                    current ? (sessionsResponse.find((s) => s.id === current.id) ?? current) : null,
                 );
                 setError(null);
                 setHasLoaded(true);
@@ -172,11 +166,12 @@ export function ServerSessionsView({
         const frame = requestAnimationFrame(() => {
             const panel = dialogRef.current;
             if (!panel) return;
+            if (panel.contains(document.activeElement)) return;
             const firstFocusable = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
             (firstFocusable ?? panel).focus();
         });
         return () => cancelAnimationFrame(frame);
-    }, [openDialogActive]);
+    }, [openDialogActive, inspectedSession?.id]);
 
     const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
         if (event.key === 'Escape') {
@@ -514,7 +509,9 @@ export function ServerSessionsView({
                                                             blocked.length === 0
                                                         ) {
                                                             return (
-                                                                <span className="text-muted">—</span>
+                                                                <span className="text-muted">
+                                                                    —
+                                                                </span>
                                                             );
                                                         }
                                                         const trace = traceBlockingChain(

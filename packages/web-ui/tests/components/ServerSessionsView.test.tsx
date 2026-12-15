@@ -182,9 +182,62 @@ describe('ServerSessionsView blocking chains', () => {
         expect(
             await screen.findByText('serverSessions.blocking.unsupportedNotice'),
         ).toBeInTheDocument();
-        expect(mockCall).not.toHaveBeenCalledWith(
-            'list_server_session_waits',
-            expect.anything(),
+        expect(mockCall).not.toHaveBeenCalledWith('list_server_session_waits', expect.anything());
+    });
+
+    it('renders explicit wait edges for branching graphs without fabricating sibling arrows', async () => {
+        const dagSessions: ServerSession[] = [
+            ...sampleSessions,
+            {
+                id: '15',
+                user: 'app',
+                host: '127.0.0.1:40004',
+                database: 'shop',
+                command: 'Query',
+                duration_ms: 8000,
+                state: 'executing',
+                query: 'UPDATE products SET stock = stock - 1',
+                is_current: false,
+            },
+        ];
+        mockCall.mockImplementation(async (command: string) => {
+            if (command === 'list_server_sessions') return dagSessions;
+            if (command === 'list_server_session_waits') {
+                return {
+                    status: 'available',
+                    waits: [
+                        {waiting_session_id: '21', blocking_session_id: '14'},
+                        {waiting_session_id: '21', blocking_session_id: '15'},
+                        {waiting_session_id: '14', blocking_session_id: '8'},
+                    ],
+                };
+            }
+            return undefined;
+        });
+
+        render(
+            <ServerSessionsView
+                connectionId="conn-mysql"
+                isActive={true}
+                supportsBlockingChains={true}
+            />,
         );
+
+        const waitingBtn = await screen.findByRole('button', {
+            name: /serverSessions\.blocking\.waitingOnMultiple:\{"count":2\}/,
+        });
+        fireEvent.click(waitingBtn);
+
+        const group = await screen.findByRole('group', {
+            name: 'serverSessions.blocking.upstreamGroupLabel',
+        });
+        const rows = Array.from(group.children);
+        expect(rows).toHaveLength(2);
+        expect(rows[0].textContent).toContain('#21');
+        expect(rows[0].textContent).toContain('#14');
+        expect(rows[0].textContent).toContain('#15');
+        expect(rows[1].textContent).toContain('#14');
+        expect(rows[1].textContent).toContain('#8');
+        expect(rows[1].textContent).not.toContain('#15');
     });
 });

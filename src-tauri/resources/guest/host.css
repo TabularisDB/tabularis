@@ -4088,6 +4088,12 @@
       text-decoration-color: color-mix(in oklab, var(--color-accent-primary) 60%, transparent);
     }
   }
+  .decoration-accent\/40 {
+    text-decoration-color: var(--color-accent);
+    @supports (color: color-mix(in lab, red, red)) {
+      text-decoration-color: color-mix(in oklab, var(--color-accent) 40%, transparent);
+    }
+  }
   .decoration-semantic-deleted\/30 {
     text-decoration-color: var(--color-semantic-deleted);
     @supports (color: color-mix(in lab, red, red)) {
@@ -6092,6 +6098,13 @@
     &:hover {
       @media (hover: hover) {
         text-decoration-line: underline;
+      }
+    }
+  }
+  .hover\:decoration-accent {
+    &:hover {
+      @media (hover: hover) {
+        text-decoration-color: var(--color-accent);
       }
     }
   }

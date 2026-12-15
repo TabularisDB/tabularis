@@ -38,6 +38,79 @@ export function BlockingChainPanel({trace, index, onSelectSession}: BlockingChai
 
     let buttonCursor = 0;
 
+    const nodesById = new Map(trace.nodes.map((node) => [node.sessionId, node]));
+    const isLinearChain =
+        trace.nodes.length > 1 &&
+        trace.nodes.every((node, idx) => {
+            if (idx === trace.nodes.length - 1) return node.directBlockers.length === 0;
+            const next = trace.nodes[idx + 1];
+            return node.directBlockers.length === 1 && node.directBlockers[0] === next.sessionId;
+        });
+
+    const renderNodeChip = (sessionId: string, keyPrefix?: string) => {
+        const node = nodesById.get(sessionId);
+        const isCurrent = sessionId === trace.startSessionId;
+        const session = node?.session ?? index.sessionsById.get(sessionId) ?? null;
+        const isHead = node?.isHead ?? false;
+        const isCycleMember = node?.isCycleMember ?? false;
+        const isMissing = node?.isMissing ?? session === null;
+        const refIdx = session && !isCurrent ? buttonCursor++ : -1;
+        const chipKey = keyPrefix ? `${keyPrefix}-${sessionId}` : sessionId;
+
+        if (session && !isCurrent) {
+            return (
+                <button
+                    key={chipKey}
+                    ref={(el) => {
+                        if (refIdx >= 0) linkRefs.current[refIdx] = el;
+                    }}
+                    type="button"
+                    onClick={() => onSelectSession(session)}
+                    aria-label={t('serverSessions.blocking.inspectSession', {
+                        id: sessionId,
+                    })}
+                    className={clsx(
+                        'inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                        isHead
+                            ? 'bg-accent-warning/15 border-accent-warning/40 text-accent-warning hover:bg-accent-warning/25'
+                            : isCycleMember
+                              ? 'bg-accent-error/15 border-accent-error/40 text-accent-error hover:bg-accent-error/25'
+                              : 'bg-base border-default text-primary hover:bg-surface-secondary',
+                    )}
+                >
+                    <span>#{sessionId}</span>
+                    {isHead && (
+                        <span className="font-sans text-[10px] font-medium">
+                            ({t('serverSessions.blocking.headTag')})
+                        </span>
+                    )}
+                </button>
+            );
+        }
+
+        return (
+            <span
+                key={chipKey}
+                className={clsx(
+                    'inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono border',
+                    isCurrent
+                        ? 'bg-accent-primary/15 border-accent-primary/40 text-accent font-semibold'
+                        : 'bg-surface-secondary/60 border-default text-muted',
+                )}
+            >
+                <span>#{sessionId}</span>
+                {isMissing && (
+                    <span className="font-sans text-[10px]">
+                        ({t('serverSessions.blocking.missingSession')})
+                    </span>
+                )}
+            </span>
+        );
+    };
+
+    const edgeRows = trace.nodes.filter((node) => node.directBlockers.length > 0);
+    linkRefs.current = [];
+
     return (
         <section
             aria-label={t('serverSessions.blocking.sectionLabel')}
@@ -86,66 +159,46 @@ export function BlockingChainPanel({trace, index, onSelectSession}: BlockingChai
                     role="group"
                     aria-label={t('serverSessions.blocking.upstreamGroupLabel')}
                     onKeyDown={handleChainKeyDown}
-                    className="flex flex-wrap items-center gap-1.5"
+                    className={
+                        isLinearChain
+                            ? 'flex flex-wrap items-center gap-1.5'
+                            : 'flex flex-col gap-1.5'
+                    }
                 >
-                    {trace.nodes.map((node, idx) => {
-                        const isCurrent = node.sessionId === trace.startSessionId;
-                        const refIdx = node.session && !isCurrent ? buttonCursor++ : -1;
-                        return (
-                            <div key={node.sessionId} className="inline-flex items-center gap-1.5">
-                                {idx > 0 && (
-                                    <ArrowRight
-                                        size={12}
-                                        aria-hidden="true"
-                                        className="text-muted shrink-0"
-                                    />
-                                )}
-                                {node.session && !isCurrent ? (
-                                    <button
-                                        ref={(el) => {
-                                            if (refIdx >= 0) linkRefs.current[refIdx] = el;
-                                        }}
-                                        type="button"
-                                        onClick={() => onSelectSession(node.session!)}
-                                        aria-label={t('serverSessions.blocking.inspectSession', {
-                                            id: node.sessionId,
-                                        })}
-                                        className={clsx(
-                                            'inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono border transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-                                            node.isHead
-                                                ? 'bg-accent-warning/15 border-accent-warning/40 text-accent-warning hover:bg-accent-warning/25'
-                                                : node.isCycleMember
-                                                  ? 'bg-accent-error/15 border-accent-error/40 text-accent-error hover:bg-accent-error/25'
-                                                  : 'bg-base border-default text-primary hover:bg-surface-secondary',
-                                        )}
-                                    >
-                                        <span>#{node.sessionId}</span>
-                                        {node.isHead && (
-                                            <span className="font-sans text-[10px] font-medium">
-                                                ({t('serverSessions.blocking.headTag')})
-                                            </span>
-                                        )}
-                                    </button>
-                                ) : (
-                                    <span
-                                        className={clsx(
-                                            'inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono border',
-                                            isCurrent
-                                                ? 'bg-accent-primary/15 border-accent-primary/40 text-accent font-semibold'
-                                                : 'bg-surface-secondary/60 border-default text-muted',
-                                        )}
-                                    >
-                                        <span>#{node.sessionId}</span>
-                                        {node.isMissing && (
-                                            <span className="font-sans text-[10px]">
-                                                ({t('serverSessions.blocking.missingSession')})
-                                            </span>
-                                        )}
-                                    </span>
-                                )}
-                            </div>
-                        );
-                    })}
+                    {isLinearChain
+                        ? trace.nodes.map((node, idx) => (
+                              <div
+                                  key={node.sessionId}
+                                  className="inline-flex items-center gap-1.5"
+                              >
+                                  {idx > 0 && (
+                                      <ArrowRight
+                                          size={12}
+                                          aria-hidden="true"
+                                          className="text-muted shrink-0"
+                                      />
+                                  )}
+                                  {renderNodeChip(node.sessionId)}
+                              </div>
+                          ))
+                        : edgeRows.map((node) => (
+                              <div
+                                  key={node.sessionId}
+                                  className="flex flex-wrap items-center gap-1.5"
+                              >
+                                  {renderNodeChip(node.sessionId, `from-${node.sessionId}`)}
+                                  <ArrowRight
+                                      size={12}
+                                      aria-hidden="true"
+                                      className="text-muted shrink-0"
+                                  />
+                                  <div className="inline-flex flex-wrap items-center gap-1.5">
+                                      {node.directBlockers.map((blockerId) =>
+                                          renderNodeChip(blockerId, `to-${node.sessionId}`),
+                                      )}
+                                  </div>
+                              </div>
+                          ))}
                 </div>
             )}
 

@@ -4200,7 +4200,7 @@
       "duration": "Tagal",
       "statement": "Kasalukuyang Statement",
       "actions": "Mga Aksyon",
-      "blocking": "Blocking"
+      "blocking": "Pagharang"
     },
     "queryModal": {
       "title": "Session #{{id}} — Kasalukuyang Statement"
@@ -4214,24 +4214,24 @@
       "message": "Wakasan ang session #{{id}} (user: {{user}})? Sapilitang isasara ang kasalukuyang query at koneksyon nito."
     },
     "blocking": {
-      "sectionLabel": "Blocking chain",
-      "chainTitle": "Blocking chain",
-      "upstreamGroupLabel": "Upstream blocking sessions",
-      "headLabel": "Head:",
-      "headTag": "head",
-      "cycleBadge": "Cycle",
-      "cycleNotice": "A lock-wait cycle was reported among these sessions; no single root blocker can be determined.",
-      "missingSession": "not visible",
-      "missingNotice": "Blocker session(s) {{ids}} are not present in the current session list (they may have ended or require higher privileges).",
-      "blockingSessionsLabel": "Blocking:",
-      "waitingOnSingle": "Waiting on #{{id}}",
-      "waitingOnMultiple": "Waiting on {{count}}",
-      "blockingCount": "Blocking {{count}}",
-      "inspectSession": "Inspect session #{{id}}",
-      "noActiveStatement": "No active statement reported for this session.",
-      "unsupportedNotice": "Blocking chain tracing is not supported by this database driver.",
-      "insufficientPrivilegesNotice": "Blocking chain metadata is unavailable with the current database privileges.",
-      "unavailableNotice": "Blocking chain metadata is currently unavailable on this server."
+      "sectionLabel": "Kadena ng pagharang",
+      "chainTitle": "Kadena ng pagharang",
+      "upstreamGroupLabel": "Mga naunang sesyong humaharang",
+      "headLabel": "Pinagmulan:",
+      "headTag": "pinagmulan",
+      "cycleBadge": "Siklo",
+      "cycleNotice": "May naiulat na siklo ng paghihintay sa lock sa mga sesyong ito; walang iisang ugat na tagaharang na matutukoy.",
+      "missingSession": "hindi nakikita",
+      "missingNotice": "Wala sa kasalukuyang listahan ang humaharang na sesyon {{ids}} (maaaring natapos na o nangangailangan ng mas mataas na pribilehiyo).",
+      "blockingSessionsLabel": "Humaharang:",
+      "waitingOnSingle": "Naghihintay sa #{{id}}",
+      "waitingOnMultiple": "Naghihintay sa {{count}}",
+      "blockingCount": "Humaharang ng {{count}}",
+      "inspectSession": "Suriin ang sesyon #{{id}}",
+      "noActiveStatement": "Walang aktibong pahayag na naiulat para sa sesyong ito.",
+      "unsupportedNotice": "Hindi sinusuportahan ng database driver na ito ang pagsubaybay sa kadena ng pagharang.",
+      "insufficientPrivilegesNotice": "Hindi magagamit ang metadata ng kadena ng pagharang sa kasalukuyang mga pribilehiyo ng database.",
+      "unavailableNotice": "Kasalukuyang hindi magagamit ang metadata ng kadena ng pagharang sa server na ito."
     }
   }
 }
