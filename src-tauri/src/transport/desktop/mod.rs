@@ -477,6 +477,7 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::get_server_now,
             commands::explain_query_plan,
             commands::preview_dml_changes,
+            commands::preview_delete_impact,
             commands::count_query,
             commands::grant_temporary_writes,
             commands::lock_temporary_writes,

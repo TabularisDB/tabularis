@@ -299,6 +299,41 @@ export function getEffectiveDatabase(db: string | string[]): string {
     return db;
 }
 
+/** What a missing database means for the open session, not the saved connection. */
+export type MissingDatabaseDecision =
+    {kind: 'ignore'} | {kind: 'prune'; remaining: string[]; persist: boolean} | {kind: 'tear-down'};
+
+/**
+ * Databases the open session is showing. A plain single-database connection
+ * keeps the name in `databaseName` and leaves `selectedDatabases` empty.
+ */
+export function sessionDatabaseNames(
+    selectedDatabases: readonly string[],
+    databaseName: string,
+): string[] {
+    if (selectedDatabases.length > 0) return [...selectedDatabases];
+    const name = databaseName.trim();
+    return name ? [name] : [];
+}
+
+/**
+ * One named database disappeared. Prune it when the session still has others.
+ * Tear the session down when it was the only one — the saved connection is
+ * not rewritten, so recreating the database connects again. All-databases
+ * mode keeps its list in memory and must not persist a fixed subset.
+ */
+export function decideMissingDatabase(
+    selected: readonly string[],
+    missing: string,
+    allDatabasesMode: boolean,
+): MissingDatabaseDecision {
+    const name = missing.trim();
+    if (!name || !selected.includes(name)) return {kind: 'ignore'};
+    const remaining = selected.filter((database) => database !== name);
+    if (remaining.length === 0) return {kind: 'tear-down'};
+    return {kind: 'prune', remaining, persist: !allDatabasesMode};
+}
+
 /**
  * Reconciles a saved database selection against the databases that actually
  * exist on the server. Preserves the saved order; entries that no longer

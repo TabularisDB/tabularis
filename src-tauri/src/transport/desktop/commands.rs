@@ -34,6 +34,7 @@ pub async fn get_connection_metadata<R: Runtime>(
 ) -> Result<Option<crate::plugins::connection_metadata::ConnectionMetadata>, String> {
     crate::application::metadata::get_connection_metadata(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
     )
@@ -661,6 +662,7 @@ pub async fn get_schemas<R: Runtime>(
 ) -> Result<Vec<String>, String> {
     crate::application::metadata::get_schemas(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         database,
@@ -675,6 +677,7 @@ pub async fn get_available_databases<R: Runtime>(
 ) -> Result<Vec<String>, String> {
     crate::application::metadata::get_available_databases(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
     )
@@ -708,6 +711,7 @@ pub async fn get_routines<R: Runtime>(
 ) -> Result<Vec<RoutineInfo>, String> {
     crate::application::metadata::get_routines(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         schema,
@@ -918,6 +922,7 @@ pub async fn get_schema_snapshot<R: Runtime>(
 ) -> Result<Vec<crate::models::TableSchema>, String> {
     crate::application::metadata::get_schema_snapshot(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         schema,
@@ -1377,6 +1382,7 @@ pub async fn get_tables<R: Runtime>(
 ) -> Result<Vec<TableInfo>, String> {
     crate::application::metadata::get_tables(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         schema,
@@ -1395,6 +1401,7 @@ pub async fn get_columns<R: Runtime>(
 ) -> Result<Vec<TableColumn>, String> {
     crate::application::metadata::get_columns(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         table_name,
@@ -1414,6 +1421,7 @@ pub async fn get_approximate_row_count<R: Runtime>(
 ) -> Result<Option<u64>, String> {
     crate::application::metadata::get_approximate_row_count(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         table_name,
@@ -1433,6 +1441,7 @@ pub async fn get_foreign_keys<R: Runtime>(
 ) -> Result<Vec<ForeignKey>, String> {
     crate::application::metadata::get_foreign_keys(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         table_name,
@@ -1452,6 +1461,7 @@ pub async fn get_indexes<R: Runtime>(
 ) -> Result<Vec<Index>, String> {
     crate::application::metadata::get_indexes(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         table_name,
@@ -1680,6 +1690,7 @@ pub async fn execute_query<R: Runtime>(
     in_caller_window(&window, async move {
         crate::application::queries::execute_query(
             &app.state::<crate::runtime::RuntimeContext>(),
+            &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
             &state,
             crate::application::queries::QueryRequestScope::DESKTOP,
             crate::application::queries::QueryResponsePolicy::Unbounded,
@@ -1769,6 +1780,7 @@ pub async fn execute_query_batch<R: Runtime>(
     in_caller_window(&window, async move {
         crate::application::queries::execute_query_batch(
             &app.state::<crate::runtime::RuntimeContext>(),
+            &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
             &state,
             crate::application::queries::QueryRequestScope::DESKTOP,
             crate::application::queries::QueryResponsePolicy::Unbounded,
@@ -1839,6 +1851,32 @@ pub async fn explain_query_plan<R: Runtime>(
         )
         .await
     })
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn preview_delete_impact<R: Runtime>(
+    app: AppHandle<R>,
+    connection_id: String,
+    table: String,
+    schema: Option<String>,
+    database: Option<String>,
+    rows: Vec<crate::application::delete_impact::RowIdentity>,
+    force: Option<bool>,
+) -> Result<crate::application::delete_impact::DeleteImpact, String> {
+    crate::application::delete_impact::check(
+        &app.state::<crate::runtime::RuntimeContext>(),
+        None,
+        crate::application::delete_impact::DeleteImpactRequest {
+            connection_id,
+            table,
+            schema,
+            database,
+            rows,
+            force: force.unwrap_or(false),
+        },
+    )
     .await
 }
 
@@ -2088,6 +2126,7 @@ pub async fn get_views<R: Runtime>(
 ) -> Result<Vec<crate::models::ViewInfo>, String> {
     crate::application::metadata::get_views(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         schema,
@@ -2198,6 +2237,7 @@ pub async fn get_view_columns<R: Runtime>(
 ) -> Result<Vec<TableColumn>, String> {
     crate::application::metadata::get_view_columns(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         view_name,
@@ -2216,6 +2256,7 @@ pub async fn get_materialized_views<R: Runtime>(
 ) -> Result<Vec<crate::models::ViewInfo>, String> {
     crate::application::metadata::get_materialized_views(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         schema,
@@ -2234,6 +2275,7 @@ pub async fn get_materialized_view_columns<R: Runtime>(
 ) -> Result<Vec<TableColumn>, String> {
     crate::application::metadata::get_materialized_view_columns(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         view_name,
@@ -2253,6 +2295,7 @@ pub async fn get_materialized_view_definition<R: Runtime>(
 ) -> Result<String, String> {
     crate::application::metadata::get_materialized_view_definition(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         view_name,
@@ -2294,6 +2337,7 @@ pub async fn get_triggers<R: Runtime>(
 ) -> Result<Vec<TriggerInfo>, String> {
     crate::application::metadata::get_triggers(
         &app.state::<crate::runtime::RuntimeContext>(),
+        &app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>(),
         None,
         &connection_id,
         schema,

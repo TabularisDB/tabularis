@@ -6,6 +6,7 @@ pub mod connections;
 pub mod data_files;
 pub mod database_objects;
 pub mod database_transfers;
+pub mod delete_impact;
 pub mod dml_preview;
 pub mod file_transfers;
 pub mod generic_exports;
@@ -17,6 +18,7 @@ pub mod linked_folders;
 pub mod managed_policy;
 pub mod mcp_host;
 pub mod metadata;
+pub mod missing_database;
 pub mod notebooks;
 pub mod operations;
 pub mod persistence;
@@ -43,8 +45,8 @@ pub mod ui_state;
 pub mod xlsx_import;
 
 pub use api::{
-    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    RequestLease, RuntimeApplicationApi,
+    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel, RequestLease,
+    RuntimeApplicationApi,
 };
 pub use managed_policy::{
     ConnectionAction, ConnectionCapabilities, ConnectionPolicyMode, ManagedConnectionPolicy,
