@@ -2,6 +2,7 @@ import {describe, it, expect} from 'vitest';
 import {
     extractOutline,
     filterOutlineEntries,
+    filterOutlineNeedsAttention,
     type OutlineEntry,
     getSqlCellExecutionStatus,
     getUnnamedCellsWithContent,
@@ -462,5 +463,22 @@ describe('notebookOutline', () => {
             expect(result[1].cellIndex).toBe(0);
             expect(result[2].cellIndex).toBe(1);
         });
+    });
+});
+
+describe('filterOutlineNeedsAttention', () => {
+    const base = {level: 1, cellIndex: 0};
+    const entries: OutlineEntry[] = [
+        {...base, text: 'a', cellId: 'a', cellType: 'sql', status: 'failed'},
+        {...base, text: 'b', cellId: 'b', cellType: 'sql', status: 'blocked'},
+        {...base, text: 'c', cellId: 'c', cellType: 'sql', status: 'has_output'},
+        {...base, text: 'd', cellId: 'd', cellType: 'sql', status: 'disabled'},
+        {...base, text: 'e', cellId: 'e', cellType: 'sql', status: 'idle'},
+        {...base, text: 'f', cellId: 'f', cellType: 'sql', status: 'running'},
+        {...base, text: 'g', cellId: 'g', cellType: 'markdown'},
+    ];
+
+    it('keeps only failed and blocked SQL entries', () => {
+        expect(filterOutlineNeedsAttention(entries).map((e) => e.cellId)).toEqual(['a', 'b']);
     });
 });
