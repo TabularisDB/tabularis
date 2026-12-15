@@ -1,5 +1,7 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest';
 import type {Tab, TableSchema, SchemaCache} from '@/types/editor';
+import type {DriverCapabilities} from '@/types/plugins';
+import {getColumnSortInfo, updateSortClause} from '@/utils/dataGrid';
 import {
     generateTabId,
     createInitialTabState,
@@ -22,6 +24,7 @@ import {
     updateTabInList,
     shouldUseCachedSchema,
     createSchemaCacheEntry,
+    dropSchemaCacheForConnection,
     reconstructTableQuery,
     formatExportFileName,
     validatePageNumber,
@@ -831,6 +834,34 @@ describe('editor', () => {
         });
     });
 
+    describe('dropSchemaCacheForConnection', () => {
+        const entry = (): SchemaCache => ({data: [], version: 0, timestamp: Date.now()});
+
+        it('drops every snapshot of the connection and keeps the others', () => {
+            const cache = {
+                conn: entry(),
+                'conn:public': entry(),
+                'conn:db:public': entry(),
+                'conn-2': entry(),
+                'conn-2:public': entry(),
+            };
+            expect(Object.keys(dropSchemaCacheForConnection(cache, 'conn'))).toEqual([
+                'conn-2',
+                'conn-2:public',
+            ]);
+        });
+
+        it('does not touch the cache it was given', () => {
+            const cache = {conn: entry()};
+            dropSchemaCacheForConnection(cache, 'conn');
+            expect(Object.keys(cache)).toEqual(['conn']);
+        });
+
+        it('returns an empty cache for an empty cache', () => {
+            expect(dropSchemaCacheForConnection({}, 'conn')).toEqual({});
+        });
+    });
+
     describe('shouldUseCachedSchema', () => {
         const createMockSchemaCache = (overrides: Partial<SchemaCache> = {}): SchemaCache => ({
             data: [],
@@ -936,6 +967,157 @@ describe('editor', () => {
             const result = reconstructTableQuery(tab);
             expect(result).toBe('SELECT * FROM "users" LIMIT 100');
         });
+
+        it.each([
+            ['LF', '\n'],
+            ['CRLF', '\r\n'],
+        ])('keeps a trailing sort comment outside LIMIT for %s line endings', (_, lineEnding) => {
+            const sortClause = `name DESC -- preserve, id ASC, LIMIT 999${lineEnding}`;
+            const tab = createMockTab({sortClause, limitClause: 100});
+
+            const unwrapped = reconstructTableQuery(tab);
+            expect(unwrapped).toBe(
+                `SELECT * FROM "users" ORDER BY name DESC -- preserve, id ASC, LIMIT 999${lineEnding} LIMIT 100`,
+            );
+
+            const wrapped = reconstructTableQuery(tab, undefined, {wrapLimitSubquery: true});
+            expect(wrapped).toBe(
+                `SELECT * FROM (SELECT * FROM "users" ORDER BY name DESC -- preserve, id ASC, LIMIT 999${lineEnding} LIMIT 100) AS limited_subset`,
+            );
+        });
+
+        it('adds a line break before LIMIT when the trailing sort comment has no terminator', () => {
+            const tab = createMockTab({
+                sortClause: 'name DESC -- preserve comment',
+                limitClause: 100,
+            });
+
+            expect(reconstructTableQuery(tab)).toContain('-- preserve comment\n LIMIT 100');
+        });
+
+        it.each(['\n', '\r\n'])(
+            'keeps a MySQL -- comment terminator before generated LIMIT (%j)',
+            (ending) => {
+                const sortClause = updateSortClause(
+                    `name ASC --${ending}, id DESC`,
+                    'id',
+                    true,
+                    'asc',
+                    {sql_dialect: 'mysql', identifier_quote: '`'} as DriverCapabilities,
+                    ['name', 'id'],
+                );
+                const tab = createMockTab({sortClause, limitClause: 100});
+                expect(reconstructTableQuery(tab, 'mysql')).toContain(
+                    `ORDER BY name ASC --${ending} LIMIT 100`,
+                );
+                expect(reconstructTableQuery(tab, 'mysql', {wrapLimitSubquery: true})).toContain(
+                    `ORDER BY name ASC --${ending} LIMIT 100)`,
+                );
+            },
+        );
+
+        it('inserts LF before MySQL LIMIT when a real trailing comment reaches EOF', () => {
+            const tab = createMockTab({sortClause: 'name ASC -- note', limitClause: 100});
+            expect(reconstructTableQuery(tab, 'mysql')).toContain(
+                'ORDER BY name ASC -- note\n LIMIT 100',
+            );
+            expect(reconstructTableQuery(tab, 'mysql', {wrapLimitSubquery: true})).toContain(
+                'ORDER BY name ASC -- note\n LIMIT 100)',
+            );
+        });
+
+        it.each([
+            ['unwrapped', false],
+            ['wrapped', true],
+        ])(
+            'keeps a generated MySQL LIMIT out of a bare trailing -- (%s)',
+            (_, wrapLimitSubquery) => {
+                // `name ASC --` alone is subtraction (MySQL needs whitespace
+                // after `--`), but appending ` LIMIT 100` supplies that space
+                // and turns the generated LIMIT into comment text. The rebuilt
+                // query must break the line first.
+                const tab = createMockTab({sortClause: 'name ASC --', limitClause: 100});
+                const result = reconstructTableQuery(tab, 'mysql', {wrapLimitSubquery});
+                const expected = wrapLimitSubquery ? '--\n LIMIT 100)' : '--\n LIMIT 100';
+
+                expect(result).toContain(expected);
+                expect(result).not.toContain('-- LIMIT 100');
+            },
+        );
+
+        it('still appends MySQL LIMIT inline after subtraction with no comment boundary', () => {
+            const tab = createMockTab({sortClause: 'balance--1 ASC', limitClause: 100});
+
+            expect(reconstructTableQuery(tab, 'mysql')).toContain(
+                'ORDER BY balance--1 ASC LIMIT 100',
+            );
+        });
+
+        it.each([
+            [
+                'normal click',
+                updateSortClause('name ASC -- preserve\n', 'name', false, 'asc', 'postgres', [
+                    'name',
+                    'id',
+                ]),
+            ],
+            [
+                'additive click',
+                updateSortClause('name ASC -- preserve\n', 'id', true, 'asc', 'postgres', [
+                    'name',
+                    'id',
+                ]),
+            ],
+        ])('reconstructs LIMIT safely after a %s sort update', (action, sortClause) => {
+            const tab = createMockTab({sortClause, limitClause: 100});
+            const result = reconstructTableQuery(tab, 'postgres');
+            const wrapped = reconstructTableQuery(tab, 'postgres', {wrapLimitSubquery: true});
+
+            expect(result).toContain('-- preserve\n');
+            expect(wrapped).toContain('-- preserve\n');
+            if (action === 'additive click') {
+                expect(result).toContain('-- preserve\n, id ASC LIMIT 100');
+                expect(wrapped).toContain('-- preserve\n, id ASC LIMIT 100) AS limited_subset');
+                expect(result.indexOf(', id ASC')).toBeLessThan(result.indexOf('LIMIT 100'));
+                expect(wrapped.indexOf(', id ASC')).toBeLessThan(wrapped.indexOf('LIMIT 100'));
+                expect(wrapped.indexOf('LIMIT 100')).toBeLessThan(
+                    wrapped.indexOf(') AS limited_subset'),
+                );
+            } else {
+                expect(result).toContain('-- preserve\n LIMIT 100');
+                expect(wrapped).toContain('-- preserve\n LIMIT 100) AS limited_subset');
+                expect(result).not.toContain(', id ASC');
+            }
+        });
+
+        it.each([false, true])(
+            'keeps the primary comment and LIMIT executable after removing a secondary sort (wrapped: %s)',
+            (wrapLimitSubquery) => {
+                const remainingSort = updateSortClause(
+                    'name ASC -- preserve\n, id DESC',
+                    'id',
+                    true,
+                    'asc',
+                    'postgres',
+                    ['name', 'id'],
+                );
+                expect(remainingSort).toBe('name ASC -- preserve\n');
+                expect(
+                    getColumnSortInfo(['name', 'id'], remainingSort, 'postgres').byColumn,
+                ).toEqual(new Map([['name', {direction: 'asc', priority: 1}]]));
+
+                const result = reconstructTableQuery(
+                    createMockTab({sortClause: remainingSort, limitClause: 100}),
+                    'postgres',
+                    {wrapLimitSubquery},
+                );
+
+                expect(result).toContain('ORDER BY name ASC -- preserve\n LIMIT 100');
+                expect(
+                    result.endsWith(wrapLimitSubquery ? ') AS limited_subset' : 'LIMIT 100'),
+                ).toBe(true);
+            },
+        );
 
         it('should combine filter, sort, and limit', () => {
             const tab = createMockTab({

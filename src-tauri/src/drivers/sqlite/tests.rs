@@ -1008,4 +1008,228 @@ mod query_timeout {
         .expect("the write does not wait on the stopped statement");
         write.expect("the write succeeds");
     }
+
+    #[tokio::test]
+    async fn transactional_batch_rolls_back_all_batches_on_error() {
+        let (params, _file) = setup_test_db().await;
+        let signal = crate::commands::TransactionalCancelSignal::new();
+
+        // Force a SQL failure in batch 2 after batch 1 inserts two rows.
+        let batches = vec![
+            "INSERT INTO users (id, name) VALUES (10, 'First'), (11, 'Second')".to_string(),
+            "INSERT INTO users (id, name) VALUES (10, 'DuplicateId')".to_string(),
+        ];
+
+        let err = super::super::execute_transactional_batch(&params, &batches, &signal, None)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_lowercase().contains("unique") || err.to_lowercase().contains("constraint"),
+            "unexpected error: {err}"
+        );
+
+        let rows = super::super::execute_query(&params, "SELECT COUNT(*) FROM users", None, 1)
+            .await
+            .expect("count query succeeds after rollback");
+        assert_eq!(rows.rows[0][0], serde_json::json!(2));
+    }
+
+    #[tokio::test]
+    async fn transactional_batch_cancels_after_first_batch_and_concurrent_query_survives() {
+        let (params, _file) = setup_test_db().await;
+        let signal = std::sync::Arc::new(crate::commands::TransactionalCancelSignal::new());
+        let first_batch_done = std::sync::Arc::new(tokio::sync::Notify::new());
+        let progress_notify = first_batch_done.clone();
+
+        let progress: Box<crate::drivers::driver_trait::TransactionalProgressFn> =
+            Box::new(move |completed, _total| {
+                if completed == 1 {
+                    progress_notify.notify_one();
+                }
+            });
+
+        let batches = vec![
+            "INSERT INTO users (name) VALUES ('Temp1'), ('Temp2')".to_string(),
+            SLOW_WRITE.to_string(),
+        ];
+
+        let tx_params = params.clone();
+        let tx_signal = signal.clone();
+        let tx_task = tokio::spawn(async move {
+            super::super::execute_transactional_batch(
+                &tx_params,
+                &batches,
+                &tx_signal,
+                Some(&*progress),
+            )
+            .await
+        });
+
+        first_batch_done.notified().await;
+
+        // Run a concurrent read on the same database simulating a second tab query.
+        let concurrent_params = params.clone();
+        let concurrent_query = tokio::spawn(async move {
+            super::super::execute_query(
+                &concurrent_params,
+                "SELECT name FROM users ORDER BY id",
+                None,
+                1,
+            )
+            .await
+        });
+
+        // Cancel only the generator's transactional signal after batch 1 finished.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        signal.cancel();
+
+        let tx_outcome = tx_task
+            .await
+            .expect("tx task joins")
+            .expect("rollback completes cleanly without error");
+        assert!(tx_outcome.cancelled);
+        assert_eq!(tx_outcome.rollback_error, None);
+
+        let concurrent_res = concurrent_query
+            .await
+            .expect("concurrent query task joins")
+            .expect("second-tab query survives generator cancel");
+        assert_eq!(concurrent_res.rows.len(), 2);
+
+        let count_res = super::super::execute_query(&params, "SELECT COUNT(*) FROM users", None, 1)
+            .await
+            .expect("count succeeds");
+        assert_eq!(count_res.rows[0][0], serde_json::json!(2));
+    }
+
+    #[tokio::test]
+    async fn transactional_batch_reports_actual_affected_rows_for_on_conflict_ignore() {
+        let (params, _file) = setup_test_db().await;
+        super::super::execute_query(
+            &params,
+            "CREATE TABLE uniq_items (id INTEGER PRIMARY KEY, code TEXT UNIQUE ON CONFLICT IGNORE)",
+            None,
+            1,
+        )
+        .await
+        .expect("create uniq_items");
+
+        let signal = crate::commands::TransactionalCancelSignal::new();
+        let batches =
+            vec!["INSERT INTO uniq_items (code) VALUES ('dup'), ('dup'), ('fresh')".to_string()];
+        let result = super::super::execute_transactional_batch(&params, &batches, &signal, None)
+            .await
+            .expect("batch succeeds");
+        assert!(!result.cancelled);
+        assert_eq!(result.completed_batches, 1);
+        assert_eq!(result.affected_rows, Some(2));
+    }
+
+    #[tokio::test]
+    async fn transactional_batch_reports_actual_affected_rows_for_cte_inserts() {
+        let (params, _file) = setup_test_db().await;
+        super::super::execute_query(
+            &params,
+            "CREATE TABLE cte_items (id INTEGER PRIMARY KEY, code TEXT UNIQUE ON CONFLICT IGNORE)",
+            None,
+            1,
+        )
+        .await
+        .expect("create cte_items");
+
+        let signal = crate::commands::TransactionalCancelSignal::new();
+        // Mix a CTE write, a zero-row read/CTE select, and an ignored CTE insert
+        // so both genuine CTE write counts and zero-row ignored inserts are verified
+        // against the persisted row count.
+        let batches = vec![
+            "WITH src(code) AS (VALUES ('alpha'), ('beta'), ('alpha')) INSERT INTO cte_items (code) SELECT code FROM src".to_string(),
+            "WITH noop AS (SELECT 1) SELECT * FROM noop".to_string(),
+            "SELECT * FROM cte_items WHERE 1 = 0".to_string(),
+            "WITH dup(code) AS (VALUES ('alpha'), ('beta')) INSERT OR IGNORE INTO cte_items (code) SELECT code FROM dup".to_string(),
+        ];
+        let result = super::super::execute_transactional_batch(&params, &batches, &signal, None)
+            .await
+            .expect("cte batch succeeds");
+        assert!(!result.cancelled);
+        assert_eq!(result.completed_batches, 4);
+
+        let count_res =
+            super::super::execute_query(&params, "SELECT COUNT(*) FROM cte_items", None, 1)
+                .await
+                .expect("count cte_items");
+        assert_eq!(count_res.rows[0][0], serde_json::json!(2));
+        assert_eq!(result.affected_rows, Some(2));
+
+        // A standalone ignored WITH ... INSERT must genuinely report 0 rows.
+        let ignored_only = vec![
+            "WITH dup(code) AS (VALUES ('alpha')) INSERT OR IGNORE INTO cte_items (code) SELECT code FROM dup".to_string(),
+        ];
+        let ignored_res =
+            super::super::execute_transactional_batch(&params, &ignored_only, &signal, None)
+                .await
+                .expect("ignored cte batch succeeds");
+        assert_eq!(ignored_res.affected_rows, Some(0));
+    }
+}
+
+/// `~` follows `HOME` on Unix. The check runs in a subprocess so the shared
+/// test process keeps its own home directory. Windows resolves `~` from the
+/// profile folder instead, and the injected-home unit tests cover that path.
+#[cfg(unix)]
+#[test]
+fn ping_stats_a_home_relative_path_after_expanding_it() {
+    let home = tempfile::tempdir().expect("home");
+    std::fs::File::create(home.path().join("db.sqlite")).expect("create database file");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "drivers::sqlite::tests::ping_stats_a_home_relative_path_child",
+            "--nocapture",
+        ])
+        .env("HOME", home.path())
+        .env("TABULARIS_SQLITE_PING_HOME", "1")
+        .output()
+        .expect("re-run the ping test");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ping_stats_a_home_relative_path_child() {
+    if std::env::var_os("TABULARIS_SQLITE_PING_HOME").is_none() {
+        return;
+    }
+    use crate::drivers::driver_trait::DatabaseDriver as _;
+    use crate::pool_manager::{close_pools_for_connection_id, get_sqlite_pool_with_id};
+
+    let home = std::env::var("HOME").expect("HOME");
+    let expanded = std::path::Path::new(&home).join("db.sqlite");
+    let conn_id = format!("tilde-ping-{}", ulid::Ulid::new());
+    let params = ConnectionParams {
+        driver: "sqlite".to_string(),
+        database: DatabaseSelection::Single("~/db.sqlite".to_string()),
+        connection_id: Some(conn_id.clone()),
+        ..Default::default()
+    };
+    get_sqlite_pool_with_id(&params, Some(&conn_id))
+        .await
+        .expect("pool opens the expanded path");
+    assert!(expanded.is_file(), "pool opened {}", expanded.display());
+
+    let driver = super::SqliteDriver::new();
+    driver
+        .ping(&params)
+        .await
+        .expect("ping stats the expanded file");
+
+    std::fs::remove_file(&expanded).expect("remove database file");
+    let err = driver.ping(&params).await.expect_err("file is gone");
+    assert!(err.contains("unable to open database file"), "{err}");
+
+    close_pools_for_connection_id("sqlite", &conn_id).await;
 }

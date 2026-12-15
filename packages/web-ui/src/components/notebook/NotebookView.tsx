@@ -1,4 +1,13 @@
-import {useState, useCallback, useRef, useEffect, useMemo, useSyncExternalStore} from 'react';
+import {
+    useState,
+    useCallback,
+    useContext,
+    useRef,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useSyncExternalStore,
+} from 'react';
 import {flushSync} from 'react-dom';
 import {useTranslation} from 'react-i18next';
 import {BookOpen, Loader2} from 'lucide-react';
@@ -49,9 +58,12 @@ import {
 import {
     resolveNotebookSqlSyntax,
     resolveQueryVariables,
+    supportsNamedResultReferences,
     variableOptionsForDriver,
 } from '@/utils/notebookVariables';
+import {checkAliasChange, referenceSuggestions} from '@/utils/notebookAlias';
 import {
+    createNewParamDraft,
     resolveParams,
     supportsTypedParams,
     type ParamDrafts,
@@ -69,6 +81,7 @@ import {
 } from '@/utils/notebookUndo';
 import {
     getNotebookState,
+    flushSave,
     setNotebookState as storeSetState,
     loadNotebook,
     setNotebookTitle,
@@ -80,6 +93,7 @@ import {
     restoreNotebookDocument,
     updateNotebookRuntime,
 } from '@/utils/notebookStore';
+import {ConnectionLayoutContext} from '@/contexts/ConnectionLayoutContext';
 import {useDatabase} from '@/hooks/useDatabase';
 import {useSqlAutocompleteRegistration} from '@/hooks/useSqlAutocompleteRegistration';
 import {usesMultiDatabaseLayout} from '@/utils/database';
@@ -96,9 +110,20 @@ import {AddCellButton} from './AddCellButton';
 import {RunAllSummary} from './RunAllSummary';
 import {ParamsPanel} from './ParamsPanel';
 import {NotebookOutline} from './NotebookOutline';
+import {NotebookDependencies} from './NotebookDependencies';
 import {NotebookReportView} from './NotebookReportView';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {usePlatformCapabilities} from '@/hooks/usePlatformCapabilities';
+import {useMediaQuery, useViewportLayout} from '@/hooks/useMediaQuery';
+import {ProductionGuardContext} from '@/hooks/useProductionGuard';
+import {
+    hasNotebookConfirmation,
+    useNotebookConfirmation,
+    useNotebookProductionRequest,
+} from '@/hooks/useNotebookConfirmation';
+import {NotebookKeyScope, useNotebookPanelEscape} from '@/hooks/useNotebookPanelEscape';
+import {MEDIA_QUERIES} from '@/utils/responsive';
+import './notebook.css';
 
 interface CachedRunInputs {
     cellId: string;
@@ -114,16 +139,72 @@ interface CachedRunInputs {
 // The notebook store keeps results in memory across tab remounts.
 const cachedRunInputs = new WeakMap<QueryResult, CachedRunInputs>();
 
+// React capture sees the owning notebook even when a menu is portaled to body.
+// Keep that origin for the lifetime of the key, not the lifetime of the menu.
+const portalKeyOrigins = new WeakMap<Event, HTMLElement>();
+
 interface NotebookViewProps {
     tab: Tab;
     updateTab: (id: string, partial: Partial<Tab>) => void;
     connectionId: string;
-    /** Whether this notebook tab is the active one (gates keyboard shortcuts). */
+    /** The active tab in each pane stays visible, even when another pane has focus. */
     isActive: boolean;
+    isPaneFocused?: boolean;
 }
 
-export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookViewProps) {
+interface NotebookRun {
+    notebookId: string;
+    controller: AbortController;
+    trigger: Element | null;
+}
+
+export function NotebookView(props: NotebookViewProps) {
+    const {isActive, isPaneFocused = true} = props;
+    const rootRef = useRef<HTMLDivElement>(null);
+    const activeRunRef = useRef<NotebookRun | null>(null);
+    const request = useNotebookProductionRequest(isActive, activeRunRef);
+    // Focus can move while a key bubbles. Route panel dismissal and execution
+    // from the same original event, falling back to selection for blank space.
+    const ownsKey = useCallback(
+        (event?: KeyboardEvent) => {
+            if (!isActive) return false;
+            const origin =
+                (event && portalKeyOrigins.get(event)) ??
+                event
+                    ?.composedPath()
+                    .find(
+                        (node): node is HTMLElement =>
+                            node instanceof HTMLElement && node.hasAttribute('data-split-pane'),
+                    ) ??
+                document.activeElement?.closest('[data-split-pane]');
+            return origin ? origin.contains(rootRef.current) : isPaneFocused;
+        },
+        [isActive, isPaneFocused],
+    );
+    return (
+        <ProductionGuardContext.Provider value={request}>
+            <NotebookKeyScope.Provider value={ownsKey}>
+                <NotebookContent {...props} rootRef={rootRef} activeRunRef={activeRunRef} />
+            </NotebookKeyScope.Provider>
+        </ProductionGuardContext.Provider>
+    );
+}
+
+function NotebookContent({
+    rootRef,
+    activeRunRef,
+    tab,
+    updateTab,
+    connectionId,
+    isActive,
+    isPaneFocused = true,
+}: NotebookViewProps & {
+    rootRef: React.RefObject<HTMLDivElement | null>;
+    activeRunRef: React.RefObject<NotebookRun | null>;
+}) {
+    const ownsKey = useContext(NotebookKeyScope);
     const client = useTabularisClient();
+    const layout = useContext(ConnectionLayoutContext);
     const platform = usePlatformCapabilities();
     const {t} = useTranslation();
     const {activeSchema, activeCapabilities, selectedDatabases, activeDriver} = useDatabase();
@@ -171,12 +252,16 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     const [runningNotebookId, setRunningNotebookId] = useState<string | null>(null);
     const isRunning = runningNotebookId === notebookId;
     const [runAllResult, setRunAllResult] = useState<RunAllResult | null>(null);
-    const [isClearOutputsConfirmOpen, setIsClearOutputsConfirmOpen] = useState(false);
+    const [pendingAction, setPendingAction] = useState<
+        {kind: 'delete'; cellId: string} | {kind: 'clear'} | null
+    >(null);
     const [viewMode, setViewMode] = useState<NotebookViewMode>('edit');
     const [executedParamsByCell, setExecutedParamsByCell] = useState<Record<string, string>>({});
     // Rows edited in the Parameters panel and not applied yet. Kept here so they
     // survive a switch between Edit and Report view; never saved, never in undo.
     const [paramDrafts, setParamDrafts] = useState<ParamDrafts>({});
+    const [newParam, setNewParam] = useState(createNewParamDraft);
+    const [draftOwner, setDraftOwner] = useState(notebookId);
     const [dragIndex, setDragIndex] = useState<number | null>(null);
     // Gap-based insertion point in [0, cells.length]; `null` while not dragging.
     const [dropPos, setDropPos] = useState<number | null>(null);
@@ -184,26 +269,110 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const autoScrollSpeedRef = useRef(0);
     const autoScrollRafRef = useRef<number | null>(null);
-    const activeRunRef = useRef<{notebookId: string; controller: AbortController} | null>(null);
+    const returnFocus = useRef<Element | null>(null);
     useEffect(
         () => () => {
             const run = activeRunRef.current;
             if (run && run.notebookId === notebookId) run.controller.abort();
         },
-        [notebookId],
+        [notebookId, activeRunRef],
     );
 
     // Undo/redo history (autosave means edits are otherwise irreversible).
     const [history, setHistory] = useState<NotebookHistory>(createHistory);
     const historyRef = useRef<NotebookHistory>(history);
-    const isActiveRef = useRef(isActive);
-    const [showHistory, setShowHistory] = useState(false);
+    const compact = useViewportLayout() === 'compact';
+    const coarse = useMediaQuery(MEDIA_QUERIES.coarsePointer);
+    const [panel, setPanel] = useState<'outline' | 'params' | 'history' | null>(null);
+    // Tabs stay mounted while hidden. Retire only transient controls (including
+    // their portals and Escape handlers), never the cell list.
+    const controlsKey = isActive ? notebookId : null;
+    if ((!isActive || draftOwner !== notebookId) && panel) setPanel(null);
+    if (draftOwner !== notebookId) {
+        setDraftOwner(notebookId);
+        setParamDrafts({});
+        setNewParam(createNewParamDraft());
+    }
+    // A refusal can advance Run All to the next write. If a prompt loses its
+    // foreground owner (or arrives in the background), abort the unsent plan
+    // instead. Runs without a pending confirmation can still finish normally.
+    useEffect(() => {
+        if (isActive || !dangerousQuery || !isRunning) return;
+        const run = activeRunRef.current;
+        if (run && run.notebookId === notebookId) run.controller.abort();
+    }, [isActive, dangerousQuery, isRunning, notebookId, activeRunRef]);
+
+    const actionPending = pendingAction !== null;
+    const sqlPending = isActive && isRunning && !!dangerousQuery;
+    const ownsConfirmation = useNotebookConfirmation(sqlPending || actionPending, () => {
+        // Do not answer a competing prompt: even a refusal can advance a plan to a write.
+        if (sqlPending) activeRunRef.current?.controller.abort();
+        else setPendingAction(null);
+    });
+
+    // A run button is still disabled when the SQL dialog returns focus. Retry
+    // after release only if focus hasn't moved elsewhere or left this tab.
+    useEffect(() => {
+        if (isActive && isRunning) {
+            if (ownsConfirmation && sqlPending)
+                returnFocus.current = activeRunRef.current?.trigger ?? null;
+            return;
+        }
+        const trigger = returnFocus.current;
+        returnFocus.current = null;
+        if (
+            isActive &&
+            isPaneFocused &&
+            document.activeElement === document.body &&
+            trigger instanceof HTMLButtonElement &&
+            rootRef.current?.contains(trigger)
+        ) {
+            trigger.focus({preventScroll: true});
+        }
+    }, [isActive, isRunning, isPaneFocused, ownsConfirmation, sqlPending, activeRunRef, rootRef]);
+
+    // Safari leaves the layout viewport behind the keyboard. Resize the work
+    // surface, not the document or the editor model, as its visible bottom moves.
+    useEffect(() => {
+        const viewport = window.visualViewport;
+        const root = rootRef.current;
+        if (!viewport || !root || !isActive || !(compact || coarse)) return;
+        const fit = () => {
+            if (viewport.scale !== 1 || viewport.height >= window.innerHeight) {
+                root.style.removeProperty('--notebook-height');
+                return;
+            }
+            const bottom = viewport.offsetTop + viewport.height;
+            root.style.setProperty(
+                '--notebook-height',
+                `${Math.max(0, bottom - root.getBoundingClientRect().top)}px`,
+            );
+        };
+        fit();
+        viewport.addEventListener('resize', fit);
+        viewport.addEventListener('scroll', fit);
+        return () => {
+            viewport.removeEventListener('resize', fit);
+            viewport.removeEventListener('scroll', fit);
+            root.style.removeProperty('--notebook-height');
+        };
+    }, [isActive, compact, coarse, rootRef]);
+    const panelTrigger = useRef<HTMLButtonElement | null>(null);
+    const panelClose = useRef<HTMLButtonElement>(null);
+    // Only an explicit panel change moves focus, not remounting on rotation.
+    useEffect(() => {
+        if (panel === 'params' || panel === 'outline') panelClose.current?.focus();
+    }, [panel]);
+    const closePanel = useCallback((reason?: 'outside') => {
+        setPanel(null);
+        if (reason !== 'outside') panelTrigger.current?.focus({preventScroll: true});
+    }, []);
+    useNotebookPanelEscape(
+        isActive && compact && (panel === 'outline' || panel === 'params') ? panel : false,
+        closePanel,
+    );
     const canUndo = history.past.length > 0;
     const canRedo = history.future.length > 0;
-
-    useEffect(() => {
-        isActiveRef.current = isActive;
-    }, [isActive]);
 
     useEffect(() => {
         historyRef.current = history;
@@ -235,6 +404,24 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     }, [tab.notebookId, tab.title]);
 
     const cells = notebook?.cells ?? [];
+    const isExecuting = isRunning || cells.some((c) => c.isLoading);
+    const canDelete = isActive && viewMode === 'edit' && !isExecuting && !dangerousQuery;
+    const deleteIndex =
+        pendingAction?.kind === 'delete'
+            ? cells.findIndex((cell) => cell.id === pendingAction.cellId)
+            : -1;
+    // An in-flight plan takes precedence over a stale request. Discard it
+    // before committing the SQL dialog, never resume it after the run.
+    if (
+        pendingAction &&
+        (!isActive ||
+            draftOwner !== notebookId ||
+            !cells.length ||
+            isRunning ||
+            (pendingAction.kind === 'delete' && (!canDelete || deleteIndex < 0)))
+    ) {
+        setPendingAction(null);
+    }
     const stopOnError = notebook?.stopOnError ?? false;
     const params = useMemo(() => notebook?.params ?? [], [notebook?.params]);
     const currentParamsSignature = useMemo(() => JSON.stringify(params), [params]);
@@ -310,9 +497,9 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             if (!step) return;
             commitHistory(step.history);
             applyHistoryState(step.state);
-            setShowHistory(false);
+            closePanel();
         },
-        [applyHistoryState, commitHistory, readNotebook],
+        [applyHistoryState, closePanel, commitHistory, readNotebook],
     );
 
     const updateCell = useCallback(
@@ -402,7 +589,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
 
     const runPlan = useCallback(
         async (request: NotebookRunRequest) => {
-            if (!notebookId) return;
+            if (!notebookId || actionPending || hasNotebookConfirmation()) return;
             const release = acquireNotebookRun(notebookId);
             if (!release) {
                 showAlert(t('editor.notebook.execution.busy'), {kind: 'info'});
@@ -411,7 +598,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
 
             const controller = new AbortController();
             activeRunRef.current?.controller.abort();
-            activeRunRef.current = {notebookId, controller};
+            activeRunRef.current = {notebookId, controller, trigger: document.activeElement};
             const {signal} = controller;
             try {
                 // Editors debounce document writes. Capture what the user sees,
@@ -441,6 +628,9 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                     connectionId,
                     schemaIsDatabase: isMultiDb,
                     syntax: sqlDialect,
+                    namedReferences: supportsNamedResultReferences(
+                        activeCapabilities ?? activeDriver,
+                    ),
                     prepare: (sql) =>
                         runParams.length
                             ? resolveParams(sql, runParams, sqlDialect)
@@ -709,6 +899,10 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         [
             client,
             connectionId,
+            actionPending,
+            activeCapabilities,
+            activeDriver,
+            activeRunRef,
             describeParamErrors,
             effectiveSchema,
             guardQueryExecution,
@@ -727,6 +921,20 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     );
 
     const runAll = useCallback(() => runPlan({mode: 'all'}), [runPlan]);
+
+    const handleSave = async () => {
+        if (!notebookId) return;
+        try {
+            flushPendingEditorChanges();
+            if (await flushSave(notebookId)) {
+                showAlert(t('editor.notebook.saved'), {kind: 'info'});
+            } else {
+                showAlert(t('editor.notebook.saveFailed'), {kind: 'error'});
+            }
+        } catch (error) {
+            showAlert(`${t('editor.notebook.saveFailed')} ${String(error)}`, {kind: 'error'});
+        }
+    };
 
     const handleExport = useCallback(async () => {
         // Export what the editors show, including a keystroke still held back.
@@ -834,7 +1042,6 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
             activeRunRef.current?.controller.abort();
             updateTab(tab.id, {notebookId: newId, title, isLoading: false});
             resetHistory();
-            setParamDrafts({});
             setRunAllResult(null);
             setExecutedParamsByCell({});
 
@@ -842,7 +1049,17 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         } catch {
             showAlert(t('editor.notebook.invalidFile'), {kind: 'error'});
         }
-    }, [client, connectionId, platform, resetHistory, showAlert, t, tab.id, updateTab]);
+    }, [
+        activeRunRef,
+        client,
+        connectionId,
+        platform,
+        resetHistory,
+        showAlert,
+        t,
+        tab.id,
+        updateTab,
+    ]);
 
     // Drag & Drop handlers
     const handleDragStart = useCallback(
@@ -953,13 +1170,65 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         el?.scrollIntoView({behavior: 'smooth', block: 'start'});
     }, []);
 
-    // Keyboard shortcuts (only for the active notebook tab):
-    // Ctrl+Shift+Enter → Run All, Cmd/Ctrl+Z → Undo, Cmd/Ctrl+Shift+Z / Ctrl+Y → Redo.
-    useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (!isActiveRef.current) return;
+    /** Expand a collapsed cell, then scroll to it. Never executes the cell. */
+    const revealCell = useCallback(
+        (cellId: string) => {
+            if (readNotebook()?.cells.find((c) => c.id === cellId)?.isCollapsed) {
+                // A visible plan runs EXPLAIN on mount. Leave it for the user to open.
+                flushSync(() =>
+                    updateCell(cellId, {isCollapsed: false, isQueryPlanVisible: false}),
+                );
+            }
+            scrollToCell(cellId);
+        },
+        [readNotebook, updateCell, scrollToCell],
+    );
 
-            if (matchesShortcut(e, 'notebook_run_all')) {
+    // SplitPaneLayout handles events inside the pane. Its DOM boundary excludes
+    // both transient dialogs (which must return focus) and interactive menus
+    // (which should select their pane, even if the action closes the menu).
+    const capturePortal = (event: React.SyntheticEvent<HTMLDivElement>) => {
+        const {target, currentTarget} = event;
+        if (!(target instanceof Element) || currentTarget.contains(target)) return;
+        if (event.type === 'keydown') portalKeyOrigins.set(event.nativeEvent, currentTarget);
+        if (
+            isActive &&
+            !hasNotebookConfirmation() &&
+            !target.closest('[aria-modal="true"]') &&
+            currentTarget.closest('[data-split-pane]')
+        ) {
+            layout?.setExplorerConnectionId(connectionId);
+        }
+    };
+
+    const rootProps = {
+        ref: rootRef,
+        onFocusCapture: capturePortal,
+        onClickCapture: capturePortal,
+        onKeyDownCapture: capturePortal,
+    };
+
+    // Keep one listener per active tab, including when a focus change has not
+    // rendered yet. Hidden tabs must stop listening as soon as the switch commits.
+    useLayoutEffect(() => {
+        if (!isActive) return;
+        const handleKeyDown = (e: KeyboardEvent) => {
+            const runShortcut = matchesShortcut(e, 'notebook_run_all');
+            if (ownsConfirmation || hasNotebookConfirmation()) {
+                // Modified Enter can otherwise activate the focused destructive button.
+                if (
+                    runShortcut ||
+                    (e.key === 'Enter' && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey))
+                ) {
+                    e.preventDefault();
+                }
+                return;
+            }
+            if (!runShortcut && !e.metaKey && !e.ctrlKey) return;
+
+            if (!ownsKey(e)) return;
+
+            if (runShortcut) {
                 e.preventDefault();
                 runAll();
                 return;
@@ -967,8 +1236,6 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
 
             if (viewMode === 'report') return;
 
-            const mod = e.metaKey || e.ctrlKey;
-            if (!mod) return;
             const key = e.key.toLowerCase();
             if (key !== 'z' && key !== 'y') return;
 
@@ -988,7 +1255,16 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [matchesShortcut, runAll, handleUndo, handleRedo, viewMode]);
+    }, [
+        matchesShortcut,
+        runAll,
+        handleUndo,
+        handleRedo,
+        viewMode,
+        isActive,
+        ownsKey,
+        ownsConfirmation,
+    ]);
 
     const collapseAll = useCallback(() => {
         updateNotebook(readNotebookCells().map((c) => ({...c, isCollapsed: true})));
@@ -1000,7 +1276,6 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
 
     // Clearing outputs only touches live runtime state: nothing is executed or
     // deleted from the saved notebook, and it is not an undo step.
-    const isExecuting = isRunning || cells.some((c) => c.isLoading);
     const canClearOutputs = !isExecuting && hasCellOutputs(cells);
 
     // Append a document-only copy of a cell; never while anything is executing.
@@ -1016,7 +1291,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     );
 
     const clearOutputs = useCallback(() => {
-        setIsClearOutputsConfirmOpen(false);
+        setPendingAction(null);
         if (isExecuting) return;
         updateNotebook(clearCellOutputs(readNotebookCells()));
         setExecutedParamsByCell({});
@@ -1025,9 +1300,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
 
     const handleViewModeChange = useCallback((mode: NotebookViewMode) => {
         setViewMode(mode);
-        if (mode === 'report') {
-            setShowHistory(false);
-        }
+        if (mode === 'report') setPanel(null);
     }, []);
 
     // The query plan explains what the cell would run: parameters first, then
@@ -1046,24 +1319,38 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         onAddSqlCell: () => addCell('sql'),
         onAddMarkdownCell: () => addCell('markdown'),
         onRunAll: runAll,
+        onSave: handleSave,
         onExport: handleExport,
         onExportHtml: handleExportHtml,
         onExportSql: handleExportSql,
         onExportMarkdown: handleExportMarkdown,
         onImport: handleImport,
         isRunning,
+        runDisabled: actionPending,
         stopOnError,
         onToggleStopOnError: toggleStopOnError,
         onCollapseAll: collapseAll,
         onExpandAll: expandAll,
-        onClearOutputs: () => setIsClearOutputsConfirmOpen(true),
+        onClearOutputs: () => {
+            if (!actionPending) setPendingAction({kind: 'clear'});
+        },
         canClearOutputs,
         onUndo: handleUndo,
         onRedo: handleRedo,
         canUndo,
         canRedo,
-        onToggleHistory: () => setShowHistory((v) => !v),
-        historyOpen: showHistory,
+        panelTrigger,
+        onToggleHistory: () => setPanel((open) => (open === 'history' ? null : 'history')),
+        historyOpen: panel === 'history',
+        compact,
+        panels:
+            compact && cells.length
+                ? {
+                      active: panel,
+                      toggle: (name: 'params' | 'outline') =>
+                          setPanel((open) => (open === name ? null : name)),
+                  }
+                : undefined,
         viewMode,
         onViewModeChange: handleViewModeChange,
     };
@@ -1071,7 +1358,7 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     // Loading state
     if (!notebook) {
         return (
-            <div className="flex flex-col h-full">
+            <div {...rootProps} className="notebook flex flex-col h-full">
                 <div
                     role="status"
                     className="flex-1 flex flex-col items-center justify-center gap-3 text-muted"
@@ -1086,8 +1373,16 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     // Empty state
     if (cells.length === 0) {
         return (
-            <div className="flex flex-col h-full">
-                <NotebookToolbar {...toolbarProps} />
+            <div {...rootProps} className="notebook flex flex-col min-w-0 min-h-0 h-full relative">
+                <NotebookToolbar key={controlsKey} {...toolbarProps} />
+                {panel === 'history' && (
+                    <NotebookHistoryPanel
+                        {...historyTimeline(history, notebook)}
+                        trigger={panelTrigger}
+                        onJump={handleJump}
+                        onClose={closePanel}
+                    />
+                )}
                 <div className="flex-1 flex flex-col items-center justify-center gap-3 text-muted">
                     <BookOpen size={32} className="opacity-40" />
                     <p className="text-sm">{t('editor.notebook.emptyNotebook')}</p>
@@ -1096,7 +1391,34 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
         );
     }
 
-    const historyView = historyTimeline(history, notebook);
+    // Only the panels change position. Keep one keyed cell list and its scroll owner
+    // mounted through rotations, panel changes and in-flight queries.
+    const paramsPanel = (
+        <ParamsPanel
+            key={`params-${controlsKey}`}
+            params={params}
+            onParamsChange={handleParamsChange}
+            drafts={paramDrafts}
+            onDraftsChange={setParamDrafts}
+            newParam={newParam}
+            typedSupported={typedParamsSupported}
+            onClose={compact ? closePanel : undefined}
+            closeRef={compact ? panelClose : undefined}
+        />
+    );
+    const outline = (
+        <NotebookOutline
+            cells={cells}
+            dialect={sqlDialect}
+            onScrollToCell={(id) => {
+                if (compact) closePanel();
+                scrollToCell(id);
+            }}
+            onCellNameGenerated={(cellId, name) => updateCell(cellId, {name})}
+            onClose={compact ? closePanel : undefined}
+            closeRef={compact ? panelClose : undefined}
+        />
+    );
 
     // A drop line is shown in gap `pos` unless it'd leave the cell where it is.
     const showLineAt = (pos: number) =>
@@ -1113,43 +1435,59 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
     );
 
     return (
-        <div className="flex flex-col h-full relative">
-            <ConfirmModal
-                key={dangerousQuery?.confirmationId}
-                isOpen={!!dangerousQuery}
-                onClose={() => resolveDangerousQuery(false)}
-                onConfirm={() => resolveDangerousQuery(true)}
-                title={t(
-                    dangerousQuery
-                        ? DANGEROUS_QUERY_I18N[dangerousQuery.kind].title
-                        : 'editor.dangerousQueryTitle',
-                )}
-                message={t(
-                    dangerousQuery
-                        ? DANGEROUS_QUERY_I18N[dangerousQuery.kind].message
-                        : 'editor.dangerousQueryMessage',
-                )}
-                sql={dangerousQuery?.sql}
-                confirmLabel={t('editor.dangerousQueryConfirm')}
-                variant="danger"
-                confirmDelaySeconds={settings.safetyConfirmationDelayEnabled ? 5 : undefined}
-            />
-            <ConfirmModal
-                isOpen={isClearOutputsConfirmOpen}
-                onClose={() => setIsClearOutputsConfirmOpen(false)}
-                onConfirm={clearOutputs}
-                title={t('editor.notebook.clearOutputs')}
-                message={t('editor.notebook.clearOutputsConfirm')}
-                confirmLabel={t('editor.notebook.clearOutputs')}
-                variant="warning"
-            />
-            <NotebookToolbar {...toolbarProps} />
+        <div
+            {...rootProps}
+            className="notebook flex flex-col h-full min-h-0 min-w-0 max-w-full relative"
+        >
+            {ownsConfirmation && sqlPending ? (
+                <ConfirmModal
+                    key={dangerousQuery.confirmationId}
+                    isOpen
+                    initialFocus="cancel"
+                    onClose={() => resolveDangerousQuery(false)}
+                    onConfirm={() => resolveDangerousQuery(true)}
+                    title={t(DANGEROUS_QUERY_I18N[dangerousQuery.kind].title)}
+                    message={t(DANGEROUS_QUERY_I18N[dangerousQuery.kind].message)}
+                    sql={dangerousQuery.sql}
+                    confirmLabel={t('editor.dangerousQueryConfirm')}
+                    variant="danger"
+                    confirmDelaySeconds={settings.safetyConfirmationDelayEnabled ? 5 : undefined}
+                />
+            ) : ownsConfirmation && pendingAction?.kind === 'delete' ? (
+                <ConfirmModal
+                    key="delete"
+                    isOpen
+                    title={t('editor.notebook.deleteCell')}
+                    message={t('editor.notebook.deleteCellConfirm', {number: deleteIndex + 1})}
+                    initialFocus="cancel"
+                    onClose={() => setPendingAction(null)}
+                    onConfirm={() => {
+                        setPendingAction(null);
+                        deleteCell(pendingAction.cellId);
+                    }}
+                />
+            ) : ownsConfirmation && pendingAction?.kind === 'clear' ? (
+                <ConfirmModal
+                    key="clear"
+                    isOpen
+                    initialFocus="cancel"
+                    onClose={() => setPendingAction(null)}
+                    onConfirm={clearOutputs}
+                    title={t('editor.notebook.clearOutputs')}
+                    message={t('editor.notebook.clearOutputsConfirm')}
+                    confirmLabel={t('editor.notebook.clearOutputs')}
+                    variant="warning"
+                />
+            ) : null}
+            <NotebookToolbar key={controlsKey} {...toolbarProps} />
             {viewMode === 'report' ? (
                 <NotebookReportView
                     cells={cells}
                     params={params}
                     onParamsChange={handleParamsChange}
                     paramDrafts={paramDrafts}
+                    newParam={newParam}
+                    controlsKey={controlsKey}
                     onParamDraftsChange={setParamDrafts}
                     typedParamsSupported={typedParamsSupported}
                     runAllResult={runAllResult}
@@ -1159,30 +1497,31 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                 />
             ) : (
                 <>
-                    {showHistory && (
+                    {panel === 'history' && (
                         <NotebookHistoryPanel
-                            states={historyView.states}
-                            currentIndex={historyView.currentIndex}
+                            {...historyTimeline(history, notebook)}
+                            trigger={panelTrigger}
                             onJump={handleJump}
-                            onClose={() => setShowHistory(false)}
+                            onClose={closePanel}
                         />
+                    )}
+                    {compact && (panel === 'params' || panel === 'outline') && (
+                        <div className="notebook-panel min-w-0 overflow-y-auto bg-base border-b border-default p-2">
+                            {panel === 'params' ? paramsPanel : outline}
+                        </div>
                     )}
                     <div
                         ref={scrollContainerRef}
                         onDragOver={handleContainerDragOver}
-                        className="flex-1 overflow-auto p-4 space-y-0"
+                        className="notebook-scroll flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-4 space-y-0"
                     >
-                        <ParamsPanel
-                            params={params}
-                            onParamsChange={handleParamsChange}
-                            drafts={paramDrafts}
-                            onDraftsChange={setParamDrafts}
-                            typedSupported={typedParamsSupported}
-                        />
-                        <NotebookOutline
+                        {!compact && paramsPanel}
+                        {!compact && outline}
+                        <NotebookDependencies
                             cells={cells}
-                            onScrollToCell={scrollToCell}
-                            onCellNameGenerated={(cellId, name) => updateCell(cellId, {name})}
+                            params={params}
+                            dialect={sqlDialect}
+                            onRevealCell={revealCell}
                         />
 
                         {runAllResult && (
@@ -1195,6 +1534,8 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                         )}
 
                         <AddCellButton
+                            key={`add-${controlsKey}`}
+                            compact={compact || coarse}
                             onAddSql={() => addCell('sql', -1)}
                             onAddMarkdown={() => addCell('markdown', -1)}
                         />
@@ -1211,12 +1552,16 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                             >
                                 {showLineAt(index) && renderDropLine('top')}
                                 <NotebookCellWrapper
+                                    controlsKey={controlsKey}
                                     cell={cell}
                                     cells={cells}
                                     index={index}
                                     totalCells={cells.length}
                                     onUpdate={(partial) => updateCell(cell.id, partial)}
-                                    onDelete={() => deleteCell(cell.id)}
+                                    onDelete={() => {
+                                        if (canDelete && !actionPending)
+                                            setPendingAction({kind: 'delete', cellId: cell.id});
+                                    }}
                                     onMoveUp={() => {
                                         if (index > 0)
                                             updateNotebook(
@@ -1233,9 +1578,24 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                                     onRunAffected={() =>
                                         runPlan({mode: 'affected', cellId: cell.id})
                                     }
-                                    isRunBusy={isRunning}
+                                    isRunBusy={isExecuting}
+                                    runDisabled={actionPending}
                                     onDuplicate={() => duplicateCell(cell.id)}
                                     canDuplicate={!isExecuting}
+                                    checkAlias={(alias) => {
+                                        // A reference typed elsewhere may still sit in an editor's debounce.
+                                        flushPendingEditorChanges();
+                                        return checkAliasChange(
+                                            readNotebookCells(),
+                                            readNotebook()?.params,
+                                            cell.id,
+                                            alias,
+                                            sqlDialect,
+                                        );
+                                    }}
+                                    getReferenceSuggestions={() =>
+                                        referenceSuggestions(readNotebookCells(), cell.id)
+                                    }
                                     connectionId={connectionId}
                                     {...queryPlanProps(cell)}
                                     activeSchema={cell.schema || effectiveSchema || undefined}
@@ -1246,13 +1606,20 @@ export function NotebookView({tab, updateTab, connectionId, isActive}: NotebookV
                                             : undefined
                                     }
                                     isDragging={dragIndex === index}
-                                    dragHandleProps={{
-                                        draggable: true,
-                                        onDragStart: handleDragStart(index),
-                                        onDragEnd: handleDragEnd,
-                                    }}
+                                    compactControls={compact || coarse}
+                                    dragHandleProps={
+                                        coarse
+                                            ? undefined
+                                            : {
+                                                  draggable: true,
+                                                  onDragStart: handleDragStart(index),
+                                                  onDragEnd: handleDragEnd,
+                                              }
+                                    }
                                 />
                                 <AddCellButton
+                                    key={controlsKey}
+                                    compact={compact || coarse}
                                     onAddSql={() => addCell('sql', index)}
                                     onAddMarkdown={() => addCell('markdown', index)}
                                 />
