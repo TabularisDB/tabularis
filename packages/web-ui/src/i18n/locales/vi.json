@@ -2388,6 +2388,8 @@
       "saveSnapshot": "Lưu ảnh chụp",
       "snapshotNamePlaceholder": "Tên ảnh chụp (vd: Trước khi tạo chỉ mục)...",
       "noSnapshots": "Chưa có ảnh chụp kế hoạch nào được lưu.",
+      "snapshotSearchPlaceholder": "Tìm snapshot theo tên…",
+      "noMatchingSnapshots": "Không có snapshot nào khớp với tìm kiếm.",
       "activeBaseline": "Đường cơ sở đang chọn",
       "setAsBaseline": "So sánh",
       "isBaseline": "Đã chọn",

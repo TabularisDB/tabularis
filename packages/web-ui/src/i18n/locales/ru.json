@@ -2362,6 +2362,8 @@
       "saveSnapshot": "Сохранить снимок",
       "snapshotNamePlaceholder": "Имя снимка (например: До создания индекса)...",
       "noSnapshots": "Снимков плана пока нет.",
+      "snapshotSearchPlaceholder": "Поиск снимков по названию…",
+      "noMatchingSnapshots": "По вашему запросу ничего не найдено.",
       "activeBaseline": "Активный baseline",
       "setAsBaseline": "Сравнить",
       "isBaseline": "Выбран",

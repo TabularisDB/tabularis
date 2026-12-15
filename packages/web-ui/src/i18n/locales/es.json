@@ -2378,6 +2378,8 @@
       "saveSnapshot": "Guardar instantánea",
       "snapshotNamePlaceholder": "Nombre de la instantánea (ej. Antes del índice)...",
       "noSnapshots": "Aún no hay instantáneas guardadas.",
+      "snapshotSearchPlaceholder": "Buscar instantáneas por nombre…",
+      "noMatchingSnapshots": "Ninguna instantánea coincide con tu búsqueda.",
       "activeBaseline": "Línea base activa",
       "setAsBaseline": "Comparar",
       "isBaseline": "Seleccionado",

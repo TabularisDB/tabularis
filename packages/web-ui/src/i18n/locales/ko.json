@@ -2295,6 +2295,8 @@
       "saveSnapshot": "스냅샷 저장",
       "snapshotNamePlaceholder": "스냅샷 이름 입력(예: 인덱스 생성 전)...",
       "noSnapshots": "저장된 실행 계획 스냅샷이 아직 없습니다.",
+      "snapshotSearchPlaceholder": "이름으로 스냅샷 검색…",
+      "noMatchingSnapshots": "검색과 일치하는 스냅샷이 없습니다.",
       "activeBaseline": "활성 베이스라인",
       "setAsBaseline": "비교",
       "isBaseline": "선택됨",

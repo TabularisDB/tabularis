@@ -2377,6 +2377,8 @@
       "saveSnapshot": "I-save ang snapshot",
       "snapshotNamePlaceholder": "Pangalan ng snapshot (hal. Bago ang index)...",
       "noSnapshots": "Wala pang naka-save na snapshot.",
+      "snapshotSearchPlaceholder": "Maghanap ng snapshot ayon sa pangalan…",
+      "noMatchingSnapshots": "Walang snapshot na tumutugma sa paghahanap mo.",
       "activeBaseline": "Aktibong baseline",
       "setAsBaseline": "Ikumpara",
       "isBaseline": "Napili",

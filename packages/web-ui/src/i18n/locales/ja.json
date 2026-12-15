@@ -2357,6 +2357,8 @@
       "saveSnapshot": "スナップショットを保存",
       "snapshotNamePlaceholder": "スナップショット名を入力（例：インデックス作成前）...",
       "noSnapshots": "保存された実行計画スナップショットはまだありません。",
+      "snapshotSearchPlaceholder": "名前でスナップショットを検索…",
+      "noMatchingSnapshots": "検索に一致するスナップショットはありません。",
       "activeBaseline": "アクティブなベースライン",
       "setAsBaseline": "比較",
       "isBaseline": "選択中",
