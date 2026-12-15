@@ -1416,6 +1416,9 @@
   .w-\[1100px\] {
     width: 1100px;
   }
+  .w-\[min\(96vw\,48rem\)\] {
+    width: min(96vw, 48rem);
+  }
   .w-\[min\(96vw\,72rem\)\] {
     width: min(96vw, 72rem);
   }
@@ -1483,6 +1486,9 @@
   }
   .max-w-\[56px\] {
     max-width: 56px;
+  }
+  .max-w-\[65\%\] {
+    max-width: 65%;
   }
   .max-w-\[72px\] {
     max-width: 72px;

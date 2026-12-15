@@ -6,6 +6,7 @@ import {
     type PlannedCell,
 } from './notebookExecutionPlan';
 import {extractCellReferences} from './notebookVariables';
+import type {DialectInput} from './sqlSplitter';
 
 const activeNotebooks = new Set<string>();
 
@@ -26,19 +27,22 @@ export function acquireNotebookRun(notebookId: string): (() => void) | undefined
  * The disabled SQL cells (0-based indices, ascending) that stop `sql` from
  * running: referenced directly, or through referenced cells that would have
  * to run first because they have no current result. `prepare` turns a cell's
- * source into the SQL whose references count (notebook parameters resolved).
+ * source into the SQL whose references count (notebook parameters resolved);
+ * `dialect` is the connection's SQL syntax, so a reference in a comment of
+ * that dialect is not a prerequisite.
  */
 export function findDisabledPrerequisites(
     sql: string,
     cells: NotebookCell[],
     prepare: (source: string) => string = (source) => source,
+    dialect?: DialectInput,
 ): number[] {
     const disabled = new Set<number>();
     const visited = new Set<number>();
     const pending = [sql];
     while (pending.length) {
         const text = pending.pop()!;
-        for (const {cellIndex} of extractCellReferences(text)) {
+        for (const {cellIndex} of extractCellReferences(text, dialect, cells)) {
             const target = cells[cellIndex];
             if (!target || target.type !== 'sql') continue;
             if (target.isDisabled) {
@@ -103,6 +107,17 @@ export function checkNotebookInputs(
     ) {
         return {kind: 'changed'};
     }
+    // A named reference must still name the cell it was planned against: an
+    // alias removed or moved (by Undo, say) during the run blocks it. A cell
+    // with a parameter error resolves no inputs and reports that error instead.
+    const rebound = (planned: PlannedCell) =>
+        planned.paramErrors.length
+            ? undefined
+            : planned.references.find(
+                  (ref) => ref.alias && live[ref.cellIndex]?.alias !== ref.alias,
+              );
+    const moved = rebound(node);
+    if (moved) return {kind: 'blocked', prerequisite: moved.cellIndex};
     // A move of the executing cell is fine, but moves in the binding chain
     // must not silently bind the same positional reference to another cell.
     const checked = new Set<number>();
@@ -117,7 +132,8 @@ export function checkNotebookInputs(
                 unavailable?.has(index) ||
                 !bound ||
                 bound.isDisabled ||
-                !sameNotebookCellInput(cells[index], bound)
+                !sameNotebookCellInput(cells[index], bound) ||
+                rebound(nodes.get(index)!)
             )
                 return {kind: 'blocked', prerequisite};
             for (const dependency of nodes.get(index)!.prerequisites) pending.push(dependency);

@@ -297,7 +297,9 @@ function McpSetupPanel() {
                             </div>
                         )}
                         <p className="text-xs text-muted">
-                            {isCommandClient ? t('mcp.manualCommandText') : t('mcp.manualText')}
+                            {isCommandClient
+                                ? t('mcp.manualCommandText', {client: selectedClient.client_name})
+                                : t('mcp.manualText')}
                         </p>
                     </>
                 ) : (

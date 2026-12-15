@@ -149,6 +149,7 @@ pub mod async_rt {
 }
 pub mod drivers {
     pub mod common;
+    pub mod db_error;
     pub mod driver_trait;
     #[cfg(test)]
     pub mod driver_trait_tests;

@@ -160,8 +160,10 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
     };
     let (_temp, runtime, params) = fixture().await;
     let cancellation = crate::commands::QueryCancellationState::default();
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
     let read = execute_query(
         &runtime,
+        &state,
         &cancellation,
         QueryRequestScope::DESKTOP,
         QueryResponsePolicy::Unbounded,
@@ -182,6 +184,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
     ] {
         assert!(execute_query(
             &runtime,
+            &state,
             &cancellation,
             QueryRequestScope::DESKTOP,
             QueryResponsePolicy::Unbounded,
@@ -199,6 +202,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
     }
     let batch = execute_query_batch(
         &runtime,
+        &state,
         &cancellation,
         QueryRequestScope::DESKTOP,
         QueryResponsePolicy::Unbounded,
@@ -217,6 +221,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
     assert!(batch.iter().all(|result| result.error.is_none()));
     assert!(execute_query_batch(
         &runtime,
+        &state,
         &cancellation,
         QueryRequestScope::DESKTOP,
         QueryResponsePolicy::Unbounded,
@@ -407,6 +412,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
     let _reset = ResetClock;
     unlock::clear_grants_for_test();
     let cancellation = crate::commands::QueryCancellationState::default();
+    let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
     let saved =
         crate::application::connections::load_connections(&runtime.paths.connections_file())
             .unwrap()
@@ -449,6 +455,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
 
         execute_query(
             &runtime,
+            &state,
             &cancellation,
             QueryRequestScope::DESKTOP,
             QueryResponsePolicy::Unbounded,
@@ -480,6 +487,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
     unlock::scope(Caller::desktop("other"), async {
         let error = execute_query(
             &runtime,
+            &state,
             &cancellation,
             QueryRequestScope::DESKTOP,
             QueryResponsePolicy::Unbounded,
@@ -534,6 +542,7 @@ async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_conne
         assert!(held.active && held.held_for_transaction);
         execute_query(
             &runtime,
+            &state,
             &cancellation,
             QueryRequestScope::DESKTOP,
             QueryResponsePolicy::Unbounded,

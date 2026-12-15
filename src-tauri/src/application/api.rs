@@ -639,7 +639,7 @@ impl ApplicationApi for RuntimeApplicationApi {
                 .flatten(),
             _ => None,
         };
-        let value = metadata::execute(&self.runtime, context.session_id, command)
+        let value = metadata::execute(&self.runtime, &self.state, context.session_id, command)
             .await
             .map_err(ApplicationError::new)?;
         if let Some(allowed) = allowed_dbs {

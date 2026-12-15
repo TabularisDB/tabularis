@@ -58,8 +58,10 @@ import {
 import {
     resolveNotebookSqlSyntax,
     resolveQueryVariables,
+    supportsNamedResultReferences,
     variableOptionsForDriver,
 } from '@/utils/notebookVariables';
+import {checkAliasChange, referenceSuggestions} from '@/utils/notebookAlias';
 import {
     createNewParamDraft,
     resolveParams,
@@ -626,6 +628,9 @@ function NotebookContent({
                     connectionId,
                     schemaIsDatabase: isMultiDb,
                     syntax: sqlDialect,
+                    namedReferences: supportsNamedResultReferences(
+                        activeCapabilities ?? activeDriver,
+                    ),
                     prepare: (sql) =>
                         runParams.length
                             ? resolveParams(sql, runParams, sqlDialect)
@@ -895,6 +900,8 @@ function NotebookContent({
             client,
             connectionId,
             actionPending,
+            activeCapabilities,
+            activeDriver,
             activeRunRef,
             describeParamErrors,
             effectiveSchema,
@@ -1402,6 +1409,7 @@ function NotebookContent({
     const outline = (
         <NotebookOutline
             cells={cells}
+            dialect={sqlDialect}
             onScrollToCell={(id) => {
                 if (compact) closePanel();
                 scrollToCell(id);
@@ -1574,6 +1582,20 @@ function NotebookContent({
                                     runDisabled={actionPending}
                                     onDuplicate={() => duplicateCell(cell.id)}
                                     canDuplicate={!isExecuting}
+                                    checkAlias={(alias) => {
+                                        // A reference typed elsewhere may still sit in an editor's debounce.
+                                        flushPendingEditorChanges();
+                                        return checkAliasChange(
+                                            readNotebookCells(),
+                                            readNotebook()?.params,
+                                            cell.id,
+                                            alias,
+                                            sqlDialect,
+                                        );
+                                    }}
+                                    getReferenceSuggestions={() =>
+                                        referenceSuggestions(readNotebookCells(), cell.id)
+                                    }
                                     connectionId={connectionId}
                                     {...queryPlanProps(cell)}
                                     activeSchema={cell.schema || effectiveSchema || undefined}

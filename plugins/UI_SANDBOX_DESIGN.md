@@ -88,6 +88,10 @@ own dialog with the plugin ID, file name and size, and calls `downloadFile` from
 the click on its Download button. Cancelling, or the frame unmounting while the
 dialog is open, resolves the request with `false`.
 
+## Declarative decorations (API 0.4.3)
+
+Decoration providers declared in `manifest.ui_extensions` (starting with `explorer.table.decoration`) load in a hidden sandboxed iframe (`mode=decoration`, `sandbox="allow-scripts"`, no DOM access to the host). The host batches uncached table items into a single `decoration.resolve` `MessagePort` call per provider with a 1.5s timeout, caches results by connection/driver/database/schema/table/comment, sanitizes and bounds plain strings (`secondaryText`, `badge`, `tooltip`), and renders them with host components. Failing or timed-out providers fall back to undecorated items.
+
 ## Plugin migration
 
 Plugins continue to import hooks from `@tabularis/plugin-api`; rebuild against

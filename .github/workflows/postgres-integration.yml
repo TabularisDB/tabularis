@@ -96,6 +96,12 @@ jobs:
           TABULARIS_TEST_PSQL: psql postgresql://postgres:password@127.0.0.1:54320/testdb
         run: cargo test --test postgres_plugin_table_copy -- --include-ignored
 
+      - name: Delete impact preview through the plugin
+        working-directory: src-tauri
+        env:
+          RUST_TEST_THREADS: "1"
+        run: cargo test --test postgres_plugin_delete_impact -- --include-ignored
+
       - name: Release schema changes at the transaction boundary through the plugin
         working-directory: src-tauri
         run: cargo test --test postgres_plugin_schema_changed -- --ignored --nocapture
