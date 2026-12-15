@@ -22,6 +22,11 @@ function formatStatement(sql: string, options: DialectOptions): string {
 
     const body = trimmed.replace(/(?:\s*;)+$/, '');
     if (!body) return ';';
+    // Stripping the terminator can expose a trailing line comment (e.g.
+    // `SELECT 1 -- note\n;`); keep the terminator on its own line then.
+    const bodyComments = maskSqlComments(body, options);
+    const bodyLastComment = bodyComments.lineCommentSpans.at(-1);
+    if (bodyLastComment && bodyLastComment.end >= body.length) return `${body}\n;`;
     // Preserve the existing layout for block comments.
     const lastLine = body.slice(body.lastIndexOf('\n') + 1);
     return lastLine.includes('/*') ? `${body}\n;` : `${body};`;

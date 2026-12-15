@@ -78,6 +78,8 @@ describe('savedQueryExport', () => {
             ['SELECT 1 -- \r\n', 'SELECT 1 --\n;'],
             ['SELECT 1; -- ', 'SELECT 1; --'],
             ['SELECT 1--1', 'SELECT 1--1;'],
+            ['SELECT 1 -- note\n;', 'SELECT 1 -- note\n;'],
+            ['SELECT 1 --\f note', 'SELECT 1 --\f note\n;'],
         ])('preserves MySQL statement boundaries for %s', (sql, expected) => {
             const out = formatSavedQueriesAsSql(
                 [makeQuery({name: 'One', sql}), makeQuery({name: 'Two', sql: 'SELECT 2'})],
@@ -86,6 +88,19 @@ describe('savedQueryExport', () => {
             );
             expect(out).toBe(`-- Name: One\n${expected}\n\n-- Name: Two\nSELECT 2;\n`);
             expect(splitQueries(out, 'mysql')).toHaveLength(2);
+        });
+
+        it('keeps the terminator on its own line when a query already ends with one after a line comment', () => {
+            const out = formatSavedQueriesAsSql(
+                [
+                    makeQuery({name: 'One', sql: 'SELECT 1 -- note\n;'}),
+                    makeQuery({name: 'Two', sql: 'SELECT 2'}),
+                ],
+                folders,
+                'postgres',
+            );
+            expect(out).toBe('-- Name: One\nSELECT 1 -- note\n;\n\n-- Name: Two\nSELECT 2;\n');
+            expect(splitQueries(out, 'postgres')).toHaveLength(2);
         });
 
         it('does not mistake a quoted hash or a Postgres operator for a comment', () => {
