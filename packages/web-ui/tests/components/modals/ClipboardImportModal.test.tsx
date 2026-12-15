@@ -956,4 +956,83 @@ describe('ClipboardImportModal row modes', () => {
         );
         expect(invokeMock).not.toHaveBeenCalledWith('execute_clipboard_import', expect.anything());
     });
+
+    describe('when a reload changes the keys of the table', () => {
+        const uniqueIndex = (name: string, column_name: string) => ({
+            name,
+            column_name,
+            is_unique: true,
+            is_primary: false,
+            seq_in_index: 1,
+        });
+
+        // items has the primary key id and a unique index on sku. The second
+        // load of items (after a visit to orders) returns `reloadedIndexes`.
+        const chooseSkuThenReload = async (reloadedIndexes: ReturnType<typeof uniqueIndex>[]) => {
+            vi.mocked(readText).mockResolvedValue('id\tsku\temail\n2\tS2\te1@example.com');
+            let itemsIndexLoads = 0;
+            invokeMock.mockImplementation(async (command, args) => {
+                if (command === 'get_tables') return [{name: 'items'}, {name: 'orders'}];
+                if (command === 'get_columns')
+                    return [tableColumn('id', true), tableColumn('sku'), tableColumn('email')];
+                if (command === 'get_indexes') {
+                    if ((args as {tableName: string}).tableName !== 'items') return [];
+                    itemsIndexLoads += 1;
+                    return itemsIndexLoads > 1 ? reloadedIndexes : [uniqueIndex('z_sku', 'sku')];
+                }
+                if (command === 'execute_clipboard_import')
+                    return {
+                        rows_inserted: 0,
+                        rows_updated: 1,
+                        rows_skipped: 0,
+                        table_created: false,
+                    };
+                return [];
+            });
+            await appendToItems();
+            fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+            fireEvent.click(
+                await screen.findByRole('option', {name: 'clipboardImport.rowModeUpsert'}),
+            );
+            fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.matchKey'}));
+            fireEvent.click(
+                (await screen.findAllByRole('option', {name: 'clipboardImport.matchKeyOption'}))[1],
+            );
+
+            fireEvent.click(screen.getByRole('button', {name: 'items'}));
+            fireEvent.click(await screen.findByRole('option', {name: 'orders'}));
+            fireEvent.click(screen.getByRole('button', {name: 'orders'}));
+            fireEvent.click(await screen.findByRole('option', {name: 'items'}));
+            await waitFor(() => expect(itemsIndexLoads).toBe(2));
+        };
+
+        it('keeps matching by the chosen key when a new key sorts before it', async () => {
+            // a_email sorts before z_sku, so the keys become [id, email, sku].
+            await chooseSkuThenReload([
+                uniqueIndex('a_email', 'email'),
+                uniqueIndex('z_sku', 'sku'),
+            ]);
+            await waitFor(() =>
+                expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeEnabled(),
+            );
+            fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+
+            await waitFor(() =>
+                expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                    req: expect.objectContaining({row_mode: 'upsert', key_columns: ['sku']}),
+                }),
+            );
+        });
+
+        it('blocks the import when the chosen key is gone', async () => {
+            await chooseSkuThenReload([uniqueIndex('a_email', 'email')]);
+            await screen.findByRole('button', {name: 'clipboardImport.matchKey'});
+
+            expect(screen.getByRole('button', {name: 'clipboardImport.import'})).toBeDisabled();
+            expect(invokeMock).not.toHaveBeenCalledWith(
+                'execute_clipboard_import',
+                expect.anything(),
+            );
+        });
+    });
 });

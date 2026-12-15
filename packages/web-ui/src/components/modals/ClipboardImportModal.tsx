@@ -41,6 +41,7 @@ import {TABLE_TRANSFER_DEADLINE_MS} from '@/utils/tableTransfer';
 import {
     IMPORT_ROW_MODES,
     importKeys,
+    sameKeyColumns,
     unmappedKeyColumns,
     type ImportRowMode,
 } from '@/utils/importRowModes';
@@ -79,10 +80,12 @@ const NO_TARGET: TargetTable = {destination: '', columns: [], keys: []};
 interface RowChoice {
     destination: string;
     mode: ImportRowMode;
-    keyIndex: number;
+    // The columns of the chosen key, or null for the table's first key. Kept
+    // by columns, not by position: a reload of the keys can reorder them.
+    key: string[] | null;
 }
 
-const NO_ROW_CHOICE: RowChoice = {destination: '', mode: 'insert', keyIndex: 0};
+const NO_ROW_CHOICE: RowChoice = {destination: '', mode: 'insert', key: null};
 
 interface ClipboardImportModalProps {
     isOpen: boolean;
@@ -329,18 +332,22 @@ export function ClipboardImportModal({
     const targetColumns = loadedTarget.columns;
     const tableKeys = loadedTarget.keys;
     const rowMode = rowChoice.destination === destination ? rowChoice.mode : 'insert';
-    const keyIndex = rowChoice.destination === destination ? rowChoice.keyIndex : 0;
+    const chosenKey = rowChoice.destination === destination ? rowChoice.key : null;
+    // -1 when the chosen key is no longer among the table's keys (they were
+    // reloaded without it): the user picks again before importing.
+    const keyIndex =
+        chosenKey === null ? 0 : tableKeys.findIndex((k) => sameKeyColumns(k, chosenKey));
     const setRowMode = (mode: ImportRowMode) =>
         setRowChoice((c) => ({
             destination,
             mode,
-            keyIndex: c.destination === destination ? c.keyIndex : 0,
+            key: c.destination === destination ? c.key : null,
         }));
     const setKeyIndex = (index: number) =>
         setRowChoice((c) => ({
             destination,
             mode: c.destination === destination ? c.mode : 'insert',
-            keyIndex: index,
+            key: tableKeys[index] ?? null,
         }));
 
     // Fetch the columns and keys of the existing target table when append mode is active.
@@ -519,6 +526,7 @@ export function ClipboardImportModal({
         !rowModeAvailable;
     const matchesByKey = rowModeAvailable && rowMode !== 'insert';
     const selectedKey = useMemo(() => tableKeys[keyIndex] ?? [], [tableKeys, keyIndex]);
+    const chosenKeyGone = matchesByKey && keyIndex < 0;
     const missingKeyColumns = useMemo(
         () =>
             matchesByKey
@@ -577,7 +585,7 @@ export function ClipboardImportModal({
                           }))
                     : [];
 
-            const byKey = matchesByKey && missingKeyColumns.length === 0;
+            const byKey = matchesByKey && !chosenKeyGone && missingKeyColumns.length === 0;
             const row_mode: ImportRowMode = byKey ? rowMode : 'insert';
             const key_columns = byKey ? selectedKey : [];
             let result: ImportResult;
@@ -649,6 +657,7 @@ export function ClipboardImportModal({
         onSuccess,
         matchesByKey,
         missingKeyColumns,
+        chosenKeyGone,
         rowMode,
         selectedKey,
     ]);
@@ -676,6 +685,7 @@ export function ClipboardImportModal({
         mappedColumnsCount > 0 &&
         !appendModeBlocked &&
         missingKeyColumns.length === 0 &&
+        !chosenKeyGone &&
         !keyedChoiceUnavailable &&
         !isImporting &&
         !isLoadingClipboard &&
@@ -900,9 +910,11 @@ export function ClipboardImportModal({
                                                     }}
                                                 />
                                                 {matchesByKey &&
-                                                    (tableKeys.length > 1 ? (
+                                                    (tableKeys.length > 1 || chosenKeyGone ? (
                                                         <Select
-                                                            value={String(keyIndex)}
+                                                            value={
+                                                                keyIndex < 0 ? '' : String(keyIndex)
+                                                            }
                                                             options={tableKeys.map((_, i) =>
                                                                 String(i),
                                                             )}

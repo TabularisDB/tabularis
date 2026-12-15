@@ -5,7 +5,8 @@ export type ImportRowMode = 'insert' | 'update' | 'upsert' | 'skip';
 
 export const IMPORT_ROW_MODES: ImportRowMode[] = ['insert', 'update', 'upsert', 'skip'];
 
-const sameColumns = (a: string[], b: string[]) =>
+/** Whether two keys list the same columns, in any order and case. */
+export const sameKeyColumns = (a: string[], b: string[]) =>
     a.length === b.length && a.every((x) => b.some((y) => x.toLowerCase() === y.toLowerCase()));
 
 /**
@@ -26,7 +27,7 @@ export function importKeys(columns: TableColumn[], indexes: Index[]): string[][]
         const key = [...parts]
             .sort((a, b) => (a.seq_in_index ?? 0) - (b.seq_in_index ?? 0))
             .map((i) => i.column_name);
-        if (!keys.some((k) => sameColumns(k, key))) keys.push(key);
+        if (!keys.some((k) => sameKeyColumns(k, key))) keys.push(key);
     }
     return keys;
 }
