@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis ist ein quelloffener SQL-Arbeitsbereich für den Desktop mit zwei integrierten Treibern, MySQL/MariaDB und SQLite. Zu den [30+ Treiber-Plugins](https://tabularis.dev/plugins/drivers) gehört das [offizielle PostgreSQL-Plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin). Über den integrierten MCP-Server können KI-Agenten Schemas einsehen und gespeicherte Verbindungen abfragen.
+Tabularis ist ein quelloffener SQL-Arbeitsbereich für MySQL/MariaDB, SQLite und PostgreSQL. Über Plugins stehen [30+ weitere Treiber](https://tabularis.dev/plugins/drivers) zur Verfügung. Mit dem MCP-Server können KI-Agenten Schemas erkunden und Abfragen ausführen. Schreibzugriffe erfordern standardmäßig eine Freigabe.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -97,7 +97,7 @@ Die Benutzeroberfläche der App ist auf Englisch, Italienisch, Spanisch, Chinesi
 | Plugins in **jeder Sprache** (JSON-RPC über stdio)                             |                  ✅                  |              Java-/Eclipse-Plugins              | JavaScript-Plugins |                 ❌                 |
 | KI-Text-to-SQL mit **lokalen Modellen** (Ollama)                               |                  ✅                  |          Cloud-basierter KI-Assistent           |         ❌         |                 ❌                 |
 | Visual EXPLAIN mit interaktiven Plan-Graphen                                   |                  ✅                  |                       ✅                        |         ❌         |                 ❌                 |
-| Verfügbare Treiber | 2 integriert + [30+ Treiber-Plugins](https://tabularis.dev/plugins/drivers) |                      100+                       |        20+         |                ~10                 |
+| Verfügbare Treiber | MySQL/MariaDB, SQLite, PostgreSQL + [30+ weitere Treiber](https://tabularis.dev/plugins/drivers) |                      100+                       |        20+         |                ~10                 |
 
 > [!NOTE]
 > Vergleich mit Stand Juni 2026; die Funktionen anderer Tools können sich seitdem geändert haben. Wer Dutzende Treiber braucht, ist mit DBeaver besser bedient. Tabularis konzentriert sich darauf, wenige Datenbanken gut zu unterstützen.

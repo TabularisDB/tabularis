@@ -74,7 +74,9 @@ test('keeps an Explorer plugin menu open while confirming or cancelling a save',
             .frameLocator('iframe[data-plugin-slot="explorer.table.context-menu.items"]')
             .getByTestId('e2e-save-file');
         const dialog = page.getByRole('dialog', {name: 'Save a file from a plugin'});
-        await button.click();
+        // The guest can receive keyboard input while the host positions its menu.
+        await button.press('Enter');
+        await expect(dialog).toBeVisible();
         await dialog.getByRole('button', {name: 'Cancel'}).click();
         await expect(button).toHaveAttribute('data-status', 'cancelled');
         await button.click();
