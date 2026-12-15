@@ -277,6 +277,9 @@
   .pointer-events-none {
     pointer-events: none;
   }
+  .\!visible {
+    visibility: visible !important;
+  }
   .collapse {
     visibility: collapse;
   }
@@ -1413,6 +1416,9 @@
   .w-\[1100px\] {
     width: 1100px;
   }
+  .w-\[min\(96vw\,48rem\)\] {
+    width: min(96vw, 48rem);
+  }
   .w-\[min\(96vw\,72rem\)\] {
     width: min(96vw, 72rem);
   }
@@ -1481,6 +1487,9 @@
   .max-w-\[56px\] {
     max-width: 56px;
   }
+  .max-w-\[65\%\] {
+    max-width: 65%;
+  }
   .max-w-\[72px\] {
     max-width: 72px;
   }
@@ -1541,6 +1550,9 @@
   .max-w-\[1040px\] {
     max-width: 1040px;
   }
+  .max-w-\[calc\(100\%-0\.5rem\)\] {
+    max-width: calc(100% - 0.5rem);
+  }
   .max-w-\[calc\(100cqw-1rem\)\] {
     max-width: calc(100cqw - 1rem);
   }
@@ -1582,6 +1594,9 @@
   }
   .min-w-4 {
     min-width: calc(var(--spacing) * 4);
+  }
+  .min-w-8 {
+    min-width: calc(var(--spacing) * 8);
   }
   .min-w-10 {
     min-width: calc(var(--spacing) * 10);
@@ -3539,6 +3554,9 @@
   }
   .pr-10 {
     padding-right: calc(var(--spacing) * 10);
+  }
+  .pr-12 {
+    padding-right: calc(var(--spacing) * 12);
   }
   .pb-1 {
     padding-bottom: calc(var(--spacing) * 1);
@@ -6605,6 +6623,51 @@
       transition-property: none;
     }
   }
+  .max-lg\:top-2 {
+    @media (width < 64rem) {
+      top: calc(var(--spacing) * 2);
+    }
+  }
+  .max-lg\:right-2 {
+    @media (width < 64rem) {
+      right: calc(var(--spacing) * 2);
+    }
+  }
+  .max-lg\:left-2 {
+    @media (width < 64rem) {
+      left: calc(var(--spacing) * 2);
+    }
+  }
+  .max-lg\:\!m-1 {
+    @media (width < 64rem) {
+      margin: calc(var(--spacing) * 1) !important;
+    }
+  }
+  .max-lg\:hidden {
+    @media (width < 64rem) {
+      display: none;
+    }
+  }
+  .max-lg\:max-w-\[40vw\] {
+    @media (width < 64rem) {
+      max-width: 40vw;
+    }
+  }
+  .max-lg\:px-2 {
+    @media (width < 64rem) {
+      padding-inline: calc(var(--spacing) * 2);
+    }
+  }
+  .max-md\:w-24 {
+    @media (width < 48rem) {
+      width: calc(var(--spacing) * 24);
+    }
+  }
+  .max-md\:flex-wrap {
+    @media (width < 48rem) {
+      flex-wrap: wrap;
+    }
+  }
   .max-sm\:grid {
     @media (width < 40rem) {
       display: grid;
@@ -7031,6 +7094,16 @@
       min-height: calc(var(--spacing) * 9);
     }
   }
+  .pointer-coarse\:min-h-touch {
+    @media (pointer: coarse) {
+      min-height: var(--spacing-touch);
+    }
+  }
+  .pointer-coarse\:min-w-touch {
+    @media (pointer: coarse) {
+      min-width: var(--spacing-touch);
+    }
+  }
   .\[\&_\*\]\:\!max-w-full {
     & * {
       max-width: 100% !important;
@@ -7097,6 +7170,41 @@
       min-height: calc(var(--spacing) * 11);
     }
   }
+  .\[\&_button\]\:justify-center {
+    & button {
+      justify-content: center;
+    }
+  }
+  .\[\&_button\]\:focus-visible\:outline {
+    & button {
+      &:focus-visible {
+        outline-style: var(--tw-outline-style);
+        outline-width: 1px;
+      }
+    }
+  }
+  .\[\&_button\]\:focus-visible\:outline-2 {
+    & button {
+      &:focus-visible {
+        outline-style: var(--tw-outline-style);
+        outline-width: 2px;
+      }
+    }
+  }
+  .\[\&_button\]\:focus-visible\:outline-offset-2 {
+    & button {
+      &:focus-visible {
+        outline-offset: 2px;
+      }
+    }
+  }
+  .\[\&_button\]\:focus-visible\:outline-focus {
+    & button {
+      &:focus-visible {
+        outline-color: var(--color-focus);
+      }
+    }
+  }
   .\@max-\[480px\]\:\[\&_button\]\:min-h-9 {
     @container (width < 480px) {
       & button {
@@ -7132,10 +7240,24 @@
       }
     }
   }
+  .pointer-coarse\:\[\&_button\]\:min-h-touch {
+    @media (pointer: coarse) {
+      & button {
+        min-height: var(--spacing-touch);
+      }
+    }
+  }
   .pointer-coarse\:\[\&_button\]\:min-w-9 {
     @media (pointer: coarse) {
       & button {
         min-width: calc(var(--spacing) * 9);
+      }
+    }
+  }
+  .pointer-coarse\:\[\&_button\]\:min-w-touch {
+    @media (pointer: coarse) {
+      & button {
+        min-width: var(--spacing-touch);
       }
     }
   }
@@ -7367,6 +7489,13 @@
     & input {
       --tw-outline-style: none;
       outline-style: none;
+    }
+  }
+  .pointer-coarse\:\[\&_input\:not\(\[type\=checkbox\]\)\]\:min-h-touch {
+    @media (pointer: coarse) {
+      & input:not([type=checkbox]) {
+        min-height: var(--spacing-touch);
+      }
     }
   }
   .\[\&_li\]\:mb-1 {
@@ -7644,6 +7773,11 @@
   .\[\&\>\*\:last-child\]\:mb-0 {
     &>*:last-child {
       margin-bottom: calc(var(--spacing) * 0);
+    }
+  }
+  .\[\&\>\.react-flow\\_\\_renderer\]\:touch-none {
+    &>.react-flow__renderer {
+      touch-action: none;
     }
   }
   .\[\&\>\:first-child\]\:border-l-0 {

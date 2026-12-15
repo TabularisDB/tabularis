@@ -163,8 +163,13 @@ assertHostCompat(); // throws if the running Tabularis is older than MIN_HOST_VE
 | `0.4.0`         | `0.4.0` | Secret-field slot callback and fixed Google OAuth exchange |
 | `0.4.1`         | `0.4.1` | Scoped provider accounts, service RPCs, workspaces and native component bridge |
 | `0.4.2`         | `0.4.2` | `saveFile` through the host save dialog or download |
+| `0.4.3`         | `0.4.3` | Declarative `defineDecoration` extension point (`explorer.table.decoration`) |
 
 ## Slot reference
+
+Use `explorer.view.context-menu.items` and `explorer.table.context-menu.items` for
+actions on the clicked Explorer object. Each typed context includes `connectionId`,
+`driver`, `schema`, `database`, `objectName`, `objectType` and `onClose()`.
 
 See the full slot list and context contracts in [`plugins/PLUGIN_GUIDE.md` § 3b](https://github.com/TabularisDB/tabularis/blob/main/plugins/PLUGIN_GUIDE.md) and the typed `SlotContextMap` in `src/slots.ts`.
 

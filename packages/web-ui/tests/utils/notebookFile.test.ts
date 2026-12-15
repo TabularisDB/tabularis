@@ -1,5 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {serializeNotebook, deserializeNotebook, validateNotebookFile} from '@/utils/notebookFile';
+import {buildDefaultChartConfig} from '@/utils/notebookChart';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 
 function makeCells(): NotebookCell[] {
@@ -587,6 +588,90 @@ describe('notebookFile utils', () => {
             expect(serialized.cells[0]).not.toHaveProperty('isKpiVisible');
         });
 
+        it('drops an incomplete chart configuration from an imported file', () => {
+            const json = JSON.stringify({
+                version: 2,
+                title: 'Bad',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                cells: [
+                    {
+                        type: 'sql',
+                        content: 'SELECT 1',
+                        chartConfig: {type: 'bar', labelColumn: 'region'},
+                        isChartVisible: true,
+                    },
+                    {
+                        type: 'sql',
+                        content: 'SELECT 2',
+                        chartConfig: {type: 'pie', labelColumn: 'region', valueColumns: []},
+                    },
+                    {
+                        type: 'sql',
+                        content: 'SELECT 3',
+                        chartConfig: {type: 'bar', labelColumn: null, valueColumns: ['b']},
+                    },
+                ],
+            });
+            const restored = deserializeNotebook(json);
+            expect(restored.cells.map(({chartConfig}) => chartConfig)).toEqual([null, null, null]);
+            // A dropped config leaves no leftover `true` visibility flag: the
+            // section would otherwise start expanded with no chart in it.
+            expect(restored.cells.map(({isChartVisible}) => isChartVisible)).toEqual([
+                undefined,
+                undefined,
+                undefined,
+            ]);
+        });
+
+        it('keeps a default chart on an empty column name through save and reopen', () => {
+            // SQLite: SELECT 'West' AS "", 7 AS total
+            const result = {columns: ['', 'total'], rows: [['West', 7]], affected_rows: 0};
+            const chartConfig = buildDefaultChartConfig(result);
+            expect(chartConfig).toEqual({type: 'bar', labelColumn: '', valueColumns: ['total']});
+            const saved = serializeNotebook('Empty alias', [
+                {
+                    id: 'cell-1',
+                    type: 'sql',
+                    content: `SELECT 'West' AS "", 7 AS total`,
+                    result,
+                    chartConfig,
+                    isChartVisible: true,
+                },
+            ]);
+            const reopened = deserializeNotebook(JSON.stringify(saved));
+            expect(reopened.cells[0].chartConfig).toEqual(chartConfig);
+            expect(reopened.cells[0].isChartVisible).toBe(true);
+        });
+
+        it('keeps an unknown chart type from a later build as found', () => {
+            const futureConfig = {
+                type: 'treemap',
+                labelColumn: 'a',
+                valueColumns: ['b'],
+            };
+            const file = {
+                version: 2,
+                title: 'Future',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                cells: [
+                    {
+                        type: 'sql',
+                        content: 'SELECT 1',
+                        chartConfig: futureConfig,
+                        isChartVisible: true,
+                    },
+                ],
+            };
+            const json = JSON.stringify(file);
+            const restored = deserializeNotebook(json);
+            expect(restored.cells[0].chartConfig).toEqual(futureConfig);
+            expect(restored.cells[0].isChartVisible).toBe(true);
+            // The unknown type survives a save with this build.
+            expect(serializeNotebook('Future', restored.cells).cells[0].chartConfig).toEqual(
+                futureConfig,
+            );
+        });
+
         it('drops a malformed KPI configuration from an imported file', () => {
             const json = JSON.stringify({
                 version: 2,
@@ -795,5 +880,69 @@ describe('notebookFile typed parameters', () => {
             {name: 'c', value: 'gone', type: 'select', options: ['a']},
             {name: 'empty', value: 'x', type: 'select', options: []},
         ]);
+    });
+});
+
+describe('notebookFile result aliases', () => {
+    const cells: NotebookCell[] = [
+        {id: 'a', type: 'sql', content: 'SELECT 1', alias: 'sales'},
+        {id: 'b', type: 'sql', content: 'SELECT * FROM {{sales}}'},
+        {id: 'c', type: 'markdown', content: '# x'},
+    ];
+
+    function fileWith(fileCells: Array<Record<string, unknown>>): string {
+        return JSON.stringify({version: 2, title: 'T', createdAt: '', cells: fileCells});
+    }
+
+    it('writes the alias of SQL cells only', () => {
+        const file = serializeNotebook('T', [
+            ...cells,
+            {id: 'd', type: 'markdown', content: 'x', alias: 'stray'},
+        ]);
+        expect(file.cells[0].alias).toBe('sales');
+        expect('alias' in file.cells[1]).toBe(false);
+        expect('alias' in file.cells[3]).toBe(false);
+    });
+
+    it('round-trips aliases, so named references still bind to the same cell', () => {
+        const json = JSON.stringify(serializeNotebook('T', cells));
+        const loaded = deserializeNotebook(json).cells;
+        expect(loaded.map((c) => c.alias)).toEqual(['sales', undefined, undefined]);
+        // Ids are new on import; the alias is what ties the reference to its cell.
+        expect(loaded[0].id).not.toBe('a');
+        expect(loaded[1].content).toBe('SELECT * FROM {{sales}}');
+    });
+
+    it('loads legacy files without aliases and keeps their {{cell_N}} references', () => {
+        const loaded = deserializeNotebook(
+            fileWith([
+                {type: 'sql', content: 'SELECT 1'},
+                {type: 'sql', content: 'SELECT * FROM {{cell_1}}'},
+            ]),
+        ).cells;
+        expect(loaded.map((c) => c.alias)).toEqual([undefined, undefined]);
+        expect(loaded[1].content).toBe('SELECT * FROM {{cell_1}}');
+    });
+
+    it('rejects a file whose aliases are ambiguous instead of picking a cell', () => {
+        expect(() =>
+            deserializeNotebook(
+                fileWith([
+                    {type: 'sql', content: 'SELECT 1', alias: 'sales'},
+                    {type: 'sql', content: 'SELECT 2', alias: 'Sales'},
+                    {type: 'sql', content: 'SELECT * FROM {{sales}}'},
+                ]),
+            ),
+        ).toThrow('Invalid cell aliases: Cells 1 and 2 both use the alias "Sales"');
+    });
+
+    it.each([
+        [{type: 'sql', content: 'x', alias: 'cell_2'}, 'reserved for position-based references'],
+        [{type: 'sql', content: 'x', alias: 'two words'}, 'is not a valid alias'],
+        [{type: 'sql', content: 'x', alias: ''}, 'is not a valid alias'],
+        [{type: 'sql', content: 'x', alias: ['a']}, 'has an alias that is not text'],
+        [{type: 'markdown', content: 'x', alias: 'notes'}, 'is not an SQL cell'],
+    ])('rejects an invalid alias: %j', (cell, message) => {
+        expect(() => deserializeNotebook(fileWith([cell]))).toThrow(message);
     });
 });

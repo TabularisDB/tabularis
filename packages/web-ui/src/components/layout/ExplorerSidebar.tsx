@@ -55,6 +55,7 @@ import {
     History,
     FileDown,
     FileUp,
+    Sparkles,
 } from 'lucide-react';
 import {bindPlatformConfirm} from '@/platform/dialogs';
 import {saveSqlFile} from '@/utils/sqlFileTransfer';
@@ -93,6 +94,7 @@ import type {SchemaObjectDetails} from '@/types/schemaObjectDetails';
 import {CreateIndexModal} from '@/components/modals/CreateIndexModal';
 import {CreateForeignKeyModal} from '@/components/modals/CreateForeignKeyModal';
 import {GenerateSQLModal} from '@/components/modals/GenerateSQLModal';
+import {GenerateTestRowsModal} from '@/components/modals/GenerateTestRowsModal';
 import {DumpDatabaseModal} from '@/components/modals/DumpDatabaseModal';
 import {ImportDatabaseModal} from '@/components/modals/ImportDatabaseModal';
 import {TableTransferModal} from '@/components/modals/TableTransferModal';
@@ -125,6 +127,7 @@ import {SidebarTriggerItem} from './sidebar/SidebarTriggerItem';
 import {QueryHistorySection} from './sidebar/QueryHistorySection';
 import {SidebarPinnedGroup} from './sidebar/SidebarPinnedGroup';
 import {useExplorerPins} from '@/hooks/useExplorerPins';
+import {useTableDecorations} from '@/hooks/useTableDecorations';
 import {resolvePins, type PinnedObject} from '@/utils/explorerPins';
 import {NotebooksSection} from './sidebar/NotebooksSection';
 import {LinkedFoldersSection} from './sidebar/LinkedFoldersSection';
@@ -167,6 +170,7 @@ import {
     supportsManageTables,
     supportsTableExport,
     supportsTableImport,
+    supportsTransactionalBatch,
 } from '@/utils/driverCapabilities';
 import {
     appendCreatedName,
@@ -347,6 +351,7 @@ export const ExplorerSidebar = ({
         useConnectionLayoutContext();
 
     const [contextMenu, setContextMenu] = useState<{
+        connectionId: string | null;
         x: number;
         y: number;
         type: string;
@@ -464,6 +469,17 @@ export const ExplorerSidebar = ({
         schema?: string;
         database?: string;
     } | null>(null);
+    const [generateTestRowsModal, setGenerateTestRowsModal] = useState<{
+        connectionId: string;
+        table: string;
+        schema?: string;
+        database?: string;
+    } | null>(null);
+    useEffect(() => {
+        setGenerateTestRowsModal((prev) =>
+            prev && prev.connectionId !== activeConnectionId ? null : prev,
+        );
+    }, [activeConnectionId]);
     const [importTableModal, setImportTableModal] = useState<{
         inputFile: ChosenInputFile;
         database?: string;
@@ -1031,7 +1047,15 @@ export const ExplorerSidebar = ({
         data?: ContextMenuData,
     ) => {
         e.preventDefault();
-        setContextMenu({x: e.clientX, y: e.clientY, type, id, label, data});
+        setContextMenu({
+            connectionId: activeConnectionId,
+            x: e.clientX,
+            y: e.clientY,
+            type,
+            id,
+            label,
+            data,
+        });
     };
 
     // "+" on a schema's or database's Routines header; that schema becomes the routine's target.
@@ -1176,6 +1200,14 @@ export const ExplorerSidebar = ({
         return () => cancelAnimationFrame(rafId);
     }, [activeTable, activeSchema]);
 
+    const flatTableDecorations = useTableDecorations({
+        connectionId: activeConnectionId,
+        driver: activeDriver,
+        database: activeDatabaseName,
+        schema: activeSchema,
+        tables,
+    });
+
     const renderFlatTable = (table: (typeof tables)[number]) => (
         <SidebarTableItem
             key={table.name}
@@ -1188,6 +1220,7 @@ export const ExplorerSidebar = ({
             driver={activeDriver!}
             capabilities={activeCapabilities}
             canManage={supportsManageTables(activeCapabilities)}
+            decoration={flatTableDecorations.get(table.name) ?? null}
             onAddColumn={(t_name) =>
                 setModifyColumnModal({
                     isOpen: true,
@@ -1299,6 +1332,48 @@ export const ExplorerSidebar = ({
                 {pinnedTables.map((table) => renderFlatTable(table))}
                 {pinnedViews.map((view) => renderFlatView(view))}
             </SidebarPinnedGroup>
+        );
+    };
+
+    const renderObjectMenuPlugins = () => {
+        if (
+            !activeConnectionId ||
+            !activeDriver ||
+            contextMenu?.connectionId !== activeConnectionId ||
+            (contextMenu.type !== 'view' && contextMenu.type !== 'table')
+        )
+            return null;
+
+        const target =
+            contextMenu.data && 'tableName' in contextMenu.data ? contextMenu.data : null;
+        // Flat multi-database trees pass the clicked database as the schema.
+        // Nested trees supply both qualifiers. Never forward a local file path.
+        const schema = target?.schema ?? activeSchema ?? null;
+        const database =
+            !activeCapabilities || activeCapabilities.file_based || activeCapabilities.folder_based
+                ? null
+                : (target?.database ?? (isMultiDb ? schema : activeDatabaseName)) || null;
+        const context = {
+            connectionId: activeConnectionId,
+            driver: activeDriver,
+            schema,
+            database,
+            objectName: contextMenu.id,
+            onClose: () => setContextMenu(null),
+        };
+        const className = 'border-t border-default mt-1 pt-1';
+        return contextMenu.type === 'view' ? (
+            <SlotAnchor
+                name="explorer.view.context-menu.items"
+                context={{...context, objectType: 'view'}}
+                className={className}
+            />
+        ) : (
+            <SlotAnchor
+                name="explorer.table.context-menu.items"
+                context={{...context, objectType: 'table'}}
+                className={className}
+            />
         );
     };
 
@@ -3961,6 +4036,24 @@ export const ExplorerSidebar = ({
                                                 },
                                             }
                                           : null,
+                                      supportsManageTables(activeCapabilities) &&
+                                      supportsTransactionalBatch(activeCapabilities)
+                                          ? {
+                                                label: t('testRows.contextMenuLabel'),
+                                                icon: Sparkles,
+                                                disabled: !activeConnectionId,
+                                                action: () => {
+                                                    if (!activeConnectionId) return;
+                                                    setGenerateTestRowsModal({
+                                                        connectionId: activeConnectionId,
+                                                        table: contextMenu.id,
+                                                        schema:
+                                                            ctxSchema ?? activeSchema ?? undefined,
+                                                        database: ctxDatabase,
+                                                    });
+                                                },
+                                            }
+                                          : null,
                                       tableTransferCapabilities &&
                                       canTransferFrom(
                                           tableTransferCapabilities.pairs,
@@ -5291,7 +5384,9 @@ export const ExplorerSidebar = ({
                                                         },
                                                     ]
                     }
-                />
+                >
+                    {renderObjectMenuPlugins()}
+                </ContextMenu>
             )}
 
             {schemaModal && (
@@ -5501,6 +5596,17 @@ export const ExplorerSidebar = ({
                     table={exportTableModal.table}
                     schema={exportTableModal.schema}
                     database={exportTableModal.database}
+                />
+            )}
+
+            {generateTestRowsModal && generateTestRowsModal.connectionId === activeConnectionId && (
+                <GenerateTestRowsModal
+                    isOpen={true}
+                    onClose={() => setGenerateTestRowsModal(null)}
+                    connectionId={generateTestRowsModal.connectionId}
+                    tableName={generateTestRowsModal.table}
+                    schema={generateTestRowsModal.schema}
+                    database={generateTestRowsModal.database}
                 />
             )}
 

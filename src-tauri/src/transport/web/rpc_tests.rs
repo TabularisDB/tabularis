@@ -1725,6 +1725,14 @@ async fn routes_query_execution_commands_through_the_shared_application_api() {
                 "sql": "UPDATE orders SET status = 'paid' WHERE id = 1"
             }),
         ),
+        (
+            "preview_delete_impact",
+            serde_json::json!({
+                "connectionId": "connection-1",
+                "table": "orders",
+                "rows": [{"id": 1}]
+            }),
+        ),
     ];
 
     for (command, payload) in commands {
@@ -2782,6 +2790,14 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             serde_json::json!({"connectionId":"db", "queries":["BEGIN"], "sessionId":"tab"}),
         ),
         (
+            "execute_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queries":["INSERT INTO t VALUES (1)"], "queryRequestId":"req-1"}),
+        ),
+        (
+            "cancel_transactional_batch",
+            serde_json::json!({"connectionId":"db", "queryRequestId":"req-1"}),
+        ),
+        (
             "count_query",
             serde_json::json!({"connectionId":"db", "query":"SELECT 1", "sessionId":"tab"}),
         ),
@@ -2808,6 +2824,12 @@ fn decodes_merged_database_commands_and_tab_sessions() {
             QueryCommand::ReleaseSession {
                 query_session_id, ..
             } => assert_eq!(query_session_id, "tab"),
+            QueryCommand::ExecuteTransactionalBatch {
+                query_request_id, ..
+            }
+            | QueryCommand::CancelTransactionalBatch {
+                query_request_id, ..
+            } => assert_eq!(query_request_id.as_deref(), Some("req-1")),
             _ => panic!("unexpected query command"),
         }
     }
@@ -3190,10 +3212,12 @@ async fn connection_approval_authorization_on_create_and_update() {
     use serde_json::json;
 
     for saved in [None, Some("all")] {
-        let base = json!({"driver":"postgres","host":"trusted","database":"db"});
+        let base = json!({"driver":"mysql","host":"trusted","database":"db"});
         let mut stored = base.clone();
+        let saved_skip = saved.is_some();
         if let Some(mode) = saved {
             stored["mcp_approval_mode"] = json!(mode);
+            stored["mcp_skip_read_only_transaction"] = json!(true);
         }
         for managed in [false, true] {
             let mut app = FixtureApplication::new(Duration::ZERO);
@@ -3248,6 +3272,34 @@ async fn connection_approval_authorization_on_create_and_update() {
                                 StatusCode::FORBIDDEN
                             },
                             "{role:?} {managed} {command} {saved:?} {field:?}"
+                        );
+                    }
+                    for skip in [false, true] {
+                        let mut params = base.clone();
+                        params["mcp_skip_read_only_transaction"] = json!(skip);
+                        let unchanged = if command == "save_connection" {
+                            !skip
+                        } else {
+                            skip == saved_skip
+                        };
+                        let allowed =
+                            !managed && (role == AuthorizationLevel::LocalAdmin || unchanged);
+                        let response = dispatch_json(
+                            &dispatcher,
+                            command,
+                            connection_policy_payload(command, params),
+                            Some(Uuid::new_v4()),
+                            role,
+                        )
+                        .await;
+                        assert_eq!(
+                            response.status(),
+                            if allowed {
+                                StatusCode::OK
+                            } else {
+                                StatusCode::FORBIDDEN
+                            },
+                            "{role:?} {managed} {command} {saved_skip} {skip}"
                         );
                     }
                 }

@@ -150,6 +150,9 @@ import {QuerySelectionModal} from '@/components/modals/QuerySelectionModal';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExplainSelectionModal} from '@/components/modals/ExplainSelectionModal';
 import {DmlPreviewModal} from '@/components/modals/DmlPreviewModal';
+import {DeleteImpactModal} from '@/components/modals/DeleteImpactModal';
+import {useDeleteImpactConfirmation} from '@/hooks/useDeleteImpactConfirmation';
+import {pendingEditsUnchanged} from '@/utils/deleteImpact';
 import {useTabSwitcher} from '@/hooks/useTabSwitcher';
 import {TabSwitcherModal} from '@/components/modals/TabSwitcherModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -693,6 +696,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         resolve: resolveDangerousQuery,
     } = useQueryGuards(activeConnectionId);
     const guardProductionWrite = useProductionGuard();
+    const {confirmDeleteImpact, modalProps: deleteImpactModalProps} = useDeleteImpactConfirmation(
+        client,
+        activeConnectionId,
+        activeCapabilities,
+    );
     const tabSwitcher = useTabSwitcher({
         tabs,
         activeTabId,
@@ -1666,6 +1674,25 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
             const originalTab = tabsRef.current.find((t) => t.id === targetTabId);
             if (!originalTab || originalTab.type === 'plugin-workspace') return;
+            // A restored builder may target a database that left the selection.
+            // Its schema-qualified SQL is not safe to replay on the new default.
+            const database = originalTab.database;
+            if (originalTab.type === 'query_builder' && database && activeCapabilities?.schemas) {
+                const available = selectedDatabases.length
+                    ? selectedDatabases.includes(database)
+                    : connections.some(
+                          (conn) =>
+                              conn.id === originalTab.connectionId &&
+                              conn.params.database === database,
+                      );
+                if (!available) {
+                    showAlert(`${t('connectionErrors.db-not-found.summary')}: ${database}`, {
+                        kind: 'warning',
+                    });
+                    onDeclined?.();
+                    return false;
+                }
+            }
             // Any other run clears the tab's pending edits below and its undo
             // history with them. Ask first, before the schedule or the tab is touched.
             const discardsEdits = (tab: Tab) =>
@@ -1954,6 +1981,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 null,
                                 null,
                                 historyDb,
+                                targetConnectionId,
                             );
                         }
                         // Automatic ticks never notify: a background window would get one on
@@ -2076,6 +2104,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             res.pagination?.total_rows ?? null,
                             null,
                             historyDb,
+                            targetConnectionId,
                         );
                     }
                 } catch (err) {
@@ -2119,6 +2148,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             toErrorMessage(err),
                             historyDb,
+                            targetConnectionId,
                         );
                     }
                 } finally {
@@ -2136,6 +2166,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         },
         [
             client,
+            connections,
+            showAlert,
             clearEntryScrollTops,
             activeConnectionId,
             updateTab,
@@ -2253,6 +2285,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             item.error,
                             historyDb,
+                            activeConnectionId,
                         );
                     }
                     if (isCurrentRun()) {
@@ -2275,6 +2308,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         res?.pagination?.total_rows ?? null,
                         null,
                         historyDb,
+                        activeConnectionId,
                     );
                 }
                 if (!isCurrentRun()) return;
@@ -2354,6 +2388,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                             null,
                             message,
                             historyDb,
+                            activeConnectionId,
                         );
                     }
                     if (isCurrentRun()) {
@@ -5067,6 +5102,32 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         if (updates.length === 0 && deletions.length === 0 && insertions.length === 0) return;
 
+        const dataChangeScope = getTableDataChangeScope(
+            activeCapabilities,
+            isMultiDb ? activeTabQuerySchema : activeTab?.schema,
+            activeSchema,
+            activeTab?.database,
+        );
+        if (
+            deletions.length > 0 &&
+            !(await confirmDeleteImpact(activeTable, deletions, dataChangeScope))
+        ) {
+            return;
+        }
+        // The impact dialog waits on the user, who can edit, undo or roll back
+        // the grid or switch tabs meanwhile. Submit only the edits the dialog
+        // was shown for, from the tab it was shown on.
+        if (
+            deletions.length > 0 &&
+            !pendingEditsUnchanged(
+                {pendingChanges, pendingDeletions, pendingInsertions, selectedRows},
+                tabsRef.current.find((t) => t.id === activeTab.id),
+                activeTabIdRef.current === activeTab.id,
+            )
+        ) {
+            return;
+        }
+
         // Production safety: grid edits are writes, confirm before committing.
         if (!(await guardProductionWrite(activeConnectionId))) return;
 
@@ -5074,13 +5135,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         try {
             const promises = [];
-
-            const dataChangeScope = getTableDataChangeScope(
-                activeCapabilities,
-                isMultiDb ? activeTabQuerySchema : activeTab?.schema,
-                activeSchema,
-                activeTab?.database,
-            );
 
             // Deletions
             if (deletions.length > 0) {
@@ -5246,8 +5300,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // result (tracked internally), not the raw editor buffer — activeTab.query
             // may contain other statements too (e.g. cursor-driven Run on one of
             // several statements in the same tab), which would re-send all of
-            // them together and fail as a single prepared statement.
-            runQuery(undefined, activeTab.page, undefined, {
+            // them together and fail as a single prepared statement. The tab id
+            // keeps the refresh on the tab that submitted, even if the user
+            // switched tabs while the writes ran.
+            runQuery(undefined, activeTab.page, activeTab.id, {
                 preservePendingChanges: {
                     pendingChanges: remainingChanges,
                     pendingDeletions: remainingDeletions,
@@ -5277,6 +5333,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         showAlert,
         rowIdentity,
         guardProductionWrite,
+        confirmDeleteImpact,
     ]);
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
@@ -7128,6 +7185,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                 tab={tab}
                                 updateTab={updateTab}
                                 connectionId={activeConnectionId || ''}
+                                isPaneFocused={
+                                    commandScopeId === undefined ||
+                                    isFocusedPane(explorerConnectionId, activeConnectionId)
+                                }
                                 isActive={isActive}
                             />
                         </div>
@@ -7150,7 +7211,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                         className={clsx('relative', isResultsCollapsed && 'flex-1 min-h-0')}
                     >
                         {tab.type === 'query_builder' ? (
-                            <VisualQueryBuilder />
+                            <VisualQueryBuilder tab={tab} isVisible={isVisible} />
                         ) : (
                             <SqlEditorWrapper
                                 height="100%"
@@ -8228,6 +8289,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }}
                 onClose={() => setIsExplainSelectionOpen(false)}
             />
+            <DeleteImpactModal {...deleteImpactModalProps} />
             <DmlPreviewModal
                 isOpen={isDmlPreviewOpen}
                 onClose={() => {

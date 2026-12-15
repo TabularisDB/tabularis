@@ -134,6 +134,34 @@ describe('ClipboardImportModal target schema', () => {
         },
     );
 
+    it.each(['file', 'clipboard'])(
+        'sends exact JSON integers from %s to the import RPC',
+        async (source) => {
+            const json = '[{"id":9007199254740993},{"id":1.0},{"id":1e3}]';
+            if (source === 'file') {
+                vi.mocked(open).mockResolvedValue('/tmp/ids.json');
+                vi.mocked(readTextFile).mockResolvedValue(json);
+            } else {
+                vi.mocked(readText).mockResolvedValue(json);
+            }
+            renderModal();
+            if (source === 'file') {
+                await screen.findByPlaceholderText('clipboardImport.tableNamePlaceholder');
+                fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.fileSource'}));
+            }
+            await screen.findAllByText('9007199254740993');
+            fireEvent.change(screen.getByPlaceholderText('clipboardImport.tableNamePlaceholder'), {
+                target: {value: 'ids'},
+            });
+            fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+            await waitFor(() =>
+                expect(invokeMock).toHaveBeenCalledWith('execute_clipboard_import', {
+                    req: expect.objectContaining({rows: [['9007199254740993'], ['1'], ['1000']]}),
+                }),
+            );
+        },
+    );
+
     it('keeps a quoted multiline CSV cell through import execution', async () => {
         vi.mocked(readTextFile).mockResolvedValue('id,note\n1,"first\nsecond"');
         renderModal();

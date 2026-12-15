@@ -8,6 +8,7 @@ import {
 } from '@/utils/notebookOutline';
 import type {NotebookCell} from '@/types/notebook';
 import type {QueryResult} from '@/types/editor';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 
 function makeQueryResult(overrides: Partial<QueryResult> = {}): QueryResult {
     return {
@@ -292,6 +293,23 @@ describe('notebookOutline', () => {
                 makeCell({id: 'c', type: 'sql', content: 'SELECT * FROM {{cell_2}}'}),
             ];
             expect(getSqlCellExecutionStatus(cells[2], cells)).toBe('idle');
+        });
+
+        it("is not blocked by a reference in a comment of the connection's dialect", () => {
+            const cells = [
+                makeCell({
+                    id: 'a',
+                    type: 'sql',
+                    alias: 'off',
+                    content: 'SELECT 1',
+                    isDisabled: true,
+                }),
+                makeCell({id: 'b', type: 'sql', content: 'SELECT 1 # {{off}}', result: output}),
+            ];
+            const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+            expect(getSqlCellExecutionStatus(cells[1], cells, mysql)).toBe('has_output');
+            expect(extractOutline(cells, mysql)[1].status).toBe('has_output');
+            expect(getSqlCellExecutionStatus(cells[1], cells)).toBe('blocked');
         });
 
         it('does not look for prerequisites without the notebook cells', () => {

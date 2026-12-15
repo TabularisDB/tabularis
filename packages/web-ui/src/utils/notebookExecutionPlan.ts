@@ -1,5 +1,6 @@
 import type {NotebookCell, NotebookRunMode} from '@/types/notebook';
 import type {ParamError, resolveParams} from './notebookParams';
+import {findCellsByAlias} from './notebookAlias';
 import {extractCellReferences, type CellReferenceToken} from './notebookVariables';
 import type {SqlSyntax} from './sqlSyntax';
 
@@ -20,7 +21,11 @@ export interface PlannedCell {
 export type PlanIssue =
     | {kind: 'self'; index: number}
     | {kind: 'cycle'; path: number[]}
-    | {kind: 'missing' | 'disabled'; index: number; reference: string};
+    | {
+          kind: 'missing' | 'duplicate' | 'disabled' | 'unsupported';
+          index: number;
+          reference: string;
+      };
 
 export interface NotebookExecutionPlan {
     mode: NotebookRunMode;
@@ -70,6 +75,7 @@ export function buildNotebookExecutionPlan({
     connectionId = '',
     schemaIsDatabase = false,
     syntax,
+    namedReferences = true,
     canReuse = () => false,
 }: {
     cells: NotebookCell[];
@@ -79,6 +85,11 @@ export function buildNotebookExecutionPlan({
     connectionId?: string;
     schemaIsDatabase?: boolean;
     syntax?: SqlSyntax;
+    /**
+     * Whether `{{alias}}` references can be expanded for this driver (see
+     * `supportsNamedResultReferences`); when not, each one is reported.
+     */
+    namedReferences?: boolean;
     canReuse?: (node: PlannedCell, cells: NotebookCell[]) => boolean;
 }): PlanResult {
     const snapshot = cells.map((cell) => ({...cell}));
@@ -93,8 +104,10 @@ export function buildNotebookExecutionPlan({
     snapshot.forEach((cell, index) => {
         if (!isSqlCell(cell)) return;
         const {sql, errors} = prepare(cell.content.trim());
-        const references = extractCellReferences(sql, syntax);
-        const referencedIndices = [...new Set(references.map((ref) => ref.cellIndex))];
+        const references = extractCellReferences(sql, syntax, snapshot);
+        const referencedIndices = [
+            ...new Set(references.map((ref) => ref.cellIndex).filter((i) => i >= 0)),
+        ];
         // A parameter error is reported without resolving this cell's inputs.
         // Keep its reverse edges so Run affected still reports the failed consumer.
         const prerequisites = errors.length ? [] : referencedIndices;
@@ -141,7 +154,7 @@ export function buildNotebookExecutionPlan({
     const issues: PlanIssue[] = [];
     const visited = new Set<number>();
     const visiting = new Map<number, number>();
-    const stack: Array<{node: PlannedCell; cursor: number; seen: Set<number>}> = [];
+    const stack: Array<{node: PlannedCell; cursor: number; seen: Set<number | string>}> = [];
     const dependencyOrder: number[] = [];
     let skipped = 0;
     let cycleCount = 0;
@@ -171,9 +184,28 @@ export function buildNotebookExecutionPlan({
                 dependencyOrder.push(source);
                 continue;
             }
-            const {cellIndex: prerequisite, match} = ref;
-            if (frame.seen.has(prerequisite)) continue;
-            frame.seen.add(prerequisite);
+            const {cellIndex: prerequisite, match, alias} = ref;
+            // Checked per reference, before deduplicating by target: `{{cell_1}}`
+            // must not let a later `{{source}}` for the same cell through.
+            const aliasIssue =
+                alias === undefined
+                    ? undefined
+                    : !namedReferences
+                      ? 'unsupported'
+                      : findCellsByAlias(snapshot, alias).length > 1
+                        ? 'duplicate'
+                        : undefined;
+            if (aliasIssue) {
+                if (!frame.seen.has(match)) {
+                    frame.seen.add(match);
+                    issues.push({kind: aliasIssue, index: source, reference: match});
+                }
+                continue;
+            }
+            // An alias no single cell answers to has no index: tell each one apart.
+            const key = prerequisite < 0 ? match : prerequisite;
+            if (frame.seen.has(key)) continue;
+            frame.seen.add(key);
             const target = nodes.get(prerequisite);
             const cycleStart = visiting.get(prerequisite);
             if (prerequisite === source) issues.push({kind: 'self', index: source});

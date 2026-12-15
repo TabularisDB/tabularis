@@ -165,6 +165,343 @@ async fn cancellation_slots_are_isolated_by_session_and_request() {
     let _ = task_b.await;
 }
 
+#[tokio::test]
+async fn transactional_batch_scoped_cancel_rolls_back_and_second_tab_query_survives() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let params = crate::models::ConnectionParams {
+        driver: "sqlite".into(),
+        database: crate::models::DatabaseSelection::Single(file.path().to_string_lossy().into()),
+        ..Default::default()
+    };
+    let sqlite: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    sqlite
+        .execute_query(
+            &params,
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT NOT NULL)",
+            None,
+            1,
+            None,
+        )
+        .await
+        .unwrap();
+
+    struct BatchProgressEvents {
+        first_done: Arc<tokio::sync::Notify>,
+    }
+
+    impl crate::runtime::events::RuntimeEvents for BatchProgressEvents {
+        fn emit(&self, event: &str, payload: serde_json::Value) -> Result<(), String> {
+            if event == "transactional-batch-progress"
+                && payload.get("completedBatches").and_then(|v| v.as_u64()) >= Some(1)
+            {
+                self.first_done.notify_one();
+            }
+            Ok(())
+        }
+
+        fn emit_to(&self, _: Uuid, event: &str, payload: serde_json::Value) -> Result<(), String> {
+            self.emit(event, payload)
+        }
+    }
+
+    let runtime = RuntimeContext::system();
+    let first_done = Arc::new(tokio::sync::Notify::new());
+    let progress_runtime = Arc::new(RuntimeContext::new(
+        runtime.paths.clone(),
+        Arc::new(BatchProgressEvents {
+            first_done: first_done.clone(),
+        }),
+        runtime.secrets.clone(),
+    ));
+    let state = Arc::new(QueryCancellationState::default());
+
+    // Simulate a concurrent query from Tab 2 registered on the same connection slot (Desktop)
+    // and on a separate request slot (Web), verifying neither is cancelled by the generator cancel.
+    let desktop_tab_task = sleeper().await;
+    let desktop_tab_handle = Arc::new(desktop_tab_task.abort_handle());
+    register_abort_handle(
+        &state.handles,
+        cancellation_slot(QueryRequestScope::DESKTOP, "conn-1"),
+        desktop_tab_handle.clone(),
+    );
+
+    // Run a multi-batch transaction where batch 1 inserts rows and batch 2 runs a heavy recursive
+    // write, then cancel strictly using the generator's `query_request_id`.
+    let slow_insert =
+        "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 20000000) \
+                       INSERT INTO items (id, label) SELECT x + 100, 'slow' FROM cnt WHERE x = -1";
+    let queries = vec![
+        "INSERT INTO items (id, label) VALUES (1, 'a'), (2, 'b')".to_string(),
+        slow_insert.to_string(),
+    ];
+
+    let tx_runtime = progress_runtime;
+    let tx_state = state.clone();
+    let tx_driver = sqlite.clone();
+    let tx_params = params.clone();
+    let tx_task = tokio::spawn(async move {
+        execute_transactional_batch_with_driver(
+            &tx_runtime,
+            &tx_state,
+            QueryRequestScope::DESKTOP,
+            QueryResponsePolicy::Unbounded,
+            &tx_driver,
+            &tx_params,
+            "conn-1",
+            queries,
+            None,
+            Some("batch-sync".to_string()),
+            Some("gen-req-1".to_string()),
+        )
+        .await
+    });
+
+    // Wait until batch 1 emits progress before cancelling ONLY `gen-req-1` during batch 2.
+    tokio::time::timeout(Duration::from_secs(5), first_done.notified())
+        .await
+        .expect("batch 1 must complete before cancel");
+    cancel_transactional_batch(&state, None, "conn-1", Some("gen-req-1"))
+        .expect("generator cancel succeeds");
+
+    let tx_outcome = tx_task.await.unwrap().expect("rollback succeeded cleanly");
+    assert!(tx_outcome.cancelled);
+    assert_eq!(tx_outcome.rollback_error, None);
+
+    // Second-tab query on the same `connection_id` must NOT have been aborted!
+    assert!(!desktop_tab_task.is_finished());
+
+    // Ordinary Desktop editor `cancel_query` (which passes Editor's request id on Desktop)
+    // still cancels the editor handle registered under bare `"conn-1"`.
+    cancel_query(&state, None, "conn-1", Some("editor-req-1"))
+        .expect("desktop editor cancel succeeds");
+    assert!(desktop_tab_task.await.unwrap_err().is_cancelled());
+
+    // Run a real SQLite query after cancellation and assert 0 rows were left behind.
+    let count = sqlite
+        .execute_query(&params, "SELECT COUNT(*) FROM items", None, 1, None)
+        .await
+        .unwrap();
+    assert_eq!(count.rows[0][0], serde_json::json!(0));
+}
+
+#[tokio::test]
+async fn transactional_batch_rejects_transaction_control_statements() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let params = crate::models::ConnectionParams {
+        driver: "sqlite".into(),
+        database: crate::models::DatabaseSelection::Single(file.path().to_string_lossy().into()),
+        ..Default::default()
+    };
+    let sqlite: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
+    let runtime = RuntimeContext::system();
+    let state = Arc::new(QueryCancellationState::default());
+
+    for stmt in ["COMMIT", "BEGIN", "ROLLBACK", "START TRANSACTION"] {
+        let err = execute_transactional_batch_with_driver(
+            &runtime,
+            &state,
+            QueryRequestScope::DESKTOP,
+            QueryResponsePolicy::Unbounded,
+            &sqlite,
+            &params,
+            "conn-sql",
+            vec!["INSERT INTO t VALUES (1)".into(), stmt.into()],
+            None,
+            None,
+            Some("req-tx".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.contains("transaction-control"),
+            "expected rejection for {stmt}, got {err}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn transactional_batch_gating_rejects_drivers_without_guarantee() {
+    let mut manifest = crate::plugins::driver::test_manifest();
+    manifest.id = "no-tx".into();
+    manifest.capabilities.transactional_batch = false;
+
+    let driver: Arc<dyn DatabaseDriver> = Arc::new(
+        crate::plugins::driver::test_driver_with_manifest(manifest, |_req| {
+            Err("must not invoke RPC when transactional_batch is false".into())
+        }),
+    );
+    let runtime = RuntimeContext::system();
+    let state = QueryCancellationState::default();
+    let params = crate::models::ConnectionParams {
+        driver: "no-tx".into(),
+        ..Default::default()
+    };
+
+    let err = execute_transactional_batch_with_driver(
+        &runtime,
+        &state,
+        QueryRequestScope::DESKTOP,
+        QueryResponsePolicy::Unbounded,
+        &driver,
+        &params,
+        "conn-no-tx",
+        vec!["INSERT INTO t VALUES (1)".into()],
+        None,
+        None,
+        Some("req-1".into()),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("does not guarantee"));
+}
+
+#[tokio::test]
+async fn transactional_batch_cancels_while_resolving_driver() {
+    let runtime = Arc::new(RuntimeContext::system());
+    let state = Arc::new(QueryCancellationState::default());
+    let session_id = Uuid::new_v4();
+    let invoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let (_release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let runtime_task = runtime.clone();
+    let state_task = state.clone();
+    let invoked_task = invoked.clone();
+    let handle = tokio::spawn(async move {
+        let mut manifest = crate::plugins::driver::test_manifest();
+        manifest.id = "pre-cancel".into();
+        manifest.capabilities.transactional_batch = true;
+        let driver: Arc<dyn DatabaseDriver> = Arc::new(
+            crate::plugins::driver::test_driver_with_manifest(manifest, move |_req| {
+                invoked_task.store(true, std::sync::atomic::Ordering::SeqCst);
+                Err("driver should never execute after pre-connect cancel".into())
+            }),
+        );
+        let params = crate::models::ConnectionParams {
+            driver: "pre-cancel".into(),
+            ..Default::default()
+        };
+        let scope = QueryRequestScope {
+            session_id: Some(session_id),
+            request_id: Some("req-pre"),
+        };
+        execute_transactional_batch_with_resolver(
+            &runtime_task,
+            &state_task,
+            scope,
+            QueryResponsePolicy::Unbounded,
+            "conn-pre",
+            vec![
+                "INSERT INTO t VALUES (1);".into(),
+                "  ".into(),
+                "INSERT INTO t VALUES (2)".into(),
+            ],
+            None,
+            None,
+            Some("req-pre".into()),
+            async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok((driver, params, None))
+            },
+        )
+        .await
+    });
+
+    started_rx.await.unwrap();
+    cancel_transactional_batch(&state, Some(session_id), "conn-pre", Some("req-pre"))
+        .expect("signal must already be registered while resolving driver");
+
+    let result = tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .expect("pre-cancel batch must resolve promptly")
+        .unwrap()
+        .unwrap();
+    assert!(result.cancelled);
+    assert_eq!(result.completed_batches, 0);
+    assert_eq!(result.total_batches, 2);
+    assert!(result.rollback_error.is_none());
+    assert!(!invoked.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[test]
+fn prepare_transactional_queries_normalizes_and_validates_inputs() {
+    let prepared = prepare_transactional_queries(&[
+        "  INSERT INTO t VALUES (1);  ".into(),
+        "   ; ".into(),
+        "\nUPDATE t SET a = 2;;\n".into(),
+        "".into(),
+    ])
+    .unwrap();
+    assert_eq!(
+        prepared,
+        vec![
+            "INSERT INTO t VALUES (1)".to_string(),
+            "UPDATE t SET a = 2".to_string(),
+        ]
+    );
+    assert!(prepare_transactional_queries(&[]).unwrap().is_empty());
+
+    for bad in ["BEGIN;", "START TRANSACTION", "commit", "  ROLLBACK; "] {
+        let err = prepare_transactional_queries(&["INSERT INTO t VALUES (1)".into(), bad.into()])
+            .unwrap_err();
+        assert!(err.contains("transaction-control"), "unexpected: {err}");
+    }
+}
+
+#[test]
+fn cancel_session_queries_cancels_transactional_signals_for_that_session_only() {
+    let state = QueryCancellationState::default();
+    let session_a = Uuid::new_v4();
+    let session_b = Uuid::new_v4();
+    let sig_a = Arc::new(TransactionalCancelSignal::new());
+    let sig_b = Arc::new(TransactionalCancelSignal::new());
+    let slot_a = scoped_cancellation_slot(Some(session_a), "conn-1", Some("req-a"));
+    let slot_b = scoped_cancellation_slot(Some(session_b), "conn-1", Some("req-b"));
+    crate::commands::register_scoped_signal(&state.scoped_signals, slot_a, sig_a.clone());
+    crate::commands::register_scoped_signal(&state.scoped_signals, slot_b, sig_b.clone());
+
+    cancel_session_queries(&state, session_a);
+    assert!(sig_a.is_cancelled());
+    assert!(!sig_b.is_cancelled());
+}
+
+#[test]
+fn cancel_transactional_batch_on_web_cancels_without_query_request_id() {
+    let state = QueryCancellationState::default();
+    let session_id = Uuid::new_v4();
+    let scope = QueryRequestScope {
+        session_id: Some(session_id),
+        request_id: Some("env-req-1"),
+    };
+    let (_sig, _reg) = register_transactional_cancel_signal(&state, scope, "conn-web", None);
+    cancel_transactional_batch(&state, Some(session_id), "conn-web", None)
+        .expect("web batch without explicit queryRequestId should still cancel");
+    assert!(_sig.is_cancelled());
+}
+
+#[test]
+fn cancel_transactional_batch_with_explicit_request_id_does_not_fallback_to_bare_connection() {
+    let state = QueryCancellationState::default();
+    let bare_sig = Arc::new(TransactionalCancelSignal::new());
+    crate::commands::register_scoped_signal(
+        &state.scoped_signals,
+        "conn-desktop".to_string(),
+        bare_sig.clone(),
+    );
+
+    let err = cancel_transactional_batch(&state, None, "conn-desktop", Some("stale-req"))
+        .expect_err("explicit requestId must not fall back to bare connection slot");
+    assert!(err.contains("No running transactional batch found"));
+    assert!(!bare_sig.is_cancelled());
+
+    // Ordinary editor query cancellation still keeps legacy bare-key fallback on desktop.
+    assert_eq!(
+        cancellation_slots_for_cancel(&state, None, "conn-desktop", Some("legacy-req")),
+        vec!["conn-desktop".to_string()]
+    );
+}
+
 /// Records every event the host raises, scoped or broadcast.
 #[derive(Default)]
 struct Recorded(std::sync::Mutex<Vec<(String, serde_json::Value)>>);

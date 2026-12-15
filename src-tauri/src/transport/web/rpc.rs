@@ -392,10 +392,13 @@ enum QueryRpcCommand {
     Execute,
     PluginReadOnly,
     ExecuteBatch,
+    ExecuteTransactionalBatch,
+    CancelTransactionalBatch,
     Count,
     Explain,
     GetServerNow,
     PreviewDml,
+    DeleteImpact,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1261,6 +1264,17 @@ struct PreviewDmlChangesRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewDeleteImpactRequest {
+    connection_id: String,
+    table: String,
+    schema: Option<String>,
+    database: Option<String>,
+    rows: Vec<crate::application::delete_impact::RowIdentity>,
+    force: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExecuteQueryBatchRequest {
     connection_id: String,
     queries: Vec<String>,
@@ -1269,6 +1283,17 @@ struct ExecuteQueryBatchRequest {
     schema: Option<String>,
     batch_id: Option<String>,
     session_id: Option<String>,
+    database: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ExecuteTransactionalBatchRequest {
+    connection_id: String,
+    queries: Vec<String>,
+    schema: Option<String>,
+    batch_id: Option<String>,
+    query_request_id: Option<String>,
     database: Option<String>,
 }
 
@@ -2756,10 +2781,13 @@ impl QueryRpcCommand {
             "execute_query" => Self::Execute,
             "execute_plugin_read_only_query" => Self::PluginReadOnly,
             "execute_query_batch" => Self::ExecuteBatch,
+            "execute_transactional_batch" => Self::ExecuteTransactionalBatch,
+            "cancel_transactional_batch" => Self::CancelTransactionalBatch,
             "count_query" => Self::Count,
             "explain_query_plan" => Self::Explain,
             "get_server_now" => Self::GetServerNow,
             "preview_dml_changes" => Self::PreviewDml,
+            "preview_delete_impact" => Self::DeleteImpact,
             _ => return None,
         })
     }
@@ -3830,6 +3858,30 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 database: request.database,
             }
         }
+        QueryRpcCommand::ExecuteTransactionalBatch => {
+            let request: ExecuteTransactionalBatchRequest = decode_payload(body)?;
+            if let Some(request_id) = request.query_request_id.as_deref() {
+                validate_query_request_id(request_id)?;
+            }
+            QueryCommand::ExecuteTransactionalBatch {
+                connection_id: request.connection_id,
+                queries: request.queries,
+                schema: request.schema,
+                batch_id: request.batch_id,
+                query_request_id: request.query_request_id,
+                database: request.database,
+            }
+        }
+        QueryRpcCommand::CancelTransactionalBatch => {
+            let request: CancelQueryRequest = decode_payload(body)?;
+            if let Some(request_id) = request.query_request_id.as_deref() {
+                validate_query_request_id(request_id)?;
+            }
+            QueryCommand::CancelTransactionalBatch {
+                connection_id: request.connection_id,
+                query_request_id: request.query_request_id,
+            }
+        }
         QueryRpcCommand::Count => {
             let request: CountQueryRequest = decode_payload(body)?;
             QueryCommand::Count {
@@ -3864,6 +3916,19 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 schema: request.schema,
                 database: request.database,
                 limit: request.limit,
+            }
+        }
+        QueryRpcCommand::DeleteImpact => {
+            let request: PreviewDeleteImpactRequest = decode_payload(body)?;
+            QueryCommand::DeleteImpact {
+                request: crate::application::delete_impact::DeleteImpactRequest {
+                    connection_id: request.connection_id,
+                    table: request.table,
+                    schema: request.schema,
+                    database: request.database,
+                    rows: request.rows,
+                    force: request.force.unwrap_or(false),
+                },
             }
         }
     })
