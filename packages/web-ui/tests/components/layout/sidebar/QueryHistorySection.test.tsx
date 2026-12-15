@@ -523,6 +523,106 @@ describe('QueryHistorySection minimum duration filter (#1397)', () => {
     });
 });
 
+const minRowsInput = () =>
+    screen.getByLabelText('sidebar.historyMinRowsAffectedFilter') as HTMLInputElement;
+
+function rowsEntry(id: string, rowsAffected: number | null): QueryHistoryEntry {
+    return {...makeEntry(id, 'main'), rowsAffected};
+}
+
+const ROWS = [
+    rowsEntry('zero', 0),
+    rowsEntry('one', 1),
+    rowsEntry('bulk', 1000),
+    rowsEntry('unknown', null),
+];
+
+describe('QueryHistorySection minimum affected rows filter (#1870)', () => {
+    it('shows every entry and no counter until a threshold is typed', () => {
+        renderSection(ROWS);
+
+        expect(minRowsInput().value).toBe('');
+        expect(minRowsInput()).toHaveAttribute('aria-invalid', 'false');
+        expect(visibleIds()).toEqual(['zero', 'one', 'bulk', 'unknown']);
+        expect(screen.queryByText(/ \/ /)).not.toBeInTheDocument();
+    });
+
+    it('includes the threshold, excludes unknown counts and shows the counter', () => {
+        renderSection(ROWS);
+
+        fireEvent.change(minRowsInput(), {target: {value: '1'}});
+
+        expect(visibleIds()).toEqual(['one', 'bulk']);
+        expect(screen.getByText('2 / 4')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('keeps a recorded zero while hiding unknown counts', () => {
+        renderSection(ROWS);
+
+        fireEvent.change(minRowsInput(), {target: {value: '0'}});
+
+        expect(visibleIds()).toEqual(['zero', 'one', 'bulk']);
+        expect(screen.getByText('3 / 4')).toBeInTheDocument();
+    });
+
+    it('explains a negative threshold and matches nothing', () => {
+        renderSection(ROWS);
+
+        fireEvent.change(minRowsInput(), {target: {value: '-5'}});
+
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            'sidebar.historyMinRowsAffectedNegative',
+        );
+        expect(minRowsInput()).toHaveAttribute('aria-invalid', 'true');
+        expect(visibleIds()).toEqual([]);
+        expect(screen.getByText('0 / 4')).toBeInTheDocument();
+    });
+
+    it('explains a non-integer threshold, keeps what was typed and recovers', () => {
+        renderSection(ROWS);
+
+        fireEvent.change(minRowsInput(), {target: {value: '2.5'}});
+
+        expect(minRowsInput().value).toBe('2.5');
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            'sidebar.historyMinRowsAffectedInvalid',
+        );
+        expect(visibleIds()).toEqual([]);
+
+        fireEvent.change(minRowsInput(), {target: {value: '2'}});
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(visibleIds()).toEqual(['bulk']);
+
+        fireEvent.change(minRowsInput(), {target: {value: ''}});
+        expect(visibleIds()).toEqual(['zero', 'one', 'bulk', 'unknown']);
+    });
+
+    it('combines with the outcome filter and clears with the other filters', () => {
+        renderSection([...ROWS, {...rowsEntry('bulk-failure', 5000), status: 'error'}]);
+
+        fireEvent.change(minRowsInput(), {target: {value: '1000'}});
+        chooseOption(
+            screen.getByRole('button', {name: 'sidebar.historyOutcomeFilter'}),
+            'sidebar.historyOutcomeFailed',
+        );
+        expect(visibleIds()).toEqual(['bulk-failure']);
+        expect(screen.getByText('1 / 5')).toBeInTheDocument();
+
+        fireEvent.click(clearFiltersButton());
+
+        expect(minRowsInput().value).toBe('');
+        expect(visibleIds()).toEqual(['zero', 'one', 'bulk', 'unknown', 'bulk-failure']);
+        expect(screen.queryByText(/ \/ /)).not.toBeInTheDocument();
+    });
+
+    it('keeps its label inside the field', () => {
+        renderSection(ROWS);
+
+        expect(minRowsInput().closest('label')).toHaveTextContent('sidebar.historyMinRowsAffected');
+    });
+});
+
 const searchErrorsToggle = () => screen.getByRole('button', {name: 'sidebar.historySearchErrors'});
 const searchInput = () => screen.getByPlaceholderText('sidebar.searchHistory');
 

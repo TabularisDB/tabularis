@@ -6,9 +6,11 @@ import {
     isQueryHistoryDatabaseFilterAvailable,
     isQueryHistoryFilterActive,
     parseQueryHistoryMinDuration,
+    parseQueryHistoryMinRowsAffected,
     queryHistoryDatabaseFilterFor,
     validateQueryHistoryDateRange,
     validateQueryHistoryMinDuration,
+    validateQueryHistoryMinRowsAffected,
 } from '@/utils/queryHistoryFilter';
 
 const NOW = new Date('2026-04-15T14:00:00.000Z');
@@ -721,6 +723,100 @@ describe('queryHistoryFilter minimum duration (#1397)', () => {
                 filterQueryHistoryEntries(TIMED, {minDurationMs: '2000', outcome: 'any'}),
             ).toEqual([]);
         });
+    });
+});
+
+describe('queryHistoryFilter minimum affected rows (#1870)', () => {
+    const ROWS: QueryHistoryEntry[] = [
+        entry({id: 'zero', sql: 'UPDATE a', rowsAffected: 0}),
+        entry({id: 'one', sql: 'UPDATE b', rowsAffected: 1}),
+        entry({id: 'edge', sql: 'UPDATE c', rowsAffected: 1000, status: 'error'}),
+        entry({id: 'bulk', sql: 'UPDATE d', rowsAffected: 50000, database: 'sales'}),
+        entry({id: 'unknown', sql: 'SELECT 1', rowsAffected: null}),
+    ];
+
+    it('validates nonnegative whole numbers only', () => {
+        expect(validateQueryHistoryMinRowsAffected(undefined)).toBeNull();
+        expect(validateQueryHistoryMinRowsAffected('')).toBeNull();
+        expect(validateQueryHistoryMinRowsAffected('   ')).toBeNull();
+        expect(validateQueryHistoryMinRowsAffected('0')).toBeNull();
+        expect(validateQueryHistoryMinRowsAffected(' 1000 ')).toBeNull();
+        expect(validateQueryHistoryMinRowsAffected('-1')).toBe('negative');
+        expect(validateQueryHistoryMinRowsAffected('-0.5')).toBe('negative');
+        expect(validateQueryHistoryMinRowsAffected('2.5')).toBe('invalid');
+        expect(validateQueryHistoryMinRowsAffected('.5')).toBe('invalid');
+        expect(validateQueryHistoryMinRowsAffected('1e3')).toBe('invalid');
+        expect(validateQueryHistoryMinRowsAffected('1,000')).toBe('invalid');
+        expect(validateQueryHistoryMinRowsAffected('abc')).toBe('invalid');
+        expect(validateQueryHistoryMinRowsAffected('-')).toBe('invalid');
+        expect(validateQueryHistoryMinRowsAffected('9'.repeat(30))).toBe('invalid');
+    });
+
+    it('parses a usable threshold and ignores the rest', () => {
+        expect(parseQueryHistoryMinRowsAffected('')).toBeNull();
+        expect(parseQueryHistoryMinRowsAffected('0')).toBe(0);
+        expect(parseQueryHistoryMinRowsAffected(' 1000 ')).toBe(1000);
+        expect(parseQueryHistoryMinRowsAffected('2.5')).toBeNull();
+        expect(parseQueryHistoryMinRowsAffected('-1')).toBeNull();
+    });
+
+    it('counts as an active filter once anything is typed, zero included', () => {
+        expect(isQueryHistoryFilterActive({minRowsAffected: ''})).toBe(false);
+        expect(isQueryHistoryFilterActive({minRowsAffected: '  '})).toBe(false);
+        expect(isQueryHistoryFilterActive({minRowsAffected: '0'})).toBe(true);
+        expect(isQueryHistoryFilterActive({minRowsAffected: 'abc'})).toBe(true);
+    });
+
+    it('returns the same array when the field is blank', () => {
+        expect(filterQueryHistoryEntries(ROWS, {minRowsAffected: ''})).toBe(ROWS);
+        expect(filterQueryHistoryEntries(ROWS, {minRowsAffected: '  '})).toBe(ROWS);
+    });
+
+    it('includes counts equal to the threshold', () => {
+        const ids = filterQueryHistoryEntries(ROWS, {minRowsAffected: '1000'}).map((e) => e.id);
+        expect(ids).toEqual(['edge', 'bulk']);
+        const above = filterQueryHistoryEntries(ROWS, {minRowsAffected: '1001'}).map((e) => e.id);
+        expect(above).toEqual(['bulk']);
+    });
+
+    it('keeps a recorded zero distinct from an unknown count', () => {
+        const ids = filterQueryHistoryEntries(ROWS, {minRowsAffected: '0'}).map((e) => e.id);
+        expect(ids).toEqual(['zero', 'one', 'edge', 'bulk']);
+        expect(ids).not.toContain('unknown');
+    });
+
+    it('excludes unknown counts, including a missing field', () => {
+        const legacy = {...entry({id: 'legacy', sql: 'UPDATE e'})} as QueryHistoryEntry;
+        delete (legacy as Partial<QueryHistoryEntry>).rowsAffected;
+        const ids = filterQueryHistoryEntries([...ROWS, legacy], {minRowsAffected: '1'}).map(
+            (e) => e.id,
+        );
+        expect(ids).toEqual(['one', 'edge', 'bulk']);
+    });
+
+    it('matches nothing for an invalid threshold', () => {
+        for (const raw of ['-1', '2.5', 'abc', '1e3', 'Infinity']) {
+            expect(filterQueryHistoryEntries(ROWS, {minRowsAffected: raw})).toEqual([]);
+        }
+    });
+
+    it('combines with the other filters using AND', () => {
+        expect(
+            filterQueryHistoryEntries(ROWS, {minRowsAffected: '1000', outcome: 'failed'}).map(
+                (e) => e.id,
+            ),
+        ).toEqual(['edge']);
+        expect(
+            filterQueryHistoryEntries(ROWS, {
+                minRowsAffected: '1000',
+                database: queryHistoryDatabaseFilterFor('sales'),
+            }).map((e) => e.id),
+        ).toEqual(['bulk']);
+        expect(
+            filterQueryHistoryEntries(ROWS, {minRowsAffected: '1', search: 'update b'}).map(
+                (e) => e.id,
+            ),
+        ).toEqual(['one']);
     });
 });
 
