@@ -381,8 +381,11 @@ fn push_expected_condition(
             )
             .is_none()
             {
+                // Transcode to utf8mb4 before casting to BINARY so non-utf8mb4
+                // columns (e.g. latin1) compare non-ASCII bytes identically to
+                // the utf8mb4 connection parameter rather than their raw encoding.
                 qb.push(format!(
-                    "CAST(`{}` AS BINARY) = CAST(",
+                    "CAST(CONVERT(`{}` USING utf8mb4) AS BINARY) = CAST(",
                     escape_identifier(col)
                 ));
                 if text.enabled {
@@ -1141,11 +1144,13 @@ pub async fn update_record_with_expected(
     expected_values: Option<&HashMap<String, serde_json::Value>>,
     max_blob_size: u64,
 ) -> Result<u64, String> {
+    if pk_map.is_empty() {
+        return Err("pk_map must not be empty".into());
+    }
     let pool = get_mysql_pool(params).await?;
     // Behind a prepared-statement-less bastion every value is inlined as an
     // escaped literal instead of bound (see `force_text_protocol`).
     let text = resolve_text_proto(&pool, params).await?;
-    let _ = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
     let col_types = get_where_column_types(&pool, text, table, pk_map, expected_values).await?;
     let pk_pairs = build_mysql_pk_where(pk_map, &col_types.float_columns)?;
     let expected_pairs = expected_values

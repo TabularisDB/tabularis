@@ -562,6 +562,9 @@ pub async fn update_record_with_expected(
     expected_values: Option<&HashMap<String, serde_json::Value>>,
     max_blob_size: u64,
 ) -> Result<u64, String> {
+    if pk_map.is_empty() {
+        return Err("pk_map must not be empty".into());
+    }
     if is_generated_column(params, table, col_name).await? {
         return Err(format!("Cannot update generated column: {col_name}"));
     }
@@ -604,7 +607,6 @@ pub async fn update_record_with_expected(
         _ => return Err("Unsupported Value type".into()),
     }
 
-    let _ = crate::drivers::common::merge_pk_and_expected(pk_map, expected_values)?;
     qb.push(" WHERE ");
     sqlite_push_pk_where(&mut qb, pk_map)?;
     if let Some(expected) = expected_values {

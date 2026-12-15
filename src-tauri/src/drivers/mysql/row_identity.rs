@@ -90,28 +90,16 @@ pub(super) async fn get_where_column_types(
     if !needs_float && !needs_decimal && !needs_text {
         return Ok(WhereColumnTypes::default());
     }
-    let mut data_types: Vec<&str> = Vec::new();
+    let mut data_types: Vec<String> = Vec::new();
     if needs_float {
-        data_types.push("'float'");
+        data_types.push("'float'".to_string());
     }
     if needs_decimal {
-        data_types.push("'decimal'");
-        data_types.push("'numeric'");
+        data_types.push("'decimal'".to_string());
+        data_types.push("'numeric'".to_string());
     }
     if needs_text {
-        for ty in TEXT_DATA_TYPES {
-            data_types.push(match *ty {
-                "char" => "'char'",
-                "varchar" => "'varchar'",
-                "tinytext" => "'tinytext'",
-                "text" => "'text'",
-                "mediumtext" => "'mediumtext'",
-                "longtext" => "'longtext'",
-                "enum" => "'enum'",
-                "set" => "'set'",
-                _ => unreachable!(),
-            });
-        }
+        data_types.extend(TEXT_DATA_TYPES.iter().map(|ty| format!("'{ty}'")));
     }
     let prec_expr = if needs_decimal {
         "CAST(numeric_precision AS CHAR), CAST(numeric_scale AS CHAR)"

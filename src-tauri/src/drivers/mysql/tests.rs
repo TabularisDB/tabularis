@@ -823,6 +823,43 @@ mod push_pk_condition_tests {
         .unwrap();
         assert_eq!(qb.sql(), "`amount` IS NULL");
     }
+
+    #[test]
+    fn text_expected_condition_converts_column_to_utf8mb4_before_binary_cast() {
+        use super::super::push_expected_condition;
+        use super::super::row_identity::WhereColumnTypes;
+
+        let mut col_types = WhereColumnTypes::default();
+        col_types.text_columns.insert("note".to_string());
+
+        let mut prepared_qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_expected_condition(
+            &mut prepared_qb,
+            "note",
+            &serde_json::json!("café"),
+            TextProto::PREPARED,
+            &col_types,
+        )
+        .unwrap();
+        assert_eq!(
+            prepared_qb.sql(),
+            "CAST(CONVERT(`note` USING utf8mb4) AS BINARY) = CAST(? AS BINARY)"
+        );
+
+        let mut text_qb = sqlx::QueryBuilder::<sqlx::MySql>::new("");
+        push_expected_condition(
+            &mut text_qb,
+            "note",
+            &serde_json::json!("café"),
+            TextProto::protocol_only(true),
+            &col_types,
+        )
+        .unwrap();
+        assert_eq!(
+            text_qb.sql(),
+            "CAST(CONVERT(`note` USING utf8mb4) AS BINARY) = CAST('café' AS BINARY)"
+        );
+    }
 }
 
 mod multi_result_collector {
