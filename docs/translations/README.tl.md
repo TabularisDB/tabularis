@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Ang Tabularis ay isang open-source na SQL workspace para sa desktop na may dalawang built-in na driver, MySQL/MariaDB at SQLite. Kabilang sa [30+ driver plugin](https://tabularis.dev/plugins/drivers) ang [opisyal na plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin) para sa PostgreSQL. Sa built-in na MCP server, puwedeng tingnan ng mga AI agent ang schema at magpatakbo ng mga query sa mga naka-save na koneksyon.
+Ang Tabularis ay isang open-source na SQL workspace para sa MySQL/MariaDB, SQLite at PostgreSQL. May [30+ karagdagang driver](https://tabularis.dev/plugins/drivers) na makukuha sa pamamagitan ng mga plugin. Sa MCP server nito, puwedeng suriin ng mga AI agent ang schema at magpatakbo ng mga query. Bilang default, kailangan ng pag-apruba para sa mga write operation.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -97,7 +97,7 @@ Sinusuportahan ng UI ng app ang Ingles, Italyano, Espanyol, Tsino (Simplified), 
 | Mga plugin sa **anumang wika** (JSON-RPC sa stdio)                 |                ✅                 |         Java/Eclipse plugins         | JavaScript plugins |              ❌              |
 | AI text-to-SQL gamit ang **lokal na modelo** (Ollama)              |                ✅                 |          Cloud AI assistant          |         ❌         |              ❌              |
 | Visual EXPLAIN na may interactive plan graphs                      |                ✅                 |                  ✅                  |         ❌         |              ❌              |
-| Mga available na driver | 2 built-in + [30+ driver plugin](https://tabularis.dev/plugins/drivers) |                 100+                 |        20+         |             ~10              |
+| Mga available na driver | MySQL/MariaDB, SQLite, PostgreSQL + [30+ karagdagang driver](https://tabularis.dev/plugins/drivers) |                 100+                 |        20+         |             ~10              |
 
 > [!NOTE]
 > Paghahambing noong Hunyo 2026; maaaring nagbago ang mga feature ng ibang tool mula noon. Kung kailangan mo ng dose-dosenang driver, gamitin ang DBeaver. Nakatuon ang Tabularis sa maayos na pagsuporta sa ilang database.

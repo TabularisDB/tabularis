@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis est un espace de travail SQL de bureau open source avec deux pilotes intégrés, MySQL/MariaDB et SQLite, et [30+ plugins de pilotes](https://tabularis.dev/plugins/drivers), dont le [plugin officiel PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin). Son serveur MCP intégré permet aux agents IA de consulter les schémas et d’interroger les bases via les connexions enregistrées.
+Tabularis est un espace de travail SQL open source pour MySQL/MariaDB, SQLite et PostgreSQL. Des plugins donnent accès à [plus de 30 pilotes supplémentaires](https://tabularis.dev/plugins/drivers). Son serveur MCP permet aux agents IA d’explorer les schémas et d’exécuter des requêtes. Par défaut, les écritures nécessitent une approbation.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Site web</a></b> ·
@@ -97,7 +97,7 @@ L’interface de l’application est disponible en anglais, italien, espagnol, c
 | Plugins dans **n’importe quel langage** (JSON-RPC sur stdio)                  |                 ✅                 |       Plugins Java/Eclipse       | Plugins JavaScript |            ❌             |
 | Text-to-SQL par IA avec **modèles locaux** (Ollama)                           |                 ✅                 |    Assistant IA dans le cloud    |         ❌         |            ❌             |
 | EXPLAIN visuel avec graphes de plan interactifs                               |                 ✅                 |                ✅                |         ❌         |            ❌             |
-| Pilotes disponibles | 2 intégrés + [30+ plugins de pilotes](https://tabularis.dev/plugins/drivers) |               100+               |        20+         |            ~10            |
+| Pilotes disponibles | MySQL/MariaDB, SQLite, PostgreSQL + [plus de 30 pilotes supplémentaires](https://tabularis.dev/plugins/drivers) |               100+               |        20+         |            ~10            |
 
 > [!NOTE]
 > Comparaison datée de juin 2026 ; les fonctionnalités des autres outils ont pu évoluer depuis. Si vous avez besoin de dizaines de drivers, utilisez DBeaver. Tabularis se concentre sur bien prendre en charge quelques bases de données.
