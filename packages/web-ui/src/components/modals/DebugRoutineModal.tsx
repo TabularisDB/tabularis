@@ -1,11 +1,37 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTranslation} from 'react-i18next';
+import {
+    ArrowDownToDot,
+    ArrowUpFromDot,
+    Bug,
+    CornerUpRight,
+    Eye,
+    Loader2,
+    Play,
+    RefreshCw,
+    Square,
+    TriangleAlert,
+    Variable,
+} from 'lucide-react';
+import {Chip} from '@/components/ui/Chip';
+import {ThemeDialogButton} from '@/components/ui/ThemeDialogButton';
+import {Inspector, ValueRow} from './routineDebug/Inspector';
+import {SourcePane} from './routineDebug/SourcePane';
 import {ThemeDialog} from '@/components/ui/ThemeDialog';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {useProductionGuard} from '@/hooks/useProductionGuard';
 import type {RoutineInfo} from '@/contexts/DatabaseContext';
-import type {DebugCommand, DebugRead, DebugResponse} from '@/types/routineDebug';
+import type {DebugCommand, DebugResponse} from '@/types/routineDebug';
 import {isCallParameter, isOutputOnly, type RoutineParameterInfo} from '@/utils/routineCall';
+
+const executionTones = {
+    paused: 'warning',
+    running: 'primary',
+    completed: 'success',
+    failed: 'danger',
+    unknown: 'neutral',
+    cancelled: 'neutral',
+} as const;
 
 interface Props {
     connectionId: string;
@@ -25,7 +51,6 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [hasStarted, setHasStarted] = useState(false);
-    const [watch, setWatch] = useState('');
     const started = useRef(false);
     const sessionId = useRef<string | null>(null);
     const sessionConnectionId = useRef(connectionId);
@@ -36,10 +61,6 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
     const paused = snapshot?.execution === 'paused';
     const released = snapshot?.resources === 'released';
     const source = response?.kind === 'preview' ? response.source : snapshot?.source;
-    const stop = snapshot?.stop;
-    const buttonClass =
-        'px-3 py-2 rounded-lg bg-surface-secondary text-primary disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
-
     useEffect(() => {
         let active = true;
         client
@@ -129,62 +150,121 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
         onClose();
     };
 
-    const read = <T,>(value: DebugRead<T> | undefined) => {
-        if (!value) return t('routineDebug.unavailable');
-        return `${t(`routineDebug.${value.state}`)}${'reason' in value ? `: ${value.reason}` : ''}\n${'value' in value ? JSON.stringify(value.value, null, 2) : ''}`;
+    const preview = response?.kind === 'preview' ? response : null;
+    const disabled = busy || !paused || released;
+    const actionClass =
+        'inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch pointer-coarse:min-w-touch';
+    const run = async (mode?: 'into' | 'over' | 'out') => {
+        if (!(await guardProductionWrite(connectionId)) || !sessionId.current) return;
+        await send(
+            mode
+                ? {action: 'step', mode, session_id: sessionId.current}
+                : {action: 'continue', session_id: sessionId.current},
+        );
     };
+    const warning = (
+        <div className="flex items-start gap-3 rounded-lg border border-default bg-base p-3 text-xs leading-relaxed text-secondary">
+            <TriangleAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-warning" />
+            <p>{t('routineDebug.warning')}</p>
+        </div>
+    );
+    const controls = hasStarted && !released && (
+        <div className="flex flex-wrap items-center gap-1 border-b border-default bg-elevated px-3 py-2 max-md:gap-0.5 max-md:px-1.5">
+            <button
+                type="button"
+                className={`${actionClass} md:mr-1 bg-accent-success text-on-accent-success enabled:hover:underline`}
+                disabled={disabled}
+                onClick={() => void run()}
+                aria-label={t('routineDebug.continue')}
+                title={t('routineDebug.continue')}
+            >
+                <Play size={15} fill="currentColor" aria-hidden />
+                <span className="max-md:sr-only">{t('routineDebug.continue')}</span>
+            </button>
+            {(
+                [
+                    ['into', ArrowDownToDot],
+                    ['over', CornerUpRight],
+                    ['out', ArrowUpFromDot],
+                ] as const
+            ).map(([mode, Icon]) => (
+                <button
+                    type="button"
+                    key={mode}
+                    className={`${actionClass} text-primary enabled:hover:bg-surface-secondary`}
+                    disabled={disabled}
+                    onClick={() => void run(mode)}
+                    title={t(`routineDebug.${mode}`)}
+                    aria-label={t(`routineDebug.${mode}`)}
+                >
+                    <Icon size={16} aria-hidden className="text-accent" />
+                    <span className="max-lg:sr-only">{t(`routineDebug.${mode}`)}</span>
+                </button>
+            ))}
+            <button
+                type="button"
+                className={`${actionClass} ml-auto text-secondary enabled:hover:bg-surface-secondary`}
+                disabled={busy}
+                aria-label={t('routineDebug.status')}
+                title={t('routineDebug.status')}
+                onClick={() => {
+                    if (sessionId.current)
+                        void send({action: 'status', session_id: sessionId.current});
+                }}
+            >
+                <RefreshCw size={15} aria-hidden />
+                <span className="max-lg:sr-only">{t('routineDebug.status')}</span>
+            </button>
+            <button
+                type="button"
+                className={`${actionClass} border border-accent-error text-primary hover:bg-surface-secondary`}
+                aria-label={t('routineDebug.stop')}
+                title={t('routineDebug.stop')}
+                onClick={() => {
+                    if (sessionId.current)
+                        void send({action: 'stop', session_id: sessionId.current});
+                }}
+            >
+                <Square size={13} fill="currentColor" className="text-accent-error" aria-hidden />
+                <span className="max-lg:sr-only">{t('routineDebug.stop')}</span>
+            </button>
+        </div>
+    );
+    const alert = (error || snapshot?.error) && (
+        <div className="max-h-[20dvh] overflow-auto border-l-4 border-accent-error bg-elevated px-4 py-3 text-sm [overflow-wrap:anywhere]">
+            <div role="alert" className="whitespace-pre-wrap">
+                {error || snapshot?.error}
+            </div>
+            {error && hasStarted && !released && (
+                <ThemeDialogButton className="mt-2" onClick={onClose}>
+                    {t('routineDebug.closeUnconfirmed')}
+                </ThemeDialogButton>
+            )}
+        </div>
+    );
 
     return (
         <ThemeDialog
             isOpen
             onClose={close}
-            widthClass="w-[1000px]"
-            title={`${t('routineDebug.title')}: ${schema}.${routine.name} (${routine.identity_args ?? ''})`}
-        >
-            <div className="p-6 space-y-4 overflow-y-auto text-primary">
-                <p className="text-sm text-secondary">{t('routineDebug.warning')}</p>
-                <p className="font-mono text-sm">
-                    {database} / {schema} / {routine.name} / {routine.routine_type} /{' '}
-                    {routine.identity_args ?? ''}
-                </p>
-                {!response && (
+            icon={<Bug size={21} aria-hidden />}
+            widthClass={`max-md:[&_h2]:text-sm ${response ? 'w-[1200px]' : 'w-[580px]'}`}
+            title={`${t('routineDebug.title')} · ${schema}.${routine.name}`}
+            subtitle={[database, routine.routine_type, routine.identity_args]
+                .filter(Boolean)
+                .join('  /  ')}
+            footer={
+                !response ? (
                     <>
-                        {parameters?.map((parameter) => (
-                            <div key={parameter.ordinal_position} className="text-sm">
-                                <label className="block">
-                                    {parameter.name} ({parameter.mode} {parameter.data_type})
-                                    <input
-                                        value={values[parameter.ordinal_position] ?? ''}
-                                        disabled={values[parameter.ordinal_position] === null}
-                                        onChange={(event) =>
-                                            setValues({
-                                                ...values,
-                                                [parameter.ordinal_position]: event.target.value,
-                                            })
-                                        }
-                                        className="w-full px-3 py-2 bg-base border border-strong rounded-lg text-primary focus:border-focus"
-                                    />
-                                </label>
-                                <label className="flex gap-2">
-                                    <input
-                                        type="checkbox"
-                                        checked={values[parameter.ordinal_position] === null}
-                                        onChange={(event) =>
-                                            setValues({
-                                                ...values,
-                                                [parameter.ordinal_position]: event.target.checked
-                                                    ? null
-                                                    : '',
-                                            })
-                                        }
-                                    />
-                                    NULL
-                                </label>
-                            </div>
-                        ))}
-                        <button
-                            className={buttonClass}
-                            disabled={busy || parameters === null}
+                        <ThemeDialogButton className="pointer-coarse:min-h-touch" onClick={close}>
+                            {t('common.cancel')}
+                        </ThemeDialogButton>
+                        <ThemeDialogButton
+                            variant="primary"
+                            className="pointer-coarse:min-h-touch"
+                            icon={<Eye size={16} aria-hidden />}
+                            busy={busy}
+                            disabled={parameters === null}
                             onClick={() =>
                                 void send({
                                     action: 'preview',
@@ -195,265 +275,236 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
                                         routine_type: routine.routine_type,
                                         identity_args: routine.identity_args ?? '',
                                     },
-                                    arguments: (parameters ?? []).map((p) => ({
-                                        position: p.ordinal_position,
-                                        value:
-                                            values[p.ordinal_position] ??
-                                            (values[p.ordinal_position] === null ? null : ''),
-                                    })),
+                                    arguments: (parameters ?? []).map(
+                                        ({ordinal_position: position}) => ({
+                                            position,
+                                            value:
+                                                values[position] === undefined
+                                                    ? ''
+                                                    : values[position],
+                                        }),
+                                    ),
                                 })
                             }
                         >
                             {t('routineDebug.preview')}
-                        </button>
+                        </ThemeDialogButton>
                     </>
-                )}
-                {response?.kind === 'preview' && (
-                    <>
-                        <pre className="font-mono whitespace-pre-wrap">
-                            {JSON.stringify(response.arguments, null, 2)}
-                        </pre>
-                        {response.warnings.map((warning, index) => (
-                            <p key={index} className="text-accent-warning">
-                                {warning}
-                            </p>
-                        ))}
-                        <button
-                            className={buttonClass}
-                            disabled={busy || hasStarted}
-                            onClick={async () => {
-                                if (
-                                    !sessionId.current ||
-                                    started.current ||
-                                    !(await guardProductionWrite(connectionId))
-                                )
-                                    return;
-                                if (!sessionId.current || started.current) return;
-                                started.current = true;
-                                setHasStarted(true);
-                                await send({
-                                    action: 'start',
-                                    preview_id: sessionId.current,
-                                    session_id: sessionId.current,
-                                });
-                            }}
-                        >
-                            {t('routineDebug.start')}
-                        </button>
-                    </>
-                )}
-                {hasStarted && !released && (
-                    <div className="flex flex-wrap gap-2">
-                        <button
-                            className={buttonClass}
-                            disabled={busy || !paused}
-                            onClick={async () => {
-                                if (sessionId.current && (await guardProductionWrite(connectionId)))
-                                    await send({action: 'continue', session_id: sessionId.current});
-                            }}
-                        >
-                            {t('routineDebug.continue')}
-                        </button>
-                        {(['into', 'over', 'out'] as const).map((mode) => (
-                            <button
-                                key={mode}
-                                className={buttonClass}
-                                disabled={busy || !paused}
-                                onClick={async () => {
-                                    if (
-                                        sessionId.current &&
-                                        (await guardProductionWrite(connectionId))
-                                    )
-                                        await send({
-                                            action: 'step',
+                ) : preview ? (
+                    <ThemeDialogButton
+                        variant="primary"
+                        className="pointer-coarse:min-h-touch"
+                        icon={<Play size={16} aria-hidden />}
+                        disabled={hasStarted}
+                        busy={busy && !hasStarted}
+                        onClick={async () => {
+                            if (
+                                !sessionId.current ||
+                                started.current ||
+                                !(await guardProductionWrite(connectionId))
+                            )
+                                return;
+                            if (!sessionId.current || started.current) return;
+                            started.current = true;
+                            setHasStarted(true);
+                            await send({
+                                action: 'start',
+                                preview_id: sessionId.current,
+                                session_id: sessionId.current,
+                            });
+                        }}
+                    >
+                        {t('routineDebug.start')}
+                    </ThemeDialogButton>
+                ) : undefined
+            }
+        >
+            {!response ? (
+                <>
+                    {warning}
+                    {alert}
+                    {parameters === null && !error && (
+                        <p role="status" className="text-sm text-secondary">
+                            {t('routines.loadingParameters')}
+                        </p>
+                    )}
+                    {parameters?.length === 0 && (
+                        <p className="text-sm text-muted">{t('sidebar.noParameters')}</p>
+                    )}
+                    {parameters?.map(
+                        ({name, mode, data_type, ordinal_position: position}, index) => (
+                            <div key={position} className="flex items-end gap-3">
+                                <label className="min-w-0 flex-1 text-sm font-mono">
+                                    <span className="flex flex-wrap items-center gap-2 break-all">
+                                        {name}
+                                        <Chip>{mode}</Chip>
+                                        <span className="font-mono text-xs text-muted">
+                                            {data_type}
+                                        </span>
+                                    </span>
+                                    <input
+                                        autoFocus={!index}
+                                        value={values[position] ?? ''}
+                                        disabled={values[position] === null || busy}
+                                        onChange={(event) =>
+                                            setValues({...values, [position]: event.target.value})
+                                        }
+                                        className="mt-2 w-full rounded-lg border border-strong bg-base px-3 py-2 font-mono text-primary focus:border-focus focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 pointer-coarse:min-h-touch"
+                                    />
+                                </label>
+                                <label className="flex items-center gap-2 py-2 font-mono text-xs text-secondary pointer-coarse:min-h-touch">
+                                    <input
+                                        type="checkbox"
+                                        className="size-4 accent-accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                                        checked={values[position] === null}
+                                        disabled={busy}
+                                        onChange={(event) =>
+                                            setValues({
+                                                ...values,
+                                                [position]: event.target.checked ? null : '',
+                                            })
+                                        }
+                                    />
+                                    NULL<span className="sr-only"> {name}</span>
+                                </label>
+                            </div>
+                        ),
+                    )}
+                </>
+            ) : (
+                <div className="-m-6 flex flex-col text-primary">
+                    <div className="sticky -top-6 z-10 shrink-0 bg-elevated">
+                        {controls}
+                        {(busy || snapshot) && (
+                            <div
+                                role="status"
+                                className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-default bg-base px-4 py-2 text-xs text-secondary"
+                            >
+                                {snapshot && (
+                                    <>
+                                        <Chip
+                                            shape="pill"
+                                            dot={
+                                                snapshot.execution === 'running'
+                                                    ? 'pulse'
+                                                    : 'static'
+                                            }
+                                            tone={executionTones[snapshot.execution]}
+                                        >
+                                            <span className="sr-only">
+                                                {t('routineDebug.execution')}{' '}
+                                            </span>
+                                            {t(`routineDebug.${snapshot.execution}`)}
+                                        </Chip>
+                                        <span>
+                                            {t('routineDebug.transaction')}{' '}
+                                            <strong className="ml-1 font-medium text-primary">
+                                                {t(`routineDebug.${snapshot.transaction}`)}
+                                            </strong>
+                                        </span>
+                                        <span>
+                                            {t('routineDebug.resources')}{' '}
+                                            <strong className="ml-1 font-medium text-primary">
+                                                {t(`routineDebug.${snapshot.resources}`)}
+                                            </strong>
+                                        </span>
+                                    </>
+                                )}
+                                {busy && (
+                                    <span className="inline-flex items-center gap-2">
+                                        <Loader2 size={14} className="animate-spin" aria-hidden />
+                                        {t('routineDebug.stale')}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                    {alert}
+                    <div
+                        className={`grid min-w-0 divide-default md:grid-cols-[minmax(0,1fr)_minmax(19rem,34%)] md:divide-x max-md:divide-y ${preview ? 'md:h-[min(60dvh,calc(90dvh-11rem),38rem)]' : 'md:h-[min(64dvh,calc(90dvh-12rem),42rem)]'}`}
+                    >
+                        {source && (
+                            <SourcePane
+                                source={source}
+                                snapshot={snapshot}
+                                disabled={disabled}
+                                onChange={(breakpoints) => {
+                                    if (sessionId.current)
+                                        void send({
+                                            action: 'set_breakpoints',
                                             session_id: sessionId.current,
-                                            mode,
+                                            breakpoints,
                                         });
                                 }}
-                            >
-                                {t(`routineDebug.${mode}`)}
-                            </button>
-                        ))}
-                        <button
-                            className={buttonClass}
-                            disabled={busy}
-                            onClick={() => {
-                                if (sessionId.current)
-                                    void send({action: 'status', session_id: sessionId.current});
-                            }}
-                        >
-                            {t('routineDebug.status')}
-                        </button>
-                        <button
-                            className={buttonClass}
-                            onClick={() => {
-                                if (sessionId.current)
-                                    void send({action: 'stop', session_id: sessionId.current});
-                            }}
-                        >
-                            {t('routineDebug.stop')}
-                        </button>
-                    </div>
-                )}
-                {error && (
-                    <p role="alert" className="text-accent-error">
-                        {error}
-                    </p>
-                )}
-                {error && hasStarted && !released && (
-                    <button className={buttonClass} onClick={onClose}>
-                        {t('routineDebug.closeUnconfirmed')}
-                    </button>
-                )}
-                {busy && <p role="status">{t('routineDebug.stale')}</p>}
-                {snapshot && (
-                    <p role="status">
-                        {t('routineDebug.execution')}: {t(`routineDebug.${snapshot.execution}`)} ·{' '}
-                        {t('routineDebug.transaction')}: {t(`routineDebug.${snapshot.transaction}`)}{' '}
-                        · {t('routineDebug.resources')}: {t(`routineDebug.${snapshot.resources}`)}
-                    </p>
-                )}
-                {snapshot?.error && (
-                    <p role="alert" className="text-accent-error">
-                        {snapshot.error}
-                    </p>
-                )}
-                {source && (
-                    <section aria-label={t('routineDebug.source')}>
-                        <h3>
-                            {t('routineDebug.source')} ({t(`routineDebug.${source.state}`)})
-                        </h3>
-                        {'reason' in source && <p>{source.reason}</p>}
-                        {'value' in source && (
-                            <pre className="font-mono text-sm overflow-auto">
-                                {source.value.text.split('\n').map((line, index) => {
-                                    const lineNumber = index + 1;
-                                    const current =
-                                        stop &&
-                                        'value' in stop &&
-                                        stop.value.source_id === source.value.source_id &&
-                                        stop.value.line === lineNumber;
-                                    const breakpoints =
-                                        snapshot?.breakpoints && 'value' in snapshot.breakpoints
-                                            ? snapshot.breakpoints.value
-                                            : [];
-                                    const marked = breakpoints.some(
-                                        (bp) =>
-                                            bp.source_id === source.value.source_id &&
-                                            bp.line === lineNumber,
-                                    );
-                                    return (
-                                        <span
-                                            key={index}
-                                            className={`block ${current ? 'bg-accent-primary/15' : ''}`}
-                                        >
-                                            <button
-                                                disabled={!paused || busy || !sessionId.current}
-                                                aria-label={t('routineDebug.breakpoint', {
-                                                    line: lineNumber,
-                                                })}
-                                                aria-pressed={marked}
-                                                className={`${buttonClass} py-0`}
-                                                onClick={() => {
-                                                    if (sessionId.current)
-                                                        void send({
-                                                            action: 'set_breakpoints',
-                                                            session_id: sessionId.current,
-                                                            breakpoints: marked
-                                                                ? breakpoints.filter(
-                                                                      (bp) =>
-                                                                          !(
-                                                                              bp.source_id ===
-                                                                                  source.value
-                                                                                      .source_id &&
-                                                                              bp.line === lineNumber
-                                                                          ),
-                                                                  )
-                                                                : [
-                                                                      ...breakpoints,
-                                                                      {
-                                                                          source_id:
-                                                                              source.value
-                                                                                  .source_id,
-                                                                          line: lineNumber,
-                                                                      },
-                                                                  ],
-                                                        });
-                                                }}
-                                            >
-                                                {current ? '→' : marked ? '●' : ' '} {lineNumber}
-                                            </button>{' '}
-                                            {line}
-                                        </span>
-                                    );
-                                })}
-                            </pre>
-                        )}
-                    </section>
-                )}
-                {snapshot && (
-                    <>
-                        <h3>{t('routineDebug.stack')}</h3>
-                        <pre className="whitespace-pre-wrap font-mono text-sm">
-                            {read(snapshot.stack)}
-                        </pre>
-                        <button
-                            className={buttonClass}
-                            disabled={!paused || busy}
-                            onClick={() => {
-                                if (sessionId.current)
-                                    void send({
-                                        action: 'read_stack',
-                                        session_id: sessionId.current,
-                                    });
-                            }}
-                        >
-                            {t('routineDebug.stack')}
-                        </button>
-                        <label className="block">
-                            {t('routineDebug.watches')}
-                            <input
-                                value={watch}
-                                onChange={(e) => setWatch(e.target.value)}
-                                className="w-full px-3 py-2 bg-base border border-strong rounded-lg focus:border-focus"
                             />
-                        </label>
-                        {'value' in snapshot.stack &&
-                            snapshot.stack.value.map((frame) => (
-                                <button
-                                    key={frame.frame_id}
-                                    className={buttonClass}
-                                    disabled={!paused || busy}
-                                    onClick={async () => {
-                                        if (
-                                            sessionId.current &&
-                                            (await guardProductionWrite(connectionId))
-                                        )
-                                            await send({
-                                                action: 'read_variables',
-                                                session_id: sessionId.current,
-                                                frame_id: frame.frame_id,
-                                                names: watch
-                                                    .split(',')
-                                                    .map((s) => s.trim())
-                                                    .filter(Boolean),
-                                            });
-                                    }}
-                                >
-                                    {t('routineDebug.variables')}: {frame.name}
-                                </button>
-                            ))}
-                        <h3>{t('routineDebug.variables')}</h3>
-                        <pre className="whitespace-pre-wrap font-mono text-sm">
-                            {read(snapshot.variables)}
-                        </pre>
-                        <h3>{t('routineDebug.outputs')}</h3>
-                        <pre className="whitespace-pre-wrap font-mono text-sm">
-                            {read(snapshot.outputs)}
-                        </pre>
-                    </>
-                )}
-            </div>
+                        )}
+                        {preview && (
+                            <aside className="min-h-0 min-w-0 space-y-3 overflow-auto pb-4 [overflow-wrap:anywhere]">
+                                <h3 className="flex items-center gap-2 border-b border-default px-4 py-3 text-sm font-semibold">
+                                    <Variable size={16} className="text-accent" aria-hidden />
+                                    {t('editor.parameters')}
+                                </h3>
+                                {preview.arguments.length ? (
+                                    <dl>
+                                        {preview.arguments.map(({position, value}) => {
+                                            const parameter = parameters?.find(
+                                                (p) => p.ordinal_position === position,
+                                            );
+                                            return (
+                                                <ValueRow
+                                                    key={position}
+                                                    name={parameter?.name ?? `#${position}`}
+                                                    type={parameter?.data_type}
+                                                    data={{state: 'available', value}}
+                                                />
+                                            );
+                                        })}
+                                    </dl>
+                                ) : (
+                                    <p className="px-4 text-xs text-muted">
+                                        {t('sidebar.noParameters')}
+                                    </p>
+                                )}
+                                <div className="px-4">{warning}</div>
+                                {preview.warnings.map((message, index) => (
+                                    <p
+                                        key={index}
+                                        className="px-4 text-xs leading-relaxed text-secondary"
+                                    >
+                                        {message}
+                                    </p>
+                                ))}
+                            </aside>
+                        )}
+                        {snapshot && (
+                            <Inspector
+                                key={released ? 'released' : 'active'}
+                                snapshot={snapshot}
+                                disabled={disabled}
+                                onStack={() => {
+                                    if (sessionId.current)
+                                        void send({
+                                            action: 'read_stack',
+                                            session_id: sessionId.current,
+                                        });
+                                }}
+                                onInspect={async (frame_id, names) => {
+                                    if (
+                                        (await guardProductionWrite(connectionId)) &&
+                                        sessionId.current
+                                    )
+                                        await send({
+                                            action: 'read_variables',
+                                            session_id: sessionId.current,
+                                            frame_id,
+                                            names,
+                                        });
+                                }}
+                            />
+                        )}
+                    </div>
+                </div>
+            )}
         </ThemeDialog>
     );
 };

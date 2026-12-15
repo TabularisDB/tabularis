@@ -2,6 +2,9 @@ import {StrictMode} from 'react';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {DebugRoutineModal} from '@/components/modals/DebugRoutineModal';
+import type {DebugCommand, DebugSnapshot} from '@/types/routineDebug';
+
+vi.unmock('lucide-react');
 
 const {call, guard, clientState} = vi.hoisted(() => {
     const call = vi.fn();
@@ -229,5 +232,170 @@ describe('routine debugger execution safety', () => {
         expect(
             latestCall.mock.calls.filter(([, request]) => request.command?.action === 'stop'),
         ).toHaveLength(1);
+    });
+
+    it('previews named input parameters and preserves explicit SQL NULL', async () => {
+        call.mockImplementation(async (method: string, {command}) => {
+            if (method === 'get_routine_parameters')
+                return [
+                    {ordinal_position: 1, name: 'P_ID', mode: 'IN', data_type: 'NUMBER'},
+                    {ordinal_position: 2, name: 'P_RESULT', mode: 'OUT', data_type: 'VARCHAR2'},
+                ];
+            return {...preview, arguments: command.arguments};
+        });
+        render(
+            <DebugRoutineModal
+                connectionId="oracle"
+                routine={target}
+                schema="APP"
+                database="FREEPDB1"
+                onClose={vi.fn()}
+            />,
+        );
+        const input = await screen.findByRole('textbox', {name: /P_ID/});
+        expect(screen.queryByText('P_RESULT')).toBeNull();
+        fireEvent.click(screen.getByRole('checkbox', {name: /P_ID/}));
+        expect(input).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', {name: 'routineDebug.preview'}));
+        await screen.findByText('May commit');
+        expect(screen.getByRole('term')).toHaveTextContent('P_ID');
+        expect(screen.getByRole('definition')).toHaveTextContent('NULL');
+        expect(call).toHaveBeenLastCalledWith(
+            'routine_debug',
+            expect.objectContaining({
+                command: expect.objectContaining({arguments: [{position: 1, value: null}]}),
+            }),
+        );
+    });
+
+    it('keeps the active line distinct from breakpoints and inspects a paused frame', async () => {
+        const location = {source_id: 'demo', line: 2};
+        const other = {source_id: 'other', line: 2};
+        const missing = {state: 'unavailable', reason: 'Not read'} as const;
+        const snapshot: DebugSnapshot = {
+            session_id: 'preview',
+            revision: 1,
+            execution: 'paused',
+            transaction: 'open',
+            resources: 'held',
+            source: {
+                state: 'available',
+                value: {source_id: 'demo', text: "BEGIN\r\n  X := 'END';\r\nEND;\r\n"},
+            },
+            stop: {state: 'available', value: location},
+            breakpoints: {state: 'available', value: [location, other]},
+            stack: {
+                state: 'available',
+                value: [{frame_id: 'f1', name: 'APP.TEST', location: missing}],
+            },
+            variables: missing,
+            outputs: missing,
+            error: null,
+        };
+        call.mockImplementation(async (method: string, {command}: {command: DebugCommand}) => {
+            if (method === 'get_routine_parameters') return [];
+            if (command.action === 'preview') return {...preview, source: snapshot.source};
+            if (command.action === 'set_breakpoints')
+                return {
+                    kind: 'session',
+                    session: {
+                        ...snapshot,
+                        breakpoints: {state: 'available', value: command.breakpoints},
+                    },
+                };
+            if (command.action === 'read_variables')
+                return {
+                    kind: 'session',
+                    session: {
+                        ...snapshot,
+                        variables: {
+                            state: 'partial',
+                            reason: 'Y unavailable',
+                            value: [
+                                {
+                                    name: 'X',
+                                    data_type: 'NUMBER',
+                                    value: {state: 'available', value: 0},
+                                },
+                            ],
+                        },
+                    },
+                };
+            if (command.action === 'continue')
+                return {
+                    kind: 'session',
+                    session: {
+                        ...snapshot,
+                        execution: 'completed',
+                        resources: 'released',
+                        outputs: {
+                            state: 'available',
+                            value: [
+                                {
+                                    name: 'P_RESULT',
+                                    data_type: 'NUMBER',
+                                    value: {state: 'available', value: '42'},
+                                },
+                            ],
+                        },
+                    },
+                };
+            return {kind: 'session', session: snapshot};
+        });
+        render(
+            <DebugRoutineModal
+                connectionId="oracle"
+                routine={target}
+                schema="APP"
+                database="FREEPDB1"
+                onClose={vi.fn()}
+            />,
+        );
+        await waitFor(() =>
+            expect(screen.getByRole('button', {name: 'routineDebug.preview'})).toBeEnabled(),
+        );
+        fireEvent.click(screen.getByRole('button', {name: 'routineDebug.preview'}));
+        fireEvent.click(await screen.findByRole('button', {name: 'routineDebug.start'}));
+        await screen.findByText('routineDebug.paused');
+        const lines = screen.getAllByRole('button', {name: 'routineDebug.breakpoint'});
+        expect(lines).toHaveLength(3);
+        expect(lines[1]).toHaveAttribute('aria-current', 'step');
+        expect(lines[1]).toHaveAttribute('aria-pressed', 'true');
+        lines[1].focus();
+        fireEvent.keyDown(lines[1], {key: 'End'});
+        expect(lines[2]).toHaveFocus();
+        fireEvent.keyDown(lines[2], {key: 'ArrowUp'});
+        expect(lines[1]).toHaveFocus();
+        fireEvent.click(lines[1]);
+        await waitFor(() => expect(lines[1]).toHaveAttribute('aria-pressed', 'false'));
+        expect(lines[1]).toHaveAttribute('aria-current', 'step');
+        expect(call).toHaveBeenLastCalledWith(
+            'routine_debug',
+            expect.objectContaining({
+                command: {action: 'set_breakpoints', session_id: 'preview', breakpoints: [other]},
+            }),
+        );
+        fireEvent.change(screen.getByRole('textbox', {name: 'routineDebug.watches'}), {
+            target: {value: ' X, , Y '},
+        });
+        fireEvent.click(screen.getByRole('button', {name: /routineDebug.variables.*APP.TEST/}));
+        await screen.findByText(/Y unavailable/);
+        expect(screen.getByRole('definition')).toHaveTextContent('0');
+        expect(call).toHaveBeenLastCalledWith(
+            'routine_debug',
+            expect.objectContaining({
+                command: {
+                    action: 'read_variables',
+                    session_id: 'preview',
+                    frame_id: 'f1',
+                    names: ['X', 'Y'],
+                },
+            }),
+        );
+        fireEvent.click(screen.getByRole('button', {name: 'routineDebug.continue'}));
+        await screen.findByText('42');
+        expect(screen.getByRole('term')).toHaveTextContent('P_RESULT');
+        expect(screen.queryByRole('button', {name: 'routineDebug.stop'})).toBeNull();
+        expect(lines[1]).not.toHaveAttribute('aria-current');
     });
 });
