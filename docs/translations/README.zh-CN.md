@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis 是一款开源的桌面 SQL 工作台，内置 3 种数据库驱动，并提供 30 个已发布插件，包括 DuckDB、ClickHouse、Redis 和 Firestore。其内置的 MCP 服务器可让 Claude、Cursor 和 Devin（原 Windsurf）在你日常使用的同一款应用中读取数据库结构并执行查询。
+Tabularis 是一款开源桌面 SQL 工作台，内置 MySQL/MariaDB 和 SQLite 两种驱动，并提供[30+ 个驱动插件](https://tabularis.dev/plugins/drivers)，其中包括 PostgreSQL 的[官方插件](https://github.com/TabularisDB/tabularis-postgresql-plugin)。AI 代理可以通过内置 MCP 服务器查看数据库结构并使用已保存的连接执行查询。
 
 <p align="center">
   <b><a href="https://tabularis.dev">官网</a></b> ·
@@ -61,7 +61,7 @@ Tabularis 是一款开源的桌面 SQL 工作台，内置 3 种数据库驱动�
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="观看 Tabularis 演示视频">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-zh-cn" title="观看 Tabularis 演示视频">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis 桌面 SQL 工作台，展示查询编辑器和数据表格" />
   </a>
 </div>
@@ -97,14 +97,14 @@ sudo snap install tabularis       # Linux
 | 支持**任意语言**编写插件（基于 stdio 的 JSON-RPC）  |            ✅            |       Java/Eclipse 插件        | JavaScript 插件 |        ❌         |
 | 支持**本地模型**（Ollama）的 AI text-to-SQL         |            ✅            |       基于云端的 AI 助手       |       ❌        |        ❌         |
 | 带交互式计划图的可视化 EXPLAIN                      |            ✅            |               ✅               |       ❌        |        ❌         |
-| 开箱即用支持的数据库                                | 3 种内置 + 30 个驱动插件 |              100+              |       20+       |     约 10 种      |
+| 可用驱动 | 2 种内置驱动 + [30+ 个驱动插件](https://tabularis.dev/plugins/drivers) |              100+              |       20+       |     约 10 种      |
 
 > [!NOTE]
 > 对比数据截至 2026 年 6 月，其他工具的功能此后可能已有变化。如果你需要几十种驱动，请使用 DBeaver。tabularis 专注于把少数几种数据库做好。
 
 ### 数据库支持
 
-PostgreSQL、MySQL/MariaDB 和 SQLite 为内置支持。内置 PostgreSQL 驱动已弃用，改由 Tabularis 自动安装的 [PostgreSQL 插件](https://github.com/TabularisDB/tabularis-postgresql-plugin)取代。其余均为插件。下面列出当前状态，与网站上的[驱动与插件覆盖](https://tabularis.dev/plugins/drivers)保持一致：
+默认情况下，Tabularis 会自动安装 PostgreSQL 插件。[驱动目录](https://tabularis.dev/plugins/drivers)显示当前可安装的插件数量。下表列举了部分示例。
 
 **已发布**
 
@@ -132,11 +132,11 @@ PostgreSQL、MySQL/MariaDB 和 SQLite 为内置支持。内置 PostgreSQL 驱动
 | -------- | ---------------------------------------------------------------------------- |
 | 开发中            | InfluxDB                     |
 | 即将推出           | Snowflake                    |
-| 已规划            | Amazon Redshift, TiDB        |
+| 已规划            | TiDB        |
 | 开放中            | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> 标记为**已发布**的驱动可从[插件注册表](https://tabularis.dev/plugins)安装。其余均在[悬赏看板](https://tabularis.dev/plugins/bounties)上：你可以认领、赞助，或[申请新数据库](https://github.com/TabularisDB/tabularis/discussions)。
+> 标记为**已发布**的驱动可从[插件注册表](https://tabularis.dev/plugins)安装。新驱动的需求列在[悬赏看板](https://tabularis.dev/plugins/bounties)上：你可以认领、赞助，或[申请新数据库](https://github.com/TabularisDB/tabularis/discussions)。
 
 ## 安装
 
@@ -344,8 +344,13 @@ tabularis --mcp
 支持的客户端：
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+默认情况下，读取查询无需确认。写入、结构变更和无法识别的语句需要在 Tabularis 中批准。可以全局或按连接启用 MCP 只读模式来阻止这些操作。
 
 可用工具：
 
@@ -355,7 +360,7 @@ tabularis --mcp
 | `list_databases`   | 列出某个连接中的所有数据库             |
 | `list_tables`      | 列出某个连接中的表（可按 schema 过滤） |
 | `describe_table`   | 获取完整结构：列、索引、外键           |
-| `run_query`        | 执行任意 SQL 查询并返回结果            |
+| `run_query`        | 根据连接权限和 MCP 设置执行 SQL |
 
 ## 技术栈
 
