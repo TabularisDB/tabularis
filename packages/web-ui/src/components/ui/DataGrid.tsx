@@ -6922,6 +6922,23 @@ export const DataGrid = React.memo(function DataGrid({
                         <span>{t('dataGrid.selectionCount')}</span>
                         <span className="font-mono text-primary">{selectionSummary.count}</span>
                     </button>
+                    <button
+                        type="button"
+                        onClick={() =>
+                            void copyToClipboard(
+                                String(selectionSummary.nullCount),
+                                t('dataGrid.copied'),
+                            )
+                        }
+                        aria-label={t('dataGrid.selectionCopy', {
+                            label: t('dataGrid.selectionNullCount'),
+                            value: String(selectionSummary.nullCount),
+                        })}
+                        className="inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <span>{t('dataGrid.selectionNullCount')}</span>
+                        <span className="font-mono text-primary">{selectionSummary.nullCount}</span>
+                    </button>
                     {selectionSummary.sum !== null && (
                         <>
                             {[
