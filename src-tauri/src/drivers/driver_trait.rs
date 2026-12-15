@@ -1112,12 +1112,16 @@ pub trait DatabaseDriver: Send + Sync {
     /// Runs `queries` in one transaction: either all of them apply, or none
     /// does and the first failure is returned. Returns one result per query.
     ///
-    /// The default opens the transaction under a session of its own
-    /// ([`Self::execute_batch_in_session`]) and ends it with `COMMIT` or
-    /// `ROLLBACK`, so it needs a driver that keeps a session's connection while
-    /// its transaction is open. A driver that does not is refused after the
-    /// `BEGIN`, before any of `queries` runs. Drivers that run a whole batch on
-    /// one connection override this to stop at the first failure.
+    /// The default opens the transaction under a session of its own, runs
+    /// each query there with [`Self::execute_query_in_session`] and ends it
+    /// with `COMMIT` or `ROLLBACK`, so it needs a driver that keeps a
+    /// session's connection while its transaction is open. A driver that does
+    /// not is refused after the `BEGIN`, before any of `queries` runs. A query
+    /// after which the session reports no open transaction stops the run with
+    /// an error. Queries go one by one, not through
+    /// [`Self::execute_batch_in_session`], whose fallback for plugins without
+    /// `execute_query_batch` runs them outside the session. Drivers that run a
+    /// whole batch on one connection override this to stop at the first failure.
     async fn execute_in_transaction(
         &self,
         params: &ConnectionParams,
@@ -1139,29 +1143,27 @@ pub trait DatabaseDriver: Send + Sync {
                     self.manifest().name
                 ));
             }
-            let (results, _) = self
-                .execute_batch_in_session(params, queries, None, 1, schema, Some(&session), None)
-                .await?;
-            let mut applied = Vec::with_capacity(results.len());
-            for statement in results {
-                match (statement.result, statement.error) {
-                    (Some(result), None) => applied.push(result),
-                    (_, error) => {
-                        let error =
-                            error.unwrap_or_else(|| "A statement produced no result".into());
-                        let _ = self
-                            .execute_query_in_session(
-                                params,
-                                "ROLLBACK",
-                                None,
-                                1,
-                                schema,
-                                Some(&session),
-                            )
-                            .await;
-                        return Err(error);
+            let mut applied = Vec::with_capacity(queries.len());
+            for query in queries {
+                let error = match self
+                    .execute_query_in_session(params, query, None, 1, schema, Some(&session))
+                    .await
+                {
+                    Ok((result, true)) => {
+                        applied.push(result);
+                        continue;
                     }
-                }
+                    Ok((_, false)) => format!(
+                        "{} ended the transaction during an import statement; \
+                         statements before it may have been committed",
+                        self.manifest().name
+                    ),
+                    Err(error) => error,
+                };
+                let _ = self
+                    .execute_query_in_session(params, "ROLLBACK", None, 1, schema, Some(&session))
+                    .await;
+                return Err(error);
             }
             self.execute_query_in_session(params, "COMMIT", None, 1, schema, Some(&session))
                 .await?;
