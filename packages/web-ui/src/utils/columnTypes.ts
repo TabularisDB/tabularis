@@ -1,6 +1,27 @@
 import type {DataTypeInfo} from '@/types/dataTypes';
 import {formatColumnType} from './columnType';
 import type {ColumnTypeParts} from './columnType';
+import {hasUnknownSrid} from './wkt';
+
+/**
+ * The code the backend marks an error about a spatial column whose reference
+ * system could not be read with.
+ *
+ * The backend refuses to restate the definition of such a column, so the
+ * frontend translates the error instead of showing the backend's text.
+ */
+export const UNKNOWN_SRID_ERROR_CODE = 'unknown_srid';
+
+/**
+ * Whether the backend refused a change because the reference system of a
+ * spatial column could not be read.
+ *
+ * The backend marks such an error with the code, so the frontend shows the
+ * translated message instead of the backend's text.
+ */
+export function isUnknownSridError(message: string): boolean {
+    return message.includes(UNKNOWN_SRID_ERROR_CODE);
+}
 
 export interface ParsedType {
     type: string;
@@ -37,6 +58,11 @@ export interface ColumnFormData {
  * Parse a full data type string into its base type and length/precision components.
  * If the full type name matches a known type (e.g. "GEOMETRY(Point, 4326)"),
  * it is kept intact with no length extraction.
+ *
+ * The marker that says the reference system of a spatial column could not be
+ * read (`point SRID unknown`) is kept: it is not a declaration, so the form
+ * shows that the reference system is unknown instead of a plain point, and the
+ * editor refuses to restate the type.
  */
 export function parseColumnType(fullType: string, availableTypes: DataTypeInfo[]): ParsedType {
     const upperFull = fullType.toUpperCase().trim();
@@ -102,6 +128,10 @@ export function existingColumnForm(
 
 /**
  * Build a ColumnDefinition (backend-compatible) from a form data object.
+ *
+ * The type keeps the marker that says the reference system of a spatial column
+ * could not be read: the backend has to see it to know that the definition
+ * must not be restated. The marker never reaches a statement.
  */
 export function buildColumnDefinition(form: ColumnFormData): ColumnDefinition {
     const typeDef = `${form.type}${form.length ? `(${form.length})` : ''}`;
@@ -119,6 +149,26 @@ export function buildColumnDefinition(form: ColumnFormData): ColumnDefinition {
             ? {on_update: form.onUpdate}
             : {}),
     };
+}
+
+/**
+ * Whether the edit restates the type of a column whose reference system could
+ * not be read.
+ *
+ * The marker says the column may carry a reference system that this path
+ * cannot name. Restating the type without it would drop the reference system
+ * the column has, so the edit is refused instead of changing the column
+ * silently.
+ *
+ * An edit that leaves the type as it is does not restate it, so it is not
+ * refused here: the backend decides whether it can be applied without
+ * restating the definition.
+ */
+export function restatesUnknownSridType(originalType: string, builtType: string): boolean {
+    if (!hasUnknownSrid(originalType)) {
+        return false;
+    }
+    return originalType.trim().toUpperCase() !== builtType.trim().toUpperCase();
 }
 
 /**

@@ -118,6 +118,10 @@ pub struct DatabaseSqlImportResult {
 /// the command layer supplies a closure that emits a Tauri event.
 pub type BatchProgressFn = dyn Fn(usize, &BatchStatementResult) + Send + Sync;
 
+/// Progress callback invoked after each batch completes inside `execute_transactional_batch`
+/// with `(completed_batches, total_batches)`.
+pub type TransactionalProgressFn = dyn Fn(usize, usize) + Send + Sync;
+
 /// SQL dialect declaration used by the frontend statement splitter
 /// (`packages/web-ui/src/utils/sqlSplitter/`) to pick per-dialect tokenizer rules:
 /// string-literal quoting, identifier quoting (backticks vs brackets),
@@ -332,6 +336,12 @@ pub struct DriverCapabilities {
     /// from this driver. Only meaningful with `sql_dialect: "postgres"`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub table_copy: bool,
+    /// Guarantees single-connection atomic transactional batch execution via
+    /// `execute_transactional_batch`. Built-in SQLite and MySQL support this
+    /// natively; plugins must opt in only when single-connection transaction
+    /// and rollback semantics are guaranteed. Defaults to `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transactional_batch: bool,
     /// Offers "Export table to SQL" on table nodes (#709). `None` (the
     /// manifest omits it) means enabled; non-SQL plugins set `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1076,6 +1086,23 @@ pub trait DatabaseDriver: Send + Sync {
         Ok((results, false))
     }
 
+    /// Executes `queries` inside a single atomic transaction on one physical
+    /// connection (`BEGIN`/`COMMIT`/`ROLLBACK`), stopping on statement error or
+    /// cooperative `cancel` signal and returning any rollback error explicitly.
+    async fn execute_transactional_batch(
+        &self,
+        _params: &ConnectionParams,
+        _queries: &[String],
+        _schema: Option<&str>,
+        _cancel: &crate::commands::TransactionalCancelSignal,
+        _on_progress: Option<&TransactionalProgressFn>,
+    ) -> Result<crate::models::TransactionalBatchResult, String> {
+        Err(
+            "This driver does not guarantee single-connection transactional batch execution"
+                .to_string(),
+        )
+    }
+
     /// Roll back and release any connection pinned to `session_id`.
     ///
     /// Called when the owning tab closes. Drivers that do not pin
@@ -1506,13 +1533,14 @@ pub trait DatabaseDriver: Send + Sync {
         Err("User management is not supported by this driver".into())
     }
 
-    /// Creates an account with the given password.
+    /// Creates an account with the given password and optional login capability.
     async fn create_db_user(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _password: &str,
+        _login: Option<bool>,
     ) -> Result<(), String> {
         Err("User management is not supported by this driver".into())
     }
@@ -1539,15 +1567,18 @@ pub trait DatabaseDriver: Send + Sync {
     }
 
     /// Grants (`grant == true`) or revokes a set of privileges for an
-    /// account. Scope: global (`database == None`), one database
-    /// (`db.*`), or one table (`db.table` when `table` is `Some`).
+    /// account. Scope: global (`database == None && schema == None`), one
+    /// database (`db.*`), one schema (`SCHEMA "s"`), or one table
+    /// (`db.table` / `schema.table` when `table` is `Some`).
     /// Drivers must validate `privileges` against their own allowlist.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_db_user_privileges(
         &self,
         _params: &ConnectionParams,
         _user: &str,
         _host: &str,
         _database: Option<&str>,
+        _schema: Option<&str>,
         _table: Option<&str>,
         _privileges: &[String],
         _grant: bool,

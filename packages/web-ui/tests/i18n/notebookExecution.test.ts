@@ -4,7 +4,7 @@ import en from '@/i18n/locales/en.json';
 const locales = import.meta.glob('@/i18n/locales/*.json', {eager: true, import: 'default'});
 
 describe('notebook execution translations', () => {
-    it('checks all 14 catalogs', () => {
+    it('checks all 15 catalogs', () => {
         expect(
             Object.keys(locales)
                 .map((path) => path.split('/').at(-1))
@@ -16,6 +16,7 @@ describe('notebook execution translations', () => {
                 'en',
                 'es',
                 'fr',
+                'id',
                 'it',
                 'ja',
                 'ko',

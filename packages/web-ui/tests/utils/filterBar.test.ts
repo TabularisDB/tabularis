@@ -36,6 +36,23 @@ const makeColumn = (name: string, data_type: string): TableColumn => ({
     is_auto_increment: false,
 });
 
+const identifierDriverCases: {
+    name: string;
+    driver: string | DriverCapabilities;
+    quote: string;
+    closingQuote: string;
+}[] = [
+    {name: 'MySQL', driver: 'mysql', quote: '`', closingQuote: '`'},
+    {name: 'MariaDB', driver: 'mariadb', quote: '`', closingQuote: '`'},
+    {name: 'SQLite', driver: 'sqlite', quote: '"', closingQuote: '"'},
+    {
+        name: 'SQL Server capabilities',
+        driver: {identifier_quote: '[', sql_dialect: 'mssql'} as DriverCapabilities,
+        quote: '[',
+        closingQuote: ']',
+    },
+];
+
 describe('filter string literals with backslashes', () => {
     const filter = (value: string): StructuredFilter => ({
         id: 'path',
@@ -656,6 +673,20 @@ describe('filterBar utils', () => {
             expect(buildSingleFilterClause(filter, 'mysql')).toBe("user_status = 'active'");
         });
 
+        it.each(identifierDriverCases)(
+            'generates driver-quoted SQL identifiers for $name filters',
+            ({driver, quote, closingQuote}) => {
+                for (const column of ['order', 'First Name']) {
+                    expect(
+                        buildSingleFilterClause(
+                            {id: '1', column, operator: '=', value: '7'},
+                            driver,
+                        ),
+                    ).toBe(`${quote}${column}${closingQuote} = 7`);
+                }
+            },
+        );
+
         it('should build contains as LIKE with surrounding wildcards and ESCAPE', () => {
             const filter: StructuredFilter = {
                 id: '1',
@@ -790,6 +821,38 @@ describe('filterBar utils', () => {
             expect(buildSingleFilterClause(filter, 'postgres')).toBe(
                 "\"DisplayName\" LIKE '%Ada%' ESCAPE '!'",
             );
+        });
+    });
+
+    describe('numeric-looking values on text columns', () => {
+        const filter = (
+            operator: StructuredFilter['operator'],
+            value: string,
+        ): StructuredFilter => ({
+            id: '1',
+            column: 'zip',
+            operator,
+            value,
+        });
+
+        it.each(['text', 'VARCHAR(10)', 'character varying', 'Nullable(String)'])(
+            'quotes them for a %s column',
+            (dataType) => {
+                const columns = [makeColumn('zip', dataType)];
+                const build = (f: StructuredFilter) =>
+                    buildStructuredFilterClause([f], 'postgres', 'AND', 'auto', columns);
+
+                expect(build(filter('=', '00501'))).toBe("zip = '00501'");
+                expect(build(filter('!=', '-1.50'))).toBe("zip != '-1.50'");
+                expect(build(filter('IN', '00501, 42'))).toBe("zip IN ('00501', '42')");
+                expect(build(filter('LIKE', '42'))).toBe("zip LIKE '42'");
+            },
+        );
+
+        it('leaves them bare for numeric columns and unknown types', () => {
+            const f = filter('=', '42');
+            expect(buildSingleFilterClause(f, 'postgres', 'auto', 'integer')).toBe('zip = 42');
+            expect(buildSingleFilterClause(f, 'postgres')).toBe('zip = 42');
         });
     });
 

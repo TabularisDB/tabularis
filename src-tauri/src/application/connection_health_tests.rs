@@ -166,12 +166,22 @@ impl Fixture {
         let driver = crate::drivers::registry::get_driver("sqlite")
             .await
             .unwrap();
-        crate::application::query_sessions::register(
+        // A session stays registered after its run only if the run reported an
+        // open transaction, which is the tab session a failure has to release.
+        let run = crate::application::query_sessions::register(
             Some(session),
             &self.connection_id,
             tab_id,
             driver,
         );
+        crate::application::query_sessions::report(
+            &self.runtime,
+            Some(session),
+            &self.connection_id,
+            Some(tab_id),
+            true,
+        );
+        drop(run);
     }
 
     fn has_tab(&self, session: Uuid, tab_id: &str) -> bool {

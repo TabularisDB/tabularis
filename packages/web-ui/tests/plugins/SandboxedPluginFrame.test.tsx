@@ -203,6 +203,20 @@ describe('SandboxedPluginFrame lifecycle', () => {
         expect(container.contains(iframe)).toBe(true);
     });
 
+    it('draws a data grid toolbar frame at the level of the toolbar stacking context', async () => {
+        const {container} = render(
+            <SandboxedPluginFrame
+                pluginId="diagram"
+                module="ui/index.js"
+                context={{__tabularisSlot: 'data-grid.toolbar.actions'}}
+            />,
+        );
+        await waitFor(() => expect(document.querySelector('[data-plugin-frame]')).not.toBeNull());
+        const host = document.querySelector<HTMLElement>('[data-plugin-frame]');
+        expect(Number(host?.style.zIndex)).toBeGreaterThanOrEqual(30);
+        expect(container).toBeTruthy();
+    });
+
     it('tracks layout-only movement and clips inline frames to scrolling ancestors', async () => {
         const {container} = render(
             <div data-testid="clip-parent" style={{overflow: 'hidden'}}>

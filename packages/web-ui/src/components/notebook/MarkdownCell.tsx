@@ -106,7 +106,7 @@ function MarkdownPreview({content, cells}: {content: string; cells: NotebookCell
     return (
         <div
             className={
-                'prose-notebook text-sm text-secondary px-4 py-3 min-h-[60px] ' +
+                'prose-notebook min-w-0 max-w-full overflow-x-auto wrap-anywhere text-sm text-secondary px-4 py-3 min-h-[60px] ' +
                 '[&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h1]:text-primary ' +
                 '[&_h2]:text-lg [&_h2]:font-semibold [&_h2]:mb-2 [&_h2]:text-primary ' +
                 '[&_h3]:text-base [&_h3]:font-medium [&_h3]:mb-1 [&_h3]:text-primary ' +
@@ -248,10 +248,11 @@ function MarkdownEditor({
         : undefined;
 
     return (
-        <div className="relative">
+        <div className="notebook-markdown min-w-0 max-w-full relative">
             {/* Prose field: natural-language input, so spellcheck/autocorrect stay ON; only the WebKit autofill pill is disabled. */}
             <textarea
                 role="combobox"
+                aria-label={t('editor.notebook.markdownCell')}
                 aria-autocomplete="list"
                 aria-expanded={isSuggestionsOpen}
                 aria-controls={isSuggestionsOpen ? listboxId : undefined}
@@ -268,7 +269,7 @@ function MarkdownEditor({
                 onKeyDown={handleKeyDown}
                 onBlur={() => setTrigger(null)}
                 placeholder={placeholder}
-                className="w-full bg-base text-sm text-primary font-mono p-3 resize-none outline-none border-none min-h-[80px] block"
+                className="w-full bg-base text-sm text-primary font-mono p-3 resize-none border-none min-h-[80px] block focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
             />
 
             {isSuggestionsOpen && (
@@ -276,7 +277,7 @@ function MarkdownEditor({
                     id={listboxId}
                     role="listbox"
                     aria-label={t('editor.notebook.scalarRef.suggestionsLabel')}
-                    className="mx-3 mb-2 max-h-48 overflow-y-auto bg-elevated border border-strong rounded-md shadow-lg py-1 z-20"
+                    className="mx-3 mb-2 max-h-48 overflow-auto bg-elevated border border-strong rounded-md shadow-lg py-1 z-20"
                 >
                     {filteredSuggestions.map((item, idx) => {
                         const isSelected = idx === clampedSelectedIndex;
@@ -297,14 +298,14 @@ function MarkdownEditor({
                                     e.preventDefault();
                                     applySuggestion(item);
                                 }}
-                                className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-xs transition-colors ${
+                                className={`w-full px-2.5 py-1.5 text-left flex flex-wrap items-center justify-between gap-2 text-xs transition-colors ${
                                     isSelected
                                         ? 'bg-surface-secondary text-primary'
                                         : 'text-secondary hover:bg-surface-secondary'
                                 }`}
                             >
                                 <span className="font-mono truncate">{item.label}</span>
-                                <span className="flex items-center gap-2 shrink-0 text-[11px] text-muted">
+                                <span className="flex flex-wrap max-w-full items-center gap-2 text-[11px] text-muted wrap-anywhere">
                                     {displayCellName && (
                                         <span className="truncate max-w-[140px]">
                                             {displayCellName}

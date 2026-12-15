@@ -1,0 +1,267 @@
+import {describe, expect, it} from 'vitest';
+import type {DriverCapabilities} from '@/types/plugins';
+import type {ForeignKey, TableColumn} from '@/types/schema';
+import {
+    buildBatchInsertStatements,
+    buildForeignKeyGroupSampleQuery,
+    buildForeignKeySampleQuery,
+    generateTestRows,
+    groupForeignKeys,
+    parseEnumValues,
+    suggestColumnGenerator,
+    transactionStatementsForDriver,
+} from '@/utils/testRowGenerator';
+
+const SAMPLE_COLUMNS: TableColumn[] = [
+    {
+        name: 'id',
+        data_type: 'integer',
+        is_pk: true,
+        is_nullable: false,
+        is_auto_increment: true,
+    },
+    {
+        name: 'email',
+        data_type: 'varchar',
+        full_type: 'varchar(120)',
+        is_pk: false,
+        is_nullable: false,
+        is_auto_increment: false,
+        character_maximum_length: 120,
+    },
+    {
+        name: 'full_name',
+        data_type: 'text',
+        is_pk: false,
+        is_nullable: true,
+        is_auto_increment: false,
+    },
+    {
+        name: 'age',
+        data_type: 'integer',
+        is_pk: false,
+        is_nullable: false,
+        is_auto_increment: false,
+    },
+    {
+        name: 'status',
+        data_type: 'enum',
+        full_type: "enum('active','pending','disabled')",
+        is_pk: false,
+        is_nullable: false,
+        is_auto_increment: false,
+    },
+    {
+        name: 'is_verified',
+        data_type: 'boolean',
+        is_pk: false,
+        is_nullable: false,
+        is_auto_increment: false,
+    },
+    {
+        name: 'org_id',
+        data_type: 'integer',
+        is_pk: false,
+        is_nullable: false,
+        is_auto_increment: false,
+    },
+    {
+        name: 'display_code',
+        data_type: 'text',
+        is_pk: false,
+        is_nullable: true,
+        is_auto_increment: false,
+        is_generated: true,
+    },
+];
+
+const SAMPLE_FKS: ForeignKey[] = [
+    {
+        name: 'fk_users_org',
+        column_name: 'org_id',
+        ref_table: 'organizations',
+        ref_column: 'id',
+    },
+];
+
+describe('testRowGenerator', () => {
+    it('parses enum and set literal values including escaped quotes', () => {
+        expect(parseEnumValues("enum('active','it''s_paused','closed')")).toEqual([
+            'active',
+            "it's_paused",
+            'closed',
+        ]);
+        expect(parseEnumValues('varchar(255)')).toEqual([]);
+    });
+
+    it('suggests generators from schema types, column names and foreign keys, skipping identity/generated', () => {
+        const configs = SAMPLE_COLUMNS.map((col) =>
+            suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [10, 20, 30]}),
+        );
+        const byName = Object.fromEntries(configs.map((c) => [c.columnName, c]));
+
+        expect(byName.id.kind).toBe('skip');
+        expect(byName.display_code.kind).toBe('skip');
+        expect(byName.email.kind).toBe('email');
+        expect(byName.full_name.kind).toBe('name');
+        expect(byName.age.kind).toBe('integer');
+        expect(byName.status.kind).toBe('enum');
+        expect(byName.status.enumValues).toEqual(['active', 'pending', 'disabled']);
+        expect(byName.is_verified.kind).toBe('boolean');
+        expect(byName.org_id.kind).toBe('foreignKey');
+        expect(byName.org_id.foreignKey?.values).toEqual([10, 20, 30]);
+    });
+
+    it('generates reproducible rows with a seed and samples foreign key values only from parent values', () => {
+        const configs = SAMPLE_COLUMNS.map((col) =>
+            suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [101, 202]}),
+        );
+
+        const run1 = generateTestRows({columns: configs, rowCount: 15, seed: 'seed-42'});
+        const run2 = generateTestRows({columns: configs, rowCount: 15, seed: 'seed-42'});
+
+        expect(run1).toEqual(run2);
+        expect(run1).toHaveLength(15);
+
+        for (const row of run1) {
+            expect('id' in row).toBe(false);
+            expect('display_code' in row).toBe(false);
+            expect(String(row.email)).toContain('@example.com');
+            expect([101, 202]).toContain(row.org_id);
+            expect(['active', 'pending', 'disabled']).toContain(row.status);
+        }
+    });
+
+    it('builds dialect-specific batched INSERT statements and handles custom plugin capabilities', () => {
+        const configs = SAMPLE_COLUMNS.map((col) =>
+            suggestColumnGenerator(col, SAMPLE_FKS, {org_id: [7]}),
+        );
+        const rows = generateTestRows({columns: configs, rowCount: 3, seed: 'sqldialect'});
+
+        const pgSql = buildBatchInsertStatements({
+            tableName: 'users',
+            schema: 'public',
+            columns: configs,
+            rows,
+            driver: 'postgres',
+            batchSize: 2,
+        });
+        expect(pgSql).toHaveLength(2);
+        expect(pgSql[0]).toMatch(/^INSERT INTO "public"\."users" \(/);
+
+        const customPlugin: DriverCapabilities = {
+            schemas: true,
+            views: true,
+            routines: false,
+            file_based: false,
+            folder_based: false,
+            identifier_quote: '`',
+            alter_primary_key: true,
+            sql_dialect: 'generic',
+            sql_syntax: {
+                extends: 'generic',
+                string_escape: 'backslash',
+                boolean_literals: 'numeric',
+            },
+        };
+        const pluginSql = buildBatchInsertStatements({
+            tableName: 'users',
+            schema: 'analytics',
+            columns: configs,
+            rows: rows.slice(0, 1),
+            driver: customPlugin,
+        });
+        expect(pluginSql[0]).toContain('INSERT INTO `analytics`.`users`');
+        expect(pluginSql[0]).toMatch(/, (0|1), 7\)$/);
+
+        const oracleSql = buildBatchInsertStatements({
+            tableName: 'users',
+            columns: configs,
+            rows: rows.slice(0, 2),
+            driver: 'oracle',
+        });
+        expect(oracleSql[0]).toMatch(/^INSERT ALL INTO "users".*SELECT 1 FROM DUAL$/);
+
+        expect(transactionStatementsForDriver('mssql').begin).toBe('BEGIN TRANSACTION');
+        expect(transactionStatementsForDriver('mysql').begin).toBe('START TRANSACTION');
+        expect(transactionStatementsForDriver('oracle').begin).toBeNull();
+    });
+
+    it('builds dialect-aware FK sampling queries', () => {
+        expect(buildForeignKeySampleQuery(SAMPLE_FKS[0], 'postgres', 'public', 'public', 50)).toBe(
+            'SELECT DISTINCT "id" FROM "public"."organizations" WHERE "id" IS NOT NULL LIMIT 50',
+        );
+        expect(buildForeignKeySampleQuery(SAMPLE_FKS[0], 'mssql', undefined, undefined, 25)).toBe(
+            'SELECT DISTINCT TOP 25 "id" FROM "organizations" WHERE "id" IS NOT NULL',
+        );
+    });
+
+    it('samples composite foreign keys as complete parent tuples and always excludes generated columns', () => {
+        const compositeFks: ForeignKey[] = [
+            {
+                name: 'fk_tenant_user',
+                column_name: 'tenant_id',
+                ref_table: 'tenant_users',
+                ref_column: 'tenant_id',
+                seq_in_fk: 1,
+            },
+            {
+                name: 'fk_tenant_user',
+                column_name: 'user_id',
+                ref_table: 'tenant_users',
+                ref_column: 'user_id',
+                seq_in_fk: 2,
+            },
+        ];
+        const groups = groupForeignKeys(compositeFks);
+        expect(groups).toHaveLength(1);
+        expect(
+            buildForeignKeyGroupSampleQuery(groups[0].columns, 'postgres', 'public', 'public', 50),
+        ).toBe(
+            'SELECT DISTINCT "tenant_id", "user_id" FROM "public"."tenant_users" WHERE "tenant_id" IS NOT NULL AND "user_id" IS NOT NULL LIMIT 50',
+        );
+
+        const cols: TableColumn[] = [
+            {
+                name: 'tenant_id',
+                data_type: 'integer',
+                is_pk: false,
+                is_nullable: false,
+                is_auto_increment: false,
+            },
+            {
+                name: 'user_id',
+                data_type: 'integer',
+                is_pk: false,
+                is_nullable: false,
+                is_auto_increment: false,
+            },
+            {
+                name: 'computed',
+                data_type: 'text',
+                is_pk: false,
+                is_nullable: true,
+                is_auto_increment: false,
+                is_generated: true,
+            },
+        ];
+        const fkTuples = {
+            [groups[0].groupKey]: [
+                {tenant_id: 1, user_id: 10},
+                {tenant_id: 2, user_id: 20},
+            ],
+        };
+        const configs = cols.map((col) => suggestColumnGenerator(col, compositeFks, {}, fkTuples));
+        const forcedConfigs = configs.map((cfg) =>
+            cfg.isGenerated ? {...cfg, kind: 'text' as const} : cfg,
+        );
+        const rows = generateTestRows({columns: forcedConfigs, rowCount: 25, seed: 'composite'});
+        for (const row of rows) {
+            expect('computed' in row).toBe(false);
+            expect([
+                [1, 10],
+                [2, 20],
+            ]).toContainEqual([row.tenant_id, row.user_id]);
+        }
+    });
+});
