@@ -731,6 +731,18 @@ fn test_build_paginated_query_reads_backslash_escapes_in_parens_by_dialect() {
 }
 
 #[test]
+fn test_build_paginated_query_honors_mysql_limit_without_backslash_escapes() {
+    let rules = ScanRules {
+        backslash_escapes: false,
+        ..MYSQL
+    };
+    assert_eq!(
+        build_paginated_query_for(r"SELECT LENGTH('a\') LIMIT 5", 100, 1, rules),
+        r"SELECT LENGTH('a\') LIMIT 5 OFFSET 0"
+    );
+}
+
+#[test]
 fn test_build_paginated_query_skips_postgres_dollar_quotes() {
     // A quote, parenthesis or LIMIT inside a dollar-quoted string is data, so
     // the user's own LIMIT is still found and no second LIMIT is appended.
