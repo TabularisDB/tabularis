@@ -82,6 +82,28 @@ describe('NotebookCellHeader copy reference', () => {
         await waitFor(() => expect(writeClipboard).toHaveBeenCalledWith('{{monthly_sales}}'));
     });
 
+    it('keeps the draft when keyboard focus moves from the editor to the button', async () => {
+        const props = makeProps();
+        render(<NotebookCellHeader {...props} />);
+        fireEvent.click(screen.getByRole('button', {name: /alias\.editLabel/}));
+        const input = screen.getByRole('textbox');
+        fireEvent.change(input, {target: {value: 'draft'}});
+
+        fireEvent.blur(input, {relatedTarget: copyButton()});
+        expect(props.onAliasCommit).not.toHaveBeenCalled();
+        expect(screen.getByRole('textbox')).toBe(input);
+
+        fireEvent.click(copyButton());
+        await waitFor(() => expect(writeClipboard).toHaveBeenCalledWith('{{monthly_sales}}'));
+        expect(props.onAliasCommit).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(input);
+        expect((input as HTMLInputElement).value).toBe('draft');
+
+        // Leaving for anywhere else still commits.
+        fireEvent.blur(input);
+        expect(props.onAliasCommit).toHaveBeenCalledWith('draft');
+    });
+
     it('reports a clipboard failure', async () => {
         writeClipboard.mockRejectedValueOnce(new Error('denied'));
         render(<NotebookCellHeader {...makeProps()} />);

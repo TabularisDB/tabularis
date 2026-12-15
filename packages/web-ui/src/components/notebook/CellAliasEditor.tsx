@@ -106,6 +106,7 @@ export function CellAliasEditor({alias, onCommit}: CellAliasEditorProps) {
         <span className="relative">
             <input
                 ref={inputRef}
+                data-alias-input=""
                 autoCorrect="off"
                 autoCapitalize="off"
                 autoComplete="off"
@@ -116,7 +117,16 @@ export function CellAliasEditor({alias, onCommit}: CellAliasEditorProps) {
                     setDraft(e.target.value);
                     setError(null);
                 }}
-                onBlur={commit}
+                onBlur={(e) => {
+                    // Tabbing to the Copy reference button keeps the draft open.
+                    if (
+                        e.relatedTarget instanceof HTMLElement &&
+                        e.relatedTarget.dataset.aliasCopy !== undefined
+                    ) {
+                        return;
+                    }
+                    commit();
+                }}
                 onKeyDown={(e) => {
                     // Enter that confirms an input method's text is not a commit.
                     if (e.nativeEvent.isComposing) return;
