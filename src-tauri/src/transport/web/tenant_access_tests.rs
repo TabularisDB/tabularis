@@ -1794,7 +1794,7 @@ async fn adversarial_bypass_regressions_alias_single_db_schema_plugin_ro_transfe
                     "action": "preview",
                     "target": {
                         "database": "reporting",
-                        "schema": "public",
+                        "schema": "app_prod",
                         "name": "sp_test",
                         "routine_type": "PROCEDURE",
                         "identity_args": ""
@@ -1805,6 +1805,23 @@ async fn adversarial_bypass_regressions_alias_single_db_schema_plugin_ro_transfe
         )
         .await;
     assert_eq!(status, 403, "routine_debug target.database: {body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+
+    // Whitespace-only database overrides must be authorized verbatim (never treated as omitted).
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "get_tables",
+            json!({
+                "connectionId": conn_single_app,
+                "database": "   "
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "get_tables whitespace database: {body}");
     assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
 
     // 1. Alias field injection: clipboard import with ignored `req.database: "app_prod"` on a

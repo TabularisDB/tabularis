@@ -1128,12 +1128,13 @@ pub(super) async fn resolve_effective_databases(
     explicit_database: Option<&str>,
     explicit_schema: Option<&str>,
 ) -> Vec<Option<String>> {
+    // Preserve non-empty raw overrides (including whitespace-only strings) so
+    // authorization checks the exact value forwarded to handlers such as
+    // `application::metadata` (`database.filter(|db| !db.is_empty())`).
     let db = explicit_database
-        .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let schema = explicit_schema
-        .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let is_schemaless = crate::drivers::registry::get_driver(&params.driver)
