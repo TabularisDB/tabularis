@@ -8,8 +8,8 @@ source-code: https://github.com/TabularisDB/tabularis
 title: Tabularis
 contact: andrea@debbaweb.it
 description: |
-  Tabularis is a free, open-source desktop database client for PostgreSQL,
-  MySQL/MariaDB, and SQLite. Built with Rust (Tauri v2) and React, it is
+  Tabularis is a free, open-source desktop database client with built-in MySQL/MariaDB
+  and SQLite drivers and an official PostgreSQL plugin. Built with Rust (Tauri v2) and React, it is
   fast, lightweight, and designed for everyday SQL work.
 
   SQL Notebooks: combine SQL and Markdown cells with inline charts, cross-cell
@@ -20,7 +20,8 @@ description: |
   OpenRouter, Requesty, and any OpenAI-compatible API.
 
   MCP Server: built-in Model Context Protocol server for AI agent integration
-  with Claude Desktop, Claude Code, Cursor, and Windsurf.
+  with Claude Desktop, Claude Code, Codex, Cursor, Windsurf, and Antigravity.
+  Writes require approval by default.
 
   Visual Query Builder: drag-and-drop interface for JOINs, filters, aggregates,
   and sorting with real-time SQL generation.

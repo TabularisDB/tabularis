@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis는 3종의 내장 데이터베이스 드라이버와 DuckDB, ClickHouse, Redis, Firestore를 포함한 30종의 출시된 플러그인을 갖춘 오픈소스 데스크톱 SQL 워크스페이스입니다. 내장 MCP 서버를 통해 Claude, Cursor, Devin(구 Windsurf)이 여러분이 이미 사용하는 앱에서 스키마를 읽고 쿼리를 실행할 수 있습니다.
+Tabularis는 MySQL/MariaDB와 SQLite 드라이버 두 개를 내장한 오픈 소스 데스크톱 SQL 작업 공간입니다. PostgreSQL 연결에는 [공식 플러그인](https://github.com/TabularisDB/tabularis-postgresql-plugin)을 사용합니다. AI 에이전트는 내장 MCP 서버를 통해 저장된 연결의 스키마를 확인하고 쿼리를 실행할 수 있습니다.
 
 <p align="center">
   <b><a href="https://tabularis.dev">웹사이트</a></b> ·
@@ -97,14 +97,14 @@ sudo snap install tabularis       # Linux
 | **모든 언어**로 작성 가능한 플러그인 (stdio 기반 JSON-RPC) |              ✅               |     Java/Eclipse 플러그인     | JavaScript 플러그인 |         ❌          |
 | **로컬 모델**(Ollama)을 사용하는 AI text-to-SQL            |              ✅               |  클라우드 기반 AI 어시스턴트  |         ❌          |         ❌          |
 | 인터랙티브 플랜 그래프가 있는 Visual EXPLAIN               |              ✅               |              ✅               |         ❌          |         ❌          |
-| 기본 제공 데이터베이스                                     | 내장 3종 + 드라이버 플러그인 30종 |          100종 이상           |      20종 이상      |       약 10종       |
+| 사용 가능한 드라이버 | 내장 2개 + 기본 설정에서는 Tabularis가 PostgreSQL 플러그인을 자동으로 설치합니다. [33 드라이버 카탈로그](https://tabularis.dev/plugins/drivers) (2026-12-15)에서 설치 가능한 플러그인의 현재 개수를 확인할 수 있습니다. 아래 표는 몇 가지 예입니다. |          100종 이상           |      20종 이상      |       약 10종       |
 
 > [!NOTE]
 > 2026년 6월 기준 비교이며, 다른 도구의 기능은 이후 변경되었을 수 있습니다. 수십 종의 드라이버가 필요하다면 DBeaver를 사용하세요. tabularis는 소수의 데이터베이스를 제대로 지원하는 데 집중합니다.
 
 ### 데이터베이스 지원
 
-PostgreSQL, MySQL/MariaDB, SQLite는 기본 내장되어 있습니다. 내장 PostgreSQL 드라이버는 더 이상 권장되지 않으며, Tabularis가 자동으로 설치하는 [PostgreSQL 플러그인](https://github.com/TabularisDB/tabularis-postgresql-plugin)으로 대체됩니다. 그 외 모든 것은 플러그인입니다. 웹사이트의 [드라이버 및 플러그인 커버리지](https://tabularis.dev/plugins/drivers)를 반영한 현재 상태는 다음과 같습니다:
+기본 설정에서는 Tabularis가 PostgreSQL 플러그인을 자동으로 설치합니다. [드라이버 카탈로그](https://tabularis.dev/plugins/drivers)에서 설치 가능한 플러그인의 현재 개수를 확인할 수 있습니다. 아래 표는 몇 가지 예입니다.
 
 **출시됨**
 
@@ -132,11 +132,11 @@ PostgreSQL, MySQL/MariaDB, SQLite는 기본 내장되어 있습니다. 내장 Po
 | ------------- | ---------------------------------------------------------------------------- |
 | 개발 중           | InfluxDB                     |
 | 출시 예정          | Snowflake                    |
-| 계획됨            | Amazon Redshift, TiDB        |
+| 계획됨            | TiDB        |
 | 모집 중           | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> **출시됨** 상태의 드라이버는 [플러그인 레지스트리](https://tabularis.dev/plugins)에서 설치할 수 있습니다. 그 외 모든 것은 [바운티 보드](https://tabularis.dev/plugins/bounties)에 있습니다. 직접 맡거나, 후원하거나, [데이터베이스를 요청](https://github.com/TabularisDB/tabularis/discussions)하세요.
+> **출시됨** 상태의 드라이버는 [플러그인 레지스트리](https://tabularis.dev/plugins)에서 설치할 수 있습니다. 새 드라이버 요청은 [바운티 보드](https://tabularis.dev/plugins/bounties)에 있습니다. 직접 맡거나, 후원하거나, [데이터베이스를 요청](https://github.com/TabularisDB/tabularis/discussions)하세요.
 
 ## 설치
 
@@ -344,8 +344,13 @@ tabularis --mcp
 지원 클라이언트:
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+기본 설정에서는 읽기 쿼리를 확인 없이 실행합니다. 쓰기, 스키마 변경 및 분류할 수 없는 구문은 Tabularis에서 승인해야 합니다. MCP 읽기 전용 모드를 전체 또는 연결별로 켜면 이러한 작업을 차단할 수 있습니다.
 
 사용 가능한 도구:
 
@@ -355,7 +360,7 @@ tabularis --mcp
 | `list_databases`   | 연결의 모든 데이터베이스 목록 표시             |
 | `list_tables`      | 연결의 테이블 목록 표시 (스키마로 필터링 가능) |
 | `describe_table`   | 전체 스키마 조회: 컬럼, 인덱스, 외래 키        |
-| `run_query`        | 임의의 SQL 쿼리를 실행하고 결과 반환           |
+| `run_query`        | 연결 권한 및 MCP 설정에 따라 SQL 실행 |
 
 ## 기술 스택
 

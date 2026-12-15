@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis is an open-source desktop SQL workspace with 3 built-in database drivers and [30 installable driver plugins](https://tabularis.dev/plugins/drivers), including DuckDB, ClickHouse, Redis and Firestore. Its built-in MCP server lets Claude, Cursor and Devin (formerly Windsurf) read your schema and run queries in the same app you already use.
+Tabularis is an open-source desktop SQL workspace with two built-in drivers, MySQL/MariaDB and SQLite. PostgreSQL uses the [official PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin). Its built-in MCP server lets AI agents inspect schemas and query saved connections.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -131,14 +131,14 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
 | Plugins in **any language** (JSON-RPC over stdio)                  |                ✅                |      Java/Eclipse plugins      | JavaScript plugins |          ❌           |
 | AI text-to-SQL with **local models** (Ollama)                      |                ✅                |    Cloud-based AI assistant    |         ❌         |          ❌           |
 | Visual EXPLAIN with interactive plan graphs                        |                ✅                |               ✅               |         ❌         |          ❌           |
-| Database drivers available                                         | 3 built-in + 30 driver plugins |              100+              |        20+         |          ~10          |
+| Database drivers available | 2 built-in + [33 driver plugins](https://tabularis.dev/plugins/drivers) (2026-12-15) |              100+              |        20+         |          ~10          |
 
 > [!NOTE]
 > Comparison as of June 2026; features in other tools may have changed since. If you need dozens of drivers, use DBeaver. Tabularis focuses on doing a few databases well.
 
 ### Database support
 
-PostgreSQL, MySQL/MariaDB and SQLite ship built in. Everything else is a plugin. The built-in PostgreSQL driver is deprecated in favour of the [PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin), which Tabularis installs automatically. The [driver catalog](https://tabularis.dev/plugins/drivers) lists 30 installable plugins. Of these, 26 are published on [Tabularium](https://registry.tabularis.dev). Four more are available through the [legacy registry](./plugins/registry.json): Redis (Go), Redis (Rust), IBM Informix and Cloudflare D1 (HTTP API).
+By default, Tabularis automatically installs the official PostgreSQL plugin. The [driver catalog](https://tabularis.dev/plugins/drivers) shows the current number of installable driver plugins, including PostgreSQL. It combines [Tabularium](https://registry.tabularis.dev) with the [legacy registry](./plugins/registry.json). The table below lists examples.
 
 **Shipped**
 
@@ -166,11 +166,11 @@ PostgreSQL, MySQL/MariaDB and SQLite ship built in. Everything else is a plugin.
 | ----------- | ---------------------------------------------------------------------------- |
 | In progress    | InfluxDB                     |
 | Coming soon    | Snowflake                    |
-| Scoped         | Amazon Redshift, TiDB        |
+| Scoped         | TiDB        |
 | Open           | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> **Shipped** drivers are installable from the [plugin registry](https://tabularis.dev/plugins). Everything else is on the [bounty board](https://tabularis.dev/plugins/bounties): claim one, sponsor one, or [request a database](https://github.com/TabularisDB/tabularis/discussions).
+> **Shipped** drivers are installable from the [plugin registry](https://tabularis.dev/plugins). Driver requests are on the [bounty board](https://tabularis.dev/plugins/bounties): claim one, sponsor one, or [request a database](https://github.com/TabularisDB/tabularis/discussions).
 
 Tabularium also publishes [7 themes](https://tabularis.dev/plugins/themes), [Neon](https://registry.tabularis.dev/plugins/neon) for cloud database management and [Google Gemini](https://registry.tabularis.dev/plugins/gemini) as an AI assistant.
 
@@ -414,7 +414,9 @@ Tabularis includes a built-in **MCP (Model Context Protocol) server** that lets 
 tabularis --mcp
 ```
 
-**One-click setup** for Claude Desktop, Cursor, and Windsurf: open **Settings → MCP Server Integration**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
+**One-click setup** for Claude Desktop, Claude Code, Codex, Cursor, Windsurf and Antigravity: open **MCP Server → Setup**, click **Install Config** next to your client, and restart it. Manual configuration is covered in the wiki.
+
+Reads run without a prompt by default. Writes, schema changes and unrecognized statements require approval in Tabularis. Enable MCP read-only mode globally or per connection to block them.
 
 #### Available tools
 
@@ -426,7 +428,7 @@ Once connected, your AI agent can:
 | `list_databases`   | List all databases available for a connection             |
 | `list_tables`      | List tables in a connection (with optional schema filter) |
 | `describe_table`   | Get full schema: columns, indexes, foreign keys           |
-| `run_query`        | Execute any SQL query and return results                  |
+| `run_query`        | Run SQL under the connection’s permissions and MCP safety settings |
 
 Every tool accepts an optional `output_format` argument. JSON is the default, preserving the existing response format for all clients. You can choose JSON or [TOON](https://toonformat.dev/) as the default under **Settings → MCP Server Integration**; a tool call's `output_format` argument overrides that preference. TOON is especially compact for tabular query results passed to an LLM. MCP transport remains JSON-RPC in either mode; only the text inside the tool result changes.
 
