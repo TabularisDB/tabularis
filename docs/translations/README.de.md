@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis ist ein quelloffener Desktop-SQL-Workspace mit 3 integrierten Datenbanktreibern und 30 veröffentlichten Plugins, darunter DuckDB, ClickHouse, Redis und Firestore. Dank des integrierten MCP-Servers können Claude, Cursor und Devin (vormals Windsurf) dein Schema lesen und Abfragen ausführen, direkt in der App, die du ohnehin schon nutzt.
+Tabularis ist ein quelloffener SQL-Arbeitsbereich für MySQL/MariaDB, SQLite und PostgreSQL. Über Plugins stehen [30+ weitere Treiber](https://tabularis.dev/plugins/drivers) zur Verfügung. Mit dem MCP-Server können KI-Agenten Schemas erkunden und Abfragen ausführen. Schreibzugriffe erfordern standardmäßig eine Freigabe.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -97,14 +97,14 @@ Die Benutzeroberfläche der App ist auf Englisch, Italienisch, Spanisch, Chinesi
 | Plugins in **jeder Sprache** (JSON-RPC über stdio)                             |                  ✅                  |              Java-/Eclipse-Plugins              | JavaScript-Plugins |                 ❌                 |
 | KI-Text-to-SQL mit **lokalen Modellen** (Ollama)                               |                  ✅                  |          Cloud-basierter KI-Assistent           |         ❌         |                 ❌                 |
 | Visual EXPLAIN mit interaktiven Plan-Graphen                                   |                  ✅                  |                       ✅                        |         ❌         |                 ❌                 |
-| Datenbanken ab Werk                                                            | 3 integriert + 30 Treiber-Plugins |                      100+                       |        20+         |                ~10                 |
+| Verfügbare Treiber | MySQL/MariaDB, SQLite, PostgreSQL + [30+ weitere Treiber](https://tabularis.dev/plugins/drivers) |                      100+                       |        20+         |                ~10                 |
 
 > [!NOTE]
 > Vergleich mit Stand Juni 2026; die Funktionen anderer Tools können sich seitdem geändert haben. Wer Dutzende Treiber braucht, ist mit DBeaver besser bedient. Tabularis konzentriert sich darauf, wenige Datenbanken gut zu unterstützen.
 
 ### Datenbankunterstützung
 
-PostgreSQL, MySQL/MariaDB und SQLite sind integriert. Der integrierte PostgreSQL-Treiber ist zugunsten des [PostgreSQL-Plugins](https://github.com/TabularisDB/tabularis-postgresql-plugin) veraltet, das Tabularis automatisch installiert. Alles andere ist ein Plugin. Der aktuelle Stand entspricht der [Treiber- & Plugin-Abdeckung](https://tabularis.dev/plugins/drivers) auf der Website:
+Tabularis installiert das PostgreSQL-Plugin standardmäßig automatisch. Der [Treiberkatalog](https://tabularis.dev/plugins/drivers) zeigt die aktuelle Anzahl installierbarer Plugins. Hier sind einige Beispiele.
 
 **Veröffentlicht**
 
@@ -132,11 +132,11 @@ PostgreSQL, MySQL/MariaDB und SQLite sind integriert. Der integrierte PostgreSQL
 | ------------ | ---------------------------------------------------------------------------- |
 | In Arbeit      | InfluxDB                     |
 | Demnächst      | Snowflake                    |
-| Spezifiziert   | Amazon Redshift, TiDB        |
+| Spezifiziert   | TiDB        |
 | Offen          | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> **Veröffentlichte** Treiber lassen sich aus der [Plugin-Registry](https://tabularis.dev/plugins) installieren. Alles andere steht auf dem [Bounty-Board](https://tabularis.dev/plugins/bounties): übernimm eines, sponsere eines oder [fordere eine Datenbank an](https://github.com/TabularisDB/tabularis/discussions).
+> **Veröffentlichte** Treiber lassen sich aus der [Plugin-Registry](https://tabularis.dev/plugins) installieren. Treiberanfragen stehen auf dem [Bounty-Board](https://tabularis.dev/plugins/bounties): übernimm eines, sponsere eines oder [fordere eine Datenbank an](https://github.com/TabularisDB/tabularis/discussions).
 
 ## Installation
 
@@ -344,8 +344,13 @@ tabularis --mcp
 Unterstützte Clients:
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+Leseabfragen laufen standardmäßig ohne Rückfrage. Schreibzugriffe, Schemaänderungen und unbekannte Anweisungen erfordern eine Freigabe in Tabularis. Der MCP-Schreibschutz kann sie global oder für einzelne Verbindungen sperren.
 
 Verfügbare Tools:
 
@@ -355,7 +360,7 @@ Verfügbare Tools:
 | `list_databases`   | Alle Datenbanken einer Verbindung auflisten                          |
 | `list_tables`      | Tabellen einer Verbindung auflisten (optional nach Schema gefiltert) |
 | `describe_table`   | Vollständiges Schema abrufen: Spalten, Indizes, Fremdschlüssel       |
-| `run_query`        | Beliebige SQL-Abfrage ausführen und Ergebnisse zurückgeben           |
+| `run_query`        | SQL gemäß den Verbindungsrechten und MCP-Einstellungen ausführen |
 
 ## Tech-Stack
 

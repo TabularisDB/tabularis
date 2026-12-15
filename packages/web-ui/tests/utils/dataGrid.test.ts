@@ -3160,6 +3160,7 @@ describe('summarizeSelection', () => {
     it('returns the count for an empty selection', () => {
         expect(summarizeSelection([])).toEqual({
             count: 0,
+            nullCount: 0,
             sum: null,
             average: null,
             minimum: null,
@@ -3170,6 +3171,7 @@ describe('summarizeSelection', () => {
     it('summarizes one numeric cell', () => {
         expect(summarizeSelection([42])).toEqual({
             count: 1,
+            nullCount: 0,
             sum: '42',
             average: '42',
             minimum: '42',
@@ -3212,6 +3214,7 @@ describe('summarizeSelection', () => {
             ),
         ).toEqual({
             count: 5,
+            nullCount: 0,
             sum: '9007199254740996',
             average: '3002399751580332',
             minimum: '0.75',
@@ -3225,6 +3228,7 @@ describe('summarizeSelection', () => {
             summarizeSelection([null, undefined, '', '   ', 'abc', true, false, {}, 4]),
         ).toMatchObject({
             count: 9,
+            nullCount: 1,
             sum: '4',
             average: '4',
             minimum: '4',
@@ -3232,6 +3236,37 @@ describe('summarizeSelection', () => {
         });
         expect(summarizeSelection([null, undefined, 'text', true])).toEqual({
             count: 4,
+            nullCount: 1,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+    });
+
+    it('counts only actual null values', () => {
+        expect(summarizeSelection([null, '', 'NULL', 0])).toEqual({
+            count: 4,
+            nullCount: 1,
+            sum: '0',
+            average: '0',
+            minimum: '0',
+            maximum: '0',
+        });
+    });
+
+    it('keeps the null count for text columns and all-null selections', () => {
+        expect(summarizeSelection(['abc', 'NULL', null], ['TEXT', 'TEXT', 'TEXT'])).toEqual({
+            count: 3,
+            nullCount: 1,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+        expect(summarizeSelection([null, null])).toEqual({
+            count: 2,
+            nullCount: 2,
             sum: null,
             average: null,
             minimum: null,
@@ -3298,6 +3333,7 @@ describe('summarizeSelection', () => {
     it('mixes BigInt, decimal, and exponent values without precision loss', () => {
         expect(summarizeSelection([9007199254740993n, 0.125, '1.25e2', '1e-2'])).toEqual({
             count: 4,
+            nullCount: 0,
             sum: '9007199254741118.135',
             average: '2251799813685279.53375',
             minimum: '0.01',
@@ -3308,6 +3344,7 @@ describe('summarizeSelection', () => {
     it('handles large negative integers and decimal scaling', () => {
         expect(summarizeSelection([-9007199254740993n, '-9007199254740994', 1.5])).toEqual({
             count: 3,
+            nullCount: 0,
             sum: '-18014398509481985.5',
             average: '-6004799503160661.833333333333',
             minimum: '-9007199254740994',

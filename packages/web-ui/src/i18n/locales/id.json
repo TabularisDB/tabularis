@@ -1901,6 +1901,7 @@
     "noData": "Tidak ada data untuk ditampilkan",
     "selectionSummary": "Ringkasan pilihan",
     "selectionCount": "Jumlah",
+    "selectionNullCount": "NULL",
     "selectionSum": "Total",
     "selectionAverage": "Rata-rata",
     "selectionMinimum": "Minimum",

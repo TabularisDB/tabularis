@@ -1850,6 +1850,7 @@
     "noData": "表示するデータがありません",
     "selectionSummary": "選択範囲の概要",
     "selectionCount": "件数",
+    "selectionNullCount": "NULL",
     "selectionSum": "合計",
     "selectionAverage": "平均",
     "selectionMinimum": "最小",

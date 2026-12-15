@@ -1908,6 +1908,7 @@
     "noData": "Nessun dato da visualizzare",
     "selectionSummary": "Riepilogo selezione",
     "selectionCount": "Conteggio",
+    "selectionNullCount": "NULL",
     "selectionSum": "Somma",
     "selectionAverage": "Media",
     "selectionMinimum": "Minimo",

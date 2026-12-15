@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis は、3 つの標準搭載データベースドライバーと、DuckDB、ClickHouse、Redis、Firestore を含む 30 の公開済みプラグインを備えた、オープンソースのデスクトップ SQL ワークスペースです。組み込みの MCP サーバーにより、Claude、Cursor、Devin（旧 Windsurf）が、あなたが普段使っているアプリの中でスキーマを読み取り、クエリを実行できます。
+Tabularis は MySQL/MariaDB、SQLite、PostgreSQL に対応したオープンソースの SQL ワークスペースです。プラグインで[30 種類以上の追加ドライバー](https://tabularis.dev/plugins/drivers)も利用できます。MCP サーバーを通じて、AI エージェントはスキーマの確認やクエリの実行ができます。既定では書き込みに承認が必要です。
 
 <p align="center">
   <b><a href="https://tabularis.dev">ウェブサイト</a></b> ·
@@ -97,14 +97,14 @@ sudo snap install tabularis       # Linux
 | **任意の言語**でプラグイン開発（stdio 経由の JSON-RPC）       |               ✅               |     Java/Eclipse プラグイン      | JavaScript プラグイン |              ❌               |
 | **ローカルモデル**（Ollama）対応の AI テキストから SQL 変換   |               ✅               | クラウドベースの AI アシスタント |          ❌           |              ❌               |
 | インタラクティブなプラングラフ付き Visual EXPLAIN             |               ✅               |                ✅                |          ❌           |              ❌               |
-| 標準対応データベース数                                        | 標準搭載 3 + ドライバープラグイン 30 |               100+               |          20+          |             約 10             |
+| 利用可能なドライバー | MySQL/MariaDB, SQLite, PostgreSQL + [30 種類以上の追加ドライバー](https://tabularis.dev/plugins/drivers) |               100+               |          20+          |             約 10             |
 
 > [!NOTE]
 > 比較は 2026 年 6 月時点のものです。他ツールの機能はその後変わっている可能性があります。数十のドライバーが必要な場合は DBeaver を使ってください。tabularis は、少数のデータベースをしっかりサポートすることに注力しています。
 
 ### 対応データベース
 
-PostgreSQL、MySQL/MariaDB、SQLite は標準搭載されています。標準搭載の PostgreSQL ドライバーは非推奨となり、Tabularis が自動でインストールする [PostgreSQL プラグイン](https://github.com/TabularisDB/tabularis-postgresql-plugin)に置き換えられます。それ以外はすべてプラグインです。以下は、ウェブサイトの[ドライバー＆プラグイン対応状況](https://tabularis.dev/plugins/drivers)に合わせた現在の状況です。
+既定では、Tabularis が PostgreSQL プラグインを自動的にインストールします。インストール可能なプラグインの最新件数は[ドライバーカタログ](https://tabularis.dev/plugins/drivers)で確認できます。以下はその一例です。
 
 **提供中**
 
@@ -132,11 +132,11 @@ PostgreSQL、MySQL/MariaDB、SQLite は標準搭載されています。標準�
 | ------------ | ---------------------------------------------------------------------------- |
 | 開発中            | InfluxDB                     |
 | 近日公開           | Snowflake                    |
-| 計画策定済み         | Amazon Redshift, TiDB        |
+| 計画策定済み         | TiDB        |
 | 募集中            | Etcd, SQL Anywhere |
 
 > [!NOTE]
-> **提供中**のドライバーは[プラグインレジストリ](https://tabularis.dev/plugins)からインストールできます。それ以外は[バウンティボード](https://tabularis.dev/plugins/bounties)に掲載されています。担当として名乗り出るか、スポンサーになるか、[データベースをリクエスト](https://github.com/TabularisDB/tabularis/discussions)してください。
+> **提供中**のドライバーは[プラグインレジストリ](https://tabularis.dev/plugins)からインストールできます。新しいドライバーの開発依頼は[バウンティボード](https://tabularis.dev/plugins/bounties)に掲載されています。担当として名乗り出るか、スポンサーになるか、[データベースをリクエスト](https://github.com/TabularisDB/tabularis/discussions)してください。
 
 ## インストール
 
@@ -344,8 +344,13 @@ tabularis --mcp
 対応クライアント:
 
 - Claude Desktop
+- Claude Code
+- Codex
 - Cursor
 - Windsurf
+- Antigravity
+
+既定では読み取りクエリは確認なしで実行されます。書き込み、スキーマの変更、分類できない文には Tabularis での承認が必要です。MCP の読み取り専用モードを全体または接続ごとに有効にすると、これらの操作を禁止できます。
 
 利用可能なツール:
 
@@ -355,7 +360,7 @@ tabularis --mcp
 | `list_databases`   | 接続内のすべてのデータベースを一覧表示               |
 | `list_tables`      | 接続内のテーブルを一覧表示（スキーマで絞り込み可能） |
 | `describe_table`   | 完全なスキーマを取得: カラム、インデックス、外部キー |
-| `run_query`        | 任意の SQL クエリを実行して結果を返す                |
+| `run_query`        | 接続の権限と MCP の設定に従って SQL を実行 |
 
 ## 技術スタック
 

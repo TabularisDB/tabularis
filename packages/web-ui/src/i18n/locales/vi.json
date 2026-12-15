@@ -1891,6 +1891,7 @@
     "noData": "Không có dữ liệu để hiển thị",
     "selectionSummary": "Tóm tắt lựa chọn",
     "selectionCount": "Số ô",
+    "selectionNullCount": "NULL",
     "selectionSum": "Tổng",
     "selectionAverage": "Trung bình",
     "selectionMinimum": "Tối thiểu",

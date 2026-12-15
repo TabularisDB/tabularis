@@ -1838,6 +1838,7 @@
     "noData": "Нет данных для отображения",
     "selectionSummary": "Итоги выделения",
     "selectionCount": "Количество",
+    "selectionNullCount": "NULL",
     "selectionSum": "Сумма",
     "selectionAverage": "Среднее",
     "selectionMinimum": "Минимум",
