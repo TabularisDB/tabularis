@@ -10,6 +10,7 @@
  */
 
 import type {DriverCapabilities} from '@/types/plugins';
+import type {DecorationResult} from '@/types/pluginDecorations';
 
 /** Subset of the table item props that actually affect its rendered output. */
 export interface TableItemComparableProps {
@@ -32,6 +33,20 @@ export interface TableItemComparableProps {
      * database-only prop change would be silently skipped by memo and the
      * item would keep fetching metadata for the wrong database. */
     database?: string;
+    decoration?: DecorationResult | null;
+}
+
+function areDecorationsEqual(
+    prev?: DecorationResult | null,
+    next?: DecorationResult | null,
+): boolean {
+    if (prev === next) return true;
+    if (!prev || !next) return false;
+    return (
+        prev.secondaryText === next.secondaryText &&
+        prev.badge === next.badge &&
+        prev.tooltip === next.tooltip
+    );
 }
 
 /**
@@ -59,7 +74,8 @@ export function areTableItemPropsEqual(
         prev.canManage === next.canManage &&
         prev.schemaVersion === next.schemaVersion &&
         prev.schema === next.schema &&
-        prev.database === next.database
+        prev.database === next.database &&
+        areDecorationsEqual(prev.decoration, next.decoration)
     );
 }
 

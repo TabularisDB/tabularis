@@ -1,4 +1,5 @@
 import type {ComponentType} from 'react';
+import type {DecorationSlotName} from './decorations';
 
 /**
  * State of one plugin-owned secret in the connection modal
@@ -209,7 +210,7 @@ export interface SlotComponentProps {
  * Manifest-level UI extension declaration (what authors put in the `.tabularium` manifest).
  */
 export interface UIExtensionDeclaration {
-    slot: SlotName;
+    slot: SlotName | DecorationSlotName;
     module: string;
     order?: number;
     driver?: string;

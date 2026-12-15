@@ -535,3 +535,112 @@ async fn expand_ssh_params_for_mcp_honors_ssh_user_override() {
     let expanded_default = expand_ssh_params_for_mcp(&without_override).await.unwrap();
     assert_eq!(expanded_default.ssh_user.as_deref(), Some("profile-user"));
 }
+
+#[tokio::test]
+async fn expand_ssh_params_for_mcp_resolves_jump_chain() {
+    const CHILD_ENV: &str = "TABULARIS_MCP_SSH_JUMP_TEST_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let fixture = tempfile::tempdir().unwrap();
+        let config_dir = fixture.path().join("config");
+        std::fs::create_dir(&config_dir).unwrap();
+        let ssh_connections = json!([
+            {
+                "id": "outer-hop",
+                "name": "Outer Bastion",
+                "host": "outer.example.com",
+                "port": 2201,
+                "user": "outer-user",
+                "auth_type": "password",
+                "password": "outer-secret",
+                "allow_passphrase_prompt": true,
+                "save_in_keychain": false
+            },
+            {
+                "id": "inner-hop",
+                "name": "Inner Bastion",
+                "host": "inner.example.com",
+                "port": 2202,
+                "user": "inner-user",
+                "auth_type": "ssh_key",
+                "key_file": "/tmp/inner_key",
+                "jump_host_id": "outer-hop",
+                "save_in_keychain": false
+            },
+            {
+                "id": "db-gate",
+                "name": "DB Gate",
+                "host": "gate.example.com",
+                "port": 2222,
+                "user": "gate-user",
+                "auth_type": "ssh_key",
+                "key_file": "/tmp/gate_key",
+                "jump_host_id": "inner-hop",
+                "allow_passphrase_prompt": true,
+                "save_in_keychain": false
+            }
+        ]);
+        std::fs::write(
+            config_dir.join("ssh_connections.json"),
+            serde_json::to_vec(&ssh_connections).unwrap(),
+        )
+        .unwrap();
+
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "mcp::tests::expand_ssh_params_for_mcp_resolves_jump_chain",
+                    "--nocapture",
+                ])
+                .env(CHILD_ENV, "1")
+                .env(crate::storage_location::ENV_VAR, &config_dir)
+                .current_dir(&config_dir)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("isolated MCP SSH jump-chain test must finish promptly")
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "isolated MCP SSH jump-chain failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let params = ConnectionParams {
+        driver: "postgres".to_string(),
+        ssh_enabled: Some(true),
+        ssh_connection_id: Some("db-gate".to_string()),
+        ..Default::default()
+    };
+    let expanded = expand_ssh_params_for_mcp(&params).await.unwrap();
+    assert_eq!(expanded.ssh_host.as_deref(), Some("gate.example.com"));
+    assert_eq!(expanded.ssh_allow_passphrase_prompt, Some(false));
+    assert_eq!(expanded.ssh_jump_chain.len(), 2);
+    assert_eq!(expanded.ssh_jump_chain[0].id, "outer-hop");
+    assert_eq!(expanded.ssh_jump_chain[0].host, "outer.example.com");
+    assert_eq!(expanded.ssh_jump_chain[0].port, 2201);
+    assert_eq!(
+        expanded.ssh_jump_chain[0].password.as_deref(),
+        Some("outer-secret")
+    );
+    assert_eq!(
+        expanded.ssh_jump_chain[0].allow_passphrase_prompt,
+        Some(false)
+    );
+    assert_eq!(expanded.ssh_jump_chain[1].id, "inner-hop");
+    assert_eq!(expanded.ssh_jump_chain[1].host, "inner.example.com");
+    assert_eq!(expanded.ssh_jump_chain[1].port, 2202);
+    assert_eq!(
+        expanded.ssh_jump_chain[1].key_file.as_deref(),
+        Some("/tmp/inner_key")
+    );
+    assert_eq!(
+        expanded.ssh_jump_chain[1].allow_passphrase_prompt,
+        Some(false)
+    );
+}
