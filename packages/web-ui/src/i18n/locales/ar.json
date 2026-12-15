@@ -3651,7 +3651,16 @@
     "targetColumnPlaceholder": "اختر الهدف...",
     "skipColumn": "تخطٍّ (بلا استيراد)",
     "createNewColumn": "إنشاء عمود جديد",
-    "typePlaceholder": "النوع"
+    "typePlaceholder": "النوع",
+    "rowMode": "الصفوف الموجودة",
+    "rowModeInsert": "إدراج كل صف (يفشل المفتاح المكرر)",
+    "rowModeUpdate": "تحديث الصفوف التي يوجد مفتاحها وتجاهل الباقي",
+    "rowModeUpsert": "تحديث الصفوف التي يوجد مفتاحها وإدراج الباقي",
+    "rowModeSkip": "إدراج الصفوف الجديدة وتخطي الصفوف التي يوجد مفتاحها",
+    "matchKey": "مطابقة الصفوف حسب",
+    "matchKeyOption": "المفتاح ({{columns}})",
+    "keyNotMapped": "اربط عمود (أعمدة) المفتاح {{columns}} لمطابقة الصفوف",
+    "successByKey": "تم إدراج {{inserted}} وتحديث {{updated}} وتخطي {{skipped}} في \"{{table}}\""
   },
   "aiActivity": {
     "title": "نشاط الذكاء الاصطناعي",
