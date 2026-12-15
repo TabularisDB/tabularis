@@ -44,24 +44,45 @@ export function rowsToCSVWithHeaders(
     return body ? `${header}\n${body}` : header;
 }
 
-export function rowToJSON(row: unknown[], columns: string[]): string {
-    const obj: Record<string, unknown> = {};
-    columns.forEach((col, i) => {
-        obj[col] = row[i] ?? null;
+/** Preserve original labels and make repeat keys unique, like the streaming JSON sinks. */
+export function jsonExportKeys(columns: string[]): string[] {
+    const used = new Set(columns);
+    if (used.size === columns.length) return columns;
+
+    const nextSuffix = new Map<string, number>();
+    return columns.map((column) => {
+        let suffix = nextSuffix.get(column);
+        if (suffix === undefined) {
+            nextSuffix.set(column, 1);
+            return column;
+        }
+
+        let key: string;
+        do {
+            key = `${column}_${suffix++}`;
+        } while (used.has(key));
+        used.add(key);
+        nextSuffix.set(column, suffix);
+        return key;
     });
-    return JSON.stringify(obj);
+}
+
+export function rowToResultObject(columns: string[], row: unknown[]): Record<string, unknown> {
+    // Every label, even __proto__, is an ordinary own JSON key here.
+    const obj: Record<string, unknown> = Object.create(null);
+    columns.forEach((column, index) => {
+        obj[column] = row[index] ?? null;
+    });
+    return obj;
+}
+
+export function rowToJSON(row: unknown[], columns: string[]): string {
+    return JSON.stringify(rowToResultObject(jsonExportKeys(columns), row));
 }
 
 export function rowsToJSON(rows: unknown[][], columns: string[]): string {
-    return JSON.stringify(
-        rows.map((row) => {
-            const obj: Record<string, unknown> = {};
-            columns.forEach((col, i) => {
-                obj[col] = row[i] ?? null;
-            });
-            return obj;
-        }),
-    );
+    const keys = jsonExportKeys(columns);
+    return JSON.stringify(rows.map((row) => rowToResultObject(keys, row)));
 }
 
 export function columnNamesAsLines(columns: string[]): string {
