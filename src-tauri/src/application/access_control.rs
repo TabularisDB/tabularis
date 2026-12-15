@@ -194,8 +194,6 @@ pub struct ConnectionAccessTarget {
 /// In-flight connection-scoped task tracked for epoch-scoped revocation teardown.
 pub struct TrackedTask {
     id: u64,
-    #[allow(dead_code)]
-    session_id: Uuid,
     principal: AuthenticatedPrincipal,
     /// `(connection_id, admitted_epoch)` pairs. `0` until admitted under the
     /// `AccessGrantStore` read lock; then `>= 1` (per-grant epoch for that connection).
@@ -450,7 +448,6 @@ impl AccessGrantStore {
     /// concurrent revocation/narrowing sweep observes it.
     pub fn register_task(
         &self,
-        session_id: Uuid,
         principal: AuthenticatedPrincipal,
         connection_ids: Vec<String>,
         abort_handle: AbortHandle,
@@ -462,7 +459,6 @@ impl AccessGrantStore {
             .collect();
         let task = Arc::new(TrackedTask {
             id,
-            session_id,
             principal,
             connection_epochs,
             cancelled: AtomicBool::new(false),
@@ -782,10 +778,9 @@ impl AccessGrantStore {
         persist_grants_atomically(config_dir, &next_grants)?;
         let mut state = self.inner.state.write().unwrap_or_else(|e| e.into_inner());
         state.grants = next_grants;
-        for key in &pruned_keys {
-            let next_epoch = state.epochs.get(key).copied().unwrap_or(1) + 1;
-            state.epochs.insert(key.clone(), next_epoch);
-        }
+        state
+            .epochs
+            .retain(|k, _| valid_connection_ids.contains(&k.connection_id));
         Ok(pruned_keys.len())
     }
 

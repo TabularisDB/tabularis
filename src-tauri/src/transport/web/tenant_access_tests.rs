@@ -1727,28 +1727,42 @@ async fn adversarial_bypass_regressions_alias_single_db_schema_plugin_ro_transfe
     let (alice_cookie, alice_csrf, _) = harness.sign_in(Some("tenant-a"), "alice").await;
 
     // 2. Single-database schema-less driver: `schema: "reporting"` switches DB on MySQL/MariaDB
-    // even for DatabaseSelection::Single, so it must be denied with 403 tenant_access_denied.
-    let (status, body) = harness
-        .rpc(
-            &alice_cookie,
-            &alice_csrf,
-            Some("tenant-a"),
-            "alice",
-            "execute_query",
-            json!({
-                "connectionId": conn_single_app,
-                "schema": "reporting",
-                "query": "SELECT 1"
-            }),
-        )
-        .await;
-    assert_eq!(status, 403, "{body}");
-    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
-
-    // 3. `execute_plugin_read_only_query` must enforce effective database (both explicit and schema-routed).
+    // even for DatabaseSelection::Single — both alone AND when combined with `database: "app_prod"`.
     for payload in [
-        json!({"connectionId": conn_single_app, "database": "reporting", "query": "SELECT 1"}),
+        json!({
+            "connectionId": conn_single_app,
+            "schema": "reporting",
+            "query": "SELECT 1"
+        }),
+        json!({
+            "connectionId": conn_single_app,
+            "database": "app_prod",
+            "schema": "reporting",
+            "query": "SELECT 1"
+        }),
+    ] {
+        let (status, body) = harness
+            .rpc(
+                &alice_cookie,
+                &alice_csrf,
+                Some("tenant-a"),
+                "alice",
+                "execute_query",
+                payload,
+            )
+            .await;
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
+    }
+
+    // 3. `execute_plugin_read_only_query` ignores `request.database` and runs on the saved default
+    // (or `schema` on schema-less drivers). Passing `database: "app_prod"` on a connection whose
+    // saved default is `reporting` MUST be denied with 403 tenant_access_denied, and passing
+    // `{database: "app_prod", schema: "reporting"}` on `conn_single_app` MUST also be denied.
+    for payload in [
+        json!({"connectionId": conn_reporting_default, "database": "app_prod", "query": "SELECT 1"}),
         json!({"connectionId": conn_single_app, "schema": "reporting", "query": "SELECT 1"}),
+        json!({"connectionId": conn_single_app, "database": "app_prod", "schema": "reporting", "query": "SELECT 1"}),
     ] {
         let (status, body) = harness
             .rpc(
@@ -1763,6 +1777,35 @@ async fn adversarial_bypass_regressions_alias_single_db_schema_plugin_ro_transfe
         assert_eq!(status, 403, "{body}");
         assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
     }
+
+    // 1. Nested database field in `routine_debug` (`command.Preview.target.database`) must be
+    // authorized from the decoded request struct.
+    let (status, body) = harness
+        .rpc(
+            &alice_cookie,
+            &alice_csrf,
+            Some("tenant-a"),
+            "alice",
+            "routine_debug",
+            json!({
+                "connectionId": conn_single_app,
+                "version": 1,
+                "command": {
+                    "action": "preview",
+                    "target": {
+                        "database": "reporting",
+                        "schema": "public",
+                        "name": "sp_test",
+                        "routine_type": "PROCEDURE",
+                        "identity_args": ""
+                    },
+                    "arguments": []
+                }
+            }),
+        )
+        .await;
+    assert_eq!(status, 403, "routine_debug target.database: {body}");
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED);
 
     // 1. Alias field injection: clipboard import with ignored `req.database: "app_prod"` on a
     // connection whose saved default is `reporting` must NOT bypass allowed_databases.
@@ -1824,6 +1867,64 @@ async fn adversarial_bypass_regressions_alias_single_db_schema_plugin_ro_transfe
                         "targetConnectionId": conn_single_app,
                         "targetDatabase": "app_prod",
                         "tables": []
+                    }
+                }))
+                .unwrap(),
+            ),
+            Some(sid),
+            AuthorizationLevel::Sensitive,
+            Some(alice.clone()),
+        )
+        .await;
+    assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
+    let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED, "{body}");
+
+    let resp = dispatcher
+        .dispatch_with_principal(
+            "export_table_to_sql",
+            super::rpc::RequestId("export-nested-db".into()),
+            &json_headers,
+            axum::body::Bytes::from(
+                serde_json::to_vec(&json!({
+                    "connectionId": conn_single_app,
+                    "options": {
+                        "table": "users",
+                        "content": "structure_and_data",
+                        "schema": null,
+                        "database": "reporting"
+                    }
+                }))
+                .unwrap(),
+            ),
+            Some(sid),
+            AuthorizationLevel::Sensitive,
+            Some(alice.clone()),
+        )
+        .await;
+    assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
+    let body_bytes = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert_eq!(body["error"]["code"], TENANT_ACCESS_DENIED, "{body}");
+
+    let resp = dispatcher
+        .dispatch_with_principal(
+            "import_table_from_sql",
+            super::rpc::RequestId("import-nested-db".into()),
+            &json_headers,
+            axum::body::Bytes::from(
+                serde_json::to_vec(&json!({
+                    "connectionId": conn_single_app,
+                    "uploadToken": "tok",
+                    "options": {
+                        "ifExists": "fail",
+                        "schema": null,
+                        "database": "reporting"
                     }
                 }))
                 .unwrap(),

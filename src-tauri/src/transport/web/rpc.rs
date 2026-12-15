@@ -1922,7 +1922,7 @@ impl RpcDispatcher {
                     let Some(grant_store) = self.application.access_grants() else {
                         return tenant_denial(request_id.0);
                     };
-                    let Some(sid) = session_id else {
+                    let Some(_sid) = session_id else {
                         return tenant_denial(request_id.0);
                     };
                     let conn_ids: Vec<String> =
@@ -2007,12 +2007,8 @@ impl RpcDispatcher {
                         }
                         outcome
                     });
-                    let registration = grant_store.register_task(
-                        sid,
-                        principal,
-                        conn_ids,
-                        join_handle.abort_handle(),
-                    );
+                    let registration =
+                        grant_store.register_task(principal, conn_ids, join_handle.abort_handle());
                     let _ = ready_tx.send(registration);
                     let abort_on_timeout = join_handle.abort_handle();
                     match tokio::time::timeout(deadline, join_handle).await {
@@ -2020,9 +2016,15 @@ impl RpcDispatcher {
                         Ok(Err(join_err)) if join_err.is_cancelled() => {
                             Ok(Err(InvocationError::TenantAccessDenied))
                         }
-                        Ok(Err(join_err)) => Ok(Err(InvocationError::Application(
-                            ApplicationError::new(format!("RPC task failed: {join_err}")),
-                        ))),
+                        Ok(Err(join_err)) => {
+                            log::error!(
+                                "Tenant-scoped RPC task panicked (request_id={}): {join_err}",
+                                request_id.0
+                            );
+                            Ok(Err(InvocationError::Application(ApplicationError::new(
+                                "Internal RPC execution error",
+                            ))))
+                        }
                         Err(elapsed) => {
                             abort_on_timeout.abort();
                             Err(elapsed)

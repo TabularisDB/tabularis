@@ -3,21 +3,28 @@
 //! Mirrors `rpc_managed_policy.rs`: every `RpcCommand` variant (and every
 //! sub-enum variant) is matched explicitly with no wildcard arm so adding a new
 //! command without deciding its tenant behavior fails compilation.
+//!
+//! Connection-scoped commands are authorized directly from the decoded typed
+//! application command (using the exact same decoders `rpc.rs` dispatches with),
+//! so the policy always inspects the exact `connection_id`, `database`, and
+//! `schema` fields the handler will pass to the driver.
 
 use super::host_commands::{HostSettingsRpcCommand, ThemeRpcCommand, UiStateRpcCommand};
 use super::{
-    AiRpcCommand, ConnectionFilesRpcCommand, ConnectionRpcCommand, DatabaseObjectRpcCommand,
-    DatabaseTransferRpcCommand, GenericExportRpcCommand, InvocationError, McpHostRpcCommand,
-    MetadataRpcCommand, NotebookRpcCommand, OperationalRpcCommand, PersistenceRpcCommand,
-    PluginRpcCommand, ProductivityRpcCommand, QueryRpcCommand, RecordRpcCommand, RpcCommand,
-    TunnelRpcCommand, WriteUnlockRpcCommand,
+    AiRpcCommand, CancelQueryRequest, ConnectionFilesRpcCommand, ConnectionRpcCommand,
+    DatabaseObjectRpcCommand, DatabaseTransferRpcCommand, GenericExportRpcCommand, InvocationError,
+    McpHostRpcCommand, MetadataRpcCommand, NotebookRpcCommand, OperationalRpcCommand,
+    PersistenceRpcCommand, PluginRpcCommand, ProductivityRpcCommand, QueryRpcCommand,
+    RecordRpcCommand, RpcCommand, TunnelRpcCommand, WriteUnlockRpcCommand,
 };
 use crate::application::{
-    AccessGrantStore, ApplicationApi, ApplicationRequestContext, AuthenticatedPrincipal,
-    ConnectionAccessTarget, DatabaseCheck,
+    connections::ConnectionCommand, database_objects::DatabaseObjectCommand,
+    database_transfers::DatabaseTransferCommand, generic_exports::GenericExportCommand,
+    metadata::MetadataCommand, queries::QueryCommand, records::RecordCommand, ApplicationApi,
+    ApplicationRequestContext, ConnectionAccessTarget, DatabaseCheck,
 };
 use crate::models::ConnectionParams;
-use serde_json::Value;
+use crate::routine_debug::DebugCommand;
 
 /// How `--access-scope tenant` classifies an RPC command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,32 +33,25 @@ pub(super) enum TenantAccess {
     AllowSession,
     /// Catalogue query filtered in `application/connections.rs` by `context.principal`.
     CatalogueFiltered,
-    /// Requires a grant covering every referenced connection ID and its effective database.
-    ConnectionScoped(TargetShape),
+    /// Decoded into its typed application command and authorized against `AccessGrantStore`.
+    ConnectionScoped(ScopeKind),
     /// Shared instance-wide store or privileged/unscoped operation: denied fail-closed in M1.
     DenyFailClosed,
 }
 
-/// How to extract `(connection_id, explicit_database, explicit_schema)` from the JSON body.
+/// High-level scope kind for `ConnectionScoped` commands (used for documentation and tests;
+/// actual target extraction always matches the decoded typed application command).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum TargetShape {
-    /// Top-level `connectionId` (with optional `database` / `schema`).
-    Standard,
-    /// Top-level `id` (e.g. `get_connection_by_id`), connection-level grant check only.
-    ConnectionIdField,
-    /// `OpenSavedConnection` / `RegisterActiveConnection` / `DisconnectConnection` / `CancelQuery` / `GetAvailableDatabases`:
-    /// connection-level grant check (effective database checked only if explicitly provided).
+pub(super) enum ScopeKind {
+    /// Checks connection membership + resolved effective database(s).
+    DatabaseScoped,
+    /// Server-level or connection-lifecycle command that checks connection membership only.
     ConnectionOnly,
-    /// Nested `req.connection_id` (with optional `req.database` / `req.schema`) for clipboard/xlsx imports.
-    NestedReq,
-    /// Two-endpoint table transfer: `request.sourceConnectionId` + `request.targetConnectionId`.
-    TableTransfer,
-    /// Job-id-only cancel commands (`cancel_dump`, `cancel_import`, `cancel_export`, `cancel_table_transfer`, `cancel_table_import`, `cancel_transactional_batch`).
-    /// These operate on session-owned jobs; allowed for authenticated principals.
+    /// Session-owned job/preview command with no connection ID.
     SessionJobOnly,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct RawTarget {
     connection_id: String,
     explicit_database: Option<String>,
@@ -59,12 +59,36 @@ struct RawTarget {
     require_effective_database: bool,
 }
 
+impl RawTarget {
+    fn connection_only(connection_id: String) -> Self {
+        Self {
+            connection_id,
+            explicit_database: None,
+            explicit_schema: None,
+            require_effective_database: false,
+        }
+    }
+
+    fn database_scoped(
+        connection_id: String,
+        explicit_database: Option<String>,
+        explicit_schema: Option<String>,
+    ) -> Self {
+        Self {
+            connection_id,
+            explicit_database,
+            explicit_schema,
+            require_effective_database: true,
+        }
+    }
+}
+
 /// Every command has an explicit entry. No catch-all `_` arms are permitted.
 pub(super) fn access(command: RpcCommand) -> TenantAccess {
     match command {
         RpcCommand::IsDebugMode => TenantAccess::AllowSession,
         RpcCommand::GetConnections => TenantAccess::CatalogueFiltered,
-        RpcCommand::CancelQuery => TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly),
+        RpcCommand::CancelQuery => TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly),
         // Host filesystem / local SQLite / server file browser commands are LocalAdmin-only
         // and never permitted in tenant mode.
         RpcCommand::ListServerDirectory
@@ -152,13 +176,11 @@ fn connection_access(cmd: ConnectionRpcCommand) -> TenantAccess {
         | ConnectionRpcCommand::GetConnectionGroups
         | ConnectionRpcCommand::ListConnectionTags
         | ConnectionRpcCommand::GetActiveConnections => TenantAccess::CatalogueFiltered,
-        ConnectionRpcCommand::GetConnectionById => {
-            TenantAccess::ConnectionScoped(TargetShape::ConnectionIdField)
-        }
-        ConnectionRpcCommand::OpenSavedConnection
+        ConnectionRpcCommand::GetConnectionById
+        | ConnectionRpcCommand::OpenSavedConnection
         | ConnectionRpcCommand::RegisterActiveConnection
         | ConnectionRpcCommand::DisconnectConnection => {
-            TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly)
+            TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
         }
         ConnectionRpcCommand::SetSelectedDatabases
         | ConnectionRpcCommand::SaveConnection
@@ -211,23 +233,21 @@ fn database_transfer_access(cmd: DatabaseTransferRpcCommand) -> TenantAccess {
     match cmd {
         DatabaseTransferRpcCommand::GetTableTransferCapabilities => TenantAccess::AllowSession,
         DatabaseTransferRpcCommand::Capabilities
-        | DatabaseTransferRpcCommand::PreviewTableImport => {
-            TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly)
+        | DatabaseTransferRpcCommand::PreviewTableImport
+        | DatabaseTransferRpcCommand::CancelDump
+        | DatabaseTransferRpcCommand::CancelImport
+        | DatabaseTransferRpcCommand::CancelTableImport => {
+            TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
         }
         DatabaseTransferRpcCommand::Dump
         | DatabaseTransferRpcCommand::Import
-        | DatabaseTransferRpcCommand::ImportTable => {
-            TenantAccess::ConnectionScoped(TargetShape::Standard)
-        }
-        DatabaseTransferRpcCommand::PlanTableTransfer
+        | DatabaseTransferRpcCommand::ImportTable
+        | DatabaseTransferRpcCommand::PlanTableTransfer
         | DatabaseTransferRpcCommand::RunTableTransfer => {
-            TenantAccess::ConnectionScoped(TargetShape::TableTransfer)
+            TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
         }
-        DatabaseTransferRpcCommand::CancelDump
-        | DatabaseTransferRpcCommand::CancelImport
-        | DatabaseTransferRpcCommand::CancelTableTransfer
-        | DatabaseTransferRpcCommand::CancelTableImport => {
-            TenantAccess::ConnectionScoped(TargetShape::SessionJobOnly)
+        DatabaseTransferRpcCommand::CancelTableTransfer => {
+            TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
         }
     }
 }
@@ -235,10 +255,13 @@ fn database_transfer_access(cmd: DatabaseTransferRpcCommand) -> TenantAccess {
 fn generic_export_access(cmd: GenericExportRpcCommand) -> TenantAccess {
     match cmd {
         GenericExportRpcCommand::ExportQuery | GenericExportRpcCommand::ExportTable => {
-            TenantAccess::ConnectionScoped(TargetShape::Standard)
+            TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
         }
-        GenericExportRpcCommand::CancelExport | GenericExportRpcCommand::ExportRowsToXlsx => {
-            TenantAccess::ConnectionScoped(TargetShape::SessionJobOnly)
+        GenericExportRpcCommand::CancelExport => {
+            TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
+        }
+        GenericExportRpcCommand::ExportRowsToXlsx => {
+            TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
         }
         GenericExportRpcCommand::ExportAiActivityJson
         | GenericExportRpcCommand::ExportAiActivityCsv
@@ -278,7 +301,7 @@ fn ai_access(cmd: AiRpcCommand) -> TenantAccess {
 fn metadata_access(cmd: MetadataRpcCommand) -> TenantAccess {
     match cmd {
         MetadataRpcCommand::GetConnectionMetadata | MetadataRpcCommand::GetAvailableDatabases => {
-            TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly)
+            TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
         }
         MetadataRpcCommand::GetSchemas
         | MetadataRpcCommand::GetTables
@@ -294,7 +317,7 @@ fn metadata_access(cmd: MetadataRpcCommand) -> TenantAccess {
         | MetadataRpcCommand::GetRoutines
         | MetadataRpcCommand::GetTriggers
         | MetadataRpcCommand::GetSchemaSnapshot => {
-            TenantAccess::ConnectionScoped(TargetShape::Standard)
+            TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
         }
         // Schema preferences are persisted in shared instance storage; fail closed in M1.
         MetadataRpcCommand::GetSelectedSchemas
@@ -306,19 +329,30 @@ fn metadata_access(cmd: MetadataRpcCommand) -> TenantAccess {
 
 fn database_object_access(cmd: DatabaseObjectRpcCommand) -> TenantAccess {
     match cmd {
-        DatabaseObjectRpcCommand::ExecuteClipboardImport
-        | DatabaseObjectRpcCommand::ExecuteXlsxImport => {
-            TenantAccess::ConnectionScoped(TargetShape::NestedReq)
-        }
+        DatabaseObjectRpcCommand::GetDataTypes => TenantAccess::AllowSession,
         DatabaseObjectRpcCommand::PreviewXlsxImport => {
-            TenantAccess::ConnectionScoped(TargetShape::SessionJobOnly)
+            TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly)
+        }
+        // Server-level reads/actions that take only a connection ID (no database override).
+        DatabaseObjectRpcCommand::MapInferredColumnTypes
+        | DatabaseObjectRpcCommand::GetDbPrivilegeCatalog
+        | DatabaseObjectRpcCommand::GetDbUsers
+        | DatabaseObjectRpcCommand::GetDbUserGrants
+        | DatabaseObjectRpcCommand::GetDbUserPrivileges
+        | DatabaseObjectRpcCommand::CreateDbUser
+        | DatabaseObjectRpcCommand::DropDbUser
+        | DatabaseObjectRpcCommand::SetDbUserPassword
+        | DatabaseObjectRpcCommand::ListServerSessions
+        | DatabaseObjectRpcCommand::CancelServerSession
+        | DatabaseObjectRpcCommand::TerminateServerSession => {
+            TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
         }
         DatabaseObjectRpcCommand::RoutineDebug
         | DatabaseObjectRpcCommand::GetTableQueryTemplate
         | DatabaseObjectRpcCommand::GetColumnStats
         | DatabaseObjectRpcCommand::GetDropTableSql
-        | DatabaseObjectRpcCommand::GetDataTypes
-        | DatabaseObjectRpcCommand::MapInferredColumnTypes
+        | DatabaseObjectRpcCommand::ExecuteClipboardImport
+        | DatabaseObjectRpcCommand::ExecuteXlsxImport
         | DatabaseObjectRpcCommand::GetViewDefinition
         | DatabaseObjectRpcCommand::CreateView
         | DatabaseObjectRpcCommand::AlterView
@@ -340,29 +374,18 @@ fn database_object_access(cmd: DatabaseObjectRpcCommand) -> TenantAccess {
         | DatabaseObjectRpcCommand::GetCreateForeignKeySql
         | DatabaseObjectRpcCommand::DropIndex
         | DatabaseObjectRpcCommand::DropForeignKey
-        | DatabaseObjectRpcCommand::GetDbPrivilegeCatalog
-        | DatabaseObjectRpcCommand::GetDbUsers
-        | DatabaseObjectRpcCommand::GetDbUserGrants
-        | DatabaseObjectRpcCommand::GetDbUserPrivileges
-        | DatabaseObjectRpcCommand::CreateDbUser
-        | DatabaseObjectRpcCommand::DropDbUser
-        | DatabaseObjectRpcCommand::SetDbUserPassword
-        | DatabaseObjectRpcCommand::ApplyDbUserPrivileges
-        | DatabaseObjectRpcCommand::ListServerSessions
-        | DatabaseObjectRpcCommand::CancelServerSession
-        | DatabaseObjectRpcCommand::TerminateServerSession => {
-            TenantAccess::ConnectionScoped(TargetShape::Standard)
+        | DatabaseObjectRpcCommand::ApplyDbUserPrivileges => {
+            TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
         }
     }
 }
 
 fn query_access(cmd: QueryRpcCommand) -> TenantAccess {
     match cmd {
-        QueryRpcCommand::ReleaseSession => {
-            TenantAccess::ConnectionScoped(TargetShape::ConnectionOnly)
-        }
-        QueryRpcCommand::CancelTransactionalBatch => {
-            TenantAccess::ConnectionScoped(TargetShape::SessionJobOnly)
+        QueryRpcCommand::ReleaseSession
+        | QueryRpcCommand::GetServerNow
+        | QueryRpcCommand::CancelTransactionalBatch => {
+            TenantAccess::ConnectionScoped(ScopeKind::ConnectionOnly)
         }
         QueryRpcCommand::Execute
         | QueryRpcCommand::PluginReadOnly
@@ -370,9 +393,10 @@ fn query_access(cmd: QueryRpcCommand) -> TenantAccess {
         | QueryRpcCommand::ExecuteTransactionalBatch
         | QueryRpcCommand::Count
         | QueryRpcCommand::Explain
-        | QueryRpcCommand::GetServerNow
         | QueryRpcCommand::PreviewDml
-        | QueryRpcCommand::DeleteImpact => TenantAccess::ConnectionScoped(TargetShape::Standard),
+        | QueryRpcCommand::DeleteImpact => {
+            TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped)
+        }
     }
 }
 
@@ -381,7 +405,7 @@ fn record_access(cmd: RecordRpcCommand) -> TenantAccess {
         RecordRpcCommand::Delete
         | RecordRpcCommand::Update
         | RecordRpcCommand::Insert
-        | RecordRpcCommand::FetchBlob => TenantAccess::ConnectionScoped(TargetShape::Standard),
+        | RecordRpcCommand::FetchBlob => TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped),
         RecordRpcCommand::DetectBlobMime | RecordRpcCommand::DetectMimeType => {
             TenantAccess::AllowSession
         }
@@ -526,30 +550,29 @@ fn write_unlock_access(cmd: WriteUnlockRpcCommand) -> TenantAccess {
     }
 }
 
-/// Resolve all connection-scoped authorization targets for an incoming RPC.
+/// Resolve all connection-scoped authorization targets by decoding the exact
+/// typed application command that `rpc.rs` will execute.
+///
 /// Returns `Ok(None)` when the command is allowed without connection-level targets
-/// (`AllowSession`, `CatalogueFiltered`, or `SessionJobOnly`), `Ok(Some(targets))`
-/// when connection-scoped admission/result checks must run, or `Err(TenantAccessDenied)`.
+/// (`AllowSession`, `CatalogueFiltered`, `SessionJobOnly`, or an optional connection
+/// ID that was omitted), `Ok(Some(targets))` when admission/result checks must run,
+/// or `Err(TenantAccessDenied)` / `Err(InvalidPayload)`.
 pub(super) async fn resolve_targets(
     application: &dyn ApplicationApi,
     command: RpcCommand,
     context: &ApplicationRequestContext,
     body: &[u8],
 ) -> Result<Option<Vec<ConnectionAccessTarget>>, InvocationError> {
-    let shape = match access(command) {
+    match access(command) {
         TenantAccess::AllowSession | TenantAccess::CatalogueFiltered => return Ok(None),
         TenantAccess::DenyFailClosed => return Err(InvocationError::TenantAccessDenied),
-        TenantAccess::ConnectionScoped(TargetShape::SessionJobOnly) => return Ok(None),
-        TenantAccess::ConnectionScoped(shape) => shape,
-    };
-
-    if body.is_empty() {
-        return Err(InvocationError::TenantAccessDenied);
+        TenantAccess::ConnectionScoped(ScopeKind::SessionJobOnly) => return Ok(None),
+        TenantAccess::ConnectionScoped(ScopeKind::DatabaseScoped | ScopeKind::ConnectionOnly) => {}
     }
-    let payload: Value = super::decode_payload(body).map_err(InvocationError::InvalidPayload)?;
-    let raw_targets = extract_raw_targets(shape, &payload)?;
+
+    let raw_targets = decode_raw_targets(command, context, body)?;
     if raw_targets.is_empty() {
-        return Err(InvocationError::TenantAccessDenied);
+        return Ok(None);
     }
 
     let mut resolved = Vec::with_capacity(raw_targets.len());
@@ -563,166 +586,585 @@ pub(super) async fn resolve_targets(
         let Some(params) = params else {
             return Err(InvocationError::TenantAccessDenied);
         };
-        let database_check = if raw.require_effective_database || raw.explicit_database.is_some() {
-            DatabaseCheck::EffectiveDatabase(
-                resolve_effective_database(
-                    &params,
-                    raw.explicit_database.as_deref(),
-                    raw.explicit_schema.as_deref(),
-                )
-                .await,
+        if raw.require_effective_database {
+            let effective_dbs = resolve_effective_databases(
+                &params,
+                raw.explicit_database.as_deref(),
+                raw.explicit_schema.as_deref(),
             )
+            .await;
+            for effective_db in effective_dbs {
+                resolved.push(ConnectionAccessTarget {
+                    connection_id: raw.connection_id.clone(),
+                    database_check: DatabaseCheck::EffectiveDatabase(effective_db),
+                });
+            }
         } else {
-            DatabaseCheck::ConnectionOnly
-        };
-        resolved.push(ConnectionAccessTarget {
-            connection_id: raw.connection_id,
-            database_check,
-        });
+            resolved.push(ConnectionAccessTarget {
+                connection_id: raw.connection_id,
+                database_check: DatabaseCheck::ConnectionOnly,
+            });
+        }
     }
 
     Ok(Some(resolved))
 }
 
-/// Fast synchronous pre-check used only when no `AccessGrantStore` task admission is active
-/// (e.g. unit tests); full dispatch uses `AccessGrantStore::admit_task` + `check_result`.
-#[cfg(test)]
-pub(super) fn authorize_targets(
-    grants: &AccessGrantStore,
-    principal: &AuthenticatedPrincipal,
-    targets: &[ConnectionAccessTarget],
-) -> Result<(), InvocationError> {
-    if grants.authorize_all(principal, targets) {
-        Ok(())
-    } else {
-        Err(InvocationError::TenantAccessDenied)
-    }
-}
-
-fn extract_raw_targets(
-    shape: TargetShape,
-    payload: &Value,
+fn decode_raw_targets(
+    command: RpcCommand,
+    context: &ApplicationRequestContext,
+    body: &[u8],
 ) -> Result<Vec<RawTarget>, InvocationError> {
-    // Field names MUST match the exact serde field names deserialized by the
-    // RPC handler structs (no alias lists), so an unknown/ignored alias key
-    // can never satisfy authorization while the handler falls back to another DB.
-    match shape {
-        TargetShape::Standard => {
-            let Some(connection_id) = string_field(payload, "connectionId") else {
-                return Err(InvocationError::TenantAccessDenied);
-            };
-            let explicit_database = string_field(payload, "database");
-            let explicit_schema = string_field(payload, "schema");
-            Ok(vec![RawTarget {
-                connection_id,
-                explicit_database,
-                explicit_schema,
-                require_effective_database: true,
-            }])
+    match command {
+        RpcCommand::CancelQuery => {
+            let req: CancelQueryRequest =
+                super::decode_payload(body).map_err(InvocationError::InvalidPayload)?;
+            Ok(vec![RawTarget::connection_only(req.connection_id)])
         }
-        TargetShape::ConnectionIdField => {
-            let Some(connection_id) = string_field(payload, "id") else {
-                return Err(InvocationError::TenantAccessDenied);
-            };
-            Ok(vec![RawTarget {
-                connection_id,
-                explicit_database: None,
-                explicit_schema: None,
-                require_effective_database: false,
-            }])
+        RpcCommand::Connection(cmd) => {
+            let decoded = super::decode_connection_command(
+                cmd,
+                context.session_id,
+                context.authorization,
+                body,
+            )
+            .map_err(InvocationError::InvalidPayload)?;
+            match decoded {
+                ConnectionCommand::GetConnectionById { id } => {
+                    Ok(vec![RawTarget::connection_only(id)])
+                }
+                ConnectionCommand::OpenSavedConnection { connection_id }
+                | ConnectionCommand::RegisterActiveConnection { connection_id }
+                | ConnectionCommand::DisconnectConnection { connection_id } => {
+                    Ok(vec![RawTarget::connection_only(connection_id)])
+                }
+                _ => Err(InvocationError::TenantAccessDenied),
+            }
         }
-        TargetShape::ConnectionOnly => {
-            let Some(connection_id) = string_field(payload, "connectionId") else {
-                return Err(InvocationError::TenantAccessDenied);
-            };
-            let explicit_database = string_field(payload, "database");
-            Ok(vec![RawTarget {
-                connection_id,
-                explicit_database,
-                explicit_schema: None,
-                require_effective_database: false,
-            }])
+        RpcCommand::Query(cmd) => {
+            let decoded =
+                super::decode_query_command(cmd, body).map_err(InvocationError::InvalidPayload)?;
+            Ok(match decoded {
+                QueryCommand::ReleaseSession { connection_id, .. }
+                | QueryCommand::GetServerNow { connection_id }
+                | QueryCommand::CancelTransactionalBatch { connection_id, .. } => {
+                    vec![RawTarget::connection_only(connection_id)]
+                }
+                // `PluginReadOnly` does not accept a database override in its handler
+                // (`queries.rs` calls `driver_and_params(runtime, None, &id, None)`),
+                // so `explicit_database` is always `None`.
+                QueryCommand::PluginReadOnly {
+                    connection_id,
+                    schema,
+                    ..
+                } => vec![RawTarget::database_scoped(connection_id, None, schema)],
+                QueryCommand::Execute {
+                    connection_id,
+                    database,
+                    schema,
+                    ..
+                }
+                | QueryCommand::ExecuteBatch {
+                    connection_id,
+                    database,
+                    schema,
+                    ..
+                }
+                | QueryCommand::ExecuteTransactionalBatch {
+                    connection_id,
+                    database,
+                    schema,
+                    ..
+                }
+                | QueryCommand::Count {
+                    connection_id,
+                    database,
+                    schema,
+                    ..
+                }
+                | QueryCommand::Explain {
+                    connection_id,
+                    database,
+                    schema,
+                    ..
+                }
+                | QueryCommand::PreviewDml {
+                    connection_id,
+                    database,
+                    schema,
+                    ..
+                } => vec![RawTarget::database_scoped(connection_id, database, schema)],
+                QueryCommand::DeleteImpact { request } => vec![RawTarget::database_scoped(
+                    request.connection_id,
+                    request.database,
+                    request.schema,
+                )],
+            })
         }
-        TargetShape::NestedReq => {
-            // `ClipboardImportRequest` and `ExecuteXlsxImportRequest` use
-            // snake_case `connection_id` and `schema` and have no `database` field.
-            let req = &payload["req"];
-            let Some(connection_id) = string_field(req, "connection_id") else {
-                return Err(InvocationError::TenantAccessDenied);
-            };
-            let explicit_schema = string_field(req, "schema");
-            Ok(vec![RawTarget {
-                connection_id,
-                explicit_database: None,
-                explicit_schema,
-                require_effective_database: true,
-            }])
+        RpcCommand::Metadata(cmd) => {
+            let decoded = super::decode_metadata_command(cmd, body)
+                .map_err(InvocationError::InvalidPayload)?;
+            Ok(match decoded {
+                MetadataCommand::GetConnectionMetadata { connection_id }
+                | MetadataCommand::GetAvailableDatabases { connection_id } => {
+                    vec![RawTarget::connection_only(connection_id)]
+                }
+                MetadataCommand::GetSchemas {
+                    connection_id,
+                    database,
+                } => vec![RawTarget::database_scoped(connection_id, database, None)],
+                MetadataCommand::GetTables {
+                    connection_id,
+                    schema,
+                    database,
+                }
+                | MetadataCommand::GetColumns {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | MetadataCommand::GetApproximateRowCount {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | MetadataCommand::GetForeignKeys {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | MetadataCommand::GetIndexes {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | MetadataCommand::GetViews {
+                    connection_id,
+                    schema,
+                    database,
+                }
+                | MetadataCommand::GetViewColumns {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | MetadataCommand::GetMaterializedViews {
+                    connection_id,
+                    schema,
+                    database,
+                }
+                | MetadataCommand::GetMaterializedViewColumns {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | MetadataCommand::GetMaterializedViewDefinition {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | MetadataCommand::GetRoutines {
+                    connection_id,
+                    schema,
+                    database,
+                }
+                | MetadataCommand::GetTriggers {
+                    connection_id,
+                    schema,
+                    database,
+                }
+                | MetadataCommand::GetSchemaSnapshot {
+                    connection_id,
+                    schema,
+                    database,
+                } => vec![RawTarget::database_scoped(connection_id, database, schema)],
+                MetadataCommand::GetSelectedSchemas { .. }
+                | MetadataCommand::SetSelectedSchemas { .. }
+                | MetadataCommand::GetSchemaPreference { .. }
+                | MetadataCommand::SetSchemaPreference { .. } => {
+                    return Err(InvocationError::TenantAccessDenied)
+                }
+            })
         }
-        TargetShape::TableTransfer => {
-            // `TableTransferRequest` uses `#[serde(rename_all = "camelCase")]`.
-            let req = &payload["request"];
-            let Some(source_id) = string_field(req, "sourceConnectionId") else {
-                return Err(InvocationError::TenantAccessDenied);
-            };
-            let Some(target_id) = string_field(req, "targetConnectionId") else {
-                return Err(InvocationError::TenantAccessDenied);
-            };
-            Ok(vec![
-                RawTarget {
-                    connection_id: source_id,
-                    explicit_database: string_field(req, "sourceDatabase"),
-                    explicit_schema: string_field(req, "sourceSchema"),
-                    require_effective_database: true,
+        RpcCommand::Record(cmd) => {
+            let decoded =
+                super::decode_record_command(cmd, body).map_err(InvocationError::InvalidPayload)?;
+            Ok(match decoded {
+                RecordCommand::Delete {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | RecordCommand::Update {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | RecordCommand::Insert {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | RecordCommand::FetchBlob {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                } => vec![RawTarget::database_scoped(connection_id, database, schema)],
+                RecordCommand::DetectBlobMime { .. } | RecordCommand::DetectMimeType { .. } => {
+                    Vec::new()
+                }
+            })
+        }
+        RpcCommand::DatabaseObject(cmd) => {
+            let decoded = super::decode_database_object_command(cmd, body)
+                .map_err(InvocationError::InvalidPayload)?;
+            Ok(match decoded {
+                DatabaseObjectCommand::GetDataTypes { .. }
+                | DatabaseObjectCommand::PreviewXlsxImport { .. } => Vec::new(),
+                DatabaseObjectCommand::MapInferredColumnTypes { connection_id, .. } => {
+                    connection_id
+                        .into_iter()
+                        .map(RawTarget::connection_only)
+                        .collect()
+                }
+                DatabaseObjectCommand::RoutineDebug {
+                    connection_id,
+                    command: debug_cmd,
+                    ..
+                } => match debug_cmd {
+                    DebugCommand::Preview { target, .. } => vec![RawTarget::database_scoped(
+                        connection_id,
+                        Some(target.database),
+                        Some(target.schema),
+                    )],
+                    _ => vec![RawTarget::connection_only(connection_id)],
                 },
-                RawTarget {
-                    connection_id: target_id,
-                    explicit_database: string_field(req, "targetDatabase"),
-                    explicit_schema: string_field(req, "targetSchema"),
-                    require_effective_database: true,
-                },
-            ])
+                DatabaseObjectCommand::GetTableQueryTemplate {
+                    connection_id,
+                    request,
+                    database,
+                } => vec![RawTarget::database_scoped(
+                    connection_id,
+                    database,
+                    request.schema,
+                )],
+                DatabaseObjectCommand::GetColumnStats {
+                    connection_id,
+                    request,
+                    database,
+                } => vec![RawTarget::database_scoped(
+                    connection_id,
+                    database,
+                    request.schema,
+                )],
+                DatabaseObjectCommand::ExecuteClipboardImport { req } => {
+                    vec![RawTarget::database_scoped(
+                        req.connection_id,
+                        None,
+                        req.schema,
+                    )]
+                }
+                DatabaseObjectCommand::ExecuteXlsxImport { req, .. } => {
+                    vec![RawTarget::database_scoped(
+                        req.connection_id,
+                        None,
+                        req.schema,
+                    )]
+                }
+                DatabaseObjectCommand::BuildRoutineCallSql {
+                    connection_id,
+                    schema,
+                    ..
+                } => vec![RawTarget::database_scoped(connection_id, None, schema)],
+                DatabaseObjectCommand::GetDbPrivilegeCatalog { connection_id }
+                | DatabaseObjectCommand::GetDbUsers { connection_id }
+                | DatabaseObjectCommand::GetDbUserGrants { connection_id, .. }
+                | DatabaseObjectCommand::GetDbUserPrivileges { connection_id, .. }
+                | DatabaseObjectCommand::CreateDbUser { connection_id, .. }
+                | DatabaseObjectCommand::DropDbUser { connection_id, .. }
+                | DatabaseObjectCommand::SetDbUserPassword { connection_id, .. }
+                | DatabaseObjectCommand::ListServerSessions { connection_id }
+                | DatabaseObjectCommand::CancelServerSession { connection_id, .. }
+                | DatabaseObjectCommand::TerminateServerSession { connection_id, .. } => {
+                    vec![RawTarget::connection_only(connection_id)]
+                }
+                DatabaseObjectCommand::GetDropTableSql {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetViewDefinition {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::CreateView {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::AlterView {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::DropView {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::RefreshMaterializedView {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetRoutineParameters {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetRoutineDefinition {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetRoutineCreateTemplate {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetRoutineEditScript {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::DropRoutine {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetTriggerDefinition {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::CreateTrigger {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::DropTrigger {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetCreateTableSql {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetAddColumnSql {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetAlterColumnSql {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetCreateIndexSql {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::GetCreateForeignKeySql {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::DropIndex {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::DropForeignKey {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                }
+                | DatabaseObjectCommand::ApplyDbUserPrivileges {
+                    connection_id,
+                    schema,
+                    database,
+                    ..
+                } => vec![RawTarget::database_scoped(connection_id, database, schema)],
+            })
         }
-        TargetShape::SessionJobOnly => Ok(Vec::new()),
+        RpcCommand::GenericExport(cmd) => {
+            let decoded = super::decode_generic_export_command(cmd, body)
+                .map_err(InvocationError::InvalidPayload)?;
+            Ok(match decoded {
+                GenericExportCommand::ExportQuery {
+                    connection_id,
+                    database,
+                    ..
+                } => vec![RawTarget::database_scoped(connection_id, database, None)],
+                GenericExportCommand::ExportTable {
+                    connection_id,
+                    options,
+                } => vec![RawTarget::database_scoped(
+                    connection_id,
+                    options.database,
+                    options.schema,
+                )],
+                GenericExportCommand::CancelExport { connection_id } => {
+                    vec![RawTarget::connection_only(connection_id)]
+                }
+                GenericExportCommand::ExportRowsToXlsx { .. } => Vec::new(),
+                GenericExportCommand::ExportAiActivityJson
+                | GenericExportCommand::ExportAiActivityCsv
+                | GenericExportCommand::ExportAiSessionAsNotebook { .. }
+                | GenericExportCommand::ExportLogs => {
+                    return Err(InvocationError::TenantAccessDenied)
+                }
+            })
+        }
+        RpcCommand::DatabaseTransfer(cmd) => {
+            let decoded = super::decode_database_transfer_command(cmd, body)
+                .map_err(InvocationError::InvalidPayload)?;
+            Ok(match decoded {
+                DatabaseTransferCommand::Capabilities { connection_id }
+                | DatabaseTransferCommand::PreviewTableImport { connection_id, .. }
+                | DatabaseTransferCommand::CancelDump { connection_id }
+                | DatabaseTransferCommand::CancelImport { connection_id }
+                | DatabaseTransferCommand::CancelTableImport { connection_id } => {
+                    vec![RawTarget::connection_only(connection_id)]
+                }
+                DatabaseTransferCommand::Dump {
+                    connection_id,
+                    database,
+                    schema,
+                    ..
+                }
+                | DatabaseTransferCommand::Import {
+                    connection_id,
+                    database,
+                    schema,
+                    ..
+                } => vec![RawTarget::database_scoped(connection_id, database, schema)],
+                DatabaseTransferCommand::ImportTable {
+                    connection_id,
+                    options,
+                    ..
+                } => vec![RawTarget::database_scoped(
+                    connection_id,
+                    options.database,
+                    options.schema,
+                )],
+                DatabaseTransferCommand::PlanTableTransfer { request }
+                | DatabaseTransferCommand::RunTableTransfer { request } => vec![
+                    RawTarget::database_scoped(
+                        request.source_connection_id,
+                        request.source_database,
+                        request.source_schema,
+                    ),
+                    RawTarget::database_scoped(
+                        request.target_connection_id,
+                        request.target_database,
+                        request.target_schema,
+                    ),
+                ],
+                DatabaseTransferCommand::GetTableTransferCapabilities
+                | DatabaseTransferCommand::CancelTableTransfer { .. } => Vec::new(),
+            })
+        }
+        _ => Err(InvocationError::TenantAccessDenied),
     }
 }
 
-fn string_field(value: &Value, name: &str) -> Option<String> {
-    let text = value.get(name)?.as_str()?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
-/// Resolve the effective database that the driver or plugin will actually receive:
-/// 1. Explicit non-empty `database` override,
-/// 2. Schema-based routing on schema-less drivers (`capabilities.schemas == false`),
-///    including built-in MySQL/MariaDB on single-database connections and schema-less
-///    multi-database plugins, where `schema` selects the target database,
-/// 3. The saved connection's primary/default database.
-pub(super) async fn resolve_effective_database(
+/// Resolve every effective database that the driver or plugin could target:
+/// - On schema-less drivers (`!capabilities.schemas`, e.g. built-in MySQL/MariaDB or
+///   schema-less multi-database plugins), `schema` switches the database even on
+///   single-database connections and even when `database` is also supplied. Therefore,
+///   when both `explicit_database` and `explicit_schema` are non-empty, BOTH must be
+///   authorized.
+/// - On schema-ful drivers (`capabilities.schemas`), `schema` is a schema within the
+///   target database, so only `explicit_database` (or the saved connection default) is checked.
+pub(super) async fn resolve_effective_databases(
     params: &ConnectionParams,
     explicit_database: Option<&str>,
     explicit_schema: Option<&str>,
-) -> Option<String> {
-    if let Some(db) = explicit_database.map(str::trim).filter(|s| !s.is_empty()) {
-        return Some(db.to_string());
-    }
-    if let Some(schema) = explicit_schema.map(str::trim).filter(|s| !s.is_empty()) {
-        let is_schemaless = crate::drivers::registry::get_driver(&params.driver)
-            .await
-            .is_some_and(|driver| !driver.manifest().capabilities.schemas);
-        if is_schemaless {
-            return Some(schema.to_string());
+) -> Vec<Option<String>> {
+    let db = explicit_database
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let schema = explicit_schema
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let is_schemaless = crate::drivers::registry::get_driver(&params.driver)
+        .await
+        .is_some_and(|driver| !driver.manifest().capabilities.schemas);
+
+    if is_schemaless {
+        let mut targets = Vec::new();
+        if let Some(d) = db {
+            targets.push(Some(d));
         }
+        if let Some(s) = schema {
+            if !targets
+                .iter()
+                .any(|existing| existing.as_deref() == Some(s.as_str()))
+            {
+                targets.push(Some(s));
+            }
+        }
+        if !targets.is_empty() {
+            return targets;
+        }
+    } else if let Some(d) = db {
+        return vec![Some(d)];
     }
+
     let primary = params.database.primary().trim();
     if primary.is_empty() {
-        None
+        vec![None]
     } else {
-        Some(primary.to_string())
+        vec![Some(primary.to_string())]
     }
 }
 
