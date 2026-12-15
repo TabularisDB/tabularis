@@ -1725,6 +1725,14 @@ async fn routes_query_execution_commands_through_the_shared_application_api() {
                 "sql": "UPDATE orders SET status = 'paid' WHERE id = 1"
             }),
         ),
+        (
+            "preview_delete_impact",
+            serde_json::json!({
+                "connectionId": "connection-1",
+                "table": "orders",
+                "rows": [{"id": 1}]
+            }),
+        ),
     ];
 
     for (command, payload) in commands {
