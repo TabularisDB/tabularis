@@ -2354,6 +2354,8 @@
       "saveSnapshot": "Snapshot speichern",
       "snapshotNamePlaceholder": "Snapshot-Namen eingeben (z. B. Vor Index)...",
       "noSnapshots": "Noch keine Plan-Snapshots gespeichert.",
+      "snapshotSearchPlaceholder": "Snapshots nach Namen durchsuchen…",
+      "noMatchingSnapshots": "Keine Snapshots entsprechen deiner Suche.",
       "activeBaseline": "Aktive Baseline",
       "setAsBaseline": "Vergleichen",
       "isBaseline": "Ausgewählt",

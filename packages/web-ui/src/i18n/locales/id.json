@@ -2417,6 +2417,8 @@
       "saveSnapshot": "Simpan Snapshot",
       "snapshotNamePlaceholder": "Masukkan nama snapshot (mis. Sebelum indeks)...",
       "noSnapshots": "Belum ada snapshot rencana yang disimpan.",
+      "snapshotSearchPlaceholder": "Cari snapshot berdasarkan nama…",
+      "noMatchingSnapshots": "Tidak ada snapshot yang cocok dengan pencarian Anda.",
       "activeBaseline": "Baseline Aktif",
       "setAsBaseline": "Bandingkan",
       "isBaseline": "Dipilih",

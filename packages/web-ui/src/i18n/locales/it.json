@@ -2415,6 +2415,8 @@
       "saveSnapshot": "Salva istantanea",
       "snapshotNamePlaceholder": "Nome istantanea (es. Prima dell'indice)...",
       "noSnapshots": "Nessuna istantanea salvata finora.",
+      "snapshotSearchPlaceholder": "Cerca snapshot per nome…",
+      "noMatchingSnapshots": "Nessuna istantanea corrisponde alla ricerca.",
       "activeBaseline": "Linea base attiva",
       "setAsBaseline": "Confronta",
       "isBaseline": "Selezionato",

@@ -2321,6 +2321,8 @@
       "saveSnapshot": "保存快照",
       "snapshotNamePlaceholder": "输入快照名称（例如：创建索引前）...",
       "noSnapshots": "暂无已保存的计划快照。",
+      "snapshotSearchPlaceholder": "按名称搜索快照…",
+      "noMatchingSnapshots": "没有符合搜索条件的快照。",
       "activeBaseline": "当前基线",
       "setAsBaseline": "对比",
       "isBaseline": "已选基线",

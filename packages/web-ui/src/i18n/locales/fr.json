@@ -2388,6 +2388,8 @@
       "saveSnapshot": "Enregistrer l'instantané",
       "snapshotNamePlaceholder": "Nom de l'instantané (ex. Avant index)...",
       "noSnapshots": "Aucun instantané enregistré pour le moment.",
+      "snapshotSearchPlaceholder": "Rechercher des instantanés par nom…",
+      "noMatchingSnapshots": "Aucun instantané ne correspond à votre recherche.",
       "activeBaseline": "Référence active",
       "setAsBaseline": "Comparer",
       "isBaseline": "Sélectionné",

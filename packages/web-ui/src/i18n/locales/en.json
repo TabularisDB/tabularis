@@ -2425,6 +2425,8 @@
       "saveSnapshot": "Save Snapshot",
       "snapshotNamePlaceholder": "Enter snapshot name (e.g. Before index)...",
       "noSnapshots": "No plan snapshots saved yet.",
+      "snapshotSearchPlaceholder": "Search snapshots by name…",
+      "noMatchingSnapshots": "No snapshots match your search.",
       "activeBaseline": "Active Baseline",
       "setAsBaseline": "Compare",
       "isBaseline": "Selected",

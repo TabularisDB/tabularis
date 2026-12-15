@@ -2396,6 +2396,8 @@
             "saveSnapshot": "儲存快照",
             "snapshotNamePlaceholder": "輸入快照名稱（例如：建立索引前）...",
             "noSnapshots": "尚無已儲存的計畫快照。",
+            "snapshotSearchPlaceholder": "依名稱搜尋快照…",
+            "noMatchingSnapshots": "沒有符合搜尋條件的快照。",
             "activeBaseline": "目前基準",
             "setAsBaseline": "比對",
             "isBaseline": "已選基準",

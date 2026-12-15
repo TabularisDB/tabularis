@@ -2494,6 +2494,8 @@
       "saveSnapshot": "حفظ اللقطة",
       "snapshotNamePlaceholder": "أدخل اسم اللقطة (مثل: قبل الفهرس)...",
       "noSnapshots": "لم تُحفظ أي لقطات للخطة بعد.",
+      "snapshotSearchPlaceholder": "ابحث في اللقطات حسب الاسم…",
+      "noMatchingSnapshots": "لا توجد لقطات تطابق بحثك.",
       "activeBaseline": "خط الأساس النشط",
       "setAsBaseline": "مقارنة",
       "isBaseline": "محدد",

@@ -2406,6 +2406,8 @@
       "saveSnapshot": "Salvar instantâneo",
       "snapshotNamePlaceholder": "Nome do instantâneo (ex.: Antes do índice)...",
       "noSnapshots": "Nenhum instantâneo salvo ainda.",
+      "snapshotSearchPlaceholder": "Buscar snapshots por nome…",
+      "noMatchingSnapshots": "Nenhum snapshot corresponde à sua busca.",
       "activeBaseline": "Linha de base ativa",
       "setAsBaseline": "Comparar",
       "isBaseline": "Selecionado",
