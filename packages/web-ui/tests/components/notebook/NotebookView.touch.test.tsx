@@ -23,6 +23,11 @@ import {
 } from '@/utils/notebookStore';
 import {createScratchDatabase} from './scratchDatabase';
 
+// These tests mount whole notebooks (two of them in a split) and walk them with
+// the keyboard, so a single test takes 2-5 s on an idle machine. The default
+// 5 s limit made them fail at random on loaded CI runners.
+vi.setConfig({testTimeout: 30_000});
+
 const client = vi.hoisted(() => ({call: vi.fn(), callUnmigrated: vi.fn()}));
 vi.mock('lucide-react', () => vi.importActual('lucide-react'));
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => client}));
