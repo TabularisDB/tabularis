@@ -1343,6 +1343,8 @@
       "title": "Phím tắt",
       "searchPlaceholder": "Tìm hành động hoặc phím tắt",
       "noMatches": "Không có phím tắt nào khớp với tìm kiếm.",
+      "customizedOnly": "Chỉ phím tắt đã tùy chỉnh",
+      "noCustomizedMatches": "Không có phím tắt đã tùy chỉnh nào khớp với bộ lọc hiện tại.",
       "customized": "đã tùy chỉnh",
       "categories": {
         "editor": "Trình soạn thảo",

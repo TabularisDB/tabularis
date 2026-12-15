@@ -1242,6 +1242,8 @@
       "title": "키보드 단축키",
       "searchPlaceholder": "작업 또는 단축키 검색",
       "noMatches": "검색과 일치하는 단축키가 없습니다.",
+      "customizedOnly": "변경한 단축키만 보기",
+      "noCustomizedMatches": "조건에 맞는 변경된 단축키가 없습니다.",
       "customized": "사용자 지정됨",
       "categories": {
         "editor": "에디터",
