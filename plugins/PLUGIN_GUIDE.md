@@ -652,6 +652,8 @@ Add an optional `ui_extensions` array to your manifest:
 | `editor.workspace.content` | Full-height main editor workspace | `pluginId`, `workspaceId`, `connectionId`, `driver`, `schema`, `connectionName?` | Provider-owned service UI; only the owning plugin renders |
 | `explorer.services` | Scrollable Explorer Structure body, before schema/tree sections | `connectionId`, `connectionName`, `driver`, `schema` | Native provider service rows opening main tabs |
 | `explorer.connection.actions` | Connection explorer, below its header | `connectionId`, `connectionName`, `driver`, `schema` | Connection-specific service tools |
+| `explorer.view.context-menu.items` | Below built-in actions on an Explorer view | `connectionId`, `driver`, `schema`, `database`, `objectName`, `objectType: "view"`, `onClose` | Diagram a view without loading its rows |
+| `explorer.table.context-menu.items` | Below built-in actions on an Explorer table | `connectionId`, `driver`, `schema`, `database`, `objectName`, `objectType: "table"`, `onClose` | Inspect table metadata |
 | `sidebar.footer.actions` | Narrow navigation icon rail footer (icon-sized controls) | `connectionId`, `driver` | Status indicators, quick actions |
 | `settings.plugin.actions` | Per-plugin actions in Settings modal | `targetPluginId` | Diagnostics, re-auth buttons |
 | `settings.plugin.before_settings` | Content above plugin settings form | `targetPluginId` | OAuth panels, status banners |
@@ -659,6 +661,30 @@ Add an optional `ui_extensions` array to your manifest:
 | `connection-modal.setup` | Add Connection after choosing the driver; General when editing | `driver`, `connectionId`, `isEditing`, `onConnectionCreated`, `onClose` | Provider-owned login and connection import; only the selected driver plugin renders. Requires runtime API `0.4.1` |
 | `connection-modal.connection_content` | Inside the connection form | `driver`, `database`, `connectionName`, `onDatabaseChange` | Custom connection fields; the callback is bridged over host RPC |
 | `connection-modal.extra_fields` | Below host/port in the connection form | `driver`, `extra`, `setExtraField`, `credentialFieldsHidden`, `setCredentialFieldsHidden`, `secretFields`, `setSecretField` | Plugin-specific connection fields (e.g. AWS region), including values stored per connection in the OS keychain. `setCredentialFieldsHidden(true)` hides and clears the host username/password inputs for drivers that authenticate without a login; while hidden the host also ignores the login of an imported connection string and drops the stored password on save. These callbacks are host RPC methods; callback functions are not cloned into the guest context. |
+
+### Explorer object menus
+
+To add an action to MySQL views, include this entry in `ui_extensions`.
+
+```json
+{
+  "slot": "explorer.view.context-menu.items",
+  "module": "ui/dist/index.js",
+  "driver": "mysql"
+}
+```
+
+Omit `driver` to support all drivers. Register the table slot separately to
+support tables. Materialized views have a separate menu and receive neither slot.
+
+The context identifies the clicked object even when another schema or database
+is active. `objectName` is unqualified. In a flat multi-database tree, both
+`schema` and `database` hold the database name. In a nested tree they identify
+the schema and its parent database separately. Missing qualifiers are `null`.
+The host sets `database` to `null` for file and folder drivers, and while driver capabilities are unavailable, to keep local paths private.
+
+Call `context.onClose()` when the action finishes. Closing the menu unmounts
+the plugin frame, so keep it open while displaying a plugin modal.
 
 ### Provider-owned connection setup
 
@@ -1397,10 +1423,10 @@ A name does not identify a routine in every dialect. Where yours overloads, add
 ```
 
 Tabularis labels the sidebar and palette entries with it, so overloads are
-distinguishable, and sends it back as `identity_args` on the two reads below and
-on the optional `get_routine_edit_script` and `drop_routine` management RPCs, so
-each one acts on the routine the user clicked. Without it, every read takes the
-first match and the reader cannot tell which one they got.
+distinguishable, and sends it back as `identity_args` on the two reads below
+and on the optional `build_routine_call_sql`, `get_routine_edit_script` and
+`drop_routine` management RPCs, so each one acts on the routine the user
+clicked. Without it, a read may take the first match.
 
 Three rules, because the field is a key and not a label:
 
@@ -1573,7 +1599,7 @@ Execute a SQL query and return results.
 ```json
 {
   "params": ConnectionParams,
-  "query": "SELECT * FROM users",
+  "query": "SELECT * FROM users u",
   "limit": 100,
   "page": 1,
   "schema": null
@@ -1592,12 +1618,26 @@ Execute a SQL query and return results.
   "affected_rows": 0,
   "truncated": false,
   "pagination": { "page": 1, "page_size": 100, "total_rows": 1, "has_more": false },
+  "column_sources": [
+    { "schema": "public", "table": "users", "column": "id", "table_alias": "u" },
+    { "schema": "public", "table": "users", "column": "name", "table_alias": "u" },
+    null
+  ],
   "server_time_ms": 10.5,
   "fetch_time_ms": 1.2
 }
 ```
 
-`columns`, `rows` and `affected_rows` are required. `truncated` defaults to `false`, and `pagination` and the timing fields are optional. Report `truncated: true` when the query produced more rows than you returned, so the caller sees the cut-off instead of a complete-looking result.
+`columns`, `rows` and `affected_rows` are required. `truncated` defaults to `false`, and `pagination`, `column_sources` and the timing fields are optional. Report `truncated: true` when the query produced more rows than you returned, so the caller sees the cut-off instead of a complete-looking result.
+
+**`column_sources` (optional)** tells the host where each result column comes from, so it can make columns of a join editable per table. It is an array aligned with `columns` (same length, same order):
+
+| Entry | Meaning |
+|-------|---------|
+| `{ "schema"?, "table", "column", "table_alias"? }` | The column is read straight from `table.column`. `column` is the original column name, not the output label (`SELECT id AS order_id` reports `id`). `schema` is omitted for engines without schemas; `table_alias` is only set if the driver knows the alias the table has in the query, which lets the host tell the two sides of a self-join apart. Non-SQL plugins can use `table` for a collection and `column` for a field. |
+| `null` | An expression or computed column (`a + b`, `COUNT(*)`, a literal), or a column whose origin the driver could not determine (for example metadata that is not valid UTF-8). It stays read-only. |
+
+If the field is missing the origin of every column is unknown and the result stays read-only, exactly as before, so existing plugins keep working without changes. You only report origins. For now the host only passes this field through; it does not make anything editable yet. Per-column editability will be added in a separate change, where the host will decide what is editable: it will fetch the primary keys itself, check that each reported column exists in that table, and write through the normal `update_record` RPC. Report only what the engine tells you; a wrong origin would let the host write to the wrong table, so use `null` or omit the field when unsure.
 
 ---
 
@@ -1975,6 +2015,8 @@ Return foreign keys for all tables at once.
 
 **Result:** `{ "users": [ /* FKs */ ], "orders": [ /* FKs */ ] }`
 
+> **Delete impact preview:** Before rows are deleted from the data grid, Tabularis calls this method for the table's schema and, for a driver with `schemas`, for every schema `get_schemas` lists (a table in another schema can reference the table), finds the foreign keys that reference the table, and counts the referencing rows with `SELECT COUNT(*)` queries sent through `execute_read_only_query` (cascades are followed up to 3 levels). This runs only for drivers with a `sql_dialect`, and only when the references carry `on_delete` (`CASCADE`, `SET NULL`, `SET DEFAULT`, `RESTRICT` or `NO ACTION`). If this method returns an error for the table's own schema, or no reference reports `on_delete`, the delete goes on without the preview, as before; an error for another schema, or from `get_schemas`, makes the preview say that references from there were not counted. Table and schema names are compared exactly, except with `sql_dialect: "sqlite"`, where ASCII case is ignored as SQLite does. Identifiers are quoted with `identifier_quote` and values are written as escaped SQL literals.
+
 ---
 
 ### Table Query Templates
@@ -2288,6 +2330,21 @@ The dialog fills both columns from the existing column, so an unchanged default 
 
 ---
 
+#### `build_routine_call_sql`
+
+Optional. Returns a routine invocation script for the editor without running
+it. A `-32601` falls back to the host's generic call syntax.
+
+**Params:** `{ "params": ConnectionParams, "schema": string | null, "routine_name": string, "routine_type": "PROCEDURE" | "FUNCTION", "args": [{ "name": string, "mode": string, "value": string | null, "is_raw": bool }], "identity_args"?: string }`
+
+`params` is scoped to the selected database. If `identity_args` is present,
+use the selected routine's signature to disambiguate invocation, for example
+with casts to types looked up in the database catalog.
+
+**Result:** A SQL string.
+
+---
+
 #### `routine_create_template`
 
 Optional. Returns the editor template for a new routine. A `-32601` falls back
@@ -2418,8 +2475,15 @@ all other errors stop the operation. Built-in drivers default to that path.
 Connection parameters are supplied directly before metadata specialization, so
 new database creation does not first require a successful attachment to that target.
 Desktop file paths come from the native chooser; browser requests still use opaque
-session-owned upload/download tokens. ZIP imports pass the extracted SQL file
-while retaining its cleanup guard. No browser client supplies a server file path.
+session-owned upload/download tokens. ZIP imports pass the extracted SQL file while
+retaining its cleanup guard. A gzip (`.sql.gz`) import is extracted the same way only for
+a plugin that returns `get_database_sql_capabilities`; a gzip-compressed file matching
+its `native_backup.extension` is passed as-is. The `.zip` check comes first, before
+capabilities are consulted: a file named `.zip` is always extracted, so a plugin that
+declares `zip` as its `native_backup.extension` still receives the extracted SQL file.
+For a plugin without those capabilities, `import_database_sql` is not called for gzip
+input: the host decompresses it while running the statements one by one through
+`execute_query`. No browser client supplies a server file path.
 
 Whole-file import/export RPCs do not inherit the ordinary 120-second plugin
 timeout. Explicit global or per-plugin call timeouts still apply, including

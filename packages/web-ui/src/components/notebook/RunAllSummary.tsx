@@ -47,9 +47,9 @@ export function RunAllSummary({result, cells, onDismiss, onScrollToCell}: RunAll
     };
 
     return (
-        <div className={`mx-4 mb-3 rounded-lg border ${style}`}>
+        <div className={`mx-4 mb-3 rounded-lg border wrap-anywhere ${style}`}>
             <div className="flex items-center justify-between px-3 py-2">
-                <div role="status" className="flex items-center gap-2 text-xs">
+                <div role="status" className="flex flex-wrap min-w-0 items-center gap-2 text-xs">
                     <Icon size={14} aria-hidden="true" />
                     <span>
                         {t(

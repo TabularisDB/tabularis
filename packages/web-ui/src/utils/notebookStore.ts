@@ -21,7 +21,7 @@ function notifyNotebooksChanged(): void {
 // Module-level session cache
 const cache = new Map<string, NotebookState>();
 const pendingLoads = new Map<string, Promise<NotebookState>>();
-const evicting = new Map<string, Promise<void>>();
+const evicting = new Map<string, ReturnType<typeof flushSave>>();
 const pendingSaves = new Map<string, Promise<void>>();
 const pendingDeletes = new Map<string, Promise<void>>();
 const stateListeners = new Map<string, Set<() => void>>();
@@ -33,7 +33,9 @@ const titleCache = new Map<string, string>();
 // notebook is created or loaded and read back from here for autosaves.
 const connectionIdCache = new Map<string, string>();
 const clientCache = new Map<string, TypedCommandCaller>();
-const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+// A dirty notebook without a timer has exhausted its autosave attempt. Keep
+// it eligible for a final flush without polling an unavailable backend.
+const saveTimers = new Map<string, ReturnType<typeof setTimeout> | undefined>();
 
 function generateNotebookId(): string {
     return `nb_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 9)}`;
@@ -54,14 +56,14 @@ function serializeForDisk(notebookId: string, state: NotebookState): string {
     return JSON.stringify(notebook, null, 2);
 }
 
-/** Persist a notebook, or skip (with a warning) if its connection is unknown. */
-function persist(notebookId: string, content: string): Promise<void> {
-    if (pendingDeletes.has(notebookId)) return Promise.resolve();
+/** Only acknowledge a completed write. Deletion suspends all new saves. */
+async function persist(notebookId: string, content: string): Promise<boolean> {
+    if (pendingDeletes.has(notebookId)) return false;
     const connectionId = connectionIdCache.get(notebookId);
     const client = clientCache.get(notebookId);
     if (!connectionId || !client) {
         console.error(`Cannot save notebook ${notebookId}: unknown connection or client`);
-        return Promise.resolve();
+        return false;
     }
     // Autosave, close, and reopen can all write the same file. Start each RPC
     // after its predecessor settles, including when that predecessor failed.
@@ -71,22 +73,38 @@ function persist(notebookId: string, content: string): Promise<void> {
         if (pendingSaves.get(notebookId) === pending) pendingSaves.delete(notebookId);
     });
     pendingSaves.set(notebookId, pending);
-    return pending;
+    await pending;
+    return true;
 }
 
-/** Flush a single pending save immediately. */
-async function flushSave(notebookId: string): Promise<void> {
+/** Flush immediately. Returns false if skipped, rejects on a failed write. */
+export async function flushSave(notebookId: string): Promise<boolean> {
     const timer = saveTimers.get(notebookId);
-    if (timer) {
-        clearTimeout(timer);
-        saveTimers.delete(notebookId);
-    }
-
+    clearTimeout(timer);
+    // A second flush can inherit the first one's pending edit while it is in flight.
+    const dirty = saveTimers.delete(notebookId) || pendingSaves.has(notebookId);
     const state = cache.get(notebookId);
-    if (!state) return;
+    if (!state) return false;
 
-    const content = serializeForDisk(notebookId, state);
-    await persist(notebookId, content);
+    let saved = false;
+    try {
+        saved = await persist(notebookId, serializeForDisk(notebookId, state));
+        return saved;
+    } finally {
+        // Restore only the debounce we consumed. A newer edit, queued save or
+        // deletion owns its own lifecycle and must not be overwritten.
+        if (
+            !saved &&
+            dirty &&
+            cache.has(notebookId) &&
+            !pendingDeletes.has(notebookId) &&
+            !pendingSaves.has(notebookId) &&
+            !saveTimers.has(notebookId)
+        ) {
+            if (timer !== undefined) scheduleSave(notebookId);
+            else saveTimers.set(notebookId, undefined);
+        }
+    }
 }
 
 /** Schedule a debounced save for a notebook. */
@@ -95,11 +113,8 @@ function scheduleSave(notebookId: string): void {
     if (existing) clearTimeout(existing);
 
     const timer = setTimeout(() => {
-        saveTimers.delete(notebookId);
-        const state = cache.get(notebookId);
-        if (!state) return;
-        const content = serializeForDisk(notebookId, state);
-        persist(notebookId, content).catch((e) =>
+        saveTimers.set(notebookId, undefined);
+        flushSave(notebookId).catch((e) =>
             console.error(`Failed to auto-save notebook ${notebookId}:`, e),
         );
     }, SAVE_DEBOUNCE_MS);

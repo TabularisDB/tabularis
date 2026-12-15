@@ -4,6 +4,7 @@ import {Loader2, Sparkles} from 'lucide-react';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {useSettings} from '@/hooks/useSettings';
 import {getAiExplanationLanguage} from '@/i18n/language';
+import {AiMarkdown} from '@/components/ui/AiMarkdown';
 import type {ExplainPlan} from '@tabularis/explain';
 
 interface ExplainAiAnalysisProps {
@@ -89,8 +90,8 @@ export function ExplainAiAnalysis({plan}: ExplainAiAnalysisProps) {
                         <Sparkles size={14} />
                         {t('editor.visualExplain.aiAnalysisTitle')}
                     </div>
-                    <div className="text-secondary leading-relaxed whitespace-pre-wrap text-sm">
-                        {analysis}
+                    <div className="text-secondary leading-relaxed text-sm break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+                        <AiMarkdown text={analysis} />
                     </div>
                 </div>
             ) : null}

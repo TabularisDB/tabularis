@@ -1,8 +1,8 @@
 use super::build_mysql_pk_where;
 use super::helpers::{
     inline_str_placeholders, mysql_bytes_literal, mysql_column_types, mysql_spatial_column_type,
-    mysql_spatial_srid_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup,
-    mysql_string_literal, mysql_supports_srs_lookup, SpatialSrsLookup, qualified_name,
+    mysql_spatial_srid_type, mysql_spatial_srs_ids, mysql_spatial_srs_lookup, mysql_string_literal,
+    mysql_supports_srs_lookup, qualified_name, SpatialSrsLookup,
 };
 use super::{is_text_protocol_stmt, push_mysql_update_value, MysqlDriver, TextProto};
 use crate::drivers::driver_trait::DatabaseDriver;
@@ -271,7 +271,9 @@ fn spaced_definer_view_with_routine_words_in_body_is_not_text_protocol() {
 }
 
 mod column_default_sql_tests {
-    use super::super::helpers::{mysql_default_sql, mysql_on_update, mysql_server_flags};
+    use super::super::helpers::{
+        mysql_default_sql, mysql_on_update, mysql_server_flags, sql_mode_has_no_backslash_escapes,
+    };
 
     fn mysql(raw: Option<&str>, extra: &str, data_type: &str) -> Option<String> {
         mysql_default_sql(raw, extra, data_type, false, false)
@@ -455,6 +457,24 @@ mod column_default_sql_tests {
             ),
             (true, true)
         );
+    }
+
+    #[test]
+    fn sql_mode_has_no_backslash_escapes_matches_exact_token_only() {
+        assert!(!sql_mode_has_no_backslash_escapes(""));
+        assert!(!sql_mode_has_no_backslash_escapes(
+            "NO_BACKSLASH_ESCAPES_SUFFIX"
+        ));
+        assert!(!sql_mode_has_no_backslash_escapes(
+            "STRICT_TRANS_TABLES,PREFIX_NO_BACKSLASH_ESCAPES"
+        ));
+        assert!(sql_mode_has_no_backslash_escapes("no_backslash_escapes"));
+        assert!(sql_mode_has_no_backslash_escapes(
+            "  No_Backslash_Escapes  "
+        ));
+        assert!(sql_mode_has_no_backslash_escapes(
+            "ONLY_FULL_GROUP_BY, NO_BACKSLASH_ESCAPES ,STRICT_ALL_TABLES"
+        ));
     }
 }
 
@@ -1433,7 +1453,10 @@ mod spatial_srid_tests {
             Some("point SRID unknown".to_string())
         );
         // A column that is not spatial has no reference system.
-        assert_eq!(mysql_spatial_column_type("varchar(255)", "v", &lookup), None);
+        assert_eq!(
+            mysql_spatial_column_type("varchar(255)", "v", &lookup),
+            None
+        );
     }
 
     #[test]
@@ -1644,5 +1667,131 @@ mod alter_column_with_unknown_srid_tests {
             sql,
             vec!["ALTER TABLE `t` CHANGE `p` `q` point SRID 4326 NULL".to_string()]
         );
+    }
+}
+
+mod column_sources {
+    use super::super::multi_result::{column_source_from_mysql, ResultSetCollector};
+    use crate::models::ColumnSource;
+    use serde_json::json;
+    use sqlx::mysql::MySqlColumnSource;
+
+    fn src(schema: &str, table: &str, alias: &str, column: &str) -> MySqlColumnSource {
+        MySqlColumnSource {
+            schema: schema.into(),
+            table: table.into(),
+            table_alias: alias.into(),
+            column: column.into(),
+        }
+    }
+
+    #[test]
+    fn maps_schema_table_alias_and_original_column() {
+        let got = column_source_from_mysql(&src("shop", "orders", "o", "id"));
+        assert_eq!(
+            got,
+            ColumnSource {
+                schema: Some("shop".into()),
+                table: "orders".into(),
+                column: "id".into(),
+                table_alias: Some("o".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn empty_schema_and_alias_are_reported_as_absent() {
+        let got = column_source_from_mysql(&src("", "orders", "", "id"));
+        assert_eq!(got.schema, None);
+        assert_eq!(got.table_alias, None);
+    }
+
+    #[test]
+    fn collector_keeps_sources_aligned_with_columns_per_result_set() {
+        let mut c = ResultSetCollector::new(None);
+        c.set_columns(vec!["id".into(), "total".into()]);
+        c.set_column_sources(vec![
+            Some(column_source_from_mysql(&src(
+                "shop", "orders", "orders", "id",
+            ))),
+            None,
+        ]);
+        c.push_row(vec![json!(1), json!(2)]);
+        c.end_result_set();
+        let sets = c.finish();
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0].column_sources.len(), sets[0].columns.len());
+        assert_eq!(sets[0].column_sources[0].as_ref().unwrap().table, "orders");
+        assert!(sets[0].column_sources[1].is_none());
+    }
+}
+
+mod transactional_target_table {
+    use super::super::stmt_classify::extract_transactional_target_table;
+
+    #[test]
+    fn extracts_unqualified_and_qualified_dml_targets() {
+        assert_eq!(
+            extract_transactional_target_table("INSERT INTO items (id) VALUES (1)"),
+            Some((None, "items".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table(
+                "INSERT IGNORE INTO `shop`.`my``orders` (`id`) VALUES (1)"
+            ),
+            Some((Some("shop".into()), "my`orders".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table(
+                "-- header\n# note\n/* block */ REPLACE INTO logs VALUES (1)"
+            ),
+            Some((None, "logs".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("UPDATE `users` SET name = 'a' WHERE id = 1"),
+            Some((None, "users".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("DELETE IGNORE FROM audit_log WHERE id = 1"),
+            Some((None, "audit_log".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("SELECT * FROM items"),
+            None
+        );
+    }
+
+    #[test]
+    fn implicit_commit_statements_are_rejected_while_dml_and_temp_tables_pass() {
+        use super::super::stmt_classify::validate_transactional_mysql_statements;
+
+        for bad in [
+            "CREATE TABLE tmp_bad (id INT)",
+            "-- lead\nDROP TABLE items",
+            "ALTER TABLE items ADD COLUMN x INT",
+            "TRUNCATE TABLE items",
+            "RENAME TABLE a TO b",
+            "LOCK TABLES items WRITE",
+            "SET PASSWORD FOR 'u'@'%' = 'p'",
+        ] {
+            let err = validate_transactional_mysql_statements(&[
+                "INSERT INTO items VALUES (1)".into(),
+                bad.into(),
+            ])
+            .unwrap_err();
+            assert!(
+                err.contains("implicit commit"),
+                "expected implicit commit rejection for {bad}, got: {err}"
+            );
+        }
+
+        validate_transactional_mysql_statements(&[
+            "CREATE TEMPORARY TABLE scratch (id INT)".into(),
+            "INSERT INTO items VALUES (1)".into(),
+            "UPDATE items SET name = 'ok' WHERE id = 1".into(),
+            "DELETE FROM items WHERE id = 2".into(),
+            "DROP TEMPORARY TABLE IF EXISTS scratch".into(),
+        ])
+        .unwrap();
     }
 }
