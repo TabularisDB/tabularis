@@ -3,7 +3,14 @@ import type {CellChartConfig, ChartType} from '@/types/notebook';
 
 export interface ChartDataPoint {
     category: string;
-    values: Record<string, number>;
+    /**
+     * Series values keyed by value column. Recharts copies a data point's
+     * fields onto the SVG elements it draws for pie sectors and bars when the
+     * field name is an SVG attribute (`values` is one), and React then fails to
+     * stringify this prototype-less object. Keep this name off the SVG
+     * attribute list.
+     */
+    series: Record<string, number>;
 }
 
 /**
@@ -146,13 +153,13 @@ export function transformResultToChartData(
     if (valueIndices.length === 0) return [];
 
     return result.rows.map((row) => {
-        const values = createSeriesValues();
+        const series = createSeriesValues();
         for (const {name, idx} of valueIndices) {
-            values[name] = toChartNumber(row[idx]);
+            series[name] = toChartNumber(row[idx]);
         }
         return {
             category: toChartLabel(row[labelIdx]),
-            values,
+            series,
         };
     });
 }
