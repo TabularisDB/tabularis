@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis — настольная SQL-среда с открытым исходным кодом и двумя встроенными драйверами, MySQL/MariaDB и SQLite. Среди [30+ плагинов драйверов](https://tabularis.dev/plugins/drivers) есть [официальный плагин PostgreSQL](https://github.com/TabularisDB/tabularis-postgresql-plugin). Встроенный MCP-сервер позволяет ИИ-агентам просматривать схемы и выполнять запросы через сохранённые подключения.
+Tabularis — рабочая среда SQL с открытым исходным кодом для MySQL/MariaDB, SQLite и PostgreSQL. Через плагины доступны [30+ дополнительных драйверов](https://tabularis.dev/plugins/drivers). MCP-сервер позволяет ИИ-агентам изучать схемы и выполнять запросы. По умолчанию операции записи требуют подтверждения.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Сайт</a></b> ·
@@ -97,7 +97,7 @@ sudo snap install tabularis       # Linux
 | Плагины на **любом языке** (JSON-RPC через stdio)                         |                  ✅                  |        Плагины Java/Eclipse         | Плагины JavaScript |            ❌            |
 | AI text-to-SQL с **локальными моделями** (Ollama)                         |                  ✅                  |        Облачный AI-ассистент        |         ❌         |            ❌            |
 | Visual EXPLAIN с интерактивными графами планов                            |                  ✅                  |                 ✅                  |         ❌         |            ❌            |
-| Доступные драйверы | 2 встроенных + [30+ плагинов драйверов](https://tabularis.dev/plugins/drivers) |                100+                 |        20+         |           ~10            |
+| Доступные драйверы | MySQL/MariaDB, SQLite, PostgreSQL + [30+ дополнительных драйверов](https://tabularis.dev/plugins/drivers) |                100+                 |        20+         |           ~10            |
 
 > [!NOTE]
 > Сравнение по состоянию на июнь 2026 года; возможности других инструментов с тех пор могли измениться. Если вам нужны десятки драйверов, используйте DBeaver. Tabularis сосредоточен на том, чтобы хорошо поддерживать несколько баз данных.
