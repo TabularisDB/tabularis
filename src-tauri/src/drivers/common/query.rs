@@ -118,16 +118,24 @@ fn classify_result_set(query: &str, hash_comments: bool, sqlite_syntax: bool) ->
 /// parenthesized subquery. The keyword may touch punctuation
 /// (`RETURNING*`), so only the leading word of a token is compared.
 fn has_returning_clause(statement: &str, rules: ScanRules, sqlite_syntax: bool) -> bool {
-    tokenize_sql_with_syntax(statement, rules, sqlite_syntax)
-        .iter()
-        .any(|(token, _)| {
-            let word_end = token
-                .find(|c: char| {
-                    c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '_' | '$')
-                })
-                .unwrap_or(token.len());
-            token[..word_end].eq_ignore_ascii_case("RETURNING")
-        })
+    let tokens = tokenize_sql_with_syntax(statement, rules, sqlite_syntax);
+    tokens.iter().enumerate().any(|(index, (token, _))| {
+        let word_end = token
+            .find(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, '_' | '$'))
+            .unwrap_or(token.len());
+        if !token[..word_end].eq_ignore_ascii_case("RETURNING") {
+            return false;
+        }
+
+        // MySQL allows an unquoted column called returning. Its assignment
+        // operator may be part of this token or follow whitespace/comments.
+        let next = if word_end < token.len() {
+            &token[word_end..]
+        } else {
+            tokens.get(index + 1).map_or("", |(next, _)| next.as_str())
+        };
+        !next.starts_with('=')
+    })
 }
 
 /// Check if a query type supports EXPLAIN.

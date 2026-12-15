@@ -224,6 +224,17 @@ fn test_returns_result_set_for_dml_with_returning() {
 }
 
 #[test]
+fn test_mysql_update_with_returning_column_does_not_fetch_rows() {
+    for query in [
+        "UPDATE metrics SET returning = 7 WHERE id = 1",
+        "UPDATE metrics SET returning=7 WHERE id = 1",
+        "UPDATE metrics SET returning /* column */ = 7 WHERE id = 1",
+    ] {
+        assert!(!returns_result_set_for(query, true), "{query}");
+    }
+}
+
+#[test]
 fn test_returns_result_set_for_sqlite_brackets_and_positional_parameters() {
     assert!(!returns_result_set("UPDATE t SET [before RETURNING after] = 1"));
     assert!(!returns_result_set("UPDATE t SET x = ([before ) RETURNING after])"));
