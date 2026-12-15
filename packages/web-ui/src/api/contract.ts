@@ -776,6 +776,9 @@ export type ExecuteXlsxImportRequest = XlsxImportSourceRequest & {
         create_table: boolean;
         if_exists: 'fail' | 'append' | 'replace';
         add_columns?: ColumnDefinition[];
+        /** Same as `execute_clipboard_import`; `insert` when omitted. */
+        row_mode?: 'insert' | 'update' | 'upsert' | 'skip';
+        key_columns?: string[];
     };
 };
 
@@ -895,7 +898,7 @@ export interface CommandMap {
     preview_xlsx_import: CommandDefinition<PreviewXlsxImportRequest, XlsxPreviewResult, 'database'>;
     execute_xlsx_import: CommandDefinition<
         ExecuteXlsxImportRequest,
-        {rows_inserted: number; table_created: boolean},
+        {rows_inserted: number; rows_updated: number; rows_skipped: number; table_created: boolean},
         'database'
     >;
     is_debug_mode: CommandDefinition<undefined, boolean, 'local-admin'>;

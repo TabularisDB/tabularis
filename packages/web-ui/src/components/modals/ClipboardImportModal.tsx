@@ -578,7 +578,7 @@ export function ClipboardImportModal({
                     : [];
 
             const byKey = matchesByKey && missingKeyColumns.length === 0;
-            const row_mode = byKey ? rowMode : 'insert';
+            const row_mode: ImportRowMode = byKey ? rowMode : 'insert';
             const key_columns = byKey ? selectedKey : [];
             let result: ImportResult;
             if (xlsxSource && selectedSheet) {

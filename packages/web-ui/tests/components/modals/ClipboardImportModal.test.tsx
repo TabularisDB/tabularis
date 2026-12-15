@@ -762,6 +762,57 @@ describe('ClipboardImportModal row modes', () => {
         );
     });
 
+    it('sends the row mode and key with an XLSX import', async () => {
+        vi.mocked(open).mockResolvedValue('/tmp/items.xlsx');
+        mockTable([tableColumn('sku', true), tableColumn('name')]);
+        const fallback = invokeMock.getMockImplementation()!;
+        invokeMock.mockImplementation(async (command, payload) => {
+            if (command === 'preview_xlsx_import')
+                return {
+                    sheets: ['Items'],
+                    selectedSheet: 'Items',
+                    headers: ['sku', 'name'],
+                    rows: [['KB-101', 'Mechanical Keyboard']],
+                    inferredColumns: ['sku', 'name'].map((name) => ({
+                        name,
+                        sqlType: 'TEXT',
+                        nullable: false,
+                        sampleValues: [],
+                        confidence: 'high',
+                    })),
+                    rowCount: 1,
+                    hasHeaderRow: true,
+                    warnings: [],
+                };
+            if (command === 'execute_xlsx_import')
+                return {rows_inserted: 0, rows_updated: 1, rows_skipped: 0, table_created: false};
+            return fallback(command, payload);
+        });
+
+        await appendToItems();
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.fileSource'}));
+        await screen.findByText('items.xlsx');
+        fireEvent.click(await screen.findByRole('button', {name: 'clipboardImport.rowMode'}));
+        fireEvent.click(await screen.findByRole('option', {name: 'clipboardImport.rowModeUpsert'}));
+        fireEvent.click(screen.getByRole('button', {name: 'clipboardImport.import'}));
+
+        await waitFor(() =>
+            expect(invokeMock).toHaveBeenCalledWith(
+                'execute_xlsx_import',
+                {
+                    filePath: '/tmp/items.xlsx',
+                    req: expect.objectContaining({
+                        sheet_name: 'Items',
+                        create_table: false,
+                        row_mode: 'upsert',
+                        key_columns: ['sku'],
+                    }),
+                },
+                {deadlineMs: TABLE_TRANSFER_DEADLINE_MS},
+            ),
+        );
+    });
+
     it('offers no row mode for a table without a primary or unique key', async () => {
         mockTable([tableColumn('sku'), tableColumn('name')]);
         await appendToItems();
