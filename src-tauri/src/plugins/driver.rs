@@ -1202,13 +1202,15 @@ impl DatabaseDriver for RpcDriver {
         routine_type: &str,
         args: &[crate::models::RoutineCallArg],
         schema: Option<&str>,
+        identity_args: Option<&str>,
     ) -> Result<String, String> {
+        let mut request = json!({ "params": self.with_primary_database(params), "routine_name": routine_name, "routine_type": routine_type, "args": args, "schema": schema });
+        if let Some(identity) = identity_args {
+            request["identity_args"] = json!(identity);
+        }
         let res = self
             .process
-            .call_detailed(
-                "build_routine_call_sql",
-                json!({ "params": self.with_primary_database(params), "routine_name": routine_name, "routine_type": routine_type, "args": args, "schema": schema }),
-            )
+            .call_detailed("build_routine_call_sql", request)
             .await;
         match res {
             Ok(v) => serde_json::from_value(v).map_err(|e| e.to_string()),
@@ -1509,6 +1511,53 @@ impl DatabaseDriver for RpcDriver {
             }
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    async fn execute_transactional_batch(
+        &self,
+        params: &ConnectionParams,
+        queries: &[String],
+        schema: Option<&str>,
+        cancel: &crate::commands::TransactionalCancelSignal,
+        on_progress: Option<&crate::drivers::driver_trait::TransactionalProgressFn>,
+    ) -> Result<crate::models::TransactionalBatchResult, String> {
+        if !self.manifest.capabilities.transactional_batch {
+            return Err(format!(
+                "Driver '{}' does not guarantee single-connection transactional batch execution",
+                self.manifest.id
+            ));
+        }
+        if cancel.is_cancelled() {
+            return Ok(crate::models::TransactionalBatchResult {
+                completed_batches: 0,
+                total_batches: queries.len(),
+                cancelled: true,
+                rollback_error: None,
+                affected_rows: None,
+            });
+        }
+        let call_fut = self.process.call(
+            "execute_transactional_batch",
+            json!({
+                "params": self.with_primary_database(params),
+                "queries": queries,
+                "schema": schema,
+            }),
+        );
+        let value = tokio::select! {
+            res = call_fut => res?,
+            _ = cancel.notified() => {
+                return Err("Transactional batch execution cancelled before plugin RPC completed".to_string());
+            }
+        };
+        let parsed: crate::models::TransactionalBatchResult =
+            serde_json::from_value(value).map_err(|e| e.to_string())?;
+        if let Some(cb) = on_progress {
+            if parsed.completed_batches > 0 {
+                cb(parsed.completed_batches, parsed.total_batches);
+            }
+        }
+        Ok(parsed)
     }
 
     async fn session_in_transaction(&self, session_id: &str) -> Option<bool> {
@@ -2208,13 +2257,18 @@ impl DatabaseDriver for RpcDriver {
         user: &str,
         host: &str,
         password: &str,
+        login: Option<bool>,
     ) -> Result<(), String> {
-        self.process
-            .call(
-                "create_db_user",
-                json!({ "params": self.with_primary_database(params), "user": user, "host": host, "password": password }),
-            )
-            .await?;
+        let mut payload = json!({
+            "params": self.with_primary_database(params),
+            "user": user,
+            "host": host,
+            "password": password,
+        });
+        if let Some(can_login) = login {
+            payload["login"] = json!(can_login);
+        }
+        self.process.call("create_db_user", payload).await?;
         Ok(())
     }
 
@@ -2271,23 +2325,25 @@ impl DatabaseDriver for RpcDriver {
         user: &str,
         host: &str,
         database: Option<&str>,
+        schema: Option<&str>,
         table: Option<&str>,
         privileges: &[String],
         grant: bool,
     ) -> Result<(), String> {
+        let mut payload = json!({
+            "params": self.with_primary_database(params),
+            "user": user,
+            "host": host,
+            "database": database,
+            "table": table,
+            "privileges": privileges,
+            "grant": grant
+        });
+        if let Some(schema_name) = schema {
+            payload["schema"] = json!(schema_name);
+        }
         self.process
-            .call(
-                "apply_db_user_privileges",
-                json!({
-                    "params": self.with_primary_database(params),
-                    "user": user,
-                    "host": host,
-                    "database": database,
-                    "table": table,
-                    "privileges": privileges,
-                    "grant": grant
-                }),
-            )
+            .call("apply_db_user_privileges", payload)
             .await?;
         Ok(())
     }
@@ -2941,6 +2997,7 @@ mod tests {
             driver: "test-plugin".to_string(),
             read_only: false,
             mcp_approval_mode: None,
+            mcp_skip_read_only_transaction: None,
             host: Some("localhost".to_string()),
             port: Some(1234),
             username: Some("user".to_string()),
@@ -2964,6 +3021,7 @@ mod tests {
             ssh_key_file: None,
             ssh_key_passphrase: None,
             ssh_allow_passphrase_prompt: None,
+            ssh_jump_chain: Vec::new(),
             unix_socket_path: None,
             save_in_keychain: None,
             credential_profile_id: None,

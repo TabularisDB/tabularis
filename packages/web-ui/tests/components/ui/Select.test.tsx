@@ -103,6 +103,16 @@ describe('Select', () => {
             expect(menu.className).toContain('z-[300]');
         });
 
+        it('limits standard option labels to two lines', () => {
+            const label = 'A long option label that should stay compact in the menu '.repeat(4);
+            render(
+                <Select ariaLabel="Choices" value={null} options={[label]} onChange={vi.fn()} />,
+            );
+            openSelect(screen.getByRole('button', {name: 'Choices'}));
+            const option = screen.getByRole('option');
+            expect(within(option).getByText(label.trim())).toHaveClass('line-clamp-2');
+        });
+
         it('shows the label of the value, the placeholder for none, and a real empty option', () => {
             const {rerender} = render(
                 <Select

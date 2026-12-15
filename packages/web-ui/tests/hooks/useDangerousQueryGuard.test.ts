@@ -197,4 +197,27 @@ describe('useDangerousQueryGuard', () => {
         });
         expect(result.current.pending).toMatchObject({kind: 'no-where', count: 1});
     });
+
+    it('applies driver-specific comment rules when driver is provided', async () => {
+        const {result: mysqlGuard} = renderHook(() => useDangerousQueryGuard(true, 'mysql'));
+        let mysqlPromise!: Promise<boolean>;
+        act(() => {
+            mysqlPromise = mysqlGuard.current.guardQuery('UPDATE users SET a = 1 # WHERE id = 1');
+        });
+        expect(mysqlGuard.current.pending).toMatchObject({kind: 'no-where', count: 1});
+        act(() => {
+            mysqlGuard.current.resolve(false);
+        });
+        expect(await mysqlPromise).toBe(false);
+
+        const {result: pgGuard} = renderHook(() => useDangerousQueryGuard(true, 'postgres'));
+        let pgAllowed: boolean | undefined;
+        await act(async () => {
+            pgAllowed = await pgGuard.current.guardQuery(
+                'UPDATE users SET flags = flags # 1 WHERE id = 7',
+            );
+        });
+        expect(pgAllowed).toBe(true);
+        expect(pgGuard.current.pending).toBeNull();
+    });
 });

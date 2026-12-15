@@ -43,6 +43,16 @@ describe('dialect canaries', () => {
         expect(splitQueries('SELECT [a;b] FROM t', 'sqlite')).toHaveLength(1);
     });
 
+    it('sqlite keeps semicolons after bare CR inside a line comment', () => {
+        expect(splitQueries('SELECT 1 -- note\r; SELECT 2\nSELECT 3', 'sqlite')).toEqual([
+            'SELECT 1 -- note\r; SELECT 2\nSELECT 3',
+        ]);
+        expect(splitQueries('SELECT 1 -- note\n; SELECT 2', 'sqlite')).toEqual([
+            'SELECT 1 -- note',
+            'SELECT 2',
+        ]);
+    });
+
     it('bigquery is not a host dialect and falls back to generic', () => {
         const sql = 'BEGIN SELECT 1; END';
         expect(splitQueries(sql, 'bigquery')).toEqual(splitQueries(sql, 'generic'));

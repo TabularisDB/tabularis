@@ -1778,15 +1778,17 @@ describe('DataGrid column selection', () => {
         });
     });
 
-    const renderGrid = (onSort = vi.fn()) => {
+    const renderGrid = (onSort = vi.fn(), sortClause?: string, transposed = false) => {
         const utils = render(
             <DataGrid
                 columns={columns}
                 data={data}
                 selectedRows={new Set()}
                 onSelectionChange={vi.fn()}
+                sortClause={sortClause}
                 onSort={onSort}
                 readonly
+                transposed={transposed}
             />,
         );
         return {...utils, onSort};
@@ -1817,7 +1819,126 @@ describe('DataGrid column selection', () => {
         expect(container.querySelectorAll('th')[2]).toHaveClass('bg-accent-primary/20');
 
         fireEvent.click(screen.getAllByLabelText('dataGrid.sortByAsc')[0]);
-        expect(onSort).toHaveBeenCalledWith('id');
+        expect(onSort).toHaveBeenCalledWith('id', {additive: false});
+    });
+
+    it('passes Shift+click as an additive sort action', () => {
+        const {onSort} = renderGrid();
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.sortByAsc')[0], {shiftKey: true});
+
+        expect(onSort).toHaveBeenCalledWith('id', {additive: true});
+    });
+
+    it.each([
+        ['Enter', {key: 'Enter'}],
+        ['Space', {key: ' '}],
+    ])('sort button uses %s for primary sorting exactly once', (_, keyEvent) => {
+        const {container, onSort} = renderGrid();
+        const sortButton = screen.getAllByLabelText('dataGrid.sortByAsc')[0];
+
+        fireEvent.keyDown(sortButton, keyEvent);
+
+        expect(onSort).toHaveBeenCalledTimes(1);
+        expect(onSort).toHaveBeenCalledWith('id', {additive: false});
+        expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
+    });
+
+    it('sort button preserves Shift+Enter as one additive sort action', () => {
+        const {container, onSort} = renderGrid();
+        const sortButton = screen.getAllByLabelText('dataGrid.sortByAsc')[0];
+
+        fireEvent.keyDown(sortButton, {key: 'Enter', shiftKey: true});
+
+        expect(onSort).toHaveBeenCalledTimes(1);
+        expect(onSort).toHaveBeenCalledWith('id', {additive: true, keyboardColumnIndex: 0});
+        expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
+    });
+
+    it.each([false, true])(
+        'focuses a sort button by logical column identity (transposed=%s)',
+        (transposed) => {
+            const ref = createRef<DataGridCommandTarget>();
+            const {container} = render(
+                <DataGrid
+                    ref={ref}
+                    columns={columns}
+                    data={data}
+                    selectedRows={new Set()}
+                    onSort={vi.fn()}
+                    readonly
+                    transposed={transposed}
+                />,
+            );
+            // Address the button by its logical result column, not by screen
+            // position: transposed render order is not the header order.
+            const nameButton = container.querySelector<HTMLButtonElement>(
+                'button[data-sort-column-index="1"]',
+            )!;
+            expect(ref.current?.focusSortButton(1, 'name')).toBe(true);
+            expect(nameButton).toHaveFocus();
+            expect(ref.current?.focusSortButton(1, 'id')).toBe(false);
+            expect(nameButton).toHaveFocus();
+        },
+    );
+
+    it('does not activate the parent header for unrelated keys in a nested control', () => {
+        const {container, onSort} = renderGrid();
+        const sortButton = screen.getAllByLabelText('dataGrid.sortByAsc')[0];
+
+        fireEvent.keyDown(sortButton, {key: 'Escape'});
+
+        expect(onSort).not.toHaveBeenCalled();
+        expect(container.querySelectorAll('th')[1]).not.toHaveClass('bg-accent-primary/20');
+    });
+
+    it.each([false, true])(
+        'shows accessible numeric priorities when multiple columns are sorted (transposed=%s)',
+        (transposed) => {
+            const {container} = renderGrid(vi.fn(), 'id ASC, name DESC', transposed);
+            const priorityButtons = container.querySelectorAll(
+                'button[aria-label*="dataGrid.sortPriority"]',
+            );
+
+            expect(priorityButtons).toHaveLength(2);
+            // Resolve each badge by its logical result column, never by screen
+            // order: the transposed layout renders fields as rows.
+            const idButton = container.querySelector<HTMLButtonElement>(
+                'button[data-sort-column-index="0"]',
+            )!;
+            const nameButton = container.querySelector<HTMLButtonElement>(
+                'button[data-sort-column-index="1"]',
+            )!;
+            expect(idButton).toHaveAttribute(
+                'aria-label',
+                expect.stringContaining('dataGrid.sortPriority'),
+            );
+            expect(idButton.querySelector('span[aria-hidden="true"]')).toHaveTextContent('1');
+            expect(nameButton.querySelector('span[aria-hidden="true"]')).toHaveTextContent('2');
+        },
+    );
+
+    it.each([false, true])(
+        'uses the ORDER BY position for a column after an opaque expression (transposed=%s)',
+        (transposed) => {
+            const {container} = renderGrid(vi.fn(), "COALESCE(name, '') ASC, id DESC", transposed);
+            const priorityButtons = container.querySelectorAll(
+                'button[aria-label*="dataGrid.sortPriority"]',
+            );
+
+            expect(priorityButtons).toHaveLength(1);
+            const idButton = container.querySelector<HTMLButtonElement>(
+                'button[data-sort-column-index="0"]',
+            )!;
+            expect(idButton.querySelector('span[aria-hidden="true"]')).toHaveTextContent('2');
+        },
+    );
+
+    it('does not show a priority badge for a single sort key and keeps its action label', () => {
+        const {container} = renderGrid(vi.fn(), 'id ASC');
+
+        expect(container.querySelectorAll('button > span[aria-hidden="true"]')).toHaveLength(0);
+        expect(screen.getByLabelText('dataGrid.sortByDesc')).toBeInTheDocument();
     });
 
     it('copies only the selected columns with Cmd/Ctrl+C', async () => {
@@ -1954,6 +2075,9 @@ describe('DataGrid cell range selection', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '3',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '60',
         );
@@ -1969,6 +2093,85 @@ describe('DataGrid cell range selection', () => {
 
         fireEvent.click(screen.getByText('dataGrid.selectionSum').closest('button')!);
         expect(writeText).toHaveBeenCalledWith('60');
+    });
+
+    it('shows and copies the NULL count for a mixed selection', () => {
+        render(
+            <DataGrid
+                columns={['value', 'label']}
+                data={[
+                    [null, 'A'],
+                    ['', 'B'],
+                    ['NULL', 'C'],
+                    [0, 'D'],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[0]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '4',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('1');
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent('0');
+
+        fireEvent.click(screen.getByText('dataGrid.selectionNullCount').closest('button')!);
+        expect(writeText).toHaveBeenCalledWith('1');
+        expect(translationMock).toHaveBeenCalledWith('dataGrid.selectionCopy', {
+            label: 'dataGrid.selectionNullCount',
+            value: '1',
+        });
+    });
+
+    it('shows the NULL count for an all-NULL selection without numeric metrics', () => {
+        render(
+            <DataGrid
+                columns={['value', 'label']}
+                data={[
+                    [null, 'A'],
+                    [null, 'B'],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[0]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('2');
+        expect(screen.queryByText('dataGrid.selectionSum')).not.toBeInTheDocument();
+    });
+
+    it('shows the NULL count for a text-only selection', () => {
+        render(
+            <DataGrid
+                columns={['value', 'label']}
+                data={[
+                    ['abc', 'A'],
+                    ['NULL', 'B'],
+                    [null, 'C'],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[0]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('1');
+        expect(screen.queryByText('dataGrid.selectionSum')).not.toBeInTheDocument();
     });
 
     it('summarizes an entire selected column', () => {
@@ -2942,6 +3145,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '2',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent('3');
         expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
             '1.5',
@@ -2961,6 +3167,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '3',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '4111111111111114',
         );
@@ -2976,6 +3185,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '4',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '9666666666665558',
         );
@@ -2999,6 +3211,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '2',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '30',
         );
@@ -3010,6 +3225,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '2',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '9666666666665555',
         );
@@ -3697,13 +3915,8 @@ describe('DataGrid vertical scroll position across tab switches (#823)', () => {
         expect(onScrollTopChange).toHaveBeenCalledWith(250);
     });
 
-    // Editor.tsx also remounts this grid when a pending insertion is added,
-    // and separately decides — outside this component's own lifecycle,
-    // because a fresh mount can never observe its own "count changed" —
-    // whether this mount is that kind of insert. It passes that decision in
-    // as scrollToNewInsertion, which must win over any restored offset from
-    // the grid's previous mount: an inserted row should always be scrolled
-    // into view, never left below a stale scroll position.
+    // Editor tracks new insertions across tabs. Bringing one into view takes
+    // precedence over restoring the previous scroll offset.
     it('scrolls to the newly inserted row instead of restoring initialScrollTop when both are set', () => {
         scrollToIndexMock.mockClear();
         scrollToOffsetMock.mockClear();
@@ -3730,6 +3943,68 @@ describe('DataGrid vertical scroll position across tab switches (#823)', () => {
         expect(scrollToOffsetMock).not.toHaveBeenCalled();
         const scrollEl = container.querySelector('.overflow-auto') as HTMLElement;
         expect(scrollEl.scrollTop).toBe(0);
+    });
+
+    it.each([false, true])(
+        'scrolls each new pending insertion into view without remounting (transposed=%s)',
+        (transposed) => {
+            scrollToIndexMock.mockClear();
+            scrollToOffsetMock.mockClear();
+            const data = [[1], [2]];
+            const a = {tempId: 'a', displayIndex: 2, data: {id: 3}};
+            const b = {tempId: 'b', displayIndex: 3, data: {id: 4}};
+            const view = (pendingInsertions?: {a: typeof a; b?: typeof b}, scroll = false) => (
+                <DataGrid
+                    columns={['id']}
+                    data={data}
+                    transposed={transposed}
+                    pendingInsertions={pendingInsertions}
+                    scrollToNewInsertion={scroll}
+                    initialScrollTop={transposed ? undefined : 200}
+                />
+            );
+            const {rerender} = render(view());
+            expect(scrollToIndexMock).not.toHaveBeenCalled();
+            scrollToOffsetMock.mockClear();
+            rerender(view({a}, true));
+            rerender(view({a: {...a, data: {id: 30}}}, true));
+            rerender(view({a, b}, true));
+            rerender(view({a}));
+            rerender(view({a, b}, true));
+            expect(scrollToIndexMock.mock.calls).toEqual([
+                [2, {align: 'end'}],
+                [3, {align: 'end'}],
+                [3, {align: 'end'}],
+            ]);
+            expect(scrollToOffsetMock).not.toHaveBeenCalled();
+        },
+    );
+
+    it('drops an inline edit when another pending insertion takes its row index', () => {
+        const data = [[1, 'Stored']];
+        const a = {tempId: 'a', displayIndex: 1, data: {id: 2, name: 'First'}};
+        const b = {tempId: 'b', displayIndex: 2, data: {id: 3, name: 'Second'}};
+        const stage = vi.fn();
+        const view = (pendingInsertions: {a?: typeof a; b: typeof b}) => (
+            <DataGrid
+                columns={['id', 'name']}
+                data={data}
+                tableName="people"
+                pkColumns={['id']}
+                pendingInsertions={pendingInsertions}
+                onPendingInsertionChange={stage}
+            />
+        );
+        const {container, rerender} = render(view({a, b}));
+        const cell = () => container.querySelector('td[data-row-index="1"][data-col-index="1"]')!;
+        fireEvent.doubleClick(cell());
+        const edit = screen.getByDisplayValue('First');
+        fireEvent.change(edit, {target: {value: 'First edited'}});
+
+        rerender(view({b}));
+        expect(edit).not.toBeInTheDocument();
+        expect(cell()).toHaveTextContent('Second');
+        expect(stage).not.toHaveBeenCalled();
     });
 
     it('restores initialScrollTop when there is no new insertion to scroll to', () => {
@@ -5113,6 +5388,197 @@ describe('DataGrid selected-row export (#1154)', () => {
     });
 });
 
+describe('DataGrid touch actions (#1587)', () => {
+    let width: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+        width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320);
+        openRowEditorMock.mockClear();
+        scrollToIndexMock.mockClear();
+    });
+    afterEach(() => width.mockRestore());
+
+    const up = {pointerType: 'touch', pointerId: 1, clientX: 50, clientY: 50};
+    const tap = (element: Element) => {
+        fireEvent.pointerDown(element, up);
+        fireEvent.pointerUp(element, up);
+        fireEvent.click(element, {detail: 1});
+    };
+    const props = {
+        columns: ['id', 'hidden', 'name'],
+        data: [
+            [1, 'A', 'Alice'],
+            [2, 'B', 'Bob'],
+        ],
+        hiddenColumns: new Set([1]),
+        pkColumns: ['id'],
+        tableName: 'users',
+    };
+    const cell = (container: HTMLElement, row: number, col: number) =>
+        container.querySelector(`td[data-row-index="${row}"][data-col-index="${col}"]`)!;
+
+    it.each([false, true])(
+        'ignores real swipes and touch double taps (transposed=%s)',
+        (transposed) => {
+            const onSelectionChange = vi.fn();
+            const onPendingChange = vi.fn();
+            const {container} = render(
+                <DataGrid
+                    {...props}
+                    transposed={transposed}
+                    onSelectionChange={onSelectionChange}
+                    onPendingChange={onPendingChange}
+                />,
+            );
+            const target = cell(container, 1, 2);
+            const grid = target.closest('div[tabindex="0"]')!;
+            expect(grid).toHaveClass('min-w-0', 'overflow-auto');
+            fireEvent.pointerDown(target, up);
+            fireEvent.pointerMove(target, {...up, clientX: 10});
+            fireEvent.pointerUp(target, up); // Returning to the origin doesn't make this a tap.
+            fireEvent.click(target, {detail: 1});
+            fireEvent.pointerDown(target, up);
+            fireEvent.pointerCancel(target, up);
+            fireEvent.click(target, {detail: 1});
+            expect(target).not.toHaveClass('ring-2');
+            expect(onSelectionChange).not.toHaveBeenCalled();
+            expect(screen.queryByRole('button', {name: 'dataGrid.touch.actions'})).toBeNull();
+
+            tap(target);
+            tap(target);
+            fireEvent.doubleClick(target, {detail: 2});
+            fireEvent(
+                target,
+                new PointerEvent('contextmenu', {...up, bubbles: true, cancelable: true}),
+            );
+            expect(target).toHaveClass('ring-2');
+            expect(screen.queryByRole('textbox')).toBeNull();
+            expect(screen.queryByText('dataGrid.selectAllN')).toBeNull();
+            expect(onPendingChange).not.toHaveBeenCalled();
+            expect(openRowEditorMock).not.toHaveBeenCalled();
+        },
+    );
+
+    it('addresses the same visible record and field after transposing a narrow edited grid', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText}});
+        try {
+            const onPendingChange = vi.fn();
+            const pendingChanges = {
+                [serializePkKey({id: 2})]: {
+                    pkOriginalValue: {id: 2},
+                    changes: {name: 'Pending Bob'},
+                },
+            };
+            const onHiddenColumnsChange = vi.fn();
+            const onSelectionChange = vi.fn();
+            const withEdits = {
+                ...props,
+                onPendingChange,
+                pendingChanges,
+                onHiddenColumnsChange,
+                onSelectionChange,
+            };
+            function Grid({transposed = false}: {transposed?: boolean}) {
+                const [selectedRows, setSelectedRows] = useState(new Set<number>());
+                return (
+                    <DataGrid
+                        {...withEdits}
+                        transposed={transposed}
+                        selectedRows={selectedRows}
+                        onSelectionChange={(next) => {
+                            onSelectionChange(next);
+                            setSelectedRows(next);
+                        }}
+                    />
+                );
+            }
+            const {container, rerender} = render(<Grid />);
+            tap(cell(container, 1, 2));
+            expect(cell(container, 1, 2)).toHaveTextContent('Pending Bob');
+            rerender(<Grid transposed />);
+            expect(virtualizerOptionsMock).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    horizontal: true,
+                    paddingStart: 128,
+                    scrollPaddingStart: 128,
+                }),
+            );
+            expect(container.querySelector('th[scope="row"][data-col-index="2"]')).toHaveStyle({
+                width: '128px',
+            });
+            expect(cell(container, 1, 1)).toBeNull();
+            expect(cell(container, 1, 2)).toHaveClass('ring-2');
+            expect(cell(container, 1, 2)).toHaveTextContent('Pending Bob');
+            expect(scrollToIndexMock).toHaveBeenLastCalledWith(1, {align: 'auto'});
+
+            tap(screen.getByRole('button', {name: 'dataGrid.copyCell'}));
+            await waitFor(() => expect(writeText).toHaveBeenCalledWith('Bob'));
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.editCell'}));
+            expect(onSelectionChange).toHaveBeenLastCalledWith(new Set([1]));
+            expect(openRowEditorMock).toHaveBeenLastCalledWith(
+                expect.objectContaining({
+                    rowIndex: 1,
+                    focusField: 'name',
+                    rowData: {id: 2, hidden: 'B', name: 'Pending Bob'},
+                }),
+            );
+            tap(screen.getByRole('button', {name: 'rowEditor.title'}));
+            expect(openRowEditorMock).toHaveBeenLastCalledWith(
+                expect.objectContaining({rowIndex: 1, focusField: undefined}),
+            );
+            tap(screen.getByRole('button', {name: 'dataGrid.copyRow'}));
+            await waitFor(() =>
+                expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('Bob')),
+            );
+            tap(screen.getByRole('button', {name: 'dataGrid.touch.actions'}));
+            expect(screen.getByRole('button', {name: 'contextMenu.openSidebar'})).toBeVisible();
+            fireEvent.keyDown(document, {key: 'Escape'});
+            tap(screen.getByRole('button', {name: 'dataGrid.columnVisibility.title'}));
+            expect(screen.getByRole('dialog')).toBeVisible();
+            expect(onPendingChange).not.toHaveBeenCalled();
+        } finally {
+            if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+            else Reflect.deleteProperty(navigator, 'clipboard');
+        }
+    });
+
+    it('exposes labeled FK and blob controls without making a read-only row editable', () => {
+        const fk = {name: 'author_fk', column_name: 'author', ref_table: 'users', ref_column: 'id'};
+        const onForeignKeyNavigate = vi.fn();
+        const onPendingChange = vi.fn();
+        const {container} = render(
+            <DataGrid
+                columns={['author', 'attachment']}
+                data={[[42, null]]}
+                tableName="posts"
+                pkColumns={['author']}
+                readonly
+                onPendingChange={onPendingChange}
+                columnMetadata={['author', 'attachment'].map((name) => ({
+                    name,
+                    data_type: name === 'attachment' ? 'blob' : 'integer',
+                    is_pk: name === 'author',
+                    is_nullable: true,
+                    is_auto_increment: false,
+                }))}
+                foreignKeys={[fk]}
+                onForeignKeyNavigate={onForeignKeyNavigate}
+            />,
+        );
+        tap(cell(container, 0, 0));
+        expect(screen.queryByRole('button', {name: 'dataGrid.touch.editCell'})).toBeNull();
+        expect(screen.queryByRole('button', {name: 'rowEditor.title'})).toBeNull();
+        tap(screen.getByRole('button', {name: 'dataGrid.openReferenced'}));
+        expect(onForeignKeyNavigate).toHaveBeenCalledWith(fk, 42);
+        tap(screen.getByRole('button', {name: 'blobInput.openSidebar'}));
+        expect(openRowEditorMock).toHaveBeenCalledWith(
+            expect.objectContaining({readOnly: true, focusField: 'attachment'}),
+        );
+        expect(onPendingChange).not.toHaveBeenCalled();
+    });
+});
+
 describe('DataGrid transposed layout (#561)', () => {
     const columns = ['id', 'name'];
     const data: unknown[][] = [
@@ -5200,6 +5666,33 @@ describe('DataGrid transposed layout (#561)', () => {
         );
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '60',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '20',
+        );
+    });
+
+    it('summarizes null counts in transposed records', () => {
+        const {container} = renderTransposed({
+            columns: ['amount', 'label'],
+            data: [
+                [10, 'A'],
+                [null, 'B'],
+                [30, 'C'],
+            ],
+        });
+
+        fireEvent.click(cellAt(container, 0, 0));
+        fireEvent.click(cellAt(container, 2, 0), {shiftKey: true});
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('1');
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '40',
         );
         expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
             '20',

@@ -33,6 +33,7 @@ import {fuzzyFilter} from '@/utils/fuzzy';
 import {resolvePins} from '@/utils/explorerPins';
 import {useExplorerPins} from '@/hooks/useExplorerPins';
 import {useExplorerExpanded} from '@/hooks/useExplorerExpanded';
+import {useTableDecorations} from '@/hooks/useTableDecorations';
 import {expansionKey} from '@/utils/explorerExpansion';
 import {onActivationKey} from '@/utils/keyboardEvents';
 
@@ -184,6 +185,13 @@ export const SidebarDatabaseItem = ({
         byName,
     );
 
+    const tableDecorations = useTableDecorations({
+        connectionId,
+        driver,
+        schema: databaseName,
+        tables,
+    });
+
     const renderTable = (table: (typeof tables)[number]) => (
         <SidebarTableItem
             key={table.name}
@@ -203,6 +211,7 @@ export const SidebarDatabaseItem = ({
             onDropForeignKey={onDropForeignKey}
             schemaVersion={schemaVersion}
             schema={databaseName}
+            decoration={tableDecorations.get(table.name) ?? null}
         />
     );
 

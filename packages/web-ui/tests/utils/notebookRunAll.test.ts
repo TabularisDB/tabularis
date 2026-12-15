@@ -145,6 +145,79 @@ describe('notebookRunAll', () => {
             });
         });
 
+        it.each([
+            ['keeps', (cells: NotebookCell[]) => cells, ['a', 'b', 'c']],
+            [
+                'removes',
+                ([a, ...rest]: NotebookCell[]) => [{...a, alias: undefined}, ...rest],
+                ['a', 'b'],
+            ],
+            [
+                'moves',
+                ([a, b, c]: NotebookCell[]) => [
+                    {...a, alias: undefined},
+                    {...b, alias: 'sales'},
+                    c,
+                ],
+                ['a', 'b'],
+            ],
+        ] as const)(
+            'checks a named binding before sending when a run %s its alias',
+            async (_, change, expected) => {
+                let live = [
+                    makeCell({id: 'a', alias: 'sales'}),
+                    makeCell({id: 'b', content: 'SELECT 2'}),
+                    makeCell({id: 'c', content: 'SELECT * FROM {{sales}}'}),
+                ];
+                const executed: string[] = [];
+                const result = await executeNotebookPlan(plan(live), {
+                    stopOnError: false,
+                    readCells: () => live,
+                    execute: async ({cell}, _inputs, checkBeforeSend) => {
+                        // Undo or a new alias while the source query is pending.
+                        if (cell.id === 'a') live = change(live);
+                        if (checkBeforeSend()) return {kind: 'changed'};
+                        executed.push(cell.id);
+                        return success;
+                    },
+                });
+                expect(executed).toEqual(expected);
+                expect(result.blocked).toBe(expected.length === 3 ? 0 : 1);
+                if (expected.length < 3)
+                    expect(result.blockedCells).toEqual([
+                        {cellId: 'c', cellIndex: 2, prerequisite: {cellId: 'a', cellIndex: 0}},
+                    ]);
+            },
+        );
+
+        it('reports a parameter error before checking named references', async () => {
+            const cells = [makeCell({id: 'a', content: "SELECT '${n}' FROM {{ghost}}"})];
+            const built = buildNotebookExecutionPlan({
+                cells,
+                request: {mode: 'all'},
+                fallbackSchema: 'main',
+                canReuse: () => true,
+                syntax: resolveSqlSyntax({sql_dialect: 'sqlite'}),
+                prepare: (sql) => ({sql, errors: [{kind: 'quoted', name: 'n', reference: '${n}'}]}),
+            });
+            expect(built.kind).toBe('ready');
+            if (built.kind !== 'ready') return;
+            // The caller reports the parameter error without resolving inputs.
+            const execute = vi.fn(async (): Promise<CellRunOutcome> => ({
+                kind: 'failed',
+                error: 'quoted parameter',
+                sent: false,
+            }));
+            const result = await executeNotebookPlan(built.plan, {
+                stopOnError: false,
+                readCells: () => cells,
+                execute,
+            });
+            expect(execute).toHaveBeenCalledOnce();
+            expect(execute.mock.calls[0][0].paramErrors).toHaveLength(1);
+            expect(result).toMatchObject({blocked: 0, failed: 1});
+        });
+
         it.each([true, false])(
             'blocks all consumers of an unavailable prerequisite (SQL was sent: %s)',
             async (sent) => {
@@ -307,6 +380,33 @@ describe('notebookRunAll', () => {
     });
 
     describe('findDisabledPrerequisites', () => {
+        it('follows result aliases, directly and through another cell', () => {
+            const cells = [
+                makeCell({id: 'off', alias: 'off', content: 'SELECT 1', isDisabled: true}),
+                makeCell({id: 'chain', alias: 'chain', content: 'SELECT * FROM {{off}}'}),
+            ];
+            expect(findDisabledPrerequisites('SELECT * FROM {{off}}', cells)).toEqual([0]);
+            expect(findDisabledPrerequisites('SELECT * FROM {{chain}}', cells)).toEqual([0]);
+            expect(findDisabledPrerequisites("SELECT '{{off}}' -- {{chain}}", cells)).toEqual([]);
+        });
+
+        it("reads comments with the connection's syntax", () => {
+            const cells = [
+                makeCell({id: 'off', alias: 'off', content: 'SELECT 1', isDisabled: true}),
+                makeCell({id: 'b', content: 'SELECT 1 # {{off}}'}),
+            ];
+            const mysql = resolveSqlSyntax({sql_dialect: 'mysql'});
+            // `#` starts a comment in MySQL: no prerequisite there.
+            expect(
+                findDisabledPrerequisites('SELECT 1 # {{off}}', cells, undefined, mysql),
+            ).toEqual([]);
+            expect(
+                findDisabledPrerequisites('SELECT * FROM {{off}} # x', cells, undefined, mysql),
+            ).toEqual([0]);
+            // Without it the default rules apply, where `#` is not a comment.
+            expect(findDisabledPrerequisites('SELECT 1 # {{off}}', cells)).toEqual([0]);
+        });
+
         it('returns a directly referenced disabled cell, even when it has cached output', () => {
             const cells = [
                 makeCell({id: 'a', content: 'SELECT 1', isDisabled: true, result: cachedResult}),

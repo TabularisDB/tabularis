@@ -10,8 +10,9 @@ const directories: string[] = [];
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), 'tabularis-winget-'));
     directories.push(root);
-    const nsis = join(root, 'src-tauri/target/release/bundle/nsis');
+    const nsis = join(root, 'signed-installers');
     mkdirSync(nsis, {recursive: true});
+    mkdirSync(join(root, 'signpath-results'));
     return {root, nsis};
 }
 afterEach(() => {
@@ -25,7 +26,7 @@ describe('WinGet release installer', () => {
         writeFileSync(join(nsis, 'tabularis_0.26.0_x64-setup.exe'), 'old build');
         const asset = stageWingetInstaller('v0.27.0', root);
         expect(asset).toBe('tabularis_0.27.0_winget_x64-setup.exe');
-        expect(readFileSync(join(root, asset), 'utf8')).toBe('managed build');
+        expect(readFileSync(join(root, 'signpath-results', asset), 'utf8')).toBe('managed build');
         expect(readFileSync(join(nsis, 'tabularis_0.27.0_x64-setup.exe'), 'utf8')).toBe(
             'managed build',
         );
@@ -42,7 +43,9 @@ describe('WinGet release installer', () => {
         const {root, nsis} = fixture();
         writeFileSync(join(nsis, 'tabularis_0.26.0_x64-setup.exe'), 'old build');
         expect(() => stageWingetInstaller('v0.27.0', root)).toThrow();
-        expect(existsSync(join(root, 'tabularis_0.27.0_winget_x64-setup.exe'))).toBe(false);
+        expect(
+            existsSync(join(root, 'signpath-results', 'tabularis_0.27.0_winget_x64-setup.exe')),
+        ).toBe(false);
     });
 
     it.each([undefined, 'v0.27.0-beta.1', '0.27.0', '../installer', 'v0.27'])(

@@ -14,12 +14,16 @@ on:
         description: "PR number to build (from any fork). Builds from refs/pull/<N>/head and is ALWAYS marked as prerelease so it bypasses AUR/Snap/Winget."
         required: false
       tag_name:
-        description: "Tag/release name (e.g. v0.10.0-json-beta.1). Required when pr_number is set."
+        description: "Tag/release name. To retry an unpublished stable release, run from main and enter its existing tag. Required for PR builds."
         required: false
+
+concurrency:
+  group: release-${{ inputs.tag_name || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   meta:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.meta.outputs.ref }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -29,30 +33,49 @@ jobs:
       - name: Resolve build ref + tag
         id: meta
         shell: bash
+        env:
+          REQUESTED_PR: ${{ inputs.pr_number }}
+          REQUESTED_TAG: ${{ inputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -n "${{ inputs.pr_number }}" ]; then
-            echo "ref=refs/pull/${{ inputs.pr_number }}/head" >> "$GITHUB_OUTPUT"
-            if [ -z "${{ inputs.tag_name }}" ]; then
-              echo "::error::tag_name is required when pr_number is provided"
-              exit 1
-            fi
-            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
-            # Fork PR builds are ALWAYS prerelease — release bits must come from main, not a fork.
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=${{ github.ref }}" >> "$GITHUB_OUTPUT"
-            echo "tag=${{ inputs.tag_name || github.ref_name }}" >> "$GITHUB_OUTPUT"
-            # Auto-flag prerelease when tag contains a "-" suffix (semver pre-release).
-            if [[ "${{ inputs.tag_name || github.ref_name }}" == *-* ]]; then
-              echo "prerelease=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "prerelease=false" >> "$GITHUB_OUTPUT"
-            fi
+          set -euo pipefail
+          tag=${REQUESTED_TAG:-$GITHUB_REF_NAME}
+          ref="$GITHUB_REF"
+          prerelease=false
+          if [[ -n "$REQUESTED_PR" ]]; then
+            [[ "$REQUESTED_PR" =~ ^[0-9]+$ && -n "$REQUESTED_TAG" ]]
+            ref="refs/pull/$REQUESTED_PR/head"
+            prerelease=true
           fi
+          # Stable tag names are reserved for tagged commits on main. A preview
+          # must never create a draft or attach unsigned assets under that name.
+          if [[ "$tag" == *-* ]]; then
+            prerelease=true
+          else
+            [[ "$prerelease" == false && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+            if [[ "$ref" == "refs/tags/$tag" ]]; then
+              [[ "$sha" == "$GITHUB_SHA" ]]
+            else
+              [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$ref" == refs/heads/main && "$tag" == "$REQUESTED_TAG" ]]
+            fi
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main" --jq .status)
+            [[ "$status" == identical || "$status" == ahead ]]
+            ref="$sha"
+            # A rerun may resume a draft, but must never modify a public release.
+            published=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+              ".[] | select(.tag_name == \"$tag\" and .draft == false) | .id")
+            [[ -z "$published" ]]
+          fi
+          git check-ref-format "refs/tags/$tag"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
-      # The changelog mapping lives on the tagged commit, not on PR heads,
-      # so always read it from the ref that triggered the workflow.
+      # Read stable release notes from the same commit used for the binaries.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.meta.outputs.prerelease == 'false' && steps.meta.outputs.ref || github.sha }}
 
       # Prepend the announcement blog post (from packages/web-ui/src/data/changelog.ts) to the
       # release body when one exists for this version. GitHub's auto-generated
@@ -88,7 +111,49 @@ jobs:
             echo "RELEASE_BODY_EOF"
           } >> "$GITHUB_OUTPUT"
 
+  signed-windows:
+    needs: meta
+    if: needs.meta.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      actions: write
+    outputs:
+      run_id: ${{ steps.dispatch.outputs.run_id }}
+    steps:
+      # SignPath validates all runners in the signing run, including sibling jobs.
+      - name: Start the standalone Windows workflow
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_SHA: ${{ needs.meta.outputs.ref }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api -X POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/windows-signing.yml/dispatches" \
+            -f ref="$GITHUB_REF_NAME" -f "inputs[release_tag]=$RELEASE_TAG" \
+            -f "inputs[release_sha]=$RELEASE_SHA" --jq .workflow_run_id)
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "[Windows signing run $run_id]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Wait for both verified Windows builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_RUN_ID: ${{ steps.dispatch.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          while true; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SIGNING_RUN_ID" --jq '.conclusion // "pending"')
+            case "$result" in
+              success) exit 0 ;;
+              pending) sleep 60 ;;
+              *) echo "::error::Windows signing run $SIGNING_RUN_ID ended with $result"; exit 1 ;;
+            esac
+          done
+
   publish-tauri:
+    # macOS and Linux can fill the draft while the standalone Windows workflow signs.
     needs: meta
     permissions:
       contents: write
@@ -99,5 +164,29 @@ jobs:
       tag: ${{ needs.meta.outputs.tag }}
       release_name: "v__VERSION__"
       release_body: ${{ needs.meta.outputs.body }}
+      signed_windows: ${{ needs.meta.outputs.prerelease == 'false' }}
       draft: true
       prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
+
+  stage-signed-windows:
+    needs: [meta, signed-windows, publish-tauri]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.signed-windows.outputs.run_id }}
+          pattern: windows-signed-*-${{ needs.signed-windows.outputs.run_id }}
+          path: verified
+      - name: Add verified assets and updater entries to the release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          SIGNING_RUN_ID: ${{ needs.signed-windows.outputs.run_id }}
+        run: bash scripts/signpath/stage-draft.sh
