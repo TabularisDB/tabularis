@@ -1649,17 +1649,32 @@ async fn exec_on_mysql_conn(
     if is_select && limit.is_some() {
         let l = limit.unwrap();
 
-        final_query = crate::drivers::common::build_paginated_query_for(
-            query,
-            l,
-            page,
-            crate::drivers::common::ScanRules {
-                hash_comments: *HASH_COMMENTS,
-                line_comment_requires_space: true,
-                backslash_escapes: true,
-                negative_limit_unbounded: false,
-            },
-        );
+        use crate::drivers::common::{build_paginated_query_for, ScanRules};
+        let rules = ScanRules {
+            hash_comments: *HASH_COMMENTS,
+            line_comment_requires_space: true,
+            backslash_escapes: true,
+            dollar_quoting: false,
+            negative_limit_unbounded: false,
+        };
+        let mut paginated = build_paginated_query_for(query, l, page, rules);
+        if query.contains('\\') {
+            let without_escapes = build_paginated_query_for(
+                query,
+                l,
+                page,
+                ScanRules {
+                    backslash_escapes: false,
+                    ..rules
+                },
+            );
+            // Check the session that will run the query only when the two
+            // interpretations disagree on how to rewrite the page.
+            if paginated != without_escapes && conn_no_backslash_escapes(conn).await? {
+                paginated = without_escapes;
+            }
+        }
+        final_query = paginated;
 
         pagination = Some(Pagination {
             page,
