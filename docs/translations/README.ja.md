@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis はオープンソースのデスクトップ SQL ワークスペースです。MySQL/MariaDB と SQLite の 2 つのドライバーを内蔵しています。[30 種類以上のドライバープラグイン](https://tabularis.dev/plugins/drivers)があり、PostgreSQL には[公式プラグイン](https://github.com/TabularisDB/tabularis-postgresql-plugin)を使用します。内蔵の MCP サーバーを通じて、AI エージェントは保存済みの接続でスキーマの確認やクエリの実行ができます。
+Tabularis は MySQL/MariaDB、SQLite、PostgreSQL に対応したオープンソースの SQL ワークスペースです。プラグインで[30 種類以上の追加ドライバー](https://tabularis.dev/plugins/drivers)も利用できます。MCP サーバーを通じて、AI エージェントはスキーマの確認やクエリの実行ができます。既定では書き込みに承認が必要です。
 
 <p align="center">
   <b><a href="https://tabularis.dev">ウェブサイト</a></b> ·
@@ -97,7 +97,7 @@ sudo snap install tabularis       # Linux
 | **任意の言語**でプラグイン開発（stdio 経由の JSON-RPC）       |               ✅               |     Java/Eclipse プラグイン      | JavaScript プラグイン |              ❌               |
 | **ローカルモデル**（Ollama）対応の AI テキストから SQL 変換   |               ✅               | クラウドベースの AI アシスタント |          ❌           |              ❌               |
 | インタラクティブなプラングラフ付き Visual EXPLAIN             |               ✅               |                ✅                |          ❌           |              ❌               |
-| 利用可能なドライバー | 内蔵 2 種 + [30 種類以上のドライバープラグイン](https://tabularis.dev/plugins/drivers) |               100+               |          20+          |             約 10             |
+| 利用可能なドライバー | MySQL/MariaDB, SQLite, PostgreSQL + [30 種類以上の追加ドライバー](https://tabularis.dev/plugins/drivers) |               100+               |          20+          |             約 10             |
 
 > [!NOTE]
 > 比較は 2026 年 6 月時点のものです。他ツールの機能はその後変わっている可能性があります。数十のドライバーが必要な場合は DBeaver を使ってください。tabularis は、少数のデータベースをしっかりサポートすることに注力しています。

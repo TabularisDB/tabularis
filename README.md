@@ -6,7 +6,7 @@
 
 # Tabularis
 
-Tabularis is an open-source desktop SQL workspace with two built-in drivers, MySQL/MariaDB and SQLite, and [30+ driver plugins](https://tabularis.dev/plugins/drivers), including the [official PostgreSQL plugin](https://github.com/TabularisDB/tabularis-postgresql-plugin). Its built-in MCP server lets AI agents inspect schemas and query saved connections.
+Tabularis is an open-source SQL workspace for MySQL/MariaDB, SQLite and PostgreSQL, with [30+ additional drivers](https://tabularis.dev/plugins/drivers) available through plugins. Its MCP server lets AI agents explore schemas and run queries, with approval required for writes by default.
 
 <p align="center">
   <b><a href="https://tabularis.dev">Website</a></b> ·
@@ -131,7 +131,7 @@ The app UI is available in English, Italian, Spanish, Chinese (Simplified), Chin
 | Plugins in **any language** (JSON-RPC over stdio)                  |                ✅                |      Java/Eclipse plugins      | JavaScript plugins |          ❌           |
 | AI text-to-SQL with **local models** (Ollama)                      |                ✅                |    Cloud-based AI assistant    |         ❌         |          ❌           |
 | Visual EXPLAIN with interactive plan graphs                        |                ✅                |               ✅               |         ❌         |          ❌           |
-| Database drivers available | 2 built-in + [30+ driver plugins](https://tabularis.dev/plugins/drivers) |              100+              |        20+         |          ~10          |
+| Database drivers available | MySQL/MariaDB, SQLite, PostgreSQL + [30+ additional drivers](https://tabularis.dev/plugins/drivers) |              100+              |        20+         |          ~10          |
 
 > [!NOTE]
 > Comparison as of June 2026; features in other tools may have changed since. If you need dozens of drivers, use DBeaver. Tabularis focuses on doing a few databases well.
