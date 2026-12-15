@@ -25,6 +25,7 @@ const DEFAULT_MYSQL_PORT: u16 = 3306;
 /// Used by `QueryCancellationState`, `ExportCancellationState`, and
 /// `DumpCancellationState`.
 pub(crate) type AbortHandleMap = HashMap<String, Vec<Arc<AbortHandle>>>;
+pub(crate) type ScopedSignalMap = HashMap<String, Vec<Arc<TransactionalCancelSignal>>>;
 
 /// Tracks abort handles for in-flight queries keyed by connection id. A
 /// slot can hold multiple handles when the UI fires several queries (or
@@ -32,12 +33,78 @@ pub(crate) type AbortHandleMap = HashMap<String, Vec<Arc<AbortHandle>>>;
 /// — `cancel_query` must abort all of them, not just the most recent.
 pub struct QueryCancellationState {
     pub handles: Arc<Mutex<AbortHandleMap>>,
+    pub scoped_signals: Arc<Mutex<ScopedSignalMap>>,
 }
 
 impl Default for QueryCancellationState {
     fn default() -> Self {
         Self {
             handles: Arc::new(Mutex::new(HashMap::new())),
+            scoped_signals: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+}
+
+/// Cooperative cancellation signal for transactional operations that must
+/// execute an explicit `ROLLBACK` before releasing or detaching the connection.
+#[derive(Default)]
+pub struct TransactionalCancelSignal {
+    cancelled: std::sync::atomic::AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl TransactionalCancelSignal {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub async fn notified(&self) {
+        loop {
+            let fut = self.notify.notified();
+            tokio::pin!(fut);
+            fut.as_mut().enable();
+            if self.is_cancelled() {
+                return;
+            }
+            fut.await;
+            if self.is_cancelled() {
+                return;
+            }
+        }
+    }
+}
+
+pub(crate) fn register_scoped_signal(
+    signals: &Mutex<ScopedSignalMap>,
+    key: String,
+    signal: Arc<TransactionalCancelSignal>,
+) {
+    let mut guard = signals.lock().unwrap_or_else(|error| error.into_inner());
+    let entry = guard.entry(key).or_default();
+    entry.retain(|s| !s.is_cancelled());
+    entry.push(signal);
+}
+
+pub(crate) fn unregister_scoped_signal(
+    signals: &Mutex<ScopedSignalMap>,
+    key: &str,
+    signal: &Arc<TransactionalCancelSignal>,
+) {
+    let mut guard = signals.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(entry) = guard.get_mut(key) {
+        entry.retain(|s| !Arc::ptr_eq(s, signal));
+        if entry.is_empty() {
+            guard.remove(key);
         }
     }
 }

@@ -38,7 +38,7 @@ export function SqlCellEditor({
     }, []);
 
     return (
-        <div>
+        <div className="min-w-0 max-w-full">
             <CellSectionHeader
                 label={t('editor.notebook.sectionQuery')}
                 collapsed={!!collapsed}
@@ -47,7 +47,7 @@ export function SqlCellEditor({
             />
             {!collapsed && (
                 <div
-                    className="relative"
+                    className="notebook-sql-editor relative min-w-0 max-w-full"
                     style={{
                         height:
                             editorHeight + (settings.editorVimMode ? VIM_STATUS_LINE_HEIGHT : 0),

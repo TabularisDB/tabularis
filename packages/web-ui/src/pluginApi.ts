@@ -26,6 +26,11 @@ export type {UsePluginRpcReturn} from './types/pluginRpc';
 
 // Types
 export type {SlotComponentProps, SlotContext, SlotName} from './types/pluginSlots';
+export type {
+    DecorationResult,
+    DecorationSlotName,
+    TableDecorationContext,
+} from './types/pluginDecorations';
 export type {PluginModalOptions} from './contexts/PluginModalContext';
 
 export {API_VERSION} from './pluginApiVersion';
@@ -37,6 +42,13 @@ export function defineSlot(
     component: unknown,
 ): {readonly __slot: string; readonly component: unknown} {
     return {__slot: slot, component} as const;
+}
+
+export function defineDecoration(
+    slot: string,
+    resolve: unknown,
+): {readonly __decorationSlot: string; readonly resolve: unknown} {
+    return {__decorationSlot: slot, resolve} as const;
 }
 
 export {PluginConnectionAction} from './components/plugins/PluginConnectionAction';

@@ -18,6 +18,7 @@ import {groupIndexes} from '@/utils/indexes';
 import type {TableColumn, ForeignKey, Index} from '@/types/schema';
 import type {ContextMenuData} from '@/types/sidebar';
 import type {DriverCapabilities} from '@/types/plugins';
+import type {DecorationResult} from '@/types/pluginDecorations';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
 import {onActivationKey} from '@/utils/keyboardEvents';
 import {useExplorerExpanded} from '@/hooks/useExplorerExpanded';
@@ -50,6 +51,7 @@ interface SidebarTableItemProps {
     schema?: string;
     database?: string;
     canManage?: boolean;
+    decoration?: DecorationResult | null;
 }
 
 const SidebarTableItemImpl = ({
@@ -71,6 +73,7 @@ const SidebarTableItemImpl = ({
     schemaVersion,
     schema,
     database,
+    decoration,
 }: SidebarTableItemProps) => {
     const client = useTabularisClient();
     const {t} = useTranslation();
@@ -89,9 +92,13 @@ const SidebarTableItemImpl = ({
     const [foreignKeys, setForeignKeys] = useState<ForeignKey[]>([]);
     const [indexes, setIndexes] = useState<Index[]>([]);
     const [isLoading, setIsLoading] = useState(false);
+    // Console DDL can start a second read while the first is still running. Only
+    // the newest read may store its result, or an older answer would overwrite it.
+    const latestRead = React.useRef(0);
 
     const refreshMetadata = React.useCallback(async () => {
         if (!connectionId) return;
+        const read = ++latestRead.current;
         setIsLoading(true);
         try {
             // Parallel fetch for speed
@@ -116,13 +123,14 @@ const SidebarTableItemImpl = ({
                 }),
             ]);
 
+            if (read !== latestRead.current) return;
             setColumns(cols);
             setForeignKeys(fks);
             setIndexes(idxs);
         } catch (err) {
             console.error(err);
         } finally {
-            setIsLoading(false);
+            if (read === latestRead.current) setIsLoading(false);
         }
     }, [client, connectionId, table.name, schema, database]);
 
@@ -234,9 +242,35 @@ const SidebarTableItemImpl = ({
                             : 'text-muted group-hover:text-accent'
                     }
                 />
-                <span className="truncate flex-1" title={table.comment || undefined}>
-                    {table.name}
+                <span
+                    className="flex items-center gap-1.5 min-w-0 flex-1"
+                    title={decoration?.tooltip || table.comment || undefined}
+                >
+                    <span
+                        className={clsx(
+                            'truncate',
+                            decoration?.secondaryText ? 'shrink-0 max-w-[65%]' : 'flex-1',
+                        )}
+                    >
+                        {table.name}
+                    </span>
+                    {decoration?.secondaryText && (
+                        <span
+                            data-testid="table-decoration-secondary"
+                            className="truncate text-xs text-muted min-w-0 flex-1"
+                        >
+                            {decoration.secondaryText}
+                        </span>
+                    )}
                 </span>
+                {decoration?.badge && (
+                    <span
+                        data-testid="table-decoration-badge"
+                        className="shrink-0 text-[10px] leading-none px-1.5 py-0.5 rounded bg-surface-secondary text-muted border border-default"
+                    >
+                        {decoration.badge}
+                    </span>
+                )}
             </div>
             {isExpanded && (
                 <div className="ml-[22px] border-l border-default">

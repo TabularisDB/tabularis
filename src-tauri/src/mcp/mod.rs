@@ -571,6 +571,9 @@ pub async fn run_mcp_server() {
             }
         }
     }
+
+    eprintln!("[MCP] Shutting down, stopping tunnels");
+    termination::stop_tunnels();
 }
 
 async fn handle_request(req: JsonRpcRequest) -> Option<JsonRpcResponse> {
@@ -1235,6 +1238,8 @@ async fn tool_run_query(
     audit.query_kind = Some(kind.to_string());
 
     // Read-only enforcement (fail-closed: unknown counts as write).
+    // A temporary write grant belongs to one UI window. This tool never enters
+    // that scope, so MCP and in-app AI tool calls stay on the saved policy.
     crate::application::read_only::validate_kind(&db_params, &capabilities, kind).map_err(
         |message| {
             audit.status = "blocked_readonly".to_string();
@@ -1435,10 +1440,13 @@ async fn tool_run_query(
                 data: None,
             }
         })?;
+    let skip_read_only_transaction = conn.params.driver == "mysql"
+        && conn.params.mcp_skip_read_only_transaction.unwrap_or(false)
+        && effective_kind == "select";
     let run_read_only =
         crate::application::read_only::connection_is_read_only(&db_params, &capabilities)
             || config::is_connection_readonly(config, &conn.id)
-            || approval == QueryApproval::ProtectedRead;
+            || (approval == QueryApproval::ProtectedRead && !skip_read_only_transaction);
     let result = if run_read_only {
         driver
             .execute_read_only_query(&db_params, &effective_query, Some(max_rows), 1, None)

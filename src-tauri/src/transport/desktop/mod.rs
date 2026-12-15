@@ -353,6 +353,18 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
                 tauri::WindowEvent::CloseRequested { .. } => {
                     window_placement::persist(window);
                 }
+                // The main window adds items to the macOS menu bar, and their click
+                // handlers run in its webview. Once that webview is gone the items do
+                // nothing, so the app falls back to the default menu.
+                #[cfg(target_os = "macos")]
+                tauri::WindowEvent::Destroyed => {
+                    let app = window.app_handle();
+                    let restored =
+                        tauri::menu::Menu::default(app).and_then(|menu| app.set_menu(menu));
+                    if let Err(e) = restored {
+                        log::warn!("Failed to restore the default menu: {}", e);
+                    }
+                }
                 _ => {}
             }
         })
@@ -459,11 +471,16 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::execute_query,
             commands::execute_plugin_read_only_query,
             commands::execute_query_batch,
+            commands::execute_transactional_batch,
+            commands::cancel_transactional_batch,
             commands::release_query_session,
             commands::get_server_now,
             commands::explain_query_plan,
             commands::preview_dml_changes,
             commands::count_query,
+            commands::grant_temporary_writes,
+            commands::lock_temporary_writes,
+            commands::temporary_write_status,
             commands::cancel_query,
             commands::get_views,
             commands::get_view_definition,
@@ -583,6 +600,8 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             chatgpt::open_chatgpt_usage,
             // Clipboard Import
             clipboard_import::execute_clipboard_import,
+            clipboard_import::preview_xlsx_import,
+            clipboard_import::execute_xlsx_import,
             ai_commands::get_ai_schema_context,
             commands::get_schema_snapshot,
             // DDL generation
@@ -619,6 +638,10 @@ pub fn run(args: crate::cli::Args, log_buffer: crate::logger::SharedLogBuffer) {
             commands::drop_db_user,
             commands::set_db_user_password,
             commands::apply_db_user_privileges,
+            // Server sessions
+            commands::list_server_sessions,
+            commands::cancel_server_session,
+            commands::terminate_server_session,
             // MCP
             mcp::install::get_mcp_status,
             mcp::install::install_mcp_config,

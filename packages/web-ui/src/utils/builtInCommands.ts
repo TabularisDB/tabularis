@@ -297,6 +297,14 @@ export function createBuiltInCommandItems(
             'run_query_editor',
         );
     }
+    if (editorCommands?.runStatementAndAdvance) {
+        addEditorCommand(
+            'editor.run-statement-and-advance',
+            editorCommands.runStatementAndAdvance,
+            ['run', 'execute', 'statement', 'next', 'step', 'advance'],
+            'run_statement_and_advance',
+        );
+    }
     if (editorCommands?.runAll) {
         addEditorCommand(
             'editor.run-all',

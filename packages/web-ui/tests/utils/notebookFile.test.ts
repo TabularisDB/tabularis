@@ -1,5 +1,6 @@
 import {describe, it, expect} from 'vitest';
 import {serializeNotebook, deserializeNotebook, validateNotebookFile} from '@/utils/notebookFile';
+import {buildDefaultChartConfig} from '@/utils/notebookChart';
 import type {NotebookCell, NotebookParam} from '@/types/notebook';
 
 function makeCells(): NotebookCell[] {
@@ -585,6 +586,90 @@ describe('notebookFile utils', () => {
             const serialized = serializeNotebook('Old', restored.cells);
             expect(serialized.cells[0]).not.toHaveProperty('kpiConfig');
             expect(serialized.cells[0]).not.toHaveProperty('isKpiVisible');
+        });
+
+        it('drops an incomplete chart configuration from an imported file', () => {
+            const json = JSON.stringify({
+                version: 2,
+                title: 'Bad',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                cells: [
+                    {
+                        type: 'sql',
+                        content: 'SELECT 1',
+                        chartConfig: {type: 'bar', labelColumn: 'region'},
+                        isChartVisible: true,
+                    },
+                    {
+                        type: 'sql',
+                        content: 'SELECT 2',
+                        chartConfig: {type: 'pie', labelColumn: 'region', valueColumns: []},
+                    },
+                    {
+                        type: 'sql',
+                        content: 'SELECT 3',
+                        chartConfig: {type: 'bar', labelColumn: null, valueColumns: ['b']},
+                    },
+                ],
+            });
+            const restored = deserializeNotebook(json);
+            expect(restored.cells.map(({chartConfig}) => chartConfig)).toEqual([null, null, null]);
+            // A dropped config leaves no leftover `true` visibility flag: the
+            // section would otherwise start expanded with no chart in it.
+            expect(restored.cells.map(({isChartVisible}) => isChartVisible)).toEqual([
+                undefined,
+                undefined,
+                undefined,
+            ]);
+        });
+
+        it('keeps a default chart on an empty column name through save and reopen', () => {
+            // SQLite: SELECT 'West' AS "", 7 AS total
+            const result = {columns: ['', 'total'], rows: [['West', 7]], affected_rows: 0};
+            const chartConfig = buildDefaultChartConfig(result);
+            expect(chartConfig).toEqual({type: 'bar', labelColumn: '', valueColumns: ['total']});
+            const saved = serializeNotebook('Empty alias', [
+                {
+                    id: 'cell-1',
+                    type: 'sql',
+                    content: `SELECT 'West' AS "", 7 AS total`,
+                    result,
+                    chartConfig,
+                    isChartVisible: true,
+                },
+            ]);
+            const reopened = deserializeNotebook(JSON.stringify(saved));
+            expect(reopened.cells[0].chartConfig).toEqual(chartConfig);
+            expect(reopened.cells[0].isChartVisible).toBe(true);
+        });
+
+        it('keeps an unknown chart type from a later build as found', () => {
+            const futureConfig = {
+                type: 'treemap',
+                labelColumn: 'a',
+                valueColumns: ['b'],
+            };
+            const file = {
+                version: 2,
+                title: 'Future',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                cells: [
+                    {
+                        type: 'sql',
+                        content: 'SELECT 1',
+                        chartConfig: futureConfig,
+                        isChartVisible: true,
+                    },
+                ],
+            };
+            const json = JSON.stringify(file);
+            const restored = deserializeNotebook(json);
+            expect(restored.cells[0].chartConfig).toEqual(futureConfig);
+            expect(restored.cells[0].isChartVisible).toBe(true);
+            // The unknown type survives a save with this build.
+            expect(serializeNotebook('Future', restored.cells).cells[0].chartConfig).toEqual(
+                futureConfig,
+            );
         });
 
         it('drops a malformed KPI configuration from an imported file', () => {

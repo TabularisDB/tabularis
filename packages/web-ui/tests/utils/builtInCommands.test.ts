@@ -312,12 +312,17 @@ describe('createBuiltInCommandItems', () => {
 
     it('should group available editor actions with new console', async () => {
         const run = vi.fn();
+        const runStatementAndAdvance = vi.fn();
         const runAll = vi.fn();
         const saveSqlFile = vi.fn();
         const closeTab = vi.fn();
         const scope = createScope({
             getEditorCommands: () => ({
                 run: {label: 'Run statement', execute: run},
+                runStatementAndAdvance: {
+                    label: 'Run statement and move to next',
+                    execute: runStatementAndAdvance,
+                },
                 runAll: {label: 'Run all', execute: runAll},
                 saveSqlFile: {label: 'Save SQL file', execute: saveSqlFile},
                 closeTab: {label: 'Close tab', execute: closeTab},
@@ -327,6 +332,9 @@ describe('createBuiltInCommandItems', () => {
         const items = createBuiltInCommandItems(scope, labels, modals(), getShortcut);
         expect(findItem(items, 'connection.new-console').shortcut).toBe('Shortcut for new_tab');
         expect(findItem(items, 'editor.run').shortcut).toBe('Shortcut for run_query_editor');
+        expect(findItem(items, 'editor.run-statement-and-advance').shortcut).toBe(
+            'Shortcut for run_statement_and_advance',
+        );
         expect(findItem(items, 'editor.run-all').shortcut).toBe('Shortcut for run_all_editor');
         expect(findItem(items, 'tab.close-active').shortcut).toBe('Shortcut for close_tab');
         expect(findItem(items, 'editor.save-sql-file').shortcut).toBeUndefined();
@@ -335,6 +343,7 @@ describe('createBuiltInCommandItems', () => {
         expect(editorItems.map((item) => [item.id, item.title])).toEqual([
             ['connection.new-console', 'New console'],
             ['editor.run', 'Run statement'],
+            ['editor.run-statement-and-advance', 'Run statement and move to next'],
             ['editor.run-all', 'Run all'],
             ['editor.save-sql-file', 'Save SQL file'],
             ['tab.close-active', 'Close tab'],
@@ -344,6 +353,7 @@ describe('createBuiltInCommandItems', () => {
             await item.primaryAction.execute();
         }
         expect(run).toHaveBeenCalledOnce();
+        expect(runStatementAndAdvance).toHaveBeenCalledOnce();
         expect(runAll).toHaveBeenCalledOnce();
         expect(saveSqlFile).toHaveBeenCalledOnce();
         expect(closeTab).toHaveBeenCalledOnce();

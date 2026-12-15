@@ -838,6 +838,31 @@ async fn write_table_export(
     })
 }
 
+/// The column definitions of the fallback `CREATE TABLE`.
+///
+/// The full type of a column says more than its base type, so it is the one
+/// the statement uses. The marker that says the reference system of a spatial
+/// column could not be read is not a declaration, so it is stripped here and
+/// never reaches a statement.
+fn fallback_column_definitions(columns: &[TableColumn]) -> Vec<ColumnDefinition> {
+    columns
+        .iter()
+        .filter(|column| !column.is_generated)
+        .map(|column| ColumnDefinition {
+            name: column.name.clone(),
+            data_type: crate::drivers::common::full_type_without_unknown_srid(
+                column.full_type.as_deref().unwrap_or(column.data_type.as_str()),
+            ),
+            is_nullable: column.is_nullable,
+            is_pk: column.is_pk,
+            is_auto_increment: column.is_auto_increment,
+            default_value: column.default_value.clone(),
+            on_update: column.on_update.clone(),
+            comment: None,
+        })
+        .collect()
+}
+
 /// The table's `CREATE TABLE` (and index statements) from the driver, made
 /// unqualified; else one built from its columns, marked `generated`.
 async fn table_structure(
@@ -855,23 +880,7 @@ async fn table_structure(
             return Ok((terminate_statements(&ddl), StructureSource::Driver));
         }
     }
-    let definitions = columns
-        .iter()
-        .filter(|column| !column.is_generated)
-        .map(|column| ColumnDefinition {
-            name: column.name.clone(),
-            data_type: column
-                .full_type
-                .clone()
-                .unwrap_or_else(|| column.data_type.clone()),
-            is_nullable: column.is_nullable,
-            is_pk: column.is_pk,
-            is_auto_increment: column.is_auto_increment,
-            default_value: column.default_value.clone(),
-            on_update: column.on_update.clone(),
-            comment: None,
-        })
-        .collect::<Vec<_>>();
+    let definitions = fallback_column_definitions(columns);
     let statements = drv
         .get_create_table_sql(table, definitions, None)
         .await
