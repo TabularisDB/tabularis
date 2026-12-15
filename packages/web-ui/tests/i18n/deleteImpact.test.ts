@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import {SUPPORTED_LANGUAGES} from '@/i18n/config';
 import en from '@/i18n/locales/en.json';
 
 const locales = import.meta.glob<{default: typeof en}>('../../src/i18n/locales/*.json', {
@@ -15,8 +16,9 @@ const PLACEHOLDERS: Record<string, string[]> = {
 };
 
 describe('delete impact translations', () => {
-    it('loads all fourteen supported catalogs', () => {
-        expect(Object.keys(locales)).toHaveLength(14);
+    it('covers the registered language catalogs', () => {
+        const catalogs = Object.keys(locales).map((path) => path.split('/').pop());
+        expect(catalogs.sort()).toEqual(SUPPORTED_LANGUAGES.map(({id}) => id + '.json').sort());
     });
     it.each(Object.entries(locales))('covers the delete impact dialog in %s', (_path, locale) => {
         const strings = locale.default.editor.deleteImpact;
