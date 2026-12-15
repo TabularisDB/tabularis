@@ -24,6 +24,7 @@ cp -R "$FIXTURE_PLUGINS"/. "$APP_DATA_DIR/plugins/"
 cat >"$APP_CONFIG_DIR/config.json" <<'JSON'
 {
   "showWelcome": false,
+  "autoConnectLastConnection": false,
   "checkForUpdates": false,
   "autoCheckUpdatesOnStartup": false,
   "pingInterval": 0
