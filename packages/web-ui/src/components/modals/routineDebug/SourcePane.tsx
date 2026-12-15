@@ -2,11 +2,11 @@ import {useEffect, useMemo, useRef, type ReactNode} from 'react';
 import {useTranslation} from 'react-i18next';
 import {ArrowRight, Circle, FileCode2} from 'lucide-react';
 import type {DebugBreakpoint, DebugRead, DebugSnapshot, DebugSource} from '@/types/routineDebug';
-import {scanNonCodeSpans} from '@/utils/sqlSplitter';
+import {scanNonCodeSpans, type DialectInput} from '@/utils/sqlSplitter';
 import {ReadNotice} from './ReadNotice';
 
 // Highlight common SQL tokens without formatting the source or changing native line numbers.
-function sourceLines(text: string) {
+function sourceLines(text: string, syntax: DialectInput) {
     const lines: ReactNode[][] = [[]];
     const append = (part: string, style?: string) => {
         part.split(/\r?\n/).forEach((piece, index) => {
@@ -39,7 +39,7 @@ function sourceLines(text: string) {
         append(part.slice(start));
     };
     let cursor = 0;
-    for (const {start, end} of scanNonCodeSpans(text, 'generic')) {
+    for (const {start, end} of scanNonCodeSpans(text, syntax)) {
         code(text.slice(cursor, start));
         const part = text.slice(start, end);
         append(
@@ -57,18 +57,19 @@ function sourceLines(text: string) {
 
 interface Props {
     source: DebugRead<DebugSource>;
+    syntax: DialectInput;
     snapshot: DebugSnapshot | null;
     disabled: boolean;
     onChange: (points: DebugBreakpoint[]) => void;
 }
 
-export function SourcePane({source, snapshot, disabled, onChange}: Props) {
+export function SourcePane({source, syntax, snapshot, disabled, onChange}: Props) {
     const {t} = useTranslation();
     const viewport = useRef<HTMLDivElement>(null);
     const currentRow = useRef<HTMLDivElement>(null);
     const file = 'value' in source ? source.value : undefined;
     const text = file?.text;
-    const lines = useMemo(() => (text ? sourceLines(text) : []), [text]);
+    const lines = useMemo(() => (text ? sourceLines(text, syntax) : []), [text, syntax]);
     const stop = snapshot?.stop;
     const location = stop?.state === 'available' || stop?.state === 'partial' ? stop.value : null;
     const current =
@@ -145,7 +146,7 @@ export function SourcePane({source, snapshot, disabled, onChange}: Props) {
                                         }}
                                         aria-current={active ? 'step' : undefined}
                                         disabled={disabled}
-                                        className={`sticky left-0 flex shrink-0 items-center gap-1 border-r border-default px-2 text-xs tabular-nums enabled:hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch ${active ? 'bg-surface-secondary text-accent' : 'bg-base text-muted'}`}
+                                        className={`sticky left-0 flex shrink-0 items-center gap-1 border-r border-default px-2 text-xs tabular-nums enabled:not-focus-visible:hover:bg-surface-secondary focus-visible:bg-base focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:min-h-touch ${active ? 'bg-surface-secondary text-accent' : 'bg-base text-muted'}`}
                                         onClick={() =>
                                             onChange(
                                                 selected

@@ -1,6 +1,7 @@
 import {StrictMode} from 'react';
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {ValueRow} from '@/components/modals/routineDebug/Inspector';
 import {DebugRoutineModal} from '@/components/modals/DebugRoutineModal';
 import type {DebugCommand, DebugSnapshot} from '@/types/routineDebug';
 
@@ -11,6 +12,9 @@ const {call, guard, clientState} = vi.hoisted(() => {
     return {call, guard: vi.fn(), clientState: {current: {call}}};
 });
 vi.mock('@/hooks/useTabularisClient', () => ({useTabularisClient: () => clientState.current}));
+vi.mock('@/hooks/useDatabase', () => ({
+    useDatabase: () => ({activeCapabilities: {sql_dialect: 'oracle'}}),
+}));
 vi.mock('@/hooks/useProductionGuard', () => ({useProductionGuard: () => guard}));
 vi.mock('react-i18next', () => ({useTranslation: () => ({t: (key: string) => key})}));
 
@@ -234,6 +238,20 @@ describe('routine debugger execution safety', () => {
         ).toHaveLength(1);
     });
 
+    it.each([
+        [null, 'NULL'],
+        ['NULL', '"NULL"'],
+        ['', '""'],
+        ["''", '"\'\'"'],
+    ])('displays %j as %s in the inspector', (value, expected) => {
+        render(
+            <dl>
+                <ValueRow name="X" data={{state: 'available', value}} />
+            </dl>,
+        );
+        expect(screen.getByRole('definition').textContent).toBe(expected);
+    });
+
     it('previews named input parameters and preserves explicit SQL NULL', async () => {
         call.mockImplementation(async (method: string, {command}) => {
             if (method === 'get_routine_parameters')
@@ -272,7 +290,7 @@ describe('routine debugger execution safety', () => {
         const location = {source_id: 'demo', line: 2};
         const other = {source_id: 'other', line: 2};
         const missing = {state: 'unavailable', reason: 'Not read'} as const;
-        const snapshot: DebugSnapshot = {
+        let snapshot: DebugSnapshot = {
             session_id: 'preview',
             revision: 1,
             execution: 'paused',
@@ -280,7 +298,7 @@ describe('routine debugger execution safety', () => {
             resources: 'held',
             source: {
                 state: 'available',
-                value: {source_id: 'demo', text: "BEGIN\r\n  X := 'END';\r\nEND;\r\n"},
+                value: {source_id: 'demo', text: "BEGIN\r\n  X := q'[it's -- text]';\r\nEND;\r\n"},
             },
             stop: {state: 'available', value: location},
             breakpoints: {state: 'available', value: [location, other]},
@@ -296,48 +314,42 @@ describe('routine debugger execution safety', () => {
             if (method === 'get_routine_parameters') return [];
             if (command.action === 'preview') return {...preview, source: snapshot.source};
             if (command.action === 'set_breakpoints')
-                return {
-                    kind: 'session',
-                    session: {
-                        ...snapshot,
-                        breakpoints: {state: 'available', value: command.breakpoints},
-                    },
+                snapshot = {
+                    ...snapshot,
+                    revision: snapshot.revision + 1,
+                    breakpoints: {state: 'available', value: command.breakpoints},
                 };
             if (command.action === 'read_variables')
-                return {
-                    kind: 'session',
-                    session: {
-                        ...snapshot,
-                        variables: {
-                            state: 'partial',
-                            reason: 'Y unavailable',
-                            value: [
-                                {
-                                    name: 'X',
-                                    data_type: 'NUMBER',
-                                    value: {state: 'available', value: 0},
-                                },
-                            ],
-                        },
+                snapshot = {
+                    ...snapshot,
+                    revision: snapshot.revision + 1,
+                    variables: {
+                        state: 'partial',
+                        reason: 'Y unavailable',
+                        value: [
+                            {
+                                name: 'X',
+                                data_type: 'NUMBER',
+                                value: {state: 'available', value: 0},
+                            },
+                        ],
                     },
                 };
             if (command.action === 'continue')
-                return {
-                    kind: 'session',
-                    session: {
-                        ...snapshot,
-                        execution: 'completed',
-                        resources: 'released',
-                        outputs: {
-                            state: 'available',
-                            value: [
-                                {
-                                    name: 'P_RESULT',
-                                    data_type: 'NUMBER',
-                                    value: {state: 'available', value: '42'},
-                                },
-                            ],
-                        },
+                snapshot = {
+                    ...snapshot,
+                    revision: snapshot.revision + 1,
+                    execution: 'completed',
+                    resources: 'released',
+                    outputs: {
+                        state: 'available',
+                        value: [
+                            {
+                                name: 'P_RESULT',
+                                data_type: 'NUMBER',
+                                value: {state: 'available', value: '42'},
+                            },
+                        ],
                     },
                 };
             return {kind: 'session', session: snapshot};
@@ -357,6 +369,7 @@ describe('routine debugger execution safety', () => {
         fireEvent.click(screen.getByRole('button', {name: 'routineDebug.preview'}));
         fireEvent.click(await screen.findByRole('button', {name: 'routineDebug.start'}));
         await screen.findByText('routineDebug.paused');
+        expect(screen.getByText("q'[it's -- text]'")).toHaveClass('text-semantic-string');
         const lines = screen.getAllByRole('button', {name: 'routineDebug.breakpoint'});
         expect(lines).toHaveLength(3);
         expect(lines[1]).toHaveAttribute('aria-current', 'step');
@@ -380,6 +393,8 @@ describe('routine debugger execution safety', () => {
         });
         fireEvent.click(screen.getByRole('button', {name: /routineDebug.variables.*APP.TEST/}));
         await screen.findByText(/Y unavailable/);
+        expect(lines[1]).toHaveAttribute('aria-pressed', 'false');
+        expect(snapshot.breakpoints).toEqual({state: 'available', value: [other]});
         expect(screen.getByRole('definition')).toHaveTextContent('0');
         expect(call).toHaveBeenLastCalledWith(
             'routine_debug',
@@ -393,8 +408,8 @@ describe('routine debugger execution safety', () => {
             }),
         );
         fireEvent.click(screen.getByRole('button', {name: 'routineDebug.continue'}));
-        await screen.findByText('42');
-        expect(screen.getByRole('term')).toHaveTextContent('P_RESULT');
+        await screen.findByText('"42"');
+        expect(screen.getAllByRole('term')[0]).toHaveTextContent('P_RESULT');
         expect(screen.queryByRole('button', {name: 'routineDebug.stop'})).toBeNull();
         expect(lines[1]).not.toHaveAttribute('aria-current');
     });

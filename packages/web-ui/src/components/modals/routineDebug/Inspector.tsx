@@ -27,8 +27,6 @@ export function ValueRow({
             <dd className="min-w-0 max-w-full select-text whitespace-pre-wrap break-words font-mono text-sm font-semibold text-accent">
                 {value === null ? (
                     <span className="text-semantic-null">NULL</span>
-                ) : typeof value === 'string' ? (
-                    value || "''"
                 ) : (
                     JSON.stringify(value)
                 )}

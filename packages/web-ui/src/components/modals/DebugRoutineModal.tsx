@@ -19,6 +19,8 @@ import {Inspector, ValueRow} from './routineDebug/Inspector';
 import {SourcePane} from './routineDebug/SourcePane';
 import {ThemeDialog} from '@/components/ui/ThemeDialog';
 import {useTabularisClient} from '@/hooks/useTabularisClient';
+import {useDatabase} from '@/hooks/useDatabase';
+import {resolveSqlSyntax} from '@/utils/sqlSyntax';
 import {useProductionGuard} from '@/hooks/useProductionGuard';
 import type {RoutineInfo} from '@/contexts/DatabaseContext';
 import type {DebugCommand, DebugResponse} from '@/types/routineDebug';
@@ -44,6 +46,8 @@ interface Props {
 export const DebugRoutineModal = ({connectionId, routine, schema, database, onClose}: Props) => {
     const client = useTabularisClient();
     const {t} = useTranslation();
+    const {activeCapabilities} = useDatabase();
+    const syntax = resolveSqlSyntax(activeCapabilities);
     const guardProductionWrite = useProductionGuard();
     const [parameters, setParameters] = useState<RoutineParameterInfo[] | null>(null);
     const [values, setValues] = useState<Record<number, string | null>>({});
@@ -373,7 +377,7 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
                 </>
             ) : (
                 <div className="-m-6 flex flex-col text-primary">
-                    <div className="sticky -top-6 z-10 shrink-0 bg-elevated">
+                    <div className="sticky top-0 z-10 shrink-0 bg-elevated">
                         {controls}
                         {(busy || snapshot) && (
                             <div
@@ -421,11 +425,12 @@ export const DebugRoutineModal = ({connectionId, routine, schema, database, onCl
                     </div>
                     {alert}
                     <div
-                        className={`grid min-w-0 divide-default md:grid-cols-[minmax(0,1fr)_minmax(19rem,34%)] md:divide-x max-md:divide-y ${preview ? 'md:h-[min(60dvh,calc(90dvh-11rem),38rem)]' : 'md:h-[min(64dvh,calc(90dvh-12rem),42rem)]'}`}
+                        className={`grid min-w-0 divide-default md:min-h-48 md:grid-cols-[minmax(0,1fr)_minmax(19rem,34%)] md:divide-x max-md:divide-y ${preview ? 'md:h-[min(60dvh,calc(90dvh-11rem),38rem)]' : 'md:h-[min(64dvh,calc(90dvh-12rem),42rem)]'}`}
                     >
                         {source && (
                             <SourcePane
                                 source={source}
+                                syntax={syntax.declared || syntax.dialect ? syntax : 'generic'}
                                 snapshot={snapshot}
                                 disabled={disabled}
                                 onChange={(breakpoints) => {
