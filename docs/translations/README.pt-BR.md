@@ -61,7 +61,7 @@ Tabularis é um workspace SQL de desktop, de código aberto, com 3 drivers de ba
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="Assistir ao vídeo de apresentação do Tabularis">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-pt-br" title="Assistir ao vídeo de apresentação do Tabularis">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, um workspace SQL de desktop, com editor de consultas e grade de dados" />
   </a>
 </div>

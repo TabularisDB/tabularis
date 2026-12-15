@@ -63,7 +63,7 @@
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="شاهد الفيديو التعريفي بتطبيق Tabularis">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-ar" title="شاهد الفيديو التعريفي بتطبيق Tabularis">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="عرض لتطبيق Tabularis يبيّن محرر استعلامات SQL وشبكة البيانات" />
   </a>
 </div>

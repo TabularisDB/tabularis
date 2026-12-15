@@ -61,7 +61,7 @@ Tabularis ist ein quelloffener Desktop-SQL-Workspace mit 3 integrierten Datenban
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="Einführungsvideo zu Tabularis ansehen">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-de" title="Einführungsvideo zu Tabularis ansehen">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, ein Desktop-SQL-Workspace, mit Abfrage-Editor und Datentabelle" />
   </a>
 </div>
