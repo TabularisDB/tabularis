@@ -61,7 +61,7 @@ Ang Tabularis ay isang open-source na desktop SQL workspace na may 3 built-in na
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="Panoorin ang video na nagpapakilala sa Tabularis">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-tl" title="Panoorin ang video na nagpapakilala sa Tabularis">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, isang desktop SQL workspace, na may query editor at data grid" />
   </a>
 </div>

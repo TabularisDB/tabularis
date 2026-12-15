@@ -61,7 +61,7 @@ Tabularis는 3종의 내장 데이터베이스 드라이버와 DuckDB, ClickHous
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="Tabularis 소개 영상 보기">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-ko" title="Tabularis 소개 영상 보기">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="쿼리 편집기와 데이터 테이블을 보여주는 데스크톱 SQL 워크스페이스 Tabularis" />
   </a>
 </div>

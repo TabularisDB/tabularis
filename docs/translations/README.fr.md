@@ -61,7 +61,7 @@ Tabularis est un espace de travail SQL de bureau open source avec 3 drivers de b
 <br />
 
 <div align="center">
-  <a href="https://tabularis.dev/overview" title="Voir la vidéo de présentation de Tabularis">
+  <a href="https://tabularis.dev/overview?mtm_campaign=github-readme-overview-gif&mtm_source=github&mtm_medium=readme&mtm_content=readme-fr" title="Voir la vidéo de présentation de Tabularis">
     <img src="https://raw.githubusercontent.com/TabularisDB/website/main/public/img/overview.gif" alt="Tabularis, un espace de travail SQL de bureau, avec l’éditeur de requêtes et la grille de données" />
   </a>
 </div>
