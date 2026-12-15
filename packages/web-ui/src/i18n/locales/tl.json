@@ -1866,6 +1866,7 @@
     "noData": "Walang data na ipapakita",
     "selectionSummary": "Buod ng pagpili",
     "selectionCount": "Bilang",
+    "selectionNullCount": "NULL",
     "selectionSum": "Kabuuan",
     "selectionAverage": "Karaniwan",
     "selectionMinimum": "Minimum",

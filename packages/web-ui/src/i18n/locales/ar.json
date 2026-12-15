@@ -1945,6 +1945,7 @@
     "noData": "لا توجد بيانات لعرضها",
     "selectionSummary": "ملخص التحديد",
     "selectionCount": "العدد",
+    "selectionNullCount": "NULL",
     "selectionSum": "المجموع",
     "selectionAverage": "المتوسط",
     "selectionMinimum": "الحد الأدنى",
