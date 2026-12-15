@@ -25,7 +25,9 @@ import {
     canRenderChart,
     getNumericColumns,
     getLabelColumns,
+    isKnownChartType,
     transformResultToChartData,
+    type ChartDataPoint,
 } from '@/utils/notebookChart';
 import {CompactSelect} from '@/components/notebook/CompactSelect';
 
@@ -132,14 +134,18 @@ function BarChartView({data, valueColumns, palette}: ChartViewProps) {
         <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data} margin={{top: 10, right: 20, left: 0, bottom: 0}}>
                 <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} />
-                <XAxis dataKey="label" tick={{fontSize: 10, fill: palette.tick}} />
+                <XAxis
+                    dataKey={(point: ChartDataPoint) => point.category}
+                    tick={{fontSize: 10, fill: palette.tick}}
+                />
                 <YAxis tick={{fontSize: 10, fill: palette.tick}} />
                 <Tooltip contentStyle={tooltipStyle(palette)} />
                 {valueColumns.length > 1 && <Legend wrapperStyle={{fontSize: 11}} />}
                 {valueColumns.map((col, i) => (
                     <Bar
                         key={col}
-                        dataKey={col}
+                        dataKey={(point: ChartDataPoint) => point.values[col] ?? 0}
+                        name={col}
                         fill={palette.series[i % palette.series.length]}
                         radius={[3, 3, 0, 0]}
                     />
@@ -154,7 +160,10 @@ function LineChartView({data, valueColumns, palette}: ChartViewProps) {
         <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{top: 10, right: 20, left: 0, bottom: 0}}>
                 <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} />
-                <XAxis dataKey="label" tick={{fontSize: 10, fill: palette.tick}} />
+                <XAxis
+                    dataKey={(point: ChartDataPoint) => point.category}
+                    tick={{fontSize: 10, fill: palette.tick}}
+                />
                 <YAxis tick={{fontSize: 10, fill: palette.tick}} />
                 <Tooltip contentStyle={tooltipStyle(palette)} />
                 {valueColumns.length > 1 && <Legend wrapperStyle={{fontSize: 11}} />}
@@ -162,7 +171,8 @@ function LineChartView({data, valueColumns, palette}: ChartViewProps) {
                     <Line
                         key={col}
                         type="monotone"
-                        dataKey={col}
+                        dataKey={(point: ChartDataPoint) => point.values[col] ?? 0}
+                        name={col}
                         stroke={palette.series[i % palette.series.length]}
                         strokeWidth={2}
                         dot={{r: 3}}
@@ -182,8 +192,8 @@ function PieChartView({data, valueColumns, palette}: ChartViewProps) {
                 <Legend wrapperStyle={{fontSize: 11}} />
                 <Pie
                     data={data}
-                    dataKey={valueCol}
-                    nameKey="label"
+                    dataKey={(point: ChartDataPoint) => point.values[valueCol] ?? 0}
+                    nameKey={(point: ChartDataPoint) => point.category}
                     cx="50%"
                     cy="50%"
                     outerRadius="70%"
@@ -218,29 +228,34 @@ export function CellChart({result, config, onConfigChange, readOnly = false}: Ce
                     onConfigChange={onConfigChange}
                 />
             )}
-            <div className="h-[250px] p-2">
-                {config.type === 'bar' && (
-                    <BarChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-                {config.type === 'line' && (
-                    <LineChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-                {config.type === 'pie' && (
-                    <PieChartView
-                        data={data}
-                        valueColumns={config.valueColumns}
-                        palette={palette}
-                    />
-                )}
-            </div>
+            {/* An unknown chart type kept by import sanitization (written by a
+                later build) shows only the selector, so a known type can be
+                picked; no view matches it, so no chart body is rendered. */}
+            {isKnownChartType(config.type) && (
+                <div className="h-[250px] p-2">
+                    {config.type === 'bar' && (
+                        <BarChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                    {config.type === 'line' && (
+                        <LineChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                    {config.type === 'pie' && (
+                        <PieChartView
+                            data={data}
+                            valueColumns={config.valueColumns}
+                            palette={palette}
+                        />
+                    )}
+                </div>
+            )}
         </div>
     );
 }

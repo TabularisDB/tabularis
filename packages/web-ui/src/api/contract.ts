@@ -255,6 +255,7 @@ export interface SshConnection {
     key_passphrase?: string;
     allow_passphrase_prompt?: boolean;
     save_in_keychain?: boolean;
+    jump_host_id?: string;
 }
 
 export type SshConnectionInput = Partial<Omit<SshConnection, 'id' | 'name'>>;
@@ -364,6 +365,20 @@ export interface ExecuteQueryBatchRequest extends MetadataRequest {
     limit?: number;
     page?: number;
     batchId?: string;
+}
+
+export interface ExecuteTransactionalBatchRequest extends MetadataRequest {
+    queries: string[];
+    batchId?: string;
+    queryRequestId?: string;
+}
+
+export interface TransactionalBatchResult {
+    completedBatches: number;
+    totalBatches: number;
+    cancelled: boolean;
+    rollbackError?: string | null;
+    affectedRows?: number | null;
 }
 
 export interface ExplainQueryRequest extends MetadataRequest {
@@ -1362,6 +1377,11 @@ export interface CommandMap {
         BatchStatementResult[],
         'database'
     >;
+    execute_transactional_batch: CommandDefinition<
+        ExecuteTransactionalBatchRequest,
+        TransactionalBatchResult,
+        'database'
+    >;
     count_query: CommandDefinition<
         MetadataRequest & {query: string; sessionId?: string},
         number,
@@ -1381,6 +1401,7 @@ export interface CommandMap {
     explain_query_plan: CommandDefinition<ExplainQueryRequest, ExplainQueryOutput, 'database'>;
     preview_dml_changes: CommandDefinition<PreviewDmlChangesRequest, DmlPreview, 'database'>;
     cancel_query: CommandDefinition<CancelQueryRequest, void, 'database'>;
+    cancel_transactional_batch: CommandDefinition<CancelQueryRequest, void, 'database'>;
     get_server_now: CommandDefinition<ConnectionIdRequest, string, 'database'>;
 
     get_saved_queries: CommandDefinition<ConnectionIdRequest, SavedQuery[], 'database'>;

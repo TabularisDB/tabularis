@@ -271,7 +271,9 @@ fn spaced_definer_view_with_routine_words_in_body_is_not_text_protocol() {
 }
 
 mod column_default_sql_tests {
-    use super::super::helpers::{mysql_default_sql, mysql_on_update, mysql_server_flags};
+    use super::super::helpers::{
+        mysql_default_sql, mysql_on_update, mysql_server_flags, sql_mode_has_no_backslash_escapes,
+    };
 
     fn mysql(raw: Option<&str>, extra: &str, data_type: &str) -> Option<String> {
         mysql_default_sql(raw, extra, data_type, false, false)
@@ -455,6 +457,24 @@ mod column_default_sql_tests {
             ),
             (true, true)
         );
+    }
+
+    #[test]
+    fn sql_mode_has_no_backslash_escapes_matches_exact_token_only() {
+        assert!(!sql_mode_has_no_backslash_escapes(""));
+        assert!(!sql_mode_has_no_backslash_escapes(
+            "NO_BACKSLASH_ESCAPES_SUFFIX"
+        ));
+        assert!(!sql_mode_has_no_backslash_escapes(
+            "STRICT_TRANS_TABLES,PREFIX_NO_BACKSLASH_ESCAPES"
+        ));
+        assert!(sql_mode_has_no_backslash_escapes("no_backslash_escapes"));
+        assert!(sql_mode_has_no_backslash_escapes(
+            "  No_Backslash_Escapes  "
+        ));
+        assert!(sql_mode_has_no_backslash_escapes(
+            "ONLY_FULL_GROUP_BY, NO_BACKSLASH_ESCAPES ,STRICT_ALL_TABLES"
+        ));
     }
 }
 
@@ -1778,5 +1798,75 @@ mod column_sources {
         assert_eq!(sets[0].column_sources.len(), sets[0].columns.len());
         assert_eq!(sets[0].column_sources[0].as_ref().unwrap().table, "orders");
         assert!(sets[0].column_sources[1].is_none());
+    }
+}
+
+mod transactional_target_table {
+    use super::super::stmt_classify::extract_transactional_target_table;
+
+    #[test]
+    fn extracts_unqualified_and_qualified_dml_targets() {
+        assert_eq!(
+            extract_transactional_target_table("INSERT INTO items (id) VALUES (1)"),
+            Some((None, "items".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table(
+                "INSERT IGNORE INTO `shop`.`my``orders` (`id`) VALUES (1)"
+            ),
+            Some((Some("shop".into()), "my`orders".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table(
+                "-- header\n# note\n/* block */ REPLACE INTO logs VALUES (1)"
+            ),
+            Some((None, "logs".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("UPDATE `users` SET name = 'a' WHERE id = 1"),
+            Some((None, "users".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("DELETE IGNORE FROM audit_log WHERE id = 1"),
+            Some((None, "audit_log".into()))
+        );
+        assert_eq!(
+            extract_transactional_target_table("SELECT * FROM items"),
+            None
+        );
+    }
+
+    #[test]
+    fn implicit_commit_statements_are_rejected_while_dml_and_temp_tables_pass() {
+        use super::super::stmt_classify::validate_transactional_mysql_statements;
+
+        for bad in [
+            "CREATE TABLE tmp_bad (id INT)",
+            "-- lead\nDROP TABLE items",
+            "ALTER TABLE items ADD COLUMN x INT",
+            "TRUNCATE TABLE items",
+            "RENAME TABLE a TO b",
+            "LOCK TABLES items WRITE",
+            "SET PASSWORD FOR 'u'@'%' = 'p'",
+        ] {
+            let err = validate_transactional_mysql_statements(&[
+                "INSERT INTO items VALUES (1)".into(),
+                bad.into(),
+            ])
+            .unwrap_err();
+            assert!(
+                err.contains("implicit commit"),
+                "expected implicit commit rejection for {bad}, got: {err}"
+            );
+        }
+
+        validate_transactional_mysql_statements(&[
+            "CREATE TEMPORARY TABLE scratch (id INT)".into(),
+            "INSERT INTO items VALUES (1)".into(),
+            "UPDATE items SET name = 'ok' WHERE id = 1".into(),
+            "DELETE FROM items WHERE id = 2".into(),
+            "DROP TEMPORARY TABLE IF EXISTS scratch".into(),
+        ])
+        .unwrap();
     }
 }
