@@ -8,6 +8,7 @@ use crate::application::tunnels::{discard_ssh_tunnel, ssh_tunnel_lease, TunnelLe
 pub(crate) use crate::health_check::*;
 use std::time::{Duration, SystemTime};
 use tauri::Emitter;
+use tauri::Manager;
 use tokio::sync::oneshot;
 
 /// Broadcast the current active-connection set to all windows.
@@ -101,7 +102,9 @@ async fn ping_all_connections(app: &tauri::AppHandle, tracker: &mut HealthTracke
     let tick: Vec<TickPing> = results
         .into_iter()
         .map(|(connection_id, lease, outcome)| TickPing {
-            verdict: tracker.record(&connection_id, outcome == PingOutcome::Ok),
+            // A missing database answered. Only a dead link counts toward
+            // tearing the whole connection down.
+            verdict: tracker.record(&connection_id, !outcome.is_link_failure()),
             connection_id,
             lease,
             outcome,
@@ -122,6 +125,25 @@ async fn ping_all_connections(app: &tauri::AppHandle, tracker: &mut HealthTracke
                 discard.recover.len()
             );
         }
+    }
+
+    for gone in plan.missing {
+        log::warn!(
+            "Health check: database {} on {} is gone; pruning or ending the session",
+            gone.database,
+            gone.connection_id
+        );
+        let runtime = (*app.state::<crate::runtime::RuntimeContext>()).clone();
+        let app_state =
+            (*app.state::<std::sync::Arc<crate::runtime::state::ApplicationState>>()).clone();
+        crate::application::missing_database::note_missing_database(
+            &runtime,
+            &app_state,
+            None,
+            &gone.connection_id,
+            &gone.database,
+        )
+        .await;
     }
 
     for failed in plan.failed {
@@ -205,8 +227,14 @@ async fn resolve_params(
     app: &tauri::AppHandle,
     connection_id: &str,
 ) -> Result<(Option<TunnelLease>, crate::models::ConnectionParams), String> {
-    let saved_conn =
+    let mut saved_conn =
         crate::transport::desktop::commands::find_connection_by_id(app, connection_id)?;
+    let runtime = app.state::<crate::runtime::RuntimeContext>();
+    crate::application::missing_database::apply_live_selection(
+        &runtime,
+        connection_id,
+        &mut saved_conn.params.database,
+    );
 
     let expanded_params =
         crate::transport::desktop::commands::expand_ssh_connection_params(app, &saved_conn.params)

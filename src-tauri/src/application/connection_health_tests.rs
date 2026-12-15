@@ -346,6 +346,79 @@ async fn a_failed_web_connection_is_dropped_and_only_its_sessions_are_told() {
 }
 
 #[tokio::test]
+async fn a_database_dropped_outside_the_app_ends_the_web_session_without_a_health_failure() {
+    let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let (holder_a, holder_b, bystander) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    fixture.open_in(holder_a).await;
+    fixture.open_in(holder_b).await;
+    fixture
+        .state
+        .web_active_connections
+        .lock()
+        .unwrap()
+        .entry(bystander)
+        .or_default()
+        .insert("another-connection".to_string());
+    let database = fixture._temp.path().join("health.db");
+    std::fs::remove_file(&database).unwrap();
+    fixture.events.clear();
+
+    // Auto-reconnect on: a missing database must not be taken for a dead link
+    // and reopened.
+    crate::application::persistence::save_config(
+        &fixture.runtime,
+        crate::config::AppConfig {
+            auto_reconnect: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut tracker = tracker();
+    fixture.ticks(&mut tracker, 1).await;
+
+    assert_eq!(tracker.failures(&fixture.connection_id), 0);
+    assert!(!fixture.held_by(holder_a));
+    assert!(!fixture.held_by(holder_b));
+    assert!(!fixture.registered().await);
+    assert!(!fixture.has_pool().await);
+    assert!(fixture
+        .events
+        .sent(CONNECTION_HEALTH_FAILED_EVENT)
+        .is_empty());
+    assert!(fixture.events.sent(CONNECTION_LIFECYCLE_EVENT).is_empty());
+    let mut told: Vec<Option<Uuid>> = fixture
+        .events
+        .sent("database-dropped")
+        .into_iter()
+        .map(|(session, payload)| {
+            assert_eq!(payload["connectionId"], fixture.connection_id.as_str());
+            assert_eq!(payload["database"], database.to_string_lossy().as_ref());
+            session
+        })
+        .collect();
+    told.sort();
+    let mut holders = vec![Some(holder_a), Some(holder_b)];
+    holders.sort();
+    assert_eq!(told, holders);
+    assert!(fixture
+        .state
+        .web_active_connections
+        .lock()
+        .unwrap()
+        .contains_key(&bystander));
+    let saved = crate::application::connections::load_connections(
+        &fixture.runtime.paths.connections_file(),
+    )
+    .unwrap();
+    assert!(
+        saved.iter().any(|saved| saved.id == fixture.connection_id),
+        "the saved connection is kept"
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn auto_reconnect_reopens_a_failed_web_connection() {
     let _registry = crate::drivers::registry::REGISTRY_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;

@@ -2494,6 +2494,36 @@
       "copyDetailsFailed": "Gagal menyalin detail node ke clipboard",
       "nodeDetails": "Detail Node"
     },
+    "deleteImpact": {
+      "title": "Hapus dari {{table}}?",
+      "subtitle": "Baris yang akan dihapus: {{rows}}",
+      "loading": "Memeriksa baris mana yang mereferensikan pilihan ini…",
+      "error": "Tidak dapat memeriksa referensi: {{error}}",
+      "tooManyRows": "Baris yang dipilih: {{rows}}. Pemeriksaan referensi berjalan pada paling banyak {{cap}} baris.",
+      "timedOut": "Pemeriksaan referensi berhenti setelah {{seconds}} dtk. Baris di tempat lain mungkin tetap ikut terhapus atau berubah.",
+      "blocked": "Baris lain mereferensikan pilihan ini dan sebuah foreign key melarang penghapusan. Hapus atau ubah baris tersebut terlebih dahulu.",
+      "summary": "Dampak per aksi",
+      "colTable": "Tabel",
+      "colReferences": "Referensi",
+      "colRows": "Baris",
+      "colEffect": "Dampak",
+      "limitReached": "Pemeriksaan referensi berhenti sebelum mengikuti setiap referensi (hingga {{depth}} tingkat). Baris di tempat lain mungkin tetap ikut terhapus atau berubah.",
+      "incomplete": "Foreign key pada beberapa skema tidak dapat dibaca, sehingga referensi dari tabel di sana tidak dihitung. Baris di tempat lain mungkin tetap ikut terhapus atau berubah.",
+      "cycle": "↺ menandai tabel yang mereferensikan dirinya sendiri atau tabel sebelumnya. Barisnya dihitung sekali per tingkat.",
+      "canDiffer": "Jumlah diambil sekarang dan dapat berubah sebelum penghapusan dijalankan. Trigger tidak dihitung.",
+      "cancel": "Batal",
+      "skip": "Hapus tanpa memeriksa",
+      "checkAnyway": "Tetap periksa",
+      "deleteWithoutCheck": "Hapus tanpa memeriksa",
+      "confirm": "Hapus",
+      "action": {
+        "cascade": "Ikut terhapus",
+        "setNull": "Diatur ke NULL",
+        "setDefault": "Diatur ke nilai default",
+        "block": "Memblokir penghapusan",
+        "unknown": "Tidak dilaporkan"
+      }
+    },
     "dmlPreview": {
       "action": "Pratinjau perubahan",
       "title": "Pratinjau perubahan",

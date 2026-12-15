@@ -438,7 +438,7 @@ impl ApplicationApi for RuntimeApplicationApi {
         context: ApplicationRequestContext,
         command: metadata::MetadataCommand,
     ) -> Result<Value, ApplicationError> {
-        metadata::execute(&self.runtime, context.session_id, command)
+        metadata::execute(&self.runtime, &self.state, context.session_id, command)
             .await
             .map_err(ApplicationError::new)
     }

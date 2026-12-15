@@ -7,9 +7,9 @@
 //! only.
 
 use crate::application::connection_lifecycle::{
-    auto_reconnect_for_tick, plan_tick, ConnectionLifecycle, ConnectionLifecycleEvent,
-    HealthTracker, PingOutcome, TickPing, CONNECTION_LIFECYCLE_EVENT, POOL_CLOSE_TIMEOUT,
-    RECONNECT_TIMEOUT,
+    auto_reconnect_for_tick, outcome_from_ping_error, plan_tick, ConnectionLifecycle,
+    ConnectionLifecycleEvent, HealthTracker, PingOutcome, TickPing, CONNECTION_LIFECYCLE_EVENT,
+    POOL_CLOSE_TIMEOUT, RECONNECT_TIMEOUT,
 };
 use crate::application::tunnels::{discard_ssh_tunnel, ssh_tunnel_lease, TunnelLease};
 use crate::health_check::{DEFAULT_PING_INTERVAL, PING_TIMEOUT};
@@ -45,7 +45,7 @@ pub(crate) async fn ping_resolved(params: &ConnectionParams, connection_id: &str
 
     match tokio::time::timeout(PING_TIMEOUT, driver.ping(params)).await {
         Ok(Ok(())) => PingOutcome::Ok,
-        Ok(Err(err)) => PingOutcome::Error(err),
+        Ok(Err(err)) => outcome_from_ping_error(&params.driver, params.database.primary(), &err),
         Err(_) => PingOutcome::TimedOut,
     }
 }
@@ -114,7 +114,7 @@ fn ping_interval_secs(runtime: &RuntimeContext) -> u64 {
 /// ones that failed, the same way the desktop loop does.
 pub(crate) async fn check_connections(
     runtime: &RuntimeContext,
-    state: &ApplicationState,
+    state: &Arc<ApplicationState>,
     tracker: &mut HealthTracker,
     connection_ids: Vec<String>,
 ) {
@@ -149,7 +149,9 @@ pub(crate) async fn check_connections(
     let tick: Vec<TickPing> = results
         .into_iter()
         .map(|(connection_id, lease, outcome)| TickPing {
-            verdict: tracker.record(&connection_id, outcome == PingOutcome::Ok),
+            // A missing database answered. Only a dead link counts toward
+            // tearing the whole connection down.
+            verdict: tracker.record(&connection_id, !outcome.is_link_failure()),
             connection_id,
             lease,
             outcome,
@@ -171,6 +173,9 @@ pub(crate) async fn check_connections(
             );
         }
     }
+    for gone in plan.missing {
+        note_missing_database(runtime, state, &gone.connection_id, &gone.database).await;
+    }
     for failed in plan.failed {
         if failed.recover {
             recover_connection(runtime, state, &failed.connection_id, pinged).await;
@@ -188,6 +193,31 @@ pub(crate) async fn check_connections(
             )
             .await;
         }
+    }
+}
+
+/// Prune the database, or end the session when it was the only one, once for
+/// each browser session that holds the connection, as a query of that session
+/// that hit the missing database would. Each holder is told with
+/// `database-dropped`, and the pools close when the last holder lets go.
+async fn note_missing_database(
+    runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
+    connection_id: &str,
+    database: &str,
+) {
+    log::warn!(
+        "Health check: database {database} on {connection_id} is gone; pruning or ending the session"
+    );
+    for owner in owners(state, connection_id) {
+        crate::application::missing_database::note_missing_database(
+            runtime,
+            state,
+            Some(owner),
+            connection_id,
+            database,
+        )
+        .await;
     }
 }
 

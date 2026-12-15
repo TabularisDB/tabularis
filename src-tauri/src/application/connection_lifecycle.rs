@@ -126,16 +126,49 @@ pub enum PingOutcome {
     /// No answer within the ping timeout: the link, or the tunnel under it,
     /// may be half-open.
     TimedOut,
+    /// The server answered, and this database is gone. Not a link failure:
+    /// the session prunes that database, or tears down when it was the only one.
+    DatabaseMissing {
+        database: String,
+    },
     Error(String),
 }
 
 impl PingOutcome {
+    /// Message for a failure of the link itself. A missing database is absent
+    /// here so two of them never count toward tearing the connection down.
     pub fn error(&self) -> Option<&str> {
         match self {
-            PingOutcome::Ok => None,
+            PingOutcome::Ok | PingOutcome::DatabaseMissing { .. } => None,
             PingOutcome::TimedOut => Some("Ping timed out"),
             PingOutcome::Error(err) => Some(err),
         }
+    }
+
+    pub fn is_link_failure(&self) -> bool {
+        self.error().is_some()
+    }
+
+    /// The server (or the SQLite file check) answered. A tunnel that carried
+    /// this is not half-open.
+    pub fn server_answered(&self) -> bool {
+        matches!(self, PingOutcome::Ok | PingOutcome::DatabaseMissing { .. })
+    }
+
+    pub fn missing_database(&self) -> Option<&str> {
+        match self {
+            PingOutcome::DatabaseMissing { database } => Some(database),
+            _ => None,
+        }
+    }
+}
+
+/// Turn a ping's error string into a link failure or a missing database.
+/// `fallback` is the database the ping was aimed at when the message has no name.
+pub fn outcome_from_ping_error(driver: &str, fallback: &str, error: &str) -> PingOutcome {
+    match crate::drivers::db_error::database_from_message(driver, error, Some(fallback)) {
+        Some(database) => PingOutcome::DatabaseMissing { database },
+        None => PingOutcome::Error(error.to_string()),
     }
 }
 
@@ -174,7 +207,7 @@ pub fn tunnel_discards(tick: &[TickPing], auto_reconnect: bool) -> Vec<TunnelDis
         .into_iter()
         .filter(|(_, pings)| {
             let failed = |p: &&TickPing| p.verdict == PingVerdict::Failed;
-            pings.iter().all(|p| p.outcome != PingOutcome::Ok)
+            pings.iter().all(|p| !p.outcome.server_answered())
                 && pings.iter().any(|p| p.outcome == PingOutcome::TimedOut)
                 && pings.iter().any(failed)
                 && (auto_reconnect || pings.iter().all(failed))
@@ -189,7 +222,7 @@ pub fn tunnel_discards(tick: &[TickPing], auto_reconnect: bool) -> Vec<TunnelDis
 /// The auto-reconnect setting for a tick, read with `load` only when a ping
 /// failed. A tick where every ping is Ok acts on nothing, so it skips the read.
 pub fn auto_reconnect_for_tick(tick: &[TickPing], load: impl FnOnce() -> bool) -> bool {
-    tick.iter().any(|ping| ping.outcome != PingOutcome::Ok) && load()
+    tick.iter().any(|ping| ping.outcome.is_link_failure()) && load()
 }
 
 /// A connection a tick gave up on, and what the transport does with it.
@@ -201,12 +234,23 @@ pub struct FailedConnection {
     pub recover: bool,
 }
 
+/// A ping that reached the server and found one of the connection's databases
+/// gone. The transport prunes that database, or ends the session when it was
+/// the only one; the link itself is fine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingDatabase {
+    pub connection_id: String,
+    pub database: String,
+}
+
 /// What a transport does after a tick: stop the half-open SSH tunnels first,
-/// then recover or drop each failed connection.
+/// then recover or drop each failed connection, and prune the databases that
+/// are gone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TickPlan {
     pub discards: Vec<TunnelDiscard>,
     pub failed: Vec<FailedConnection>,
+    pub missing: Vec<MissingDatabase>,
 }
 
 /// Decide a tick. A connection on a discarded tunnel is handled as failed even
@@ -222,7 +266,15 @@ pub fn plan_tick(
         .flat_map(|discard| discard.recover.iter().map(String::as_str))
         .collect();
     let mut failed = Vec::new();
+    let mut missing = Vec::new();
     for ping in &tick {
+        if let Some(database) = ping.outcome.missing_database() {
+            missing.push(MissingDatabase {
+                connection_id: ping.connection_id.clone(),
+                database: database.to_string(),
+            });
+            continue;
+        }
         let Some(err) = ping.outcome.error() else {
             continue;
         };
@@ -243,7 +295,11 @@ pub fn plan_tick(
             recover: auto_reconnect,
         });
     }
-    TickPlan { discards, failed }
+    TickPlan {
+        discards,
+        failed,
+        missing,
+    }
 }
 
 #[cfg(test)]
@@ -529,6 +585,102 @@ mod tests {
         assert_eq!(recovered(&plan.discards), vec![vec!["a", "b"]]);
         assert_eq!(plan_ids(&plan), vec![("a", true), ("b", true)]);
         assert_eq!(tracker.failures("b"), 0);
+    }
+
+    #[test]
+    fn plan_lists_a_missing_database_and_does_not_fail_the_connection() {
+        let mut tracker = HealthTracker::new(INTERVAL);
+        let missing =
+            outcome_from_ping_error("mysql", "app", "1049 (42000): Unknown database 'analytics'");
+        let tick = vec![
+            ping("gone", lease(1), missing, PingVerdict::Healthy),
+            ping("b", lease(1), PingOutcome::TimedOut, PingVerdict::Failed),
+        ];
+        let plan = plan_tick(tick, true, &mut tracker);
+        assert_eq!(
+            plan.missing,
+            vec![MissingDatabase {
+                connection_id: "gone".into(),
+                database: "analytics".into(),
+            }]
+        );
+        assert_eq!(plan_ids(&plan), vec![("b", true)]);
+        assert!(
+            plan.discards.is_empty(),
+            "the server answered through the tunnel"
+        );
+    }
+
+    #[test]
+    fn two_unreachable_pings_still_fail_the_link() {
+        let mut tracker = HealthTracker::new(INTERVAL);
+        let down = outcome_from_ping_error("mysql", "app", "connection refused");
+        assert!(down.is_link_failure());
+        assert!(down.missing_database().is_none());
+        assert_eq!(
+            tracker.record("a", !down.is_link_failure()),
+            PingVerdict::Suspect
+        );
+        assert_eq!(
+            tracker.record("a", !down.is_link_failure()),
+            PingVerdict::Failed
+        );
+    }
+
+    #[test]
+    fn a_missing_database_does_not_count_toward_tearing_the_link_down() {
+        let mut tracker = HealthTracker::new(INTERVAL);
+        let missing =
+            outcome_from_ping_error("mysql", "app", "1049 (42000): Unknown database 'analytics'");
+        assert_eq!(missing.missing_database(), Some("analytics"));
+        assert!(!missing.is_link_failure());
+        assert!(missing.server_answered());
+        assert_eq!(
+            tracker.record("a", !missing.is_link_failure()),
+            PingVerdict::Healthy
+        );
+        assert_eq!(
+            tracker.record("a", !missing.is_link_failure()),
+            PingVerdict::Healthy
+        );
+        assert_eq!(tracker.failures("a"), 0);
+    }
+
+    #[test]
+    fn a_missing_database_ping_does_not_read_auto_reconnect() {
+        let missing = outcome_from_ping_error("sqlite", "app.db", "unable to open database file");
+        assert_eq!(missing.missing_database(), Some("app.db"));
+        let tick = [ping("a", lease(1), missing, PingVerdict::Healthy)];
+        let mut reads = 0;
+        let auto_reconnect = auto_reconnect_for_tick(&tick, || {
+            reads += 1;
+            true
+        });
+        assert_eq!(reads, 0);
+        assert!(!auto_reconnect);
+    }
+
+    #[test]
+    fn a_missing_database_proves_the_tunnel_carried_the_ping() {
+        let tick = [
+            ping(
+                "a",
+                lease(1),
+                PingOutcome::DatabaseMissing {
+                    database: "app".into(),
+                },
+                PingVerdict::Healthy,
+            ),
+            ping("b", lease(1), PingOutcome::TimedOut, PingVerdict::Failed),
+        ];
+        assert!(tunnel_discards(&tick, true).is_empty());
+    }
+
+    #[test]
+    fn mysql_no_database_selected_uses_the_ping_target() {
+        let outcome = outcome_from_ping_error("mysql", "app", "1046 (3D000): No database selected");
+        assert_eq!(outcome.missing_database(), Some("app"));
+        assert!(!outcome.is_link_failure());
     }
 
     #[test]

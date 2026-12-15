@@ -85,6 +85,9 @@ pub enum QueryCommand {
         database: Option<String>,
         limit: Option<u32>,
     },
+    DeleteImpact {
+        request: super::delete_impact::DeleteImpactRequest,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -185,6 +188,7 @@ pub async fn execute(
             database,
         } => execute_query(
             runtime,
+            state,
             &state.query_cancellation,
             scope,
             QueryResponsePolicy::WebBounded,
@@ -216,6 +220,7 @@ pub async fn execute(
             database,
         } => execute_query_batch(
             runtime,
+            state,
             &state.query_cancellation,
             scope,
             QueryResponsePolicy::WebBounded,
@@ -335,6 +340,11 @@ pub async fn execute(
         )
         .await
         .and_then(json),
+        QueryCommand::DeleteImpact { request } => {
+            super::delete_impact::check(runtime, scope.session_id, request)
+                .await
+                .and_then(json)
+        }
     };
 
     emit_query_status(
@@ -363,6 +373,7 @@ impl QueryCommand {
             | Self::ExecuteTransactionalBatch { connection_id, .. }
             | Self::CancelTransactionalBatch { connection_id, .. }
             | Self::ReleaseSession { connection_id, .. } => connection_id,
+            Self::DeleteImpact { request } => &request.connection_id,
         }
     }
 }
@@ -370,6 +381,7 @@ impl QueryCommand {
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_query(
     runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
     cancellation: &crate::commands::QueryCancellationState,
     scope: QueryRequestScope<'_>,
     policy: QueryResponsePolicy,
@@ -388,6 +400,7 @@ pub async fn execute_query(
     );
     let sanitized_query = sanitize_user_query(&query);
     let dropped = crate::sql_database_statements::dropped_database(&sanitized_query);
+    let database_hint = database.clone();
     let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
 
@@ -517,6 +530,15 @@ pub async fn execute_query(
         }
         Ok(Err(error)) => {
             log::error!("Query execution failed: {error}");
+            super::missing_database::note_driver_failure(
+                runtime,
+                state,
+                scope.session_id,
+                &connection_id,
+                database_hint.as_deref(),
+                &error,
+            )
+            .await;
             Err(error)
         }
         Err(error) if error.is_cancelled() => {
@@ -585,6 +607,7 @@ async fn execute_bounded_plugin_query(
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_query_batch(
     runtime: &RuntimeContext,
+    state: &Arc<ApplicationState>,
     cancellation: &crate::commands::QueryCancellationState,
     scope: QueryRequestScope<'_>,
     policy: QueryResponsePolicy,
@@ -610,8 +633,10 @@ pub async fn execute_query_batch(
         .iter()
         .map(|query| crate::sql_database_statements::dropped_database(query))
         .collect();
+    let database_hint = database.clone();
     let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
+    let driver_id = params.driver.clone();
 
     // Validate the entire batch before sending its first statement.
     for query in &sanitized_queries {
@@ -783,16 +808,49 @@ pub async fn execute_query_batch(
                 emit_schema_changed(runtime, scope.session_id, &connection_id);
             }
             enforce_response_size(policy, &batch_results)?;
+            let mut noted_missing = std::collections::HashSet::new();
             for (dropped, statement) in dropped_per_statement.iter().zip(&batch_results) {
                 if let Some(database) = dropped {
                     if statement.result.is_some() {
                         emit_database_dropped(runtime, scope.session_id, &connection_id, database);
                     }
                 }
+                if let Some(error) = &statement.error {
+                    let Some(name) = crate::drivers::db_error::database_from_message(
+                        &driver_id,
+                        error,
+                        database_hint.as_deref(),
+                    ) else {
+                        continue;
+                    };
+                    if !noted_missing.insert(name) {
+                        continue;
+                    }
+                    super::missing_database::note_driver_failure(
+                        runtime,
+                        state,
+                        scope.session_id,
+                        &connection_id,
+                        database_hint.as_deref(),
+                        error,
+                    )
+                    .await;
+                }
             }
             Ok(batch_results)
         }
-        Ok(Err(error)) => Err(error),
+        Ok(Err(error)) => {
+            super::missing_database::note_driver_failure(
+                runtime,
+                state,
+                scope.session_id,
+                &connection_id,
+                database_hint.as_deref(),
+                &error,
+            )
+            .await;
+            Err(error)
+        }
         Err(error) if error.is_cancelled() => {
             emit_query_cancelled(runtime, scope, &connection_id);
             if cancelled_ddl && driver_session.is_none() {
