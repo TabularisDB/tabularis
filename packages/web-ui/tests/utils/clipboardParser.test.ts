@@ -76,6 +76,34 @@ describe('detectFormat', () => {
         ]);
     });
 
+    it('keeps a semicolon CSV whose header has a comma and whose cell has a quoted tab', () => {
+        // The comma in `destination,city` ties the first-record counts; the
+        // consistent semicolons must still win and keep the quoted tab as data.
+        const text = 'destination,city;"part,number";notes\nRome;501;"bay\tA"\nParis;502;ready';
+        const result = parseClipboardText(text);
+        expect(result.format).toBe('csv');
+        expect(result.headers).toEqual(['destination_city', 'part_number', 'notes']);
+        expect(result.rows).toEqual([
+            ['Rome', '501', 'bay\tA'],
+            ['Paris', '502', 'ready'],
+        ]);
+        const noHeader = reParseWithHeaderOption(text, false, result);
+        expect(noHeader.rows).toEqual([
+            ['destination,city', 'part,number', 'notes'],
+            ...result.rows,
+        ]);
+        expect(reParseWithHeaderOption(text, true, noHeader).rows).toEqual(result.rows);
+    });
+
+    it('keeps semicolon evidence when quoted commas tie the first-record counts', () => {
+        const result = parseClipboardText('a,b;"c,d";note\n1;2;"x\ty"\n3;4;plain');
+        expect(result.format).toBe('csv');
+        expect(result.rows).toEqual([
+            ['1', '2', 'x\ty'],
+            ['3', '4', 'plain'],
+        ]);
+    });
+
     it('prefers consistent record widths over a stray unquoted tab', () => {
         const result = parseClipboardText('id,note\n1,a\tb\n2,plain');
         expect(result.format).toBe('csv');

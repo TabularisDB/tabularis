@@ -119,8 +119,16 @@ function detectDelimitedFormat(text: string): ClipboardFormat {
 
     const comma = scanDelimiterEvidence(text, ',');
     const semicolon = scanDelimiterEvidence(text, ';');
+    // Judge each candidate on its own evidence: a first-record tie must not
+    // discard the separator whose counts stay consistent across records (a
+    // comma inside the quoted header cell of a semicolon CSV inflates the
+    // comma count, because that quote does not open a comma field). A tab
+    // outside that candidate's quoted cells still vetoes it; `parseCsv`
+    // re-derives the separator from the first record on its own.
+    const isConsistentCsv = (candidate: typeof comma) =>
+        candidate.score > 0 && candidate.outsideTabs === 0;
+    if (isConsistentCsv(comma) || isConsistentCsv(semicolon)) return 'csv';
     const csv = semicolon.firstCount > comma.firstCount ? semicolon : comma;
-    if (csv.score > 0 && csv.outsideTabs === 0) return 'csv';
 
     // A TSV header remains evidence even when later records omit trailing cells.
     const tsv = scanDelimiterEvidence(text, '\t');
