@@ -2075,6 +2075,9 @@ describe('DataGrid cell range selection', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '3',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '60',
         );
@@ -2090,6 +2093,85 @@ describe('DataGrid cell range selection', () => {
 
         fireEvent.click(screen.getByText('dataGrid.selectionSum').closest('button')!);
         expect(writeText).toHaveBeenCalledWith('60');
+    });
+
+    it('shows and copies the NULL count for a mixed selection', () => {
+        render(
+            <DataGrid
+                columns={['value', 'label']}
+                data={[
+                    [null, 'A'],
+                    ['', 'B'],
+                    ['NULL', 'C'],
+                    [0, 'D'],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[0]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '4',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('1');
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent('0');
+
+        fireEvent.click(screen.getByText('dataGrid.selectionNullCount').closest('button')!);
+        expect(writeText).toHaveBeenCalledWith('1');
+        expect(translationMock).toHaveBeenCalledWith('dataGrid.selectionCopy', {
+            label: 'dataGrid.selectionNullCount',
+            value: '1',
+        });
+    });
+
+    it('shows the NULL count for an all-NULL selection without numeric metrics', () => {
+        render(
+            <DataGrid
+                columns={['value', 'label']}
+                data={[
+                    [null, 'A'],
+                    [null, 'B'],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[0]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('2');
+        expect(screen.queryByText('dataGrid.selectionSum')).not.toBeInTheDocument();
+    });
+
+    it('shows the NULL count for a text-only selection', () => {
+        render(
+            <DataGrid
+                columns={['value', 'label']}
+                data={[
+                    ['abc', 'A'],
+                    ['NULL', 'B'],
+                    [null, 'C'],
+                ]}
+                readonly
+            />,
+        );
+
+        fireEvent.click(screen.getAllByLabelText('dataGrid.selectColumn')[0]);
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('1');
+        expect(screen.queryByText('dataGrid.selectionSum')).not.toBeInTheDocument();
     });
 
     it('summarizes an entire selected column', () => {
@@ -3063,6 +3145,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '2',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent('3');
         expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
             '1.5',
@@ -3082,6 +3167,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '3',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '4111111111111114',
         );
@@ -3097,6 +3185,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '4',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '9666666666665558',
         );
@@ -3120,6 +3211,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '2',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '30',
         );
@@ -3131,6 +3225,9 @@ describe('DataGrid sensitive-column masking (#485)', () => {
         expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
             '2',
         );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('0');
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '9666666666665555',
         );
@@ -5569,6 +5666,33 @@ describe('DataGrid transposed layout (#561)', () => {
         );
         expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
             '60',
+        );
+        expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
+            '20',
+        );
+    });
+
+    it('summarizes null counts in transposed records', () => {
+        const {container} = renderTransposed({
+            columns: ['amount', 'label'],
+            data: [
+                [10, 'A'],
+                [null, 'B'],
+                [30, 'C'],
+            ],
+        });
+
+        fireEvent.click(cellAt(container, 0, 0));
+        fireEvent.click(cellAt(container, 2, 0), {shiftKey: true});
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '3',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('1');
+        expect(screen.getByText('dataGrid.selectionSum').nextElementSibling).toHaveTextContent(
+            '40',
         );
         expect(screen.getByText('dataGrid.selectionAverage').nextElementSibling).toHaveTextContent(
             '20',

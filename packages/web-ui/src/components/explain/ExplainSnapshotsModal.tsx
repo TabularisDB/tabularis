@@ -1,7 +1,7 @@
-import {memo, useState, useRef, useEffect, useId} from 'react';
+import {memo, useState, useRef, useEffect, useId, useMemo} from 'react';
 import {useTranslation} from 'react-i18next';
 import {type ExplainSnapshot, formatCost, formatTime} from '@tabularis/explain';
-import {Camera, Pin, PinOff, Trash2, X, Split, Calendar, Database} from 'lucide-react';
+import {Camera, Pin, PinOff, Trash2, X, Split, Calendar, Database, Search} from 'lucide-react';
 import clsx from 'clsx';
 import {Modal} from '@/components/ui/Modal';
 
@@ -31,10 +31,18 @@ export const ExplainSnapshotsModal = memo(
     }: ExplainSnapshotsModalProps) => {
         const {t} = useTranslation();
         const [newSnapshotName, setNewSnapshotName] = useState('');
+        const [snapshotSearch, setSnapshotSearch] = useState('');
         const titleId = useId();
         const inputId = useId();
+        const searchInputId = useId();
         const containerRef = useRef<HTMLDivElement>(null);
         const inputRef = useRef<HTMLInputElement>(null);
+        const visibleSnapshots = useMemo(() => {
+            const query = snapshotSearch.trim().toLowerCase();
+            return query
+                ? snapshots.filter((snapshot) => snapshot.name.toLowerCase().includes(query))
+                : snapshots;
+        }, [snapshots, snapshotSearch]);
 
         useEffect(() => {
             if (!isOpen) return;
@@ -148,6 +156,28 @@ export const ExplainSnapshotsModal = memo(
                         </form>
                     )}
 
+                    {/* Local snapshot search stays independent of the save-name field. */}
+                    <div className="px-4 pt-4">
+                        <label htmlFor={searchInputId} className="sr-only">
+                            {t('editor.visualExplain.snapshotSearchPlaceholder')}
+                        </label>
+                        <div className="relative">
+                            <Search
+                                size={14}
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                            />
+                            <input
+                                id={searchInputId}
+                                type="search"
+                                value={snapshotSearch}
+                                onChange={(e) => setSnapshotSearch(e.target.value)}
+                                placeholder={t('editor.visualExplain.snapshotSearchPlaceholder')}
+                                className="h-9 w-full rounded border border-strong bg-base pl-9 pr-3 text-sm text-primary placeholder:text-muted focus:border-focus focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            />
+                        </div>
+                    </div>
+
                     {/* Snapshots List */}
                     <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-2">
                         {snapshots.length === 0 ? (
@@ -160,8 +190,13 @@ export const ExplainSnapshotsModal = memo(
                                     )}
                                 </span>
                             </div>
+                        ) : visibleSnapshots.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center py-12 text-muted gap-2">
+                                <Search size={28} className="opacity-40" aria-hidden="true" />
+                                <span>{t('editor.visualExplain.noMatchingSnapshots')}</span>
+                            </div>
                         ) : (
-                            snapshots.map((snap) => {
+                            visibleSnapshots.map((snap) => {
                                 const isBaseline = currentBaselineId === snap.id;
                                 return (
                                     <div

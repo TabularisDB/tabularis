@@ -91,9 +91,11 @@ describe('query builder editor preferences', () => {
             render(editor());
             await screen.findByText('queryBuilder.settings');
             expect(screen.getByRole('status').textContent).toBe(query);
-            const saved = saves().flat();
-            expect(saved.length).toBeGreaterThan(0);
-            expect(saved.every((tab) => tab.query === query)).toBe(true);
+            await waitFor(() => {
+                const saved = saves().flat();
+                expect(saved.length).toBeGreaterThan(0);
+                expect(saved.every((tab) => tab.query === query)).toBe(true);
+            });
             click('modifyColumn.sqlPreview');
             expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(query);
             fireEvent.click(screen.getByLabelText('common.close'));
