@@ -81,6 +81,15 @@ function UseEntry({
                 {t('editor.notebook.dependencies.missingTarget', {position: dependency.position})}
             </Diagnostic>
         );
+    } else if (dependency.kind === 'unknownAlias') {
+        content = (
+            <Diagnostic>
+                {t('editor.notebook.dependencies.unknownAlias', {
+                    reference: dependency.reference,
+                    interpolation: {escapeValue: false},
+                })}
+            </Diagnostic>
+        );
     } else if (dependency.kind === 'invalid') {
         content = (
             <>
@@ -224,7 +233,9 @@ export function NotebookDependencies({
                                                 key={
                                                     dependency.kind === 'missing'
                                                         ? `missing-${dependency.position}`
-                                                        : dependency.target.cellId
+                                                        : dependency.kind === 'unknownAlias'
+                                                          ? `alias-${dependency.reference}`
+                                                          : dependency.target.cellId
                                                 }
                                                 dependency={dependency}
                                                 onRevealCell={onRevealCell}
