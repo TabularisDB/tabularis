@@ -2664,6 +2664,8 @@
       "filterOutline": "Gliederung filtern...",
       "clearOutlineFilter": "Filter zurücksetzen",
       "noOutlineMatches": "Keine passenden Gliederungseinträge",
+      "needsAttention": "Benötigt Aufmerksamkeit",
+      "noAttentionEntries": "Keine fehlgeschlagenen oder blockierten Zellen",
       "dependencies": {
         "title": "Abhängigkeiten",
         "selectCell": "Zu prüfende Zelle",

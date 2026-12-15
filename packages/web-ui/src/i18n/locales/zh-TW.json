@@ -2706,6 +2706,8 @@
             "filterOutline": "篩選大綱...",
             "clearOutlineFilter": "清除篩選",
             "noOutlineMatches": "沒有相符的大綱項目",
+            "needsAttention": "需要注意",
+            "noAttentionEntries": "沒有失敗或被封鎖的儲存格",
             "dependencies": {
                 "title": "相依性",
                 "selectCell": "要檢查的儲存格",

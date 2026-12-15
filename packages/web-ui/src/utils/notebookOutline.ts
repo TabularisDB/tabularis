@@ -142,3 +142,11 @@ export function filterOutlineEntries(entries: OutlineEntry[], query: string): Ou
     }
     return entries.filter((entry) => entry.text.toLowerCase().includes(trimmed));
 }
+
+/** Keep only SQL entries whose status is failed or blocked. */
+export function filterOutlineNeedsAttention(entries: OutlineEntry[]): OutlineEntry[] {
+    return entries.filter(
+        (entry) =>
+            entry.cellType === 'sql' && (entry.status === 'failed' || entry.status === 'blocked'),
+    );
+}

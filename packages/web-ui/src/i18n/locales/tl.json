@@ -2689,6 +2689,8 @@
       "filterOutline": "I-filter ang balangkas...",
       "clearOutlineFilter": "I-clear ang filter",
       "noOutlineMatches": "Walang tumutugmang entry sa balangkas",
+      "needsAttention": "Kailangan ng pansin",
+      "noAttentionEntries": "Walang nabigo o naka-block na cell",
       "dependencies": {
         "title": "Mga dependency",
         "selectCell": "Cell na susuriin",

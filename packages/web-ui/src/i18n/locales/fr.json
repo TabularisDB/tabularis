@@ -2699,6 +2699,8 @@
       "filterOutline": "Filtrer le plan...",
       "clearOutlineFilter": "Effacer le filtre",
       "noOutlineMatches": "Aucune entrée correspondante dans le plan",
+      "needsAttention": "À examiner",
+      "noAttentionEntries": "Aucune cellule en échec ou bloquée",
       "dependencies": {
         "title": "Dépendances",
         "selectCell": "Cellule à inspecter",
