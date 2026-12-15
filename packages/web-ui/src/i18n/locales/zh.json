@@ -1250,6 +1250,8 @@
       "title": "键盘快捷键",
       "searchPlaceholder": "搜索操作或快捷键",
       "noMatches": "没有匹配的快捷键。",
+      "customizedOnly": "仅显示自定义快捷键",
+      "noCustomizedMatches": "没有符合当前筛选条件的自定义快捷键。",
       "customized": "已自定义",
       "categories": {
         "editor": "编辑器",

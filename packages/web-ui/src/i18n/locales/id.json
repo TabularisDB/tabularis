@@ -1356,6 +1356,8 @@
       "title": "Pintasan Keyboard",
       "searchPlaceholder": "Cari aksi atau pintasan",
       "noMatches": "Tidak ada pintasan yang cocok dengan pencarian Anda.",
+      "customizedOnly": "Hanya yang disesuaikan",
+      "noCustomizedMatches": "Tidak ada pintasan yang disesuaikan yang cocok dengan filter saat ini.",
       "customized": "disesuaikan",
       "categories": {
         "editor": "Editor",

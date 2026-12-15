@@ -1357,6 +1357,8 @@
       "title": "Keyboard Shortcuts",
       "searchPlaceholder": "Search actions or shortcuts",
       "noMatches": "No shortcuts match your search.",
+      "customizedOnly": "Customized only",
+      "noCustomizedMatches": "No customized shortcuts match the current filters.",
       "customized": "customized",
       "categories": {
         "editor": "Editor",

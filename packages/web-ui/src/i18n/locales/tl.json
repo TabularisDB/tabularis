@@ -1323,6 +1323,8 @@
       "title": "Mga Keyboard Shortcut",
       "searchPlaceholder": "Maghanap ng aksyon o shortcut",
       "noMatches": "Walang shortcut na tumutugma sa iyong paghahanap.",
+      "customizedOnly": "Mga na-customize lang",
+      "noCustomizedMatches": "Walang na-customize na shortcut na tumutugma sa mga kasalukuyang filter.",
       "customized": "naka-customize",
       "categories": {
         "editor": "Editor",

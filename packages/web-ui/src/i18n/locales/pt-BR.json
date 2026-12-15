@@ -1335,6 +1335,8 @@
       "title": "Atalhos de Teclado",
       "searchPlaceholder": "Buscar ações ou atalhos",
       "noMatches": "Nenhum atalho corresponde à pesquisa.",
+      "customizedOnly": "Somente personalizados",
+      "noCustomizedMatches": "Nenhum atalho personalizado corresponde aos filtros atuais.",
       "customized": "personalizado",
       "categories": {
         "editor": "Editor",

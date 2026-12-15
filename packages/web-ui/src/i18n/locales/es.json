@@ -1323,6 +1323,8 @@
       "title": "Atajos de teclado",
       "searchPlaceholder": "Buscar acciones o atajos",
       "noMatches": "Ningún atajo coincide con la búsqueda.",
+      "customizedOnly": "Solo personalizados",
+      "noCustomizedMatches": "Ningún atajo personalizado coincide con los filtros actuales.",
       "customized": "personalizado",
       "categories": {
         "editor": "Editor",
