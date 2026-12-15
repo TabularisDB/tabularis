@@ -3255,6 +3255,25 @@ describe('summarizeSelection', () => {
         });
     });
 
+    it('excludes placeholder cells from the null count without changing other aggregates', () => {
+        expect(summarizeSelection([null, null, 4], undefined, new Set([0]))).toEqual({
+            count: 3,
+            nullCount: 1,
+            sum: '4',
+            average: '4',
+            minimum: '4',
+            maximum: '4',
+        });
+        expect(summarizeSelection([null, null], undefined, new Set([0, 1]))).toEqual({
+            count: 2,
+            nullCount: 0,
+            sum: null,
+            average: null,
+            minimum: null,
+            maximum: null,
+        });
+    });
+
     it('keeps the null count for text columns and all-null selections', () => {
         expect(summarizeSelection(['abc', 'NULL', null], ['TEXT', 'TEXT', 'TEXT'])).toEqual({
             count: 3,
