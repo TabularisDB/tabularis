@@ -1202,13 +1202,15 @@ impl DatabaseDriver for RpcDriver {
         routine_type: &str,
         args: &[crate::models::RoutineCallArg],
         schema: Option<&str>,
+        identity_args: Option<&str>,
     ) -> Result<String, String> {
+        let mut request = json!({ "params": self.with_primary_database(params), "routine_name": routine_name, "routine_type": routine_type, "args": args, "schema": schema });
+        if let Some(identity) = identity_args {
+            request["identity_args"] = json!(identity);
+        }
         let res = self
             .process
-            .call_detailed(
-                "build_routine_call_sql",
-                json!({ "params": self.with_primary_database(params), "routine_name": routine_name, "routine_type": routine_type, "args": args, "schema": schema }),
-            )
+            .call_detailed("build_routine_call_sql", request)
             .await;
         match res {
             Ok(v) => serde_json::from_value(v).map_err(|e| e.to_string()),
