@@ -2637,6 +2637,8 @@
       "filterOutline": "Filtrar esquema...",
       "clearOutlineFilter": "Borrar filtro",
       "noOutlineMatches": "No hay entradas coincidentes en el esquema",
+      "needsAttention": "Requiere atención",
+      "noAttentionEntries": "No hay celdas fallidas o bloqueadas",
       "dependencies": {
         "title": "Dependencias",
         "selectCell": "Celda a inspeccionar",

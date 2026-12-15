@@ -2667,6 +2667,8 @@
       "filterOutline": "アウトラインをフィルター...",
       "clearOutlineFilter": "フィルターをクリア",
       "noOutlineMatches": "一致するアウトライン項目がありません",
+      "needsAttention": "要確認",
+      "noAttentionEntries": "失敗またはブロックされたセルはありません",
       "dependencies": {
         "title": "依存関係",
         "selectCell": "調べるセル",

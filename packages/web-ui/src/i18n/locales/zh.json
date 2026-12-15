@@ -2629,6 +2629,8 @@
       "filterOutline": "筛选大纲...",
       "clearOutlineFilter": "清除筛选",
       "noOutlineMatches": "无匹配的大纲条目",
+      "needsAttention": "需要关注",
+      "noAttentionEntries": "没有失败或被阻塞的单元格",
       "dependencies": {
         "title": "依赖关系",
         "selectCell": "要检查的单元格",

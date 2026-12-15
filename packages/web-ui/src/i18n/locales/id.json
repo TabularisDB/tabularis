@@ -2725,6 +2725,8 @@
       "filterOutline": "Filter kerangka...",
       "clearOutlineFilter": "Hapus filter",
       "noOutlineMatches": "Tidak ada entri kerangka yang cocok",
+      "needsAttention": "Perlu perhatian",
+      "noAttentionEntries": "Tidak ada sel yang gagal atau terblokir",
       "dependencies": {
         "title": "Dependensi",
         "selectCell": "Sel yang diperiksa",

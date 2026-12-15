@@ -2733,6 +2733,8 @@
       "filterOutline": "Filter outline...",
       "clearOutlineFilter": "Clear filter",
       "noOutlineMatches": "No matching outline entries",
+      "needsAttention": "Needs attention",
+      "noAttentionEntries": "No failed or blocked cells",
       "dependencies": {
         "title": "Dependencies",
         "selectCell": "Cell to inspect",

@@ -2715,6 +2715,8 @@
       "filterOutline": "Filtrar estrutura...",
       "clearOutlineFilter": "Limpar filtro",
       "noOutlineMatches": "Nenhuma entrada correspondente na estrutura",
+      "needsAttention": "Requer atenção",
+      "noAttentionEntries": "Nenhuma célula com falha ou bloqueada",
       "dependencies": {
         "title": "Dependências",
         "selectCell": "Célula a inspecionar",

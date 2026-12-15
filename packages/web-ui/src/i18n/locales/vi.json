@@ -2698,6 +2698,8 @@
       "filterOutline": "Lọc dàn ý...",
       "clearOutlineFilter": "Xóa bộ lọc",
       "noOutlineMatches": "Không có mục dàn ý phù hợp",
+      "needsAttention": "Cần chú ý",
+      "noAttentionEntries": "Không có ô nào bị lỗi hoặc bị chặn",
       "dependencies": {
         "title": "Phụ thuộc",
         "selectCell": "Ô cần kiểm tra",

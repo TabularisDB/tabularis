@@ -2806,6 +2806,8 @@
       "filterOutline": "تصفية المخطط التفصيلي...",
       "clearOutlineFilter": "مسح التصفية",
       "noOutlineMatches": "لا توجد إدخالات مطابقة في المخطط التفصيلي",
+      "needsAttention": "يحتاج إلى انتباه",
+      "noAttentionEntries": "لا توجد خلايا فاشلة أو محظورة",
       "dependencies": {
         "title": "التبعيات",
         "selectCell": "الخلية المراد فحصها",
