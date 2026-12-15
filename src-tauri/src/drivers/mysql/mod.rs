@@ -1880,7 +1880,10 @@ pub async fn execute_batch(
 
 /// Runs `queries` in one transaction on one connection. At the first failure
 /// the transaction is rolled back and that error is returned; if the rollback
-/// fails too, the connection is closed rather than pooled.
+/// fails too, the connection is closed rather than pooled. A table the queries
+/// write to whose storage engine has no transactions (MyISAM) is refused
+/// before any of them runs, as in [`execute_transactional_batch`]: `ROLLBACK`
+/// would not undo its earlier writes.
 pub async fn execute_in_transaction(
     params: &ConnectionParams,
     queries: &[String],
@@ -1888,6 +1891,22 @@ pub async fn execute_in_transaction(
 ) -> Result<Vec<QueryResult>, String> {
     let mut run = acquire_mysql_conn(params, schema).await?;
     let text = TextProto::protocol_only(force_text_protocol(params));
+    let mut preflight_text = text;
+    if text.enabled {
+        match conn_no_backslash_escapes(run.conn()).await {
+            Ok(no_bs) => preflight_text.no_backslash_escapes = no_bs,
+            Err(error) => {
+                run.release();
+                return Err(error);
+            }
+        }
+    }
+    if let Err(error) =
+        ensure_transactional_mysql_engines(run.conn(), preflight_text, schema, queries).await
+    {
+        run.release();
+        return Err(error);
+    }
     run.exec_within_query_timeout(params, "START TRANSACTION", None, 1, text)
         .await??;
     let mut results = Vec::with_capacity(queries.len());

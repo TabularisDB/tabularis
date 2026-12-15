@@ -195,3 +195,60 @@ async fn upsert_updates_existing_rows_through_their_update_triggers() {
     assert_eq!(items, vec!["1=New 1", "2=New 2"]);
     assert_eq!(audited, 1);
 }
+
+/// A MyISAM table cannot roll back, so a keyed import into it is refused
+/// before any write: otherwise a failure later in the batch would leave the
+/// earlier rows of the batch updated while the import reports an error.
+#[tokio::test]
+#[ignore = "requires an explicitly configured disposable local MySQL/MariaDB server with TLS"]
+async fn update_refuses_a_table_without_transactions_before_writing() {
+    let database = format!("tabularis_row_modes_{}", uuid::Uuid::new_v4().simple());
+    let (mut connection, params) = connect(&database).await;
+    tabularis_lib::drivers::registry::register_driver(MysqlDriver::new()).await;
+    execute(
+        &mut connection,
+        &format!("CREATE DATABASE `{database}` CHARACTER SET utf8mb4"),
+    )
+    .await;
+    let outcome = AssertUnwindSafe(async {
+        for sql in [
+            format!(
+                "CREATE TABLE `{database}`.items (id INT PRIMARY KEY, name VARCHAR(50) NOT NULL UNIQUE) ENGINE=MyISAM"
+            ),
+            format!("INSERT INTO `{database}`.items VALUES (1, 'a'), (2, 'b')"),
+        ] {
+            execute(&mut connection, &sql).await;
+        }
+        // The second update breaks the unique name after the first applied.
+        let existing = import(
+            &params,
+            RowMode::Update,
+            &[["1", "'new-a'"], ["2", "'new-a'"]],
+        )
+        .await;
+        let items: Vec<String> = connection
+            .fetch_all(sqlx::raw_sql(&format!(
+                "SELECT CONCAT(id, '=', name) FROM `{database}`.items ORDER BY id"
+            )))
+            .await
+            .expect("read items")
+            .iter()
+            .map(|row| row.get::<String, _>(0))
+            .collect();
+        (existing, items)
+    })
+    .catch_unwind()
+    .await;
+    close_pool(&params).await;
+    let dropped = connection
+        .execute(sqlx::raw_sql(&format!("DROP DATABASE `{database}`")))
+        .await;
+    let (existing, items) = outcome.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    dropped.expect("drop the test database");
+    let error = existing.expect_err("a MyISAM table was written to");
+    assert!(
+        error.contains("does not support transactions"),
+        "unexpected error: {error}"
+    );
+    assert_eq!(items, vec!["1=a", "2=b"]);
+}
