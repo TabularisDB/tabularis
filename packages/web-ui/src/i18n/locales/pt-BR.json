@@ -279,6 +279,7 @@
     "noSavedQueries": "Nenhuma consulta salva",
     "searchFavorites": "Buscar favoritos...",
     "noFavoritesSearchResults": "Nenhum favorito corresponde à sua busca",
+    "favoritesNamesOnly": "Somente nomes",
     "newFolder": "Nova pasta",
     "renameFolder": "Renomear pasta",
     "exportFolder": "Exportar pasta como SQL…",

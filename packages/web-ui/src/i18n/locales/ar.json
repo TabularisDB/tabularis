@@ -301,6 +301,7 @@
     "noSavedQueries": "لا توجد استعلامات محفوظة",
     "searchFavorites": "البحث في المفضلة...",
     "noFavoritesSearchResults": "لا توجد عناصر مفضلة تطابق بحثك",
+    "favoritesNamesOnly": "الأسماء فقط",
     "newFolder": "مجلد جديد",
     "renameFolder": "إعادة تسمية المجلد",
     "exportFolder": "تصدير المجلد بتنسيق SQL…",

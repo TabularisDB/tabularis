@@ -301,6 +301,7 @@
     "noSavedQueries": "Tidak ada kueri tersimpan",
     "searchFavorites": "Cari favorit...",
     "noFavoritesSearchResults": "Tidak ada favorit yang cocok dengan pencarian Anda",
+    "favoritesNamesOnly": "Hanya nama",
     "newFolder": "Folder baru",
     "renameFolder": "Ganti nama folder",
     "exportFolder": "Ekspor folder sebagai SQL…",

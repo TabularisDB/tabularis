@@ -301,6 +301,7 @@
     "noSavedQueries": "保存済みクエリはありません",
     "searchFavorites": "お気に入りを検索...",
     "noFavoritesSearchResults": "検索に一致するお気に入りがありません",
+    "favoritesNamesOnly": "名前のみ",
     "newFolder": "新しいフォルダ",
     "renameFolder": "フォルダ名を変更",
     "exportFolder": "フォルダをSQLとしてエクスポート…",

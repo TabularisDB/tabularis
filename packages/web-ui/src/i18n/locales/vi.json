@@ -301,6 +301,7 @@
     "noSavedQueries": "Chưa có truy vấn nào được lưu",
     "searchFavorites": "Tìm trong mục yêu thích...",
     "noFavoritesSearchResults": "Không có mục yêu thích nào khớp với tìm kiếm",
+    "favoritesNamesOnly": "Chỉ tên",
     "newFolder": "Thư mục mới",
     "renameFolder": "Đổi tên thư mục",
     "deleteFolder": "Xóa thư mục",

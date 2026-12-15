@@ -331,6 +331,7 @@
     "noSavedQueries": "Keine gespeicherten Abfragen",
     "searchFavorites": "Favoriten durchsuchen...",
     "noFavoritesSearchResults": "Keine Favoriten entsprechen deiner Suche",
+    "favoritesNamesOnly": "Nur Namen",
     "newFolder": "Neuer Ordner",
     "renameFolder": "Ordner umbenennen",
     "exportFolder": "Ordner als SQL exportieren…",

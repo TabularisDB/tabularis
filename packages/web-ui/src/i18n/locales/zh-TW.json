@@ -301,6 +301,7 @@
         "noSavedQueries": "無已儲存查詢",
         "searchFavorites": "搜尋收藏...",
         "noFavoritesSearchResults": "沒有符合的收藏",
+        "favoritesNamesOnly": "僅名稱",
         "newFolder": "新建資料夾",
         "renameFolder": "重新命名資料夾",
         "exportFolder": "將資料夾匯出為 SQL…",
