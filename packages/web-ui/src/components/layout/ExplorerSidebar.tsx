@@ -56,6 +56,7 @@ import {
     FileDown,
     FileUp,
     Sparkles,
+    Type,
 } from 'lucide-react';
 import {bindPlatformConfirm} from '@/platform/dialogs';
 import {saveSqlFile} from '@/utils/sqlFileTransfer';
@@ -438,6 +439,7 @@ export const ExplorerSidebar = ({
     };
     const [tableFilter, setTableFilter] = useState('');
     const [favoritesFilter, setFavoritesFilter] = useState('');
+    const [favoritesNamesOnly, setFavoritesNamesOnly] = useState(false);
     const [refreshingMatView, setRefreshingMatView] = useState<string | null>(null);
     const [selectedFavoriteId, setSelectedFavoriteId] = useState<string | null>(null);
     const [tablesOpen, setTablesOpen] = useState(true);
@@ -1776,7 +1778,9 @@ export const ExplorerSidebar = ({
                                     return b.updated_at.localeCompare(a.updated_at);
                                 });
                                 const filteredQueries = favoritesFilter.trim()
-                                    ? sorted.filter((q) => matchesSavedQuery(q, favoritesFilter))
+                                    ? sorted.filter((q) =>
+                                          matchesSavedQuery(q, favoritesFilter, favoritesNamesOnly),
+                                      )
                                     : sorted;
                                 const isSearching = favoritesFilter.trim() !== '';
                                 const folderGroups = groupQueriesByFolder(filteredQueries, folders);
@@ -1792,7 +1796,9 @@ export const ExplorerSidebar = ({
                                     showLocation: boolean,
                                     indented = false,
                                 ) => {
-                                    const excerpt = getSavedQueryExcerpt(q.sql, favoritesFilter);
+                                    const excerpt = favoritesNamesOnly
+                                        ? null
+                                        : getSavedQueryExcerpt(q.sql, favoritesFilter);
                                     return (
                                         <button
                                             type="button"
@@ -2010,6 +2016,22 @@ export const ExplorerSidebar = ({
                                                     className="w-full pl-6 pr-2 py-1 text-xs bg-surface-secondary border border-default rounded text-primary placeholder:text-muted focus:outline-none focus:border-focus/50"
                                                 />
                                             </div>
+                                            <button
+                                                type="button"
+                                                title={t('sidebar.favoritesNamesOnly')}
+                                                aria-label={t('sidebar.favoritesNamesOnly')}
+                                                aria-pressed={favoritesNamesOnly}
+                                                onClick={() =>
+                                                    setFavoritesNamesOnly((prev) => !prev)
+                                                }
+                                                className={`p-1.5 rounded hover:text-primary hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus ${
+                                                    favoritesNamesOnly
+                                                        ? 'text-primary bg-surface-secondary'
+                                                        : 'text-muted'
+                                                }`}
+                                            >
+                                                <Type size={14} />
+                                            </button>
                                             <button
                                                 type="button"
                                                 title={t('sidebar.newFolder')}

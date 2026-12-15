@@ -864,6 +864,7 @@ pub trait DatabaseDriver: Send + Sync {
     /// The default covers the common shape (`CALL proc(...)` /
     /// `SELECT fn(...)`); dialects with richer conventions (MySQL `OUT`
     /// session variables, PostgreSQL set-returning functions) override it.
+    /// `identity_args` identifies the selected overload when the driver provided one.
     async fn build_routine_call_sql(
         &self,
         _params: &ConnectionParams,
@@ -871,6 +872,7 @@ pub trait DatabaseDriver: Send + Sync {
         routine_type: &str,
         args: &[RoutineCallArg],
         schema: Option<&str>,
+        _identity_args: Option<&str>,
     ) -> Result<String, String> {
         Ok(crate::drivers::common::generic_routine_call_sql(
             routine_name,

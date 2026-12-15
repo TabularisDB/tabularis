@@ -241,7 +241,7 @@ function chartBounds(data: ChartDataPoint[], valueColumns: string[]): {min: numb
     let max = 0;
     for (const point of data) {
         for (const column of valueColumns) {
-            const value = chartValue(point.values[column]);
+            const value = chartValue(point.series[column]);
             min = Math.min(min, value);
             max = Math.max(max, value);
         }
@@ -322,7 +322,7 @@ function renderCartesianChart(data: ChartDataPoint[], config: CellChartConfig): 
         const zeroY = yFor(0);
         data.forEach((point, row) => {
             config.valueColumns.forEach((column, series) => {
-                const value = chartValue(point.values[column]);
+                const value = chartValue(point.series[column]);
                 if (value === 0) return;
                 const y = yFor(value);
                 const x =
@@ -341,14 +341,14 @@ function renderCartesianChart(data: ChartDataPoint[], config: CellChartConfig): 
             const points = data
                 .map(
                     (point, row) =>
-                        `${chartNumber(xFor(row))},${chartNumber(yFor(chartValue(point.values[column])))}`,
+                        `${chartNumber(xFor(row))},${chartNumber(yFor(chartValue(point.series[column])))}`,
                 )
                 .join(' ');
             svg += `<polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" />`;
             data.forEach((point, row) => {
                 if (row % dotStep !== 0 && row !== data.length - 1) return;
                 svg += `<circle cx="${chartNumber(xFor(row))}" cy="${chartNumber(
-                    yFor(chartValue(point.values[column])),
+                    yFor(chartValue(point.series[column])),
                 )}" r="2.5" fill="${color}" />`;
             });
         });
@@ -360,7 +360,7 @@ function renderCartesianChart(data: ChartDataPoint[], config: CellChartConfig): 
 
 function renderPieChart(data: ChartDataPoint[], config: CellChartConfig): string {
     const column = config.valueColumns[0];
-    const values = data.map((point) => Math.max(0, chartValue(point.values[column])));
+    const values = data.map((point) => Math.max(0, chartValue(point.series[column])));
     const total = values.reduce((sum, value) => sum + value, 0);
     if (total <= 0) return '';
 
