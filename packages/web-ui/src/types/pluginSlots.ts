@@ -1,4 +1,5 @@
 import type {ComponentType} from 'react';
+import type {DecorationSlotName} from './pluginDecorations';
 
 /**
  * All built-in slot locations where plugins can inject UI.
@@ -116,7 +117,7 @@ export interface SlotContribution {
  */
 export interface UIExtensionDeclaration {
     /** Target slot name */
-    slot: SlotName;
+    slot: SlotName | DecorationSlotName;
     /** Module path relative to the plugin package (e.g. "./ui/MyComponent.tsx") */
     module: string;
     /** Ordering weight */
