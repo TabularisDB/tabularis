@@ -3077,6 +3077,14 @@ fn decodes_database_scope_and_routine_overload_for_web_commands() {
     assert!(
         matches!(command, DatabaseObjectCommand::GetRoutineParameters { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args == "integer")
     );
+
+    let body = br#"{"connectionId":"connection","database":"secondary","schema":"public","routineName":"calculate","routineType":"FUNCTION","identityArgs":"","args":[]}"#;
+    let command =
+        decode_database_object_command(DatabaseObjectRpcCommand::BuildRoutineCallSql, body)
+            .unwrap();
+    assert!(
+        matches!(command, DatabaseObjectCommand::BuildRoutineCallSql { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args.is_empty())
+    );
 }
 
 #[tokio::test]

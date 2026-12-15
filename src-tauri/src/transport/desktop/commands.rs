@@ -825,6 +825,7 @@ pub async fn get_column_stats<R: Runtime>(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn build_routine_call_sql<R: Runtime>(
     app: AppHandle<R>,
     connection_id: String,
@@ -832,6 +833,8 @@ pub async fn build_routine_call_sql<R: Runtime>(
     routine_type: String,
     args: Vec<crate::models::RoutineCallArg>,
     schema: Option<String>,
+    database: Option<String>,
+    identity_args: Option<String>,
 ) -> Result<String, String> {
     crate::application::database_objects::build_routine_call_sql(
         &app.state::<crate::runtime::RuntimeContext>(),
@@ -841,6 +844,8 @@ pub async fn build_routine_call_sql<R: Runtime>(
         routine_type,
         args,
         schema,
+        database,
+        identity_args,
     )
     .await
 }
