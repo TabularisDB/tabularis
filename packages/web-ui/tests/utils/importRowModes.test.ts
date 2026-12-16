@@ -53,9 +53,7 @@ describe('importKeys', () => {
     });
 
     it('leaves out primary keys backed by a prefix index', () => {
-        const indexes = [
-            index('PRIMARY', 'code', {is_primary: true, prefix_length: 3}),
-        ];
+        const indexes = [index('PRIMARY', 'code', {is_primary: true, prefix_length: 3})];
 
         expect(importKeys([column('code', true)], indexes)).toEqual([]);
     });
