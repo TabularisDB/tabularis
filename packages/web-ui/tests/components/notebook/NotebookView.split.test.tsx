@@ -32,6 +32,11 @@ import {MEDIA_QUERIES} from '@/utils/responsive';
 import type {NotebookCell} from '@/types/notebook';
 import {createScratchDatabase} from './scratchDatabase';
 
+// These tests mount whole notebooks (two of them in a split) and walk them with
+// the keyboard, so a single test takes 2-5 s on an idle machine. The default
+// 5 s limit made them fail at random on loaded CI runners.
+vi.setConfig({testTimeout: 30_000});
+
 const client = {
     call: vi.fn(),
     callUnmigrated: vi.fn(),

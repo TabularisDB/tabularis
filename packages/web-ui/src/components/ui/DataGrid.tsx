@@ -1457,6 +1457,7 @@ export const DataGrid = React.memo(function DataGrid({
         const values: unknown[] = [];
         const columnTypes: (string | undefined)[] = [];
         const rowPkValues: (string | null | undefined)[] = [];
+        const nullCountExclusions = new Set<number>();
         const selectedRows = Array.from(selectedRowIndices).filter(
             (rowIndex) => rowIndex >= 0 && rowIndex < mergedRows.length,
         );
@@ -1533,6 +1534,7 @@ export const DataGrid = React.memo(function DataGrid({
             if (!mergedRow || columnName === undefined) return;
 
             let value = mergedRow.rowData[colIndex];
+            let excludeFromNullCount = false;
             if (
                 mergedRow.type === 'existing' &&
                 pendingIdentityColumnNames.has(columnName) &&
@@ -1558,10 +1560,21 @@ export const DataGrid = React.memo(function DataGrid({
                         nullableColumns,
                     }).displayValue;
                 }
+            } else if (mergedRow.type === 'insertion') {
+                const resolved = resolveInsertionCellDisplay(value, {
+                    colName: columnName,
+                    autoIncrementColumns,
+                    defaultValueColumns,
+                    nullableColumns,
+                });
+                excludeFromNullCount =
+                    resolved.isAutoIncrementPlaceholder || resolved.isDefaultValuePlaceholder;
             }
 
+            const valueIndex = values.length;
             values.push(value);
             columnTypes.push(columnTypeMap?.get(columnName));
+            if (excludeFromNullCount) nullCountExclusions.add(valueIndex);
         };
 
         const hasSelectedRowInRange =
@@ -1611,7 +1624,9 @@ export const DataGrid = React.memo(function DataGrid({
         }
 
         if (identityWorkExceeded) return null;
-        return values.length >= 2 ? summarizeSelection(values, columnTypes) : null;
+        return values.length >= 2
+            ? summarizeSelection(values, columnTypes, nullCountExclusions)
+            : null;
     }, [
         cellRange,
         selectedRowIndices,
@@ -6921,6 +6936,23 @@ export const DataGrid = React.memo(function DataGrid({
                     >
                         <span>{t('dataGrid.selectionCount')}</span>
                         <span className="font-mono text-primary">{selectionSummary.count}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() =>
+                            void copyToClipboard(
+                                String(selectionSummary.nullCount),
+                                t('dataGrid.copied'),
+                            )
+                        }
+                        aria-label={t('dataGrid.selectionCopy', {
+                            label: t('dataGrid.selectionNullCount'),
+                            value: String(selectionSummary.nullCount),
+                        })}
+                        className="inline-flex items-center gap-1 shrink-0 rounded px-1.5 py-0.5 hover:bg-surface-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    >
+                        <span>{t('dataGrid.selectionNullCount')}</span>
+                        <span className="font-mono text-primary">{selectionSummary.nullCount}</span>
                     </button>
                     {selectionSummary.sum !== null && (
                         <>

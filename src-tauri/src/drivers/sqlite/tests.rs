@@ -214,6 +214,7 @@ async fn test_get_indexes_includes_expression_indexes() {
         "CREATE INDEX idx_name ON users (name)",
         "CREATE INDEX idx_lower_name ON users (lower(name))",
         "CREATE INDEX idx_mixed ON users (id, lower(name))",
+        "CREATE UNIQUE INDEX idx_partial_name ON users (name) WHERE id > 0",
     ] {
         sqlx::query(stmt)
             .execute(&pool)
@@ -250,6 +251,10 @@ async fn test_get_indexes_includes_expression_indexes() {
     let mixed_expr = find("idx_mixed", 1);
     assert_eq!(mixed_expr.column_name, "lower(name)");
     assert!(mixed_expr.is_expression);
+
+    // A partial index is flagged; the others cover every row.
+    assert!(find("idx_partial_name", 0).is_partial);
+    assert!(!plain.is_partial && !expr.is_partial && !mixed_plain.is_partial);
 }
 
 #[tokio::test]

@@ -1066,6 +1066,8 @@ struct RoutineCallRequest {
     routine_type: String,
     args: Vec<RoutineCallArg>,
     schema: Option<String>,
+    database: Option<String>,
+    identity_args: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4392,6 +4394,8 @@ fn decode_database_object_command(
                 routine_type: request.routine_type,
                 args: request.args,
                 schema: request.schema,
+                database: request.database,
+                identity_args: request.identity_args,
             }
         }
         DatabaseObjectRpcCommand::GetRoutineCreateTemplate => {

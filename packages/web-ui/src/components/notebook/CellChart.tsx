@@ -144,7 +144,7 @@ function BarChartView({data, valueColumns, palette}: ChartViewProps) {
                 {valueColumns.map((col, i) => (
                     <Bar
                         key={col}
-                        dataKey={(point: ChartDataPoint) => point.values[col] ?? 0}
+                        dataKey={(point: ChartDataPoint) => point.series[col] ?? 0}
                         name={col}
                         fill={palette.series[i % palette.series.length]}
                         radius={[3, 3, 0, 0]}
@@ -171,7 +171,7 @@ function LineChartView({data, valueColumns, palette}: ChartViewProps) {
                     <Line
                         key={col}
                         type="monotone"
-                        dataKey={(point: ChartDataPoint) => point.values[col] ?? 0}
+                        dataKey={(point: ChartDataPoint) => point.series[col] ?? 0}
                         name={col}
                         stroke={palette.series[i % palette.series.length]}
                         strokeWidth={2}
@@ -192,7 +192,7 @@ function PieChartView({data, valueColumns, palette}: ChartViewProps) {
                 <Legend wrapperStyle={{fontSize: 11}} />
                 <Pie
                     data={data}
-                    dataKey={(point: ChartDataPoint) => point.values[valueCol] ?? 0}
+                    dataKey={(point: ChartDataPoint) => point.series[valueCol] ?? 0}
                     nameKey={(point: ChartDataPoint) => point.category}
                     cx="50%"
                     cy="50%"
