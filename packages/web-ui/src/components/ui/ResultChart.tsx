@@ -2,22 +2,36 @@ import {useId, useMemo, type ReactNode} from 'react';
 import {Select} from '@/components/ui/Select';
 import {useTranslation} from 'react-i18next';
 import clsx from 'clsx';
-import {ChartArea, ChartColumn, ChartLine, ChartPie, ChartScatter} from 'lucide-react';
+import {
+    ChartArea,
+    ChartColumn,
+    ChartColumnBig,
+    ChartLine,
+    ChartPie,
+    ChartScatter,
+} from 'lucide-react';
 import {useChartPalette} from '@/hooks/useChartPalette';
+import {useMaskedColumns} from '@/hooks/useMaskedColumns';
 import {usePrefersReducedMotion} from '@/hooks/usePrefersReducedMotion';
 import {ResultChartPlot, type ResultChartSeries} from './ResultChartPlot';
 import {SeriesKey} from './SeriesKey';
 import type {QueryResult} from '@/types/editor';
 import {
     MAX_CHART_SERIES,
+    MAX_HISTOGRAM_BINS,
     MAX_PIE_SLICES,
+    MIN_HISTOGRAM_BINS,
     RESULT_CHART_TYPES,
     ROW_NUMBER,
+    buildResultHistogram,
     buildRowNumberFormatters,
     buildTemporalFormatters,
     chartSeriesKey,
+    clampHistogramBins,
     classifyResultColumns,
     formatChartCount,
+    formatHistogramBin,
+    formatHistogramTicks,
     getChartColumnLabels,
     getChartTypeUnavailableReason,
     getChartUnavailableReason,
@@ -45,6 +59,9 @@ export interface ResultChartProps {
     onShowGrid?: () => void;
     /** A refresh is running: keep the chart, dimmed, instead of blanking it. */
     isRefreshing?: boolean;
+    /** Table and connection of the result, for the column masking overrides. */
+    tableName?: string | null;
+    connectionId?: string | null;
 }
 
 const FOCUS_RING =
@@ -56,6 +73,7 @@ const CHART_TYPES: Record<ResultChartType, {labelKey: string; icon: typeof Chart
     area: {labelKey: 'editor.resultChart.typeArea', icon: ChartArea},
     scatter: {labelKey: 'editor.resultChart.typeScatter', icon: ChartScatter},
     pie: {labelKey: 'editor.resultChart.typePie', icon: ChartPie},
+    histogram: {labelKey: 'editor.resultChart.typeHistogram', icon: ChartColumnBig},
 };
 
 const EMPTY_STATES: Record<
@@ -91,6 +109,18 @@ const EMPTY_STATES: Record<
         titleKey: 'editor.resultChart.emptyPieTooManySlicesTitle',
         hintKey: 'editor.resultChart.emptyPieTooManySlicesHint',
     },
+    histogramSeveralValues: {
+        titleKey: 'editor.resultChart.emptyHistogramSeveralValuesTitle',
+        hintKey: 'editor.resultChart.emptyHistogramSeveralValuesHint',
+    },
+    histogramMasked: {
+        titleKey: 'editor.resultChart.emptyHistogramMaskedTitle',
+        hintKey: 'editor.resultChart.emptyHistogramMaskedHint',
+    },
+    histogramNoValues: {
+        titleKey: 'editor.resultChart.emptyHistogramNoValuesTitle',
+        hintKey: 'editor.resultChart.emptyHistogramNoValuesHint',
+    },
 };
 
 /** Why there is no chart to show, in place of the plot. */
@@ -122,14 +152,19 @@ export function ResultChart({
     onConfigChange,
     onShowGrid,
     isRefreshing = false,
+    tableName,
+    connectionId,
 }: ResultChartProps) {
     const {t, i18n} = useTranslation();
     const locale = i18n?.language || 'en';
     const palette = useChartPalette();
+    // Columns the grid masks: a histogram never counts them.
+    const maskedColumns = useMaskedColumns(result.columns, tableName, connectionId);
     const reducedMotion = usePrefersReducedMotion();
     const xSelectId = useId();
     const yLabelId = useId();
     const captionId = useId();
+    const binsInputId = useId();
 
     const unavailable = useMemo(() => getChartUnavailableReason(result), [result]);
     const effective = useMemo(() => reconcileResultChartConfig(config, result), [config, result]);
@@ -167,10 +202,14 @@ export function ResultChart({
               )
             : null;
     }, [byRow, labelIsTemporal, data, locale, t]);
+    const isHistogram = effective?.type === 'histogram';
     const slots = useMemo(
         () =>
-            effective ? getSeriesSlots(result, effective.labelIndex) : new Map<number, number>(),
-        [result, effective],
+            effective
+                ? // A histogram has no X axis: every numeric column can be counted.
+                  getSeriesSlots(result, isHistogram ? ROW_NUMBER : effective.labelIndex)
+                : new Map<number, number>(),
+        [result, effective, isHistogram],
     );
     // Every slice needs its own colour, so a theme with fewer lowers the limit.
     const maxSlices = Math.max(1, Math.min(MAX_PIE_SLICES, palette.categorical.length));
@@ -178,11 +217,45 @@ export function ResultChart({
         const reasons = new Map<ResultChartType, ChartTypeUnavailableReason>();
         if (!effective) return reasons;
         for (const type of RESULT_CHART_TYPES) {
-            const reason = getChartTypeUnavailableReason(type, effective, result, maxSlices);
+            const reason = getChartTypeUnavailableReason(
+                type,
+                effective,
+                result,
+                maxSlices,
+                maskedColumns,
+            );
             if (reason) reasons.set(type, reason);
         }
         return reasons;
-    }, [effective, result, maxSlices]);
+    }, [effective, result, maxSlices, maskedColumns]);
+    const bins = clampHistogramBins(effective?.bins);
+    const histogram = useMemo(
+        () =>
+            effective && isHistogram && !typeReasons.has('histogram')
+                ? buildResultHistogram(result, effective.valueIndices[0], bins)
+                : null,
+        [result, effective, isHistogram, typeReasons, bins],
+    );
+    const histogramData = useMemo(
+        () =>
+            histogram && effective
+                ? histogram.bins.map((bin) => ({
+                      label: formatHistogramBin(bin, locale),
+                      [chartSeriesKey(effective.valueIndices[0])]: bin.count,
+                  }))
+                : [],
+        [histogram, effective, locale],
+    );
+    // Ticks show where each interval starts; the tooltip names the whole interval.
+    const histogramFormat = useMemo(() => {
+        if (!histogram) return null;
+        const ticks = formatHistogramTicks(histogram.bins, locale);
+        const starts = new Map(histogramData.map((point, i) => [point.label, ticks[i]]));
+        return {
+            tick: (label: string) => starts.get(label) ?? label,
+            full: (label: string) => label,
+        };
+    }, [histogram, histogramData, locale]);
 
     if (unavailable || !effective) {
         const {titleKey, hintKey} = EMPTY_STATES[unavailable ?? 'noNumeric'];
@@ -227,15 +300,19 @@ export function ResultChart({
         chartType === 'scatter' ? getSeriesShape(visible.indexOf(index)) : undefined;
     const series: ResultChartSeries[] = visible.map((index) => ({
         key: chartSeriesKey(index),
-        name: labels[index],
+        // A histogram plots how many rows fall in each interval of the column.
+        name: chartType === 'histogram' ? t('editor.resultChart.histogramCount') : labels[index],
         color: colorFor(index),
         dash: dashFor(index),
         shape: shapeFor(index),
     }));
     // A custom theme with fewer distinct colours lowers the limit so colours never repeat.
     const maxSeries = Math.max(1, Math.min(MAX_CHART_SERIES, palette.categorical.length));
-    // A pie swaps its single column instead of adding one, so it has no limit to reach.
-    const atSeriesLimit = chartType !== 'pie' && effective.valueIndices.length >= maxSeries;
+    // A pie or a histogram swaps its single column instead of adding one, so it has no limit to reach.
+    const atSeriesLimit =
+        chartType !== 'pie' &&
+        chartType !== 'histogram' &&
+        effective.valueIndices.length >= maxSeries;
     const typeReason = typeReasons.get(chartType);
     const typeHintKey = typeReason && EMPTY_STATES[typeReason].hintKey;
     // The only numeric column can't go on X: nothing would be left to plot.
@@ -281,29 +358,59 @@ export function ResultChart({
                     })}
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                    <label htmlFor={xSelectId} className="text-muted font-medium">
-                        {t('editor.resultChart.xAxis')}
-                    </label>
-                    <Select
-                        id={xSelectId}
-                        ariaLabel={t('editor.resultChart.xAxis')}
-                        variant="micro"
-                        value={String(effective.labelIndex)}
-                        onChange={(value) =>
-                            onConfigChange(setChartLabelColumn(effective, Number(value), result))
-                        }
-                        // Keyed by index: a result can repeat a column name.
-                        options={xAxisOptions}
-                        labels={xAxisLabels}
-                        disabledOptions={soleValue === null ? undefined : [String(soleValue)]}
-                        className="max-w-[180px]"
-                    />
-                </div>
+                {chartType === 'histogram' ? (
+                    <div className="flex items-center gap-1.5">
+                        <label htmlFor={binsInputId} className="text-muted font-medium">
+                            {t('editor.resultChart.bins')}
+                        </label>
+                        <input
+                            id={binsInputId}
+                            type="number"
+                            min={MIN_HISTOGRAM_BINS}
+                            max={MAX_HISTOGRAM_BINS}
+                            step={1}
+                            value={bins}
+                            onChange={(e) => {
+                                const next = e.target.valueAsNumber;
+                                if (Number.isFinite(next)) {
+                                    onConfigChange({...effective, bins: clampHistogramBins(next)});
+                                }
+                            }}
+                            className={clsx(
+                                'w-14 px-1.5 py-0.5 rounded border border-strong bg-surface-secondary text-primary tabular-nums',
+                                FOCUS_RING,
+                            )}
+                        />
+                    </div>
+                ) : (
+                    <div className="flex items-center gap-1.5">
+                        <label htmlFor={xSelectId} className="text-muted font-medium">
+                            {t('editor.resultChart.xAxis')}
+                        </label>
+                        <Select
+                            id={xSelectId}
+                            ariaLabel={t('editor.resultChart.xAxis')}
+                            variant="micro"
+                            value={String(effective.labelIndex)}
+                            onChange={(value) =>
+                                onConfigChange(
+                                    setChartLabelColumn(effective, Number(value), result),
+                                )
+                            }
+                            // Keyed by index: a result can repeat a column name.
+                            options={xAxisOptions}
+                            labels={xAxisLabels}
+                            disabledOptions={soleValue === null ? undefined : [String(soleValue)]}
+                            className="max-w-[180px]"
+                        />
+                    </div>
+                )}
 
                 <div className="flex items-center gap-1.5 min-w-0">
                     <span id={yLabelId} className="text-muted font-medium">
-                        {t('editor.resultChart.yAxis')}
+                        {chartType === 'histogram'
+                            ? t('editor.resultChart.histogramColumn')
+                            : t('editor.resultChart.yAxis')}
                     </span>
                     <div
                         role="group"
@@ -366,6 +473,11 @@ export function ResultChart({
                           })
                         : t('editor.resultChart.scopeLoaded', {count: plotted})}
                     {scope.hasMore && ` · ${t('editor.resultChart.scopeMore')}`}
+                    {histogram &&
+                        histogram.skipped > 0 &&
+                        ` · ${t('editor.resultChart.histogramSkipped', {
+                            count: formatChartCount(histogram.skipped, locale),
+                        })}`}
                 </p>
             </div>
 
@@ -386,20 +498,45 @@ export function ResultChart({
                     )}
                 >
                     <figcaption id={captionId} className="sr-only">
-                        {t('editor.resultChart.summary', {
-                            type: t(CHART_TYPES[chartType].labelKey),
-                            values: series.map((s) => s.name).join(', '),
-                            label: xName,
-                            count: plotted,
-                        })}
+                        {histogram
+                            ? t('editor.resultChart.histogramSummary', {
+                                  column: labels[effective.valueIndices[0]],
+                                  count: formatChartCount(histogram.included, locale),
+                                  bins: formatChartCount(histogram.bins.length, locale),
+                              })
+                            : t('editor.resultChart.summary', {
+                                  type: t(CHART_TYPES[chartType].labelKey),
+                                  values: series.map((s) => s.name).join(', '),
+                                  label: xName,
+                                  count: plotted,
+                              })}
                     </figcaption>
+                    {histogram && (
+                        // The counts without a mouse: screen readers read the intervals as a table.
+                        <table className="sr-only">
+                            <thead>
+                                <tr>
+                                    <th scope="col">{t('editor.resultChart.histogramInterval')}</th>
+                                    <th scope="col">{t('editor.resultChart.histogramCount')}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {histogram.bins.map((bin, i) => (
+                                    <tr key={i}>
+                                        <th scope="row">{histogramData[i].label}</th>
+                                        <td>{formatChartCount(bin.count, locale)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
                     <ResultChartPlot
                         type={chartType}
-                        data={data}
+                        data={histogram ? histogramData : data}
                         series={series}
                         palette={palette}
                         locale={locale}
-                        labelFormat={labelFormat}
+                        labelFormat={histogramFormat ?? labelFormat}
                         animate={!reducedMotion}
                         xName={xName}
                     />

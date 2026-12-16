@@ -8021,6 +8021,8 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                                             onConfigChange={resultChart.setConfig}
                                             onShowGrid={() => resultChart.setView('grid')}
                                             isRefreshing={!!activeTab.isLoading}
+                                            tableName={activeTab.activeTable}
+                                            connectionId={activeConnectionId}
                                         />
                                     ) : (
                                         <div className="flex-1 min-h-0 overflow-hidden">

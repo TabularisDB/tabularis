@@ -34,7 +34,11 @@ vi.mock('@/hooks/useChartPalette', () => ({
     chartTooltipStyle: () => ({}),
 }));
 
+const settings = vi.hoisted(() => ({current: {} as Record<string, unknown>}));
+vi.mock('@/hooks/useSettings', () => ({useSettings: () => ({settings: settings.current})}));
+
 interface MockPlotProps {
+    labelFormat?: {tick: (label: string) => string; full: (label: string) => string} | null;
     type: string;
     data: unknown[];
     series: {key: string; name: string; color: string; dash?: string; shape?: string}[];
@@ -43,10 +47,19 @@ interface MockPlotProps {
 }
 
 vi.mock('@/components/ui/ResultChartPlot', () => ({
-    ResultChartPlot: ({type, data, series, animate, xName}: MockPlotProps) => (
+    ResultChartPlot: ({type, data, series, animate, xName, labelFormat}: MockPlotProps) => (
         <div
             data-testid={`${type}-chart`}
             data-points={data.length}
+            data-labels={data.map((d) => (d as {label: string}).label).join('|')}
+            data-ticks={
+                labelFormat
+                    ? data.map((d) => labelFormat.tick((d as {label: string}).label)).join('|')
+                    : undefined
+            }
+            data-counts={data
+                .map((d) => series.map((s) => (d as Record<string, unknown>)[s.key]).join(','))
+                .join('|')}
             data-series={series.map((s) => s.name).join(',')}
             data-colors={series.map((s) => s.color).join(',')}
             data-dashes={series.map((s) => s.dash ?? 'solid').join(',')}
@@ -390,6 +403,7 @@ describe('ResultChart', () => {
                 'editor.resultChart.typeArea',
                 'editor.resultChart.typeScatter',
                 'editor.resultChart.typePie',
+                'editor.resultChart.typeHistogram',
             ]);
         });
 
@@ -603,6 +617,164 @@ describe('ResultChart', () => {
                 'aria-pressed',
                 'true',
             );
+        });
+    });
+
+    describe('histogram (#1862)', () => {
+        const latency: QueryResult = {
+            columns: ['id', 'path', 'latency_ms', 'user_email'],
+            rows: [
+                [1, '/a', 0, 5],
+                [2, '/b', 10, 6],
+                [3, '/c', 20, 7],
+                [4, '/d', null, 8],
+                [5, '/e', '1e999', 9],
+                [6, '/f', 40, 10],
+            ],
+            affected_rows: 0,
+        };
+        const histogramOf = (index: number, bins?: number): ResultChartConfig => ({
+            type: 'histogram',
+            labelIndex: 1,
+            valueIndices: [index],
+            columns: latency.columns,
+            bins,
+        });
+
+        it('plots interval counts with the maximum in the last interval', () => {
+            render(
+                <ResultChart
+                    result={latency}
+                    config={histogramOf(2, 4)}
+                    onConfigChange={vi.fn()}
+                />,
+            );
+            const chart = screen.getByTestId('histogram-chart');
+            // 0..40 in 4 intervals of 10: 10 and 20 start an interval, 40 closes the last.
+            // The locale is German (decimal comma), so the ends are split by a semicolon.
+            expect(chart).toHaveAttribute('data-labels', '[0; 10)|[10; 20)|[20; 30)|[30; 40]');
+            expect(chart).toHaveAttribute('data-counts', '1|1|1|1');
+            // Axis ticks only show where each interval starts.
+            expect(chart).toHaveAttribute('data-ticks', '0|10|20|30');
+            expect(chart).toHaveAttribute('data-series', 'editor.resultChart.histogramCount');
+        });
+
+        it('says how many plotted rows were skipped', () => {
+            render(
+                <ResultChart
+                    result={latency}
+                    config={histogramOf(2, 4)}
+                    onConfigChange={vi.fn()}
+                />,
+            );
+            // The NULL and the 1e999.
+            expect(
+                translations.find((tr) => tr.key === 'editor.resultChart.histogramSkipped')
+                    ?.options,
+            ).toEqual({count: '2'});
+        });
+
+        it('lists the intervals and counts in a table for screen readers', () => {
+            render(
+                <ResultChart
+                    result={latency}
+                    config={histogramOf(2, 4)}
+                    onConfigChange={vi.fn()}
+                />,
+            );
+            const table = screen.getByRole('table');
+            const rows = Array.from(table.querySelectorAll('tbody tr')).map((tr) =>
+                Array.from(tr.children).map((cell) => cell.textContent),
+            );
+            expect(rows).toEqual([
+                ['[0; 10)', '1'],
+                ['[10; 20)', '1'],
+                ['[20; 30)', '1'],
+                ['[30; 40]', '1'],
+            ]);
+            expect(
+                translations.findLast((tr) => tr.key === 'editor.resultChart.histogramSummary')
+                    ?.options,
+            ).toEqual({column: 'latency_ms', count: '4', bins: '4'});
+        });
+
+        it('sets the bin count from a labelled number input, kept in range', () => {
+            const onConfigChange = vi.fn();
+            render(
+                <ResultChart
+                    result={latency}
+                    config={histogramOf(2)}
+                    onConfigChange={onConfigChange}
+                />,
+            );
+            const input = screen.getByLabelText('editor.resultChart.bins');
+            expect(input).toHaveValue(10);
+            // Keyboard focus shows the same ring as the other chart controls.
+            expect(input).toHaveClass('focus-visible:outline-focus');
+            input.focus();
+            expect(input).toHaveFocus();
+            expect(screen.queryByLabelText('editor.resultChart.xAxis')).not.toBeInTheDocument();
+            fireEvent.change(input, {target: {value: '25'}});
+            expect(onConfigChange).toHaveBeenLastCalledWith(histogramOf(2, 25));
+            fireEvent.change(input, {target: {value: '500'}});
+            expect(onConfigChange).toHaveBeenLastCalledWith(histogramOf(2, 50));
+            fireEvent.change(input, {target: {value: ''}});
+            expect(onConfigChange).toHaveBeenCalledTimes(2);
+        });
+
+        it('keeps the bin count and the columns when switching to another type', () => {
+            const onConfigChange = vi.fn();
+            render(
+                <ResultChart
+                    result={latency}
+                    config={histogramOf(2, 7)}
+                    onConfigChange={onConfigChange}
+                />,
+            );
+            fireEvent.click(screen.getByRole('button', {name: 'editor.resultChart.typeBar'}));
+            expect(onConfigChange).toHaveBeenLastCalledWith({...histogramOf(2, 7), type: 'bar'});
+        });
+
+        it('never counts a masked column', () => {
+            render(
+                <ResultChart result={latency} config={histogramOf(3)} onConfigChange={vi.fn()} />,
+            );
+            expect(screen.queryByTestId('histogram-chart')).not.toBeInTheDocument();
+            expect(screen.queryByRole('table')).not.toBeInTheDocument();
+            expect(screen.getByText('editor.resultChart.emptyHistogramMaskedTitle')).toBeVisible();
+        });
+
+        it('counts the column again once masking is off', () => {
+            settings.current = {columnMaskingEnabled: false};
+            try {
+                render(
+                    <ResultChart
+                        result={latency}
+                        config={histogramOf(3, 5)}
+                        onConfigChange={vi.fn()}
+                    />,
+                );
+                expect(screen.getByTestId('histogram-chart')).toHaveAttribute(
+                    'data-counts',
+                    // 5..10 in 5 intervals: 9 and the maximum 10 share the last one.
+                    '1|1|1|1|2',
+                );
+            } finally {
+                settings.current = {};
+            }
+        });
+
+        it('asks for a single column when several are selected', () => {
+            render(
+                <ResultChart
+                    result={latency}
+                    config={{...histogramOf(2), valueIndices: [0, 2]}}
+                    onConfigChange={vi.fn()}
+                />,
+            );
+            expect(
+                screen.getByText('editor.resultChart.emptyHistogramSeveralValuesTitle'),
+            ).toBeVisible();
         });
     });
 });

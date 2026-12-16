@@ -260,6 +260,7 @@ vi.mock('lucide-react', () => ({
     ChartArea: () => null,
     ChartScatter: () => null,
     ChartPie: () => null,
+    ChartColumnBig: () => null,
     ArrowRightToLine: () => null,
     ArrowLeftToLine: () => null,
     Code2: () => null,
