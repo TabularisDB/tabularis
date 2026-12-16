@@ -188,6 +188,7 @@ function formatAverage(sum: ExactDecimal, count: number): string {
 export function summarizeSelection(
     values: readonly unknown[],
     columnTypes?: readonly (string | undefined)[],
+    nullCountExclusions?: ReadonlySet<number>,
 ): SelectionSummary | null {
     const inputs: (string | bigint | null)[] = [];
     let inspectedCharacters = 0;
@@ -195,7 +196,7 @@ export function summarizeSelection(
 
     for (let index = 0; index < values.length; index++) {
         const value = values[index];
-        if (value === null) {
+        if (value === null && !nullCountExclusions?.has(index)) {
             nullCount++;
         }
         if (typeof value === 'string' && isTextColumn(columnTypes?.[index])) {

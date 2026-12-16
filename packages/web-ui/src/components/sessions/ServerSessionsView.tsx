@@ -31,8 +31,11 @@ import {buildBlockingIndex, traceBlockingChain} from '@/utils/blockingChains';
 import {
     filterServerSessions,
     formatSessionDuration,
+    parseSessionMinDuration,
     sortServerSessions,
     truncateSessionQuery,
+    validateSessionMinDuration,
+    type SessionMinDurationError,
     type SessionSortKey,
     type SortDirection,
 } from '@/utils/serverSessions';
@@ -51,6 +54,11 @@ type PendingAction = {
 
 const FOCUSABLE_SELECTOR =
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const MIN_DURATION_ERROR_LABEL_KEYS: Record<SessionMinDurationError, string> = {
+    invalid: 'serverSessions.minDurationInvalid',
+    negative: 'serverSessions.minDurationNegative',
+};
 
 export function ServerSessionsView({
     connectionId,
@@ -72,6 +80,7 @@ export function ServerSessionsView({
     const [actionError, setActionError] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [onlyActive, setOnlyActive] = useState(false);
+    const [minDuration, setMinDuration] = useState('');
     const [sortKey, setSortKey] = useState<SessionSortKey>('duration');
     const [sortDir, setSortDir] = useState<SortDirection>('desc');
     const [refreshInterval, setRefreshInterval] = useState<AutoRefreshInterval>(0);
@@ -208,10 +217,13 @@ export function ServerSessionsView({
         setPendingAction(action);
     };
 
+    const minDurationError = validateSessionMinDuration(minDuration);
+    const minDurationSeconds = parseSessionMinDuration(minDuration);
+
     const visibleSessions = useMemo(() => {
-        const filtered = filterServerSessions(sessions, search, onlyActive);
+        const filtered = filterServerSessions(sessions, search, onlyActive, minDurationSeconds);
         return sortServerSessions(filtered, sortKey, sortDir);
-    }, [sessions, search, onlyActive, sortKey, sortDir]);
+    }, [sessions, search, onlyActive, minDurationSeconds, sortKey, sortDir]);
 
     const blockingIndex = useMemo(
         () =>
@@ -338,6 +350,27 @@ export function ServerSessionsView({
                     <span>{t('serverSessions.activeOnly')}</span>
                 </label>
 
+                <label className="flex items-center gap-1.5 text-xs text-secondary">
+                    <span className="text-muted">{t('serverSessions.minDuration')}</span>
+                    <span className="flex items-center gap-1 bg-base border border-default rounded px-2 py-1 focus-within:border-focus/50">
+                        <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={minDuration}
+                            onChange={(e) => setMinDuration(e.target.value)}
+                            placeholder="0"
+                            aria-label={t('serverSessions.minDurationFilter')}
+                            aria-invalid={minDurationError !== null}
+                            className="bg-transparent border-none outline-none text-xs text-primary w-14 placeholder:text-muted"
+                        />
+                        <span className="text-[11px] text-muted">
+                            {t('serverSessions.minDurationUnit')}
+                        </span>
+                    </span>
+                </label>
+
                 <div className="flex-1" />
 
                 <div className="flex items-center gap-2 text-xs text-secondary shrink-0">
@@ -391,6 +424,16 @@ export function ServerSessionsView({
                     >
                         <X size={13} />
                     </button>
+                </div>
+            )}
+
+            {minDurationError && (
+                <div
+                    role="alert"
+                    className="flex items-center gap-2 px-4 py-1.5 bg-accent-warning/10 border-b border-accent-warning/25 text-accent-warning text-xs shrink-0"
+                >
+                    <TriangleAlert size={13} className="shrink-0" />
+                    <span>{t(MIN_DURATION_ERROR_LABEL_KEYS[minDurationError])}</span>
                 </div>
             )}
 

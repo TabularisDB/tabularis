@@ -74,7 +74,7 @@ export function explainPlanToFlow(
                 source: node.id,
                 target: child.id,
                 animated: true,
-                style: {stroke: '#6366f1'},
+                style: {stroke: 'var(--accent-primary)'},
             });
             walk(child);
         }

@@ -21,13 +21,19 @@ rm -rf "$RUNTIME_DIR"
 mkdir -p "$APP_CONFIG_DIR" "$APP_DATA_DIR/plugins" "$RUNTIME_DIR/home" "$RUNTIME_DIR/bin"
 cp -R "$FIXTURE_PLUGINS"/. "$APP_DATA_DIR/plugins/"
 
+# Keep the specs off the live plugin registry. On CI runners it answered after
+# about 20 s, which held back the connection picker, and once it listed a newer
+# PostgreSQL plugin the update toast wrote `notifiedPluginVersions` to this
+# config in the middle of whichever spec was running. A `.json` URL is the only
+# registry source, and the closed loopback port makes it fail at once.
 cat >"$APP_CONFIG_DIR/config.json" <<'JSON'
 {
   "showWelcome": false,
   "autoConnectLastConnection": false,
   "checkForUpdates": false,
   "autoCheckUpdatesOnStartup": false,
-  "pingInterval": 0
+  "pingInterval": 0,
+  "tabulariumRegistryUrl": "http://127.0.0.1:9/registry.json"
 }
 JSON
 

@@ -82,6 +82,7 @@ export type {
     ExplainIndexStat,
 } from './stats';
 export {getExplainPlanStats} from './stats';
+export {EXPLAIN_TIMING_VERSION, normalizePlanTimings} from './timing';
 
 export type {
     NodeCostStyle,

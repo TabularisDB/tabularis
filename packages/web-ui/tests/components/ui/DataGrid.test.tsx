@@ -2174,6 +2174,40 @@ describe('DataGrid cell range selection', () => {
         expect(screen.queryByText('dataGrid.selectionSum')).not.toBeInTheDocument();
     });
 
+    it('does not count an auto-increment insertion placeholder as NULL', () => {
+        const {container} = render(
+            <DataGrid
+                columns={['id', 'note']}
+                data={[]}
+                autoIncrementColumns={['id']}
+                pendingInsertions={{
+                    draft: {
+                        tempId: 'draft',
+                        data: {id: null, note: null},
+                        displayIndex: 0,
+                    },
+                }}
+                readonly
+            />,
+        );
+        const cellAt = (rowIndex: number, colIndex: number) =>
+            container.querySelector(
+                `tr[data-row-index="${rowIndex}"] td[data-col-index="${colIndex}"]`,
+            )!;
+
+        expect(cellAt(0, 0)).toHaveTextContent('<generated>');
+        fireEvent.click(cellAt(0, 0));
+        fireEvent.click(cellAt(0, 1), {shiftKey: true});
+
+        expect(screen.getByText('dataGrid.selectionCount').nextElementSibling).toHaveTextContent(
+            '2',
+        );
+        expect(
+            screen.getByText('dataGrid.selectionNullCount').nextElementSibling,
+        ).toHaveTextContent('1');
+        expect(screen.queryByText('dataGrid.selectionSum')).not.toBeInTheDocument();
+    });
+
     it('summarizes an entire selected column', () => {
         render(<DataGrid columns={['amount']} data={[[10], [20]]} readonly />);
 
