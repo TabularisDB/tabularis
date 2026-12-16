@@ -698,19 +698,16 @@ export const Connections = () => {
             seen.add(conn.params.driver);
         }
         return Array.from(seen)
-            .map((id) => ({
-                id,
-                label: getDriverLabel(driverById.get(id) ?? id),
-            }))
+            .map((id) => ({id, label: getDriverLabel(driverById.get(id) ?? id)}))
             .sort((a, b) => a.label.localeCompare(b.label));
     }, [connections, driverById]);
 
     const effectiveDriverFilter =
-        driverFilter !== ALL_DRIVERS_FILTER &&
-        availableDrivers.some((d) => d.id === driverFilter)
+        driverFilter !== ALL_DRIVERS_FILTER && availableDrivers.some((d) => d.id === driverFilter)
             ? driverFilter
             : ALL_DRIVERS_FILTER;
 
+    // Reset during render rather than in an effect so react-hooks/set-state-in-effect stays happy.
     if (
         driverFilter !== ALL_DRIVERS_FILTER &&
         !availableDrivers.some((d) => d.id === driverFilter)
@@ -728,9 +725,7 @@ export const Connections = () => {
     );
 
     const driverFilterLabels = useMemo(() => {
-        const labels: Record<string, string> = {
-            [ALL_DRIVERS_FILTER]: t('connections.allDrivers'),
-        };
+        const labels: Record<string, string> = {[ALL_DRIVERS_FILTER]: t('connections.allDrivers')};
         for (const driver of availableDrivers) {
             labels[driver.id] = driver.label;
         }
@@ -1098,7 +1093,7 @@ export const Connections = () => {
         }
         return total;
     };
-    
+
     const emptyFilterNotice =
         Object.keys(filteredGroupedConnections).length === 0 &&
         filteredUngroupedConnections.length === 0 &&
@@ -1123,7 +1118,6 @@ export const Connections = () => {
                 )}
             </div>
         );
-
 
     return (
         <div className="h-full flex flex-col overflow-hidden bg-base">
