@@ -185,6 +185,18 @@ describe('compound statement bodies', () => {
             }
         });
 
+        it('reads a definer account named like an object type', () => {
+            const procedure =
+                'CREATE DEFINER=user@localhost PROCEDURE p() BEGIN SELECT 1; SELECT 2; END';
+            expect(splitQueries(`${procedure}; SELECT 3`, 'mysql')).toEqual([
+                procedure,
+                'SELECT 3',
+            ]);
+            expect(
+                splitQueries('CREATE FUNCTION f() RETURNS INT RETURN @begin; SELECT 1;', 'mysql'),
+            ).toEqual(['CREATE FUNCTION f() RETURNS INT RETURN @begin', 'SELECT 1']);
+        });
+
         it('reads long routine headers', () => {
             const procedure =
                 'CREATE OR REPLACE DEFINER = root@localhost PROCEDURE p() BEGIN SELECT 1; SELECT 2; END';

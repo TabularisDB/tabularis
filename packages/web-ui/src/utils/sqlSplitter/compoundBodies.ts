@@ -104,9 +104,13 @@ const OTHER_OBJECTS = new Set([
  */
 function isCreateStoredProgram(leading: ReadonlyArray<string>): boolean {
     if (leading[0] !== 'CREATE') return false;
-    for (const word of leading.slice(1)) {
-        if (STORED_PROGRAMS.has(word)) return true;
-        if (OTHER_OBJECTS.has(word)) return false;
+    for (let i = 1; i < leading.length; i++) {
+        const word = leading[i];
+        // The account of `DEFINER = user@host` is a name, not an object type.
+        // A quoted account (`` `root`@`%` ``) is not a word, so nothing is skipped.
+        if (word === 'DEFINER' && !STORED_PROGRAMS.has(leading[i + 1])) i++;
+        else if (STORED_PROGRAMS.has(word)) return true;
+        else if (OTHER_OBJECTS.has(word)) return false;
     }
     return false;
 }
