@@ -753,6 +753,7 @@ pub async fn get_indexes(
             COLUMN_NAME,
             NON_UNIQUE,
             CAST(SEQ_IN_INDEX AS SIGNED),
+            CAST(SUB_PART AS SIGNED),
             EXPRESSION
         FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA = ?
@@ -765,7 +766,8 @@ pub async fn get_indexes(
             INDEX_NAME,
             COLUMN_NAME,
             NON_UNIQUE,
-            CAST(SEQ_IN_INDEX AS SIGNED)
+            CAST(SEQ_IN_INDEX AS SIGNED),
+            CAST(SUB_PART AS SIGNED)
         FROM information_schema.STATISTICS
         WHERE TABLE_SCHEMA = ?
         AND TABLE_NAME = ?
@@ -781,8 +783,14 @@ pub async fn get_indexes(
             let index_name = mysql_row_str(r, 0);
             let column_name = mysql_row_str_opt(r, 1);
             let non_unique: i64 = r.try_get(2).unwrap_or(1);
+            let prefix_length = r
+                .try_get::<Option<i64>, _>(4)
+                .ok()
+                .flatten()
+                .filter(|&v| v > 0)
+                .map(|v| v as i32);
             let expression = if has_expression {
-                mysql_row_str_opt(r, 4)
+                mysql_row_str_opt(r, 5)
             } else {
                 None
             };
@@ -804,6 +812,7 @@ pub async fn get_indexes(
                 }) as i32,
                 is_expression,
                 is_partial: false,
+                prefix_length,
             }
         })
         .collect())
