@@ -1,8 +1,44 @@
-import type {ExplainSnapshot, ExplainSnapshotContext} from '@tabularis/explain';
+import type {ExplainNode, ExplainSnapshot, ExplainSnapshotContext} from '@tabularis/explain';
 import type {ExplainPlan} from '@tabularis/explain';
 
 const SNAPSHOTS_STORAGE_KEY = 'tabularis_explain_snapshots';
 export const MAX_EXPLAIN_SNAPSHOTS = 50;
+/**
+ * Version 2: `actual_time_ms` is a per-loop time for every engine. Earlier
+ * MySQL and MariaDB snapshots stored the total across loops.
+ */
+export const EXPLAIN_SNAPSHOT_TIMING_VERSION = 2;
+
+function perLoopNode(node: ExplainNode): ExplainNode {
+    const loops = node.actual_loops;
+    return {
+        ...node,
+        actual_time_ms:
+            node.actual_time_ms != null && loops != null && loops > 0
+                ? node.actual_time_ms / loops
+                : node.actual_time_ms,
+        children: node.children.map(perLoopNode),
+    };
+}
+
+/**
+ * Bring a snapshot saved before timing version 2 onto the current scale, so a
+ * baseline and a fresh plan are compared in the same unit. MySQL and MariaDB
+ * plans stored the total across loops, which is the per-loop time times the
+ * loop count; other engines already stored per-loop times.
+ */
+export function migrateExplainSnapshot(snapshot: ExplainSnapshot): ExplainSnapshot {
+    if ((snapshot.timingVersion ?? 1) >= EXPLAIN_SNAPSHOT_TIMING_VERSION) return snapshot;
+    const plan = snapshot.plan as ExplainPlan | undefined;
+    if (plan?.driver !== 'mysql' || !plan.root) {
+        return {...snapshot, timingVersion: EXPLAIN_SNAPSHOT_TIMING_VERSION};
+    }
+    return {
+        ...snapshot,
+        plan: {...plan, root: perLoopNode(plan.root)},
+        timingVersion: EXPLAIN_SNAPSHOT_TIMING_VERSION,
+    };
+}
 
 function getStorage(): Storage {
     if (typeof window === 'undefined' || !window.localStorage) {
@@ -21,7 +57,7 @@ export function loadExplainSnapshots(): ExplainSnapshot[] {
         if (!raw) return [];
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) return [];
-        return parsed;
+        return (parsed as ExplainSnapshot[]).map(migrateExplainSnapshot);
     } catch (e) {
         console.error('Failed to parse explain snapshots from storage:', e);
         return [];
@@ -60,6 +96,7 @@ export function saveExplainSnapshot(
         rawOutput: plan.raw_output,
         plan,
         isPinned: false,
+        timingVersion: EXPLAIN_SNAPSHOT_TIMING_VERSION,
     };
 
     // Keep up to MAX_EXPLAIN_SNAPSHOTS, retaining pinned snapshots first
