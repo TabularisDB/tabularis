@@ -65,7 +65,10 @@ pub fn unique_keys(columns: &[TableColumn], indexes: &[Index]) -> Vec<Vec<String
         .filter(|c| c.is_pk)
         .map(|c| c.name.clone())
         .collect();
-    if !primary.is_empty() {
+    let primary_index_ineligible = indexes.iter().any(|i| {
+        i.is_primary && (i.is_expression || i.is_partial || i.prefix_length.is_some())
+    });
+    if !primary.is_empty() && !primary_index_ineligible {
         keys.push(primary);
     }
     let mut names: Vec<&str> = Vec::new();
