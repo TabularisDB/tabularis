@@ -5,6 +5,7 @@ import {useNavigate, useLocation} from 'react-router-dom';
 import {useTranslation} from 'react-i18next';
 import {SlotAnchor} from '@/components/ui/SlotAnchor';
 import {LoadingState} from '@/components/ui/LoadingState';
+import {Select} from '@/components/ui/Select';
 import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExportConnectionsModal, type ExportMode} from '@/components/modals/ExportConnectionsModal';
 import {
@@ -42,6 +43,7 @@ import {
 import {toErrorMessage} from '@/utils/errors';
 import {
     connectionOrderAfterMove,
+    getDriverLabel,
     planGroupDrop,
     connectionDropZone,
     groupDropZone,
@@ -77,6 +79,8 @@ const ImportFromAppModal = lazy(() =>
         default: m.ImportFromAppModal,
     })),
 );
+
+const ALL_DRIVERS_FILTER = '__all__';
 
 let autoConnectAttempted = false;
 
@@ -143,6 +147,7 @@ export const Connections = () => {
     });
     const [connectingId, setConnectingId] = useState<string | null>(null);
     const [search, setSearch] = useState('');
+    const [driverFilter, setDriverFilter] = useState<string>(ALL_DRIVERS_FILTER);
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
     const [isCreatingGroup, setIsCreatingGroup] = useState(false);
     const [newGroupName, setNewGroupName] = useState('');
@@ -685,21 +690,85 @@ export const Connections = () => {
                 .join(' ')}`;
     }, [tags]);
 
+    const driverById = useMemo(() => new Map(allDrivers.map((d) => [d.id, d])), [allDrivers]);
+
+    const availableDrivers = useMemo(() => {
+        const seen = new Set<SavedConnection['params']['driver']>();
+        for (const conn of connections) {
+            seen.add(conn.params.driver);
+        }
+        return Array.from(seen)
+            .map((id) => ({
+                id,
+                label: getDriverLabel(driverById.get(id) ?? id),
+            }))
+            .sort((a, b) => a.label.localeCompare(b.label));
+    }, [connections, driverById]);
+
+    const effectiveDriverFilter =
+        driverFilter !== ALL_DRIVERS_FILTER &&
+        availableDrivers.some((d) => d.id === driverFilter)
+            ? driverFilter
+            : ALL_DRIVERS_FILTER;
+    const hasSearch = search.trim().length > 0;
+    const hasDriverFilter = effectiveDriverFilter !== ALL_DRIVERS_FILTER;
+    const hasActiveFilter = hasSearch || hasDriverFilter;
+
+    const driverFilterOptions = useMemo(
+        () => [ALL_DRIVERS_FILTER, ...availableDrivers.map((d) => d.id)],
+        [availableDrivers],
+    );
+
+    const driverFilterLabels = useMemo(() => {
+        const labels: Record<string, string> = {
+            [ALL_DRIVERS_FILTER]: t('connections.allDrivers'),
+        };
+        for (const driver of availableDrivers) {
+            labels[driver.id] = driver.label;
+        }
+        return labels;
+    }, [availableDrivers, t]);
+
     const filteredGroupedConnections = useMemo(() => {
-        if (!search.trim()) return groupedConnections;
+        if (!hasActiveFilter) return groupedConnections;
         const result: Record<string, SavedConnection[]> = {};
         for (const groupId in groupedConnections) {
-            const filteredConns = fuzzyFilter(groupedConnections[groupId], search, searchTarget);
+            const driverConns = hasDriverFilter
+                ? groupedConnections[groupId].filter(
+                      (conn) => conn.params.driver === effectiveDriverFilter,
+                  )
+                : groupedConnections[groupId];
+            const filteredConns = hasSearch
+                ? fuzzyFilter(driverConns, search, searchTarget)
+                : driverConns;
             if (filteredConns.length > 0) {
                 result[groupId] = filteredConns;
             }
         }
         return result;
-    }, [groupedConnections, search, searchTarget]);
+    }, [
+        groupedConnections,
+        hasActiveFilter,
+        hasDriverFilter,
+        effectiveDriverFilter,
+        hasSearch,
+        search,
+        searchTarget,
+    ]);
 
     const filteredUngroupedConnections = useMemo(() => {
-        return fuzzyFilter(ungroupedConnections, search, searchTarget);
-    }, [ungroupedConnections, search, searchTarget]);
+        const driverConns = hasDriverFilter
+            ? ungroupedConnections.filter((conn) => conn.params.driver === effectiveDriverFilter)
+            : ungroupedConnections;
+        return hasSearch ? fuzzyFilter(driverConns, search, searchTarget) : driverConns;
+    }, [
+        ungroupedConnections,
+        hasDriverFilter,
+        effectiveDriverFilter,
+        hasSearch,
+        search,
+        searchTarget,
+    ]);
 
     const openCount = connections.filter((c) => isConnectionOpenAnywhere(c.id)).length;
     // Connections open in THIS window — gates the "Open in New Window" action,
@@ -906,7 +975,7 @@ export const Connections = () => {
         return children.map((group) => {
             const groupConns = filteredGroupedConnections[group.id] || [];
             const isCollapsed = collapsedGroups.has(group.id);
-            if (search.trim() && !hasAnyMatchingDescendant(group.id, search)) {
+            if (hasActiveFilter && !hasAnyMatchingDescendant(group.id, search)) {
                 return null;
             }
             const indentPx = Math.min(depth, 6) * 16;
@@ -990,7 +1059,7 @@ export const Connections = () => {
     };
 
     const hasAnyMatchingDescendant = (rootGroupId: string, query: string): boolean => {
-        const lc = query.toLowerCase();
+        const lc = query.trim().toLowerCase();
         const stack: string[] = [rootGroupId];
         const visited = new Set<string>();
         while (stack.length > 0) {
@@ -1000,7 +1069,7 @@ export const Connections = () => {
             const conns = filteredGroupedConnections[id] || [];
             if (conns.length > 0) return true;
             const g = connectionGroups.find((x) => x.id === id);
-            if (g && g.name.toLowerCase().includes(lc)) return true;
+            if (lc && !hasDriverFilter && g && g.name.toLowerCase().includes(lc)) return true;
             const kids = groupsByParent.get(id) ?? [];
             for (const kid of kids) stack.push(kid.id);
         }
@@ -1021,6 +1090,32 @@ export const Connections = () => {
         }
         return total;
     };
+    
+    const emptyFilterNotice =
+        Object.keys(filteredGroupedConnections).length === 0 &&
+        filteredUngroupedConnections.length === 0 &&
+        hasActiveFilter && (
+            <div className="text-center py-12 text-sm text-muted space-y-2">
+                <p>
+                    {hasSearch
+                        ? t('connections.noSearchResults', {query: search})
+                        : t('connections.noDriverResults', {
+                              driver:
+                                  driverFilterLabels[effectiveDriverFilter] ?? effectiveDriverFilter,
+                          })}
+                </p>
+                {hasDriverFilter && (
+                    <button
+                        type="button"
+                        onClick={() => setDriverFilter(ALL_DRIVERS_FILTER)}
+                        className="text-xs text-accent hover:underline"
+                    >
+                        {t('connections.clearDriverFilter')}
+                    </button>
+                )}
+            </div>
+        );
+
 
     return (
         <div className="h-full flex flex-col overflow-hidden bg-base">
@@ -1330,6 +1425,17 @@ export const Connections = () => {
                                     </button>
                                 )}
                             </div>
+                            <Select
+                                ariaLabel={t('connections.filterByDriver')}
+                                value={effectiveDriverFilter}
+                                options={driverFilterOptions}
+                                labels={driverFilterLabels}
+                                onChange={setDriverFilter}
+                                variant="field"
+                                active={hasDriverFilter}
+                                className="shrink-0"
+                                triggerClassName="bg-elevated rounded-xl py-2.5 min-w-36"
+                            />
 
                             {/* New Group button or input */}
                             {!caps.canEditOrganization ? null : isCreatingGroup ? (
@@ -1461,13 +1567,7 @@ export const Connections = () => {
                                     </div>
                                 )}
 
-                                {Object.keys(filteredGroupedConnections).length === 0 &&
-                                    filteredUngroupedConnections.length === 0 &&
-                                    search && (
-                                        <div className="text-center py-12 text-sm text-muted">
-                                            {t('connections.noSearchResults', {query: search})}
-                                        </div>
-                                    )}
+                                {emptyFilterNotice}
                             </div>
                         ) : (
                             /* ── List view ──────────────────────────────────────────────── */
@@ -1502,13 +1602,7 @@ export const Connections = () => {
                                     </div>
                                 )}
 
-                                {Object.keys(filteredGroupedConnections).length === 0 &&
-                                    filteredUngroupedConnections.length === 0 &&
-                                    search && (
-                                        <div className="text-center py-12 text-sm text-muted">
-                                            {t('connections.noSearchResults', {query: search})}
-                                        </div>
-                                    )}
+                                {emptyFilterNotice}
                             </div>
                         )}
                     </>
