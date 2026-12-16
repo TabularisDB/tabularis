@@ -39,6 +39,10 @@ const ACCENT_TONES = ['secondary', 'success', 'warning', 'error', 'info'] as con
 const TINT_SURFACES = ['bg.base', 'bg.elevated'] as const;
 /** Hovered rows in Visual Explain's Table and Diagram views (`hover:bg-surface-hover/40`). */
 const HOVERED_ROWS = TINT_SURFACES.map((surface) => `tint:surface.hover/40@${surface}`);
+/** Selected rows in the same views (`bg-accent-info/10`). */
+const SELECTED_ROWS = TINT_SURFACES.map((surface) => `tint:accent.info/10@${surface}`);
+/** Every row background a Visual Explain diagnostic chip can sit on. */
+const CHIP_ROWS = [...TINT_SURFACES, ...HOVERED_ROWS, ...SELECTED_ROWS];
 
 /**
  * Foreground/background token combinations the UI actually paints, as
@@ -78,6 +82,26 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
             HOVERED_ROWS.map((row) => `tint:accent.${tone}/10@${row}`),
             UI_CONTRAST,
         ),
+    ),
+    // Diagnostic chips (ExplainDiagnosticChips) on bare, hovered and selected rows:
+    // error and warning chips paint text.primary and the accent icon on their own 10% tint,
+    // info chips paint text.secondary (text and icon) on `bg-surface-secondary/40`.
+    ...(['error', 'warning'] as const).flatMap((tone) => [
+        ...pairs(
+            ['text.primary'],
+            CHIP_ROWS.map((row) => `tint:accent.${tone}/10@${row}`),
+            TEXT_CONTRAST,
+        ),
+        ...pairs(
+            [`accent.${tone}`],
+            CHIP_ROWS.map((row) => `tint:accent.${tone}/10@${row}`),
+            UI_CONTRAST,
+        ),
+    ]),
+    ...pairs(
+        ['text.secondary'],
+        CHIP_ROWS.map((row) => `tint:surface.secondary/40@${row}`),
+        TEXT_CONTRAST,
     ),
     // `text-accent-success`, `text-accent-error`, ... paint status text with the fill color.
     ...pairs(

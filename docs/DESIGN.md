@@ -146,7 +146,9 @@ Every built-in theme meets WCAG 2.2 AA on the token pairs the UI paints, listed 
   rather than `text.muted`, and show hover with a stronger border, not a stronger tint. The
   audit composites these as `tint:accent.<tone>/10@<surface>` tokens. Rows that carry status
   icons hover with `surface.hover` at 40% (`hover:bg-surface-hover/40`), checked for text and
-  for those icons.
+  for those icons. Tokens nest, so a chip on such a row is checked as its own tint over the
+  row (`tint:accent.error/10@tint:surface.hover/40@bg.base`): Visual Explain's diagnostic
+  chips are audited on bare, hovered and selected (`bg-accent-info/10`) rows.
 - `text.primary` reads stronger than `text.secondary`, which reads stronger than
   `text.muted`.
 
