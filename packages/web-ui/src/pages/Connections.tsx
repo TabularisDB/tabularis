@@ -710,6 +710,15 @@ export const Connections = () => {
         availableDrivers.some((d) => d.id === driverFilter)
             ? driverFilter
             : ALL_DRIVERS_FILTER;
+
+    useEffect(() => {
+        if (
+            driverFilter !== ALL_DRIVERS_FILTER &&
+            !availableDrivers.some((d) => d.id === driverFilter)
+        ) {
+            setDriverFilter(ALL_DRIVERS_FILTER);
+        }
+    }, [availableDrivers, driverFilter]);
     const hasSearch = search.trim().length > 0;
     const hasDriverFilter = effectiveDriverFilter !== ALL_DRIVERS_FILTER;
     const hasActiveFilter = hasSearch || hasDriverFilter;
@@ -1108,7 +1117,7 @@ export const Connections = () => {
                     <button
                         type="button"
                         onClick={() => setDriverFilter(ALL_DRIVERS_FILTER)}
-                        className="text-xs text-accent hover:underline"
+                        className="mt-2 text-xs text-accent hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus rounded px-2 py-1"
                     >
                         {t('connections.clearDriverFilter')}
                     </button>
