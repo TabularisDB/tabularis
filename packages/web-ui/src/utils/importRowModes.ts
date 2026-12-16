@@ -17,7 +17,10 @@ export const sameKeyColumns = (a: string[], b: string[]) =>
 export function importKeys(columns: TableColumn[], indexes: Index[]): string[][] {
     const keys: string[][] = [];
     const primary = columns.filter((c) => c.is_pk).map((c) => c.name);
-    if (primary.length > 0) keys.push(primary);
+    const primaryIndexIneligible = indexes.some(
+        (i) => i.is_primary && (i.is_expression || i.is_partial || i.prefix_length != null),
+    );
+    if (primary.length > 0 && !primaryIndexIneligible) keys.push(primary);
     const names = [
         ...new Set(indexes.filter((i) => i.is_unique || i.is_primary).map((i) => i.name)),
     ];
