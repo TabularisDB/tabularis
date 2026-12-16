@@ -21,7 +21,7 @@ export interface CellKpiConfig {
     suffix?: string;
 }
 
-export type NotebookRunMode = 'all' | 'cell' | 'affected';
+export type NotebookRunMode = 'all' | 'cell' | 'affected' | 'above' | 'below';
 
 export interface NotebookCellLocation {
     cellId: string;

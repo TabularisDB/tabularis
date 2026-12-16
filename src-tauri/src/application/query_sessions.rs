@@ -2,13 +2,33 @@
 use crate::drivers::driver_trait::DatabaseDriver;
 use crate::runtime::RuntimeContext;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
+tokio::task_local! {
+    static CURRENT_GRANT_EPOCH: Option<u64>;
+}
+
+/// Run `future` with the admitted tenant grant epoch bound to the task so any
+/// pinned tab/transaction sessions opened during the request carry that epoch
+/// and include it in their driver session key.
+pub async fn scope_grant_epoch<F, T>(epoch: Option<u64>, future: F) -> T
+where
+    F: Future<Output = T>,
+{
+    CURRENT_GRANT_EPOCH.scope(epoch, future).await
+}
+
+fn current_grant_epoch() -> Option<u64> {
+    CURRENT_GRANT_EPOCH.try_with(|epoch| *epoch).ok().flatten()
+}
+
 struct Session {
     owner: Option<Uuid>,
     connection_id: String,
+    grant_epoch: Option<u64>,
     /// Window scope the run started in, when one was active.
     /// Rollback filters a `web:` key to that window. Desktop stays shared.
     caller_key: Option<String>,
@@ -75,7 +95,12 @@ fn sessions() -> &'static Mutex<HashMap<String, Session>> {
 }
 
 pub fn key(owner: Option<Uuid>, connection_id: &str, tab_id: &str) -> String {
-    serde_json::to_string(&(owner, connection_id, tab_id)).expect("session key is serializable")
+    match current_grant_epoch() {
+        Some(epoch) => serde_json::to_string(&(owner, connection_id, tab_id, epoch))
+            .expect("session key is serializable"),
+        None => serde_json::to_string(&(owner, connection_id, tab_id))
+            .expect("session key is serializable"),
+    }
 }
 
 pub fn register(
@@ -85,6 +110,7 @@ pub fn register(
     driver: Arc<dyn DatabaseDriver>,
 ) -> SessionRun {
     static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
+    let grant_epoch = current_grant_epoch();
     let key = key(owner, connection_id, tab_id);
     let caller_key =
         crate::application::read_only::current_caller().map(|caller| caller.key().to_string());
@@ -92,6 +118,7 @@ pub fn register(
     let session = sessions.entry(key.clone()).or_insert_with(|| Session {
         owner,
         connection_id: connection_id.to_string(),
+        grant_epoch,
         caller_key: caller_key.clone(),
         tab_id: tab_id.to_string(),
         driver,
@@ -414,6 +441,41 @@ pub async fn release_provisioned_connection(runtime: &RuntimeContext, connection
         let keys: Vec<_> = sessions
             .iter()
             .filter(|(_, s)| s.connection_id == connection_id)
+            .map(|(k, _)| k.clone())
+            .collect();
+        keys.into_iter()
+            .filter_map(|k| sessions.remove(&k).map(|s| (k, s)))
+            .collect::<Vec<_>>()
+    };
+    for (key, session) in removed {
+        session.driver.release_session(&key).await;
+        emit_state(runtime, session.owner, &session.tab_id, false);
+    }
+}
+
+/// Release pinned tab/transaction sessions for `session_ids` on `connection_id`
+/// that were admitted under a grant epoch strictly older than `committed_epoch`.
+/// Awaits `driver.release_session` acknowledgement for each affected session.
+/// Sessions opened under `>= committed_epoch` (e.g. retained DB after narrowing)
+/// are left untouched.
+pub async fn release_tenant_connection_older_than(
+    runtime: &RuntimeContext,
+    session_ids: &[Uuid],
+    connection_id: &str,
+    committed_epoch: u64,
+) {
+    if session_ids.is_empty() {
+        return;
+    }
+    let removed = {
+        let mut sessions = sessions().lock().unwrap_or_else(|e| e.into_inner());
+        let keys: Vec<_> = sessions
+            .iter()
+            .filter(|(_, s)| {
+                s.connection_id == connection_id
+                    && s.owner.is_some_and(|owner| session_ids.contains(&owner))
+                    && s.grant_epoch.unwrap_or(0) < committed_epoch
+            })
             .map(|(k, _)| k.clone())
             .collect();
         keys.into_iter()

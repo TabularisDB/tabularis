@@ -16,8 +16,9 @@ use crate::application::{
     records::RecordCommand,
     secret_redaction::SecretRedactor,
     tunnels::TunnelCommand,
-    ApplicationApi, ApplicationError, ApplicationRequestContext, AuthorizationLevel,
-    ManagedConnectionPolicy, PolicyDenial, RequestLease,
+    AccessScope, ApplicationApi, ApplicationError, ApplicationRequestContext,
+    AuthenticatedPrincipal, AuthorizationLevel, ManagedConnectionPolicy, PolicyDenial,
+    RequestLease, TENANT_ACCESS_DENIED,
 };
 use crate::models::{
     ColumnDefinition, ConnectionAppearance, ConnectionParams, K8sConnectionInput, RoutineCallArg,
@@ -41,6 +42,9 @@ mod connection_policy;
 
 #[path = "rpc_managed_policy.rs"]
 mod managed_policy;
+
+#[path = "rpc_tenant_policy.rs"]
+mod tenant_policy;
 
 #[path = "rpc_host_commands.rs"]
 mod host_commands;
@@ -153,6 +157,7 @@ pub(crate) struct RpcAccessPolicy {
     pub mcp_host_configuration: bool,
     pub server_file_browser_roots: Arc<[PathBuf]>,
     pub connection_policy: ManagedConnectionPolicy,
+    pub access_scope: AccessScope,
     /// Scrubs credentials from error text in managed mode.
     pub secret_redactor: SecretRedactor,
 }
@@ -163,6 +168,7 @@ impl Default for RpcAccessPolicy {
             mcp_host_configuration: false,
             server_file_browser_roots: Arc::default(),
             connection_policy: ManagedConnectionPolicy::standalone(),
+            access_scope: AccessScope::Instance,
             secret_redactor: SecretRedactor::default(),
         }
     }
@@ -1655,8 +1661,10 @@ struct RpcError {
     request_id: String,
 }
 
+#[derive(Debug)]
 enum InvocationError {
     Forbidden(&'static str),
+    TenantAccessDenied,
     InvalidPayload(String),
     Application(ApplicationError),
 }
@@ -1708,6 +1716,30 @@ impl RpcDispatcher {
         body: Bytes,
         session_id: Option<uuid::Uuid>,
         granted_authorization: AuthorizationLevel,
+    ) -> Response {
+        self.dispatch_with_principal(
+            command_name,
+            request_id,
+            headers,
+            body,
+            session_id,
+            granted_authorization,
+            None,
+        )
+        .await
+    }
+
+    /// Runs one RPC for a session holding `granted_authorization` and optional tenant `principal`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn dispatch_with_principal(
+        &self,
+        command_name: &str,
+        request_id: RequestId,
+        headers: &HeaderMap,
+        body: Bytes,
+        session_id: Option<uuid::Uuid>,
+        granted_authorization: AuthorizationLevel,
+        principal: Option<AuthenticatedPrincipal>,
     ) -> Response {
         let Some(command) = RpcCommand::parse(command_name) else {
             return failure(
@@ -1820,27 +1852,211 @@ impl RpcDispatcher {
             authorization: granted_authorization,
             session_id,
             lease: RequestLease::new(concurrency_permit),
+            principal: principal.clone(),
+            grant_epoch: None,
         };
         let scrub_context = context.clone();
         let caller =
             session_id.map(|id| crate::application::read_only::Caller::web(id, window_id(headers)));
-        let invocation = async {
-            match caller {
-                Some(caller) => {
-                    crate::application::read_only::scope(
-                        caller,
-                        self.invoke(command, context, &body, granted_authorization),
-                    )
-                    .await
+
+        let result = if self.access_policy.access_scope.is_tenant() {
+            let Some(principal) = principal else {
+                return tenant_denial(request_id.0);
+            };
+            let targets = match tenant_policy::resolve_targets(
+                self.application.as_ref(),
+                command,
+                &context,
+                &body,
+            )
+            .await
+            {
+                Ok(targets) => targets,
+                Err(InvocationError::TenantAccessDenied) => return tenant_denial(request_id.0),
+                Err(InvocationError::InvalidPayload(message)) => {
+                    return failure(
+                        StatusCode::BAD_REQUEST,
+                        "INVALID_REQUEST",
+                        message,
+                        None,
+                        request_id.0,
+                    );
                 }
+                Err(InvocationError::Forbidden(message)) => {
+                    return failure(
+                        StatusCode::FORBIDDEN,
+                        "FORBIDDEN",
+                        message.to_string(),
+                        None,
+                        request_id.0,
+                    );
+                }
+                Err(InvocationError::Application(error)) => {
+                    let error = self.scrub_error(scrub_context, error).await;
+                    return failure(
+                        metadata.application_error_status,
+                        metadata.application_error_code,
+                        error.message,
+                        error.details,
+                        request_id.0,
+                    );
+                }
+            };
+            match targets {
                 None => {
-                    self.invoke(command, context, &body, granted_authorization)
-                        .await
+                    let invocation = async {
+                        match caller {
+                            Some(caller) => {
+                                crate::application::read_only::scope(
+                                    caller,
+                                    self.invoke(command, context, &body, granted_authorization),
+                                )
+                                .await
+                            }
+                            None => {
+                                self.invoke(command, context, &body, granted_authorization)
+                                    .await
+                            }
+                        }
+                    };
+                    tokio::time::timeout(deadline, invocation).await
+                }
+                Some(targets) => {
+                    let Some(grant_store) = self.application.access_grants() else {
+                        return tenant_denial(request_id.0);
+                    };
+                    let Some(_sid) = session_id else {
+                        return tenant_denial(request_id.0);
+                    };
+                    let conn_ids: Vec<String> =
+                        targets.iter().map(|t| t.connection_id.clone()).collect();
+                    let dispatcher = self.clone();
+                    let body_owned = body.clone();
+                    #[cfg(test)]
+                    let req_id_for_hook = request_id.0.clone();
+                    let principal_for_task = principal.clone();
+                    let grant_store_for_task = grant_store.clone();
+                    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+                    let mut task_ctx = context;
+                    let join_handle = tokio::spawn(async move {
+                        let Ok(registration) = ready_rx.await else {
+                            return Err(InvocationError::TenantAccessDenied);
+                        };
+                        #[cfg(test)]
+                        grant_store_for_task
+                            .run_test_hook(
+                                &req_id_for_hook,
+                                crate::application::access_control::TenantHookPoint::BeforeAdmission,
+                            )
+                            .await;
+                        let Some(admitted_epoch) = grant_store_for_task.admit_task(
+                            &registration,
+                            &principal_for_task,
+                            &targets,
+                        ) else {
+                            return Err(InvocationError::TenantAccessDenied);
+                        };
+                        #[cfg(test)]
+                        grant_store_for_task
+                            .run_test_hook(
+                                &req_id_for_hook,
+                                crate::application::access_control::TenantHookPoint::AfterAdmission,
+                            )
+                            .await;
+                        if registration.is_cancelled() {
+                            return Err(InvocationError::TenantAccessDenied);
+                        }
+                        task_ctx.grant_epoch = Some(admitted_epoch);
+                        let run = async {
+                            match caller {
+                                Some(caller) => {
+                                    crate::application::read_only::scope(
+                                        caller,
+                                        dispatcher.invoke(
+                                            command,
+                                            task_ctx,
+                                            &body_owned,
+                                            granted_authorization,
+                                        ),
+                                    )
+                                    .await
+                                }
+                                None => {
+                                    dispatcher
+                                        .invoke(
+                                            command,
+                                            task_ctx,
+                                            &body_owned,
+                                            granted_authorization,
+                                        )
+                                        .await
+                                }
+                            }
+                        };
+                        let outcome = crate::application::query_sessions::scope_grant_epoch(
+                            Some(admitted_epoch),
+                            run,
+                        )
+                        .await;
+                        #[cfg(test)]
+                        grant_store_for_task
+                            .run_test_hook(
+                                &req_id_for_hook,
+                                crate::application::access_control::TenantHookPoint::BeforeResultCheck,
+                            )
+                            .await;
+                        if !grant_store_for_task.check_result(&principal_for_task, &targets) {
+                            return Err(InvocationError::TenantAccessDenied);
+                        }
+                        outcome
+                    });
+                    let registration =
+                        grant_store.register_task(principal, conn_ids, join_handle.abort_handle());
+                    let _ = ready_tx.send(registration);
+                    let abort_on_timeout = join_handle.abort_handle();
+                    match tokio::time::timeout(deadline, join_handle).await {
+                        Ok(Ok(res)) => Ok(res),
+                        Ok(Err(join_err)) if join_err.is_cancelled() => {
+                            Ok(Err(InvocationError::TenantAccessDenied))
+                        }
+                        Ok(Err(join_err)) => {
+                            log::error!(
+                                "Tenant-scoped RPC task panicked (request_id={}): {join_err}",
+                                request_id.0
+                            );
+                            Ok(Err(InvocationError::Application(ApplicationError::new(
+                                "Internal RPC execution error",
+                            ))))
+                        }
+                        Err(elapsed) => {
+                            abort_on_timeout.abort();
+                            Err(elapsed)
+                        }
+                    }
                 }
             }
+        } else {
+            let invocation = async {
+                match caller {
+                    Some(caller) => {
+                        crate::application::read_only::scope(
+                            caller,
+                            self.invoke(command, context, &body, granted_authorization),
+                        )
+                        .await
+                    }
+                    None => {
+                        self.invoke(command, context, &body, granted_authorization)
+                            .await
+                    }
+                }
+            };
+            tokio::time::timeout(deadline, invocation).await
         };
-        match tokio::time::timeout(deadline, invocation).await {
+
+        match result {
             Ok(Ok(data)) => success(data),
+            Ok(Err(InvocationError::TenantAccessDenied)) => tenant_denial(request_id.0),
             Ok(Err(InvocationError::Forbidden(message))) => failure(
                 StatusCode::FORBIDDEN,
                 "FORBIDDEN",
@@ -5113,6 +5329,16 @@ pub(crate) fn managed_denial(denial: PolicyDenial, request_id: String) -> Respon
         denial.code(),
         "This connection is managed by an administrator and cannot be changed here".to_string(),
         Some(serde_json::json!({ "action": denial.action.as_str() })),
+        request_id,
+    )
+}
+
+pub(crate) fn tenant_denial(request_id: String) -> Response {
+    failure(
+        StatusCode::FORBIDDEN,
+        TENANT_ACCESS_DENIED,
+        "Access to this resource is not granted for the current user and tenant".to_string(),
+        None,
         request_id,
     )
 }

@@ -422,6 +422,18 @@ pub(crate) fn has_multiple_statements(sql: &str, dialect: Option<SqlDialect>) ->
         .any(|profile| has_trailing_statements(&strip_with_profile(sql, profile, false)))
 }
 
+/// [`has_multiple_statements`] for a driver that declares `caps`: lexed under
+/// the profiles [`classify_query_kind_for_capabilities`] uses, so the two
+/// agree on where a statement ends. `None` lexes under every profile.
+pub(crate) fn has_multiple_statements_for_capabilities(
+    sql: &str,
+    caps: Option<&DriverCapabilities>,
+) -> bool {
+    lex_profiles_for_capabilities(caps)
+        .iter()
+        .any(|profile| has_trailing_statements(&strip_with_profile(sql, profile, false)))
+}
+
 /// Classify `sql` as tokenized by a single lexer profile.
 fn classify_with_profile(sql: &str, profile: &LexProfile) -> &'static str {
     let stripped = strip_with_profile(sql, profile, false);
@@ -769,8 +781,13 @@ fn keyword_index(haystack: &str, needle: &str) -> Option<usize> {
 /// read. But `EXPLAIN ANALYZE …` (legacy syntax) and `EXPLAIN (ANALYZE …) …`
 /// (parenthesized options) *run* the wrapped statement to gather actual timing
 /// — so an `ANALYZE` option makes the whole thing as dangerous as the wrapped
-/// statement itself. We therefore detect an `ANALYZE` option and, when present,
-/// classify the wrapped statement (`write`/`ddl`/`unknown`) instead of `select`.
+/// statement itself. PostgreSQL accepts the British spelling `ANALYSE` as the
+/// same option. When either is present, the wrapped statement is classified
+/// (`write`/`ddl`/`unknown`) instead of `select`.
+///
+/// Every other option must be one we know to be plan-only
+/// ([`EXPLAIN_PLAN_ONLY_WORDS`]); anything else is `"unknown"`, so a spelling
+/// or option we have not seen fails closed instead of passing as a read.
 ///
 /// `explain_upper` must be the stripped, upper-cased SQL whose first keyword is
 /// `EXPLAIN`.
@@ -778,12 +795,64 @@ fn classify_explain(explain_upper: &str) -> &'static str {
     let after = explain_upper["EXPLAIN".len()..].trim_start();
     let (options, wrapped) = split_explain_options(after);
 
-    // Only ANALYZE causes execution; every other option (VERBOSE, BUFFERS,
-    // FORMAT …, SQLite's QUERY PLAN, MySQL's FORMAT=JSON) is plan-only.
-    if !contains_keyword(options, "ANALYZE") {
-        return "select";
+    if contains_keyword(options, "ANALYZE") || contains_keyword(options, "ANALYSE") {
+        return classify_wrapped_statement(wrapped);
     }
-    classify_wrapped_statement(wrapped)
+    if !explain_options_are_plan_only(options) {
+        return "unknown";
+    }
+    "select"
+}
+
+/// Words that may appear in the option list of an `EXPLAIN` that only plans:
+/// PostgreSQL options and their values, SQLite's `QUERY PLAN`, MySQL's
+/// `FORMAT=…`, `EXTENDED`, `PARTITIONS` and `FOR CONNECTION n`. `ANALYZE` and
+/// `ANALYSE` are handled before this list is consulted.
+const EXPLAIN_PLAN_ONLY_WORDS: &[&str] = &[
+    // PostgreSQL options
+    "VERBOSE",
+    "COSTS",
+    "SETTINGS",
+    "GENERIC_PLAN",
+    "BUFFERS",
+    "SERIALIZE",
+    "WAL",
+    "TIMING",
+    "SUMMARY",
+    "MEMORY",
+    "FORMAT",
+    // Option values
+    "TRUE",
+    "FALSE",
+    "ON",
+    "OFF",
+    "NONE",
+    "TEXT",
+    "BINARY",
+    "XML",
+    "JSON",
+    "YAML",
+    // SQLite
+    "QUERY",
+    "PLAN",
+    // MySQL / MariaDB
+    "TREE",
+    "TRADITIONAL",
+    "EXTENDED",
+    "PARTITIONS",
+    "FOR",
+    "CONNECTION",
+];
+
+/// Whether every word of an `EXPLAIN` option list is a known plan-only
+/// option, value or number. Punctuation (`(`, `)`, `,`, `=`) separates words.
+fn explain_options_are_plan_only(options_upper: &str) -> bool {
+    options_upper
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .all(|word| {
+            word.bytes().all(|b| b.is_ascii_digit()) || EXPLAIN_PLAN_ONLY_WORDS.contains(&word)
+        })
 }
 
 /// Split the text following `EXPLAIN` into `(options, wrapped_statement)`.
