@@ -103,26 +103,30 @@ export function ServerSessionsView({
                 setLoading(true);
                 setError(null);
             }
+            // Start blocking waits in parallel without holding back the sessions list
+            // if the waits metadata query is slow or falls back.
+            const waitsPromise = supportsBlockingChains
+                ? client
+                      .call('list_server_session_waits', {connectionId})
+                      .catch((waitErr): ServerSessionWaitsResult => ({
+                          status: 'unavailable',
+                          waits: [],
+                          message: waitErr instanceof Error ? waitErr.message : String(waitErr),
+                      }))
+                : Promise.resolve<ServerSessionWaitsResult>({
+                      status: 'unsupported',
+                      waits: [],
+                  });
+
+            void waitsPromise.then((waitsResponse) => {
+                if (requestGenerationRef.current !== gen) return;
+                setWaitsResult(waitsResponse);
+            });
+
             try {
-                const [sessionsResponse, waitsResponse] = await Promise.all([
-                    client.call('list_server_sessions', {connectionId}),
-                    supportsBlockingChains
-                        ? client
-                              .call('list_server_session_waits', {connectionId})
-                              .catch((waitErr): ServerSessionWaitsResult => ({
-                                  status: 'unavailable',
-                                  waits: [],
-                                  message:
-                                      waitErr instanceof Error ? waitErr.message : String(waitErr),
-                              }))
-                        : Promise.resolve<ServerSessionWaitsResult>({
-                              status: 'unsupported',
-                              waits: [],
-                          }),
-                ]);
+                const sessionsResponse = await client.call('list_server_sessions', {connectionId});
                 if (requestGenerationRef.current !== gen) return;
                 setSessions(sessionsResponse);
-                setWaitsResult(waitsResponse);
                 setInspectedSession((current) =>
                     current ? (sessionsResponse.find((s) => s.id === current.id) ?? current) : null,
                 );
