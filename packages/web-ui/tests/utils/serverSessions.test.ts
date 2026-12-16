@@ -51,7 +51,7 @@ const sampleSessions: ServerSession[] = [
 describe('serverSessions', () => {
     describe('minimum duration filter', () => {
         const durations: ServerSession[] = [
-            {...sampleSessions[0], id: 'at', duration_ms: 30_000},
+            {...sampleSessions[2], id: 'at', duration_ms: 30_000},
             {...sampleSessions[0], id: 'below', duration_ms: 29_999},
             {...sampleSessions[0], id: 'unknown', duration_ms: null},
         ];
