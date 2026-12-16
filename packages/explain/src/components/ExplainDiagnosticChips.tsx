@@ -45,9 +45,9 @@ const SEVERITY_ICONS: Record<ExplainDiagnosticSeverity, LucideIcon> = {
 function severityChipClass(severity: ExplainDiagnosticSeverity): string {
     switch (severity) {
         case 'critical':
-            return 'border-red-500/40 bg-red-950/30 text-red-200';
+            return 'border-error-border bg-error-bg text-error-text';
         case 'warning':
-            return 'border-amber-500/40 bg-amber-950/30 text-amber-200';
+            return 'border-warning-border bg-warning-bg text-warning-text';
         case 'info':
             return 'border-default bg-surface-secondary/40 text-secondary';
     }
@@ -56,9 +56,9 @@ function severityChipClass(severity: ExplainDiagnosticSeverity): string {
 function severityTextClass(severity: ExplainDiagnosticSeverity): string {
     switch (severity) {
         case 'critical':
-            return 'text-red-300';
+            return 'text-error-text';
         case 'warning':
-            return 'text-amber-300';
+            return 'text-warning-text';
         case 'info':
             return 'text-secondary';
     }

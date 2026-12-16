@@ -64,40 +64,40 @@ describe('plan', () => {
     describe('getNodeCostStyle', () => {
         it('should return green for low cost', () => {
             const style = getNodeCostStyle(10, 100);
-            expect(style.border).toBe('border-l-green-500');
-            expect(style.headerBg).toBe('bg-green-950/30');
+            expect(style.border).toBe('border-l-accent-success');
+            expect(style.headerBg).toBe('bg-success-bg');
         });
 
         it('should return yellow for medium cost', () => {
             const style = getNodeCostStyle(40, 100);
-            expect(style.border).toBe('border-l-yellow-500');
-            expect(style.headerBg).toBe('bg-yellow-950/30');
+            expect(style.border).toBe('border-l-accent-warning');
+            expect(style.headerBg).toBe('bg-warning-bg');
         });
 
         it('should return red for high cost', () => {
             const style = getNodeCostStyle(80, 100);
-            expect(style.border).toBe('border-l-red-500');
-            expect(style.headerBg).toBe('bg-red-950/30');
+            expect(style.border).toBe('border-l-accent-error');
+            expect(style.headerBg).toBe('bg-error-bg');
         });
 
         it('should handle zero maxCost', () => {
-            expect(getNodeCostStyle(0, 0).border).toBe('border-l-green-500');
+            expect(getNodeCostStyle(0, 0).border).toBe('border-l-accent-success');
         });
 
         it('should handle cost equal to maxCost', () => {
-            expect(getNodeCostStyle(100, 100).border).toBe('border-l-red-500');
+            expect(getNodeCostStyle(100, 100).border).toBe('border-l-accent-error');
         });
 
         it('should return green at exactly 19%', () => {
-            expect(getNodeCostStyle(19, 100).border).toBe('border-l-green-500');
+            expect(getNodeCostStyle(19, 100).border).toBe('border-l-accent-success');
         });
 
         it('should return yellow at exactly 20%', () => {
-            expect(getNodeCostStyle(20, 100).border).toBe('border-l-yellow-500');
+            expect(getNodeCostStyle(20, 100).border).toBe('border-l-accent-warning');
         });
 
         it('should return red at exactly 60%', () => {
-            expect(getNodeCostStyle(60, 100).border).toBe('border-l-red-500');
+            expect(getNodeCostStyle(60, 100).border).toBe('border-l-accent-error');
         });
     });
 
@@ -335,19 +335,19 @@ describe('plan', () => {
 
     describe('getHeatBarClass', () => {
         it('should return green for a small share', () => {
-            expect(getHeatBarClass(10, 100)).toBe('bg-green-500/70');
+            expect(getHeatBarClass(10, 100)).toBe('bg-accent-success/70');
         });
 
         it('should return yellow for a middling share', () => {
-            expect(getHeatBarClass(40, 100)).toBe('bg-yellow-500/70');
+            expect(getHeatBarClass(40, 100)).toBe('bg-accent-warning/70');
         });
 
         it('should return red for a dominant share', () => {
-            expect(getHeatBarClass(80, 100)).toBe('bg-red-500/70');
+            expect(getHeatBarClass(80, 100)).toBe('bg-accent-error/70');
         });
 
         it('should handle a zero maximum', () => {
-            expect(getHeatBarClass(0, 0)).toBe('bg-green-500/70');
+            expect(getHeatBarClass(0, 0)).toBe('bg-accent-success/70');
         });
     });
 

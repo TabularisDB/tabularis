@@ -114,7 +114,7 @@ export function ExplainDiagramView({
                                     className={clsx(
                                         'rounded px-2 py-1 text-xs transition-colors',
                                         metricKind === kind
-                                            ? 'bg-blue-900/40 text-blue-300'
+                                            ? 'bg-info-bg text-info-text'
                                             : 'text-muted hover:text-primary',
                                     )}
                                 >
@@ -146,7 +146,7 @@ export function ExplainDiagramView({
                                             className={clsx(
                                                 'cursor-pointer border-b border-default/30 transition-colors',
                                                 isSelected
-                                                    ? 'bg-blue-900/30'
+                                                    ? 'bg-info-bg'
                                                     : 'hover:bg-surface-hover',
                                             )}
                                         >

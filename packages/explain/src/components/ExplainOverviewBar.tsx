@@ -99,7 +99,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                     onClick={() => setOverviewExpanded((prev) => !prev)}
                     className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-surface-secondary/35 transition-colors"
                 >
-                    <div className="p-1.5 rounded-md bg-blue-900/25 text-blue-300">
+                    <div className="p-1.5 rounded-md bg-info-bg text-info-text">
                         <LayoutDashboard size={13} />
                     </div>
                     <div className="min-w-0 text-left">
@@ -168,7 +168,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                         {legend.length > 0 && (
                             <div className="rounded-xl border border-default bg-base/45 px-3 py-2.5">
                                 <div className="flex items-center gap-2 mb-2">
-                                    <div className="p-1.5 rounded-md bg-cyan-900/30 text-cyan-300">
+                                    <div className="p-1.5 rounded-md bg-info-bg text-info-text">
                                         <BookOpenText size={13} />
                                     </div>
                                     <span className="text-[11px] uppercase tracking-[0.14em] text-muted font-semibold">
@@ -181,7 +181,7 @@ export function ExplainOverviewBar({plan, metrics, onSelectNode}: ExplainOvervie
                                             key={entry}
                                             className="flex items-start gap-2 text-xs text-secondary leading-relaxed max-w-[720px]"
                                         >
-                                            <span className="mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400/80" />
+                                            <span className="mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-accent-info/80" />
                                             <span>{t(entry)}</span>
                                         </div>
                                     ))}
@@ -202,12 +202,12 @@ function formatNodeLabel(nodeType: string, relation: string | null): string {
 function getToneClass(tone: 'blue' | 'amber' | 'red' | 'purple'): string {
     switch (tone) {
         case 'blue':
-            return 'border-blue-500/30 bg-blue-950/20 text-blue-200 hover:bg-blue-950/30';
+            return 'border-info-border bg-info-bg text-info-text hover:bg-accent-info/20';
         case 'amber':
-            return 'border-amber-500/30 bg-amber-950/20 text-amber-200 hover:bg-amber-950/30';
+            return 'border-warning-border bg-warning-bg text-warning-text hover:bg-accent-warning/20';
         case 'red':
-            return 'border-red-500/30 bg-red-950/20 text-red-200 hover:bg-red-950/30';
+            return 'border-error-border bg-error-bg text-error-text hover:bg-accent-error/20';
         case 'purple':
-            return 'border-fuchsia-500/30 bg-fuchsia-950/20 text-fuchsia-200 hover:bg-fuchsia-950/30';
+            return 'border-accent-secondary/35 bg-accent-secondary/12 text-accent-secondary hover:bg-accent-secondary/20';
     }
 }

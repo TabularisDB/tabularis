@@ -726,6 +726,9 @@
   .mt-6 {
     margin-top: calc(var(--spacing) * 6);
   }
+  .mt-\[6px\] {
+    margin-top: 6px;
+  }
   .mt-auto {
     margin-top: auto;
   }
@@ -1246,6 +1249,9 @@
   .w-1\/2 {
     width: calc(1 / 2 * 100%);
   }
+  .w-1\/3 {
+    width: calc(1 / 3 * 100%);
+  }
   .w-2 {
     width: calc(var(--spacing) * 2);
   }
@@ -1569,6 +1575,9 @@
   .max-w-\[700px\] {
     max-width: 700px;
   }
+  .max-w-\[720px\] {
+    max-width: 720px;
+  }
   .max-w-\[1040px\] {
     max-width: 1040px;
   }
@@ -1668,6 +1677,9 @@
   .min-w-\[120px\] {
     min-width: 120px;
   }
+  .min-w-\[130px\] {
+    min-width: 130px;
+  }
   .min-w-\[140px\] {
     min-width: 140px;
   }
@@ -1676,6 +1688,9 @@
   }
   .min-w-\[160px\] {
     min-width: 160px;
+  }
+  .min-w-\[170px\] {
+    min-width: 170px;
   }
   .min-w-\[180px\] {
     min-width: 180px;
@@ -2371,6 +2386,12 @@
       border-color: color-mix(in oklab, var(--color-accent-info) 25%, transparent);
     }
   }
+  .border-accent-info\/70 {
+    border-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-accent-info) 70%, transparent);
+    }
+  }
   .border-accent-primary {
     border-color: var(--color-accent-primary);
   }
@@ -2438,6 +2459,12 @@
     border-color: var(--color-accent-secondary);
     @supports (color: color-mix(in lab, red, red)) {
       border-color: color-mix(in oklab, var(--color-accent-secondary) 30%, transparent);
+    }
+  }
+  .border-accent-secondary\/35 {
+    border-color: var(--color-accent-secondary);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-accent-secondary) 35%, transparent);
     }
   }
   .border-accent-secondary\/50 {
@@ -2551,6 +2578,12 @@
   .border-default {
     border-color: var(--color-default);
   }
+  .border-default\/25 {
+    border-color: var(--color-default);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--color-default) 25%, transparent);
+    }
+  }
   .border-default\/30 {
     border-color: var(--color-default);
     @supports (color: color-mix(in lab, red, red)) {
@@ -2647,6 +2680,15 @@
   .border-t-accent-primary {
     border-top-color: var(--color-accent-primary);
   }
+  .border-l-accent-error {
+    border-left-color: var(--color-accent-error);
+  }
+  .border-l-accent-success {
+    border-left-color: var(--color-accent-success);
+  }
+  .border-l-accent-warning {
+    border-left-color: var(--color-accent-warning);
+  }
   .border-l-semantic-modified {
     border-left-color: var(--color-semantic-modified);
   }
@@ -2658,6 +2700,9 @@
   }
   .\!bg-accent-secondary {
     background-color: var(--color-accent-secondary) !important;
+  }
+  .\!bg-base {
+    background-color: var(--color-base) !important;
   }
   .\!bg-elevated {
     background-color: var(--color-elevated) !important;
@@ -2743,6 +2788,12 @@
       background-color: color-mix(in oklab, var(--color-accent-error) 20%, transparent);
     }
   }
+  .bg-accent-error\/70 {
+    background-color: var(--color-accent-error);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-accent-error) 70%, transparent);
+    }
+  }
   .bg-accent-info {
     background-color: var(--color-accent-info);
   }
@@ -2756,6 +2807,18 @@
     background-color: var(--color-accent-info);
     @supports (color: color-mix(in lab, red, red)) {
       background-color: color-mix(in oklab, var(--color-accent-info) 15%, transparent);
+    }
+  }
+  .bg-accent-info\/70 {
+    background-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-accent-info) 70%, transparent);
+    }
+  }
+  .bg-accent-info\/80 {
+    background-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-accent-info) 80%, transparent);
     }
   }
   .bg-accent-primary {
@@ -2816,6 +2879,12 @@
     background-color: var(--color-accent-secondary);
     @supports (color: color-mix(in lab, red, red)) {
       background-color: color-mix(in oklab, var(--color-accent-secondary) 10%, transparent);
+    }
+  }
+  .bg-accent-secondary\/12 {
+    background-color: var(--color-accent-secondary);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-accent-secondary) 12%, transparent);
     }
   }
   .bg-accent-secondary\/15 {
@@ -2908,6 +2977,12 @@
       background-color: color-mix(in oklab, var(--color-accent-warning) 30%, transparent);
     }
   }
+  .bg-accent-warning\/70 {
+    background-color: var(--color-accent-warning);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-accent-warning) 70%, transparent);
+    }
+  }
   .bg-accent\/10 {
     background-color: var(--color-accent);
     @supports (color: color-mix(in lab, red, red)) {
@@ -2927,6 +3002,12 @@
     background-color: var(--color-base);
     @supports (color: color-mix(in lab, red, red)) {
       background-color: color-mix(in oklab, var(--color-base) 40%, transparent);
+    }
+  }
+  .bg-base\/45 {
+    background-color: var(--color-base);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--color-base) 45%, transparent);
     }
   }
   .bg-base\/50 {
@@ -3680,6 +3761,9 @@
   .align-middle {
     vertical-align: middle;
   }
+  .align-top {
+    vertical-align: top;
+  }
   .font-mono {
     font-family: var(--font-mono);
   }
@@ -3779,6 +3863,10 @@
   .font-semibold {
     --tw-font-weight: var(--font-weight-semibold);
     font-weight: var(--font-weight-semibold);
+  }
+  .tracking-\[0\.14em\] {
+    --tw-tracking: 0.14em;
+    letter-spacing: 0.14em;
   }
   .tracking-\[0\.15em\] {
     --tw-tracking: 0.15em;
@@ -4154,6 +4242,9 @@
   .opacity-80 {
     opacity: 80%;
   }
+  .opacity-90 {
+    opacity: 90%;
+  }
   .opacity-100 {
     opacity: 100%;
   }
@@ -4268,6 +4359,12 @@
     --tw-ring-color: var(--color-accent-error);
     @supports (color: color-mix(in lab, red, red)) {
       --tw-ring-color: color-mix(in oklab, var(--color-accent-error) 70%, transparent);
+    }
+  }
+  .ring-accent-info\/70 {
+    --tw-ring-color: var(--color-accent-info);
+    @supports (color: color-mix(in lab, red, red)) {
+      --tw-ring-color: color-mix(in oklab, var(--color-accent-info) 70%, transparent);
     }
   }
   .ring-accent-primary {
@@ -5593,6 +5690,16 @@
       }
     }
   }
+  .hover\:bg-accent-info\/20 {
+    &:hover {
+      @media (hover: hover) {
+        background-color: var(--color-accent-info);
+        @supports (color: color-mix(in lab, red, red)) {
+          background-color: color-mix(in oklab, var(--color-accent-info) 20%, transparent);
+        }
+      }
+    }
+  }
   .hover\:bg-accent-info\/25 {
     &:hover {
       @media (hover: hover) {
@@ -5911,6 +6018,16 @@
         background-color: var(--color-surface-secondary);
         @supports (color: color-mix(in lab, red, red)) {
           background-color: color-mix(in oklab, var(--color-surface-secondary) 30%, transparent);
+        }
+      }
+    }
+  }
+  .hover\:bg-surface-secondary\/35 {
+    &:hover {
+      @media (hover: hover) {
+        background-color: var(--color-surface-secondary);
+        @supports (color: color-mix(in lab, red, red)) {
+          background-color: color-mix(in oklab, var(--color-surface-secondary) 35%, transparent);
         }
       }
     }

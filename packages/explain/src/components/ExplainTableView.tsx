@@ -381,7 +381,7 @@ function TreeRows({
                     className={clsx(
                         'font-mono',
                         row.estimateGap != null && row.estimateGap >= 4
-                            ? 'text-amber-300'
+                            ? 'text-warning-text'
                             : 'text-secondary',
                     )}
                 >
@@ -401,7 +401,7 @@ function TreeRows({
             <tr
                 className={clsx(
                     'cursor-pointer transition-colors border-b border-default/30',
-                    isSelected ? 'bg-blue-900/30' : 'hover:bg-surface-hover',
+                    isSelected ? 'bg-info-bg' : 'hover:bg-surface-hover',
                 )}
                 onClick={() => onSelect(node.id)}
             >

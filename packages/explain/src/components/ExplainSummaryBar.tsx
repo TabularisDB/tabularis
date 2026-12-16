@@ -25,8 +25,8 @@ export const ExplainSummaryBar = memo(
             `flex items-center gap-1.5 px-2 py-1 rounded text-xs transition-colors ${
                 viewMode === mode
                     ? mode === 'ai'
-                        ? 'bg-purple-900/40 text-purple-300'
-                        : 'bg-blue-900/40 text-blue-300'
+                        ? 'bg-accent-secondary/12 text-accent-secondary'
+                        : 'bg-info-bg text-info-text'
                     : 'text-muted hover:text-primary'
             }`;
 
