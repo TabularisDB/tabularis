@@ -451,7 +451,7 @@ describe('VisualExplainPage browser handoffs', () => {
     describe('a plan handed over by another window', () => {
         it('shows the plan with its view and selection, without running anything', async () => {
             mocks.search = '?session=session-1';
-            const plan = parseExplain(makeFile('handed over').content);
+            const plan = await parseExplain(makeFile('handed over').content);
             sessions.request.mockResolvedValue({
                 plan,
                 viewMode: 'table',

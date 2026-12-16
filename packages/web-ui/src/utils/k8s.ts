@@ -10,6 +10,7 @@ import type {
     K8sConnectionInput,
     TypedCommandCaller,
 } from '@/api/contract';
+import {isK8sResourceType} from './k8sResourceTypes';
 
 export type {K8sCommandOptions, K8sConnection, K8sConnectionInput} from '@/api/contract';
 
@@ -118,7 +119,7 @@ export async function getK8sNamespaces(
 }
 
 /**
- * List resources (services or pods) in a context/namespace
+ * List the resources of one supported type (see `K8S_RESOURCE_TYPES`) in a context/namespace
  */
 export async function getK8sResources(
     context: string,
@@ -204,7 +205,7 @@ export function validateK8sConnection(k8s: Partial<K8sConnectionInput>): K8sVali
         return {isValid: false, errorKey: 'k8sConnections.errors.namespaceRequired'};
     }
 
-    if (!k8s.resource_type || (k8s.resource_type !== 'service' && k8s.resource_type !== 'pod')) {
+    if (!isK8sResourceType(k8s.resource_type)) {
         return {isValid: false, errorKey: 'k8sConnections.errors.resourceTypeInvalid'};
     }
 
