@@ -1720,6 +1720,9 @@
   .grow-0 {
     flex-grow: 0;
   }
+  .basis-56 {
+    flex-basis: calc(var(--spacing) * 56);
+  }
   .basis-full {
     flex-basis: 100%;
   }
@@ -4470,6 +4473,9 @@
   }
   .\[font-variant-ligatures\:none\] {
     font-variant-ligatures: none;
+  }
+  .\[scrollbar-gutter\:stable\] {
+    scrollbar-gutter: stable;
   }
   .\[weird\:col\] {
     weird: col;

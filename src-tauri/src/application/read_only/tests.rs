@@ -109,7 +109,19 @@ impl crate::runtime::secrets::RuntimeSecrets for NoopSecrets {
     }
 }
 
-async fn fixture() -> (tempfile::TempDir, RuntimeContext, ConnectionParams) {
+/// Every fixture saves the same connection id, and the query session, pool and
+/// write-grant registries are process-wide. Tests that run queries on
+/// "protected" in parallel would make each other's connection look busy, so a
+/// fixture holds this lock until its test ends.
+static PROTECTED_CONNECTION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn fixture() -> (
+    tokio::sync::MutexGuard<'static, ()>,
+    tempfile::TempDir,
+    RuntimeContext,
+    ConnectionParams,
+) {
+    let serial = PROTECTED_CONNECTION_LOCK.lock().await;
     let temp = tempfile::tempdir().unwrap();
     let runtime = RuntimeContext::new(
         Arc::new(FixedRuntimePaths::new(
@@ -150,7 +162,7 @@ async fn fixture() -> (tempfile::TempDir, RuntimeContext, ConnectionParams) {
         },
     )
     .unwrap();
-    (temp, runtime, params)
+    (serial, temp, runtime, params)
 }
 
 #[tokio::test]
@@ -158,7 +170,7 @@ async fn shared_execution_blocks_writes_and_keeps_normal_connections_writable() 
     use crate::application::queries::{
         execute_query, execute_query_batch, QueryRequestScope, QueryResponsePolicy,
     };
-    let (_temp, runtime, params) = fixture().await;
+    let (_serial, _temp, runtime, params) = fixture().await;
     let cancellation = crate::commands::QueryCancellationState::default();
     let state = std::sync::Arc::new(crate::runtime::state::ApplicationState::default());
     let read = execute_query(
@@ -307,7 +319,7 @@ async fn read_only_table_export_keeps_rows_and_binary_values() {
     use crate::application::table_transfers::{
         export_table, TableExportDestination, TableExportOptions,
     };
-    let (temp, runtime, params) = fixture().await;
+    let (_serial, temp, runtime, params) = fixture().await;
     let driver = crate::drivers::sqlite::SqliteDriver::new();
     driver
         .execute_query(
@@ -353,7 +365,7 @@ async fn read_only_table_export_keeps_rows_and_binary_values() {
 
 #[tokio::test]
 async fn read_only_native_dumps_match_writable_dumps_across_page_boundaries() {
-    let (_temp, _runtime, params) = fixture().await;
+    let (_serial, _temp, _runtime, params) = fixture().await;
     let driver: Arc<dyn DatabaseDriver> = Arc::new(crate::drivers::sqlite::SqliteDriver::new());
     driver.execute_query(&params, "CREATE TABLE dump_values (id INTEGER, label TEXT, document JSON, payload BLOB, optional TEXT)", None, 1, None).await.unwrap();
     driver.execute_query(&params, "WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 2105) INSERT INTO dump_values SELECT id, 'quote '' and unicode café', '{\"flag\":true}', X'00FF', NULL FROM n", None, 1, None).await.unwrap();
@@ -402,7 +414,7 @@ async fn read_only_native_dumps_match_writable_dumps_across_page_boundaries() {
 async fn temporary_write_grant_is_per_window_and_does_not_change_the_saved_connection() {
     use super::unlock::{self, Caller};
     use crate::application::queries::{execute_query, QueryRequestScope, QueryResponsePolicy};
-    let (_temp, runtime, _params) = fixture().await;
+    let (_serial, _temp, runtime, _params) = fixture().await;
     struct ResetClock;
     impl Drop for ResetClock {
         fn drop(&mut self) {

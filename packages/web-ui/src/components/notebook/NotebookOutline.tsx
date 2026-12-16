@@ -18,6 +18,7 @@ import type {DialectInput} from '@/utils/sqlSplitter';
 import {
     extractOutline,
     filterOutlineEntries,
+    filterOutlineNeedsAttention,
     getUnnamedCellsWithContent,
     type SqlCellExecutionStatus,
 } from '@/utils/notebookOutline';
@@ -179,10 +180,12 @@ export function NotebookOutline({
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
 
-    const filteredEntries = useMemo(
-        () => filterOutlineEntries(entries, searchQuery),
-        [entries, searchQuery],
-    );
+    const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
+
+    const filteredEntries = useMemo(() => {
+        const searched = filterOutlineEntries(entries, searchQuery);
+        return needsAttentionOnly ? filterOutlineNeedsAttention(searched) : searched;
+    }, [entries, searchQuery, needsAttentionOnly]);
 
     const handleClear = () => {
         setSearchQuery('');
@@ -256,9 +259,24 @@ export function NotebookOutline({
                             </button>
                         )}
                     </div>
+                    <button
+                        type="button"
+                        aria-pressed={needsAttentionOnly}
+                        onClick={() => setNeedsAttentionOnly((v) => !v)}
+                        className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+                            needsAttentionOnly
+                                ? 'border-accent-warning text-accent-warning'
+                                : 'border-default text-muted hover:text-primary'
+                        }`}
+                    >
+                        <AlertCircle size={10} aria-hidden="true" />
+                        {t('editor.notebook.needsAttention')}
+                    </button>
                     {filteredEntries.length === 0 ? (
                         <div className="py-2 text-center text-xs text-muted">
-                            {t('editor.notebook.noOutlineMatches')}
+                            {needsAttentionOnly && entries.length > 0 && !searchQuery.trim()
+                                ? t('editor.notebook.noAttentionEntries')
+                                : t('editor.notebook.noOutlineMatches')}
                         </div>
                     ) : (
                         <div className="space-y-0.5">
