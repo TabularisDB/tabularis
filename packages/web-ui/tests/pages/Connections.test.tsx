@@ -4,6 +4,7 @@ import {Connections} from '@/pages/Connections';
 import {invoke} from '@tauri-apps/api/core';
 import type {ConnectionGroup, SavedConnection} from '@/contexts/DatabaseContext';
 import {STANDALONE_CONNECTION_CAPABILITIES, type ConnectionCapabilities} from '@/api/session';
+import type {PluginManifest} from '@/types/plugins';
 
 const mocks = vi.hoisted(() => ({
     connect: vi.fn(),
@@ -13,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     moveConnectionToGroup: vi.fn(),
     connections: [] as SavedConnection[],
     createSqliteDatabase: vi.fn(),
-    drivers: [],
+    drivers: [] as PluginManifest[],
     loadConnections: vi.fn(),
     navigate: vi.fn(),
     openConnectionInNewWindow: vi.fn(),
@@ -632,3 +633,187 @@ describe('Connections in managed mode', () => {
         expect(screen.getAllByTitle('connections.delete')).toHaveLength(2);
     });
 });
+
+describe('Connections driver filter', () => {
+    const makeConnection = (
+        id: string,
+        name: string,
+        driver: SavedConnection['params']['driver'],
+        groupId?: string,
+    ) =>
+        ({
+            id,
+            name,
+            group_id: groupId,
+            params: {driver, database: `/tmp/${id}.db`},
+        }) as SavedConnection;
+
+    const card = (id: string) =>
+        document.querySelector(`[data-connection-id="${id}"]`) as HTMLElement | null;
+
+    const filterTrigger = () =>
+        screen.getByRole('button', {name: 'connections.filterByDriver'});
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.settings.autoConnectLastConnection = false;
+        mocks.isSettingsLoading = false;
+        mocks.capabilities = STANDALONE_CONNECTION_CAPABILITIES;
+        mocks.connections = [];
+        mocks.connectionGroups = [];
+        mocks.drivers = [];
+        mocks.loadConnections.mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+        mocks.connections = [];
+        mocks.connectionGroups = [];
+        mocks.drivers = [];
+    });
+
+    it('builds driver options dynamically from saved connections including plugin drivers', () => {
+        mocks.drivers = [
+            {id: 'duckdb', name: 'DuckDB'} as PluginManifest,
+            {id: 'clickhouse', name: 'ClickHouse'} as PluginManifest,
+        ];
+        mocks.connections = [
+            makeConnection('c1', 'Primary PG', 'postgres'),
+            makeConnection('c2', 'Analytics', 'duckdb'),
+            makeConnection('c3', 'Local Cache', 'sqlite'),
+            makeConnection('c4', 'Replica PG', 'postgres'),
+        ];
+
+        render(<Connections />);
+
+        expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
+        fireEvent.click(filterTrigger());
+
+        const options = screen.getAllByRole('option').map((opt) => opt.textContent);
+        expect(options).toEqual([
+            'connections.allDrivers',
+            'DuckDB',
+            'PostgreSQL',
+            'SQLite',
+        ]);
+    });
+
+    it('filters by exact driver and hides groups without matching connections', () => {
+        mocks.drivers = [{id: 'duckdb', name: 'DuckDB'} as PluginManifest];
+        mocks.connectionGroups = [
+            {id: 'g1', name: 'Backend'} as ConnectionGroup,
+            {id: 'g2', name: 'Analytics'} as ConnectionGroup,
+        ];
+        mocks.connections = [
+            makeConnection('pg-main', 'Primary PG', 'postgres', 'g1'),
+            makeConnection('sq-cache', 'PostgreSQL Backup', 'sqlite', 'g1'),
+            makeConnection('duck-1', 'Warehouse', 'duckdb', 'g2'),
+            makeConnection('pg-un', 'Scratch PG', 'postgres'),
+        ];
+
+        render(<Connections />);
+
+        fireEvent.click(filterTrigger());
+        fireEvent.click(screen.getByRole('option', {name: 'PostgreSQL'}));
+
+        expect(filterTrigger()).toHaveAttribute('data-active', 'true');
+        expect(card('pg-main')).not.toBeNull();
+        expect(card('pg-un')).not.toBeNull();
+        expect(card('sq-cache')).toBeNull();
+        expect(card('duck-1')).toBeNull();
+        expect(screen.getByText('Backend')).toBeInTheDocument();
+        expect(screen.queryByText('Analytics')).not.toBeInTheDocument();
+    });
+
+    it('combines search and driver filter across grid and list views and clears filter', () => {
+        mocks.connections = [
+            makeConnection('pg-prod', 'Prod DB', 'postgres'),
+            makeConnection('pg-staging', 'Staging DB', 'postgres'),
+            makeConnection('sq-prod', 'Prod Local', 'sqlite'),
+        ];
+
+        render(<Connections />);
+
+        const searchInput = screen.getByPlaceholderText('connections.searchPlaceholder');
+        fireEvent.change(searchInput, {target: {value: 'Prod'}});
+
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('sq-prod')).not.toBeNull();
+        expect(card('pg-staging')).toBeNull();
+
+        fireEvent.click(filterTrigger());
+        fireEvent.click(screen.getByRole('option', {name: 'PostgreSQL'}));
+
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('sq-prod')).toBeNull();
+        expect(card('pg-staging')).toBeNull();
+
+        fireEvent.click(screen.getByTitle('connections.listView'));
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('sq-prod')).toBeNull();
+        expect(card('pg-staging')).toBeNull();
+
+        fireEvent.change(searchInput, {target: {value: 'missing'}});
+        expect(screen.getByText('connections.noSearchResults')).toBeInTheDocument();
+        expect(screen.getByText('connections.clearDriverFilter')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByText('connections.clearDriverFilter'));
+        expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
+        expect(screen.queryByText('connections.clearDriverFilter')).not.toBeInTheDocument();
+
+        fireEvent.change(searchInput, {target: {value: ''}});
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('pg-staging')).not.toBeNull();
+        expect(card('sq-prod')).not.toBeNull();
+
+        fireEvent.click(screen.getByTitle('connections.gridView'));
+        expect(card('pg-prod')).not.toBeNull();
+        expect(card('pg-staging')).not.toBeNull();
+        expect(card('sq-prod')).not.toBeNull();
+    });
+
+    it('resets the active driver filter when the final connection for that driver is removed', () => {
+        const pgConn = makeConnection('pg-1', 'Primary PG', 'postgres');
+        const sqliteConn = makeConnection('sq-1', 'Local SQLite', 'sqlite');
+        mocks.connections = [pgConn, sqliteConn];
+
+        const {rerender} = render(<Connections />);
+
+        fireEvent.click(filterTrigger());
+        fireEvent.click(screen.getByRole('option', {name: 'SQLite'}));
+
+        expect(card('sq-1')).not.toBeNull();
+        expect(card('pg-1')).toBeNull();
+        expect(filterTrigger()).toHaveTextContent('SQLite');
+
+        mocks.connections = [pgConn];
+        rerender(<Connections />);
+
+        expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
+        expect(filterTrigger()).not.toHaveAttribute('data-active');
+        expect(card('pg-1')).not.toBeNull();
+    });
+
+    it('suports opening and selecting a driver option with ArrowDown and Enter', () => {
+        mocks.connections = [
+            makeConnection('my-1', 'Analytics MySQL', 'mysql'),
+            makeConnection('pg-1', 'Primary PG', 'postgres'),
+        ];
+
+        render(<Connections />);
+
+        const trigger = filterTrigger();
+        fireEvent.keyDown(trigger, {key: 'ArrowDown'});
+
+        const listbox = screen.getByRole('listbox', {
+            name: 'connections.filterByDriver',
+        });
+        fireEvent.keyDown(listbox, {key: 'ArrowDown'});
+        fireEvent.keyDown(listbox, {key: 'Enter'});
+
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+        expect(filterTrigger()).toHaveTextContent('MySQL');
+        expect(card('my-1')).not.toBeNull();
+        expect(card('pg-1')).toBeNull();
+    });
+});
+
