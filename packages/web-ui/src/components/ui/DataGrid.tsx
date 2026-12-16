@@ -1457,6 +1457,7 @@ export const DataGrid = React.memo(function DataGrid({
         const values: unknown[] = [];
         const columnTypes: (string | undefined)[] = [];
         const rowPkValues: (string | null | undefined)[] = [];
+        const nullCountExclusions = new Set<number>();
         const selectedRows = Array.from(selectedRowIndices).filter(
             (rowIndex) => rowIndex >= 0 && rowIndex < mergedRows.length,
         );
@@ -1533,6 +1534,7 @@ export const DataGrid = React.memo(function DataGrid({
             if (!mergedRow || columnName === undefined) return;
 
             let value = mergedRow.rowData[colIndex];
+            let excludeFromNullCount = false;
             if (
                 mergedRow.type === 'existing' &&
                 pendingIdentityColumnNames.has(columnName) &&
@@ -1558,10 +1560,21 @@ export const DataGrid = React.memo(function DataGrid({
                         nullableColumns,
                     }).displayValue;
                 }
+            } else if (mergedRow.type === 'insertion') {
+                const resolved = resolveInsertionCellDisplay(value, {
+                    colName: columnName,
+                    autoIncrementColumns,
+                    defaultValueColumns,
+                    nullableColumns,
+                });
+                excludeFromNullCount =
+                    resolved.isAutoIncrementPlaceholder || resolved.isDefaultValuePlaceholder;
             }
 
+            const valueIndex = values.length;
             values.push(value);
             columnTypes.push(columnTypeMap?.get(columnName));
+            if (excludeFromNullCount) nullCountExclusions.add(valueIndex);
         };
 
         const hasSelectedRowInRange =
@@ -1611,7 +1624,9 @@ export const DataGrid = React.memo(function DataGrid({
         }
 
         if (identityWorkExceeded) return null;
-        return values.length >= 2 ? summarizeSelection(values, columnTypes) : null;
+        return values.length >= 2
+            ? summarizeSelection(values, columnTypes, nullCountExclusions)
+            : null;
     }, [
         cellRange,
         selectedRowIndices,
