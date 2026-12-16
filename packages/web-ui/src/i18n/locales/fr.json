@@ -2821,6 +2821,8 @@
       "typeArea": "Aires",
       "typeScatter": "Nuage de points",
       "typePie": "Secteurs",
+      "showValues": "Afficher les valeurs",
+      "valuesHidden": "Valeurs masquées : barres trop étroites",
       "xAxis": "Axe X",
       "yAxis": "Axe Y",
       "rowNumber": "Numéro de ligne",

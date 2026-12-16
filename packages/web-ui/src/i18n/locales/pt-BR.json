@@ -2839,6 +2839,8 @@
       "typeArea": "Áreas",
       "typeScatter": "Dispersão",
       "typePie": "Pizza",
+      "showValues": "Mostrar valores",
+      "valuesHidden": "Valores ocultos: barras estreitas demais",
       "xAxis": "Eixo X",
       "yAxis": "Eixo Y",
       "rowNumber": "Número da linha",

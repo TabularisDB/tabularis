@@ -1097,17 +1097,13 @@ pub async fn explain_query_plan(
     let sanitized_query = sanitize_user_query(&query);
     let (driver, params, _admitted) =
         driver_and_params(runtime, scope.session_id, &connection_id, database).await?;
-    // Leading comments are skipped with the driver's own comment rules, so a
-    // `# note` header on MySQL does not hide an explainable statement.
-    let hash_comments =
-        crate::drivers::sql_syntax::SqlSyntax::resolve(&driver.manifest().capabilities)
-            .hash_comments;
-    if !crate::drivers::common::is_explainable_query_for(&sanitized_query, hash_comments) {
-        return Err(
-            "EXPLAIN is only supported for DML statements (SELECT, INSERT, UPDATE, DELETE, REPLACE). DDL statements like CREATE, DROP, or ALTER cannot be explained."
-                .to_string(),
-        );
-    }
+    // One explainable statement only, read with the driver's own comment and
+    // lexer rules, so a `# note` header on MySQL does not hide an explainable
+    // statement and a `; DELETE …` tail never reaches the driver's EXPLAIN.
+    crate::drivers::common::check_explainable_statement(
+        &sanitized_query,
+        &driver.manifest().capabilities,
+    )?;
 
     let task = tokio::spawn(async move {
         driver
