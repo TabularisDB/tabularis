@@ -711,14 +711,13 @@ export const Connections = () => {
             ? driverFilter
             : ALL_DRIVERS_FILTER;
 
-    useEffect(() => {
-        if (
-            driverFilter !== ALL_DRIVERS_FILTER &&
-            !availableDrivers.some((d) => d.id === driverFilter)
-        ) {
-            setDriverFilter(ALL_DRIVERS_FILTER);
-        }
-    }, [availableDrivers, driverFilter]);
+    if (
+        driverFilter !== ALL_DRIVERS_FILTER &&
+        !availableDrivers.some((d) => d.id === driverFilter)
+    ) {
+        setDriverFilter(ALL_DRIVERS_FILTER);
+    }
+
     const hasSearch = search.trim().length > 0;
     const hasDriverFilter = effectiveDriverFilter !== ALL_DRIVERS_FILTER;
     const hasActiveFilter = hasSearch || hasDriverFilter;
