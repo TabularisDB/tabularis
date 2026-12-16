@@ -1644,6 +1644,10 @@ async fn routes_database_object_commands_through_the_shared_application_api() {
             serde_json::json!({"connectionId": connection}),
         ),
         (
+            "list_server_session_waits",
+            serde_json::json!({"connectionId": connection}),
+        ),
+        (
             "cancel_server_session",
             serde_json::json!({"connectionId": connection, "sessionId": "42"}),
         ),

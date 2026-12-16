@@ -4466,7 +4466,8 @@
       "state": "الحالة",
       "duration": "المدة",
       "statement": "الاستعلام الحالي",
-      "actions": "الإجراءات"
+      "actions": "الإجراءات",
+      "blocking": "الحظر"
     },
     "queryModal": {
       "title": "الجلسة #{{id}} — الاستعلام الحالي"
@@ -4478,6 +4479,26 @@
     "confirmTerminate": {
       "title": "إنهاء جلسة الخادم؟",
       "message": "إنهاء الجلسة #{{id}} (المستخدم: {{user}})؟ سيتم إغلاق الاستعلام الحالي والاتصال بالقوة."
+    },
+    "blocking": {
+      "sectionLabel": "سلسلة الحظر",
+      "chainTitle": "سلسلة الحظر",
+      "upstreamGroupLabel": "جلسات الحظر السابقة",
+      "headLabel": "المصدر:",
+      "headTag": "المصدر",
+      "cycleBadge": "دورة",
+      "cycleNotice": "تم الإبلاغ عن دورة انتظار قفل بين هذه الجلسات؛ لا يمكن تحديد جلسة حظر جذرية واحدة.",
+      "missingSession": "غير مرئية",
+      "missingNotice": "جلسات الحظر {{ids}} غير موجودة في قائمة الجلسات الحالية (قد تكون انتهت أو تتطلب صلاحيات أعلى).",
+      "blockingSessionsLabel": "تحظر:",
+      "waitingOnSingle": "بانتظار #{{id}}",
+      "waitingOnMultiple": "بانتظار {{count}}",
+      "blockingCount": "تحظر {{count}}",
+      "inspectSession": "فحص الجلسة #{{id}}",
+      "noActiveStatement": "لا توجد عبارة نشطة مُبلغ عنها لهذه الجلسة.",
+      "unsupportedNotice": "تتبع سلسلة الحظر غير مدعوم من برنامج تشغيل قاعدة البيانات هذا.",
+      "insufficientPrivilegesNotice": "بيانات سلسلة الحظر غير متاحة بالصلاحيات الحالية لقاعدة البيانات.",
+      "unavailableNotice": "بيانات سلسلة الحظر غير متاحة حالياً على هذا الخادم."
     }
   },
   "testRows": {
