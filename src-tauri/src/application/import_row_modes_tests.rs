@@ -248,6 +248,17 @@ fn unique_keys_are_the_primary_key_and_column_unique_indexes() {
 }
 
 #[test]
+fn unique_keys_excludes_prefix_primary_keys() {
+    let columns = [column("code", true), column("name", false)];
+    let indexes = [Index {
+        is_primary: true,
+        prefix_length: Some(3),
+        ..index("PRIMARY", "code", 1, true, false)
+    }];
+    assert!(unique_keys(&columns, &indexes).is_empty());
+}
+
+#[test]
 fn check_accepts_a_mapped_unique_key_in_any_order() {
     let keys = vec![vec!["org".to_string(), "code".to_string()]];
     let columns = ["code", "org", "name"].map(String::from).to_vec();
