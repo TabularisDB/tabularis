@@ -790,7 +790,16 @@ describe('Connections driver filter', () => {
 
         expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
         expect(filterTrigger()).not.toHaveAttribute('data-active');
+
         expect(card('pg-1')).not.toBeNull();
+        const sqliteReadded = makeConnection('sq-2', 'SQLite Readded', 'sqlite');
+        mocks.connections = [pgConn, sqliteReadded];
+        rerender(<Connections />);
+
+        expect(filterTrigger()).toHaveTextContent('connections.allDrivers');
+        expect(filterTrigger()).not.toHaveAttribute('data-active');
+        expect(card('pg-1')).not.toBeNull();
+        expect(card('sq-2')).not.toBeNull();
     });
 
     it('suports opening and selecting a driver option with ArrowDown and Enter', () => {
