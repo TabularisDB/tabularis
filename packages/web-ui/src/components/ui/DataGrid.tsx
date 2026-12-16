@@ -49,6 +49,7 @@ import {
     Eye,
     EyeOff,
     Hash,
+    KeyRound,
     ListChecks,
     PencilLine,
     ArrowDownToLine,
@@ -224,7 +225,9 @@ import {compileFormatRules, getRowFormats} from '@/utils/conditionalFormatting';
 import {applyLayoutColumnWidths} from '@/utils/tableLayout';
 import {KeybindingsContext} from '@/contexts/KeybindingsContext';
 import {GridFindBar} from './GridFindBar';
+import {DuplicateKeysBar} from './DuplicateKeysBar';
 import {useGridFind} from '@/hooks/useGridFind';
+import {useDuplicateKeys} from '@/hooks/useDuplicateKeys';
 import {
     getFindCellText,
     getFindRowTexts,
@@ -4336,6 +4339,64 @@ export const DataGrid = React.memo(function DataGrid({
         parentRef.current?.focus({preventScroll: true});
     }, [closeFindBar]);
 
+    // Duplicate key check (#1864): moving to a row puts the grid's cursor on
+    // it, which scrolls it into view in either layout. It never edits a row.
+    const goToDuplicateKeyRow = useCallback((cell: {rowIndex: number; colIndex: number}) => {
+        setCellRange(null);
+        setFocusedCell(cell);
+    }, []);
+    const duplicateKeys = useDuplicateKeys({
+        rows: mergedRows,
+        data,
+        visibleColIndices,
+        maskedColIndices,
+        onNavigate: goToDuplicateKeyRow,
+    });
+    const {isOpen: isDuplicateKeysOpen, close: closeDuplicateKeysCheck} = duplicateKeys;
+    // One highlight at a time: Find and the duplicate check close each other.
+    useEffect(() => {
+        if (isFindOpen) closeDuplicateKeysCheck();
+    }, [isFindOpen, closeDuplicateKeysCheck]);
+    const openDuplicateKeys = (colIndex: number) => {
+        // A column in a column selection checks the whole selection, in screen order.
+        const keyColumns =
+            selectedColIndices.has(colIndex) && selectedColIndices.size > 1
+                ? visibleColIndices.filter((index) => selectedColIndices.has(index))
+                : [colIndex];
+        if (isFindOpen) closeFindBar();
+        duplicateKeys.open(keyColumns);
+    };
+    const closeDuplicateKeys = useCallback(() => {
+        closeDuplicateKeysCheck();
+        isActiveGridRef.current = true;
+        parentRef.current?.focus({preventScroll: true});
+    }, [closeDuplicateKeysCheck]);
+    const formatDuplicateKeyValue = (rowIndex: number, colIndex: number) =>
+        formatCellValue(
+            mergedRows[rowIndex]?.rowData[colIndex],
+            nullLabel,
+            columnTypeMap?.get(columns[colIndex]),
+            columnLengthMap?.get(columns[colIndex]),
+        );
+    const duplicateKeysItem = (colIndex: number, closeMenu: () => void): ContextMenuItem => {
+        const count =
+            selectedColIndices.has(colIndex) && selectedColIndices.size > 1
+                ? selectedColIndices.size
+                : 1;
+        return {
+            label:
+                count > 1
+                    ? t('dataGrid.duplicateKeys.menuColumns', {count})
+                    : t('dataGrid.duplicateKeys.menu'),
+            icon: KeyRound,
+            action: () => {
+                closeMenu();
+                openDuplicateKeys(colIndex);
+            },
+        };
+    };
+    const gridHighlight = isDuplicateKeysOpen ? duplicateKeys : gridFind;
+
     // The pending scroll into view, so a new scroll replaces it and an
     // unmount cancels it.
     const scrollIntoViewFrameRef = useRef<number | null>(null);
@@ -5632,6 +5693,16 @@ export const DataGrid = React.memo(function DataGrid({
                     onClose={closeFind}
                 />
             )}
+            {isDuplicateKeysOpen && (
+                <DuplicateKeysBar
+                    duplicateKeys={duplicateKeys}
+                    columns={columns}
+                    formatValue={formatDuplicateKeyValue}
+                    loadedRowCount={data.length}
+                    totalRowCount={totalRows}
+                    onClose={closeDuplicateKeys}
+                />
+            )}
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- focus host for the spreadsheet keyboard model (arrows, ranges, copy); a full ARIA grid needs per-cell roles and activedescendant */}
             <div
                 ref={bindScrollport}
@@ -5785,10 +5856,10 @@ export const DataGrid = React.memo(function DataGrid({
                                             // Striped by screen position, so hidden
                                             // fields don't break the alternation.
                                             isZebra={isZebraStripedRow(position, zebraStripes)}
-                                            findMatchesByRow={gridFind.matchesByRow}
+                                            findMatchesByRow={gridHighlight.matchesByRow}
                                             currentFindRowIndex={
-                                                gridFind.currentMatch?.colIndex === colIndex
-                                                    ? gridFind.currentMatch.rowIndex
+                                                gridHighlight.currentMatch?.colIndex === colIndex
+                                                    ? gridHighlight.currentMatch.rowIndex
                                                     : null
                                             }
                                         />
@@ -5950,12 +6021,12 @@ export const DataGrid = React.memo(function DataGrid({
                                         }
                                         expandedKind={isRowExpanded ? expandedCell!.kind : null}
                                         findMatchColIndices={
-                                            gridFind.matchesByRow.get(rowIndex) ?? null
+                                            gridHighlight.matchesByRow.get(rowIndex) ?? null
                                         }
                                         format={rowFormats.get(rowIndex) ?? null}
                                         currentFindColIndex={
-                                            gridFind.currentMatch?.rowIndex === rowIndex
-                                                ? gridFind.currentMatch.colIndex
+                                            gridHighlight.currentMatch?.rowIndex === rowIndex
+                                                ? gridHighlight.currentMatch.colIndex
                                                 : null
                                         }
                                     />
@@ -6462,6 +6533,10 @@ export const DataGrid = React.memo(function DataGrid({
                             },
                         });
 
+                        menuItems.push(
+                            duplicateKeysItem(contextMenu.colIndex, () => setContextMenu(null)),
+                        );
+
                         if (!isReadonlyGrid) {
                             menuItems.push({
                                 label: t('dataGrid.pasteCells'),
@@ -6746,6 +6821,9 @@ export const DataGrid = React.memo(function DataGrid({
                                       } as ContextMenuItem,
                                   ]
                                 : []),
+                            duplicateKeysItem(headerContextMenu.colIndex, () =>
+                                setHeaderContextMenu(null),
+                            ),
                             ...columnVisibilityItems(headerContextMenu),
                             ...columnOrderItems(headerContextMenu),
                             ...(formatRules.available

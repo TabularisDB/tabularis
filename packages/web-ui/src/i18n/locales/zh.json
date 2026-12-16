@@ -1805,6 +1805,21 @@
       "replaceSummary": "已替换 {{replaced}} 个单元格，跳过 {{skipped}} 个",
       "replaceLoadedRowsHint": "只能替换已加载行中的内容。更改会在保存后生效。"
     },
+    "duplicateKeys": {
+      "menu": "查找重复键",
+      "menuColumns": "查找重复键（{{count}} 列）",
+      "label": "重复键",
+      "key": "键：",
+      "columnAt": "{{name}}（第 {{position}} 列）",
+      "masked": "被遮盖的列不能作为键：{{columns}}",
+      "none": "没有重复的键",
+      "summary": "重复的键：{{groups}} · 行：{{rows}}",
+      "group": "键 {{group}}/{{groups}}（{{values}}）位于第 {{rows}} 行",
+      "announcement": "第 {{row}} 行，键 {{group}}/{{groups}}",
+      "previous": "上一个重复行",
+      "next": "下一个重复行",
+      "close": "关闭重复键"
+    },
     "noRowIdentity": "无法编辑行:\"{{table}}\" 没有主键,因此编辑要求结果包含表的所有列。请选择所有列(例如 SELECT *)或添加主键。",
     "resizeRelatedPanel": "拖动以调整面板大小",
     "keylessRowNotFound": "更新 \"{{column}}\" 时没有行与原始值匹配。该表没有主键,数据可能已更改,请刷新后重试。",

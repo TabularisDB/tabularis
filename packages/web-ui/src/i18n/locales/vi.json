@@ -1883,6 +1883,21 @@
       "replaceSummary": "Số ô đã thay: {{replaced}} · Bỏ qua: {{skipped}}",
       "replaceLoadedRowsHint": "Chỉ có thể thay thế trong các dòng đã tải. Các thay đổi chỉ có hiệu lực sau khi lưu."
     },
+    "duplicateKeys": {
+      "menu": "Tìm khóa trùng lặp",
+      "menuColumns": "Tìm khóa trùng lặp ({{count}} cột)",
+      "label": "Khóa trùng lặp",
+      "key": "Khóa:",
+      "columnAt": "{{name}} (cột {{position}})",
+      "masked": "Không thể dùng cột bị che làm khóa: {{columns}}",
+      "none": "Không có khóa lặp lại",
+      "summary": "Khóa lặp lại: {{groups}} · Hàng: {{rows}}",
+      "group": "Khóa {{group}}/{{groups}} ({{values}}) ở các hàng {{rows}}",
+      "announcement": "Hàng {{row}}, khóa {{group}}/{{groups}}",
+      "previous": "Hàng trùng lặp trước",
+      "next": "Hàng trùng lặp tiếp theo",
+      "close": "Đóng khóa trùng lặp"
+    },
     "noRowIdentity": "Không sửa được dòng: \"{{table}}\" không có khóa chính, nên muốn sửa thì kết quả phải chứa đủ mọi cột của bảng. Hãy chọn tất cả cột (ví dụ SELECT *) hoặc thêm khóa chính.",
     "resizeRelatedPanel": "Kéo để đổi kích thước bảng",
     "keylessRowNotFound": "Không có dòng nào khớp với giá trị ban đầu khi cập nhật \"{{column}}\". Bảng không có khóa chính và dữ liệu có thể đã thay đổi — hãy làm mới rồi thử lại.",
