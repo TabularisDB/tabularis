@@ -144,7 +144,9 @@ Every built-in theme meets WCAG 2.2 AA on the token pairs the UI paints, listed 
   `bg.base` and `bg.elevated`, and 3:1 for the accent itself (icons) on that tint. Text on a
   status tint stays neutral: color the icon or border, not the text, use `text.secondary`
   rather than `text.muted`, and show hover with a stronger border, not a stronger tint. The
-  audit composites these as `tint:accent.<tone>/10@<surface>` tokens.
+  audit composites these as `tint:accent.<tone>/10@<surface>` tokens. Rows that carry status
+  icons hover with `surface.hover` at 40% (`hover:bg-surface-hover/40`), checked for text and
+  for those icons.
 - `text.primary` reads stronger than `text.secondary`, which reads stronger than
   `text.muted`.
 

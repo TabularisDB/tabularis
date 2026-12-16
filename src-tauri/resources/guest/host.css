@@ -6033,6 +6033,16 @@
       }
     }
   }
+  .hover\:bg-surface-hover\/40 {
+    &:hover {
+      @media (hover: hover) {
+        background-color: var(--color-surface-hover);
+        @supports (color: color-mix(in lab, red, red)) {
+          background-color: color-mix(in oklab, var(--color-surface-hover) 40%, transparent);
+        }
+      }
+    }
+  }
   .hover\:bg-surface-primary {
     &:hover {
       @media (hover: hover) {

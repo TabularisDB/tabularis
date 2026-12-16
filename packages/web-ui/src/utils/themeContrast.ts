@@ -37,6 +37,8 @@ const pairs = (
 
 const ACCENT_TONES = ['secondary', 'success', 'warning', 'error', 'info'] as const;
 const TINT_SURFACES = ['bg.base', 'bg.elevated'] as const;
+/** Hovered rows in Visual Explain's Table and Diagram views (`hover:bg-surface-hover/40`). */
+const HOVERED_ROWS = TINT_SURFACES.map((surface) => `tint:surface.hover/40@${surface}`);
 
 /**
  * Foreground/background token combinations the UI actually paints, as
@@ -67,6 +69,15 @@ export const CONTRAST_PAIRS: ContrastPair[] = [
             ),
             ...pairs([`accent.${tone}`], [`tint:accent.${tone}/10@${surface}`], UI_CONTRAST),
         ]),
+    ),
+    // Hovered Visual Explain rows: their text, and the icon-only diagnostic chips on them.
+    ...pairs(['text.primary', 'text.secondary', 'text.muted'], HOVERED_ROWS, TEXT_CONTRAST),
+    ...ACCENT_TONES.flatMap((tone) =>
+        pairs(
+            [`accent.${tone}`],
+            HOVERED_ROWS.map((row) => `tint:accent.${tone}/10@${row}`),
+            UI_CONTRAST,
+        ),
     ),
     // `text-accent-success`, `text-accent-error`, ... paint status text with the fill color.
     ...pairs(

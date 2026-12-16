@@ -147,7 +147,7 @@ export function ExplainDiagramView({
                                                 'cursor-pointer border-b border-default/30 transition-colors',
                                                 isSelected
                                                     ? 'bg-accent-info/10'
-                                                    : 'hover:bg-surface-hover',
+                                                    : 'hover:bg-surface-hover/40',
                                             )}
                                         >
                                             <td

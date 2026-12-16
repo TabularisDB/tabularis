@@ -407,7 +407,7 @@ function TreeRows({
             <tr
                 className={clsx(
                     'cursor-pointer transition-colors border-b border-default/30',
-                    isSelected ? 'bg-accent-info/10' : 'hover:bg-surface-hover',
+                    isSelected ? 'bg-accent-info/10' : 'hover:bg-surface-hover/40',
                 )}
                 onClick={() => onSelect(node.id)}
             >
