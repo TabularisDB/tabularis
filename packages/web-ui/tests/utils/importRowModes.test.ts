@@ -46,6 +46,7 @@ describe('importKeys', () => {
             index('ix_email', 'email', {is_unique: false}),
             index('uq_lower', 'lower(email)', {is_expression: true}),
             index('uq_active_email', 'email', {is_partial: true}),
+            index('uq_email_prefix', 'email', {prefix_length: 3}),
         ];
 
         expect(importKeys([column('id', true), column('email')], indexes)).toEqual([['id']]);
