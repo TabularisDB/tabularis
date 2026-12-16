@@ -1,6 +1,8 @@
 import type {QueryResult} from '@/types/editor';
 import {
     csvField,
+    jsonExportKeys,
+    rowToResultObject,
     rowsToHtmlTable,
     rowsToMarkdown,
     rowsToSqlInsert,
@@ -103,38 +105,6 @@ export function getLoadedRowsExportLimit(result: QueryResult): {
  * NULL gets the sentinel.
  */
 const NULL_CSV_VALUE = 'NULL';
-
-/** Preserve original labels and make repeat keys unique, like the streaming JSON sinks. */
-function jsonExportKeys(columns: string[]): string[] {
-    const used = new Set(columns);
-    if (used.size === columns.length) return columns;
-
-    const nextSuffix = new Map<string, number>();
-    return columns.map((column) => {
-        let suffix = nextSuffix.get(column);
-        if (suffix === undefined) {
-            nextSuffix.set(column, 1);
-            return column;
-        }
-
-        let key: string;
-        do {
-            key = `${column}_${suffix++}`;
-        } while (used.has(key));
-        used.add(key);
-        nextSuffix.set(column, suffix);
-        return key;
-    });
-}
-
-function rowToResultObject(columns: string[], row: unknown[]): Record<string, unknown> {
-    // Every label, even __proto__, is an ordinary own JSON key here.
-    const obj: Record<string, unknown> = Object.create(null);
-    columns.forEach((column, index) => {
-        obj[column] = row[index] ?? null;
-    });
-    return obj;
-}
 
 function csvValue(value: unknown, delimiter: string): string {
     const text =

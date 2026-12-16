@@ -1424,10 +1424,10 @@ A name does not identify a routine in every dialect. Where yours overloads, add
 ```
 
 Tabularis labels the sidebar and palette entries with it, so overloads are
-distinguishable, and sends it back as `identity_args` on the two reads below and
-on the optional `get_routine_edit_script` and `drop_routine` management RPCs, so
-each one acts on the routine the user clicked. Without it, every read takes the
-first match and the reader cannot tell which one they got.
+distinguishable, and sends it back as `identity_args` on the two reads below
+and on the optional `build_routine_call_sql`, `get_routine_edit_script` and
+`drop_routine` management RPCs, so each one acts on the routine the user
+clicked. Without it, a read may take the first match.
 
 Three rules, because the field is a key and not a label:
 
@@ -2018,6 +2018,8 @@ Return foreign keys for all tables at once.
 
 **Result:** `{ "users": [ /* FKs */ ], "orders": [ /* FKs */ ] }`
 
+> **Delete impact preview:** Before rows are deleted from the data grid, Tabularis calls this method for the table's schema and, for a driver with `schemas`, for every schema `get_schemas` lists (a table in another schema can reference the table), finds the foreign keys that reference the table, and counts the referencing rows with `SELECT COUNT(*)` queries sent through `execute_read_only_query` (cascades are followed up to 3 levels). This runs only for drivers with a `sql_dialect`, and only when the references carry `on_delete` (`CASCADE`, `SET NULL`, `SET DEFAULT`, `RESTRICT` or `NO ACTION`). If this method returns an error for the table's own schema, or no reference reports `on_delete`, the delete goes on without the preview, as before; an error for another schema, or from `get_schemas`, makes the preview say that references from there were not counted. Table and schema names are compared exactly, except with `sql_dialect: "sqlite"`, where ASCII case is ignored as SQLite does. Identifiers are quoted with `identifier_quote` and values are written as escaped SQL literals.
+
 ---
 
 ### Table Query Templates
@@ -2328,6 +2330,21 @@ The dialog fills both columns from the existing column, so an unchanged default 
 **Params:** `{ "params": ConnectionParams, "schema": string | null, "table": string, "fk_name": string, "column": string, "ref_table": string, "ref_column": string, "on_delete": string | null, "on_update": string | null }`
 
 **Result:** `["ALTER TABLE orders ADD CONSTRAINT fk_user FOREIGN KEY (user_id) REFERENCES users(id)"]`
+
+---
+
+#### `build_routine_call_sql`
+
+Optional. Returns a routine invocation script for the editor without running
+it. A `-32601` falls back to the host's generic call syntax.
+
+**Params:** `{ "params": ConnectionParams, "schema": string | null, "routine_name": string, "routine_type": "PROCEDURE" | "FUNCTION", "args": [{ "name": string, "mode": string, "value": string | null, "is_raw": bool }], "identity_args"?: string }`
+
+`params` is scoped to the selected database. If `identity_args` is present,
+use the selected routine's signature to disambiguate invocation, for example
+with casts to types looked up in the database catalog.
+
+**Result:** A SQL string.
 
 ---
 

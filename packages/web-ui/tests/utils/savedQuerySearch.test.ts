@@ -4,6 +4,8 @@ import {
     matchesSavedQuery,
     EXCERPT_MAX_LENGTH,
 } from '@/utils/savedQuerySearch';
+import {groupQueriesByFolder} from '@/utils/savedQueryFolders';
+import type {SavedQuery, SavedQueryFolder} from '@/contexts/SavedQueriesContext';
 
 describe('matchesSavedQuery', () => {
     const query = {name: 'Monthly Report', sql: 'SELECT *\nFROM Orders'};
@@ -22,6 +24,52 @@ describe('matchesSavedQuery', () => {
     it('treats regex characters literally', () => {
         expect(matchesSavedQuery({name: 'a', sql: 'SELECT 1'}, '.*')).toBe(false);
         expect(matchesSavedQuery({name: 'a', sql: 'WHERE x (y)'}, '(y)')).toBe(true);
+    });
+});
+
+describe('matchesSavedQuery with names only', () => {
+    const query = {name: 'Daily totals', sql: 'SELECT * FROM billing'};
+
+    it('matches everything when the search is empty or blank', () => {
+        expect(matchesSavedQuery(query, '', true)).toBe(true);
+        expect(matchesSavedQuery(query, '   ', true)).toBe(true);
+    });
+
+    it('ignores a match that is only in the SQL body', () => {
+        expect(matchesSavedQuery(query, 'billing')).toBe(true);
+        expect(matchesSavedQuery(query, 'billing', true)).toBe(false);
+    });
+
+    it('matches the name case-insensitively with the trimmed search', () => {
+        expect(matchesSavedQuery(query, '  DAILY ', true)).toBe(true);
+        expect(matchesSavedQuery(query, 'totals', true)).toBe(true);
+    });
+
+    it('treats regex characters literally', () => {
+        expect(matchesSavedQuery({name: 'a.b', sql: ''}, 'a.b', true)).toBe(true);
+        expect(matchesSavedQuery({name: 'axb', sql: ''}, 'a.b', true)).toBe(false);
+    });
+
+    it('keeps queries inside their folders when filtering by name', () => {
+        const folders = [
+            {id: 'f1', name: 'Reports', created_at: '', updated_at: ''},
+            {id: 'f2', name: 'Admin', created_at: '', updated_at: ''},
+        ];
+        const queries = [
+            {id: 'q1', name: 'Billing reconciliation', sql: 'SELECT 1', folder_id: 'f1'},
+            {id: 'q2', name: 'Daily totals', sql: 'SELECT * FROM billing', folder_id: 'f1'},
+            {id: 'q3', name: 'Billing cleanup', sql: 'DELETE FROM t', folder_id: 'f2'},
+            {id: 'q4', name: 'Misc', sql: 'SELECT billing', folder_id: null},
+        ] as unknown as SavedQuery[];
+
+        const byName = queries.filter((q) => matchesSavedQuery(q, 'billing', true));
+        const groups = groupQueriesByFolder(byName, folders as unknown as SavedQueryFolder[]);
+
+        expect(groups.folders.map((g) => [g.folder.id, g.queries.map((q) => q.id)])).toEqual([
+            ['f2', ['q3']],
+            ['f1', ['q1']],
+        ]);
+        expect(groups.unfiled).toEqual([]);
     });
 });
 

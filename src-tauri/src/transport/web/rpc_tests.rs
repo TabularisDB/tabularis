@@ -1725,6 +1725,14 @@ async fn routes_query_execution_commands_through_the_shared_application_api() {
                 "sql": "UPDATE orders SET status = 'paid' WHERE id = 1"
             }),
         ),
+        (
+            "preview_delete_impact",
+            serde_json::json!({
+                "connectionId": "connection-1",
+                "table": "orders",
+                "rows": [{"id": 1}]
+            }),
+        ),
     ];
 
     for (command, payload) in commands {
@@ -3069,6 +3077,14 @@ fn decodes_database_scope_and_routine_overload_for_web_commands() {
             .unwrap();
     assert!(
         matches!(command, DatabaseObjectCommand::GetRoutineParameters { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args == "integer")
+    );
+
+    let body = br#"{"connectionId":"connection","database":"secondary","schema":"public","routineName":"calculate","routineType":"FUNCTION","identityArgs":"","args":[]}"#;
+    let command =
+        decode_database_object_command(DatabaseObjectRpcCommand::BuildRoutineCallSql, body)
+            .unwrap();
+    assert!(
+        matches!(command, DatabaseObjectCommand::BuildRoutineCallSql { database: Some(ref db), identity_args: Some(ref args), .. } if db == "secondary" && args.is_empty())
     );
 }
 

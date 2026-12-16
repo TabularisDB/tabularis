@@ -100,6 +100,8 @@ export const RunRoutineModal = ({
                 routineType: routine.routine_type,
                 args,
                 ...(schema ? {schema} : {}),
+                ...(database ? {database} : {}),
+                ...(routine.identity_args != null ? {identityArgs: routine.identity_args} : {}),
             });
             onRun(sql);
             onClose();

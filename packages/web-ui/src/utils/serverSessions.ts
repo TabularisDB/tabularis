@@ -5,6 +5,25 @@ export type SessionSortKey = 'id' | 'user' | 'host' | 'database' | 'state' | 'du
 export type SortDirection = 'asc' | 'desc';
 
 export const DEFAULT_STATEMENT_PREVIEW_LENGTH = 120;
+export type SessionMinDurationError = 'invalid' | 'negative';
+const WHOLE_SECONDS = /^\d+$/;
+
+export function validateSessionMinDuration(raw?: string): SessionMinDurationError | null {
+    const trimmed = raw?.trim() ?? '';
+    if (!trimmed) return null;
+    if (trimmed.startsWith('-') && WHOLE_SECONDS.test(trimmed.slice(1))) return 'negative';
+    if (!WHOLE_SECONDS.test(trimmed)) return 'invalid';
+    // A digit string too long for a double overflows to Infinity.
+    if (!Number.isFinite(Number(trimmed))) return 'invalid';
+    return null;
+}
+
+// Threshold in seconds, or null when the field is empty or unusable.
+export function parseSessionMinDuration(raw?: string): number | null {
+    const trimmed = raw?.trim() ?? '';
+    if (!trimmed || validateSessionMinDuration(trimmed) !== null) return null;
+    return Number(trimmed);
+}
 
 export function supportsServerSessions(
     capabilities: DriverCapabilities | null | undefined,
@@ -57,10 +76,18 @@ export function filterServerSessions(
     sessions: readonly ServerSession[],
     search: string,
     onlyActive = false,
+    minDurationSeconds: number | null = null,
 ): ServerSession[] {
     const needle = search.trim().toLowerCase();
     return sessions.filter((session) => {
         if (onlyActive && !isSessionActive(session)) return false;
+        if (minDurationSeconds !== null) {
+            if (session.duration_ms === null || !Number.isFinite(session.duration_ms)) {
+                return false;
+            }
+            // Raw milliseconds, before formatSessionDuration rounds or floors.
+            if (session.duration_ms < minDurationSeconds * 1000) return false;
+        }
         if (!needle) return true;
         return [
             session.id,

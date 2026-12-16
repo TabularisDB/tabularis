@@ -144,6 +144,36 @@ describe('foreignKeys', () => {
             );
         });
 
+        it('uses mode-independent MySQL literals for strings with backslashes', () => {
+            expect(buildForeignKeyFilterClause(orgFk, "C:\\temp\\O'B", 'mysql')).toBe(
+                "`id` = _utf8mb4 X'433a5c74656d705c4f2742'",
+            );
+            expect(buildForeignKeyFilterClause(orgFk, 'café\\', 'mysql')).toBe(
+                "`id` = _utf8mb4 X'636166c3a95c'",
+            );
+            expect(buildForeignKeyFilterClause(orgFk, 'a\0b', 'mysql')).toBe(
+                "`id` = _utf8mb4 X'610062'",
+            );
+            expect(buildForeignKeyFilterClause(orgFk, 'C:\\temp\\', 'postgres')).toBe(
+                `"id" = 'C:\\temp\\'`,
+            );
+            expect(buildForeignKeyFilterClause(orgFk, 'C:\\temp\\', 'sqlite')).toBe(
+                `"id" = 'C:\\temp\\'`,
+            );
+        });
+
+        it('uses mode-independent literals for a plugin inheriting MySQL syntax', () => {
+            const caps: DriverCapabilities = {
+                ...GOOGLESQL_CAPS,
+                sql_dialect: 'generic',
+                sql_syntax: {extends: 'mysql'},
+            };
+
+            expect(buildForeignKeyFilterClause(orgFk, 'a\\b', caps)).toBe(
+                "`id` = _utf8mb4 X'615c62'",
+            );
+        });
+
         it('writes booleans in the declared boolean_literals style', () => {
             const numeric = {
                 ...GOOGLESQL_CAPS,

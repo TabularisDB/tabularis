@@ -398,6 +398,7 @@ enum QueryRpcCommand {
     Explain,
     GetServerNow,
     PreviewDml,
+    DeleteImpact,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1059,6 +1060,8 @@ struct RoutineCallRequest {
     routine_type: String,
     args: Vec<RoutineCallArg>,
     schema: Option<String>,
+    database: Option<String>,
+    identity_args: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1259,6 +1262,17 @@ struct PreviewDmlChangesRequest {
     schema: Option<String>,
     database: Option<String>,
     limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PreviewDeleteImpactRequest {
+    connection_id: String,
+    table: String,
+    schema: Option<String>,
+    database: Option<String>,
+    rows: Vec<crate::application::delete_impact::RowIdentity>,
+    force: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2777,6 +2791,7 @@ impl QueryRpcCommand {
             "explain_query_plan" => Self::Explain,
             "get_server_now" => Self::GetServerNow,
             "preview_dml_changes" => Self::PreviewDml,
+            "preview_delete_impact" => Self::DeleteImpact,
             _ => return None,
         })
     }
@@ -3907,6 +3922,19 @@ fn decode_query_command(command: QueryRpcCommand, body: &[u8]) -> Result<QueryCo
                 limit: request.limit,
             }
         }
+        QueryRpcCommand::DeleteImpact => {
+            let request: PreviewDeleteImpactRequest = decode_payload(body)?;
+            QueryCommand::DeleteImpact {
+                request: crate::application::delete_impact::DeleteImpactRequest {
+                    connection_id: request.connection_id,
+                    table: request.table,
+                    schema: request.schema,
+                    database: request.database,
+                    rows: request.rows,
+                    force: request.force.unwrap_or(false),
+                },
+            }
+        }
     })
 }
 
@@ -4153,6 +4181,8 @@ fn decode_database_object_command(
                 routine_type: request.routine_type,
                 args: request.args,
                 schema: request.schema,
+                database: request.database,
+                identity_args: request.identity_args,
             }
         }
         DatabaseObjectRpcCommand::GetRoutineCreateTemplate => {

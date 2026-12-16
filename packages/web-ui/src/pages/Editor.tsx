@@ -165,6 +165,9 @@ import {ConfirmModal} from '@/components/modals/ConfirmModal';
 import {ExplainSelectionModal} from '@/components/modals/ExplainSelectionModal';
 import {DmlPreviewModal} from '@/components/modals/DmlPreviewModal';
 import {GridEditConflictModal} from '@/components/modals/GridEditConflictModal';
+import {DeleteImpactModal} from '@/components/modals/DeleteImpactModal';
+import {useDeleteImpactConfirmation} from '@/hooks/useDeleteImpactConfirmation';
+import {pendingEditsUnchanged} from '@/utils/deleteImpact';
 import {useTabSwitcher} from '@/hooks/useTabSwitcher';
 import {TabSwitcherModal} from '@/components/modals/TabSwitcherModal';
 import {QueryModal} from '@/components/modals/QueryModal';
@@ -724,6 +727,11 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         resolve: resolveDangerousQuery,
     } = useQueryGuards(activeConnectionId);
     const guardProductionWrite = useProductionGuard();
+    const {confirmDeleteImpact, modalProps: deleteImpactModalProps} = useDeleteImpactConfirmation(
+        client,
+        activeConnectionId,
+        activeCapabilities,
+    );
     const tabSwitcher = useTabSwitcher({
         tabs,
         activeTabId,
@@ -5215,6 +5223,32 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         if (pendingRowUpdates.length === 0 && deletions.length === 0 && insertions.length === 0)
             return;
 
+        const dataChangeScope = getTableDataChangeScope(
+            activeCapabilities,
+            isMultiDb ? activeTabQuerySchema : activeTab?.schema,
+            activeSchema,
+            activeTab?.database,
+        );
+        if (
+            deletions.length > 0 &&
+            !(await confirmDeleteImpact(activeTable, deletions, dataChangeScope))
+        ) {
+            return;
+        }
+        // The impact dialog waits on the user, who can edit, undo or roll back
+        // the grid or switch tabs meanwhile. Submit only the edits the dialog
+        // was shown for, from the tab it was shown on.
+        if (
+            deletions.length > 0 &&
+            !pendingEditsUnchanged(
+                {pendingChanges, pendingDeletions, pendingInsertions, selectedRows},
+                tabsRef.current.find((t) => t.id === activeTab.id),
+                activeTabIdRef.current === activeTab.id,
+            )
+        ) {
+            return;
+        }
+
         // Production safety: grid edits are writes, confirm before committing.
         if (!(await guardProductionWrite(activeConnectionId))) return;
 
@@ -5222,13 +5256,6 @@ export const Editor = ({commandScopeId}: EditorProps) => {
 
         try {
             const promises = [];
-
-            const dataChangeScope = getTableDataChangeScope(
-                activeCapabilities,
-                isMultiDb ? activeTabQuerySchema : activeTab?.schema,
-                activeSchema,
-                activeTab?.database,
-            );
 
             // Deletions
             if (deletions.length > 0) {
@@ -5432,8 +5459,10 @@ export const Editor = ({commandScopeId}: EditorProps) => {
             // result (tracked internally), not the raw editor buffer — activeTab.query
             // may contain other statements too (e.g. cursor-driven Run on one of
             // several statements in the same tab), which would re-send all of
-            // them together and fail as a single prepared statement.
-            runQuery(undefined, activeTab.page, undefined, {
+            // them together and fail as a single prepared statement. The tab id
+            // keeps the refresh on the tab that submitted, even if the user
+            // switched tabs while the writes ran.
+            runQuery(undefined, activeTab.page, activeTab.id, {
                 preservePendingChanges: {
                     pendingChanges: remainingChanges,
                     pendingDeletions: remainingDeletions,
@@ -5466,6 +5495,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
         guardProductionWrite,
         updateTab,
         activeDriver,
+        confirmDeleteImpact,
     ]);
 
     const handleResolveGridConflicts = useCallback(
@@ -5585,7 +5615,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 });
             }
         },
-        [gridConflictState, client, runQuery, showAlert, t],
+        [gridConflictState, client, runQuery, showAlert, t, updateTab],
     );
 
     // Cmd/Ctrl+S: commit the active tab's pending grid changes (like TablePlus).
@@ -8577,6 +8607,7 @@ export const Editor = ({commandScopeId}: EditorProps) => {
                 }}
                 onResolve={handleResolveGridConflicts}
             />
+            <DeleteImpactModal {...deleteImpactModalProps} />
             <DmlPreviewModal
                 isOpen={isDmlPreviewOpen}
                 onClose={() => {
