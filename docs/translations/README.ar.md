@@ -8,6 +8,8 @@
 
 # Tabularis
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-tabularisdb-tabularis-9ebf8200/badge.svg)](https://www.tensorblock.co/mcp/servers/github-tabularisdb-tabularis-9ebf8200)
+
 Tabularis بيئة عمل SQL مفتوحة المصدر تدعم MySQL/MariaDB وSQLite وPostgreSQL، مع [أكثر من 30 مشغّلًا إضافيًا](https://tabularis.dev/plugins/drivers) عبر الإضافات. يتيح خادم MCP لوكلاء الذكاء الاصطناعي استكشاف المخططات وتنفيذ الاستعلامات. تتطلب عمليات الكتابة موافقة وفق الإعدادات الافتراضية.
 
 <p align="center">
